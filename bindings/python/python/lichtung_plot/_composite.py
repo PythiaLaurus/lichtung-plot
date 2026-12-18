@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from ._owners import Matrix, Plot, _Draw, _MatrixDiagonal
 
 _Fields: TypeAlias = tuple[tuple[str, str, object], ...]
-_Mode: TypeAlias = Literal["composite", "composite_function"]
+_Mode: TypeAlias = Literal["composite"]
 
 
 class _Builder(Protocol):
@@ -24,7 +24,7 @@ class _Builder(Protocol):
 
 
 _Factory: TypeAlias = Callable[[_Builder, bool], Callable[[PanelData], "Plot"]]
-_Bind: TypeAlias = tuple[_Factory, tuple[tuple[str, "Plot"], ...]]
+_Bind: TypeAlias = tuple[_Factory, tuple[tuple[str, "Plot"], ...], str | None]
 
 
 def _field(builder: _Builder, panel: PanelData, name: str) -> DataSelector:
@@ -96,8 +96,8 @@ def prepare(
             )
         return projected
 
-    live = any(_needs_factory(kwargs[name]) for name in regions)
-    return (bind, tuple(plots.items())), tuple(fields), "composite_function" if live else "composite"
+    opaque = next((name for name in regions if _needs_factory(kwargs[name])), None)
+    return (bind, tuple(plots.items()), opaque), tuple(fields), "composite"
 
 
 def _needs_factory(draw: object) -> bool:

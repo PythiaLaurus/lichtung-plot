@@ -528,9 +528,7 @@ impl<'py> Declaration<'py> {
         let composite = input::panel::Composite::new(&mode);
         let mode = match mode.as_str() {
             "function" if recipe.is_some() => DrawMode::Recipe,
-            // Only live factories run on each occupied facet. Declarative
-            // regions stay in the host's private Full Plot recipe.
-            "function" | "composite_function" => DrawMode::Function,
+            "function" => DrawMode::Function,
             "constructor" | "composite" => DrawMode::Constructor,
             "plot" => DrawMode::Plot,
             _ => return Err(PyValueError::new_err("invalid panel draw request")),
@@ -588,6 +586,7 @@ impl<'py> Declaration<'py> {
             });
         }
         let mut independent = Vec::new();
+        let mut opaque_region = None;
         let callable = if self.composite.active() {
             if overlay {
                 return Err(PyValueError::new_err(
@@ -595,10 +594,11 @@ impl<'py> Declaration<'py> {
                 ));
             }
             let py = self.callable.py();
-            let (bind, plots) = self
-                .callable
-                .extract::<(Bound<'_, PyAny>, Bound<'_, PyTuple>)>()?;
-            if matches!(self.mode, DrawMode::Constructor) {
+            let (bind, plots, factory) =
+                self.callable
+                    .extract::<(Bound<'_, PyAny>, Bound<'_, PyTuple>, Option<String>)>()?;
+            opaque_region = factory;
+            if opaque_region.is_none() {
                 for item in plots.iter() {
                     let (name, plot) = item.extract::<(String, Bound<'_, PyAny>)>()?;
                     let owner = plot.getattr("_owner")?.cast_into::<super::PyPlotOwner>()?;
@@ -606,17 +606,17 @@ impl<'py> Declaration<'py> {
                     if !pins.is_empty() {
                         // A live prototype needs its Python roots on every
                         // occurrence, including newly unmasked cells.
-                        self.mode = DrawMode::Function;
+                        opaque_region = Some(name);
                         break;
                     }
                     let plot = all_families!(erase_panel_plot, native.as_ref());
                     independent.push((name, plot.into_panel_draw()));
                 }
             }
-            bind.call1((
-                Py::new(py, self.composite)?,
-                matches!(self.mode, DrawMode::Function),
-            ))?
+            if opaque_region.is_some() {
+                self.mode = DrawMode::Function;
+            }
+            bind.call1((Py::new(py, self.composite)?, opaque_region.is_some()))?
         } else {
             self.callable
         };
@@ -630,7 +630,12 @@ impl<'py> Declaration<'py> {
                 (draw, None)
             }
             DrawMode::Function => {
-                let (draw, pin) = callbacks::panel_function(&callable, overlay)?;
+                let (mut draw, pin) = callbacks::panel_function(&callable, overlay)?;
+                if let Some(name) = opaque_region {
+                    draw = draw
+                        .with_function_region(&name)
+                        .map_err(crate::native_error)?;
+                }
                 (draw, Some(pin))
             }
             DrawMode::Plot => unreachable!("independent plot handled above"),

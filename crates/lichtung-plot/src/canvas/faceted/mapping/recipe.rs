@@ -258,11 +258,7 @@ impl Blueprint {
 
 impl Mapping {
     pub(crate) fn capture(&self, root: &Faceted, ctx: &mut Capture) -> Result<Value> {
-        if self.draw.draw.kind() == crate::data::PanelDrawKind::Function {
-            return Err(invalid(
-                "faceted.map.draw: a function cannot be captured as a portable panel recipe",
-            ));
-        }
+        self.draw.draw.reject_function("faceted.map.draw")?;
         ctx.table_group("data", |ctx| {
             let mut fields = InlineTable::new();
             ctx.begin_panel(&self.inputs);

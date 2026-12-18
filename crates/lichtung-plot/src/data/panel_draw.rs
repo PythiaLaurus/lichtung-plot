@@ -81,7 +81,7 @@ impl IndependentPlot for Plot {
 #[derive(Clone)]
 enum Factory {
     Plot(Arc<dyn IndependentPlot>),
-    Function(Arc<Function>),
+    Function(Arc<Function>, Option<&'static str>),
     Recipe(Arc<PanelRecipe>),
 }
 
@@ -102,8 +102,38 @@ impl PanelDraw {
         Self {
             fields: Vec::new(),
             declaration: super::InstanceId::new(),
-            factory: Factory::Function(Arc::new(move |panel| f(panel)?.into_facet_plot())),
+            factory: Factory::Function(Arc::new(move |panel| f(panel)?.into_facet_plot()), None),
         }
+    }
+
+    /// Identify the opaque rule when a composite constructor is bridged as
+    /// one function. The rule may have no mounted occurrence at all.
+    #[doc(hidden)]
+    pub fn with_function_region(mut self, name: &str) -> Result<Self> {
+        let Factory::Function(_, region) = &mut self.factory else {
+            return Err(Error::Data("expected a function panel draw".into()));
+        };
+        *region = Some(match name {
+            "diagonal" => "matrix.diagonal.draw",
+            "off_diagonal" => "matrix.off_diagonal.draw",
+            "lower" => "matrix.lower.draw",
+            "upper" => "matrix.upper.draw",
+            "joint" => "marginal.joint.draw",
+            "top" => "marginal.top.draw",
+            "right" => "marginal.right.draw",
+            _ => return Err(Error::Data("unknown composite drawing region".into())),
+        });
+        Ok(self)
+    }
+
+    pub(crate) fn reject_function(&self, path: &str) -> Result<()> {
+        if let Factory::Function(_, region) = &self.factory {
+            let path = region.map_or_else(|| path.to_owned(), |region| format!("{path}.{region}"));
+            return Err(Error::Data(
+                format!("{path}: a function cannot be captured as a portable panel recipe").into(),
+            ));
+        }
+        Ok(())
     }
 
     /// Snapshot a Full Plot recipe. Explicitly bind every required source
@@ -170,7 +200,7 @@ impl PanelDraw {
         match self.factory {
             Factory::Plot(_) => PanelDrawKind::Plot,
             Factory::Recipe(_) => PanelDrawKind::Recipe,
-            Factory::Function(_) => PanelDrawKind::Function,
+            Factory::Function(..) => PanelDrawKind::Function,
         }
     }
 
@@ -198,7 +228,7 @@ impl PanelDraw {
                     }
                 }
             }
-            Factory::Function(_) => {}
+            Factory::Function(..) => {}
         }
     }
 
@@ -310,7 +340,7 @@ impl PanelDraw {
         }
         let panel = project()?;
         let result = match &self.factory {
-            Factory::Function(f) => crate::operation::external(|| f(&panel)),
+            Factory::Function(f, _) => crate::operation::external(|| f(&panel)),
             Factory::Recipe(recipe) => recipe.build(&panel),
             Factory::Plot(_) => unreachable!("independent plot needs no projection"),
         }

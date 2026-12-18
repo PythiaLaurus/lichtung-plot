@@ -450,11 +450,8 @@ impl DrawBlueprint {
             table.insert("plot", value);
             return Ok(table.into());
         }
-        let recipe = draw.panel_recipe().ok_or_else(|| {
-            invalid(format!(
-                "{path}: a function cannot be captured as a portable panel recipe"
-            ))
-        })?;
+        draw.reject_function(path)?;
+        let recipe = draw.panel_recipe().expect("projected draw");
         recipe.requirements().map_err(|e| e.with_prefix(path))?;
         let mut bind = InlineTable::new();
         for (name, role) in &recipe.bindings {
