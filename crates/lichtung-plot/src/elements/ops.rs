@@ -447,6 +447,11 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
             let mut fields = editable_fields_for_role(R::Segment);
             fields.retain(|f| *f != F::Arrow);
             fields.extend([F::BracketDepthPx, F::BracketOffsetPx]);
+            fields.extend(
+                editable_fields_for_role(R::Text)
+                    .into_iter()
+                    .filter(|f| record::bracket_text_field(*f)),
+            );
             fields
         }
         R::Segment => vec![
@@ -764,14 +769,14 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
         | R::ReferenceLine
         | R::Rug
         | R::Connector => vec![G::Segment],
-        R::Path | R::Bracket | R::MissingMark => vec![G::Path],
+        R::Path | R::MissingMark => vec![G::Path],
         R::Bar | R::Bin | R::BoxBody | R::Cell | R::Rectangle | R::ReferenceBand => {
             vec![G::Rectangle]
         }
         R::Polygon | R::ViolinBody | R::Band | R::DensityFill => vec![G::Polygon],
         R::Text | R::PanelTag | R::PathText | R::DataLabel | R::StatusLabel => vec![G::Text],
         R::MissingRow => vec![G::Polygon, G::Text],
-        R::Significance => vec![G::Path, G::Text],
+        R::Bracket | R::Significance => vec![G::Path, G::Text],
         R::Image => vec![G::Image],
         R::Group | R::Layer | R::Custom | R::Frozen => Vec::new(),
     }
@@ -2173,7 +2178,7 @@ fn overlay_element_direct_fields(rec: &mut LocalEditRecord, el: &Element) {
     }
     rec.arrow = el.arrow;
     if let Some(text) = el.kind.declared_text() {
-        rec.text = Some(text.clone());
+        rec.text = text.provided().cloned();
         rec.text_style = text.get_style().cloned();
         rec.text_layout = text.get_layout().cloned();
     } else {
@@ -5227,6 +5232,7 @@ fn validate_authored_element_edit(
             }
             Ok(())
         }
+        (F::Text, V::Clear) if el.get_bracket().is_some() => Ok(()),
         (F::Text, V::Clear) if el.kind.declared_text().is_some() => Err(Error::Data(
             "required 'text' content on a Text element cannot be cleared to None".into(),
         )),
@@ -5749,6 +5755,11 @@ fn apply_element_field(
         return Ok(());
     }
     if let ElementKind::Bracket { spec } = &mut el.kind {
+        if matches!((edit.field, &edit.value), (F::Text, V::Clear)) {
+            spec.text = spec.text.appearance_only();
+            r.text = None;
+            return Ok(());
+        }
         let target = match edit.field {
             F::BracketDepthPx => Some(&mut spec.bracket_depth_px),
             F::BracketOffsetPx => Some(&mut spec.bracket_offset_px),

@@ -59,14 +59,14 @@ fn bracket_dimensions_use_the_projected_directed_chord() -> Result<()> {
             panic!("{path:?}")
         };
         // log10 maps the original x positions to 1/4 and 3/4 of this axisless page.
-        let p = Point::new(f64::from(width) / 4., 240.);
-        let q = Point::new(f64::from(width) * 0.75, 60.);
-        let n = (q - p).normalize().turn_90() * -sign;
+        let start = Point::new(f64::from(width) / 4., 240.);
+        let end = Point::new(f64::from(width) * 0.75, 60.);
+        let normal = (end - start).normalize().turn_90() * -sign;
         assert!(
-            a.distance(p - n * 3.) < 1e-6 && d.distance(q - n * 3.) < 1e-6,
+            a.distance(start - normal * 3.) < 1e-6 && d.distance(end - normal * 3.) < 1e-6,
             "{path:?}"
         );
-        assert!(b.distance(p + n * 12.) < 1e-6 && c.distance(q + n * 12.) < 1e-6);
+        assert!(b.distance(start + normal * 12.) < 1e-6 && c.distance(end + normal * 12.) < 1e-6);
         let reset = plot.edit_elements(
             [leaf.clone()],
             [
@@ -95,5 +95,75 @@ fn bracket_dimensions_use_the_projected_directed_chord() -> Result<()> {
             Some(&pair)
         );
     }
+    Ok(())
+}
+
+#[test]
+fn bracket_labels_share_the_original_record_and_frozen_ink() -> Result<()> {
+    use lichtung_plot::{data::SourceRows, elements::Layer, CategoryValues, NumericValues};
+    // The first record is missing. The retained record runs right-to-left,
+    // so its left cusp is 15 px *below* the chord, and the label reads upright.
+    let layer = Layer::new([Element::bracket_template()])
+        .endpoints(
+            NumericValues::new("start", [f64::NAN, 8.]),
+            NumericValues::new("from", [3., 5.]),
+            NumericValues::new("end", [7., 2.]),
+            NumericValues::new("to", [4., 5.]),
+        )?
+        .text(CategoryValues::new("label", ["missing", "native"])?)?
+        .source_rows(SourceRows::new([55, 0])?)?;
+    let plot = Plot::drawing()
+        .size(400, 300)
+        .x_limits(0., 10.)
+        .y_limits(0., 10.)
+        .add_named(layer, "link")?;
+    let root = plot.element_ref("link")?;
+    let leaf = plot.element_ref(ElementQuery::children(&root))?;
+    let row = leaf.row_id(0);
+    let plot = plot.edit_elements(
+        [row.clone()],
+        [Edit::font_size(24.)?, Edit::bracket_offset_px(-3.)?],
+    )?;
+    let frame = plot.render_for_picking()?;
+    let out = frame.output();
+    let metrics = out.text_metrics(root.row_slot(1))?;
+    assert!((metrics.font_size() - 24.).abs() < 1e-6);
+    let bounds = metrics.page_logical_bounds().unwrap();
+    assert!(
+        bounds.top() >= 162. - 0.01 && (bounds.left() + bounds.width() / 2. - 200.).abs() < 1.,
+        "{bounds:?}"
+    );
+    assert!(out.text_metrics(leaf.row_id(55)).is_err());
+    let text = out.text_outline(&row)?;
+    let (x, y, _, _) = text.bounds().unwrap();
+    assert!(y >= 162. && x > 80., "{:?}", text.bounds());
+    let fragment = out.drawn_element(&row)?;
+    assert!(fragment.height() > bounds.height() && fragment.width() >= 240.);
+    let hit = |point| -> Result<bool> {
+        Ok(frame
+            .hit_test(point)?
+            .iter()
+            .filter_map(|h| h.element())
+            .any(|h| h.reference() == Some(&row) && h.source_rows().unwrap().as_slice() == [0]))
+    };
+    // Probe just inside the cusp (its exact extreme is a paint boundary)
+    // and in the actual glyph region, independent of font outlines.
+    assert!(hit((200., 161.9))?);
+    let mut glyph = false;
+    for dx in 0..12 {
+        if hit((x + f64::from(dx), y + bounds.height() / 2.))? {
+            glyph = true;
+            break;
+        }
+    }
+    assert!(glyph);
+    let changed = plot.edit_elements([leaf.clone()], [Edit::text("replacement")])?;
+    let reset = changed.edit_elements([leaf.clone()], [Edit::clear(Field::Text)])?;
+    assert!(reset.element_properties(&leaf)?.text()?.is_none());
+    let encode = |out: &lichtung_plot::Output| -> Result<String> {
+        Ok(String::from_utf8(out.encode(Format::svg().preserve_text(true))?.to_vec()).unwrap())
+    };
+    assert!(encode(&reset.render()?)?.contains("native"));
+    assert!(!encode(out)?.contains("missing"));
     Ok(())
 }

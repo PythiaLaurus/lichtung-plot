@@ -1421,6 +1421,7 @@ impl ElementKind {
 
     pub(crate) fn declared_text(&self) -> Option<&Text> {
         match self {
+            ElementKind::Bracket { spec } => Some(&spec.text),
             ElementKind::Text { text, .. } | ElementKind::PathText { text, .. } => Some(text),
             _ => None,
         }
@@ -1428,6 +1429,7 @@ impl ElementKind {
 
     pub(crate) fn declared_text_mut(&mut self) -> Option<&mut Text> {
         match self {
+            ElementKind::Bracket { spec } => Some(&mut spec.text),
             ElementKind::Text { text, .. } | ElementKind::PathText { text, .. } => Some(text),
             _ => None,
         }
@@ -2057,6 +2059,9 @@ impl Element {
         visit: &mut impl FnMut(&Text, &str) -> Result<()>,
     ) -> Result<()> {
         match &self.kind {
+            ElementKind::Bracket { spec } => {
+                return spec.get_text().map_or(Ok(()), |t| visit(t, "bracket text"))
+            }
             ElementKind::PathText { text, .. } => return visit(text, "path text element"),
             ElementKind::Text { text, .. } => return visit(text, "text element"),
             ElementKind::Group { children } if !children.is_empty() => {}
@@ -2069,6 +2074,11 @@ impl Element {
         while let Some(el) = stack.pop() {
             crate::operation::check()?;
             match &el.kind {
+                ElementKind::Bracket { spec } => {
+                    if let Some(t) = spec.get_text() {
+                        visit(t, "bracket text")?;
+                    }
+                }
                 ElementKind::PathText { text, .. } => visit(text, "path text element")?,
                 ElementKind::Text { text, .. } => visit(text, "text element")?,
                 ElementKind::Group { children } => {

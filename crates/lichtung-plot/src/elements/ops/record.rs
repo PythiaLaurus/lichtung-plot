@@ -28,11 +28,32 @@ pub(crate) fn name(el: &Element) -> &'static str {
     }
 }
 
+pub(super) fn bracket_text_field(field: ElementEditField) -> bool {
+    use ElementEditField as F;
+    matches!(
+        field,
+        F::Text
+            | F::TextStyle
+            | F::TextLayout
+            | F::TextColor
+            | F::TextAlpha
+            | F::Family
+            | F::FontSize
+            | F::Weight
+            | F::LineHeight
+            | F::TextOffset
+            | F::TextAnchor
+            | F::Rotation
+    )
+}
+
 pub(super) fn member_field(el: &Element, field: ElementEditField) -> bool {
     use ElementEditField as F;
     super::polyline::member_field(field)
         || field == F::Transform
-        || (el.get_bracket().is_some() && matches!(field, F::BracketOffsetPx | F::BracketDepthPx))
+        || (el.get_bracket().is_some()
+            && (bracket_text_field(field)
+                || matches!(field, F::BracketOffsetPx | F::BracketDepthPx)))
         || (carrier(el) && field == F::Arrow)
         || (matches!(el.kind, ElementKind::Arc { .. })
             && matches!(

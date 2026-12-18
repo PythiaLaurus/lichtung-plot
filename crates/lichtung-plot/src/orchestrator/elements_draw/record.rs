@@ -303,6 +303,37 @@ fn arc_fill(
 
 #[expect(
     clippy::too_many_arguments,
+    reason = "one row and its effective frame, shape and label destinations"
+)]
+fn record_path<'a>(
+    el: &Element,
+    layer: Option<&AuthoredLayer>,
+    scales: Option<&AuthoredLayerScaleContext<'a>>,
+    slot: usize,
+    tf: &Transform2D,
+    frame: &FrameContext<'_>,
+    edit: Option<&LocalEditRecord>,
+    theme: &ResolvedTheme,
+    labels: &mut Vec<super::bracket::Label>,
+) -> Result<Option<Cow<'a, Path2D>>> {
+    Ok(if el.get_bracket().is_some() {
+        super::bracket::project(el, layer, scales, slot, tf, frame, edit, theme, labels)
+            .map_err(|e| super::bracket::error(e, el, layer, slot))?
+            .map(Cow::Owned)
+    } else {
+        source(
+            el,
+            layer,
+            frame,
+            tf,
+            slot,
+            scales.map(|ctx| ctx.lines.carriers),
+        )?
+    })
+}
+
+#[expect(
+    clippy::too_many_arguments,
     reason = "one record collection in its effective layer, recording pass-major shapes"
 )]
 pub(super) fn prepare<'a>(
@@ -315,6 +346,7 @@ pub(super) fn prepare<'a>(
     theme: &ResolvedTheme,
     mut recorder: Option<&mut crate::elements::drawn_store::MemberSpanRecorder>,
     shapes: &mut Vec<PreparedShape<'a>>,
+    labels: &mut Vec<super::bracket::Label>,
 ) -> Result<()> {
     let default = Stroke::new(Color::rgb(20, 40, 60), 1.5)?;
     let base_frame = frame_with_secondary_temporal(frame, tf);
@@ -336,6 +368,9 @@ pub(super) fn prepare<'a>(
             .or_else(|| el.local_row(slot).cloned());
         let member = authored_row_meta(layer, slot);
         if edit.as_ref().and_then(|e| e.visible) == Some(false) {
+            if el.get_bracket().is_some() {
+                super::bracket::hidden(el, layer, slot, edit.as_ref(), theme, labels)?;
+            }
             if let Some(rec) = recorder.as_deref_mut() {
                 rec.record_hidden_row(slot, member.as_ref().and_then(|m| m.row_id));
             }
@@ -343,20 +378,17 @@ pub(super) fn prepare<'a>(
         }
         let tf = transform(el, tf.clone(), edit.as_ref())?;
         let frame = frame_with_secondary_temporal(frame, &tf);
-        let raw = if let Some(spec) = el.get_bracket() {
-            super::bracket::project(spec, layer, scales, slot, &tf, &frame, edit.as_ref(), theme)
-                .map_err(|e| super::bracket::error(e, el, layer, slot))?
-                .map(Cow::Owned)
-        } else {
-            source(
-                el,
-                layer,
-                &frame,
-                &tf,
-                slot,
-                scales.map(|ctx| ctx.lines.carriers),
-            )?
-        };
+        let raw = record_path(
+            el,
+            layer,
+            scales,
+            slot,
+            &tf,
+            &frame,
+            edit.as_ref(),
+            theme,
+            labels,
+        )?;
         let Some(raw) = raw else {
             continue;
         };

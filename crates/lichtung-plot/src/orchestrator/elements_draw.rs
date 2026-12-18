@@ -1690,6 +1690,7 @@ fn has_text_template_or_custom(layer: &AuthoredLayer) -> bool {
                 position: None,
                 ..
             } if is_text_template(text) => return true,
+            ElementKind::Bracket { spec } if spec.endpoints.is_none() => return true,
             ElementKind::Custom { .. } => return true,
             ElementKind::Group { children } => stack.extend(children),
             _ => {}
@@ -2269,6 +2270,21 @@ fn collect_leaf_text_requirements(
     let row_allowed = |i: usize| row_mask.is_none_or(|m| m.get(i).copied().unwrap_or(false));
 
     match &el.kind {
+        ElementKind::Bracket { .. } => {
+            bracket::visit_labels(
+                el,
+                layer,
+                row_mask,
+                Some(census.members),
+                census.theme,
+                |_, text, hidden| {
+                    if !hidden {
+                        census.push_element(text)?;
+                    }
+                    Ok(())
+                },
+            )?;
+        }
         ElementKind::PathText { text, guide } => {
             if let (true, Some(layer), Some(host)) =
                 (guide.repeat_groups, layer, census.registration)
@@ -2439,7 +2455,6 @@ fn collect_leaf_text_requirements(
         | ElementKind::Frozen { .. }
         | ElementKind::Point { .. }
         | ElementKind::Line { .. }
-        | ElementKind::Bracket { .. }
         | ElementKind::Segment { .. }
         | ElementKind::Guide { .. }
         | ElementKind::Rect { .. }
@@ -3687,7 +3702,7 @@ fn geometry_kind_for_element(el: &Element) -> Vec<crate::elements::GeometryKind>
         ElementKind::Point { .. } | ElementKind::Markers { .. } => vec![G::Point],
         ElementKind::Guide { guide } if guide.is_band() => vec![G::Polygon],
         ElementKind::Line { .. } | ElementKind::Guide { .. } => vec![G::Line],
-        ElementKind::Bracket { .. } => vec![G::Path],
+        ElementKind::Bracket { .. } => vec![G::Path, G::Text],
         ElementKind::Segment { .. } => vec![G::Segment],
         ElementKind::Connector { .. }
         | ElementKind::Path { .. }
@@ -5460,6 +5475,7 @@ fn emit_leaf_element(
     let row_allowed = |i: usize| row_mask.is_none_or(|m| m.get(i).copied().unwrap_or(false));
 
     let mut shapes = Vec::new();
+    let mut bracket_labels = Vec::new();
     match &el.kind {
         ElementKind::Guide { guide } => {
             let (projection, forest_log) = guide_projection(
@@ -5811,6 +5827,7 @@ fn emit_leaf_element(
                 theme,
                 member_recorder.as_deref_mut(),
                 &mut shapes,
+                &mut bracket_labels,
             )?;
         }
         ElementKind::Path { .. } | ElementKind::Connector { .. } => {
@@ -6285,6 +6302,18 @@ fn emit_leaf_element(
             &eff_tf,
             frame,
             theme,
+            member_recorder.as_deref_mut(),
+            ops,
+        )?;
+    }
+    if !bracket_labels.is_empty() {
+        bracket::emit(
+            el,
+            layer,
+            bracket_labels,
+            frame,
+            request,
+            scope,
             member_recorder,
             ops,
         )?;
@@ -8939,14 +8968,12 @@ fn element_has_projected_data(element: &Element, layer: Option<&AuthoredLayer>) 
         }
         ElementKind::Markers { x, y, .. } => axes(&[x, y], 1)?,
         ElementKind::Bracket { spec } if spec.endpoints.is_some() => layer_row_allowed(layer, 0),
-        ElementKind::Bracket { .. } => match layer.and_then(AuthoredLayer::endpoint_columns) {
-            Some(cols) => axes(&cols, 1)?,
-            None => {
-                return Err(Error::Data(
-                    "bracket_template requires layer endpoints".into(),
-                ))
-            }
-        },
+        ElementKind::Bracket { .. } => {
+            let cols = layer
+                .and_then(AuthoredLayer::endpoint_columns)
+                .ok_or_else(|| Error::Data("bracket_template requires layer endpoints".into()))?;
+            axes(&cols, 1)?
+        }
         ElementKind::Segment { x0, y0, x1, y1 } | ElementKind::Curve { x0, y0, x1, y1, .. } => {
             if let (Some(x0), Some(y0), Some(x1), Some(y1)) = (x0, y0, x1, y1) {
                 inline(&[x0, y0, x1, y1], 1)?

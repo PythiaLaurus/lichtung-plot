@@ -198,7 +198,7 @@ pub(crate) fn component_baseline<'a>(
     }
 }
 
-fn measure(
+pub(super) fn measure(
     el: &Element,
     text: &Text,
     column: Option<&str>,
@@ -320,7 +320,7 @@ fn path_recorder<'a>(
     }
 }
 
-fn append(
+pub(super) fn append(
     ops: &mut Vec<DrawOp>,
     recorder: Option<&mut MemberSpanRecorder>,
     member: Option<ScatterPointMeta>,
@@ -573,7 +573,10 @@ impl<'a> HiddenCapture<'a> {
                 let resolved = super::local_leaf(el, self.theme);
                 let el = resolved.as_ref();
                 let text = el.kind.declared_text().expect("text leaf");
-                if hidden || text.appearance(el.text_role(self.theme)).hidden() {
+                if hidden
+                    || (el.get_bracket().is_none()
+                        && text.appearance(el.text_role(self.theme)).hidden())
+                {
                     self.record_text(el, parent, &path, text, entries)?;
                 }
             }
@@ -612,7 +615,30 @@ impl<'a> HiddenCapture<'a> {
         let role = element.text_role(self.theme);
         let size = text.appearance(role).theme.get_font_size();
         let mut hidden = Vec::new();
-        if super::label_ops::repeated(element) {
+        if element.get_bracket().is_some() {
+            super::bracket::visit_labels(
+                element,
+                Some(self.layer),
+                self.mask,
+                self.scales.map(|s| &s.lines.members),
+                self.theme,
+                |slot, text, _| {
+                    fit::reserve_growth(&mut hidden, 1, "hidden bracket labels")?;
+                    hidden.push(HiddenMember::Text {
+                        group: None,
+                        member: None,
+                        slot: Some(slot),
+                        id: self
+                            .layer
+                            .source_rows
+                            .as_ref()
+                            .and_then(|rows| rows.get(slot)),
+                        size: text.appearance(role).theme.get_font_size(),
+                    });
+                    Ok(())
+                },
+            )?;
+        } else if super::label_ops::repeated(element) {
             let ElementKind::PathText { guide, .. } = &element.kind else {
                 unreachable!()
             };

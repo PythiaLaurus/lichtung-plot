@@ -2,7 +2,7 @@
 //! the construction between their projections is in final page CSS pixels.
 use super::{Element, ElementEdit, ElementKind};
 use crate::coordinates::{DataPosition, IntoDataPosition};
-use crate::{Error, Result};
+use crate::{Error, Result, Text};
 
 /// Shape drawn between the two projected anchors.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -25,7 +25,7 @@ pub enum BracketSide {
 }
 
 /// Original scientific declaration, before projection or application of defaults.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct BracketSpec {
     /// Ordered source pair, or `None` to read [`super::Layer::endpoints`].
     pub endpoints: Option<[DataPosition; 2]>,
@@ -37,6 +37,28 @@ pub struct BracketSpec {
     pub bracket_depth_px: Option<f64>,
     /// Explicit signed normal displacement (default 0 CSS px).
     pub bracket_offset_px: Option<f64>,
+    pub(crate) text: Text,
+}
+
+impl Default for BracketSpec {
+    fn default() -> Self {
+        Self {
+            endpoints: None,
+            shape: BracketShape::default(),
+            side: BracketSide::default(),
+            bracket_depth_px: None,
+            bracket_offset_px: None,
+            text: Text::UNSET,
+        }
+    }
+}
+
+impl BracketSpec {
+    /// Explicit label, absent when the layer supplies labels or the bracket is unlabelled.
+    #[must_use]
+    pub fn get_text(&self) -> Option<&Text> {
+        self.text.provided()
+    }
 }
 
 impl Element {
@@ -80,6 +102,13 @@ impl Element {
                 "expected an Element::bracket declaration".into(),
             )),
         }
+    }
+
+    /// Set one literal or structured label. Without this request a bound
+    /// template reads the owning layer's optional text column.
+    pub fn bracket_text(mut self, text: impl Into<Text>) -> Result<Self> {
+        self.bracket_mut()?.text.replace_from(text.into())?;
+        Ok(self)
     }
 
     /// Choose square or curly arms.

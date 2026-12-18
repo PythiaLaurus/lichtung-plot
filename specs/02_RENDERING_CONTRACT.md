@@ -307,6 +307,15 @@ central cusp or square crosspiece relative to those tips. The default
 is a left curly bracket, zero offset and 15 CSS px depth. Neither the
 arms nor their offset train a data domain or imply significance.
 
+`bracket_text` supplies optional authored `Text`. When absent on a template,
+use the original slot's `Layer::text` value if present. Clearing an override
+reveals the underlying label; an explicit empty literal is still a request.
+The label anchors at the centre on the outer side of the bracket and
+defaults to an upright baseline parallel to the chord. Its normal text
+layout, appearance and offset operate on this anchor. Record the selected
+text once with the same row owner, clip and compositing as the stroke;
+text metrics, outlines, picks and frozen extraction use that occurrence.
+
 Each `Element::arc()` record is one directed `ArcSegment` in a source
 `Path2D`. Read the centre, radius and angles together. In the declared
 `AngleUnit`, `Layer::arc_stop` travels by stop minus start, whereas

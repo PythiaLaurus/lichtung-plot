@@ -13,6 +13,7 @@ fn text_role(role: ElementRole) -> bool {
         role,
         ElementRole::Text
             | ElementRole::PanelTag
+            | ElementRole::Bracket
             | ElementRole::PathText
             | ElementRole::DataLabel
             | ElementRole::MissingRow
