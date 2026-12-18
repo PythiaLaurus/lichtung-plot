@@ -1165,17 +1165,37 @@ impl PyPlotOwner {
         removed: &[core::elements::ElementRef],
     ) -> PyResult<()> {
         let mut layers: HashMap<core::layout::PanelPath, Vec<usize>> = HashMap::new();
+        let mut children = HashMap::new();
         let mut removed_root_layer = false;
         for reference in removed {
-            if reference.role() != core::elements::ElementRole::Layer {
-                continue;
-            }
             // A floating Layer has no host slot. Removing one must not
             // scan or reconcile the Plot's independent scientific layers.
             let Some(slot) = reference.layer_slot() else {
                 continue;
             };
             let panel = reference.panel();
+            if reference.role() != core::elements::ElementRole::Layer {
+                let core::elements::LayerSlot::Added(id) = slot else {
+                    continue;
+                };
+                let owner = slf.try_borrow()?;
+                let Some(pins) = owner
+                    .roots
+                    .roots_at(panel)?
+                    .and_then(|s| s.layer_extra.get(&id))
+                else {
+                    continue;
+                };
+                children
+                    .try_reserve(1)
+                    .map_err(|e| PyMemoryError::new_err(e.to_string()))?;
+                if let std::collections::hash_map::Entry::Vacant(entry) =
+                    children.entry((panel, id))
+                {
+                    entry.insert(incoming.added_layer_pins(slf.py(), panel, id, pins, &[])?);
+                }
+                continue;
+            }
             if panel.is_root() {
                 removed_root_layer = true;
             } else if let core::elements::LayerSlot::Added(id) = slot {
@@ -1196,6 +1216,11 @@ impl PyPlotOwner {
                 owner.roots.prepare_lookup()?;
             }
             let mut retired = changes.apply(slf.py(), &mut owner.roots)?;
+            for ((panel, id), pins) in children {
+                if let Some(scope) = owner.roots.roots_at_mut(panel)? {
+                    retired.push(scope.replace(CallbackSlot::ReplaceLayerExtra(id), pins));
+                }
+            }
             if removed_root_layer {
                 retired.extend(
                     owner
@@ -3030,14 +3055,18 @@ owner_api! {
             let changes = Self::component_changes(slf, &expected, &incoming, std::slice::from_ref(&target), components::Edit::Replace(&roots))?;
             return Self::commit_structure(slf, &expected, incoming, changes, &[]);
         }
-        let target_slot = match (slot_kind, is_root) {
-            (Some(core::elements::LayerSlot::Added(slot_id)), true) => {
-                CallbackSlot::ReplaceLayerExtra(slot_id)
-            }
-            (Some(core::elements::LayerSlot::Added(slot_id)), false) => {
-                CallbackSlot::LayerExtra(slot_id)
-            }
-            (Some(core::elements::LayerSlot::Primary), true) => CallbackSlot::PointColor,
+        let roots = if let (Some(core::elements::LayerSlot::Added(id)), false) = (slot_kind, is_root) {
+            let owner = slf.try_borrow()?;
+            owner.check_structure_version(&expected)?;
+            let previous = owner.roots.roots_at(&target_panel)?
+                .and_then(|s| s.layer_extra.get(&id)).map_or(&[][..], Vec::as_slice);
+            incoming.added_layer_pins(py, &target_panel, id, previous, &roots)?
+        } else {
+            roots
+        };
+        let target_slot = match slot_kind {
+            Some(core::elements::LayerSlot::Added(id)) => CallbackSlot::ReplaceLayerExtra(id),
+            Some(core::elements::LayerSlot::Primary) => CallbackSlot::PointColor,
             _ => CallbackSlot::AppendExtra,
         };
         let clear_layer_pc = match (slot_kind, is_root) {

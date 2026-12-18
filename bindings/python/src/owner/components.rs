@@ -8,7 +8,7 @@ use lichtung_plot::{
     composition::Placement,
     elements::{
         ElementAttachment, ElementEdit, ElementEditField, ElementInfo, ElementQuery, ElementRef,
-        ElementSnapshot,
+        ElementSnapshot, LayerSlot,
     },
     layout::PanelPath,
     Canvas, Faceted,
@@ -31,6 +31,32 @@ pub(super) trait Owner {
         panel: &PanelPath,
         order: usize,
     ) -> lichtung_plot::Result<Option<&Placement>>;
+
+    /// A child edit keeps the authored layer's bindings and siblings. Select
+    /// their actual producers from the candidate, including any new subtree.
+    fn added_layer_pins(
+        &self,
+        py: Python<'_>,
+        panel: &PanelPath,
+        id: usize,
+        previous: Pins<'_>,
+        incoming: Pins<'_>,
+    ) -> PyResult<CallbackRoots> {
+        if previous.is_empty() && incoming.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some(layer) = self
+            .roots(panel)
+            .map_err(crate::native_error)?
+            .into_iter()
+            .find(|r| r.layer_slot() == Some(LayerSlot::Added(id)))
+        else {
+            // A batch can remove the entire layer.
+            return Ok(Vec::new());
+        };
+        let snapshot = self.snapshot(&layer).map_err(crate::native_error)?;
+        ElementCallbacks::index(py, previous.iter().chain(incoming))?.direct(py, &snapshot)
+    }
 
     /// Local layouts pin their own weak cells, so reading a leaf needs
     /// neither the whole component's pins nor its ancestors' snapshots.

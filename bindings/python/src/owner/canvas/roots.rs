@@ -8,7 +8,7 @@ use super::{
     ElementRootKey, ElementRootSlot, ElementSnapshot, LayerSlot, PanelPath, PanelRoots,
     PyCanvasOwner, PyMemoryError, PyResult, PyRuntimeError, Python, RootCapture,
 };
-use crate::owner::components;
+use crate::owner::components::{self, Owner as _};
 use lichtung_plot::elements::ElementQuery;
 
 #[derive(Default)]
@@ -320,6 +320,20 @@ impl Changes {
             if let Some(slot) = reference.layer_slot() {
                 if reference.role() == ElementRole::Layer {
                     changes.retire_layer(reference, slot)?;
+                } else if let LayerSlot::Added(id) = slot {
+                    let key = element_root_key(reference, ElementRootSlot::LayerExtra(id));
+                    if !changes.retire.contains(&key) {
+                        if let Some(index) = store.position(&key) {
+                            let pins = canvas.added_layer_pins(
+                                py,
+                                &key.panel,
+                                id,
+                                &store[index].roots,
+                                &[],
+                            )?;
+                            changes.set(canvas, key, pins)?;
+                        }
+                    }
                 }
             } else if !components.change(
                 py,
@@ -373,6 +387,11 @@ impl Changes {
         let key = element_root_key(target, destination);
         if root {
             changes.retire_layer(target, slot)?;
+        } else if let LayerSlot::Added(id) = slot {
+            let previous = store
+                .position(&key)
+                .map_or(&[][..], |i| store[i].roots.as_slice());
+            incoming = canvas.added_layer_pins(py, &key.panel, id, previous, &incoming)?;
         } else if let Some(index) = store.position(&key) {
             incoming.extend(clone_roots(py, &store[index].roots)?);
         }
