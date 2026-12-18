@@ -16,7 +16,9 @@ impl PowerFormatter {
         format: &ResolvedFormat<'_>,
     ) -> Result<Option<BigInt>> {
         let decimal = match value {
-            Operand::Binary64(_) | Operand::Integer(_) => value.ordinary_decimal(format)?,
+            Operand::Binary64(_) | Operand::Integer(_) | Operand::Decimal { .. } => {
+                value.ordinary_decimal(format)?
+            }
             Operand::PowerOfTen(bits) => {
                 let factor = ExactDecimal::effective_factor(format)?;
                 if factor.coefficient.bits() == 0 {
@@ -37,7 +39,7 @@ impl PowerFormatter {
         threshold: &ExactDecimal,
     ) -> Result<Ordering> {
         let bits = match value {
-            Operand::Binary64(_) | Operand::Integer(_) => {
+            Operand::Binary64(_) | Operand::Integer(_) | Operand::Decimal { .. } => {
                 return value.ordinary_decimal(format)?.compare_abs(threshold);
             }
             Operand::Multiplicative(value) => {

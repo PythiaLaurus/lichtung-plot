@@ -12,6 +12,10 @@ use std::sync::Arc;
 pub(crate) enum Operand {
     Binary64(u64),
     Integer(ExactInteger),
+    Decimal {
+        coefficient: ExactInteger,
+        scale: i32,
+    },
     PowerOfTen(u64),
     Multiplicative(Arc<LatticeOperand>),
 }
@@ -43,6 +47,10 @@ impl Operand {
         match self {
             Self::Binary64(bits) => super::context::NumericOperand::Binary64(f64::from_bits(*bits)),
             Self::Integer(value) => super::context::NumericOperand::Integer(value),
+            Self::Decimal { coefficient, scale } => super::context::NumericOperand::Decimal {
+                coefficient,
+                scale: *scale,
+            },
             Self::PowerOfTen(bits) => super::context::NumericOperand::PowerOfTen {
                 exponent: f64::from_bits(*bits),
             },
@@ -66,7 +74,10 @@ impl Operand {
     pub(crate) fn negative(&self) -> bool {
         match self {
             Self::Binary64(bits) => bits >> 63 != 0,
-            Self::Integer(value) => value.is_negative(),
+            Self::Integer(value)
+            | Self::Decimal {
+                coefficient: value, ..
+            } => value.is_negative(),
             Self::PowerOfTen(_) | Self::Multiplicative(_) => false,
         }
     }
@@ -96,7 +107,10 @@ impl Operand {
     pub(super) fn ordinary_decimal(&self, format: &ResolvedFormat<'_>) -> Result<ExactDecimal> {
         match self {
             Self::Binary64(bits) => super::decimal::finite_operand(f64::from_bits(*bits), format),
-            Self::Integer(value) => ExactDecimal::integer(value, format),
+            Self::Integer(value) => ExactDecimal::scaled_integer(value, 0, format),
+            Self::Decimal { coefficient, scale } => {
+                ExactDecimal::scaled_integer(coefficient, *scale, format)
+            }
             Self::PowerOfTen(_) | Self::Multiplicative(_) => Err(Error::Render(
                 "ordinary numeric conversion received a symbolic operand".into(),
             )),
@@ -109,7 +123,9 @@ impl Operand {
         formatter: &mut PowerFormatter,
     ) -> Result<String> {
         match self {
-            Self::Binary64(_) | Self::Integer(_) => self.ordinary_decimal(format)?.format(format),
+            Self::Binary64(_) | Self::Integer(_) | Self::Decimal { .. } => {
+                self.ordinary_decimal(format)?.format(format)
+            }
             Self::PowerOfTen(bits) => Ok(formatter
                 .format(
                     &Log10Operand::new(f64::from_bits(*bits), format.decimal_scale)?,

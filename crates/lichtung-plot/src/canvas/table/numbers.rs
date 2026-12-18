@@ -43,6 +43,10 @@ pub(super) fn prepare(
         crate::operation::check()?;
         let operand = match cell.value() {
             CellValue::Integer(value) => Operand::from(value.clone()),
+            CellValue::Decimal { coefficient, scale } => Operand::Decimal {
+                coefficient: coefficient.clone(),
+                scale: *scale,
+            },
             CellValue::Float(value) if value.is_finite() => Operand::number(*value, false),
             _ => continue,
         };

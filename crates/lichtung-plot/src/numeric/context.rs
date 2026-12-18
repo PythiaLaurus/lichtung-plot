@@ -79,6 +79,13 @@ pub enum NumericOperand<'a> {
     Binary64(f64),
     /// An exact signed integer of arbitrary magnitude.
     Integer(&'a crate::data::ExactInteger),
+    /// An exact decimal: coefficient times ten to the negative scale.
+    Decimal {
+        /// Original signed, unscaled integer.
+        coefficient: &'a crate::data::ExactInteger,
+        /// Original scale, retaining trailing zeroes.
+        scale: i32,
+    },
     /// A mathematical power, not a rounded physical `powf` result.
     PowerOfTen {
         /// The exact represented exponent.

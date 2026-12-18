@@ -1,4 +1,4 @@
-//! Exact integer and finite-binary64 conversion with one-round decimal emission.
+//! Exact decimal, integer and finite-binary64 conversion with one-round decimal emission.
 //!
 //! A finite dyadic m*2^e is an integer when e>=0, otherwise
 //! (m*5^-e)*10^e. Decimal scaling shifts that exponent exactly. Quantization
@@ -286,8 +286,9 @@ impl ExactDecimal {
         })
     }
 
-    pub(super) fn integer(
+    pub(super) fn scaled_integer(
         value: &crate::data::ExactInteger,
+        scale: i32,
         format: &ResolvedFormat<'_>,
     ) -> Result<Self> {
         let factor = Self::effective_factor(format)?;
@@ -295,7 +296,7 @@ impl ExactDecimal {
             value.is_negative() ^ factor.negative,
             BigUint::from_bytes_be(value.magnitude_be()) * factor.coefficient,
             factor.denominator,
-            factor.exponent + format.decimal_scale,
+            factor.exponent + format.decimal_scale - BigInt::from(scale),
         )
     }
 

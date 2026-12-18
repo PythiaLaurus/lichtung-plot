@@ -472,9 +472,10 @@ impl<'a> LocatorView<'a> {
             tick.scaled = Some(exponent);
             tick.position = match operand {
                 Operand::Binary64(bits) => f64::from_bits(*bits),
-                Operand::Integer(_) => {
+                Operand::Integer(_) | Operand::Decimal { .. } => {
                     return Err(Error::Render(
-                        "Log10 tick projection does not support exact integer operands".into(),
+                        "Log10 tick projection does not support exact integer or decimal operands"
+                            .into(),
                     ));
                 }
                 _ if exponent.to_bits() == self.range.0.to_bits() => raw.0,

@@ -3,6 +3,7 @@
 use crate::{
     data::{Date, Duration, ExactInteger, LocalTimestamp, RawKey, Timestamp},
     labels::format_raw_key_display,
+    numeric::profiles::decimal_text,
     Error, Result,
 };
 
@@ -95,7 +96,7 @@ impl CellValue {
             Self::Text(text) => text.clone(),
             Self::Boolean(value) => value.to_string(),
             Self::Float(value) => value.to_string(),
-            Self::Integer(value) => integer_text(value),
+            Self::Integer(value) => decimal_text(value, 0),
             Self::Category(key) => format_raw_key_display(key),
             Self::Date(value) => value.to_string(),
             Self::Time(value) => value.to_string(),
@@ -105,41 +106,6 @@ impl CellValue {
             Self::Decimal { coefficient, scale } => decimal_text(coefficient, *scale),
         }
     }
-}
-
-fn integer_text(value: &ExactInteger) -> String {
-    use num_bigint::{BigInt, Sign};
-    let sign = if value.is_negative() {
-        Sign::Minus
-    } else {
-        Sign::Plus
-    };
-    BigInt::from_bytes_be(sign, value.magnitude_be()).to_string()
-}
-
-fn decimal_text(coefficient: &ExactInteger, scale: i32) -> String {
-    let mut digits = integer_text(coefficient);
-    if scale == 0 {
-        return digits;
-    }
-    let sign = usize::from(coefficient.is_negative());
-    let precision = digits.len() - sign;
-    // Use the conventional decimal adjusted-exponent rule. A large scale
-    // must never require a string of zeros proportional to the exponent.
-    let exponent = i128::try_from(precision).expect("decimal digit count") - 1 - i128::from(scale);
-    if scale < 0 || exponent < -6 {
-        if precision > 1 {
-            digits.insert(sign + 1, '.');
-        }
-        return format!("{digits}E{exponent:+}");
-    }
-    let places = usize::try_from(scale).expect("positive decimal scale");
-    if places < precision {
-        digits.insert(digits.len() - places, '.');
-    } else {
-        digits.insert_str(sign, &format!("0.{}", "0".repeat(places - precision)));
-    }
-    digits
 }
 
 macro_rules! from_scalar {

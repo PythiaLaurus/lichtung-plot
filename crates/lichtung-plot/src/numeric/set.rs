@@ -28,7 +28,7 @@ pub(crate) struct NumericPresentation {
 
 impl NumericPresentation {
     /// Materialize a complete non-distinct numeric annotation source.
-    /// Omission preserves full decimal integers and uses the automatic magnitude
+    /// Omission preserves exact integer and decimal literals and uses the automatic magnitude
     /// profile for binary64 values, independently of NumericFormat::default().
     pub(crate) fn annotations(
         format: Option<&std::sync::Arc<NumericFormat>>,

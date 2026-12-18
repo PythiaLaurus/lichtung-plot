@@ -793,12 +793,76 @@ mod tests {
 
     #[test]
     fn adaptive_table_precision_compares_values_across_exact_representations() -> Result<()> {
-        use crate::formatting::NumericPrecision;
+        use crate::{formatting::NumericPrecision, plots::CellValue};
         let format = crate::NumericFormat::default()
-            .precision(NumericPrecision::AdaptiveFractional { min: 0, max: 2 })?;
-        let table =
-            Plot::table([[Cell::new(1)], [Cell::new(1.0)]])?.table_value_format(0, format)?;
-        table.preflight()?;
+            .precision(NumericPrecision::AdaptiveFractional { min: 0, max: 18 })?;
+        let table = Plot::table([
+            [Cell::new(1)],
+            [Cell::new(1.0)],
+            [Cell::new(CellValue::decimal(10, 1))],
+            [Cell::new(CellValue::decimal(100, 2))],
+            [Cell::new(CellValue::decimal(1, 1))],
+            [Cell::new(0.1)],
+        ])?
+        .table_value_format(0, format)?;
+        // Binary64 0.1 is 0.10000000000000000555...; the first distinguishing
+        // rounding is at 17 places. All four representations of one can repeat.
+        let svg = table.render()?.encode(Format::svg().preserve_text(true))?;
+        let xml = std::str::from_utf8(&svg).unwrap();
+        assert_eq!(xml.matches(">1.00000000000000000</text>").count(), 4);
+        assert!(xml.contains(">0.10000000000000000</text>"));
+        assert!(xml.contains(">0.10000000000000001</text>"));
+        Ok(())
+    }
+
+    #[test]
+    fn decimal_column_preserves_scale_and_rounds_once_after_a_common_factor() -> Result<()> {
+        use crate::{
+            formatting::{NumericFactor, NumericOperand, NumericPrefixes},
+            plots::CellValue,
+            NumericFormat,
+        };
+        let table = Plot::table([
+            [Cell::new(CellValue::decimal(-12250, i32::MIN))],
+            [Cell::new(CellValue::decimal(
+                -1_225_000_000_000_000_001_i64,
+                i32::MIN + 14,
+            ))
+            .display("override")],
+            [Cell::new(CellValue::decimal(1, i32::MAX))],
+        ])?;
+        let format = NumericFormat::from_specifier(".1f")?
+            .multiplier(-2.0)?
+            .decimal_scale(1)?
+            .prefixes(NumericPrefixes::factor(NumericFactor::AutomaticDecimal)?)?
+            .set_function(|context| {
+                let NumericOperand::Decimal { coefficient, scale } = context.values()[0].operand()
+                else {
+                    panic!("lost decimal operand")
+                };
+                assert_eq!((coefficient.to_i128(), scale), (Some(-12250), i32::MIN));
+                assert_eq!(
+                    context.common_factors().unwrap().divisor(),
+                    &NumericFactor::PowerOfTen("2147483653".into())
+                );
+                // The first value is exactly 2.45, the overridden second just above.
+                let builtin = context.format_builtin()?;
+                assert_eq!(builtin.labels(), ["2.4", "2.5", "-0.0"]);
+                Ok(builtin)
+            });
+        let formatted = table.table_value_format(0, format)?;
+        let plain = formatted.clone().table_value_format(0, None)?;
+        let output = Canvas::grid(1, 2)?
+            .panel(0, 0, plain)?
+            .panel(0, 1, formatted)?
+            .render()?;
+        let svg = output.encode(Format::svg().preserve_text(true))?;
+        let xml = std::str::from_utf8(&svg).unwrap();
+        assert!(xml.contains(">-1.2250E+2147483652</text>"));
+        assert!(xml.contains(">1E-2147483647</text>"));
+        assert_eq!(xml.matches(">override</text>").count(), 2);
+        assert!(xml.contains(">2.4</text>"));
+        assert!(xml.contains(">-0.0</text>"));
         Ok(())
     }
 
