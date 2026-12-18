@@ -23,8 +23,7 @@ use pyo3::{
 use super::{
     annotations,
     components::{self, Owner as _},
-    native_snapshot, CallbackSlot, NativePlot, PanelAxisRoots, PlotRoots, PlotScopeRoots,
-    PyPlotOwner, RootCapture,
+    native_snapshot, CallbackSlot, NativePlot, PlotRoots, PlotScopeRoots, PyPlotOwner, RootCapture,
 };
 use crate::{
     callbacks::{self, CallbackRoots},
@@ -47,18 +46,25 @@ struct FacetedPanelRoots {
     inputs: input::InputRoots,
 }
 
-struct FacetedAxisRootUpdate {
-    path: PanelPath,
-    extra: CallbackRoots,
-    projection: Option<CallbackRoots>,
+// Only callback-bearing fields participate in GC. A reset or a built-in
+// policy replaces the same slot with no roots.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum AxisCallback {
+    Scale,
+    Generation,
+    TimeGeneration,
+    Format,
+    MinorFormat,
 }
+
+type AxisRootKey = (PanelPath, AxisRef, AxisCallback);
 
 /// A native Faceted plus the per-panel roots reachable by original facet key.
 #[pyclass(name = "_FacetedOwner", module = "lichtung_plot._native")]
 pub(crate) struct PyFacetedOwner {
     native: Option<Arc<Faceted>>,
     panels: HashMap<PanelPath, FacetedPanelRoots>,
-    axis_overrides: HashMap<PanelPath, PanelAxisRoots>,
+    axis_overrides: HashMap<AxisRootKey, CallbackRoots>,
     mapping: Option<mapping::Roots>,
 }
 
@@ -343,15 +349,8 @@ impl PyFacetedOwner {
         for entry in self.panels.values() {
             pins.extend(entry.roots.pins(py)?);
         }
-        for entry in self.axis_overrides.values() {
-            if !entry.extra.is_empty() {
-                pins.extend(callbacks::clone_roots(py, &entry.extra)?);
-            }
-            for roots in entry.projection.values() {
-                if !roots.is_empty() {
-                    pins.extend(callbacks::clone_roots(py, roots)?);
-                }
-            }
+        for roots in self.axis_overrides.values() {
+            pins.extend(callbacks::clone_roots(py, roots)?);
         }
         Ok(pins)
     }
@@ -361,14 +360,31 @@ impl PyFacetedOwner {
         for entry in self.panels.values() {
             pins.extend(entry.roots.projection_pins(py)?);
         }
-        for entry in self.axis_overrides.values() {
-            for roots in entry.projection.values() {
-                if !roots.is_empty() {
-                    pins.extend(callbacks::clone_roots(py, roots)?);
-                }
+        for ((_, _, field), roots) in &self.axis_overrides {
+            if *field == AxisCallback::Scale {
+                pins.extend(callbacks::clone_roots(py, roots)?);
             }
         }
         Ok(pins)
+    }
+
+    fn append_axis_pins(
+        &self,
+        py: Python<'_>,
+        non_projection: &mut CallbackRoots,
+        projection: &mut CallbackRoots,
+    ) -> PyResult<()> {
+        for ((_, _, field), roots) in &self.axis_overrides {
+            let pins = if *field == AxisCallback::Scale {
+                &mut *projection
+            } else {
+                &mut *non_projection
+            };
+            pins.try_reserve(roots.len())
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            pins.extend(callbacks::clone_roots(py, roots)?);
+        }
+        Ok(())
     }
 
     pub(super) fn snapshot(&self, py: Python<'_>) -> PyResult<(Arc<Faceted>, CallbackRoots)> {
@@ -390,20 +406,7 @@ impl PyFacetedOwner {
                     .push((panel.prefixed(&relative), slot, roots));
             }
         }
-        for entry in self.axis_overrides.values() {
-            if !entry.extra.is_empty() {
-                capture
-                    .roots
-                    .extend(callbacks::clone_roots(py, &entry.extra)?);
-            }
-            for roots in entry.projection.values() {
-                if !roots.is_empty() {
-                    capture
-                        .projection_roots
-                        .extend(callbacks::clone_roots(py, roots)?);
-                }
-            }
-        }
+        self.append_axis_pins(py, &mut capture.roots, &mut capture.projection_roots)?;
         Ok((native, capture))
     }
 
@@ -426,22 +429,7 @@ impl PyFacetedOwner {
                 .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
             projection.extend(pins);
         }
-        for entry in self.axis_overrides.values() {
-            if !entry.extra.is_empty() {
-                non_projection
-                    .try_reserve(entry.extra.len())
-                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-                non_projection.extend(callbacks::clone_roots(py, &entry.extra)?);
-            }
-            for roots in entry.projection.values() {
-                if !roots.is_empty() {
-                    projection
-                        .try_reserve(roots.len())
-                        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-                    projection.extend(callbacks::clone_roots(py, roots)?);
-                }
-            }
-        }
+        self.append_axis_pins(py, &mut non_projection, &mut projection)?;
         Ok((native, non_projection, projection))
     }
 
@@ -485,8 +473,8 @@ impl PyFacetedOwner {
             axis_overrides
                 .try_reserve(owner.axis_overrides.len())
                 .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-            for (path, entry) in &owner.axis_overrides {
-                axis_overrides.insert(path.clone(), entry.clone_refs(py)?);
+            for (key, roots) in &owner.axis_overrides {
+                axis_overrides.insert(key.clone(), callbacks::clone_roots(py, roots)?);
             }
             let mapping = owner.mapping.as_ref().map(|m| m.copy(py)).transpose()?;
             (native, panels, axis_overrides, mapping)
@@ -797,56 +785,31 @@ impl PyFacetedOwner {
         result
     }
 
-    fn prepare_axis_root_updates(
-        py: Python<'_>,
-        selected: Vec<PanelPath>,
-        extra: &CallbackRoots,
-        projection: &CallbackRoots,
-        scale_present: bool,
-    ) -> PyResult<Vec<FacetedAxisRootUpdate>> {
-        let extra_present = !extra.is_empty();
-        let mut updates = Vec::new();
-        if !extra_present && !scale_present {
-            return Ok(updates);
-        }
-        updates
-            .try_reserve(selected.len())
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        for path in selected {
-            let extra_roots = if extra_present {
-                callbacks::clone_roots(py, extra)?
-            } else {
-                Vec::new()
-            };
-            let projection_roots = if scale_present {
-                Some(callbacks::clone_roots(py, projection)?)
-            } else {
-                None
-            };
-            updates.push(FacetedAxisRootUpdate {
-                path,
-                extra: extra_roots,
-                projection: projection_roots,
-            });
-        }
-        Ok(updates)
-    }
-
     fn commit_axis_in(
         slf: &Bound<'_, Self>,
         expected: &Arc<Faceted>,
         candidate: Faceted,
-        axis_ref: &AxisRef,
-        updates: Vec<FacetedAxisRootUpdate>,
+        axis: &AxisRef,
+        selected: &[PanelPath],
+        changes: &[(AxisCallback, Option<&CallbackRoots>)],
     ) -> PyResult<()> {
-        let mut candidate = Some(Arc::new(candidate));
-        let mut updates = Some(updates);
-        let mut old_native = None;
+        let mut updates = Vec::new();
+        for &(field, roots) in changes {
+            let Some(roots) = roots else { continue };
+            updates
+                .try_reserve(selected.len())
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            for path in selected {
+                let key = (path.clone(), axis.clone(), field);
+                updates.push((key, callbacks::clone_roots(slf.py(), roots)?));
+            }
+        }
+        let candidate = Arc::new(candidate);
         let mut retired = Vec::new();
         retired
-            .try_reserve(updates.as_ref().map_or(0, Vec::len))
+            .try_reserve(updates.len())
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        let result = (|| {
+        let old_native = {
             let mut owner = slf.try_borrow_mut()?;
             let current = owner.current_native()?;
             if !Arc::ptr_eq(&current, expected) {
@@ -854,87 +817,30 @@ impl PyFacetedOwner {
                     "faceted changed during configuration preparation; the stale edit was not committed",
                 ));
             }
-            {
-                let prepared = updates.as_ref().expect("prepared axis root updates");
-                let missing = prepared
-                    .iter()
-                    .filter(|update| !owner.axis_overrides.contains_key(&update.path))
-                    .count();
-                owner
-                    .axis_overrides
-                    .try_reserve(missing)
-                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-                let mut inserted = Vec::new();
-                inserted
-                    .try_reserve(prepared.len())
-                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-                for update in prepared {
-                    if !owner.axis_overrides.contains_key(&update.path) {
-                        owner
-                            .axis_overrides
-                            .insert(update.path.clone(), PanelAxisRoots::default());
-                        inserted.push(update.path.clone());
-                    }
-                }
-                let prepared_roots = (|| -> PyResult<()> {
-                    for update in prepared {
-                        let entry = owner
-                            .axis_overrides
-                            .get_mut(&update.path)
-                            .expect("prepared axis root entry");
-                        if !update.extra.is_empty() {
-                            entry
-                                .extra
-                                .try_reserve(update.extra.len())
-                                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-                        }
-                        if update.projection.is_some() && !entry.projection.contains_key(axis_ref) {
-                            entry
-                                .projection
-                                .try_reserve(1)
-                                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-                        }
-                    }
-                    Ok(())
-                })();
-                if let Err(error) = prepared_roots {
-                    for path in inserted {
-                        owner.axis_overrides.remove(&path);
-                    }
-                    return Err(error);
+            let additions = updates
+                .iter()
+                .filter(|(_, roots)| !roots.is_empty())
+                .count();
+            owner
+                .axis_overrides
+                .try_reserve(additions)
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            for (key, roots) in updates {
+                let previous = if roots.is_empty() {
+                    owner.axis_overrides.remove(&key)
+                } else {
+                    owner.axis_overrides.insert(key, roots)
+                };
+                if let Some(previous) = previous {
+                    retired.push(previous);
                 }
             }
-            old_native = owner
-                .native
-                .replace(candidate.take().expect("prepared faceted candidate"));
-            let prepared = updates.take().expect("prepared axis root updates");
-            for update in prepared {
-                let entry = owner
-                    .axis_overrides
-                    .get_mut(&update.path)
-                    .expect("prepared axis root entry");
-                if !update.extra.is_empty() {
-                    if entry.extra.is_empty() {
-                        entry.extra = update.extra;
-                    } else {
-                        for root in update.extra {
-                            entry.extra.push(root);
-                        }
-                    }
-                }
-                if let Some(roots) = update.projection {
-                    if let Some(previous) = entry.projection.insert(axis_ref.clone(), roots) {
-                        retired.push(previous);
-                    }
-                }
-            }
-            Ok(())
-        })();
+            owner.native.replace(candidate)
+        };
+        // A callback finalizer can re-enter this owner.
         drop(old_native);
         drop(retired);
-        drop(updates);
-        drop(candidate);
-        result
+        Ok(())
     }
 }
 
@@ -1830,7 +1736,6 @@ impl PyFacetedOwner {
                     .map_err(crate::native_error)
             })?
             .unwrap_or_else(ViewTarget::each);
-        let scale_present = scale.is_some();
         let (edit, roots) = values::object_model::extract_axis_options(
             window,
             scale,
@@ -1849,21 +1754,45 @@ impl PyFacetedOwner {
             result_unit,
             clear_result_unit,
         )?;
+        // Exact ticks and "auto" change only the exact-tick override.
+        // Minor tick geometry without a formatter inherits the previous one.
+        let policy = major.or(ticks);
+        let changes = [
+            (AxisCallback::Scale, scale.map(|_| &roots.scale)),
+            (
+                AxisCallback::Generation,
+                policy
+                    .filter(|p| p.is_instance_of::<values::numeric::PyTickGeneration>())
+                    .map(|_| &roots.generation),
+            ),
+            (
+                AxisCallback::TimeGeneration,
+                policy
+                    .filter(|p| p.is_instance_of::<values::numeric::PyTimeTicks>())
+                    .map(|_| &roots.generation),
+            ),
+            (
+                AxisCallback::Format,
+                (clear_format || edit.format.is_some()).then_some(&roots.format),
+            ),
+            (
+                AxisCallback::MinorFormat,
+                (clear_minor_format || edit.minor_ticks.get_format().is_some())
+                    .then_some(&roots.minor),
+            ),
+        ];
         let candidate = expected
             .as_ref()
             .clone()
             .axis_in(target.clone(), axis_ref.clone(), edit)
             .map_err(crate::native_error)?;
-        let (extra, projection) = roots.into_split_roots();
-        let extra_present = !extra.is_empty();
-        let needs_selection = bare_side.is_some() || extra_present || scale_present;
-        let selected = if needs_selection {
-            Some(selected_panel_paths(expected.as_ref(), &target)?)
+        let selected = if bare_side.is_some() || changes.iter().any(|(_, roots)| roots.is_some()) {
+            selected_panel_paths(expected.as_ref(), &target)?
         } else {
-            None
+            Vec::new()
         };
         if let Some(side) = bare_side {
-            for path in selected.as_deref().expect("selected panels for bare side") {
+            for path in &selected {
                 let count = expected
                     .secondary_count_at(path, side)
                     .map_err(crate::native_error)?;
@@ -1875,18 +1804,7 @@ impl PyFacetedOwner {
                 }
             }
         }
-        let updates = if extra_present || scale_present {
-            Self::prepare_axis_root_updates(
-                slf.py(),
-                selected.expect("selected panels for axis roots"),
-                &extra,
-                &projection,
-                scale_present,
-            )?
-        } else {
-            Vec::new()
-        };
-        Self::commit_axis_in(slf, &expected, candidate, &axis_ref, updates)
+        Self::commit_axis_in(slf, &expected, candidate, &axis_ref, &selected, &changes)
     }
 
     fn get_panel(&self, py: Python<'_>, path: &PyPanelPath) -> PyResult<Py<PyAny>> {
@@ -2106,8 +2024,8 @@ impl PyFacetedOwner {
             entry.roots.traverse(&visit)?;
             entry.inputs.traverse(&visit)?;
         }
-        for entry in self.axis_overrides.values() {
-            entry.traverse(&visit)?;
+        for root in self.axis_overrides.values().flatten() {
+            visit.call(root)?;
         }
         Ok(())
     }

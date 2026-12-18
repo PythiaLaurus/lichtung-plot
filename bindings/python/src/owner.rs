@@ -526,17 +526,6 @@ impl PanelAxisRoots {
             projection,
         })
     }
-
-    fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
-        for root in self
-            .extra
-            .iter()
-            .chain(self.projection.values().flat_map(Vec::as_slice))
-        {
-            visit.call(root)?;
-        }
-        Ok(())
-    }
 }
 
 #[derive(Default)]

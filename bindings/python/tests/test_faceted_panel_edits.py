@@ -242,6 +242,24 @@ def test_faceted_axis_in_callbacks_secondary_replacement_and_panel_isolation():
     assert scale_ref() is None
 
 
+def test_faceted_formatter_retires_only_after_the_last_panel_clears_it():
+    page = lp.facet_series([("A", _line()), ("B", _line())], layout=FacetLayout.row())
+
+    def tick(ctx):
+        return ctx.format_builtin()
+
+    callback = weakref.ref(tick)
+    page.axis_in("x", target="all", format=lp.NumericFormat.value_function(tick))
+    del tick
+    page.axis_in("x", facet="A", format=None)
+    gc.collect()
+    assert callback() is not None
+    page.axis_in("x", facet="B", format=None)
+    gc.collect()
+    assert callback() is None
+    page.get_recipe()
+
+
 def test_faceted_inset_broadcast_roots_reclaim_and_restore_template():
     from lichtung_plot.layout import BadgeLayout
 
