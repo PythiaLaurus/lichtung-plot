@@ -508,7 +508,7 @@ impl Recipe {
 }
 
 pub(super) enum FigureBlueprint {
-    Plot(crate::builder::recipe::Blueprint),
+    Plot(Box<crate::builder::recipe::Blueprint>),
     Canvas(Box<crate::canvas::recipe::Blueprint>),
     Faceted(Box<crate::canvas::faceted::recipe::Blueprint>),
 }
@@ -523,6 +523,7 @@ impl FigureBlueprint {
             .filter(|item| !super::style::is_style(item))
         {
             return crate::builder::recipe::Blueprint::read(plot, "plot", fallback, requirements)
+                .map(Box::new)
                 .map(Self::Plot)
                 .map(Some);
         }
