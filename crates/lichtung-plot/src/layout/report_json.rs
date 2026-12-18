@@ -136,6 +136,29 @@ impl LayoutReport {
                 self.label_repels().iter().map(label_repel),
             )?);
         }
+        if !self.axis_collections().is_empty() {
+            use crate::layout::AxisCollectionKind;
+            value["axis_collections"] = Value::Array(crate::data::source::collect_source(
+                self.axis_collections().iter().map(|group| {
+                    crate::operation::checkpoint()?;
+                    let members = crate::data::source::collect_source(group.members().iter().map(
+                        |member| {
+                            crate::operation::check()?;
+                            Ok(encoded(member))
+                        },
+                    ))?;
+                    Ok(json!({
+                        "axis": encoded(group.axis()),
+                        "kind": match group.kind() {
+                            AxisCollectionKind::Ticks => "ticks",
+                            AxisCollectionKind::Title => "title",
+                        },
+                        "owner": encoded(group.owner()),
+                        "members": members,
+                    }))
+                }),
+            )?);
+        }
         serde_json::to_string_pretty(&value)
             .map_err(|error| crate::Error::Render(format!("layout report JSON: {error}").into()))
     }

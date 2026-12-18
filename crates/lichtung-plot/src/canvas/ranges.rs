@@ -520,6 +520,7 @@ fn declare_group<'src>(
                 let side = usize::from(axis == AxisRef::Y);
                 let local = primary_override(panel, side).map(Box::new);
                 panel.canvas_axes[side] = Some(CanvasAxisMember {
+                    level,
                     ordinal,
                     local,
                     ..Default::default()

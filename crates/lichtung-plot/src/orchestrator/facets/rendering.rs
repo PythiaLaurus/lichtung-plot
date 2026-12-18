@@ -79,6 +79,7 @@ pub(super) fn render_scene(
         apply::apply_axes(
             &panel_plan.layers.as_ref().expect("facet plot layers").axes,
             panel_plan,
+            Default::default(),
             backend,
         )?;
         let mut borrowed = child.borrowed.rails.iter();

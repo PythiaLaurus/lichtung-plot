@@ -42,6 +42,8 @@ use crate::{
 
 mod alignment;
 pub(crate) mod axis;
+mod collection;
+pub use collection::{AxisCollection, AxisCollectionKind, CollectAxes};
 mod connector;
 mod data_access;
 pub(crate) mod element_panel;
@@ -121,6 +123,7 @@ struct OwnedCanvasPlot {
 use crate::decorations::legend::discrete::{GuideSlot, PreparedGuide};
 
 pub(crate) struct OwnedCanvasPlan {
+    collections: Option<Box<collection::Collections>>,
     level_id: usize,
     content_box: PixelRect,
     grid: tracks::CanvasGridAssignment,
@@ -1670,6 +1673,8 @@ pub struct Canvas {
     y_label: crate::Text,
     labels: Option<Labels>,
     category_labels: CanvasCategoryLabels,
+    collect_axes: CollectAxes,
+    collect_axis_titles: CollectAxes,
     column_headers: Vec<CanvasHeader>,
     row_headers: Vec<CanvasHeader>,
     row_titles: Vec<CanvasHeader>,
@@ -2718,6 +2723,8 @@ impl Canvas {
             panel_title_alignment: None,
             panel_subtitle_alignment: None,
             caption: crate::Text::UNSET,
+            collect_axes: CollectAxes::None,
+            collect_axis_titles: CollectAxes::None,
             x_label: crate::Text::UNSET,
             y_label: crate::Text::UNSET,
             labels: None,
@@ -9470,6 +9477,7 @@ impl Canvas {
             FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
         };
         let content = OwnedCanvasPlan {
+            collections: None,
             level_id: root.level_id(),
             content_box: outer,
             grid,
@@ -10041,6 +10049,7 @@ impl Canvas {
         apply::apply_axes(
             &panel.plot.layers.as_ref().expect("Canvas plot layers").axes,
             &panel.plot,
+            measured.axis_omissions(panel.plot.plot_id.slot),
             backend,
         )?;
         let owner = &panel.plot.panel_path;

@@ -219,13 +219,9 @@ fn render_scene_captured(
     Ok((scene, results, collector))
 }
 
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "capture consumes the selected plan but keeps it alive through command and SVG-storage finalization"
-)]
 pub(crate) fn capture_selected(
     root: &Root<'_>,
-    plan: MeasuredOwnedPlan,
+    mut plan: MeasuredOwnedPlan,
     verifier: &crate::font::canonical::SealedTextVerifier<'_>,
     stage: &mut crate::layout::kernel::FinalStage<'_>,
 ) -> Result<TextReplayPlan, Error> {
@@ -238,6 +234,11 @@ pub(crate) fn capture_selected(
             .into_iter()
             .chain(root.nested_canvases.iter().map(|level| level.canvas))
     };
+    if let MeasuredRootContent::Canvas(content) = &mut plan.content {
+        if canvases().any(crate::Canvas::collects_axes) {
+            content.collect_selected_axes(root)?;
+        }
+    }
     let mut has_placements = canvases().any(crate::Canvas::has_free_placements);
     for plot in &root.plots {
         crate::operation::check()?;
@@ -1462,6 +1463,7 @@ pub(crate) fn render_single_plot_owned(
             crate::decorations::apply::apply_axes(
                 &plot.layers.as_ref().expect("standalone plot layers").axes,
                 plot,
+                Default::default(),
                 backend,
             )?;
             if let Some((layer, legend)) = legend {

@@ -83,6 +83,7 @@ pub(crate) fn apply_grid_with_extra(
 pub(crate) fn apply_axes(
     layer: &str,
     plan: &MeasuredPlotPlan,
+    omit: [crate::layout::panel::AxisOmissions; 2],
     backend: &mut dyn Backend,
 ) -> Result<(), Error> {
     if plan.result.decoration_mode != crate::spec::DecorationMode::Standard
@@ -100,7 +101,7 @@ pub(crate) fn apply_axes(
                 let axes = plan.result.axes.as_ref().ok_or_else(|| {
                     Error::Render("standard panel plan is missing immutable axes".into())
                 })?;
-                axes.draw(backend)
+                axes.draw_axes(backend, false, omit)
             })
         },
     )

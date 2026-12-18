@@ -113,6 +113,13 @@ impl<P> AxisTick<P> {
     }
 }
 
+/// Applied only during capture of a selected Canvas occurrence.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct AxisOmissions {
+    pub(crate) ticks: bool,
+    pub(crate) title: bool,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct AxisSystemPlan {
     pub(crate) component_visible: [bool; 2],
@@ -462,18 +469,22 @@ impl AxisSystemPlan {
         })
     }
 
-    pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<(), Error> {
-        self.draw_axes(backend, false)
-    }
-
-    pub(crate) fn draw_axes(&self, backend: &mut dyn Backend, matrix: bool) -> Result<(), Error> {
+    pub(crate) fn draw_axes(
+        &self,
+        backend: &mut dyn Backend,
+        matrix: bool,
+        omit: [AxisOmissions; 2],
+    ) -> Result<(), Error> {
         if let Some(frame) = &self.frame {
             for side in frame.sides.iter().flatten() {
                 backend.draw_line(side, &frame.style)?;
             }
         }
-        for (axis, reference) in [(&self.x_axis, AxisRef::X), (&self.y_axis, AxisRef::Y)] {
-            axis.draw_with_ticks(&reference, backend, None, matrix)?;
+        for ((axis, reference), mask) in [(&self.x_axis, AxisRef::X), (&self.y_axis, AxisRef::Y)]
+            .into_iter()
+            .zip(omit)
+        {
+            axis.draw_with_ticks(&reference, backend, None, matrix, mask)?;
         }
         Ok(())
     }
@@ -497,6 +508,7 @@ impl AxisSystemPlan {
     }
 }
 
+mod collection;
 mod grid;
 mod independent;
 pub(crate) use grid::{
@@ -556,15 +568,16 @@ impl FrozenAxisPlan {
     }
 
     fn draw(&self, reference: &AxisRef, backend: &mut dyn Backend) -> Result<(), Error> {
-        self.draw_with_ticks(reference, backend, None, false)
+        self.draw_with_ticks(reference, backend, None, false, AxisOmissions::default())
     }
 
     fn draw_with_ticks(
         &self,
         reference: &AxisRef,
         backend: &mut dyn Backend,
-        mut tick_owner: Option<&mut independent::TickOwnerEmitter<'_>>,
+        tick_owner: Option<&mut independent::TickOwnerEmitter<'_>>,
         matrix: bool,
+        omit: AxisOmissions,
     ) -> Result<(), Error> {
         let slot = |role| {
             if matrix {
@@ -576,8 +589,57 @@ impl FrozenAxisPlan {
         for &(role, size) in &self.hidden {
             backend.hidden_layout_text(slot(role), size)?;
         }
+        self.draw_tick_bands(backend, tick_owner, &slot, omit.ticks)?;
+        if let Some(style) = &self.break_style {
+            for mark in &self.break_marks {
+                backend.draw_line(mark, style)?;
+            }
+        }
+        if let Some((plan, placement)) = &self.title {
+            if omit.title {
+                backend.hidden_layout_text(slot(AxisText::Title), plan.style.font_size)?;
+            } else {
+                backend.draw_layout_text(slot(AxisText::Title), *placement, plan)?;
+            }
+        }
+        for (role, (plan, placement)) in &self.explanations {
+            if omit.ticks {
+                backend.hidden_layout_text(slot(*role), plan.style.font_size)?;
+            } else {
+                backend.draw_layout_text(slot(*role), *placement, plan)?;
+            }
+        }
+        if let Some((plan, placement)) = &self.temporal_context {
+            if omit.ticks {
+                return backend
+                    .hidden_layout_text(slot(AxisText::TimeContext), plan.style.font_size);
+            }
+            crate::elements::picking::draw_axis_text(
+                backend,
+                self.context_owner,
+                slot(AxisText::TimeContext),
+                plan,
+                *placement,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn draw_tick_bands(
+        &self,
+        backend: &mut dyn Backend,
+        mut tick_owner: Option<&mut independent::TickOwnerEmitter<'_>>,
+        slot: &impl Fn(AxisText) -> LayoutTextSlot,
+        omit: bool,
+    ) -> Result<(), Error> {
         for (index, tick) in self.ticks.iter().enumerate() {
             crate::operation::check()?;
+            if omit {
+                if let Some(size) = tick.label_size {
+                    backend.hidden_layout_text(slot(AxisText::Tick(index)), size)?;
+                }
+                continue;
+            }
             let has_visible_label = tick
                 .label
                 .as_ref()
@@ -611,6 +673,15 @@ impl FrozenAxisPlan {
         }
         for (index, seg, label) in &self.minor_ticks {
             crate::operation::check()?;
+            if omit {
+                if let Some((plan, _)) = label {
+                    backend.hidden_layout_text(
+                        slot(AxisText::MinorTick(*index)),
+                        plan.style.font_size,
+                    )?;
+                }
+                continue;
+            }
             let has_visible_label = label
                 .as_ref()
                 .is_some_and(|(plan, _)| !plan.lines.is_empty());
@@ -642,26 +713,6 @@ impl FrozenAxisPlan {
                 backend.end_pick_owner();
             }
             result?;
-        }
-        if let Some(style) = &self.break_style {
-            for mark in &self.break_marks {
-                backend.draw_line(mark, style)?;
-            }
-        }
-        if let Some((plan, placement)) = &self.title {
-            backend.draw_layout_text(slot(AxisText::Title), *placement, plan)?;
-        }
-        for (role, (plan, placement)) in &self.explanations {
-            backend.draw_layout_text(slot(*role), *placement, plan)?;
-        }
-        if let Some((plan, placement)) = &self.temporal_context {
-            crate::elements::picking::draw_axis_text(
-                backend,
-                self.context_owner,
-                slot(AxisText::TimeContext),
-                plan,
-                *placement,
-            )?;
         }
         Ok(())
     }

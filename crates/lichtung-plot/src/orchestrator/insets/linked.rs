@@ -71,6 +71,7 @@ pub(super) fn inherit(
     };
     if let Some(member) = &axis.canvas {
         panel.canvas_axes[side] = Some(crate::orchestrator::registration::CanvasAxisMember {
+            level: member.level,
             ordinal: member.ordinal,
             window: member.window,
             local: (edited || inherited).then(|| Box::new((spec, visible))),

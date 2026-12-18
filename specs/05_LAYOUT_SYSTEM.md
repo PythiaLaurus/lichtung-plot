@@ -3665,6 +3665,43 @@ Derive converted endpoints again from each layout attempt's primary window.
 `Domain` permits different primary mappings; `Ticks` also requires matching
 effective primary scales, directions and breaks.
 
+##### Collecting repeated Canvas axes
+
+`Canvas::collect_axes` and `Canvas::collect_axis_titles` take independent
+`layout::CollectAxes::{None,X,Y,Both}` policies. `get_collect_axes` and
+`get_collect_axis_titles` read back the declarations. Both default to `None`;
+setting either back to `None` restores that display on the next preparation.
+A policy belongs to the Canvas that declares the primary `range_group`,
+including groups of full paths through nested mounts. Equal data limits,
+identical pictures, or a shared title alone never establish a group.
+
+Collect only adjacent occupied single-cell Plot anchors in the accepted grid
+or split. Matching projected endpoints at the layout kernel's spatial precision
+are required down a column for X or across a row for Y; a nested edge must be
+exposed through each intervening mount. Gaps, vacant slots, spanning anchors,
+independent axes, partitions and free placements cannot bridge a run. The
+bottommost X or leftmost Y retains the complete tick display. Titles can also
+join consecutive collinear outer edges of equal projected length. Keep one
+outer copy of identical effective `Text`, or use the declaring Canvas's visible
+explicit title band. A Canvas title on its own does not collect anything.
+
+Use the effective shared or local tick policy, exact temporal bounds and display
+zone, projection, direction, breaks, units, formats and actual selected major
+and minor positions, text, visibility and explanatory context. Domain sharing
+alone leaves incompatible displays separate. Asking for a single explicit
+Canvas title over incompatible neighboring displays in the same range group
+fails with the group, axis, panel paths and reason. The existing `Ticks`
+declaration checks precede locator and formatter execution.
+
+Apply omissions once to the winning plan, without calling locators, formatters
+or transforms again. Collection does not reflow the page or change child
+declarations, scientific windows, grid-line anchors, frames, breaks, secondary
+axes or borrowed rulers. Collected text retains its own hidden metrics.
+`LayoutReport::axis_collections()` records actual connected groups only, with
+`AxisCollectionKind::{Ticks,Title}`, axis, surviving owner and member paths.
+The JSON `axis_collections` array is absent when none were collected. Frozen
+output retains the accepted display and groups.
+
 ##### Canvas align
 
 `Canvas::align(AxisRef, panels)` is the default both-edge plot-area alignment:

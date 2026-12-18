@@ -693,7 +693,7 @@ impl MatrixPayload {
                     Ok(())
                 })?;
                 with_mark_tag(backend, &PrimaryMarkTag::chrome(), |b| {
-                    cell.axes.draw_axes(b, true)
+                    cell.axes.draw_axes(b, true, Default::default())
                 })
             })?;
         }

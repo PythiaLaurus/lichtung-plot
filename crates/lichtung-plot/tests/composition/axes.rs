@@ -1,3 +1,4 @@
+mod collection;
 mod drawing;
 mod heatmap;
 mod rows;

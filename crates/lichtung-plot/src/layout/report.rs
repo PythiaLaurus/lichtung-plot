@@ -1267,6 +1267,7 @@ pub struct LayoutReport {
     grid_cells: std::sync::Arc<[GridCellReport]>,
     named_free_panels: std::sync::Arc<[(std::sync::Arc<str>, usize)]>,
     canvas_levels: std::sync::Arc<[FrozenCanvasLevelInfo]>,
+    axis_collections: Option<Arc<Vec<super::AxisCollection>>>,
     paint_order: std::sync::Arc<[PaintBatch]>,
     boundaries: Arc<PaintBoundaries>,
     index: Arc<LayoutReportIndex>,
@@ -1283,6 +1284,7 @@ impl Clone for LayoutReport {
             grid_cells: Arc::clone(&self.grid_cells),
             named_free_panels: Arc::clone(&self.named_free_panels),
             canvas_levels: Arc::clone(&self.canvas_levels),
+            axis_collections: self.axis_collections.clone(),
             paint_order: Arc::clone(&self.paint_order),
             boundaries: Arc::clone(&self.boundaries),
             index: Arc::clone(&self.index),
@@ -1300,6 +1302,7 @@ impl PartialEq for LayoutReport {
             && self.grid_cells == other.grid_cells
             && self.named_free_panels == other.named_free_panels
             && self.canvas_levels == other.canvas_levels
+            && self.axis_collections == other.axis_collections
             && self.paint_order == other.paint_order
             && self.boundaries == other.boundaries
     }
@@ -1311,8 +1314,8 @@ impl PartialEq for LayoutReport {
 )]
 impl std::fmt::Debug for LayoutReport {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("LayoutReport")
+        let mut report = formatter.debug_struct("LayoutReport");
+        report
             .field("label_repels", &self.label_repels)
             .field("viewport", &self.viewport)
             .field("root_padding", &self.root_padding)
@@ -1320,7 +1323,11 @@ impl std::fmt::Debug for LayoutReport {
             .field("nodes", &self.nodes)
             .field("grid_cells", &self.grid_cells)
             .field("named_free_panels", &self.named_free_panels)
-            .field("canvas_levels", &self.canvas_levels)
+            .field("canvas_levels", &self.canvas_levels);
+        if let Some(groups) = &self.axis_collections {
+            report.field("axis_collections", groups);
+        }
+        report
             .field("paint_order", &self.paint_order)
             .field("boundaries", &self.boundaries())
             .finish()
@@ -1344,6 +1351,7 @@ impl LayoutReport {
             grid_cells: grid_cells.into(),
             named_free_panels: std::sync::Arc::from([]),
             canvas_levels: std::sync::Arc::from([]),
+            axis_collections: None,
             paint_order: std::sync::Arc::from([]),
             boundaries: Arc::default(),
             index: Arc::default(),
@@ -1428,6 +1436,9 @@ impl LayoutReport {
             plan.frame.root_padding,
             plan.root_paint,
         );
+        if let MeasuredRootContent::Canvas(canvas) = &plan.content {
+            report.axis_collections = canvas.axis_collections();
+        }
         report.named_free_panels = named_free_panels.into();
         report.canvas_levels = canvas_levels.into();
         Ok(report)
@@ -1461,6 +1472,11 @@ impl LayoutReport {
     /// Empty for a standalone Plot.
     pub fn grid_cells(&self) -> &[GridCellReport] {
         &self.grid_cells
+    }
+
+    /// Actual connected primary-axis collections, including nested Canvases.
+    pub fn axis_collections(&self) -> &[super::AxisCollection] {
+        self.axis_collections.as_deref().map_or(&[], Vec::as_slice)
     }
 
     /// Actual closed drawing batches, in physical bottom-to-top paint order.

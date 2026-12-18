@@ -395,6 +395,8 @@ pub(crate) struct PreparedAxisSource {
 /// display seed is in exponents. Only a matching axis_in edit needs storage.
 #[derive(Debug, Default)]
 pub(crate) struct CanvasAxisMember {
+    /// The mounted Canvas that declared this group, even for a tree path.
+    pub(crate) level: usize,
     /// Unique within the coordinated Canvas batch, including all participating mounts.
     pub(crate) ordinal: usize,
     pub(crate) window: Option<crate::layout::RawWindow>,

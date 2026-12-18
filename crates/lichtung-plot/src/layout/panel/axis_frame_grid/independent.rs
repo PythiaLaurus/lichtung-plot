@@ -1526,8 +1526,13 @@ impl AxisPanelPlan {
             backend.draw_line(&self.spine, style)?;
         }
         let mut emitter = TickOwnerEmitter::new(panel, &self.reference, data, picking);
-        self.axis
-            .draw_with_ticks(&self.reference, backend, Some(&mut emitter), false)
+        self.axis.draw_with_ticks(
+            &self.reference,
+            backend,
+            Some(&mut emitter),
+            false,
+            super::AxisOmissions::default(),
+        )
     }
 
     pub(crate) fn requirements(
