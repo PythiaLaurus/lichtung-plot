@@ -194,11 +194,7 @@ fn accept(
 
 fn distinct(set: &FormattedSet) -> Result<bool> {
     let mut order = crate::data::source::collect_source((0..set.members.len()).map(Ok))?;
-    crate::data::source::sort_source_by(&mut order, |a, b| set.labels[*a].cmp(&set.labels[*b]))?;
-    Ok(order.windows(2).all(|pair| {
-        let (a, b) = (pair[0], pair[1]);
-        set.labels[a] != set.labels[b] || set.members[a].scientifically_equal(&set.members[b])
-    }))
+    super::set::labels_distinguish(&set.members, &set.labels, &mut order)
 }
 
 fn contextual(error: Error, info: &ContextInfo) -> Error {

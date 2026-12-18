@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use num_bigint::{BigInt, BigUint, Sign};
 
 use super::{certified::PowerFormatter, Log10Operand};
-use crate::numeric::decimal::{finite_operand, ExactDecimal, ResolvedFormat};
+use crate::numeric::decimal::{ExactDecimal, ResolvedFormat};
 use crate::numeric::operand::Operand;
 use crate::{Error, Result};
 
@@ -16,8 +16,7 @@ impl PowerFormatter {
         format: &ResolvedFormat<'_>,
     ) -> Result<Option<BigInt>> {
         let decimal = match value {
-            Operand::Binary64(bits) => finite_operand(f64::from_bits(*bits), format)?,
-            Operand::Integer(value) => ExactDecimal::integer(value, format)?,
+            Operand::Binary64(_) | Operand::Integer(_) => value.ordinary_decimal(format)?,
             Operand::PowerOfTen(bits) => {
                 let factor = ExactDecimal::effective_factor(format)?;
                 if factor.coefficient.bits() == 0 {
@@ -38,11 +37,8 @@ impl PowerFormatter {
         threshold: &ExactDecimal,
     ) -> Result<Ordering> {
         let bits = match value {
-            Operand::Binary64(bits) => {
-                return finite_operand(f64::from_bits(*bits), format)?.compare_abs(threshold);
-            }
-            Operand::Integer(value) => {
-                return ExactDecimal::integer(value, format)?.compare_abs(threshold);
+            Operand::Binary64(_) | Operand::Integer(_) => {
+                return value.ordinary_decimal(format)?.compare_abs(threshold);
             }
             Operand::Multiplicative(value) => {
                 return Self::compare_lattice(value, format, threshold);

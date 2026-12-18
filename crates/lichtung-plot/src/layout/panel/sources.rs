@@ -892,11 +892,7 @@ impl NumericTickPlan {
                 crate::numeric::profiles::format_operand(value, integral, precision, &mut formatter)
             }))?;
             let mut order = crate::data::source::collect_source((0..labels.len()).map(Ok))?;
-            crate::data::source::sort_source_by(&mut order, |a, b| labels[*a].cmp(&labels[*b]))?;
-            if order.windows(2).all(|pair| {
-                labels[pair[0]] != labels[pair[1]]
-                    || operands[pair[0]].scientifically_equal(&operands[pair[1]])
-            }) {
+            if crate::numeric::set::labels_distinguish(operands, &labels, &mut order)? {
                 source.precision = Some(u8::try_from(precision).expect("bounded precision"));
                 let ticks = Self::generated_ticks(positions, &labels)?;
                 let set = crate::numeric::set::FormattedSet {

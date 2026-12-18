@@ -373,18 +373,11 @@ impl NumericFormat {
                 crate::data::source::collect_source(distinct.iter().zip(&emission_scales).map(
                     |(value, scale)| self.format_scaled(value, digits, &mut formatter, scale),
                 ))?;
-            if adaptive || require_distinct {
-                crate::data::source::sort_source_by(&mut order, |a, b| {
-                    unique_labels[*a].cmp(&unique_labels[*b])
-                })?;
-                if order.windows(2).any(|pair| {
-                    let [a, b] = [pair[0], pair[1]];
-                    unique_labels[a] == unique_labels[b]
-                        && !distinct[a].scientifically_equal(&distinct[b])
-                }) && (!retain_collision || digits < max)
-                {
-                    continue;
-                }
+            if (adaptive || require_distinct)
+                && (!retain_collision || digits < max)
+                && !labels_distinguish(&distinct, &unique_labels, &mut order)?
+            {
+                continue;
             }
             order.fill(0);
             for &index in &occurrences {
@@ -418,6 +411,21 @@ impl NumericFormat {
         }
         Ok(None)
     }
+}
+
+pub(crate) fn labels_distinguish(
+    members: &[Operand],
+    labels: &[String],
+    order: &mut [usize],
+) -> Result<bool> {
+    crate::data::source::sort_source_by(order, |a, b| labels[*a].cmp(&labels[*b]))?;
+    for pair in order.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        if labels[a] == labels[b] && !members[a].scientifically_equal(&members[b])? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 struct MemberOrder {

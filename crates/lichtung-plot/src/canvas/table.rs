@@ -792,6 +792,17 @@ mod tests {
     }
 
     #[test]
+    fn adaptive_table_precision_compares_values_across_exact_representations() -> Result<()> {
+        use crate::formatting::NumericPrecision;
+        let format = crate::NumericFormat::default()
+            .precision(NumericPrecision::AdaptiveFractional { min: 0, max: 2 })?;
+        let table =
+            Plot::table([[Cell::new(1)], [Cell::new(1.0)]])?.table_value_format(0, format)?;
+        table.preflight()?;
+        Ok(())
+    }
+
+    #[test]
     fn column_formatter_receives_only_actual_body_operands_at_their_original_slots() -> Result<()> {
         use crate::formatting::{NumericIdentity, NumericOperand, NumericRole, NumericTarget};
         use crate::NumericFormat;

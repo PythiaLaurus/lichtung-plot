@@ -70,24 +70,46 @@ impl Operand {
             Self::PowerOfTen(_) | Self::Multiplicative(_) => false,
         }
     }
-    pub(crate) fn scientifically_equal(&self, other: &Self) -> bool {
-        self == other
-            || match (self, other) {
-                (Self::Binary64(a), Self::Binary64(b))
-                | (Self::PowerOfTen(a), Self::PowerOfTen(b)) => {
-                    a & !(1_u64 << 63) == 0 && b & !(1_u64 << 63) == 0
-                }
-                _ => false,
+    // Mixed columns can represent one number in different ways. Keep structural
+    // equality for occurrence identity, but compare original values for collisions.
+    pub(super) fn scientifically_equal(&self, other: &Self) -> Result<bool> {
+        if self == other {
+            return Ok(true);
+        }
+        match (self, other) {
+            (Self::Binary64(a), Self::Binary64(b)) | (Self::PowerOfTen(a), Self::PowerOfTen(b)) => {
+                Ok(a & !(1_u64 << 63) == 0 && b & !(1_u64 << 63) == 0)
             }
+            (Self::Integer(_), Self::Integer(_))
+            | (Self::PowerOfTen(_) | Self::Multiplicative(_), _)
+            | (_, Self::PowerOfTen(_) | Self::Multiplicative(_)) => Ok(false),
+            _ => {
+                let format = ResolvedFormat::default();
+                let a = self.ordinary_decimal(&format)?;
+                let b = other.ordinary_decimal(&format)?;
+                Ok((a.negative == b.negative || a.coefficient.bits() == 0)
+                    && a.compare_abs(&b)?.is_eq())
+            }
+        }
     }
+
+    pub(super) fn ordinary_decimal(&self, format: &ResolvedFormat<'_>) -> Result<ExactDecimal> {
+        match self {
+            Self::Binary64(bits) => super::decimal::finite_operand(f64::from_bits(*bits), format),
+            Self::Integer(value) => ExactDecimal::integer(value, format),
+            Self::PowerOfTen(_) | Self::Multiplicative(_) => Err(Error::Render(
+                "ordinary numeric conversion received a symbolic operand".into(),
+            )),
+        }
+    }
+
     pub(crate) fn format(
         &self,
         format: &ResolvedFormat<'_>,
         formatter: &mut PowerFormatter,
     ) -> Result<String> {
         match self {
-            Self::Binary64(bits) => super::decimal::format_finite(f64::from_bits(*bits), format),
-            Self::Integer(value) => ExactDecimal::integer(value, format)?.format(format),
+            Self::Binary64(_) | Self::Integer(_) => self.ordinary_decimal(format)?.format(format),
             Self::PowerOfTen(bits) => Ok(formatter
                 .format(
                     &Log10Operand::new(f64::from_bits(*bits), format.decimal_scale)?,
