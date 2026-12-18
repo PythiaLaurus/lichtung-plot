@@ -421,6 +421,7 @@ pub(crate) enum PlotInput {
         base: f64,
     },
     Drawing,
+    Table(crate::plots::table::TableData),
 }
 
 impl PlotInput {
@@ -453,7 +454,7 @@ impl PlotInput {
                 .get_at(0)
                 .map_or(0, |variable| variable.values.len()),
             Self::Waterfall { labels, .. } => labels.len(),
-            Self::Drawing => 0,
+            Self::Drawing | Self::Table(_) => 0,
         }
     }
 
@@ -505,7 +506,7 @@ impl PlotInput {
             } => Some(condition.name()),
             Self::Raincloud { input } => input.samples_input().map(|(category, _)| category.name()),
             Self::Beeswarm { value, .. } => Some(value.raw_name()),
-            Self::Matrix { .. } | Self::Drawing => None,
+            Self::Matrix { .. } | Self::Drawing | Self::Table(_) => None,
         }
     }
 
@@ -546,7 +547,8 @@ impl PlotInput {
             | Self::Density { .. }
             | Self::Qq { .. }
             | Self::Matrix { .. }
-            | Self::Drawing => None,
+            | Self::Drawing
+            | Self::Table(_) => None,
         }
     }
 

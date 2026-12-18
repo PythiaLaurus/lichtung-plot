@@ -114,9 +114,9 @@ edits separate them without live external child aliases. Plot Clone shares nativ
 values/Theme but may copy text, ticks and layer vectors; no general constant-cost
 configuration-copy claim is made.
 
-There are 25 scientific families plus the general 2D `Drawing` family (26
-`PlotKind` variants total). Matrix owns a native variable grid. Matrix and
-Marginal are Canvas-admissible but not generic-facetable. The other families
+There are 25 scientific families, the general 2D `Drawing` family, and
+the layout-only `Table` family. Matrix owns a native variable grid. Table,
+Matrix and Marginal are Canvas-admissible but not generic-facetable. The other families
 retain their sealed capabilities and data-dependent restrictions. A Canvas
 anchor can own a Plot's native row partition. Its observed producers join
 the enclosing operation's registry and retain the same declaration and
@@ -130,6 +130,14 @@ editing contract match the requested `kind::ExactFamily`. This moves
 the same description, including bindings and element identities, without
 preparing the plot or running callbacks. Enabling Drawing edits on a scientific
 plot does not change that check.
+
+A `Plot<kind::Table>` owns its cells independently of scientific layers.
+It has no primary layer, axis pair or `IntoDrawing` capability. Hand-authored
+body addresses are zero-based positions; row and column headers have separate
+addresses. Each snapshot keeps a typed scalar and its source apart from
+display text, padding and span. Value replacement captures a new source.
+Holes and covered positions cannot be edited as existing cells; inserting a
+span cannot displace another anchor, including a missing or empty-string cell.
 
 A Matrix with regional rules has marker `kind::MappedMatrix` and keeps
 `PlotKind::Matrix`. Its fallible member-edit contract also covers `corner`:

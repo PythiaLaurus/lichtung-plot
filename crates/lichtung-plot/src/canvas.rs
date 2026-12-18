@@ -1500,7 +1500,7 @@ fn validate_header_overlap(
 }
 
 /// Sparse per-axis track declarations shared across Canvas clones until edited.
-#[derive(Clone, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct TrackDeclarations {
     entries: Option<Arc<Vec<(usize, crate::layout::TrackSize)>>>,
 }
@@ -1518,7 +1518,7 @@ impl TrackDeclarations {
         self.entries.as_deref().map_or(&[], Vec::as_slice)
     }
 
-    fn get(&self, index: usize) -> Option<crate::layout::TrackSize> {
+    pub(crate) fn get(&self, index: usize) -> Option<crate::layout::TrackSize> {
         let entries = self.entries.as_deref()?;
         let position = entries
             .binary_search_by_key(&index, |&(entry, _)| entry)
@@ -1545,7 +1545,7 @@ impl TrackDeclarations {
             .ok_or_else(|| Error::Render(format!("{owner}: shared declaration storage").into()))
     }
 
-    fn declare(
+    pub(crate) fn declare(
         &mut self,
         index: usize,
         size: crate::layout::TrackSize,

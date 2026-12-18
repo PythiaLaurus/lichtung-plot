@@ -1605,6 +1605,11 @@ impl<K: crate::kind::Marker> Plot<K> {
         item: impl TryInto<crate::layout::PlotComponent, Error: Into<crate::Error>>,
     ) -> crate::Result<Self> {
         use super::description::PlotComponentKind;
+        if self.kind() == crate::spec::PlotKind::Table {
+            return Err(crate::Error::Data(
+                "Table cannot host plot components".into(),
+            ));
+        }
         let component = item.try_into().map_err(Into::into)?;
         let context = match &component.kind {
             PlotComponentKind::GridLines { .. } => "GridLines",

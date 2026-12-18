@@ -43,6 +43,20 @@ impl sealed::Sealed for Any {
 }
 impl Marker for Any {}
 
+/// A native table owns layout cells, without scientific layers or axes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Table;
+
+impl sealed::Sealed for Table {
+    fn into_erased(plot: crate::Plot<Self>) -> crate::Plot<Any> {
+        plot.erase()
+    }
+}
+impl Marker for Table {}
+impl ExactFamily for Table {
+    const KIND: crate::plots::PlotKind = crate::plots::PlotKind::Table;
+}
+
 macro_rules! markers {
     ($($name:ident => $documentation:literal),+ $(,)?) => {
         $(

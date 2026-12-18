@@ -1,0 +1,265 @@
+//! Positional table construction and consuming cell edits.
+
+use super::Plot;
+use crate::{
+    input::PlotInput,
+    kind::Table,
+    layout::{TrackSize, TrackSizeKind},
+    plots::{
+        table::{Cells, TableData},
+        Cell, CellValue,
+    },
+    Error, Result,
+};
+use std::sync::Arc;
+
+impl Plot {
+    /// Construct a rectangular table in row order. Use `Cell` for mixed types.
+    pub fn table<R, C>(rows: impl IntoIterator<Item = R>) -> Result<Plot<Table>>
+    where
+        R: IntoIterator<Item = C>,
+        C: Into<Cell>,
+    {
+        let mut body = Cells::default();
+        let mut width = None;
+        let mut height = 0;
+        for (row, values) in rows.into_iter().enumerate() {
+            let mut count = 0;
+            for (column, value) in values.into_iter().enumerate() {
+                let cell = value.into();
+                // Every slot of a rectangular input is a real cell, including nulls.
+                if cell.get_span() != (1, 1) {
+                    return Err(Error::Data(format!("table body ({row}, {column}) cannot span a dense input; use table_empty").into()));
+                }
+                body.set((row, column), cell, (row + 1, column + 1), "table body")?;
+                count += 1;
+            }
+            let expected = width.get_or_insert(count);
+            if *expected != count {
+                return Err(Error::Data(
+                    format!("table row {row} contains {count} columns, expected {expected}").into(),
+                ));
+            }
+            height += 1;
+        }
+        let mut data = TableData::empty(height, width.unwrap_or_default())?;
+        data.body = Arc::new(body);
+        Ok(Self::new(PlotInput::Table(data)))
+    }
+
+    /// Declare an initially unoccupied body. Headers live outside this shape.
+    pub fn table_empty(rows: usize, columns: usize) -> Result<Plot<Table>> {
+        Ok(Self::new(PlotInput::Table(TableData::empty(
+            rows, columns,
+        )?)))
+    }
+}
+
+impl Plot<Table> {
+    fn table_data(&self) -> &TableData {
+        let PlotInput::Table(data) = self.description.input_ref() else {
+            unreachable!("exact Table marker")
+        };
+        data
+    }
+
+    fn table_mut(&mut self) -> &mut TableData {
+        let PlotInput::Table(data) = Arc::make_mut(&mut self.description.payload_mut().input)
+        else {
+            unreachable!("exact Table marker")
+        };
+        data
+    }
+
+    /// Number of body rows and columns, including holes.
+    pub fn table_shape(&self) -> (usize, usize) {
+        self.table_data().shape
+    }
+
+    /// Read an independent snapshot at a zero-based body anchor.
+    pub fn cell(&self, row: usize, column: usize) -> Result<Cell> {
+        let data = self.table_data();
+        if row >= data.shape.0 || column >= data.shape.1 {
+            return Err(Error::Data(
+                format!(
+                    "table body ({row}, {column}) outside shape {:?}",
+                    data.shape
+                )
+                .into(),
+            ));
+        }
+        data.body.get((row, column), "table body")
+    }
+
+    /// Insert or replace one body anchor, without overwriting any other cell.
+    pub fn set_cell(mut self, row: usize, column: usize, cell: impl Into<Cell>) -> Result<Self> {
+        let data = self.table_mut();
+        Arc::make_mut(&mut data.body).set((row, column), cell.into(), data.shape, "table body")?;
+        Ok(self)
+    }
+
+    /// Change only an existing anchor's scalar and value source.
+    pub fn set_cell_value(
+        self,
+        row: usize,
+        column: usize,
+        value: impl Into<CellValue>,
+    ) -> Result<Self> {
+        let cell = self.cell(row, column)?.with_value(value);
+        self.set_cell(row, column, cell)
+    }
+
+    /// Set all column headers, one per body column.
+    pub fn column_headers(
+        mut self,
+        values: impl IntoIterator<Item = impl Into<Cell>>,
+    ) -> Result<Self> {
+        let data = self.table_mut();
+        data.column_headers = headers(values, data.shape.1, true)?;
+        Ok(self)
+    }
+
+    /// Set all row headers, one per body row.
+    pub fn row_headers(
+        mut self,
+        values: impl IntoIterator<Item = impl Into<Cell>>,
+    ) -> Result<Self> {
+        let data = self.table_mut();
+        data.row_headers = headers(values, data.shape.0, false)?;
+        Ok(self)
+    }
+
+    /// Read a column header at its anchor.
+    pub fn column_header(&self, column: usize) -> Result<Cell> {
+        self.table_data()
+            .column_headers
+            .get((0, column), "column header")
+    }
+
+    /// Read a row header at its anchor.
+    pub fn row_header(&self, row: usize) -> Result<Cell> {
+        self.table_data().row_headers.get((row, 0), "row header")
+    }
+
+    /// Insert or replace a column header. It may span adjacent columns.
+    pub fn set_column_header(mut self, column: usize, cell: impl Into<Cell>) -> Result<Self> {
+        let data = self.table_mut();
+        Arc::make_mut(&mut data.column_headers).set(
+            (0, column),
+            cell.into(),
+            (1, data.shape.1),
+            "column header",
+        )?;
+        Ok(self)
+    }
+
+    /// Insert or replace a row header. It may span adjacent rows.
+    pub fn set_row_header(mut self, row: usize, cell: impl Into<Cell>) -> Result<Self> {
+        let data = self.table_mut();
+        Arc::make_mut(&mut data.row_headers).set(
+            (row, 0),
+            cell.into(),
+            (data.shape.0, 1),
+            "row header",
+        )?;
+        Ok(self)
+    }
+
+    /// Set a body column's Grid policy, shared with column headers.
+    pub fn column_track(mut self, column: usize, size: TrackSize) -> Result<Self> {
+        check_track(column, self.table_shape().1, size, "table column")?;
+        self.table_mut()
+            .columns
+            .declare(column, size, "table column")?;
+        Ok(self)
+    }
+
+    /// Explicit sizing policy for the given column.
+    pub fn get_column_track(&self, column: usize) -> Option<TrackSize> {
+        self.table_data().columns.get(column)
+    }
+
+    /// Set a body row's Grid policy, shared with row headers.
+    pub fn row_track(mut self, row: usize, size: TrackSize) -> Result<Self> {
+        check_track(row, self.table_shape().0, size, "table row")?;
+        self.table_mut().rows.declare(row, size, "table row")?;
+        Ok(self)
+    }
+
+    /// Explicit sizing policy for the given row.
+    pub fn get_row_track(&self, row: usize) -> Option<TrackSize> {
+        self.table_data().rows.get(row)
+    }
+}
+
+fn check_track(index: usize, count: usize, size: TrackSize, owner: &str) -> Result<()> {
+    if index >= count {
+        return Err(Error::Data(
+            format!("{owner} {index} outside {count} tracks").into(),
+        ));
+    }
+    if matches!(size.kind(), TrackSizeKind::Aspect { .. }) {
+        return Err(Error::Data(
+            format!("{owner} {index} cannot use an aspect track").into(),
+        ));
+    }
+    Ok(())
+}
+
+fn headers(
+    values: impl IntoIterator<Item = impl Into<Cell>>,
+    expected: usize,
+    columns: bool,
+) -> Result<Arc<Cells>> {
+    let mut cells = Cells::default();
+    let mut count = 0;
+    let owner = if columns {
+        "column header"
+    } else {
+        "row header"
+    };
+    for (i, value) in values.into_iter().enumerate() {
+        let (at, shape) = if columns {
+            ((0, i), (1, expected))
+        } else {
+            ((i, 0), (expected, 1))
+        };
+        cells.set(at, value.into(), shape, owner)?;
+        count += 1;
+    }
+    if count != expected {
+        return Err(Error::Data(
+            format!("table has {count} {owner}s, expected {expected}").into(),
+        ));
+    }
+    Ok(Arc::new(cells))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edits_preserve_anchor_and_presentation_but_replace_scalar_source() -> Result<()> {
+        let original = Plot::table_empty(3, 3)?
+            .set_cell(1, 0, Cell::missing().display("pending").span(1, 2)?)?
+            .set_cell(0, 2, Cell::new("").span(3, 1)?)?;
+        let old = original.cell(1, 0)?;
+        let edited = original
+            .clone()
+            .set_cell_value(1, 0, 9_007_199_254_740_993_u64)?;
+        let new = edited.cell(1, 0)?;
+        assert_ne!(new.source(), old.source());
+        assert_eq!(new.get_display(), old.get_display());
+        assert_eq!(new.get_span(), (1, 2));
+        assert_eq!(original.cell(1, 0)?.value(), &CellValue::Missing);
+        assert_eq!(
+            new.value(),
+            &CellValue::Integer(9_007_199_254_740_993_u64.into())
+        );
+        assert!(original.clone().set_cell_value(0, 0, 0).is_err());
+        assert!(original.clone().set_cell_value(1, 1, 0).is_err());
+        assert!(original.set_cell(1, 0, Cell::new(0).span(1, 3)?).is_err());
+        Ok(())
+    }
+}

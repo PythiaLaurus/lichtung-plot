@@ -999,7 +999,7 @@ fn prepare_overlay_registration<'src>(
                 marks,
             });
         }
-        PlotKind::Marginal | PlotKind::Matrix | PlotKind::Drawing => {
+        PlotKind::Table | PlotKind::Marginal | PlotKind::Matrix | PlotKind::Drawing => {
             return Err(Error::Data(
                 format!(
                     "scientific overlay layer expected a single-panel scientific family, got {}",

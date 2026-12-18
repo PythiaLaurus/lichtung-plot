@@ -385,7 +385,7 @@ pub(crate) fn active_primary_children_in(
             out.push((R::ReferenceLine, None, 0));
             out.push((R::DataLabel, None, 0));
         }
-        PlotKind::Drawing => {}
+        PlotKind::Drawing | PlotKind::Table => {}
     }
     out
 }

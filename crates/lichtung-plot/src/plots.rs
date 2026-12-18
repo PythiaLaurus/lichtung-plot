@@ -31,6 +31,8 @@ pub use qq::ProbabilityPlotResult;
 pub(crate) mod regression;
 pub(crate) mod scatter;
 pub(crate) mod shared_x;
+pub(crate) mod table;
+pub use table::{Cell, CellValue};
 pub(crate) mod violin;
 pub(crate) mod waterfall;
 

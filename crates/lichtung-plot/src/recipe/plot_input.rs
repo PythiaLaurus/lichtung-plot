@@ -987,6 +987,9 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             fields.insert("base", base.encode());
             Ok(group_record("deltas", fields))
         }
+        PlotInput::Table(_) => Err(crate::Error::Data(
+            "Table input has no recipe declaration".into(),
+        )),
         PlotInput::Drawing => Ok(group_record("blank", fields)),
     }
 }

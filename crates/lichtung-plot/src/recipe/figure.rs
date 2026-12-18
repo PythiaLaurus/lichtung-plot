@@ -29,6 +29,7 @@ macro_rules! families {
             pub(crate) fn from_description(description:crate::builder::PlotDescription) -> Self {
                 let mapped = description.payload.has_mounted_panels();
                 match description.kind() {
+                    PlotKind::Table => unreachable!("Table has no recipe input mode"),
                     $($(PlotKind::$family if mapped =>
                         Self::$mapped(Plot::from_recipe_description(description)),)?
                       PlotKind::$family=>Self::$family(Plot::from_recipe_description(description)),)+

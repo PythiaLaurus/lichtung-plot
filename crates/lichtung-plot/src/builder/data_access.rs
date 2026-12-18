@@ -1013,7 +1013,7 @@ impl<'a> RoleInventory<'a> {
                 self.category(Role::Category, labels);
                 self.numeric(Role::Delta, deltas);
             }
-            PlotInput::Drawing => {}
+            PlotInput::Drawing | PlotInput::Table(_) => {}
         }
     }
 

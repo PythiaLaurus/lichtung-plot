@@ -330,6 +330,9 @@ pub(crate) fn prepare_plot_registration(
         .scope
         .numeric_binding(panel.source, &panel.row_source, operation)?;
     let family = match source.kind() {
+        PlotKind::Table => {
+            return Err(crate::Error::Data("Table is not a scientific layer".into()))
+        }
         PlotKind::Matrix => {
             let (marks, axes, hues) = crate::plots::matrix::prepare_axes(
                 source,
@@ -1028,6 +1031,9 @@ pub(crate) fn prepare_registered(
                 conditions: conditions.as_deref(),
             };
             let family = match source.kind() {
+                PlotKind::Table => {
+                    return Err(crate::Error::Data("Table is not a scientific layer".into()))
+                }
                 PlotKind::Drawing => PreparedFamily::Drawing(crate::plots::drawing::prepare(
                     source,
                     [data.primary_input(0), data.primary_input(1)],
@@ -1530,6 +1536,7 @@ fn prepare(
     let windows = inputs.map(|input| input.window.map(crate::layout::RawWindow::pair));
     let mut categories: [Option<Vec<CategoryEntry>>; 2] = [None, None];
     let mut ranges = match chart.kind() {
+        PlotKind::Table => return Err(crate::Error::Data("Table has no scientific ranges".into())),
         PlotKind::Drawing => {
             let owned;
             let marks = if let Some(PreparedFamily::Drawing(marks)) = family {

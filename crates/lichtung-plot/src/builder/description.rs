@@ -2121,11 +2121,11 @@ impl PlotDescription {
                 bar_point_layer_slots: Vec::new(),
                 added_layers: Vec::new(),
                 next_added_slot: 0,
-                primary_present: kind != PlotKind::Drawing,
+                primary_present: !matches!(kind, PlotKind::Drawing | PlotKind::Table),
                 primary_visible: None,
                 drawing_editable: kind == PlotKind::Drawing,
                 primary_child_ids: crate::elements::model::PrimaryChildIds::seed_for_kind(kind),
-                layer_draw_order: if kind == PlotKind::Drawing {
+                layer_draw_order: if matches!(kind, PlotKind::Drawing | PlotKind::Table) {
                     Vec::new()
                 } else {
                     vec![crate::elements::LayerSlot::Primary]
@@ -2512,6 +2512,11 @@ impl PlotDescription {
         mut content: AddedLayerContent,
         mounted: Option<&crate::layout::FacetCell>,
     ) -> crate::Result<usize> {
+        if self.kind() == PlotKind::Table {
+            return Err(crate::Error::Data(
+                "Table cannot host scientific layers".into(),
+            ));
+        }
         if let AddedLayerContent::Authored(layer) = &mut content {
             crate::elements::ops::path_text::bind_layer(self, layer)?;
         }
@@ -3187,7 +3192,8 @@ pub(crate) const fn primary_single_point_role(
         | PlotKind::StackedBar
         | PlotKind::StackedHorizontalBar
         | PlotKind::Waterfall
-        | PlotKind::Drawing => None,
+        | PlotKind::Drawing
+        | PlotKind::Table => None,
     }
 }
 

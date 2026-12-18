@@ -2255,7 +2255,7 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::ReferenceLine, None, 0),
             (R::DataLabel, None, 0),
         ],
-        K::Drawing => &[],
+        K::Drawing | K::Table => &[],
     }
 }
 

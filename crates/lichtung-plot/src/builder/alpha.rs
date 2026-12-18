@@ -269,7 +269,8 @@ impl PlotDescription {
                 | K::StackedBar
                 | K::StackedHorizontalBar
                 | K::Waterfall
-                | K::Drawing => AlphaRoleOwnership::None,
+                | K::Drawing
+                | K::Table => AlphaRoleOwnership::None,
             },
             AlphaTarget::Line => match self.kind {
                 K::Histogram | K::Density => AlphaRoleOwnership::SingleRole(R::DensityCurve),
@@ -293,7 +294,8 @@ impl PlotDescription {
                 | K::Matrix
                 | K::Beeswarm
                 | K::Waterfall
-                | K::Drawing => AlphaRoleOwnership::None,
+                | K::Drawing
+                | K::Table => AlphaRoleOwnership::None,
             },
             AlphaTarget::Fill => match self.kind {
                 K::Histogram => AlphaRoleOwnership::SingleRole(R::Bin),
@@ -319,7 +321,8 @@ impl PlotDescription {
                 | K::Forest
                 | K::Dumbbell
                 | K::Beeswarm
-                | K::Drawing => AlphaRoleOwnership::None,
+                | K::Drawing
+                | K::Table => AlphaRoleOwnership::None,
             },
         }
     }
@@ -390,7 +393,8 @@ impl PlotDescription {
                 | K::Matrix
                 | K::Beeswarm
                 | K::Waterfall
-                | K::Drawing => None,
+                | K::Drawing
+                | K::Table => None,
             },
             AlphaTarget::Fill => match self.kind {
                 K::Histogram => Some((AlphaUnitKind::Bin, Vec::new())),
@@ -416,7 +420,8 @@ impl PlotDescription {
                 | K::Forest
                 | K::Dumbbell
                 | K::Beeswarm
-                | K::Drawing => None,
+                | K::Drawing
+                | K::Table => None,
             },
         }
     }

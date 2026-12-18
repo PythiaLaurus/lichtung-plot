@@ -23,6 +23,7 @@ mod matrix;
 pub(crate) mod mount;
 mod panel_selection;
 mod panel_themes;
+mod table;
 mod text_clear;
 mod text_layout;
 
@@ -1163,6 +1164,11 @@ impl<K: crate::kind::Marker> Plot<K> {
         content: impl Into<crate::elements::ElementSnapshot>,
         options: crate::elements::Overlay,
     ) -> crate::Result<Self> {
+        if self.kind() == PlotKind::Table {
+            return Err(crate::Error::Data(
+                "Table cannot host scientific layers".into(),
+            ));
+        }
         let ordinal = self.description.added_layers_spec().len();
         let mut item = content
             .into()
@@ -1230,6 +1236,11 @@ impl<K: crate::kind::Marker> Plot<K> {
         other: Plot<L>,
         mut options: crate::elements::Overlay,
     ) -> crate::Result<Self> {
+        if self.kind() == PlotKind::Table || other.kind() == PlotKind::Table {
+            return Err(crate::Error::Data(
+                "Table cannot participate in scientific overlays".into(),
+            ));
+        }
         let mut source = other.into_description();
         if let Some(region) = &options.source_region {
             if let Some(cell) = source.matrix_child(region)? {

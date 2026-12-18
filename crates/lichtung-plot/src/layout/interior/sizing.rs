@@ -209,6 +209,9 @@ pub(crate) fn body_preference(
 ) -> Result<(f64, f64), Error> {
     use super::{InteriorRoute, SpecializedGrid};
     let preference = match InteriorRoute::classify(plot.kind()) {
+        InteriorRoute::SpecializedGrid(SpecializedGrid::Table) => {
+            return Err(Error::Data("Table owns its grid preferences".into()))
+        }
         InteriorRoute::StandardCoordinate(_) => {
             let preference = super::preference::mark_preference(
                 registered.expect("prepared standard preference"),

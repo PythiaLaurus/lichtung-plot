@@ -827,7 +827,7 @@ pub(super) fn numeric_axes(chart: &PlotDescription, kind: PlotKind) -> [bool; 2]
         | PlotKind::Boxplot
         | PlotKind::Violin
         | PlotKind::Raincloud => (false, true),
-        PlotKind::Heatmap | PlotKind::Matrix => (false, false),
+        PlotKind::Table | PlotKind::Heatmap | PlotKind::Matrix => (false, false),
     };
     [
         base_x && chart.temporal_axis_kind(true).is_none(),

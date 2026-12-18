@@ -133,6 +133,13 @@ impl PlotDescription {
         rect: crate::layout::LayoutRect,
         options: InsetOptions,
     ) -> Result<()> {
+        if self.kind() == crate::spec::PlotKind::Table
+            || child.kind() == crate::spec::PlotKind::Table
+        {
+            return Err(Error::Data(
+                "Table requires a layout panel, not a scientific inset".into(),
+            ));
+        }
         let mut slot = self.next_inset_slot();
         let mut regions = std::collections::BTreeMap::new();
         let target = if self.matrix_variables().is_some()

@@ -798,7 +798,7 @@ impl AxisDomainKind {
     }
 }
 
-/// Determine `[x_domain, y_domain]` for any [`PlotDescription`] across all 26 `PlotKind`s.
+/// Determine `[x_domain, y_domain]` for any [`PlotDescription`] across all `PlotKind`s.
 pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind; 2] {
     match desc.input_ref() {
         PlotInput::Scatter { x, y }
@@ -841,6 +841,7 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
             AxisDomainKind::Categorical { reversed: false },
             AxisDomainKind::Categorical { reversed: true },
         ],
+        PlotInput::Table(_) => [AxisDomainKind::None; 2],
         PlotInput::Drawing => drawing_axis_domain_kinds(desc),
     }
 }

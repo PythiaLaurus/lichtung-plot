@@ -61,7 +61,7 @@ macro_rules! interior_routes {
 interior_routes! {
     StandardCoordinate { Scatter, Line, Trajectory, LinePath, Histogram, Density, Qq, Regression },
     OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Interaction },
-    SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing },
+    SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
 }
 
 impl InteriorRoute {
@@ -149,6 +149,9 @@ pub(crate) fn measure(
         InteriorRoute::SpecializedGrid(SpecializedGrid::Waterfall) => {
             crate::plots::waterfall::measure(context, request)
         }
+        InteriorRoute::SpecializedGrid(SpecializedGrid::Table) => {
+            unreachable!("tables have no scientific registration")
+        }
         InteriorRoute::SpecializedGrid(SpecializedGrid::Drawing) => {
             crate::plots::drawing::measure(context, request)
         }
@@ -223,7 +226,10 @@ pub(crate) fn measure_for_test(
 
 /// Composition support is independent of the child's interior route.
 pub(crate) fn validate_facet_child(plot: &crate::builder::PlotDescription) -> Result<(), Error> {
-    if matches!(plot.kind(), PlotKind::Matrix | PlotKind::Marginal) {
+    if matches!(
+        plot.kind(),
+        PlotKind::Matrix | PlotKind::Marginal | PlotKind::Table
+    ) {
         return Err(Error::Render(
             format!(
                 "{:?} manages its own panels and cannot be nested in generic faceting",
@@ -307,6 +313,7 @@ impl PlotDescription {
     ) -> Result<(f64, f64), Error> {
         let mut minimum = self.intrinsic_axes_minimum(registered, intrinsic, operation, theme)?;
         let mark = match self.kind() {
+            PlotKind::Table => return Err(Error::Data("Table has no scientific marks".into())),
             PlotKind::Scatter => Some(crate::plots::scatter::intrinsic_body_minimum(
                 self, registered, theme,
             )?),

@@ -731,7 +731,7 @@ impl PlotDescription {
                 .samples_input()
                 .map(|(category, _)| DataColumn::Category(category)),
             PlotInput::Beeswarm { value, .. } => Some(DataColumn::Numeric(value)),
-            PlotInput::Drawing | PlotInput::Matrix { .. } => None,
+            PlotInput::Drawing | PlotInput::Table(_) | PlotInput::Matrix { .. } => None,
         }
     }
 
@@ -773,6 +773,7 @@ impl PlotDescription {
             }
             PlotInput::Heatmap { y, .. } => Some(DataColumn::Category(y)),
             PlotInput::Drawing
+            | PlotInput::Table(_)
             | PlotInput::Histogram { .. }
             | PlotInput::Density { .. }
             | PlotInput::Qq { .. }
@@ -960,7 +961,7 @@ impl PlotDescription {
             PlotInput::Waterfall { labels, deltas, .. } => {
                 vec![DataColumn::Category(labels), DataColumn::Numeric(deltas)]
             }
-            PlotInput::Drawing => Vec::new(),
+            PlotInput::Drawing | PlotInput::Table(_) => Vec::new(),
         };
         columns.extend(self.payload.series.iter().map(DataColumn::Category));
         columns.extend(self.payload.hue.iter().map(DataColumn::Category));
