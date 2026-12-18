@@ -1261,6 +1261,32 @@ fn registered_facet<'a>(
     Ok(None)
 }
 
+/// A composition can borrow from a Plot directly. Use its actual producers
+/// and registered children, including sparse inset declaration slots.
+pub(crate) fn borrowed_plot_slot(
+    plots: &[PlotRegistration<'_>],
+    composition: &crate::orchestrator::root::PreparedComposition,
+    insets: &crate::orchestrator::insets::PreparedInsets,
+    path: &crate::layout::PanelPath,
+    fail: &impl Fn(&str) -> Error,
+) -> Result<usize> {
+    use crate::{layout::PanelStep, orchestrator::root::PreparedComposition};
+    let (id, tail) = match (composition, path.steps()) {
+        (PreparedComposition::Single { plot_id }, steps) => (plot_id, steps),
+        (PreparedComposition::Facets(grid), [PanelStep::Facet(key), tail @ ..]) => {
+            key.require_raw_levels("borrowed axis")?;
+            let id = registered_facet(plots, grid, key)?
+                .ok_or_else(|| fail("no occupied facet panel for this original key"))?;
+            (id, tail)
+        }
+        _ => return Err(fail("requires a single occupied panel")),
+    };
+    if tail.is_empty() {
+        return Ok(id.slot);
+    }
+    borrowed_inset(plots, insets, id, tail)?.source_slot(plots, &[], fail)
+}
+
 fn borrowed_inset<'a>(
     plots: &[PlotRegistration<'_>],
     insets: &crate::orchestrator::insets::PreparedInsets,

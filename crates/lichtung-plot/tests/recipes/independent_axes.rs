@@ -2,7 +2,7 @@ use lichtung_plot::{
     composition::{CompositionPlan, ImageAsset, Placement},
     coordinates::{Axis, AxisOptions, AxisRef, MajorTicks, MinorTicks, Ticks},
     data::{Date, DateValues, RawKey, RawKeyValues},
-    layout::ReservedSlot,
+    layout::{LayoutRect, PanelPath, ReservedSlot},
     output::Format,
     recipe::{Bindings, CanvasRecipeScope, Recipe, RecipeFigure},
     Canvas, FormulaBox, NumericValues, Plot, Result, Text, TextRun,
@@ -124,7 +124,35 @@ fn axis_bindings_retrain_automatic_order_but_enforce_an_authored_order() -> Resu
 }
 
 #[test]
-fn borrowed_grid_and_composition_bands_use_the_actual_named_supplier() -> Result<()> {
+fn borrowed_grid_and_composition_bands_use_the_actual_supplier() -> Result<()> {
+    let x = NumericValues::new("x", [1., 3.]);
+    let y = NumericValues::new("y", [3., 1.]);
+    let outer = Plot::scatter(x.clone(), y.clone()).size(1140, 780);
+    let ticks = Ticks::major(&Axis::from_panel(PanelPath::root(), AxisRef::X));
+    let boxed = Placement::boxed(ticks, (30., 650., 950., 100.))?;
+    CompositionPlan::new(&outer, [boxed])?
+        .get_recipe()?
+        .check_with([("base_x", &x), ("base_y", &y)])?;
+
+    // Only the inset enables minor ticks. Looking up the parent instead
+    // would reject a valid recipe, and a missing child must not fall back.
+    let child = Plot::scatter(x.clone(), y.clone()).x_minor_ticks(MinorTicks::positions([2.])?);
+    let outer = outer.inset(child, LayoutRect::fraction(0.32, 0.15, 0.54, 0.52)?)?;
+    let check = |slot| {
+        let ticks = Ticks::minor(&Axis::from_panel(PanelPath::root().inset(slot), AxisRef::X));
+        CompositionPlan::new(&outer, [Placement::boxed(ticks, (30., 650., 950., 100.))?])?
+            .get_recipe()?
+            .check_with([
+                ("base_x", &x),
+                ("base_y", &y),
+                ("base_inset_0_x", &x),
+                ("base_inset_0_y", &y),
+            ])
+    };
+    check(0)?;
+    let error = check(1).unwrap_err();
+    assert!(error.to_string().contains("inset panel"), "{error}");
+
     let source = Plot::line(
         NumericValues::new("x", [0., 10.]),
         NumericValues::new("y", [1., 2.]),

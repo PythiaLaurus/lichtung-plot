@@ -247,16 +247,18 @@ pub(crate) fn check_plot_with_axes(
         return Ok(());
     }
     let operation = crate::font::canonical::OperationContext::new();
-    let (mut registry, _) = crate::plots::shared_x::prepare_plot(source, &operation, &appearance)?;
+    let (mut registry, composition) =
+        crate::plots::shared_x::prepare_plot(source, &operation, &appearance)?;
     crate::layout::interior::guide::validate_categorical_scale(
         source,
         &registry.panels,
         &appearance,
         None,
     )?;
+    let parent_count = registry.panels.len();
+    let mut insets = crate::orchestrator::insets::PreparedInsets::default();
     if source.has_scientific_children() {
-        let mut insets = crate::orchestrator::insets::PreparedInsets::default();
-        for slot in 0..registry.panels.len() {
+        for slot in 0..parent_count {
             crate::orchestrator::insets::prepare_children(
                 slot,
                 &mut registry,
@@ -271,6 +273,15 @@ pub(crate) fn check_plot_with_axes(
             .iter()
             .any(|panel| !panel.source.grid_lines_spec().is_empty())
     {
+        // Child guides were prepared by their own owners during registration.
+        let parents = &mut registry.panels[..parent_count];
+        if source.has_facets() {
+            crate::orchestrator::prepare_discrete_guide(source, &appearance, parents, &operation)?;
+        } else {
+            crate::layout::interior::guide::prepare_discrete_guides(
+                source, parents, &operation, None, None,
+            )?;
+        }
         let mut plots = registry.finish()?;
         crate::layout::panel::validate_local_grid_lines(&mut plots)?;
         for axis in axes {
@@ -284,14 +295,12 @@ pub(crate) fn check_plot_with_axes(
                     .into(),
                 )
             };
-            if plots.is_empty() || (source.has_facets() && reference.path.steps().is_empty()) {
-                return Err(fail("requires a single occupied panel"));
-            }
-            let slot = crate::orchestrator::root::BorrowedAxisTarget::local_slot(
+            let slot = crate::canvas::axis::borrowed_plot_slot(
                 &plots,
-                0,
-                0..plots.len(),
+                &composition,
+                &insets,
                 &reference.path,
+                &fail,
             )?;
             let supplier = &plots[slot];
             crate::layout::panel::validate_borrowed_axis_source(
