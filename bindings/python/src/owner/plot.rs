@@ -746,7 +746,7 @@ impl PyPlotOwner {
         // including the fallible editing contract of mounted drawings.
         super::faceted::restore_panel(
             py,
-            ordinary_families!(restored,),
+            all_families!(@with [Table] restored,),
             PlotRoots::default(),
             input::InputRoots::default(),
         )

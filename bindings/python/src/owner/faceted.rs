@@ -2040,7 +2040,7 @@ pub(super) fn restore_panel(
                 NativePlot::MappedMatrix(input::Config::restored(family)?),
             )
         }
-        _ => ordinary_families!(restore_panel_plot, plot),
+        _ => all_families!(@with [Table] restore_panel_plot, plot),
     };
     let owner = PyPlotOwner::from_faceted_panel(native, roots, inputs);
     let owner = Py::new(py, owner)?;

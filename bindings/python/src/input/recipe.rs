@@ -262,9 +262,10 @@ fn object<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<Binding
     if super::native_sequence(value) {
         return sequence(value, failures);
     }
-    Err(PyTypeError::new_err(
-        "recipe binding requires a native vector, rectangle, eager table or named object",
-    ))
+    // Scalar inputs are consumed only by independent table edits. They
+    // must not become general singleton scientific vectors.
+    let scalar = crate::values::table::cell_value_from_python(value)?;
+    Ok(BindingObject::cell_value(scalar))
 }
 
 fn scalar(value: &Bound<'_, PyAny>) -> PyResult<Option<RawKey>> {
