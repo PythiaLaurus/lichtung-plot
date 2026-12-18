@@ -71,12 +71,15 @@ impl Entry {
             Some(insets) => insets.resolve(LocalMetric::css_pixels(size)?, None)?,
             None => theme.annotations.get_cells().value_lengths(size)?,
         };
-        let default =
-            if !header && matches!(cell.value(), CellValue::Integer(_) | CellValue::Float(_)) {
-                TextAlignment::End
-            } else {
-                TextAlignment::Start
-            };
+        let default = if !header
+            && matches!(
+                cell.value(),
+                CellValue::Integer(_) | CellValue::Float(_) | CellValue::Decimal { .. }
+            ) {
+            TextAlignment::End
+        } else {
+            TextAlignment::Start
+        };
         let alignment = text
             .as_ref()
             .map_or(default, |t| t.resolved_alignment(default));

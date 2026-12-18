@@ -2,66 +2,10 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use crate::{
-    canvas::TrackDeclarations,
-    data::{DataSourceInfo, ExactInteger},
-    layout::Insets,
-    Error, Result, Text,
-};
+use crate::{canvas::TrackDeclarations, data::DataSourceInfo, layout::Insets, Error, Result, Text};
 
-/// A table scalar. An absent cell is a topology hole, not `Missing`.
-#[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
-pub enum CellValue {
-    /// Present cell with no valid value.
-    Missing,
-    /// Literal text, including an empty string.
-    Text(String),
-    /// A boolean, independent of the numbers zero and one.
-    Boolean(bool),
-    /// Signed or unsigned integer, without a binary64 conversion.
-    Integer(ExactInteger),
-    /// Binary floating point, including present NaN and infinities.
-    Float(f64),
-}
-
-impl CellValue {
-    fn default_text(&self) -> String {
-        match self {
-            Self::Missing => String::new(),
-            Self::Text(text) => text.clone(),
-            Self::Boolean(value) => value.to_string(),
-            Self::Float(value) => value.to_string(),
-            Self::Integer(value) => {
-                use num_bigint::{BigInt, Sign};
-                let sign = if value.is_negative() {
-                    Sign::Minus
-                } else {
-                    Sign::Plus
-                };
-                BigInt::from_bytes_be(sign, value.magnitude_be()).to_string()
-            }
-        }
-    }
-}
-
-macro_rules! from_scalar {
-    ($variant:ident: $($ty:ty),+) => {$(
-        impl From<$ty> for CellValue {
-            fn from(value: $ty) -> Self { Self::$variant(value.into()) }
-        }
-    )+};
-}
-from_scalar!(Integer: ExactInteger, i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize);
-from_scalar!(Boolean: bool);
-from_scalar!(Text: &str, String);
-from_scalar!(Float: f32, f64);
-
-impl<T: Into<CellValue>> From<Option<T>> for CellValue {
-    fn from(value: Option<T>) -> Self {
-        value.map_or(Self::Missing, Into::into)
-    }
-}
+mod value;
+pub use value::{CellValue, TimeOfDay};
 
 /// An independent snapshot of a table cell. The scalar's source travels
 /// with it; a change to its presentation does not create a new observation.
