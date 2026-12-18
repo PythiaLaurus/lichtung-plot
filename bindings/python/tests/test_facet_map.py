@@ -271,6 +271,18 @@ def test_matrix_axes_share_original_keys_across_full_table_replacement():
         assert isinstance(upper, Line) and tuple(upper.data(DataRole.Y)) == (12., 13.)
 
 
+def test_matrix_discovers_on_replacement_but_not_subtotal():
+    table = pd.DataFrame(dict(site=["A", "B", "A"], x=[1., 2., 3.], y=[4., 5., 6.]))
+    root = lp.facet_map(table, row="site", draw=lp.matrix, draw_options={"numeric_only": True})
+    table["z"] = [7., 8., 9.]
+    root.facet_margins(over=["site"])
+    total = PanelPath.root().facet(FacetMargin.total())
+    assert len(root.get_panel(total).data(DataRole.VARIABLES).value.x_variables) == 2
+    fresh = root.get_recipe().build({"data": table}).get_panel(PanelPath.root().facet("A"))
+    z = fresh.data(DataRole.VARIABLES).value.x_variables[2]
+    assert z.key == "z" and tuple(z.values) == (7., 9.) and z.values.row_slot(1) == 2
+
+
 def test_marginal_subtotal_projects_recipe_but_keeps_independent_strip_ids(tmp_path):
     from lichtung_plot.data import PanelRole
     from lichtung_plot.layout import MarginalRegion
@@ -305,6 +317,33 @@ def test_marginal_subtotal_projects_recipe_but_keeps_independent_strip_ids(tmp_p
     assert tuple(v) == (12., 13.) and v.source_rows == (20, 30)
     samples = rebuilt.get_panel(PanelPath.root().marginal(MarginalRegion.TOP)).data(DataRole.SAMPLES)
     assert tuple(samples) == (31., 32., 33., 34.) and samples.source_rows == (61, 62, 63, 64)
+
+
+def test_indexed_draw_rebuild_expands_original_rows_without_repeating_ids():
+    table = pd.DataFrame(dict(site=["A", "B", "A"], u=pd.array([1, None, 3], dtype="Int64")))
+    root = lp.facet_map(table, row="site", draw=lp.line,
+                        draw_options={"by_row_position": True, "numeric_only": True})
+    root.source_rows([10, 11, 12])
+    a = PanelPath.root().facet("A")
+    assert root.get_panel(a).data(DataRole.Y).source_rows == (10, 12)
+    panel = root.get_recipe().build({"data": table.assign(v=[4, 5, 6]),
+                                     "source_rows": [10, 11, 12]}).get_panel(a)
+    y = panel.data(DataRole.Y)
+    assert tuple(panel.data(DataRole.X)) == (0., 0., 2., 2.)
+    assert tuple(y) == (1., 4., 3., 6.) and y.source_rows is None
+    assert [y.members(i).entries[0].domain.components[0].has_nulls for i in (0, 1)] == [True, False]
+
+
+def test_direct_draw_rectangle_keeps_missingness_per_anonymous_column():
+    table = pd.DataFrame(dict(site=["A", "B", "A"], x=[1., 2., 3.]))
+    root = lp.facet_map(table, row="site", draw=lp.line,
+                        draw_options={"x": "x", "y": [[1.], [2.], [3.]]})
+    fresh = root.get_recipe().build({"data": table,
+                                     "collection": [[1., 4.], [None, 5.], [3., 6.]]})
+    y = fresh.get_panel(PanelPath.root().facet("A")).data(DataRole.Y)
+    left, right = (y.members(i).entries[0] for i in (2, 3))
+    assert right.members[0].address.value == (2, 1)
+    assert left.domain.components[0].has_nulls and not right.domain.components[0].has_nulls
 
 
 def test_wide_split_separates_row_fields_from_unique_cell_ids():

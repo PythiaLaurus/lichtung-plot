@@ -73,7 +73,6 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
     "waterfall": {"category": "category", "delta": "numeric"},
 }
 
-_WIDE_OPTIONS = ("by_row_position", "by_column_name", "numeric_only")
 _UNSUPPORTED_OPTIONS: dict[str, tuple[str, ...]] = {
     "heatmap": ("grid",),
 }
@@ -124,13 +123,6 @@ def prepare(
         # These complete inputs already own distinct component domains. Use
         # the ordinary constructor for exclusivity, labels and validation.
         return construct(**options).default_theme(None)
-    for key in _WIDE_OPTIONS:
-        if key in options and options[key]:
-            raise _fail(
-                name,
-                f"wide-table option {key!r} is not supported by direct panel projection; "
-                "provide explicit field roles",
-            )
     for key in _UNSUPPORTED_OPTIONS.get(name, ()):
         if options.get(key) is not None:
             raise _fail(
@@ -159,11 +151,32 @@ def prepare(
     fields: list[tuple[str, str, object]] = []
     runtime_fields: list[tuple[_Kind, str]] = []
     literals: list[tuple[str, object]] = []
+    xy = name in ("line", "scatter")
+    primary, first, mode = (("y", "x", "by_row_position") if xy
+                            else ("value", "category", "by_column_name"))
+    discovery = options.get("numeric_only", False)
+    generated = options.get(mode, False)
+    if not isinstance(discovery, bool) or not isinstance(generated, bool):
+        raise _fail(name, "generated-position and numeric_only options must be bool")
+    if discovery and (not generated or primary in options):
+        raise _fail(name, f"numeric_only requires {mode}=True and omitted {primary}")
+    if generated and first in options:
+        raise _fail(name, f"{mode} excludes explicit {first}")
+    if generated and not discovery and primary not in options:
+        raise _fail(name, f"{mode} requires a column collection")
+    accepts_series = xy or name in ("boxplot", "violin", "raincloud")
+    if discovery:
+        fields.append(("discover", primary, True))
     for key, value in options.items():
+        if discovery and key == "numeric_only":
+            continue
         kind = roles.get(key)
         literal_color = name == "beeswarm" and key == "color" and isinstance(value, Color)
         if kind is not None and value is not None and not literal_color:
-            fields.append((kind, key, value))
+            if accepts_series and key == primary:
+                fields.append(("collection" if generated else "series", key, value))
+            else:
+                fields.append((kind, key, value))
             runtime_fields.append((kind, key))
         else:
             literals.append((key, value))
@@ -202,19 +215,30 @@ def prepare(
     }:
         implicit.discard("value")
 
-    def projected(panel: "PanelData") -> "Plot":
+    if generated:
+        implicit.difference_update((primary, first))
+
+    def projected(
+        panel: "PanelData", collection: Callable[..., object] | None = None,
+    ) -> "Plot":
         from .data import DataRole
 
         kwargs = dict(literals)
+        if collection is not None:
+            kwargs[primary] = collection
         if implicit:
             for role, value in panel.data.items():
                 if isinstance(role, DataRole) and role.value in implicit:
-                    kwargs[role.value] = value
+                    kwargs[role.value] = (value if collection is None
+                                          else collection(panel, role, True))
         if name == "histogram" and "samples" in implicit and "samples" not in kwargs:
             if DataRole.VALUE in panel.data:
                 kwargs["samples"] = panel.value
         for kind, alias in runtime_fields:
-            kwargs[alias] = _read_field(panel, kind, alias)
+            if collection is None:
+                kwargs[alias] = _read_field(panel, kind, alias)
+            elif alias != primary:
+                kwargs[alias] = collection(panel, alias, kind == "axis")
         if units is not None and interval is not None and bootstrap is not None:
             bound = bootstrap.copy_with(units=panel.category("error_bar.units"))
             kwargs["error_bar"] = interval.copy_with(bootstrap=bound)

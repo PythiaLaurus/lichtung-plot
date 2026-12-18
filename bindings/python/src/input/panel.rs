@@ -1,6 +1,8 @@
 //! Internal mother-table capture bridge for Python panel bindings.
 
+mod collection;
 mod composite;
+pub(crate) use collection::{PreparedColumns, PreparedTemporal};
 mod recipe;
 pub(crate) use composite::Composite;
 
@@ -309,6 +311,25 @@ fn parse_field<'py>(
             "panel field {alias:?} cannot be None"
         )));
     }
+    let kind = match kind.as_str() {
+        "series" | "collection"
+            if selector.is_instance_of::<super::selectors::ColumnsSelector>() =>
+        {
+            "collection".to_owned()
+        }
+        "series" | "collection" if rectangle(&selector, false)? => "rectangle".to_owned(),
+        "variables" if alias == "variables" && rectangle(&selector, false)? => {
+            "rectangle".to_owned()
+        }
+        "series" if alias == "y" => "axis".to_owned(),
+        "series" => "numeric".to_owned(),
+        "collection" => {
+            return Err(PyTypeError::new_err(
+                "expected an ordered column collection or rectangle",
+            ))
+        }
+        _ => kind,
+    };
     Ok((kind, alias, selector))
 }
 
@@ -346,28 +367,19 @@ fn capture_fields(
     for (index, entry) in entries.iter().enumerate() {
         let (kind, alias, selector) = parse_field(&entry, index, &mut seen)?;
         let role = format!("panel field {alias:?}");
-        if composite.active() {
-            if let Some(source) = source {
-                if composite.capture(
-                    source,
-                    &selector,
-                    &kind,
-                    &alias,
-                    &mut inputs,
-                    parent,
-                    roots,
-                    aliases,
-                )? {
-                    continue;
-                }
-            } else if kind == "recipe" {
-                composite.role_recipe(&alias, &selector)?;
-                continue;
-            } else if kind == "variables" {
-                return Err(crate::data_error(format!(
-                    "{alias} requires a source table"
-                )));
-            }
+        if (composite.active() || collection::is_collection(&kind))
+            && composite.capture(
+                source,
+                &selector,
+                &kind,
+                &alias,
+                &mut inputs,
+                parent,
+                roots,
+                aliases,
+            )?
+        {
+            continue;
         }
         let (selector, repeat) = match field_scope(selector, wide, &kind, &role)? {
             FieldScope::Columns(v) => {
@@ -880,29 +892,28 @@ fn direct_series(value: &Bound<'_, PyAny>) -> PyResult<bool> {
 }
 
 fn reject_direct_1d(value: &Bound<'_, PyAny>, role: &str, category: bool) -> PyResult<()> {
-    if super::instance(value, "pandas", "DataFrame")?
-        || super::instance(value, "polars", "DataFrame")?
-    {
+    if rectangle(value, category)? {
         return Err(PyTypeError::new_err(format!(
             "{role} requires a one-dimensional variable"
         )));
     }
+    Ok(())
+}
+
+fn rectangle(value: &Bound<'_, PyAny>, category: bool) -> PyResult<bool> {
+    if super::instance(value, "pandas", "DataFrame")?
+        || super::instance(value, "polars", "DataFrame")?
+    {
+        return Ok(true);
+    }
     if super::instance(value, "numpy", "ndarray")? {
-        let (_, _, rank) = array::shape(value)?;
-        if rank != 1 {
-            return Err(PyTypeError::new_err(format!(
-                "{role} requires a one-dimensional variable"
-            )));
-        }
-        return Ok(());
+        return Ok(array::shape(value)?.2 != 1);
     }
     if super::native_sequence(value) && value.len()? != 0 {
         let first = value.get_item(0)?;
-        if super::native_sequence(&first) && (!category || first.is_instance_of::<PyList>()) {
-            return Err(PyTypeError::new_err(format!(
-                "{role} requires a one-dimensional variable"
-            )));
-        }
+        return Ok(
+            super::native_sequence(&first) && (!category || first.is_instance_of::<PyList>())
+        );
     }
-    Ok(())
+    Ok(false)
 }

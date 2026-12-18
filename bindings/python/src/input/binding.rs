@@ -34,6 +34,15 @@ pub(super) struct Selected {
 }
 
 impl Selected {
+    pub(super) fn collection(indices: Vec<usize>, selector: BindingSelector) -> Self {
+        Self {
+            indices,
+            collection: true,
+            selector,
+            discovered: Vec::new(),
+        }
+    }
+
     pub(super) fn column(index: usize, selector: BindingSelector) -> Self {
         Self {
             indices: vec![index],
@@ -329,7 +338,7 @@ impl<'py> Source<'py> {
         Ok(column)
     }
 
-    fn discover(&self) -> PyResult<Selected> {
+    pub(super) fn discover(&self) -> PyResult<Selected> {
         let mut discovered = Vec::new();
         let indices = match self {
             Self::Numpy { object, shape } => {
@@ -436,7 +445,11 @@ impl Direct {
                 named_fields: None,
             });
         } else if super::instance(value, "pandas", "DataFrame")? {
-            return Self::pandas_frame(value, role, roots, aliases);
+            let mut frame = Self::pandas_frame(value, role, roots, aliases)?;
+            if role != Role::Ids {
+                frame.data = Data::Nd(Scratch::F64(frame.numeric()?));
+            }
+            return Ok(frame);
         } else if super::instance(value, "polars", "Series")? {
             let column = super::polars::import_series(value, role_name(role))?;
             let names = vec![column.name().to_string()];
@@ -533,17 +546,8 @@ impl Direct {
             names.push(token);
         }
         table.verify()?;
-        let data = if role == Role::Ids {
-            Data::NdColumns(columns)
-        } else {
-            let matrices = columns
-                .iter()
-                .map(Scratch::numeric)
-                .collect::<PyResult<Vec<_>>>()?;
-            Data::Nd(Scratch::F64(combine(&matrices, table.shape.0)?))
-        };
         Ok(Self {
-            data,
+            data: Data::NdColumns(columns),
             rank: 2,
             names,
             pandas_name: None,
@@ -889,6 +893,44 @@ impl Y {
         }
     }
 
+    /// Consume the typed selection column by column. Only the schema is
+    /// needed by the ordinary constructor after this point.
+    pub(super) fn take_columns(&mut self) -> PyResult<(DataSourceInfo, Vec<NumericValues>)> {
+        let origin = self.origin().clone();
+        let schema = origin.column_schema().map_err(crate::native_error)?;
+        let values = match self {
+            Self::NdSelected { columns, .. } => {
+                columns.shape.0 = 0;
+                columns.origin = schema;
+                columns
+                    .columns
+                    .iter_mut()
+                    .map(|(index, data)| {
+                        let values = nd_column(data, 0, *index)?;
+                        *data = Scratch::F64(Array2::default((0, 1)));
+                        Ok(values)
+                    })
+                    .collect::<PyResult<_>>()?
+            }
+            Self::PlSelected {
+                columns,
+                rows,
+                origin,
+                ..
+            } => {
+                *rows = 0;
+                *origin = schema;
+                take_polars(columns)?
+            }
+            _ => {
+                return Err(PyTypeError::new_err(
+                    "expected a selected column collection",
+                ))
+            }
+        };
+        Ok((origin, values))
+    }
+
     pub(super) fn native_numeric(&self, role: &'static str) -> PyResult<NumericValues> {
         if let Self::Native { values, .. } = self {
             return Ok(values.clone());
@@ -1147,6 +1189,13 @@ pub(super) fn prepare_series(
     role: &'static str,
 ) -> PyResult<Y> {
     if !discovery {
+        if let Ok(series) = value.cast::<super::panel::PreparedColumns>() {
+            return series
+                .try_borrow_mut()?
+                .0
+                .take()
+                .ok_or_else(|| crate::data_error("panel columns were already consumed"));
+        }
         if let Ok(values) = value.extract::<PyRef<'_, crate::values::data::PyNumericValues>>() {
             roots.retain_field_label(
                 values.native.raw_name(),
@@ -1187,6 +1236,17 @@ pub(super) fn prepare_series(
     let mut direct = Direct::new(value, Role::Numeric, role, roots, aliases)?;
     direct.bind_name(value.py(), roots, aliases)?;
     let origin = direct.origin(roots)?;
+    direct_series(source, &direct, origin, polars, aliases, role)
+}
+
+fn direct_series(
+    source: Option<&Source<'_>>,
+    direct: &Direct,
+    origin: DataSourceInfo,
+    polars: bool,
+    aliases: &mut Vec<(String, String)>,
+    role: &'static str,
+) -> PyResult<Y> {
     if polars {
         // Namespace metadata only; unrelated main-source values stay unbound.
         let mut names = match source {
@@ -1220,7 +1280,64 @@ pub(super) fn prepare_series(
     }
 }
 
-fn selected_series(
+fn nd_column(scratch: &Scratch, column: usize, index: usize) -> PyResult<NumericValues> {
+    let values = scratch
+        .view()
+        .numeric_column(column, "selected columns")
+        .map_err(super::nd_error)?;
+    Ok(NumericValues::nullable(
+        format!("Column {}", index + 1),
+        values,
+    ))
+}
+
+fn take_polars(columns: &mut [Column]) -> PyResult<Vec<NumericValues>> {
+    columns
+        .iter_mut()
+        .map(|column| {
+            let values =
+                pl::binding::NumericInput::bind_numeric(&*column, None, "selected columns")
+                    .map_err(super::pl_error)?;
+            *column = column.clear();
+            Ok(values)
+        })
+        .collect()
+}
+
+// Do not transpose direct frames through a dense row-major intermediate.
+// The constructor only needs their original namespace and zero-row schema.
+pub(super) fn direct_columns(
+    source: Option<&Source<'_>>,
+    value: &Bound<'_, PyAny>,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<(DataSourceInfo, Vec<NumericValues>, Y)> {
+    let mut direct = if super::instance(value, "pandas", "DataFrame")? {
+        Direct::pandas_frame(value, Role::Numeric, roots, aliases)?
+    } else {
+        Direct::new(value, Role::Numeric, "collection", roots, aliases)?
+    };
+    let origin = direct.origin(roots)?;
+    let schema = origin.column_schema().map_err(crate::native_error)?;
+    let columns = match &mut direct.data {
+        Data::Nd(scratch) => (0..scratch.shape().1)
+            .map(|i| nd_column(scratch, i, i))
+            .collect::<PyResult<_>>()?,
+        Data::NdColumns(columns) => columns
+            .iter()
+            .enumerate()
+            .map(|(i, scratch)| nd_column(scratch, 0, i))
+            .collect::<PyResult<_>>()?,
+        Data::Polars(columns) => take_polars(columns)?,
+    };
+    direct.data = Data::Nd(Scratch::F64(Array2::default((0, columns.len()))));
+    direct.named_frame_rows = direct.named_frame_rows.map(|_| 0);
+    let polars = super::columns::polars_route(source, &[value])?;
+    let series = direct_series(source, &direct, schema, polars, aliases, "collection")?;
+    Ok((origin, columns, series))
+}
+
+pub(super) fn selected_series(
     source: &Source<'_>,
     selected: Selected,
     discovery: bool,

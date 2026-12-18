@@ -649,11 +649,26 @@ sample/geometry exclusion and within-component length rules apply.
 Selecting geometry excludes implicit sample roles from an existing split.
 
 For a projected Matrix supply `variables` or both `x_vars` and `y_vars`
-as explicit ordered column selections. Discovery requires a logical table
-axis, which the panel projection does not supply. Marginal takes `x` and
-`y` or inherits the available positional roles. Regional constructor and
+as explicit ordered column selections. A square Matrix also accepts a direct
+two-dimensional `variables` input or explicit numeric discovery. Marginal
+takes `x` and `y` or inherits the available positional roles. Regional constructor and
 recipe inputs are projected again on each host's actual members. A regional
 factory makes the draw process-local even if currently masked.
+
+Line and Scatter draws accept an ordered `y` collection with an explicit
+`x` or `by_row_position=True`. Boxplot, Violin and Raincloud samples accept
+a `value` collection with `category` or `by_column_name=True`. In generated
+mode, omit the collection and set `numeric_only=True` to discover it.
+A square Matrix accepts the same discovery flag instead of `variables`.
+Discovery uses the logical source axis at attachment, including columns
+outside the parent's roles. Existing draws and later subtotals reuse the
+capture. Column order and typed identities follow the ordinary constructor.
+
+A draw that expands a collection projects the selected parent rows first.
+Generated row positions use the original zero-based row positions. Cells
+follow row-major order; row-scoped coordinates and channels repeat their
+original source slots. One column preserves the parent's observation IDs.
+Multiple columns create a new cell domain without inherited IDs.
 
 Python `facet_map`, `plot.map_facets`, `Faceted.map_facets` (replace and
 overlay) and `facet_margins` also accept an existing `Plot` instance as
@@ -1105,8 +1120,9 @@ or position in the ordered projection, never by a local alias or display
 label. Select a vector explicitly, or, for Matrix `variables`, `x_vars`
 and `y_vars`, select an ordered collection of numeric columns with
 `keys` or `indices`. Each selected vector keeps its own source slots and
-the panel's original observation slots and IDs. There is no dynamic
-discovery or access to the parent table. Reference chains may
+the panel's original observation slots and IDs. An externally bound
+`draw.collection` can instead supply the primary collection as a whole.
+The inner Plot has no dynamic discovery or access to the parent table. Reference chains may
 select from an explicitly mapped binding. A file default never supplies
 missing data. `get_recipe`, `recipe_bindings` and `recipe_requirements`
 expose the inner declaration, mappings and effective typed selection chains
@@ -1923,6 +1939,17 @@ the complete ordered category mapping. An inner Full Plot selects that
 source through `Data` with the matching binding type. A callback reads the
 enum sequence via `values(DataRole::EstimateStatus)` or passes the projected
 `PanelData::estimate_status` declaration to `Plot::with_estimate_status`.
+
+For Python wide, indexed and column-sample draws, and for square Matrix
+draws with direct variables or numeric discovery, `draw.collection` records
+one external numeric collection requirement. A direct rectangle has its
+own binding. Resolve ordered selectors or explicit numeric discovery against
+the original logical column axis at attachment and on each replacement,
+including for Plot recipes mapped through `PanelRole.DATA`. The inner primary
+input consumes that whole projected collection, independently
+of scalar fields such as hue or group. Neither the current list of columns
+nor a discovery request on the panel's own field directory is substituted.
+A whole collection in the inner draw requires this outer supply.
 
 When converting a wide row split, the primary numeric `y` or `value` entry
 in `inputs.fields` carries the original `column_identity` policy and an

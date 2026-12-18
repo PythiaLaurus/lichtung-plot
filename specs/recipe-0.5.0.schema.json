@@ -15143,6 +15143,9 @@
             "binding": {
               "$ref": "#/$defs/String"
             },
+            "collection": {
+              "$ref": "#/$defs/CollectionReference"
+            },
             "fields": {
               "items": {
                 "additionalProperties": false,

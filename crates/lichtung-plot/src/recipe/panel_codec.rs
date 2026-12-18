@@ -107,6 +107,7 @@ const DRAW: &[grammar::Field] = &[
             json!({"minProperties":1}),
         )
     }),
+    grammar::custom("collection", false, DataReference::collection_schema),
 ];
 const COMPONENT: &[grammar::Field] = &[grammar::custom(
     "values",
@@ -233,6 +234,7 @@ enum DrawSource {
         draw: PanelRecipe<BindingRequirement>,
         fields: Vec<Scalar>,
         region_plots: Vec<(String, DrawBlueprint)>,
+        collection: Option<Box<BindingRequirement>>,
     },
 }
 
@@ -326,7 +328,7 @@ impl DrawBlueprint {
                 .map_err(|e| e.with_prefix(&path))?;
             return Ok(Self(DrawSource::Plot(Box::new(blueprint))));
         }
-        let group = Group::new(
+        let mut group = Group::new(
             item,
             &grammar::names(DRAW),
             path,
@@ -335,6 +337,9 @@ impl DrawBlueprint {
             &mut inputs.bindings,
         )
         .map_err(|e| e.with_prefix(path))?;
+        let collection = group
+            .optional("collection", BindingValueType::NumericVariables)?
+            .map(Box::new);
         let fallback = group.binding().map(str::to_owned);
         let fields = group.fields;
         let draw = read_draw(fields, path, inputs).map_err(|e| e.with_prefix(path))?;
@@ -367,6 +372,7 @@ impl DrawBlueprint {
         Ok(Self(DrawSource::Projected {
             draw,
             fields,
+            collection,
             region_plots,
         }))
     }
@@ -401,6 +407,7 @@ impl DrawBlueprint {
             DrawSource::Projected {
                 draw,
                 fields,
+                collection,
                 region_plots,
             } => {
                 let mut independent = Vec::new();
@@ -420,6 +427,9 @@ impl DrawBlueprint {
                     independent,
                     region_plots: Vec::new(),
                 });
+                if let Some(binding) = collection {
+                    draw.collection = resolver.variables(&binding, None)?.1.into();
+                }
                 for (name, plot) in region_plots {
                     draw = draw.region_plot(&name, plot.build(resolver)?)?;
                 }
@@ -452,7 +462,8 @@ impl DrawBlueprint {
         }
         draw.reject_function(path)?;
         let recipe = draw.panel_recipe().expect("projected draw");
-        recipe.requirements().map_err(|e| e.with_prefix(path))?;
+        draw.recipe_requirements()
+            .map_err(|e| e.with_prefix(path))?;
         let mut bind = InlineTable::new();
         for (name, role) in &recipe.bindings {
             bind.insert(name, role.encode());
@@ -473,6 +484,12 @@ impl DrawBlueprint {
             capture_inner(&recipe.recipe, &bind).map_err(|e| e.with_prefix(path))?,
         );
         table.insert("bind", bind.into());
+        if !draw.collection.is_empty() {
+            table.insert(
+                "collection",
+                ctx.panel_collection(&draw.collection, &format!("{path}.collection"))?,
+            );
+        }
         capture_fields(&mut table, draw.fields(), path, ctx, None)?;
         let mut regions = InlineTable::new();
         for (name, child) in &recipe.region_plots {
@@ -587,7 +604,9 @@ fn read_draw(
         draw.independent
             .push((name.to_owned(), group.required("values", req.value_type())?));
     }
-    draw.requirements()?;
+    draw.requirements(super::panel::Collection::Projected(
+        fields.get("collection").is_some(),
+    ))?;
     Ok(draw)
 }
 

@@ -984,7 +984,7 @@ fn mapped_status_retains_original_rows_when_one_column_becomes_two() -> Result<(
             "state",
             EstimateStatusBinding::new([Estimated]).repeat_rows(1)?,
         )?;
-    let data = attached.constructor_data(root.mapped_inputs())?;
+    let data = attached.constructor_data(root.mapped_inputs(), false)?;
     let recipe = Plot::coefficient(
         data.category("term")?,
         CoefficientInput::estimates(data.numeric("beta")?),

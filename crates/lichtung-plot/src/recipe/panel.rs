@@ -30,6 +30,31 @@ pub(super) fn component_domain(role: &str) -> Option<&str> {
     matches!(domain, "kde" | "rug" | "density" | "points").then_some(domain)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Collection {
+    Acquire,
+    Projected(bool),
+}
+
+impl Collection {
+    fn supplies(self, req: &BindingRequirement) -> bool {
+        use BindingSelector::{Indices, Keys, NumericOnly, Slice, Whole};
+        if !req.is_wide_input() && req.role() != "plot.input.columns.variables" {
+            return false;
+        }
+        match self {
+            // Discovery runs against the outer logical table, never a panel.
+            Self::Acquire => {
+                req.is_direct()
+                    && (matches!(req.selector(), NumericOnly)
+                        || req.is_wide_input()
+                            && matches!(req.selector(), Indices(_) | Keys(_) | Slice(_)))
+            }
+            Self::Projected(present) => present && req.selectors().all(|s| matches!(s, Whole)),
+        }
+    }
+}
+
 impl PanelRole {
     fn positional(self) -> Option<DataRole> {
         match self {
@@ -113,7 +138,10 @@ impl<T> PanelRecipe<T> {
         self.independent.iter().any(|(key, _)| key == name)
     }
 
-    pub(crate) fn requirements(&self) -> Result<Vec<(PanelRole, &BindingRequirement)>> {
+    pub(crate) fn requirements(
+        &self,
+        collection: Collection,
+    ) -> Result<Vec<(PanelRole, &BindingRequirement)>> {
         let plot = self
             .recipe
             .document
@@ -121,10 +149,15 @@ impl<T> PanelRecipe<T> {
             .filter(|item| !super::style::is_style(item))
             .ok_or_else(|| invalid("panel draw requires a Full Plot recipe"))?;
         let kind = validate_child(plot)?;
+        let wide = plot
+            .get("input")
+            .and_then(|input| super::plot_input::collection_mode(input, kind))
+            .is_some_and(|mode| mode != super::plot_input::CollectionMode::Grid);
 
         // Inventory already propagated each requirement up its reference chain.
         // Adopt only the nearest explicit replacement, never a file default.
         let mut result = Vec::new();
+        let mut consumed = false;
         for binding in self.recipe.bindings() {
             if self.has_component(binding.name()) {
                 continue;
@@ -153,8 +186,12 @@ impl<T> PanelRecipe<T> {
                         binding.name()
                     )))
                 })?;
-                check_selection(kind, role, requirement)
-                    .map_err(|error| requirement.context(error))?;
+                if role == PanelRole::Data && collection.supplies(requirement) {
+                    consumed = true;
+                } else {
+                    check_selection(kind, role, requirement, wide)
+                        .map_err(|error| requirement.context(error))?;
+                }
                 result.push((role, requirement));
             }
         }
@@ -166,17 +203,32 @@ impl<T> PanelRecipe<T> {
                 return Err(invalid(format!("unused panel recipe binding {name:?}")));
             }
         }
+        if collection == Collection::Projected(true) && !consumed {
+            return Err(invalid("unused panel collection"));
+        }
         Ok(result)
     }
 }
 
 impl PanelRecipe {
-    pub(crate) fn constructor(plot: &Plot) -> Result<Self> {
+    pub(crate) fn constructor(plot: &Plot, has_collection: bool) -> Result<Self> {
         let mut capture = super::capture::Capture::new();
         capture.constructor = Some(Vec::new());
         let input = plot.description().capture_recipe(&mut capture, "plot")?;
         let independent = capture.constructor.take().expect("constructor capture");
-        let mut draw = Self::new(Recipe::from_capture("plot", input, capture)?);
+        let mut recipe = Recipe::from_capture("plot", input, capture)?;
+        if has_collection {
+            let role = recipe
+                .bindings()
+                .iter()
+                .flat_map(super::BindingInfo::requirements)
+                .find(|r| r.is_wide_input() || r.role() == "plot.input.columns.variables")
+                .ok_or_else(|| invalid("missing primary panel collection"))?
+                .role()
+                .to_owned();
+            recipe.set_selector(&role, BindingSelector::Whole)?;
+        }
+        let mut draw = Self::new(recipe);
         draw.independent = independent;
         draw.bindings = draw
             .recipe
@@ -190,7 +242,19 @@ impl PanelRecipe {
 
     pub(crate) fn validate_inputs(&self, base: &PanelInputs) -> Result<()> {
         let mut table = None;
-        for (role, requirement) in self.requirements()? {
+        for (role, requirement) in
+            self.requirements(Collection::Projected(!base.collection.is_empty()))?
+        {
+            if requirement.value_type() == Type::NumericVariables
+                && matches!(requirement.selector(), BindingSelector::Whole)
+            {
+                if requirement.role() == "plot.input.columns.variables" && base.collection.len() < 2
+                {
+                    return Err(requirement
+                        .context(invalid("Matrix requires at least two selected variables")));
+                }
+                continue;
+            }
             let mut check = || {
                 let mut object = if let Some(position) = role.positional() {
                     let (_, column) = base
@@ -274,6 +338,7 @@ impl PanelRecipe {
             inputs = inputs.bind(name.as_str(), column)?;
         }
         inputs.panel = Some(self);
+        inputs.panel_collection = panel.collection();
         for (name, role) in &self.bindings {
             inputs = if let Some(position) = role.positional() {
                 inputs.bind(name.as_str(), panel.column(position.into())?.0)?
@@ -289,6 +354,7 @@ fn check_selection(
     kind: PlotKind,
     role: PanelRole,
     requirement: &BindingRequirement,
+    wide: bool,
 ) -> Result<()> {
     if let Some(domain) = component_domain(requirement.role()) {
         return Err(invalid(format!(
@@ -336,12 +402,43 @@ fn check_selection(
                 "Matrix requires an explicit column collection on panel role Data",
             ));
         }
-    } else if !vector || requirement.reference.scope.is_some() {
+    } else if !vector
+        || requirement
+            .reference
+            .scope
+            .is_some_and(|scope| !wide || scope != super::resolve::ValueScope::Rows)
+    {
         return Err(invalid(format!(
             "panel role {role:?} requires an explicit vector selection"
         )));
     }
     Ok(())
+}
+
+impl Bindings<'_> {
+    pub(super) fn selected_panel_columns(
+        &self,
+    ) -> Option<(BindingObject<'_>, crate::data::DataSourceInfo)> {
+        if let Some(first) = self.panel_collection.first() {
+            let fields = self
+                .panel_collection
+                .iter()
+                .map(|v| {
+                    BindingField::new(
+                        v.field_key().cloned(),
+                        v.name().to_owned(),
+                        true,
+                        BindingObject::numeric(v.clone()),
+                    )
+                })
+                .collect();
+            return Some((
+                BindingObject::table(first.len(), fields),
+                first.get_source().clone(),
+            ));
+        }
+        None
+    }
 }
 
 impl BindingInput for &PanelColumn {

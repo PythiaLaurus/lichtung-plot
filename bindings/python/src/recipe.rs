@@ -216,7 +216,8 @@ impl PyPanelRecipe {
             };
             draw = draw.bind(name, role).map_err(crate::native_error)?;
         }
-        draw.recipe_requirements().map_err(crate::native_error)?;
+        draw.acquisition_requirements()
+            .map_err(crate::native_error)?;
         Ok(Self { draw })
     }
 }

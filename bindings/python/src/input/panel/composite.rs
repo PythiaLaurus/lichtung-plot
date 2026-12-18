@@ -11,7 +11,7 @@ use pyo3::{exceptions::PyTypeError, prelude::*};
 
 use super::{
     binding::{Selected, Source},
-    copies, recipe,
+    collection, copies, recipe,
     recipe::Column,
     InputRoots,
 };
@@ -31,6 +31,7 @@ struct Region {
 #[derive(Default)]
 pub(crate) struct Composite {
     active: bool,
+    pub(crate) columns: Option<super::PreparedColumns>,
     positions: HashMap<BindingSelector, Vec<(Type, usize)>>,
     fields: HashMap<String, usize>,
     x: Vec<usize>,
@@ -76,7 +77,7 @@ impl Composite {
     )]
     pub(super) fn capture(
         &mut self,
-        source: &Source<'_>,
+        source: Option<&Source<'_>>,
         value: &Bound<'_, PyAny>,
         kind: &str,
         name: &str,
@@ -85,6 +86,22 @@ impl Composite {
         roots: &mut InputRoots,
         aliases: &mut Vec<(String, String)>,
     ) -> PyResult<bool> {
+        if collection::is_collection(kind) {
+            let (bound, schema) =
+                collection::prepare(std::mem::take(inputs), source, value, kind, roots, aliases)?;
+            *inputs = bound;
+            if !self.active {
+                self.columns = Some(super::PreparedColumns(Some(schema)));
+            }
+            return Ok(true);
+        }
+        let Some(source) = source else {
+            return match kind {
+                "recipe" => self.role_recipe(name, value).map(|()| true),
+                "variables" => Err(crate::data_error(format!("{name} requires a source table"))),
+                _ => Ok(false),
+            };
+        };
         let offset = parent.map_or(0, |p| p.field_sources().count());
         let repeat = copies(parent.and_then(PanelInputs::wide_source));
         let mut bind = |column: Column, roots: &mut InputRoots| -> PyResult<usize> {
@@ -113,7 +130,8 @@ impl Composite {
         };
         if kind == "recipe" {
             let recipe = value.cast::<crate::recipe::PyPanelRecipe>()?.get();
-            let (draw, columns) = recipe::plan(source, &recipe.draw, None, roots)?;
+            let recipe::Plan { draw, columns, .. } =
+                recipe::plan(source, &recipe.draw, None, roots)?;
             let mut fields = Vec::new();
             for mut column in columns {
                 column.role = format!("{name}.{}", column.role);
@@ -148,6 +166,22 @@ impl Composite {
             self.fields.insert(name.to_owned(), position);
             return Ok(true);
         }
+        let axis = if name == "y_vars" {
+            &mut self.y
+        } else {
+            &mut self.x
+        };
+        Self::axis(source, value, name, axis, |column| bind(column, roots))?;
+        Ok(true)
+    }
+
+    fn axis(
+        source: &Source<'_>,
+        value: &Bound<'_, PyAny>,
+        name: &str,
+        axis: &mut Vec<usize>,
+        mut bind: impl FnMut(Column) -> PyResult<usize>,
+    ) -> PyResult<()> {
         let selected = source
             .resolve(value)?
             .filter(|s| s.collection)
@@ -156,11 +190,6 @@ impl Composite {
                     "matrix {name} requires an ordered column collection"
                 ))
             })?;
-        let axis = if name == "y_vars" {
-            &mut self.y
-        } else {
-            &mut self.x
-        };
         for (slot, index) in selected.indices.into_iter().enumerate() {
             let selector = match &selected.selector {
                 BindingSelector::Keys(keys) => BindingSelector::Key(keys[slot].clone()),
@@ -171,17 +200,14 @@ impl Composite {
                     )))
                 }
             };
-            axis.push(bind(
-                Column {
-                    selected: Selected::column(index, selector),
-                    kind: Type::Numeric,
-                    temporal: false,
-                    role: format!("{name}[{slot}]"),
-                },
-                roots,
-            )?);
+            axis.push(bind(Column {
+                selected: Selected::column(index, selector),
+                kind: Type::Numeric,
+                temporal: false,
+                role: format!("{name}[{slot}]"),
+            })?);
         }
-        Ok(true)
+        Ok(())
     }
 
     pub(crate) fn region(&self, data: &PanelData, name: &str) -> lichtung_plot::Result<PanelDraw> {
@@ -231,7 +257,9 @@ impl Composite {
                 })
                 .collect()
         };
-        let plot = if self.y.is_empty() {
+        let plot = if !data.collection().is_empty() {
+            Plot::matrix(data.collection().to_vec())
+        } else if self.y.is_empty() {
             Plot::matrix(values(&self.x)?)
         } else {
             Plot::matrix_pairs(values(&self.x)?, values(&self.y)?)

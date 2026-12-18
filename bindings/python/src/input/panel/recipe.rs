@@ -135,7 +135,9 @@ fn compact(
                 )
             })
         };
-        let selector = if req.value_type() == Type::NumericVariables {
+        let selector = if columns.is_empty() {
+            Selector::Whole
+        } else if req.value_type() == Type::NumericVariables {
             Selector::Indices(
                 columns
                     .iter()
@@ -180,18 +182,49 @@ pub(super) fn existing(
     Ok(found.map(|(index, _)| index))
 }
 
+pub(super) struct Plan {
+    pub(super) draw: PanelDraw,
+    pub(super) columns: Vec<Column>,
+    collection: Option<Selected>,
+}
+
 pub(super) fn plan(
     source: &Source<'_>,
     draw: &PanelDraw,
     parent: Option<&PanelInputs>,
     roots: &InputRoots,
-) -> PyResult<(PanelDraw, Vec<Column>)> {
-    let requirements = draw.recipe_requirements().map_err(crate::native_error)?;
+) -> PyResult<Plan> {
+    let mut collection = None;
+    let requirements = draw
+        .acquisition_requirements()
+        .map_err(crate::native_error)?;
     let mut columns: Vec<Column> = Vec::new();
     let mut slots = Vec::new();
     for (role, req) in requirements {
         if role != PanelRole::Data {
             // Actual positional roles are resolved by the native parent.
+            continue;
+        }
+        if matches!(req.selector(), Selector::NumericOnly) || req.is_wide_input() {
+            let selector = req.selector();
+            collection = Some(match selector {
+                Selector::NumericOnly => source.discover()?,
+                Selector::Slice(slice) => {
+                    let indices = slice
+                        .positions(source.shape().1)
+                        .map_err(crate::native_error)?;
+                    crate::input::selectors::nonempty_unique(&indices)?;
+                    Selected::collection(indices, selector.clone())
+                }
+                _ => {
+                    let indices = locate(source, req)?
+                        .into_iter()
+                        .map(|column| column.indices[0])
+                        .collect();
+                    Selected::collection(indices, selector.clone())
+                }
+            });
+            slots.push((req, Vec::new()));
             continue;
         }
         let temporal = req.temporal_type().is_some();
@@ -240,7 +273,11 @@ pub(super) fn plan(
         slots.push((req, selection));
     }
     let projected = compact(draw, columns.len(), &slots).map_err(crate::native_error)?;
-    Ok((projected, columns))
+    Ok(Plan {
+        draw: projected,
+        columns,
+        collection,
+    })
 }
 
 pub(super) fn capture(
@@ -251,10 +288,17 @@ pub(super) fn capture(
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<PanelInputs> {
-    let (projected, columns) = plan(source, draw, parent, roots)?;
+    let Plan {
+        draw: projected,
+        columns,
+        collection,
+    } = plan(source, draw, parent, roots)?;
     let repeat = super::copies(parent.and_then(PanelInputs::wide_source));
     let mut inputs =
         PanelInputs::observations(parent.map_or_else(|| source.shape().0, PanelInputs::len));
+    if let Some(selected) = collection {
+        (inputs, _) = super::collection::selected(inputs, source, selected, roots, aliases)?;
+    }
     for column in columns {
         let role = column.role.as_str();
         inputs = column

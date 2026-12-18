@@ -143,6 +143,21 @@ impl BindingRequirement {
     pub fn role(&self) -> &str {
         &self.role
     }
+    /// True for the primary series/samples collection of a wide Plot.
+    #[doc(hidden)]
+    pub fn is_wide_input(&self) -> bool {
+        self.value_type == BindingValueType::NumericVariables
+            && matches!(
+                self.role(),
+                "plot.input.wide.y"
+                    | "plot.input.indexed.y"
+                    | "plot.input.wide.value"
+                    | "plot.input.columns.value"
+                    | "plot.input.wide.values"
+                    | "plot.input.columns.values"
+            )
+    }
+
     /// The exact original selection rule.
     pub fn selector(&self) -> &BindingSelector {
         self.selectors()

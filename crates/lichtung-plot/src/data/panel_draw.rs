@@ -5,7 +5,10 @@ use std::sync::Arc;
 use super::{panel::PanelField, DataSelector, IntegerValues, PanelData, PanelInputs};
 use crate::{
     layout::FacetPlotSource,
-    recipe::{panel::PanelRecipe, BindingRequirement, Recipe},
+    recipe::{
+        panel::{Collection, PanelRecipe},
+        BindingRequirement, Recipe,
+    },
     BooleanValues, CategoryValues, Error, NumericValues, Plot, Result,
 };
 
@@ -90,6 +93,7 @@ enum Factory {
 pub struct PanelDraw {
     factory: Factory,
     fields: Vec<PanelField>,
+    pub(crate) collection: Arc<[NumericValues]>,
     declaration: super::InstanceId,
 }
 
@@ -101,6 +105,7 @@ impl PanelDraw {
     ) -> Self {
         Self {
             fields: Vec::new(),
+            collection: Arc::default(),
             declaration: super::InstanceId::new(),
             factory: Factory::Function(Arc::new(move |panel| f(panel)?.into_facet_plot()), None),
         }
@@ -145,15 +150,16 @@ impl PanelDraw {
 
     /// Capture a native constructor applied to `PanelInputs::constructor_data`.
     #[doc(hidden)]
-    pub fn constructor(plot: &Plot) -> Result<Self> {
+    pub fn constructor(plot: &Plot, inputs: &PanelInputs) -> Result<Self> {
         crate::operation::run(&crate::operation::OperationOptions::default(), || {
-            PanelRecipe::constructor(plot).map(Self::from_recipe)
+            PanelRecipe::constructor(plot, !inputs.collection.is_empty()).map(Self::from_recipe)
         })
     }
 
     pub(crate) fn from_recipe(recipe: PanelRecipe) -> Self {
         Self {
             fields: Vec::new(),
+            collection: Arc::default(),
             declaration: super::InstanceId::new(),
             factory: Factory::Recipe(Arc::new(recipe)),
         }
@@ -256,7 +262,18 @@ impl PanelDraw {
     /// Does not read any observations. A function has no recipe requirements.
     pub fn recipe_requirements(&self) -> Result<Vec<(PanelRole, &BindingRequirement)>> {
         match &self.factory {
-            Factory::Recipe(recipe) => recipe.requirements(),
+            Factory::Recipe(recipe) => {
+                recipe.requirements(Collection::Projected(!self.collection.is_empty()))
+            }
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// Inventory the external selections before an adapter binds them.
+    #[doc(hidden)]
+    pub fn acquisition_requirements(&self) -> Result<Vec<(PanelRole, &BindingRequirement)>> {
+        match &self.factory {
+            Factory::Recipe(recipe) => recipe.requirements(Collection::Acquire),
             _ => Ok(Vec::new()),
         }
     }
@@ -321,7 +338,20 @@ impl PanelDraw {
     /// is uniform and deferred until this batch boundary; the base alignment and
     /// observation IDs remain authoritative.
     pub(crate) fn bind_inputs(&self, base: &PanelInputs) -> Result<PanelInputs> {
-        let inputs = base.bind_fields(&self.fields)?;
+        let mut inputs = base.bind_fields(&self.fields)?;
+        if let Some(first) = self.collection.first() {
+            if first.len() != base.len() {
+                return Err(Error::Data(
+                    format!(
+                        "panel collection has {} rows, expected {}",
+                        first.len(),
+                        base.len()
+                    )
+                    .into(),
+                ));
+            }
+            inputs.collection.clone_from(&self.collection);
+        }
         if let Factory::Recipe(recipe) = &self.factory {
             recipe.validate_inputs(&inputs)?;
         }
@@ -367,6 +397,7 @@ impl<K: crate::kind::Marker> IntoPanelDraw for Plot<K> {
         PanelDraw {
             factory: Factory::Plot(Arc::new(K::into_erased(self))),
             fields: Vec::new(),
+            collection: Arc::default(),
             declaration: super::InstanceId::new(),
         }
     }

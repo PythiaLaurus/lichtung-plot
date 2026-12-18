@@ -41,7 +41,7 @@ struct ColumnSelector {
 }
 
 #[pyclass(name = "ColumnsSelector", module = "lichtung_plot.data")]
-struct ColumnsSelector {
+pub(super) struct ColumnsSelector {
     selection: Option<Selection>,
 }
 

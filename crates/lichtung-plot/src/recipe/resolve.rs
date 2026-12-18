@@ -508,6 +508,11 @@ impl<'a> Resolver<'a> {
         if selector_pending(&reference.selector) {
             return Err(invalid("original key is still required"));
         }
+        if rectangle && reference.selector == BindingSelector::Whole {
+            if let Some((table, source)) = self.inputs.selected_panel_columns() {
+                return Ok((table.select(&BindingSelector::Whole)?, source));
+            }
+        }
         let (data, source) = self.fetch(&reference.binding, None)?;
         let mut selection = data.select(&reference.selector)?;
         selection.adopt(rectangle)?;
@@ -714,6 +719,13 @@ impl<'a> Resolver<'a> {
         let wide = generated.is_some();
         if let Some(policy) = generated {
             rectangle = rectangle.with_generated_columns(policy, &mut self.projection)?;
+            if let Some(column) = self.inputs.panel_collection.first() {
+                let rows = column
+                    .vector_source()
+                    .panel()
+                    .ok_or_else(|| invalid("unprojected panel collection"))?;
+                rectangle.cells = Some(rows.cells(rectangle.shape().1)?);
+            }
         }
         let values = rectangle.numeric(
             &object,
@@ -778,11 +790,24 @@ impl<'a> Resolver<'a> {
             .check_rows(len)
     }
 
-    fn project_rows<T: CapturedValue>(&self, reference: &DataReference, values: T) -> Result<T> {
+    fn project_rows<T: crate::data::CellProjection>(
+        &self,
+        reference: &DataReference,
+        values: T,
+    ) -> Result<T> {
         if reference.scope != Some(ValueScope::Rows) {
             return Ok(values);
         }
         let copies = self.copies(values.len())?;
+        if let Some(cells) = self.rectangle.as_ref().and_then(|r| r.cells.as_ref()) {
+            if copies == 1 {
+                return Ok(values);
+            }
+            let indices = crate::data::source::collect_source(
+                (0..cells.slots.len()).map(|i| Ok(i / copies)),
+            )?;
+            return values.project_cells(&indices, cells);
+        }
         values.repeat_rows(copies)
     }
 
@@ -822,10 +847,11 @@ impl<'a> Resolver<'a> {
             if v.binding_type() != super::BindingValueType::EstimateStatus {
                 return Err(invalid("expected direct estimate statuses"));
             }
-            if self.inputs.panel.is_some() {
-                return Ok((**v).clone());
-            }
-            let binding = (**v).clone().retain(info, 1, selection.field())?;
+            let binding = if self.inputs.panel.is_some() {
+                (**v).clone()
+            } else {
+                (**v).clone().retain(info, 1, selection.field())?
+            };
             return self.project_rows(reference, binding);
         }
         // Textual sources use the two canonical names, never a category map.

@@ -1358,9 +1358,11 @@ impl SourceRelation {
                 .selected_keys()
                 .and_then(|keys| keys.get(selected_column))
                 .cloned();
+            // Anonymous arrays still have a physical column for validity;
+            // keep their two-dimensional member address.
+            field_position = Some(selected_column);
             if let Some(key) = key {
                 field_key = Some(key);
-                field_position = Some(selected_column);
                 (
                     SourceCoordinate::Rows,
                     vec![info.source_shape()[0]],

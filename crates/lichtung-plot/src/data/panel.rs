@@ -17,6 +17,31 @@ use crate::{
     BooleanValues, CategoryValues, Error, NumericValues, Result,
 };
 
+// A repeated field keeps its own source slots, but aligns to the new cells.
+// Unique SourceRows are deliberately not fields.
+pub(crate) trait CellProjection: CapturedValue {
+    fn project_cells(&self, indices: &[usize], cells: &Arc<PanelRows>) -> Result<Self>;
+}
+
+macro_rules! panel_fields {
+    ($($ty:ty),+) => {$(
+        impl CellProjection for $ty {
+            fn project_cells(&self, indices: &[usize], cells: &Arc<PanelRows>) -> Result<Self> {
+                self.project(indices, cells)
+            }
+        }
+    )+};
+}
+
+panel_fields!(
+    NumericValues,
+    CategoryValues,
+    BooleanValues,
+    TextValues,
+    IntegerValues,
+    EstimateStatusBinding
+);
+
 /// Logical observation identity is independent of each column's source map.
 /// The capture identifies the explicit alignment decision, not a field or a
 /// particular call. Two independent gathers can prove the same ordered relation.
@@ -28,6 +53,22 @@ pub(crate) struct PanelRows {
 }
 
 impl PanelRows {
+    // A wide draw creates a new observation domain. Only a one-column
+    // expansion has the same unique observations as its parent.
+    pub(crate) fn cells(self: &Arc<Self>, width: usize) -> Result<Arc<Self>> {
+        if width == 1 {
+            return Ok(Arc::clone(self));
+        }
+        let slots = collect_source(self.slots.iter().flat_map(|&row| {
+            (0..width).map(move |column| {
+                row.checked_mul(width)
+                    .and_then(|i| i.checked_add(column))
+                    .ok_or_else(|| Error::Data("panel cell index overflow".into()))
+            })
+        }))?;
+        Self::from_slots(slots)
+    }
+
     /// A standalone declaration establishes a new alignment, with no parent
     /// object. Explicit record IDs are attached once all roles have resolved.
     pub(crate) fn from_slots(slots: Vec<usize>) -> Result<Arc<Self>> {
@@ -336,6 +377,8 @@ struct Binding {
 pub struct PanelInputs {
     alignment: DataSourceRef,
     columns: Vec<Binding>,
+    // A draw's selected column axis is independent of the scalar directory.
+    pub(crate) collection: Arc<[NumericValues]>,
     // Only the original scientific input declares the primary collection.
     pub(crate) wide_role: Option<DataRole>,
     count: Option<usize>,
@@ -347,6 +390,7 @@ impl Default for PanelInputs {
         Self {
             alignment: DataSourceRef::capture(),
             columns: Vec::new(),
+            collection: Arc::default(),
             wide_role: None,
             count: None,
             ids: None,
@@ -531,6 +575,35 @@ impl PanelInputs {
         self.len() == 0
     }
 
+    /// Attach a complete, ordered capture for a constructor's column axis.
+    #[doc(hidden)]
+    pub fn with_collection(
+        mut self,
+        origin: super::DataSourceInfo,
+        columns: Vec<NumericValues>,
+    ) -> Result<Self> {
+        let [rows, width] = origin.selected_shape() else {
+            return Err(Error::Data(
+                "expected a rectangular panel collection".into(),
+            ));
+        };
+        if *width != columns.len()
+            || origin
+                .selected_keys()
+                .is_some_and(|keys| keys.len() != *width)
+            || origin
+                .selected_indices()
+                .is_some_and(|indices| indices.len() != *width)
+        {
+            return Err(Error::Data(
+                "panel collection width differs from its source".into(),
+            ));
+        }
+        self.align(*rows, "collection", false)?;
+        self.collection = crate::recipe::collection::panel_columns(origin, columns)?.into();
+        Ok(self)
+    }
+
     /// Move selected fields onto a single draw, leaving other draws unable
     /// to read them. Bindings here must all be named, without their own IDs.
     #[doc(hidden)]
@@ -539,6 +612,9 @@ impl PanelInputs {
             return Err(Error::Data(
                 "draw fields cannot replace the parent row IDs".into(),
             ));
+        }
+        if !self.collection.is_empty() {
+            draw.collection = self.collection;
         }
         for binding in self.columns {
             let alias = binding
@@ -592,7 +668,13 @@ impl PanelInputs {
                 ids: base.ids.as_ref().map(|ids| ids.select(slots)).transpose()?,
             })?,
         };
-        self.assemble(path, rows.clone(), |_, column| column.project(slots, &rows))
+        let mut panel =
+            self.assemble(path, rows.clone(), |_, column| column.project(slots, &rows))?;
+        if !self.collection.is_empty() {
+            panel.collection =
+                collect_source(self.collection.iter().map(|v| v.project(slots, &rows)))?.into();
+        }
+        Ok(panel)
     }
 
     /// Source selections in the same order as the panel's binding table.
@@ -616,31 +698,39 @@ impl PanelInputs {
         })
     }
 
-    /// Full-length fields for capturing a native constructor's declaration.
+    /// Projected fields for capturing a native constructor's declaration.
     /// The original fields stay on the draw. The inner recipe addresses this
     /// suffix of the panel table, regardless of the number of parent roles.
     #[doc(hidden)]
-    pub fn constructor_data(&self, parent: Option<&Self>) -> Result<PanelData> {
+    pub fn constructor_data(&self, parent: Option<&Self>, schema_only: bool) -> Result<PanelData> {
         let Some(parent) = parent.filter(|p| !p.columns.is_empty()) else {
-            return self.declaration_fields(0);
+            return self.declaration_fields(0, schema_only);
         };
         let mut fields = parent.clone();
         for (key, column) in self.fields() {
             fields = fields.bind(key, column.clone())?;
         }
-        fields.declaration_fields(parent.columns.len())
+        fields.collection.clone_from(&self.collection);
+        fields.declaration_fields(parent.columns.len(), schema_only)
     }
 
-    fn declaration_fields(&self, inherited: usize) -> Result<PanelData> {
+    fn declaration_fields(&self, inherited: usize, schema_only: bool) -> Result<PanelData> {
         let width = self.columns.len();
-        let length = self.len();
+        let length = if schema_only { 0 } else { self.len() };
         let rows = source_arc(PanelRows {
             alignment: self.alignment.clone(),
             slots: collect_source((0..length).map(Ok))?.into(),
             ids: None,
         })?;
         let table = DataSourceRef::capture();
-        self.assemble(PanelPath::root(), rows, |index, column| {
+        self.assemble(PanelPath::root(), rows.clone(), |index, column| {
+            let empty;
+            let column = if schema_only {
+                empty = column.project(&[], &rows)?;
+                &empty
+            } else {
+                column
+            };
             // Parent roles occupy the prefix; attached fields keep a stable
             // distance from the end if optional parent channels are added later.
             let offset = if index < inherited {
@@ -726,6 +816,7 @@ impl PanelInputs {
         }))?;
         let (columns, values) = columns.into_iter().unzip();
         Ok(PanelData {
+            collection: self.collection.clone(),
             path,
             rows,
             columns,
@@ -767,10 +858,17 @@ pub struct PanelData {
     path: PanelPath,
     rows: Arc<PanelRows>,
     columns: Vec<Column>,
+    collection: Arc<[NumericValues]>,
     values: Vec<DataValue>,
 }
 
 impl PanelData {
+    /// The constructor's ordered variables, separate from scalar fields.
+    #[doc(hidden)]
+    pub fn collection(&self) -> &[NumericValues] {
+        &self.collection
+    }
+
     pub(crate) fn columns(&self) -> &[Column] {
         &self.columns
     }

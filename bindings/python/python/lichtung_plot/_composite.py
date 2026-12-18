@@ -48,12 +48,15 @@ def prepare(
     if matrix:
         if not isinstance(kwargs.get("numeric_only", False), bool):
             raise TypeError("matrix numeric_only must be bool")
-        if kwargs.get("numeric_only", False):
-            raise TypeError("matrix numeric_only needs dynamic discovery; use explicit panel columns")
         axes = [key for key in ("variables", "x_vars", "y_vars") if key in kwargs]
-        if axes not in (["variables"], ["x_vars", "y_vars"]):
-            raise TypeError("matrix requires variables or both x_vars and y_vars")
-        fields.extend(("variables", key, kwargs[key]) for key in axes)
+        if kwargs.get("numeric_only", False):
+            if axes:
+                raise TypeError("matrix numeric_only requires omitted variables and axes")
+            fields.append(("discover", "variables", True))
+        elif axes in (["variables"], ["x_vars", "y_vars"]):
+            fields.extend(("variables", key, kwargs[key]) for key in axes)
+        else:
+            raise TypeError("matrix requires variables, numeric_only or both x_vars and y_vars")
     else:
         fields.extend(("numeric", key, kwargs[key]) for key in ("x", "y") if key in kwargs)
     fields.extend(("category", key, kwargs[key]) for key in ("hue", "group")

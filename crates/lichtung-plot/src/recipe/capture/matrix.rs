@@ -9,6 +9,25 @@ use crate::{
 };
 
 impl Capture {
+    pub(crate) fn panel_collection(
+        &mut self,
+        columns: &[crate::NumericValues],
+        path: &str,
+    ) -> Result<Value> {
+        let snapshots = columns
+            .iter()
+            .map(|v| Snapshot::whole(SnapshotValues::Numeric(v.clone())))
+            .collect();
+        self.reference(
+            columns[0].get_source(),
+            snapshots,
+            "collection",
+            "collection",
+            path,
+            false,
+        )
+    }
+
     pub(crate) fn matrix(&mut self, grid: &VariableValues, path: &str) -> Result<Value> {
         grid.validate().map_err(|error| error.with_prefix(path))?;
         let mode = if grid.is_pairs() { "pairs" } else { "columns" };

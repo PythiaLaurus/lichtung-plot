@@ -357,6 +357,23 @@ impl DataSourceInfo {
         }))
     }
 
+    /// A separate, empty row domain for declaring a wide constructor.
+    /// Keep the logical column namespace, without borrowing any observations.
+    #[doc(hidden)]
+    pub fn column_schema(&self) -> Result<Self> {
+        let ([_, width], [_, selected]) = (self.source_shape(), self.selected_shape()) else {
+            return Err(Error::Data("expected a rectangular column source".into()));
+        };
+        let mut schema = Self::direct(vec![0, *width]);
+        let info = Arc::make_mut(&mut schema.0);
+        info.selected_shape = vec![0, *selected];
+        info.selected_indices.clone_from(&self.0.selected_indices);
+        info.selected_keys.clone_from(&self.0.selected_keys);
+        info.selected_names.clone_from(&self.0.selected_names);
+        info.selector.clone_from(&self.0.selector);
+        Ok(schema)
+    }
+
     /// Record the actual matched fields and shapes of a selection.
     #[doc(hidden)]
     pub fn selected(
@@ -479,14 +496,19 @@ impl DataSourceInfo {
     /// Restore the same actual column projection from the primary rectangular capture.
     #[doc(hidden)]
     pub fn generated_column_values(&self) -> Result<crate::CategoryValues> {
-        let policy = self
-            .column_generation()
-            .ok_or_else(|| Error::Data("no generated column dimension".into()))?;
-        let [rows, width] = self.selected_shape() else {
+        let [rows, _] = self.selected_shape() else {
             return Err(Error::Data(
                 "generated columns require an actual rectangle".into(),
             ));
         };
+        self.column_values_for_rows(*rows)
+    }
+
+    pub(crate) fn column_values_for_rows(&self, rows: usize) -> Result<crate::CategoryValues> {
+        let policy = self
+            .column_generation()
+            .ok_or_else(|| Error::Data("no generated column dimension".into()))?;
+        let width = &self.selected_shape()[1];
         if policy.tokens.len() != *width || policy.keys.len() != *width {
             return Err(Error::Data(
                 "generated identities must align on the column axis".into(),
@@ -494,7 +516,7 @@ impl DataSourceInfo {
         }
         let values = crate::CategoryValues::new(
             &policy.field,
-            (0..*rows).flat_map(|_| policy.tokens.iter().cloned()),
+            (0..rows).flat_map(|_| policy.tokens.iter().cloned()),
         )?;
         let values = if policy
             .keys
@@ -507,7 +529,7 @@ impl DataSourceInfo {
             values.with_key_values(super::KeyValues::repeated_keys(
                 &policy.field,
                 &policy.keys,
-                *rows,
+                rows,
             )?)?
         };
         values.with_cycled_source(
@@ -870,6 +892,22 @@ impl VectorSource {
         field
             .and_then(|field| projection.field_nulls.as_ref()?.get(field).copied())
             .unwrap_or(projection.original_nulls)
+    }
+
+    pub(crate) fn retain_column_validity(
+        &mut self,
+        columns: &[crate::NumericValues],
+    ) -> Result<()> {
+        let fields = super::source::collect_source(
+            columns
+                .iter()
+                .enumerate()
+                .map(|(i, v)| Ok(v.vector_source().original_has_nulls(Some(i)))),
+        )?;
+        let projection = self.projection_mut();
+        projection.original_nulls = fields.contains(&true);
+        projection.field_nulls = Some(fields.into());
+        Ok(())
     }
 
     pub(crate) fn retain_original_validity(&mut self, source: &Self) {

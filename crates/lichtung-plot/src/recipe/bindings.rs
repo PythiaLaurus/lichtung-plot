@@ -42,6 +42,7 @@ impl<T: BindingInput<M>, M> Provider for Input<T, M> {
 pub struct Bindings<'a> {
     // A panel recipe can use only declared projections and independent regions.
     pub(super) panel: Option<&'a super::panel::PanelRecipe>,
+    pub(super) panel_collection: &'a [NumericValues],
     inputs: Vec<(RawKey, Box<dyn Provider + 'a>)>,
 }
 
@@ -1204,40 +1205,44 @@ fn position(value: isize, width: usize) -> Result<usize> {
         .ok_or_else(|| invalid(format!("column index {value} is outside width {width}")))
 }
 
-fn slice_indices(slice: &crate::data::BindingSlice, width: usize) -> Result<Vec<usize>> {
-    let width =
-        isize::try_from(width).map_err(|_| invalid("column axis exceeds signed index range"))?;
-    let negative = slice.step().is_negative();
-    let endpoint = |value: Option<isize>, default| -> Result<isize> {
-        let Some(value) = value else {
-            return Ok(default);
+impl crate::data::BindingSlice {
+    /// Resolve the authored slice against the current logical column axis.
+    #[doc(hidden)]
+    pub fn positions(&self, width: usize) -> Result<Vec<usize>> {
+        let width = isize::try_from(width)
+            .map_err(|_| invalid("column axis exceeds signed index range"))?;
+        let negative = self.step().is_negative();
+        let endpoint = |value: Option<isize>, default| -> Result<isize> {
+            let Some(value) = value else {
+                return Ok(default);
+            };
+            let resolved = if value < 0 {
+                width.checked_add(value)
+            } else {
+                Some(value)
+            };
+            resolved
+                .filter(|&value| value >= 0 && value <= width && (!negative || value < width))
+                .ok_or_else(|| invalid("slice endpoint is outside the logical column axis"))
         };
-        let resolved = if value < 0 {
-            width.checked_add(value)
-        } else {
-            Some(value)
-        };
-        resolved
-            .filter(|&value| value >= 0 && value <= width && (!negative || value < width))
-            .ok_or_else(|| invalid("slice endpoint is outside the logical column axis"))
-    };
-    let start = endpoint(slice.start(), if negative { width - 1 } else { 0 })?;
-    let stop = endpoint(slice.stop(), if negative { -1 } else { width })?;
-    let stride = slice
-        .step()
-        .to_i128()
-        .and_then(|step| isize::try_from(step).ok());
-    let mut index = start;
-    let mut positions = Vec::new();
-    while if negative { index > stop } else { index < stop } {
-        crate::operation::check()?;
-        positions.push(usize::try_from(index).map_err(|_| invalid("invalid slice index"))?);
-        let Some(next) = stride.and_then(|step| index.checked_add(step)) else {
-            break;
-        };
-        index = next;
+        let start = endpoint(self.start(), if negative { width - 1 } else { 0 })?;
+        let stop = endpoint(self.stop(), if negative { -1 } else { width })?;
+        let stride = self
+            .step()
+            .to_i128()
+            .and_then(|step| isize::try_from(step).ok());
+        let mut index = start;
+        let mut positions = Vec::new();
+        while if negative { index > stop } else { index < stop } {
+            crate::operation::check()?;
+            positions.push(usize::try_from(index).map_err(|_| invalid("invalid slice index"))?);
+            let Some(next) = stride.and_then(|step| index.checked_add(step)) else {
+                break;
+            };
+            index = next;
+        }
+        Ok(positions)
     }
-    Ok(positions)
 }
 
 fn table_indices(fields: &[BindingField<'_>], selector: &BindingSelector) -> Result<Vec<usize>> {
@@ -1250,7 +1255,7 @@ fn table_indices(fields: &[BindingField<'_>], selector: &BindingSelector) -> Res
             .iter()
             .map(|&index| position(index, fields.len()))
             .collect::<Result<_>>()?,
-        BindingSelector::Slice(slice) => slice_indices(slice, fields.len())?,
+        BindingSelector::Slice(slice) => slice.positions(fields.len())?,
         BindingSelector::Whole | BindingSelector::All => (0..fields.len()).collect(),
         BindingSelector::NumericOnly => fields
             .iter()

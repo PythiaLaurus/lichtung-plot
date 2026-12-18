@@ -658,6 +658,9 @@ pub(super) fn try_temporal_axis_scoped(
         TimeValues, TimeZone, Timestamp,
     };
 
+    if let Ok(prepared) = value.cast::<super::panel::PreparedTemporal>() {
+        return Ok(Some(prepared.get().0.clone()));
+    }
     let finish = |axis: AxisValues| -> PyResult<Option<AxisValues>> {
         let rows = axis.len();
         let repeated = axis.repeat_rows(copies).map_err(crate::native_error)?;

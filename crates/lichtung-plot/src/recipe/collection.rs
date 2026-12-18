@@ -23,12 +23,44 @@ use super::{
 // two fields with the same key at different positions are a conflict.
 pub(super) type VariableCache = std::collections::HashMap<(Option<usize>, RawKey), NumericValues>;
 
+// Initial adapter capture uses the same typed keys, column validity and
+// rectangular source slots as a replacement binding. No Plot is involved.
+pub(crate) fn panel_columns(
+    origin: DataSourceInfo,
+    columns: Vec<NumericValues>,
+) -> Result<Vec<NumericValues>> {
+    let mut projection = KeyProjection::default();
+    let fields = columns
+        .into_iter()
+        .enumerate()
+        .map(|(index, column)| {
+            let key = origin
+                .selected_keys()
+                .and_then(|keys| keys.get(index))
+                .cloned();
+            let name = origin
+                .selected_names()
+                .map_or(column.name(), |names| &names[index])
+                .to_owned();
+            projection.reserve(&name);
+            super::BindingField::new(key, name, true, BindingObject::numeric(column))
+        })
+        .collect();
+    let table = BindingObject::table(origin.selected_shape()[0], fields);
+    let selection = table.select(&BindingSelector::Whole)?;
+    let rectangle = Rectangle::new(&selection, origin)?;
+    Ok(rectangle
+        .variables(&table, false, &mut projection, None, false)?
+        .1)
+}
+
 #[derive(Clone)]
 pub(super) struct Rectangle {
     origin: DataSourceInfo,
     rows: usize,
     keys: Vec<RawKey>,
     names: Vec<String>,
+    pub(super) cells: Option<std::sync::Arc<crate::data::PanelRows>>,
 }
 
 impl Rectangle {
@@ -39,7 +71,10 @@ impl Rectangle {
         }
         rows.checked_mul(fields.len())
             .ok_or_else(|| invalid("rectangular cell count exceeds usize"))?;
-        if origin.selector() == Some(&BindingSelector::Whole) {
+        // A projected whole collection already has its original rectangle.
+        // Only a fresh whole-object selection needs a column directory.
+        if origin.selector() == Some(&BindingSelector::Whole) && origin.selected_indices().is_none()
+        {
             origin = DataSourceInfo::selected(
                 origin.reference().clone(),
                 BindingSelector::Whole,
@@ -83,6 +118,7 @@ impl Rectangle {
             rows,
             keys,
             names,
+            cells: None,
         })
     }
 
@@ -227,6 +263,18 @@ impl Rectangle {
         let values = self.flatten(&columns, |column, row| {
             column.get(row).expect("validated rectangular row")
         })?;
+        if let Some(cells) = &self.cells {
+            let slots = self.flatten(&columns, |v, row| v.vector_source().slot(row))?;
+            let origin = self.origin.clone().generated(
+                BindingGeneration::WideExpansion,
+                self.origin.selected_shape().to_vec(),
+            );
+            let mut value =
+                NumericValues::nullable(name, values).with_source_slots(origin, slots)?;
+            value.retain_column_validity(&columns)?;
+            value.bind_panel(cells);
+            return Ok(value);
+        }
         let origin = if wide {
             self.origin.clone().generated(
                 BindingGeneration::WideExpansion,
@@ -351,6 +399,23 @@ impl Rectangle {
 
     pub(super) fn row_positions(&self) -> Result<NumericValues> {
         let width = self.keys.len();
+        if let Some(cells) = &self.cells {
+            let slots = crate::data::source::collect_source(
+                cells.slots.iter().map(|slot| Ok(slot / width)),
+            )?;
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "row coordinates use binary64 positions"
+            )]
+            let values = slots.iter().map(|&row| row as f64);
+            let source = self.origin.clone().generated(
+                BindingGeneration::RowPosition,
+                vec![self.origin.selected_shape()[0]],
+            );
+            let mut x = NumericValues::new("Row", values).with_source_slots(source, slots)?;
+            x.bind_panel(cells);
+            return Ok(x);
+        }
         #[expect(
             clippy::cast_precision_loss,
             reason = "row coordinates use native binary64 positions"
@@ -365,6 +430,11 @@ impl Rectangle {
     }
 
     pub(super) fn generated_categories(&self) -> Result<CategoryValues> {
+        if let Some(cells) = &self.cells {
+            let mut values = self.origin.column_values_for_rows(self.rows)?;
+            values.bind_panel(cells);
+            return Ok(values);
+        }
         self.origin.generated_column_values()
     }
 

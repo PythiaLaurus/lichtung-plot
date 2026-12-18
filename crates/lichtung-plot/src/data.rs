@@ -70,10 +70,10 @@ mod labels;
 pub use labels::{IntoLabelValues, LabelValues, TextValues};
 mod panel;
 mod panel_draw;
-pub(crate) use panel::PanelRows;
 pub(crate) use panel::{
     original_role_accepts, Column as PanelColumn, PanelColumnKind, ORIGINAL_PANEL_ROLES,
 };
+pub(crate) use panel::{CellProjection, PanelRows};
 pub use panel::{PanelData, PanelInputs};
 pub use panel_draw::{IntoPanelDraw, IntoPanelInputs, PanelDraw, PanelDrawKind, PanelRole};
 mod payload;

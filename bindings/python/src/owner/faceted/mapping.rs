@@ -587,6 +587,7 @@ impl<'py> Declaration<'py> {
         }
         let mut independent = Vec::new();
         let mut opaque_region = None;
+        let columns = self.composite.columns.take();
         let callable = if self.composite.active() {
             if overlay {
                 return Err(PyValueError::new_err(
@@ -623,7 +624,7 @@ impl<'py> Declaration<'py> {
         let (draw, pin) = match self.mode {
             DrawMode::Recipe => (self.recipe.expect("resolved recipe"), None),
             DrawMode::Constructor => {
-                let mut draw = constructor_draw(&callable, &inputs, parent)?;
+                let mut draw = constructor_draw(&callable, &inputs, parent, columns)?;
                 for (name, plot) in independent {
                     draw = draw.region_plot(&name, plot).map_err(crate::native_error)?;
                 }
@@ -654,20 +655,25 @@ fn constructor_draw(
     f: &Bound<'_, PyAny>,
     inputs: &PanelInputs,
     parent: Option<&PanelInputs>,
+    columns: Option<input::panel::PreparedColumns>,
 ) -> PyResult<PanelDraw> {
     let py = f.py();
     let data = values::data::PyPanelData {
         native: inputs
-            .constructor_data(parent)
+            .constructor_data(parent, columns.is_some())
             .map_err(crate::native_error)?,
     };
-    let value = f.call1((Py::new(py, data)?,))?;
+    let value = if let Some(columns) = columns {
+        f.call1((Py::new(py, data)?, Py::new(py, columns)?))?
+    } else {
+        f.call1((Py::new(py, data)?,))?
+    };
     let owner = value.getattr("_owner")?.cast_into::<super::PyPlotOwner>()?;
     let (native, _pins) = owner.try_borrow()?.snapshot(py)?;
     // A derived panel inherits the root's actual theme. Only a Plot
     // returned by a user factory has its own construction context.
     let plot = all_families!(erase_panel_plot, native.as_ref()).default_theme(None);
-    PanelDraw::constructor(&plot).map_err(crate::native_error)
+    PanelDraw::constructor(&plot, inputs).map_err(crate::native_error)
 }
 
 fn build(
