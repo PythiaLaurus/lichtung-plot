@@ -142,7 +142,7 @@ capabilities! {
     SourceRows, "Plots that accept aligned source-row identities." => [
         Scatter, Histogram, Density, Qq, PointInterval, Line, Trajectory, LinePath, Interaction, Coefficient, Forest,
         Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin,
-        Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, Drawing,
+        Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, Drawing, Table,
     ];
     Hue, "Plots that accept categorical color identity." => [
         Scatter, Density, Line, Trajectory, LinePath, Interaction, Marginal, Matrix, Drawing,

@@ -1223,7 +1223,11 @@ impl PlotDescription {
             }
             Target::TableValue(key) => {
                 if let PlotInput::Table(data) = self.input_ref() {
-                    data.column_slot(key)?;
+                    data.column_slot(key).map_err(|e| {
+                        e.with_prefix(
+                            "table_value owner: use table_value_format with an original column key",
+                        )
+                    })?;
                     true
                 } else {
                     false

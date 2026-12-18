@@ -180,32 +180,39 @@ impl TableSource {
             .collect::<std::collections::BTreeMap<_, _>>();
         let mut entries = Vec::new();
         let scope = FitScope::new(owner, 0);
-        for (cells, dr, dc, header) in [
-            (&data.column_headers, 0, usize::from(left), true),
-            (&data.row_headers, body_start, 0, true),
-            (&data.body, body_start, usize::from(left), false),
+        let dc = usize::from(left);
+        fit::reserve(&mut entries, data.anchor_count()?, "table anchors")?;
+        for (cells, dr, dc) in [
+            (&data.column_headers, 0, dc),
+            (&data.row_headers, body_start, 0),
         ] {
-            fit::reserve(&mut entries, cells.anchors.len(), "table anchors")?;
             for (&(r, c), cell) in &cells.anchors {
                 crate::operation::check()?;
-                let label = if header {
-                    None
-                } else {
-                    labels.get_mut(&c).and_then(|column| column.at(r))
-                };
                 entries.push(Entry::capture(
                     cell,
-                    label,
-                    header,
+                    None,
+                    true,
                     (r + dr, c + dc),
                     &theme,
                     &scope,
                 )?);
             }
         }
+        for ((r, c), cell) in data.body_cells() {
+            crate::operation::check()?;
+            let label = labels.get_mut(&c).and_then(|column| column.at(r));
+            entries.push(Entry::capture(
+                cell,
+                label,
+                false,
+                (r + body_start, c + dc),
+                &theme,
+                &scope,
+            )?);
+        }
         for (&column, presentation) in &numeric {
             if let Some(text) = &presentation.set.explanation {
-                fit::reserve(&mut entries, 1, "numeric column explanation")?;
+                fit::reserve_growth(&mut entries, 1, "numeric column explanation")?;
                 let style = theme.typography.get_composition().get_composition_header();
                 let size = text.get_style().unwrap_or(style).get_font_size();
                 entries.push(Entry {

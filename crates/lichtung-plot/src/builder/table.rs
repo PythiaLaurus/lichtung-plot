@@ -2,12 +2,13 @@
 
 use super::Plot;
 use crate::{
+    data::{RawKey, SourceRows},
     input::PlotInput,
     kind::Table,
     layout::{TrackSize, TrackSizeKind},
     plots::{
         table::{Cells, TableData},
-        Cell, CellValue,
+        Cell, CellValue, TableColumn, TableField,
     },
     Error, Result,
 };
@@ -31,7 +32,12 @@ impl Plot {
                 if cell.get_span() != (1, 1) {
                     return Err(Error::Data(format!("table body ({row}, {column}) cannot span a dense input; use table_empty").into()));
                 }
-                body.set((row, column), cell, (row + 1, column + 1), "table body")?;
+                body.set(
+                    (row, column),
+                    cell.placed(Some(row)),
+                    (row + 1, column + 1),
+                    "table body",
+                )?;
                 count += 1;
             }
             let expected = width.get_or_insert(count);
@@ -42,9 +48,15 @@ impl Plot {
             }
             height += 1;
         }
-        let mut data = TableData::empty(height, width.unwrap_or_default())?;
-        data.body = Arc::new(body);
+        let data = TableData::from_rows((height, width.unwrap_or_default()), body)?;
         Ok(Self::new(PlotInput::Table(data)))
+    }
+
+    /// Bind independent columns in the supplied order, using names as headers.
+    pub fn table_columns(columns: impl IntoIterator<Item = TableColumn>) -> Result<Plot<Table>> {
+        Ok(Self::new(PlotInput::Table(TableData::from_columns(
+            columns,
+        )?)))
     }
 
     /// Declare an initially unoccupied body. Headers live outside this shape.
@@ -91,23 +103,55 @@ impl Plot<Table> {
 
     /// Read an independent snapshot at a zero-based body anchor.
     pub fn cell(&self, row: usize, column: usize) -> Result<Cell> {
-        let data = self.table_data();
-        if row >= data.shape.0 || column >= data.shape.1 {
+        self.get_source_rows()?;
+        self.table_data().cell((row, column))
+    }
+
+    /// Original identities aligned to body rows, if explicitly declared.
+    pub fn get_source_rows(&self) -> Result<Option<&SourceRows>> {
+        self.description.configured_source_rows()
+    }
+
+    /// Resolve a stable ID, never interpreting it as a positional index.
+    pub fn row_slot(&self, row_id: usize) -> Result<usize> {
+        let rows = self
+            .get_source_rows()?
+            .ok_or_else(|| Error::Data("table row ID requires SourceRows".into()))?;
+        rows.slot(row_id)
+            .ok_or_else(|| Error::Data(format!("unknown table row ID {row_id}").into()))
+    }
+
+    /// Original column identity, or a zero-based integer for hand-authored tables.
+    pub fn column_key(&self, slot: usize) -> Result<RawKey> {
+        self.table_field(slot)?;
+        Ok(self.table_data().column_key(slot))
+    }
+
+    /// The original column binding, absent for hand-authored rows.
+    pub fn table_field(&self, slot: usize) -> Result<Option<&TableField>> {
+        if slot >= self.table_shape().1 {
             return Err(Error::Data(
                 format!(
-                    "table body ({row}, {column}) outside shape {:?}",
-                    data.shape
+                    "table column {slot} outside {} columns",
+                    self.table_shape().1
                 )
                 .into(),
             ));
         }
-        data.body.get((row, column), "table body")
+        Ok(self.table_data().field(slot))
+    }
+
+    /// Read an actual body anchor by explicit row ID and original column key.
+    pub fn cell_by_key(&self, row_id: usize, column_key: impl Into<RawKey>) -> Result<Cell> {
+        let row = self.row_slot(row_id)?;
+        let column = self.table_data().column_slot(&column_key.into())?;
+        self.cell(row, column)
     }
 
     /// Insert or replace one body anchor, without overwriting any other cell.
     pub fn set_cell(mut self, row: usize, column: usize, cell: impl Into<Cell>) -> Result<Self> {
-        let data = self.table_mut();
-        Arc::make_mut(&mut data.body).set((row, column), cell.into(), data.shape, "table body")?;
+        self.get_source_rows()?;
+        self.table_mut().set_cell((row, column), cell.into())?;
         Ok(self)
     }
 
@@ -159,7 +203,7 @@ impl Plot<Table> {
         let data = self.table_mut();
         Arc::make_mut(&mut data.column_headers).set(
             (0, column),
-            cell.into(),
+            cell.into().placed(None),
             (1, data.shape.1),
             "column header",
         )?;
@@ -171,7 +215,7 @@ impl Plot<Table> {
         let data = self.table_mut();
         Arc::make_mut(&mut data.row_headers).set(
             (row, 0),
-            cell.into(),
+            cell.into().placed(None),
             (data.shape.0, 1),
             "row header",
         )?;
@@ -237,7 +281,7 @@ fn headers(
         } else {
             ((i, 0), (expected, 1))
         };
-        cells.set(at, value.into(), shape, owner)?;
+        cells.set(at, value.into().placed(None), shape, owner)?;
         count += 1;
     }
     if count != expected {

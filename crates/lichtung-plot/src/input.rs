@@ -454,7 +454,8 @@ impl PlotInput {
                 .get_at(0)
                 .map_or(0, |variable| variable.values.len()),
             Self::Waterfall { labels, .. } => labels.len(),
-            Self::Drawing | Self::Table(_) => 0,
+            Self::Drawing => 0,
+            Self::Table(table) => table.shape.0,
         }
     }
 

@@ -39,7 +39,7 @@ pub(super) fn prepare(
     };
     let ids = plot.configured_source_rows()?;
     let mut columns = BTreeMap::<usize, Vec<ContextValue>>::new();
-    for (&(row, column), cell) in &data.body.anchors {
+    for ((row, column), cell) in data.body_cells() {
         crate::operation::check()?;
         let operand = match cell.value() {
             CellValue::Integer(value) => Operand::from(value.clone()),

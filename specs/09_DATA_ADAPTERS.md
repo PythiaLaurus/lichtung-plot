@@ -224,6 +224,32 @@ and capture. Captured numeric and categorical alpha sources retain their real
 field names, including empty or untrimmed names; explicit authoring of an
 AlphaValues name retains its own constructor validation.
 
+`Plot::table_columns` binds an ordered, nonempty sequence of equal-length
+`plots::TableColumn`s. `new(key, values)` captures an independent vector;
+`unnamed(original_index, values)` retains the actual selected index without
+generating a header. Original keys are unique by `RawKey` equality. Only
+the original name supplies a default header, never the converse. Adapters
+can attach a captured vector with `with_source`, or a shared rectangle
+with `with_source_field(source, ordinal)` using the ordinal in the selection.
+The latter preserves the original selector, shape and projection, including
+noncontiguous columns. Cell `source_slot()` indexes the selected shape in
+row-major order; `row_slot()` addresses the receiving body row. A scalar
+supplied directly has no vector slot. `table_field(slot)` reads the column
+declaration even if a cell now has an independent value source.
+
+Nulls occupy cells. A separate validity vector must match its column exactly.
+An empty string, zero and a present NaN are valid. In addition to the basic
+scalar types, table values retain raw categorical keys, dates, time of day,
+local timestamps, instants with zone metadata, durations and exact decimal
+coefficients and scales. Original field dtype and unit may be attached even
+for a wholly null column. Reject unsupported conversions with the original
+column and dtype. Do not infer them from formatted text.
+
+Table `source_rows` aligns unique IDs to body rows, excluding headers.
+`get_source_rows()` validates and reads that same map. `row_slot(id)` and
+`cell_by_key(id, key)` require actual IDs. Hand-authored columns have
+zero-based integer keys. Replacing headers does not affect either axis.
+
 Native original values also include immutable `data::NdArray<T, D>`
 arrays and exact date, instant and elapsed-duration columns. Arrays retain
 their rank, row-major logical order and null slots, and require a complete

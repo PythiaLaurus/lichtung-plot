@@ -2,9 +2,23 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use crate::{canvas::TrackDeclarations, data::DataSourceInfo, layout::Insets, Error, Result, Text};
+use crate::{
+    canvas::TrackDeclarations,
+    data::{DataSourceInfo, RawKey},
+    layout::Insets,
+    Error, Result, Text,
+};
 
+mod column;
 mod value;
+pub use column::{TableColumn, TableField};
+
+#[derive(Debug, Clone)]
+enum CellSource {
+    Scalar(DataSourceInfo),
+    Column(Arc<TableField>, usize),
+}
+
 pub use value::{CellValue, TimeOfDay};
 
 /// An independent snapshot of a table cell. The scalar's source travels
@@ -12,7 +26,8 @@ pub use value::{CellValue, TimeOfDay};
 #[derive(Debug, Clone)]
 pub struct Cell {
     value: CellValue,
-    source: DataSourceInfo,
+    source: CellSource,
+    row_slot: Option<usize>,
     display: Option<Text>,
     pub(crate) span: [usize; 2],
     padding: Option<Insets>,
@@ -27,13 +42,26 @@ impl<T: Into<CellValue>> From<T> for Cell {
 impl Cell {
     /// Capture a direct scalar.
     pub fn new(value: impl Into<CellValue>) -> Self {
+        Self::from_source(
+            value.into(),
+            CellSource::Scalar(DataSourceInfo::direct(vec![])),
+        )
+    }
+
+    fn from_source(value: CellValue, source: CellSource) -> Self {
         Self {
-            value: value.into(),
-            source: DataSourceInfo::direct(vec![]),
+            value,
+            source,
+            row_slot: None,
             display: None,
             span: [1, 1],
             padding: None,
         }
+    }
+
+    pub(crate) fn placed(mut self, row: Option<usize>) -> Self {
+        self.row_slot = row;
+        self
     }
 
     /// A real missing observation, blank unless given display text.
@@ -48,7 +76,47 @@ impl Cell {
 
     /// The value's source, independent of the destination cell address.
     pub fn source(&self) -> &DataSourceInfo {
-        &self.source
+        match &self.source {
+            CellSource::Scalar(source) => source,
+            CellSource::Column(field, _) => field.source(),
+        }
+    }
+
+    /// Aligned body row at the destination, independently of source or ID.
+    pub const fn row_slot(&self) -> Option<usize> {
+        self.row_slot
+    }
+
+    /// Row-major slot in the captured selection. Direct scalars have no slot.
+    pub fn source_slot(&self) -> Option<usize> {
+        match &self.source {
+            CellSource::Scalar(_) => None,
+            CellSource::Column(field, row) => Some(field.source_slot(*row)),
+        }
+    }
+
+    /// Field that supplied the current value, even if moved to another table.
+    pub fn source_field(&self) -> Option<&TableField> {
+        match &self.source {
+            CellSource::Scalar(_) => None,
+            CellSource::Column(field, _) => Some(field),
+        }
+    }
+
+    /// A null is a real cell. Empty text and present NaNs are valid.
+    pub fn is_valid(&self) -> bool {
+        !matches!(self.value, CellValue::Missing)
+    }
+
+    fn validate_for_table(&self, row: usize, column: usize) -> Result<()> {
+        if let CellValue::Category(key) = &self.value {
+            column::validate_key(key)
+                .map_err(|e| Error::Data(format!("table cell ({row}, {column}): {e}").into()))?;
+        }
+        if let Some(padding) = self.get_padding() {
+            padding.validate_em_px()?;
+        }
+        Ok(())
     }
 
     /// Supply a new scalar while retaining the presentation and footprint.
@@ -56,7 +124,7 @@ impl Cell {
     pub fn with_value(self, value: impl Into<CellValue>) -> Self {
         Self {
             value: value.into(),
-            source: DataSourceInfo::direct(vec![]),
+            source: CellSource::Scalar(DataSourceInfo::direct(vec![])),
             ..self
         }
     }
@@ -152,9 +220,7 @@ impl Cells {
                 format!("{owner} {at:?} span {height}x{width} exceeds shape {shape:?}").into(),
             ));
         }
-        if let Some(padding) = cell.get_padding() {
-            padding.validate_em_px()?;
-        }
+        cell.validate_for_table(row, column)?;
         let end = (row + height, column + width);
         let collision = if cell.span == [1, 1] {
             self.covering(at).filter(|&other| other != at)
@@ -190,7 +256,7 @@ impl Cells {
 #[derive(Debug, Clone)]
 pub(crate) struct TableData {
     pub(crate) shape: Position,
-    pub(crate) body: Arc<Cells>,
+    body: Body,
     pub(crate) row_headers: Arc<Cells>,
     pub(crate) column_headers: Arc<Cells>,
     pub(crate) rows: TrackDeclarations,
@@ -199,20 +265,6 @@ pub(crate) struct TableData {
 }
 
 impl TableData {
-    pub(crate) fn column_key(&self, slot: usize) -> crate::data::RawKey {
-        debug_assert!(slot < self.shape.1);
-        slot.into()
-    }
-
-    pub(crate) fn column_slot(&self, key: &crate::data::RawKey) -> Result<usize> {
-        if let crate::data::RawKey::Integer(index) = key {
-            if let Some(slot) = index.to_usize().filter(|&slot| slot < self.shape.1) {
-                return Ok(slot);
-            }
-        }
-        Err(Error::Data(format!("table_value owner {key:?} is not an original column key; use table_value_format with a zero-based integer in 0..{}", self.shape.1).into()))
-    }
-
     pub(crate) fn empty(rows: usize, columns: usize) -> Result<Self> {
         if rows == 0 || columns == 0 {
             return Err(Error::Data(
@@ -221,12 +273,122 @@ impl TableData {
         }
         Ok(Self {
             shape: (rows, columns),
-            body: Arc::default(),
+            body: Body::Rows(Arc::default()),
             row_headers: Arc::default(),
             column_headers: Arc::default(),
             rows: TrackDeclarations::default(),
             columns: TrackDeclarations::default(),
             formats: std::collections::HashMap::new(),
         })
+    }
+}
+
+#[derive(Debug, Clone)]
+enum Body {
+    Rows(Arc<Cells>),
+    Columns(Arc<column::Columns>),
+}
+
+impl TableData {
+    pub(crate) fn from_rows(shape: Position, cells: Cells) -> Result<Self> {
+        let mut table = Self::empty(shape.0, shape.1)?;
+        table.body = Body::Rows(Arc::new(cells));
+        Ok(table)
+    }
+
+    pub(crate) fn field(&self, slot: usize) -> Option<&TableField> {
+        match &self.body {
+            Body::Rows(_) => None,
+            Body::Columns(columns) => Some(&columns.fields.get(slot)?.field),
+        }
+    }
+
+    pub(crate) fn column_key(&self, slot: usize) -> RawKey {
+        self.field(slot)
+            .map_or_else(|| slot.into(), |field| field.key().clone())
+    }
+
+    pub(crate) fn column_slot(&self, key: &RawKey) -> Result<usize> {
+        let slot = match (&self.body, key) {
+            (Body::Columns(columns), _) => columns.slots.get(key).copied(),
+            (Body::Rows(_), RawKey::Integer(index)) => {
+                index.to_usize().filter(|&i| i < self.shape.1)
+            }
+            (Body::Rows(_), _) => None,
+        };
+        slot.ok_or_else(|| {
+            Error::Data(
+                format!(
+                    "unknown table column key {}",
+                    crate::labels::format_raw_key_identity(key)
+                )
+                .into(),
+            )
+        })
+    }
+
+    pub(crate) fn cell(&self, (row, column): Position) -> Result<Cell> {
+        self.check_position((row, column))?;
+        match &self.body {
+            Body::Rows(cells) => cells.get((row, column), "table body"),
+            Body::Columns(columns) => Ok(columns.fields[column].cells[row].clone()),
+        }
+    }
+
+    fn check_position(&self, at: Position) -> Result<()> {
+        if at.0 >= self.shape.0 || at.1 >= self.shape.1 {
+            return Err(Error::Data(
+                format!("table body {at:?} outside shape {:?}", self.shape).into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn set_cell(&mut self, at: Position, mut cell: Cell) -> Result<()> {
+        self.check_position(at)?;
+        cell.row_slot = Some(at.0);
+        match &mut self.body {
+            Body::Rows(cells) => Arc::make_mut(cells).set(at, cell, self.shape, "table body"),
+            Body::Columns(columns) => {
+                if cell.span != [1, 1] {
+                    return Err(Error::Data(
+                        format!("table body {at:?} cannot span dense columns").into(),
+                    ));
+                }
+                cell.validate_for_table(at.0, at.1)?;
+                let column = &mut Arc::make_mut(columns).fields[at.1];
+                Arc::make_mut(&mut column.cells)[at.0] = cell;
+                Ok(())
+            }
+        }
+    }
+
+    /// Iterate the actual cells without materializing a row-major copy.
+    pub(crate) fn body_cells(&self) -> impl Iterator<Item = (Position, &Cell)> {
+        let (rows, fields) = match &self.body {
+            Body::Rows(cells) => (Some(cells), &[][..]),
+            Body::Columns(columns) => (None, columns.fields.as_slice()),
+        };
+        let sparse = rows
+            .into_iter()
+            .flat_map(|cells| cells.anchors.iter().map(|(&at, cell)| (at, cell)));
+        let dense = fields.iter().enumerate().flat_map(|(column, field)| {
+            field
+                .cells
+                .iter()
+                .enumerate()
+                .map(move |(row, cell)| ((row, column), cell))
+        });
+        sparse.chain(dense)
+    }
+
+    pub(crate) fn anchor_count(&self) -> Result<usize> {
+        let body = match &self.body {
+            Body::Rows(cells) => Some(cells.anchors.len()),
+            Body::Columns(_) => self.shape.0.checked_mul(self.shape.1),
+        };
+        body.and_then(|n| n.checked_add(self.column_headers.anchors.len()))
+            .and_then(|n| n.checked_add(self.row_headers.anchors.len()))
+            .ok_or_else(|| Error::Render("table anchor count overflow".into()))
     }
 }
