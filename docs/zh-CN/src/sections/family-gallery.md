@@ -136,7 +136,8 @@ Matrix 通过两两视图比较多个具名数值实验变量。变量名称与�
 它不是从矩形数组猜出的 Heatmap，也不是任意 Canvas 单元的集合。
 这些合成关联用于演示，不构成因果发现。
 
-Matrix 自己拥有完整网格，必须独立发布，不能插入 Canvas 或通用分面。
+Matrix 自己拥有完整网格，在 Canvas 中作为一张整图放置。用 `facet_series` 和其他图
+组合时选择自由尺度，因为整个网格没有可共享的单一测量窗。
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/23_multivariate_assay.rs:example}}

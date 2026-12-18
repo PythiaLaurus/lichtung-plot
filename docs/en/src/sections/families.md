@@ -47,9 +47,9 @@ whose scientific grammar matches the intended figure, not merely its mark shape.
 `Plot::erase()` explicitly produces `Plot<kind::Any>` for heterogeneous storage.
 It preserves common configuration, preflight and publication but does not regain
 family-specific setters. Configure exact plots before inserting them into Canvas.
-Matrix owns its grid and cannot be nested in Canvas or generic facets. Marginal
-can enter Canvas but not generic facets; other families retain their documented
-data-dependent restrictions. See [composition](#composition).
+Matrix and Marginal retain their internal regions in a nested Canvas or
+as whole plots in `facet_series`. Use `facet_map` to build a composite for
+each group of rows. See [composition](#composition).
 
 The [Python interface](#python) exposes the same 25 families as exact classes,
 not one universal owner with every possible method. The [gallery](#gallery)

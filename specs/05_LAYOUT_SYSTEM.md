@@ -4235,8 +4235,9 @@ callbacks; a source claimed by ancestor and descendant destinations reports
 both addresses. Cross-level Shared combination remains unsupported and is
 explicitly rejected.
 
-A nested ordinary Canvas rejects direct Marginal children. A mounted
-`Faceted` subtree retains its own complete Matrix and Marginal children.
+Nested Canvas and `Faceted` placements retain complete Matrix and Marginal
+children. A shared measurement span uses the nested Joint plot area, excluding
+both the density tracks and the enclosing Canvas decorations.
 Canvas recipe capture (`Full`, `Layout` and `Style`) and recipe parsing reject
 nested Canvas content explicitly. Scientific `Plot` element discovery,
 readback, atomic editing, replacement, same-panel reordering, removal, and

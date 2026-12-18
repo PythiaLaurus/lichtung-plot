@@ -44,8 +44,8 @@
 
 `Plot::erase()` 显式产生用于异构存储的 `Plot<kind::Any>`，保留公共配置、预检和发布，
 但不会重新获得图族专属 setter。应在插入 Canvas 前配置精确类型的图。
-Matrix 自己拥有网格，不能进入 Canvas 或通用分面；Marginal 可进入 Canvas，但不支持
-通用分面。其他图族仍有其依赖数据的限制，参见[组合](#composition)。
+Matrix 和 Marginal 在嵌套 Canvas 中或作为整图加入 `facet_series` 时保留内部区域。
+要按每组原始行生成一张复合图，使用 `facet_map`。参见[组合](#composition)。
 
 [Python 接口](#python)同样提供这 25 个图族的精确类，而不是拥有全部方法的通用对象。
 [图库](#gallery)按科学问题组织图形，不按 setter 清单组织。

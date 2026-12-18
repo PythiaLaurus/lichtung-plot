@@ -345,17 +345,20 @@ fn shared_locator_uses_joint_span_excluding_density_strips() -> crate::Result<()
             Ok(vec![3., 5.].into())
         }),
     );
+    let inner = Canvas::grid(1, 1)?.panel(0, 0, marginal)?;
     let out = Canvas::grid(1, 2)?
         .size(1450, 760)
-        .panel(0, 0, marginal)?
+        .subgrid(0, 0, inner)?
         .panel(0, 1, peer)?
         .range_group_with(
             AxisRef::X,
             crate::scales::RangeShare::Ticks,
-            [(0, 1), (0, 0)],
+            [PanelPath::from((0, 1)), PanelPath::from((0, 0)).panel(0, 0)],
         )?
         .render()?;
-    let joint = PanelPath::from((0, 0)).marginal(MarginalRegion::Joint);
+    let joint = PanelPath::from((0, 0))
+        .panel(0, 0)
+        .marginal(MarginalRegion::Joint);
     let width = out
         .layout_report()?
         .rect(&RectRef::plot_area(joint))?

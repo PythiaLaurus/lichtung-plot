@@ -5006,37 +5006,13 @@ impl Canvas {
             canvas.validate_alignments()?;
             canvas.validate_free_placements()?;
             for index in 0..canvas.placements.len() {
-                match canvas.placements.payload(index) {
-                    Some(placement::Payload::Canvas(child)) => {
-                        crate::layout::fit::reserve_growth(
-                            &mut stack,
-                            1,
-                            "nested Canvas validation stack",
-                        )?;
-                        stack.push(child.as_ref());
-                    }
-                    Some(placement::Payload::Plot(plot)) => {
-                        if plot.kind() == PlotKind::Marginal && canvas.placements.facets.is_none() {
-                            return Err(Error::Data(
-                                format!(
-                                    "nested Canvas does not support {} plots",
-                                    plot.kind().name()
-                                )
-                                .into(),
-                            ));
-                        }
-                    }
-                    Some(
-                        placement::Payload::Axis(_)
-                        | placement::Payload::Text(_)
-                        | placement::Payload::Element(_)
-                        | placement::Payload::Legend(_)
-                        | placement::Payload::Symbol(_)
-                        | placement::Payload::Fixed(_)
-                        | placement::Payload::Reserved(_)
-                        | placement::Payload::Vacant,
-                    )
-                    | None => {}
+                if let Some(child) = canvas.placements.canvas(index) {
+                    crate::layout::fit::reserve_growth(
+                        &mut stack,
+                        1,
+                        "nested Canvas validation stack",
+                    )?;
+                    stack.push(child);
                 }
             }
         }

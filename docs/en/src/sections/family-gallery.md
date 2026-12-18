@@ -151,8 +151,9 @@ views. Variable names and units make each coordinate pair interpretable; this is
 not a Heatmap inferred from a rectangular array, nor a collection of arbitrary
 Canvas cells. These synthetic associations are illustrative, not causal findings.
 
-Matrix owns its complete grid. Publish it standalone: it cannot be inserted into
-Canvas or generic facets.
+Matrix owns its complete grid. Place it in Canvas as one plot. To combine it
+with other plots in `facet_series`, use free scales: the grid has no single
+measurement window to share.
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/23_multivariate_assay.rs:example}}
