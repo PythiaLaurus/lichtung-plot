@@ -9,6 +9,75 @@ use crate::Text;
 use crate::{Error, Result};
 use kurbo::{Point, Vec2};
 
+fn columns(layer: Option<&AuthoredLayer>, slot: usize) -> Option<[&crate::data::AxisValues; 4]> {
+    let cols = layer?.endpoint_columns()?;
+    cols.iter()
+        .all(|col| super::axis_value_present(col, slot))
+        .then_some(cols)
+}
+
+// Display floats on date and category axes are implementation details.
+// A supplied value with the wrong unit is not a missing observation.
+fn check_domain(
+    numeric: bool,
+    side: usize,
+    tf: &Transform2D,
+    frame: &FrameContext<'_>,
+) -> Result<()> {
+    let data = super::transform_uses_data_axis(tf, side);
+    if !data && !numeric {
+        return Err(Error::Data(
+            "typed bracket coordinate requires a data axis".into(),
+        ));
+    }
+    if data && numeric {
+        if let Some(temporal) = frame.host_temporal[side] {
+            return Err(Error::Data(
+                format!(
+                    "numeric bracket coordinate on a {} axis",
+                    temporal.kind.label()
+                )
+                .into(),
+            ));
+        }
+        if frame.host_categories[side].is_some() {
+            return Err(Error::Data(
+                "numeric bracket coordinate on a categorical axis".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn coordinate(
+    value: &crate::coordinates::DataCoordinate,
+    side: usize,
+    tf: &Transform2D,
+    frame: &FrameContext<'_>,
+    scales: Option<&AuthoredLayerScaleContext<'_>>,
+    theme: &ResolvedTheme,
+) -> Result<f64> {
+    let numeric = value.get_numeric_value();
+    check_domain(numeric.is_some(), side, tf, frame)?;
+    if let Some(v) = numeric {
+        return Ok(v);
+    }
+    let name = ["x", "y"][side];
+    if let Some(temporal) = frame.host_temporal[side] {
+        return crate::elements::projection::resolve_temporal(temporal, value, name);
+    }
+    if let Some(panel) = frame.frozen_panel {
+        return panel
+            .metadata
+            .resolve_side(side, value, name)?
+            .ok_or_else(|| Error::Data(format!("unknown bracket coordinate {value:?}").into()));
+    }
+    let registered = scales
+        .and_then(|ctx| ctx.lines.registered)
+        .ok_or_else(|| Error::Data("bracket requires a scientific projection".into()))?;
+    crate::text::position::resolve::data(value, side, registered, theme)
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "one selected native endpoint record and its projection context"
@@ -25,32 +94,35 @@ pub(super) fn project(
     labels: &mut Vec<Label>,
 ) -> Result<Option<Path2D>> {
     let spec = el.get_bracket().expect("bracket");
-    let pair = if let Some(pair) = &spec.endpoints {
-        let coord = |value: &crate::coordinates::DataCoordinate, side: usize| {
-            if let Some(v) = value.get_numeric_value() {
-                return Ok(v);
-            }
-            if let Some(panel) = frame.frozen_panel {
-                return panel
-                    .metadata
-                    .resolve_side(side, value, ["x", "y"][side])?
-                    .ok_or_else(|| Error::Data("unknown bracket coordinate".into()));
-            }
-            let registered = scales
-                .and_then(|ctx| ctx.lines.registered)
-                .ok_or_else(|| Error::Data("bracket requires a scientific projection".into()))?;
-            crate::text::position::resolve::data(value, side, registered, theme)
+    let pair = if let Some([start, end]) = &spec.endpoints {
+        let point = |p: &crate::coordinates::DataPosition, x, y| -> Result<_> {
+            let coord = |value, side, name| {
+                coordinate(value, side, tf, frame, scales, theme).map_err(|e| e.with_prefix(name))
+            };
+            Ok((coord(p.get_x(), 0, x)?, coord(p.get_y(), 1, y)?))
         };
-        let [a, b] = pair;
         [
-            (coord(a.get_x(), 0)?, coord(a.get_y(), 1)?),
-            (coord(b.get_x(), 0)?, coord(b.get_y(), 1)?),
+            point(start, "start x0", "start y0")?,
+            point(end, "end x1", "end y1")?,
         ]
     } else {
-        let Some(pair) = layer.and_then(|l| super::record::bound_endpoints(l, frame, slot)) else {
+        let Some(cols) = columns(layer, slot) else {
             return Ok(None);
         };
-        pair
+        let mut values = [0.; 4];
+        for (i, col) in cols.into_iter().enumerate() {
+            let side = i % 2;
+            let name = ["start x0", "start y0", "end x1", "end y1"][i];
+            check_domain(col.as_numeric().is_some(), side, tf, frame)
+                .map_err(|e| e.with_prefix(name))?;
+            values[i] = super::axis_coord(col, slot, frame, side == 0).ok_or_else(|| {
+                Error::Data(
+                    format!("{name} has no matching coordinate on the selected axis").into(),
+                )
+            })?;
+        }
+        let [x0, y0, x1, y1] = values;
+        [(x0, y0), (x1, y1)]
     };
     let endpoint = |p, name| {
         tf.resolve_css(p, frame)
@@ -58,7 +130,9 @@ pub(super) fn project(
             .ok_or_else(|| Error::Data(format!("bracket {name} {p:?} cannot be projected").into()))
     };
     let a = endpoint(pair[0], "start")?;
+    crate::operation::check()?;
     let b = endpoint(pair[1], "end")?;
+    crate::operation::check()?;
     let d = b - a;
     let length = d.hypot();
     if length == 0. || !length.is_finite() {
@@ -143,6 +217,7 @@ fn arms(
         }
     }
 }
+
 pub(super) fn error(
     e: Error,
     el: &super::Element,
@@ -210,10 +285,7 @@ pub(super) fn visit_labels(
         if mask.is_some_and(|m| m.get(slot) != Some(&true)) {
             continue;
         }
-        if el.get_bracket().is_some_and(|s| s.endpoints.is_none())
-            && !layer
-                .and_then(AuthoredLayer::endpoint_columns)
-                .is_some_and(|cols| cols.iter().all(|col| super::axis_value_present(col, slot)))
+        if el.get_bracket().is_some_and(|s| s.endpoints.is_none()) && columns(layer, slot).is_none()
         {
             continue;
         }

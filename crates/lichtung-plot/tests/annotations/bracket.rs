@@ -1,5 +1,5 @@
 use lichtung_plot::{
-    coordinates::{AxisScale, IntoDataPosition},
+    coordinates::{Affine2D, AxisScale, IntoDataPosition, Transform2D},
     elements::{
         BracketShape, BracketSide, ElementEdit as Edit, ElementEditField as Field, ElementQuery,
     },
@@ -175,7 +175,17 @@ fn bracket_labels_share_the_original_record_and_frozen_ink() -> Result<()> {
     let encode = |out: &lichtung_plot::Output| -> Result<String> {
         Ok(String::from_utf8(out.encode(Format::svg().preserve_text(true))?.to_vec()).unwrap())
     };
-    assert!(encode(&reset.render()?)?.contains("native"));
+    // Distinct source positions can collapse only after projection. The
+    // diagnostic and recovery must still use the original record identity.
+    let flat = Transform2D::data().after(Affine2D::scale(0., 1.)?);
+    let collapsed = reset.edit_elements([row.clone()], [Edit::transform(flat)])?;
+    let err = collapsed.render().unwrap_err().to_string();
+    assert!(
+        err.contains("link") && err.contains("row_id(0)") && err.contains("coincident"),
+        "{err}"
+    );
+    let recovered = collapsed.edit_elements([row], [Edit::clear(Field::Transform)])?;
+    assert!(encode(&recovered.render()?)?.contains("native"));
     assert!(!encode(out)?.contains("missing"));
     Ok(())
 }

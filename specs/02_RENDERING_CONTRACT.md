@@ -302,6 +302,9 @@ page CSS before constructing the arms. For a projected chord `(dx,dy)`
 in top-down CSS, the left unit normal is `(dy,-dx)/hypot(dx,dy)`.
 The right side negates only that normal. Reject coincident projections
 with the original record identity. Missing pairs contribute no ink.
+A present endpoint must match the selected axes: resolve raw category
+keys and exact temporal units there. An internal category index or time
+display coordinate is not a substitute for the original typed value.
 The signed offset moves both tips; the positive depth locates the
 central cusp or square crosspiece relative to those tips. The default
 is a left curly bracket, zero offset and 15 CSS px depth. Neither the

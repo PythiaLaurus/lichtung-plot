@@ -135,16 +135,24 @@ impl Element {
         self.get_bracket()?.bracket_offset_px
     }
 
+    fn dimension_error(&self, error: Error) -> Error {
+        if let Some(name) = self.get_name() {
+            error.with_prefix(&format!("native bracket {name:?}"))
+        } else {
+            error
+        }
+    }
+
     /// Set the positive perpendicular depth, independent of stroke thickness.
     pub fn bracket_depth_px(mut self, depth: f64) -> Result<Self> {
-        ElementEdit::bracket_depth_px(depth)?;
+        ElementEdit::bracket_depth_px(depth).map_err(|e| self.dimension_error(e))?;
         self.bracket_mut()?.bracket_depth_px = Some(depth);
         Ok(self)
     }
 
     /// Set the signed displacement along the selected normal in CSS pixels.
     pub fn bracket_offset_px(mut self, offset: f64) -> Result<Self> {
-        ElementEdit::bracket_offset_px(offset)?;
+        ElementEdit::bracket_offset_px(offset).map_err(|e| self.dimension_error(e))?;
         self.bracket_mut()?.bracket_offset_px = Some(offset);
         Ok(self)
     }

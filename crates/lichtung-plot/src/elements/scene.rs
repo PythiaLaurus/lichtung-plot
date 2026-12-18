@@ -4283,7 +4283,7 @@ fn extend_element_bounds(
                 }
             }
         }
-        ElementKind::Bracket { spec } => {
+        ElementKind::Bracket { spec } if keep(0) => {
             if let Some(pair) = &spec.endpoints {
                 for pos in pair {
                     if let Some(value) =

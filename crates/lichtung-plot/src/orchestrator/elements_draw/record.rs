@@ -31,15 +31,7 @@ fn endpoints(
             .all(f64::is_finite)
             .then_some([(x, y), (u, v)]);
     }
-    bound_endpoints(layer?, frame, i)
-}
-
-pub(super) fn bound_endpoints(
-    l: &AuthoredLayer,
-    frame: &FrameContext<'_>,
-    i: usize,
-) -> Option<[(f64, f64); 2]> {
-    let [x0, y0, x1, y1] = l.endpoint_columns()?;
+    let [x0, y0, x1, y1] = layer?.endpoint_columns()?;
     Some([
         (
             axis_coord(x0, i, frame, true)?,

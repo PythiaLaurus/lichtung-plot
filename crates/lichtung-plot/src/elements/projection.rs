@@ -568,27 +568,7 @@ impl PanelProjectionMetadata {
     ) -> Result<Option<f64>> {
         crate::operation::check()?;
         if let Some(temporal) = &self.temporal[side] {
-            let raw = match (&coordinate.0, temporal.kind) {
-                (DataValue::Date(value), crate::coordinates::time::TemporalKind::Date) => {
-                    i128::from(value.days_since_epoch())
-                }
-                (DataValue::Instant(value), crate::coordinates::time::TemporalKind::Instant) => {
-                    value.unix_ns()
-                }
-                (DataValue::Duration(value), crate::coordinates::time::TemporalKind::Duration) => {
-                    value.nanoseconds()
-                }
-                _ => {
-                    return Err(Error::Data(
-                        format!(
-                            "project {axis_name}: expected {} coordinate matching the actual temporal axis",
-                            temporal.kind.label()
-                        )
-                        .into(),
-                    ));
-                }
-            };
-            return temporal.to_display(raw).map(Some);
+            return resolve_temporal(temporal, coordinate, axis_name).map(Some);
         }
         if let Some(categories) = &self.categories[side] {
             return match &coordinate.0 {
@@ -621,6 +601,36 @@ impl PanelProjectionMetadata {
             )),
         }
     }
+}
+
+/// Convert a raw temporal coordinate against the selected axis, including
+/// the exact origin of a secondary or frozen provider.
+pub(crate) fn resolve_temporal(
+    temporal: &PreparedTemporalAxis,
+    coordinate: &DataCoordinate,
+    axis_name: &str,
+) -> Result<f64> {
+    let raw = match (&coordinate.0, temporal.kind) {
+        (DataValue::Date(value), crate::coordinates::time::TemporalKind::Date) => {
+            i128::from(value.days_since_epoch())
+        }
+        (DataValue::Instant(value), crate::coordinates::time::TemporalKind::Instant) => {
+            value.unix_ns()
+        }
+        (DataValue::Duration(value), crate::coordinates::time::TemporalKind::Duration) => {
+            value.nanoseconds()
+        }
+        _ => {
+            return Err(Error::Data(
+                format!(
+                    "project {axis_name}: expected {} coordinate matching the actual temporal axis",
+                    temporal.kind.label()
+                )
+                .into(),
+            ));
+        }
+    };
+    temporal.to_display(raw)
 }
 
 impl CategoryProjectionMetadata {
