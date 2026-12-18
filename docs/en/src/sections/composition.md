@@ -435,6 +435,47 @@ native drawing batches and their stable adjacent gaps. Rust exposes the same
 values through `out.layout_report()?.rect(&RectRef::plot_area("overview"))?`.
 Reading an existing report requires no new scientific or layout preparation.
 
+### Reuse a table with new measurements
+
+In a hand-written table, `cell(row, column)` addresses the body from zero.
+A header changes what readers see; the column key is still its original
+index. The example highlights a count without changing its source, then
+replaces a missing count with a separate observation.
+
+```python
+from lichtung_plot import Color, NumericFormat, table
+from lichtung_plot.plots import CellStyle
+
+counts = table(rows=[
+    ["North", 9007199254740993, 0.125],
+    ["South", None, 0.25],
+]).column_headers(["Site", "Count", "Rate"])
+counts.table_value_format(2, NumericFormat.from_specifier(".1%"))
+north = counts.cell(0, 1)
+highlight = CellStyle(fill=Color.hex("#e1f0ed"))
+counts.set_cell(0, 1, north.copy_with(style=highlight))
+assert counts.cell(0, 1).source == north.source
+counts.set_cell_value(1, 1, 16)
+
+recipe = counts.get_recipe()
+assert {b.name for b in recipe.bindings()} == {"rows", "cell"}
+updated = recipe.build({
+    "rows": [["North", 11, 0.125], ["South", 14, 0.25]],
+    "cell": 19,
+})
+assert updated.cell(0, 1).value == 11 and updated.cell(0, 1).style == highlight
+assert updated.cell(1, 1).value == 19
+assert north.value == 9007199254740993
+assert b"12.5%" in updated.encode("svg", preserve_text=True)
+```
+
+Both bindings are required: the `rows` rectangle supplies the original
+positions and `cell` supplies the replacement at `(1, 1)`. To change just
+the displayed text, use `old.copy_with(display="pending")` on an existing
+cell. `display=None` restores formatting from the current value. For a
+sparse body, `Table.empty(rows, columns)` leaves holes; insert a real cell
+with `set_cell` before using `set_cell_value`.
+
 ### Images and frozen panels
 
 Use fixed image content alongside scientific panels. A local source is captured

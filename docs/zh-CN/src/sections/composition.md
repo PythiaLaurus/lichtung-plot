@@ -360,6 +360,44 @@ notes_box = report.rect(RectRef.panel("notes"))
 `out.layout_report()?.rect(&RectRef::plot_area("overview"))?` 读同一几何。
 读取已有定稿报告不再进行科学准备或布局。
 
+### 换一批观测，复用同一张表
+
+手写表的 `cell(row, column)` 从零开始定位正文。表头只改显示文字，
+列键仍是原列序号。下面先给一个计数加底色，保留其来源，再用一条
+独立观测补上另一个缺失计数。
+
+```python
+from lichtung_plot import Color, NumericFormat, table
+from lichtung_plot.plots import CellStyle
+
+counts = table(rows=[
+    ["North", 9007199254740993, 0.125],
+    ["South", None, 0.25],
+]).column_headers(["Site", "Count", "Rate"])
+counts.table_value_format(2, NumericFormat.from_specifier(".1%"))
+north = counts.cell(0, 1)
+highlight = CellStyle(fill=Color.hex("#e1f0ed"))
+counts.set_cell(0, 1, north.copy_with(style=highlight))
+assert counts.cell(0, 1).source == north.source
+counts.set_cell_value(1, 1, 16)
+
+recipe = counts.get_recipe()
+assert {b.name for b in recipe.bindings()} == {"rows", "cell"}
+updated = recipe.build({
+    "rows": [["North", 11, 0.125], ["South", 14, 0.25]],
+    "cell": 19,
+})
+assert updated.cell(0, 1).value == 11 and updated.cell(0, 1).style == highlight
+assert updated.cell(1, 1).value == 19
+assert north.value == 9007199254740993
+assert b"12.5%" in updated.encode("svg", preserve_text=True)
+```
+
+两项绑定都要提供：`rows` 矩形按原位置供值，`cell` 单独给 `(1, 1)`
+供替换值。只改显示文字时，对已有单元用 `old.copy_with(display="pending")`；
+`display=None` 恢复按当前值格式化。稀疏表用 `Table.empty(rows, columns)`
+留出空位，先以 `set_cell` 放入真实单元，之后才可用 `set_cell_value` 改值。
+
 ### 图片与已有定稿
 
 可以直接把固定图像与科学图排在同一 Canvas。放置本地素材时固定其资源，
