@@ -136,6 +136,10 @@ def _region(
                 return panel.category(field)
             if kind == "boolean":
                 return panel.boolean(field)
+            if kind == "text_values":
+                return panel.text_values(field)
+            if kind == "estimate_status":
+                return panel.estimate_status(field)
             return panel.id(field)
 
         return PanelDraw(factory, tuple(

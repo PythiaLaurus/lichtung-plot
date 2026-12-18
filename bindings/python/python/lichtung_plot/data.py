@@ -464,12 +464,16 @@ class PanelDraw:
         category: _Mapping[str, object] | None = None,
         boolean: _Mapping[str, object] | None = None,
         id: _Mapping[str, object] | None = None,
+        text_values: _Mapping[str, object] | None = None,
+        estimate_status: _Mapping[str, object] | None = None,
     ) -> PanelDraw:
         if not callable(f):
             raise TypeError("panel draw must be callable")
         fields = []
         for kind, group in (("numeric", numeric), ("category", category),
-                            ("boolean", boolean), ("id", id)):
+                            ("boolean", boolean), ("id", id),
+                            ("text_values", text_values),
+                            ("estimate_status", estimate_status)):
             if group is not None:
                 if not isinstance(group, _Mapping):
                     raise TypeError(f"{kind} must map aliases to input columns")

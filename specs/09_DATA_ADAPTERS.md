@@ -602,8 +602,9 @@ with different dimensions are not interchangeable.
 
 Python `facet_map(data, *, row=..., column=..., draw=...)` resolves one
 variable per side or explicit `layout.FacetVars.nested(first, second, ...)`.
-`data.PanelDraw.function(f, numeric=..., category=..., boolean=..., id=...)`
-takes mappings from local names to independently selected fields. A bare
+`data.PanelDraw.function(f, numeric=..., category=..., boolean=..., id=...,
+text_values=..., estimate_status=...)` takes mappings from local names to
+independently selected fields. A bare
 callable needs no fields. The callable receives a frozen `data.PanelData`
 and returns one Plot. The read-only `data` mapping omits undeclared fields,
 including grouping and identity columns. `slots` are parent observation
@@ -614,6 +615,28 @@ do not retain that table. A selected draw batch stages the receiver before
 selection, invokes the callable on each actual member once in display
 order, and commits only if every result succeeds and the receiver is still
 current. A Python failure propagates the original exception object.
+
+`text_values` accepts a native `TextValues` or an ordered list/tuple of
+`Text`, literal `str` and `None`; string columns and category selectors are
+never accepted as structured text. `estimate_status` accepts an
+`EstimateStatusBinding`, direct canonical status names, a Boolean selector or
+values, or an explicit category mapping declaration such as
+`{"kind": "category", "values": "state", "mapping": ...}`; null Boolean or
+category values, unmapped categories and absent declarations fail rather
+than inventing statuses. Declaration dictionaries accept only `kind`, `values`
+and, for category declarations only, `mapping`. Projected `PanelData` reads text
+through its `data` mapping, `values(DataRole.LABELS)` or
+`text_values(selector)`, and statuses through
+`values(DataRole.ESTIMATE_STATUS)` or `estimate_status(selector)`.
+`TextValues` and `EstimateStatusBinding` expose their aligned `row_slot` and
+original `source_slot`. Python `Plot.with_estimate_status(binding)` attaches
+the projected declaration on PointInterval, Coefficient and Forest while
+preserving its original Boolean or category input and complete ordered
+mapping; `labels_at` accepts the projected `TextValues` directly. Python
+recipe bindings accept a native `EstimateStatusBinding` both directly and as
+a value in an ordinary nested binding dictionary, forwarding the native
+declaration without flattening it to canonical status strings or category
+data.
 
 On an existing row-faceted plot, Python `plot.map_facets(draw, draw_options=...)`
 constructs an independent root. A constructor can take its required roles,
@@ -653,9 +676,11 @@ Selecting geometry excludes implicit sample roles from an existing split.
 For a projected Matrix supply `variables` or both `x_vars` and `y_vars`
 as explicit ordered column selections. A square Matrix also accepts a direct
 two-dimensional `variables` input or explicit numeric discovery. Marginal
-takes `x` and `y` or inherits the available positional roles. Regional constructor and
-recipe inputs are projected again on each host's actual members. A regional
-factory makes the draw process-local even if currently masked.
+takes `x` and `y` or inherits the available positional roles. Regional
+recipe inputs are projected again on each host's actual members, retaining
+native `TextValues` and `EstimateStatus` declarations for regional functions
+and recipes. A regional factory makes the draw process-local even if
+currently masked.
 
 Line and Scatter draws accept an ordered `y` collection with an explicit
 `x` or `by_row_position=True`. Boxplot, Violin and Raincloud samples accept
@@ -728,7 +753,12 @@ parent axis roles, numeric or temporal; `VALUE` requires a numeric parent
 role. Temporal `X`/`Y` roles and `DATA` selections preserve exact dates,
 instants and durations, timezone/offset/fold, declared elapsed unit, original
 field keys, source slots and observation IDs without numeric or string
-conversion. Function draws read temporal roles through
+conversion. Structured Scatter `TextValues` labels and PointInterval,
+Coefficient and Forest `EstimateStatus` declarations retain their native
+trees, missing versus empty labels, original Boolean or category source and
+complete ordered mapping across `DATA` projection, margins and Full recipe
+rebuild; no status role is created without an explicit declaration. Function
+draws read temporal roles through
 `s.values(DataRole.X).axis()` or its Y counterpart; `s.x` and `s.y` remain
 numeric-only. On a restored root, use only declared inputs and explicit new
 vectors. Mapped dimensions and explicit category fields retain typed raw

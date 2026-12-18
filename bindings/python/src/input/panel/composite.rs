@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use lichtung_plot::{
-    data::{BindingSelector, PanelData, PanelDraw, PanelInputs},
+    data::{BindingSelector, DataPayload, PanelData, PanelDraw, PanelInputs},
     recipe::BindingValueType as Type,
     NumericValues, Plot,
 };
@@ -232,6 +232,23 @@ impl Composite {
                 Type::Key => inputs.axis(alias, data.values(role)?.axis()?)?,
                 Type::RecordId => inputs.id(alias, data.id(role)?)?,
                 Type::Boolean => inputs.boolean(alias, data.boolean(role)?)?,
+                Type::TextValues => {
+                    let value = match data.values(role)?.value() {
+                        DataPayload::TextValues(value) => value.clone(),
+                        _ => {
+                            return Err(lichtung_plot::Error::Data(
+                                "projected regional field is not native TextValues".into(),
+                            ))
+                        }
+                    };
+                    inputs.text_values(alias, value)?
+                }
+                Type::EstimateStatus => match data.values(role)?.value() {
+                    DataPayload::EstimateStatuses(_) => {
+                        inputs.estimate_status(alias, data.estimate_status(role)?)?
+                    }
+                    _ => inputs.category(alias, data.category(role)?)?,
+                },
                 _ => {
                     return Err(lichtung_plot::Error::Data(
                         "unsupported regional field".into(),

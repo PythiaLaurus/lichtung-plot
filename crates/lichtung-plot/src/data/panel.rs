@@ -726,6 +726,13 @@ impl PanelInputs {
         Ok(v.clone())
     }
 
+    /// Actual field identities for each input column in binding order,
+    /// without projecting any observations.
+    #[doc(hidden)]
+    pub fn field_keys(&self) -> impl ExactSizeIterator<Item = RawKey> + '_ {
+        self.columns.iter().map(|binding| binding.column.key())
+    }
+
     /// Projected fields for capturing a native constructor's declaration.
     /// The original fields stay on the draw. The inner recipe addresses this
     /// suffix of the panel table, regardless of the number of parent roles.

@@ -1,6 +1,6 @@
 //! Immutable Python view of declared panel projections.
 
-use lichtung_plot::data::PanelData;
+use lichtung_plot::data::{DataPayload, PanelData};
 use pyo3::{
     exceptions::PyTypeError,
     prelude::*,
@@ -9,7 +9,8 @@ use pyo3::{
 
 use super::{
     access::{self, roles_tuple, rows_tuple, PyDataValue, PyPanelPath},
-    enum_member, key_object, PyBooleanValues, PyCategoryValues, PyIntegerValues, PyNumericValues,
+    enum_member, key_object, PyBooleanValues, PyCategoryValues, PyEstimateStatusBinding,
+    PyIntegerValues, PyNumericValues, PyTextValues,
 };
 
 #[pyclass(
@@ -135,6 +136,27 @@ impl PyPanelData {
         self.native
             .boolean(selector)
             .map(|native| PyBooleanValues { native })
+            .map_err(crate::native_error)
+    }
+
+    fn text_values(&self, value: &Bound<'_, PyAny>) -> PyResult<PyTextValues> {
+        let selector = access::selector(value)?;
+        let selected = self.native.values(selector).map_err(crate::native_error)?;
+        match selected.value() {
+            DataPayload::TextValues(native) => Ok(PyTextValues {
+                native: native.clone(),
+            }),
+            _ => Err(crate::data_error(
+                "selected panel field is not native TextValues",
+            )),
+        }
+    }
+
+    fn estimate_status(&self, value: &Bound<'_, PyAny>) -> PyResult<PyEstimateStatusBinding> {
+        let selector = access::selector(value)?;
+        self.native
+            .estimate_status(selector)
+            .map(|native| PyEstimateStatusBinding { native })
             .map_err(crate::native_error)
     }
 

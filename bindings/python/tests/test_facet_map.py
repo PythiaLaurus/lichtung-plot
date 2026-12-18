@@ -532,3 +532,30 @@ def test_existing_plot_overlay_and_subtotal_release_callbacks_on_delete():
     gc.collect()
     assert margin_ref() is None
     assert root.encode("svg")
+
+
+def test_panel_text_values_reject_category_substitution():
+    table = pd.DataFrame({"g": ["a"], "v": [1.], "note": ["text"]})
+    with pytest.raises(TypeError, match="TextValues"):
+        lp.facet_map(
+            table, row="g",
+            draw=PanelDraw.function(
+                lambda s: lp.scatter(x=s.numeric("v"), y=s.numeric("v")),
+                numeric={"v": "v"}, text_values={"note": "note"},
+            ),
+        )
+
+
+def test_nested_status_binding_keeps_native_declaration():
+    direct = lp.coefficient(term=["a"], estimate=[1.]).estimate_status(["estimated"])
+    recipe = direct.get_recipe().set_selector("plot.estimate_status.values", key="leaf")
+    inputs = {
+        "term": ["a"], "estimate": [1.],
+        "estimate_status": {"leaf": direct.get_estimate_status()},
+    }
+    assert recipe.build(inputs).get_estimate_status().statuses == ("estimated",)
+    mapped = lp.coefficient(term=["a"], estimate=[1.]).estimate_status_categorical(
+        ["fit"], [("fit", "estimated")],
+    ).get_estimate_status()
+    with pytest.raises(lp.DataError, match="expected direct estimate statuses"):
+        recipe.build({**inputs, "estimate_status": {"leaf": mapped}})

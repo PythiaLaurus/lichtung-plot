@@ -239,6 +239,34 @@ pub(super) struct Plan {
     collection: Option<Selected>,
 }
 
+// Only a frozen direct field has no source selector chain to replay. Its
+// actual native key can satisfy one explicit keyed DATA selection for a
+// structured role that a table column cannot reproduce; any ambiguity between
+// distinct direct captures remains an error.
+fn direct_key(
+    parent: Option<&PanelInputs>,
+    query: &RawKey,
+    kind: Type,
+    role: &str,
+) -> PyResult<Option<usize>> {
+    let Some(parent) = parent else {
+        return Ok(None);
+    };
+    let mut found = None;
+    for ((index, (info, ty)), key) in parent.field_sources().enumerate().zip(parent.field_keys()) {
+        if ty != kind || info.selector().is_some() || key != *query {
+            continue;
+        }
+        if found.is_some_and(|(_, prior)| prior != info.reference()) {
+            return Err(crate::data_error(format!(
+                "{role}: ambiguous direct captures for {query:?}"
+            )));
+        }
+        found = Some((index, info.reference()));
+    }
+    Ok(found.map(|(index, _)| index))
+}
+
 pub(super) fn plan(
     source: &Source<'_>,
     draw: &PanelDraw,
@@ -264,15 +292,31 @@ pub(super) fn plan(
         let temporal = req.temporal_type().is_some();
         let kind = match req.value_type() {
             Type::NumericVariables => Type::Numeric,
-            Type::EstimateStatus => Type::Category,
             Type::Key if !temporal => Type::Category,
             kind => kind,
         };
         let existing = |selector: &Selector| existing(parent, roots, selector, kind, req.role());
+        let direct = if matches!(kind, Type::TextValues | Type::EstimateStatus) {
+            let mut selectors = req
+                .selectors()
+                .filter(|selector| !matches!(selector, Selector::Whole));
+            match (selectors.next(), selectors.next()) {
+                (Some(Selector::Key(query)), None) => Some(query.clone()),
+                _ => None,
+            }
+        } else {
+            None
+        };
         if matches!(req.selector(), Selector::Key(_) | Selector::Index(_)) {
             if let Some(index) = existing(req.selector())? {
                 slots.push((req, vec![Slot::Parent(index)]));
                 continue;
+            }
+            if let Some(query) = &direct {
+                if let Some(index) = direct_key(parent, query, kind, req.role())? {
+                    slots.push((req, vec![Slot::Parent(index)]));
+                    continue;
+                }
             }
         }
         let mut selection = Vec::new();
@@ -459,13 +503,18 @@ impl Column {
                 })?;
                 inputs.axis(role, super::align_axis(axis, repeat)?)
             }
-            Type::Category => inputs.category(
+            Type::Category | Type::EstimateStatus => inputs.category(
                 role,
                 super::align_field(
                     category_from_selection(source, selected, py, role, role, roots, aliases)?,
                     repeat,
                 )?,
             ),
+            Type::TextValues => {
+                return Err(crate::data_error(format!(
+                    "{role}: native text_values requires a reusable parent projection"
+                )))
+            }
             Type::Boolean => inputs.boolean(
                 role,
                 super::align_field(

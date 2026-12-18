@@ -3211,6 +3211,20 @@ owner_api! {
             config.native.get_estimate_status().cloned().map(|native| values::data::PyEstimateStatusBinding { native })))
     }
 
+    fn with_estimate_status(
+        slf: &Bound<'_, Self>,
+        binding: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let binding = binding
+            .extract::<PyRef<'_, values::data::PyEstimateStatusBinding>>()?
+            .native
+            .clone();
+        Self::update(slf, move |native| {
+            map_kinds!(native, [PointInterval, Coefficient, Forest], plot =>
+                plot.with_estimate_status(binding.clone()))
+        })
+    }
+
     fn get_histogram_geometry(&self) -> PyResult<Option<PyHistogramGeometry>> {
         let native = native_snapshot(self.native.as_ref())?;
         let NativePlot::Histogram(config) = native.as_ref() else {

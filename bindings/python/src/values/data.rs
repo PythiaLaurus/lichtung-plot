@@ -84,7 +84,19 @@ pub(crate) struct PyTextValues {
     pub(crate) native: lichtung_plot::data::TextValues,
 }
 
-column_value!(@methods PyTextValues, Option<super::PyText>, |_, value: Option<&lichtung_plot::Text>| Ok(value.map(super::PyText::from)));
+column_value!(
+    @methods PyTextValues,
+    Option<super::PyText>,
+    |_, value: Option<&lichtung_plot::Text>| Ok(value.map(super::PyText::from)),
+    fn row_slot(&self, value: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
+        let at = index(value, self.native.len())?;
+        Ok(self.native.row_slot(at))
+    },
+    fn source_slot(&self, value: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
+        let at = index(value, self.native.len())?;
+        Ok(self.native.source_slot(at))
+    }
+);
 
 column_value!(
     PyNumericValues,
@@ -1780,6 +1792,16 @@ impl PyEstimateStatusBinding {
             .get_boolean()
             .cloned()
             .map(|native| PyBooleanValues { native })
+    }
+
+    fn row_slot(&self, value: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
+        let at = index(value, self.native.statuses().len())?;
+        Ok(self.native.row_slot(at))
+    }
+
+    fn source_slot(&self, value: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
+        let at = index(value, self.native.statuses().len())?;
+        Ok(self.native.source_slot(at))
     }
 
     fn get_categorical<'py>(

@@ -10,14 +10,15 @@ use std::collections::{HashMap, HashSet};
 
 use lichtung_plot::{
     data::{
-        AxisValues, CapturedValue, DataSourceInfo, DataSourceRef, ExactInteger, IntegerValues,
-        KeyValues, PanelDraw, PanelInputs, RawKey, RawKeyValues, SourceRows,
+        AxisValues, CapturedValue, DataSourceInfo, DataSourceRef, EstimateStatus,
+        EstimateStatusBinding, ExactInteger, IntegerValues, KeyValues, PanelDraw, PanelInputs,
+        RawKey, RawKeyValues, SourceRows, TextValues,
     },
     BooleanValues, CategoryValues, NumericValues,
 };
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
-use pyo3::types::{PyList, PyTuple};
+use pyo3::types::{PyBool, PyDict, PyList, PyTuple};
 
 use super::array::{self, Role, Scratch};
 use super::binding::{self, Data, Direct, Source};
@@ -240,7 +241,8 @@ fn field_scope<'py>(
 ) -> PyResult<FieldScope<'py>> {
     use crate::values::data::{
         access::PyAxisValues, PyBooleanValues, PyCategoryValues, PyDateValues, PyDurationValues,
-        PyIntegerValues, PyNumericValues, PyRawKeyValues, PyTimeValues,
+        PyEstimateStatusBinding, PyIntegerValues, PyNumericValues, PyRawKeyValues, PyTextValues,
+        PyTimeValues,
     };
     let Some(wide) = wide else {
         return Ok(FieldScope::Vector(selector, None));
@@ -262,6 +264,8 @@ fn field_scope<'py>(
                 || selector.is_instance_of::<PyDateValues>()
                 || selector.is_instance_of::<PyDurationValues>()
                 || selector.is_instance_of::<PyTimeValues>()
+                || selector.is_instance_of::<PyTextValues>()
+                || selector.is_instance_of::<PyEstimateStatusBinding>()
                 || selector.is_instance_of::<PyBooleanValues>()
                 || selector.is_instance_of::<PyIntegerValues>();
             Ok(FieldScope::Vector(
@@ -333,6 +337,10 @@ fn parse_field<'py>(
     Ok((kind, alias, selector))
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "captures composite, recipe and direct panel field declarations in one pass"
+)]
 fn capture_fields(
     source: Option<&Source<'_>>,
     fields: &Bound<'_, PyAny>,
@@ -415,7 +423,7 @@ fn capture_fields(
             "boolean" => inputs.boolean(
                 &alias,
                 align_field(
-                    capture_boolean(&selector, &alias, &role, roots, aliases)?,
+                    capture_boolean(source, &selector, &alias, &role, roots, aliases)?,
                     repeat,
                 )?,
             ),
@@ -426,9 +434,26 @@ fn capture_fields(
                     repeat,
                 )?,
             ),
+            "text_values" => inputs.text_values(
+                alias.as_str(),
+                capture_text_values(&selector, &alias, &role, repeat)?,
+            ),
+            "estimate_status" => inputs.estimate_status(
+                alias.as_str(),
+                capture_estimate_status(
+                    source,
+                    &selector,
+                    &alias,
+                    &role,
+                    roots,
+                    aliases,
+                    repeat,
+                    wide.filter(|_| repeat.is_some()),
+                )?,
+            ),
             _ => {
                 return Err(PyTypeError::new_err(format!(
-                    "unknown panel field kind {kind:?}; expected numeric, category, axis, boolean, or id"
+                    "unknown panel field kind {kind:?}; expected numeric, category, axis, boolean, id, text_values, or estimate_status"
                 )))
             }
         }
@@ -466,6 +491,7 @@ fn capture_numeric(
 }
 
 fn capture_boolean(
+    source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
     alias: &str,
     role: &str,
@@ -479,11 +505,240 @@ fn capture_boolean(
     if let Ok(values) = value.extract::<PyRef<'_, crate::values::data::PyBooleanValues>>() {
         return Ok(values.native.clone());
     }
+    if let Some((source, selected)) = selected_field(source, value)? {
+        if selected.collection {
+            return Err(PyTypeError::new_err(format!(
+                "{role} requires one Boolean variable"
+            )));
+        }
+        return Booleans::selected(source, &selected, alias, roots, aliases)?.native();
+    }
     let mut values = Booleans::prepare_for(roots, value, true, alias, role, aliases)?;
     if direct_series(value)? {
         values = values.unnamed_when_empty(alias);
     }
     values.native()
+}
+
+fn parse_status_mapping(
+    value: &Bound<'_, PyAny>,
+    role: &str,
+) -> PyResult<Vec<(String, EstimateStatus)>> {
+    let mapping = super::channels::status_mapping(value)?;
+    let mut seen = HashSet::new();
+    for (key, _) in &mapping {
+        if !seen.insert(key) {
+            return Err(PyTypeError::new_err(format!(
+                "{role}: duplicate status mapping key {key:?}"
+            )));
+        }
+    }
+    Ok(mapping)
+}
+
+fn status_fields<'py>(
+    dict: &Bound<'py, PyDict>,
+    role: &str,
+) -> PyResult<(String, Bound<'py, PyAny>, Option<Bound<'py, PyAny>>)> {
+    for key in dict.keys().iter() {
+        let key: String = key.extract().map_err(|_| {
+            PyTypeError::new_err(format!("{role}: estimate status field names must be str"))
+        })?;
+        if !matches!(key.as_str(), "kind" | "values" | "mapping") {
+            return Err(PyTypeError::new_err(format!(
+                "{role}: unknown estimate status field {key:?}"
+            )));
+        }
+    }
+    let kind: String = dict
+        .get_item("kind")?
+        .ok_or_else(|| PyTypeError::new_err(format!("{role}: estimate status kind is required")))?
+        .extract()
+        .map_err(|_| PyTypeError::new_err(format!("{role}: estimate status kind must be str")))?;
+    let values = dict.get_item("values")?.ok_or_else(|| {
+        PyTypeError::new_err(format!("{role}: estimate status values are required"))
+    })?;
+    let mapping = dict.get_item("mapping")?;
+    if !matches!(kind.as_str(), "category" | "direct" | "boolean") {
+        return Err(PyTypeError::new_err(format!(
+            "{role}: unknown estimate status kind {kind:?}"
+        )));
+    }
+    if kind != "category" && mapping.is_some() {
+        return Err(PyTypeError::new_err(format!(
+            "{role}: mapping is only allowed for category estimate status"
+        )));
+    }
+    Ok((kind, values, mapping))
+}
+
+fn is_status_mapping(value: &Bound<'_, PyAny>) -> PyResult<bool> {
+    if value.cast::<PyDict>().is_ok() {
+        return Ok(true);
+    }
+    if super::native_sequence(value) {
+        let entries = super::entries(value, "status mapping")?;
+        for entry in entries {
+            let Ok(pair) = entry.cast::<PyTuple>() else {
+                return Ok(false);
+            };
+            if pair.len() != 2 {
+                return Ok(false);
+            }
+        }
+        return Ok(true);
+    }
+    let abc = PyModule::import(value.py(), "collections.abc")?;
+    value.is_instance(&abc.getattr("Mapping")?)
+}
+
+fn capture_direct_status(value: &Bound<'_, PyAny>, role: &str) -> PyResult<EstimateStatusBinding> {
+    if let Ok(binding) = value.extract::<PyRef<'_, crate::values::data::PyEstimateStatusBinding>>()
+    {
+        if binding.native.get_boolean().is_some() || binding.native.get_categorical().is_some() {
+            return Err(PyTypeError::new_err(format!(
+                "{role}: expected direct estimate statuses"
+            )));
+        }
+        return Ok(binding.native.clone());
+    }
+    if super::native_sequence(value) {
+        let entries = super::entries(value, "estimate status")?;
+        let statuses = entries
+            .iter()
+            .map(|entry| {
+                if entry.is_none() {
+                    return Err(PyTypeError::new_err(format!(
+                        "{role}: estimate status cannot be null"
+                    )));
+                }
+                super::channels::status(entry)
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        return Ok(EstimateStatusBinding::new(statuses));
+    }
+    Err(PyTypeError::new_err(format!(
+        "{role}: direct estimate status requires a status sequence or EstimateStatusBinding"
+    )))
+}
+
+fn capture_text_values(
+    value: &Bound<'_, PyAny>,
+    alias: &str,
+    role: &str,
+    repeat: Option<usize>,
+) -> PyResult<TextValues> {
+    use crate::values::data::PyTextValues;
+    if value.is_none() {
+        return Err(PyTypeError::new_err(format!("{role} cannot be None")));
+    }
+    let values = if let Ok(values) = value.extract::<PyRef<'_, PyTextValues>>() {
+        values.native.clone()
+    } else if super::native_sequence(value) {
+        let entries = super::entries(value, role)?;
+        super::labels::text_values(alias, &entries, None, None)?
+    } else {
+        return Err(PyTypeError::new_err(format!(
+            "{role} requires native TextValues or a list or tuple of Text, str, or None"
+        )));
+    };
+    align_field(values, repeat)
+}
+
+fn estimate_status_scope<'py>(
+    selector: Bound<'py, PyAny>,
+    wide: Option<&DataSourceInfo>,
+    role: &str,
+) -> PyResult<(Bound<'py, PyAny>, Option<usize>)> {
+    match field_scope(selector, wide, "estimate_status", role)? {
+        FieldScope::Vector(selector, repeat) => Ok((selector, repeat)),
+        FieldScope::Columns(_) => Err(PyTypeError::new_err(format!(
+            "{role}: Wide.columns cannot supply estimate status"
+        ))),
+    }
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "captures an explicit status declaration with its source relation and wide scope"
+)]
+fn capture_estimate_status(
+    source: Option<&Source<'_>>,
+    value: &Bound<'_, PyAny>,
+    alias: &str,
+    role: &str,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+    repeat: Option<usize>,
+    wide: Option<&DataSourceInfo>,
+) -> PyResult<EstimateStatusBinding> {
+    use crate::values::data::PyEstimateStatusBinding;
+    let mut repeat = repeat;
+    if value.is_none() {
+        return Err(PyTypeError::new_err(format!("{role} cannot be None")));
+    }
+    if let Ok(binding) = value.extract::<PyRef<'_, PyEstimateStatusBinding>>() {
+        return align_field(binding.native.clone(), repeat);
+    }
+    let binding = if let Ok(dict) = value.cast::<PyDict>() {
+        let (kind, selector, mapping) = status_fields(dict, role)?;
+        let (selector, scoped_repeat) = estimate_status_scope(selector, wide, role)?;
+        repeat = scoped_repeat;
+        match kind.as_str() {
+            "direct" => capture_direct_status(&selector, role)?,
+            "boolean" => {
+                let values = capture_boolean(source, &selector, alias, role, roots, aliases)?;
+                EstimateStatusBinding::boolean(values).map_err(crate::native_error)?
+            }
+            "category" => {
+                let values = capture_category(source, &selector, role, alias, roots, aliases)?;
+                let mapping = mapping.ok_or_else(|| {
+                    PyTypeError::new_err(format!(
+                        "{role}: category estimate status requires mapping"
+                    ))
+                })?;
+                let mapping = parse_status_mapping(&mapping, role)?;
+                EstimateStatusBinding::categorical(values, mapping).map_err(crate::native_error)?
+            }
+            _ => unreachable!("validated estimate status kind"),
+        }
+    } else if let Ok(values) = value.extract::<PyRef<'_, crate::values::data::PyBooleanValues>>() {
+        EstimateStatusBinding::boolean(values.native.clone()).map_err(crate::native_error)?
+    } else if super::native_sequence(value) {
+        let entries = super::entries(value, role)?;
+        if entries.len() == 2 && is_status_mapping(&entries[1])? {
+            let (selector, scoped_repeat) = estimate_status_scope(entries[0].clone(), wide, role)?;
+            repeat = scoped_repeat;
+            let values = capture_category(source, &selector, role, alias, roots, aliases)?;
+            let mapping = parse_status_mapping(&entries[1], role)?;
+            EstimateStatusBinding::categorical(values, mapping).map_err(crate::native_error)?
+        } else {
+            let mut bool_like = entries.iter().all(Bound::is_none);
+            if !bool_like {
+                for entry in &entries {
+                    if entry.is_instance_of::<PyBool>() || super::instance(entry, "numpy", "bool_")?
+                    {
+                        bool_like = true;
+                        break;
+                    }
+                }
+            }
+            if bool_like {
+                let values = capture_boolean(source, value, alias, role, roots, aliases)?;
+                EstimateStatusBinding::boolean(values).map_err(crate::native_error)?
+            } else {
+                capture_direct_status(value, role)?
+            }
+        }
+    } else if value.is_instance_of::<crate::values::data::PyCategoryValues>() {
+        return Err(PyTypeError::new_err(format!(
+            "{role}: category estimate status requires an explicit mapping"
+        )));
+    } else {
+        let values = capture_boolean(source, value, alias, role, roots, aliases)?;
+        EstimateStatusBinding::boolean(values).map_err(crate::native_error)?
+    };
+    align_field(binding, repeat)
 }
 
 fn selected_field<'a, 'py>(

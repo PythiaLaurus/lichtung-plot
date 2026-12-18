@@ -626,7 +626,7 @@ pub(crate) fn highlight_cells(
     Ok(families::finish(config, roots, aliases))
 }
 
-fn status(value: &Bound<'_, PyAny>) -> PyResult<core::data::EstimateStatus> {
+pub(super) fn status(value: &Bound<'_, PyAny>) -> PyResult<core::data::EstimateStatus> {
     match value.extract::<String>()?.as_str() {
         "estimated" => Ok(core::data::EstimateStatus::Estimated),
         "not_estimable" => Ok(core::data::EstimateStatus::NotEstimable),
@@ -690,12 +690,9 @@ pub(crate) fn estimate_status_boolean<K: kind::EstimateStatus>(
     Ok(families::finish(config, roots, aliases))
 }
 
-pub(crate) fn estimate_status_categorical<K: kind::EstimateStatus>(
-    config: &Config<K>,
-    roots: &InputRoots,
-    value: &Bound<'_, PyAny>,
+pub(super) fn status_mapping(
     mapping: &Bound<'_, PyAny>,
-) -> PyResult<Prepared<K>> {
+) -> PyResult<Vec<(String, core::data::EstimateStatus)>> {
     let entries = if let Ok(mapping) = mapping.cast::<PyDict>() {
         mapping.iter().collect::<Vec<_>>()
     } else {
@@ -726,10 +723,19 @@ pub(crate) fn estimate_status_categorical<K: kind::EstimateStatus>(
             })
             .collect::<PyResult<Vec<_>>>()?
     };
-    let mapping = entries
+    entries
         .iter()
         .map(|(key, value)| Ok((key.extract::<String>()?, status(value)?)))
-        .collect::<PyResult<Vec<_>>>()?;
+        .collect()
+}
+
+pub(crate) fn estimate_status_categorical<K: kind::EstimateStatus>(
+    config: &Config<K>,
+    roots: &InputRoots,
+    value: &Bound<'_, PyAny>,
+    mapping: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<K>> {
+    let mapping = status_mapping(mapping)?;
     one_category(
         config,
         roots,

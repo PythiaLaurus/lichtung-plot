@@ -839,7 +839,9 @@ impl BindingInput for Vec<NumericValues> {
 }
 
 impl<'a> BindingObject<'a> {
-    fn estimate_status(values: crate::data::EstimateStatusBinding) -> Result<Self> {
+    /// Retain a native estimate status declaration as a binding input.
+    #[doc(hidden)]
+    pub fn estimate_status(values: crate::data::EstimateStatusBinding) -> Result<Self> {
         let values = crate::data::source::source_arc(values)?;
         Ok(Self(Rc::new(Object::Column(Column::EstimateStatus(
             values,

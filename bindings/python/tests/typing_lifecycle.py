@@ -13,7 +13,7 @@ from lichtung_plot.coordinates import (
     Axis, AxisOptions, AxisRef, AxisSide, AxisWindow2D, CategoryLabelSelection, DataCoordinate,
     DataPosition, GridLines, MinorTicks, TickGeneration, Ticks, TimeTicks,
 )
-from lichtung_plot.data import BooleanValues, CategoryValues, DataRole, DataRoleInfo, DataValue, Duration, IntegerValues, LocalTimestamp, NativeDataValue, NumericValues, PanelData, RawKey, RawKeyValues, TimeValues, Timestamp
+from lichtung_plot.data import BooleanValues, CategoryValues, DataRole, DataRoleInfo, DataValue, Duration, EstimateStatusBinding, IntegerValues, LocalTimestamp, NativeDataValue, NumericValues, PanelData, RawKey, RawKeyValues, TextValues, TimeValues, Timestamp
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
 from lichtung_plot.elements import DrawnElement, ElementInfo, ElementProperties, ElementRef, Geometry2D, Hit, MultiPolygon, Path2D, PathText, PickFrame, PickedElement, PlotTextAnnotation, Polygon
 from lichtung_plot.formatting import NumericExplanation, NumericOperand
@@ -63,9 +63,14 @@ def panel_data_contract(data: PanelData) -> None:
     assert_type(data.numeric("w"), NumericValues)
     assert_type(data.category("cat"), CategoryValues)
     assert_type(data.boolean("flag"), BooleanValues)
+    assert_type(data.text_values("labels"), TextValues)
+    assert_type(data.estimate_status("status"), EstimateStatusBinding)
     assert_type(data.id("id"), IntegerValues)
     assert_type(data.key("w"), RawKey)
-    for column in (data.x, data.category("cat"), data.boolean("flag"), data.id("id")):
+    for column in (
+        data.x, data.category("cat"), data.boolean("flag"), data.id("id"),
+        data.text_values("labels"), data.estimate_status("status"),
+    ):
         assert_type(column.row_slot(0), int | None)
         assert_type(column.source_slot(0), int | None)
     raw = data.values("raw").value
@@ -987,6 +992,26 @@ def component_layout_contract() -> None:
     ComponentPlan()  # type: ignore[call-arg]
     ComponentFitMiss()  # type: ignore[call-arg]
     _roles: tuple[AddressRole, AddressRole] = (AddressRole.COMPONENT_CHILD, AddressRole.CANVAS_FREE_PANEL)
+
+
+def structured_panel_contract(scatter: Scatter) -> None:
+    from lichtung_plot import coefficient
+    from lichtung_plot.data import PanelDraw
+    from lichtung_plot.plots import Coefficient
+
+    plot: Coefficient = coefficient(term=["a"], estimate=[1.0], lower=[0.0], upper=[2.0])
+    binding = plot.get_estimate_status()
+    if binding is not None:
+        assert_type(plot.with_estimate_status(binding), Coefficient)
+    plot.with_estimate_status("status")  # type: ignore[arg-type]
+    draw = PanelDraw.function(
+        lambda s: scatter, numeric={"v": "v"},
+        text_values={"labels": [Text("x"), None]},
+        estimate_status={"status": {"kind": "category", "values": "state", "mapping": [("fit", "estimated")]}},
+    )
+    assert_type(draw, PanelDraw)
+    PanelDraw.function(lambda s: scatter, text_values="labels")  # type: ignore[arg-type]
+    PanelDraw.function(lambda s: scatter, estimate_status="status")  # type: ignore[arg-type]
 
 
 def faceted_contract(line: Line, scatter: Scatter) -> None:

@@ -2133,6 +2133,10 @@ class _EstimateStatusMethods(_Handle):
         self._owner.estimate_status_categorical(values, mapping)
         return self
 
+    def with_estimate_status(self: _H, binding: _native.EstimateStatusBinding) -> _H:
+        self._owner.with_estimate_status(binding)
+        return self
+
     def get_estimate_status(self) -> _native.EstimateStatusBinding | None:
         return self._owner.get_estimate_status()
 

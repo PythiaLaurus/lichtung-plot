@@ -192,15 +192,7 @@ fn object<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<Binding
         return Ok(native);
     }
     if let Ok(value) = value.extract::<PyRef<'_, PyEstimateStatusBinding>>() {
-        let values = lichtung_plot::CategoryValues::new(
-            "estimate_status",
-            value.native.statuses().iter().map(|status| match status {
-                lichtung_plot::data::EstimateStatus::Estimated => "estimated",
-                lichtung_plot::data::EstimateStatus::NotEstimable => "not_estimable",
-            }),
-        )
-        .map_err(crate::native_error)?;
-        return Ok(BindingObject::category(values));
+        return BindingObject::estimate_status(value.native.clone()).map_err(crate::native_error);
     }
     if let Ok(mapping) = value.cast::<PyDict>() {
         let mut fields = Vec::new();
