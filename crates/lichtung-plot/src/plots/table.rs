@@ -21,6 +21,7 @@ pub use value::{CellValue, TimeOfDay};
 #[derive(Debug, Clone)]
 enum CellSource {
     Scalar(DataSourceInfo),
+    Rows(DataSourceInfo, usize),
     Column(Arc<TableField>, usize),
 }
 
@@ -36,6 +37,7 @@ pub struct Cell {
     pub(crate) span: [usize; 2],
     style: Option<Arc<CellStyle>>,
     pub(crate) style_order: u64,
+    pub(crate) default_header: bool,
 }
 
 impl<T: Into<CellValue>> From<T> for Cell {
@@ -53,6 +55,14 @@ impl Cell {
         )
     }
 
+    pub(crate) fn bound(value: CellValue, source: DataSourceInfo, slot: Option<usize>) -> Self {
+        let source = match slot {
+            Some(i) => CellSource::Rows(source, i),
+            None => CellSource::Scalar(source),
+        };
+        Self::from_source(value, source)
+    }
+
     fn from_source(value: CellValue, source: CellSource) -> Self {
         Self {
             value,
@@ -63,6 +73,7 @@ impl Cell {
             span: [1, 1],
             style: None,
             style_order: 0,
+            default_header: false,
         }
     }
 
@@ -70,6 +81,7 @@ impl Cell {
         self.row_slot = row;
         self.edit = None;
         self.style_order = 0;
+        self.default_header = false;
         self
     }
 
@@ -91,7 +103,7 @@ impl Cell {
     /// The value's source, independent of the destination cell address.
     pub fn source(&self) -> &DataSourceInfo {
         match &self.source {
-            CellSource::Scalar(source) => source,
+            CellSource::Scalar(source) | CellSource::Rows(source, _) => source,
             CellSource::Column(field, _) => field.source(),
         }
     }
@@ -105,6 +117,7 @@ impl Cell {
     pub fn source_slot(&self) -> Option<usize> {
         match &self.source {
             CellSource::Scalar(_) => None,
+            CellSource::Rows(_, slot) => Some(*slot),
             CellSource::Column(field, row) => Some(field.source_slot(*row)),
         }
     }
@@ -112,7 +125,7 @@ impl Cell {
     /// Field that supplied the current value, even if moved to another table.
     pub fn source_field(&self) -> Option<&TableField> {
         match &self.source {
-            CellSource::Scalar(_) => None,
+            CellSource::Scalar(_) | CellSource::Rows(..) => None,
             CellSource::Column(field, _) => Some(field),
         }
     }
@@ -271,6 +284,7 @@ pub(crate) struct TableData {
     pub(crate) alignment: Option<Arc<ColumnAlignment>>,
     pub(crate) shape: Position,
     body: Body,
+    pub(crate) row_input: Option<DataSourceInfo>,
     pub(crate) styles: style::Styles,
     pub(crate) row_headers: Arc<Cells>,
     pub(crate) column_headers: Arc<Cells>,
@@ -291,6 +305,7 @@ impl TableData {
             alignment: None,
             shape: (rows, columns),
             body: Body::Rows(Arc::default()),
+            row_input: None,
             styles: style::Styles::default(),
             row_headers: Arc::default(),
             column_headers: Arc::default(),
@@ -311,6 +326,7 @@ impl TableData {
     pub(crate) fn from_rows(shape: Position, cells: Cells) -> Result<Self> {
         let mut table = Self::empty(shape.0, shape.1)?;
         table.body = Body::Rows(Arc::new(cells));
+        table.row_input = Some(DataSourceInfo::direct(vec![shape.0, shape.1]));
         Ok(table)
     }
 

@@ -40,6 +40,8 @@ pub(super) type StyleEdit = Box<dyn FnOnce(&mut PlotDescription) -> Result<()>>;
 const FIELDS: &[&str] = &[
     "scope",
     "kind",
+    "cells",
+    "table",
     "theme",
     "panel_themes",
     "title",
@@ -505,6 +507,9 @@ fn read_v04_style(fields: &dyn TableLike, kind: PlotKind, outline: bool) -> Resu
 fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
     let prose = read_prose(fields)?;
     let input = input_paint(fields, kind)?;
+    let table = (kind == PlotKind::Table)
+        .then(|| crate::recipe::table::read_style(fields))
+        .transpose()?;
     let raw_overlay = field(fields, "raw_overlay", Some(RawOverlay::default()))?;
     let line_path_style = field(fields, "line_path_style", Some(LinePathStyle::default()))?;
     let interaction_connectors = fields
@@ -558,6 +563,9 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         }
         prose(description)?;
         input(description)?;
+        if let Some(table) = table {
+            table.install(description, None)?;
+        }
         v04_style(description)?;
         description.raw_overlay = raw_overlay;
         description.line_path_style = line_path_style;
@@ -592,6 +600,8 @@ pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
             .map(|&field| {
                 let shape = match field {
                     "scope" => grammar::literal("style"),
+                    "cells"=>crate::recipe::table::style_cells_schema(ctx),
+                    "table"=>crate::recipe::table::table_schema(ctx,true),
                     "point_shape_override" => ctx.reference::<crate::style::PointShape>(),
                     "interaction_styles" => ctx.reference::<Option<Vec<crate::plots::InteractionStyle>>>(),
                     "title"
@@ -798,6 +808,17 @@ impl PlotDescription {
         }
         super::panel_themes::capture(&mut fields, &self.payload.panel_themes)?;
         capture_prose(self, &mut fields)?;
+        if let PlotInput::Table(data) = self.input_ref() {
+            self.payload.text_layouts.capture_visual(&mut fields);
+            crate::recipe::table::capture(
+                data,
+                self.configured_source_rows()?,
+                None,
+                "plot",
+                &mut fields,
+            )?;
+            return Ok(fields.into());
+        }
         capture_basic(self, &mut fields)?;
         numbers::capture(self, &mut fields)?;
         guide_text::capture(self, &mut fields)?;
@@ -916,6 +937,10 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
             "primary_path_effects",
         ],
     )?;
+    if kind == PlotKind::Table {
+        crate::recipe::table::project(source, &mut style)?;
+        return Ok(style.into());
+    }
     project_fixed_channels(source, kind, &mut style)?;
     if let Some(input) = source.get("input") {
         if let Some(endpoints) = input.get("endpoints").and_then(Item::as_table_like) {

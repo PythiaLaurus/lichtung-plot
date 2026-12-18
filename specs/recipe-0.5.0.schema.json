@@ -638,7 +638,8 @@
                     "matrix",
                     "beeswarm",
                     "waterfall",
-                    "drawing"
+                    "drawing",
+                    "table"
                   ]
                 }
               }
@@ -658,7 +659,8 @@
               "properties": {
                 "kind": {
                   "enum": [
-                    "authored"
+                    "authored",
+                    "table"
                   ]
                 }
               }
@@ -700,7 +702,8 @@
                     "regression",
                     "marginal",
                     "matrix",
-                    "waterfall"
+                    "waterfall",
+                    "table"
                   ]
                 }
               }
@@ -745,7 +748,8 @@
                     "matrix",
                     "beeswarm",
                     "waterfall",
-                    "drawing"
+                    "drawing",
+                    "table"
                   ]
                 }
               }
@@ -790,7 +794,8 @@
                     "matrix",
                     "beeswarm",
                     "waterfall",
-                    "drawing"
+                    "drawing",
+                    "table"
                   ]
                 }
               }
@@ -835,7 +840,8 @@
                     "matrix",
                     "beeswarm",
                     "waterfall",
-                    "drawing"
+                    "drawing",
+                    "table"
                   ]
                 }
               }
@@ -880,7 +886,8 @@
                     "matrix",
                     "beeswarm",
                     "waterfall",
-                    "drawing"
+                    "drawing",
+                    "table"
                   ]
                 }
               }
@@ -925,7 +932,8 @@
                     "matrix",
                     "beeswarm",
                     "waterfall",
-                    "drawing"
+                    "drawing",
+                    "table"
                   ]
                 }
               }
@@ -970,7 +978,8 @@
                     "matrix",
                     "beeswarm",
                     "waterfall",
-                    "drawing"
+                    "drawing",
+                    "table"
                   ]
                 }
               }
@@ -1137,7 +1146,8 @@
               "matrix",
               "beeswarm",
               "waterfall",
-              "drawing"
+              "drawing",
+              "table"
             ]
           },
           "labels_at": {
@@ -4156,6 +4166,127 @@
           "type": "object"
         }
       ]
+    },
+    "CellStroke": {
+      "anyOf": [
+        {
+          "const": false
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "cap": {
+              "$ref": "#/$defs/String"
+            },
+            "join": {
+              "$ref": "#/$defs/String"
+            },
+            "miter_limit": {
+              "$ref": "#/$defs/f64"
+            },
+            "paint": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Color"
+                },
+                {
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "solid",
+                        "linear",
+                        "radial",
+                        "hatch",
+                        "tile"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "pattern": {
+              "$ref": "#/$defs/LinePattern"
+            },
+            "space": {
+              "enum": [
+                "screen",
+                "local"
+              ]
+            },
+            "width": {
+              "$ref": "#/$defs/f64"
+            }
+          },
+          "required": [
+            "paint",
+            "width"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "CellStyle": {
+      "additionalProperties": false,
+      "properties": {
+        "alignment": {
+          "$ref": "#/$defs/TextAlignment"
+        },
+        "bottom": {
+          "$ref": "#/$defs/CellStroke"
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "const": false
+            },
+            {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Color"
+                },
+                {
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "solid",
+                        "linear",
+                        "radial",
+                        "hatch",
+                        "tile"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "type": "object"
+                }
+              ]
+            }
+          ]
+        },
+        "left": {
+          "$ref": "#/$defs/CellStroke"
+        },
+        "padding": {
+          "$ref": "#/$defs/Insets"
+        },
+        "right": {
+          "$ref": "#/$defs/CellStroke"
+        },
+        "text_style": {
+          "$ref": "#/$defs/TextTheme"
+        },
+        "top": {
+          "$ref": "#/$defs/CellStroke"
+        }
+      },
+      "required": [],
+      "type": "object"
     },
     "CollectionReference": {
       "anyOf": [
@@ -18003,6 +18134,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "marginal",
                         "matrix",
                         "raincloud_hue_label",
@@ -19113,6 +19246,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "marginal",
                         "matrix",
                         "color_label",
@@ -20197,6 +20332,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "marginal",
                         "matrix",
                         "color_label",
@@ -21188,6 +21325,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "marginal",
                         "matrix",
                         "color_label",
@@ -22181,6 +22320,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "marginal",
                         "matrix",
                         "color_label",
@@ -22780,6 +22921,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "marginal",
                         "matrix",
                         "color_label",
@@ -23887,6 +24030,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "marginal",
                         "matrix",
                         "color_label",
@@ -24931,6 +25076,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "marginal",
                         "matrix",
                         "color_label",
@@ -25968,6 +26115,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "marginal",
                         "matrix",
                         "color_label",
@@ -26574,6 +26723,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "marginal",
                         "matrix",
                         "color_label",
@@ -27196,6 +27347,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "marginal",
                         "matrix",
                         "color_label",
@@ -27800,6 +27953,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "marginal",
                         "matrix",
                         "color_label",
@@ -28406,6 +28561,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "marginal",
                         "matrix",
                         "raincloud_hue_label",
@@ -28611,6 +28768,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "marginal",
                         "matrix",
                         "color_label",
@@ -29241,6 +29400,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "marginal",
                         "matrix",
                         "color_label",
@@ -29869,6 +30030,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "marginal",
                         "matrix",
                         "color_label",
@@ -30456,6 +30619,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "marginal",
                         "matrix",
                         "color_label",
@@ -31042,6 +31207,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "marginal",
                         "matrix",
                         "color_label",
@@ -31677,6 +31844,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "marginal",
                         "matrix",
                         "color_label",
@@ -32312,6 +32481,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "marginal",
                         "matrix",
                         "color_label",
@@ -33127,6 +33298,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "marginal",
                         "matrix",
                         "color_label",
@@ -34122,6 +34295,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "connectors",
                         "matrix",
                         "panel_themes",
@@ -35129,6 +35304,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "connectors",
                         "marginal",
                         "panel_themes",
@@ -35327,6 +35504,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "marginal",
                         "matrix",
                         "raincloud_hue_label",
@@ -35935,6 +36114,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "marginal",
                         "matrix",
                         "color_label",
@@ -36521,6 +36702,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "marginal",
                         "matrix",
                         "raincloud_hue_label",
@@ -37455,6 +37638,357 @@
                     {
                       "not": {
                         "anyOf": [
+                          {
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "connectors",
+                        "axis_order",
+                        "row_slots",
+                        "marginal",
+                        "matrix",
+                        "panel_themes",
+                        "x_label",
+                        "y_label",
+                        "color_label",
+                        "raincloud_hue_label",
+                        "hue",
+                        "series",
+                        "series_key",
+                        "labels_at",
+                        "group",
+                        "highlight_cells",
+                        "bar_spacing",
+                        "histogram_bins",
+                        "histogram_stat",
+                        "qq_line",
+                        "raw_overlay",
+                        "regression_band",
+                        "line_path_style",
+                        "interaction_connectors",
+                        "point_outline_visible",
+                        "legend",
+                        "legend_composition",
+                        "heatmap_layout",
+                        "category_order",
+                        "x_order",
+                        "y_order",
+                        "color_by_sign",
+                        "zero_line",
+                        "markers_visible",
+                        "coefficient_reference_line",
+                        "aspect",
+                        "drawing_axes",
+                        "secondary_axes",
+                        "coordinates",
+                        "labels",
+                        "band",
+                        "axes",
+                        "panel_text_annotations",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "color_label_format",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
+                        "fill_alpha_label_format",
+                        "matrix_tick_formats",
+                        "categorical_color_scale",
+                        "continuous_color_scale",
+                        "significance_layout",
+                        "significance_mark_style",
+                        "interaction_styles",
+                        "guides",
+                        "facet",
+                        "facet_shrink",
+                        "histogram_composite",
+                        "point_layers",
+                        "bar_point_layers",
+                        "estimate_status",
+                        "point_alpha",
+                        "line_alpha",
+                        "fill_alpha",
+                        "significance",
+                        "element_overrides",
+                        "scale_groups",
+                        "added_layers",
+                        "layer_draw_order",
+                        "primary_present",
+                        "primary_visible",
+                        "drawing_editable",
+                        "point_color",
+                        "point_size",
+                        "point_size_legend",
+                        "point_size_label",
+                        "point_size_label_format",
+                        "line_width",
+                        "line_width_legend",
+                        "line_width_label",
+                        "line_width_label_format",
+                        "point_shape_override",
+                        "point_outline_stroke",
+                        "primary_path_effects",
+                        "scale_color_formats",
+                        "coordinate_grids",
+                        "floating_axes",
+                        "local_axis_overrides"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "x": {
+                      "additionalProperties": false,
+                      "properties": {},
+                      "required": [],
+                      "type": "object"
+                    },
+                    "y": {
+                      "additionalProperties": false,
+                      "properties": {},
+                      "required": [],
+                      "type": "object"
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
+                },
+                "input": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "columns": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/$defs/CollectionReference",
+                              "allOf": [
+                                {
+                                  "propertyNames": {
+                                    "not": {
+                                      "enum": [
+                                        "scope",
+                                        "value_name",
+                                        "verbatim_label"
+                                      ]
+                                    }
+                                  }
+                                }
+                              ]
+                            },
+                            {
+                              "allOf": [
+                                {
+                                  "minItems": 1
+                                }
+                              ],
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "column_key": {
+                                    "$ref": "#/$defs/RawKey"
+                                  },
+                                  "name": {
+                                    "$ref": "#/$defs/String"
+                                  },
+                                  "values": {
+                                    "$ref": "#/$defs/ContentReference"
+                                  }
+                                },
+                                "required": [
+                                  "column_key",
+                                  "values"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "columns"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "rows": {
+                          "$ref": "#/$defs/CollectionReference",
+                          "allOf": [
+                            {
+                              "propertyNames": {
+                                "not": {
+                                  "enum": [
+                                    "scope",
+                                    "value_name",
+                                    "verbatim_label"
+                                  ]
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "rows"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "empty": {
+                          "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "if": {
+                                "properties": {
+                                  "standalone_cell": {
+                                    "const": true
+                                  }
+                                },
+                                "required": [
+                                  "standalone_cell"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "columns": {
+                                    "const": 1
+                                  },
+                                  "rows": {
+                                    "const": 1
+                                  }
+                                }
+                              }
+                            }
+                          ],
+                          "properties": {
+                            "columns": {
+                              "$ref": "#/$defs/usize"
+                            },
+                            "rows": {
+                              "$ref": "#/$defs/usize"
+                            },
+                            "standalone_cell": {
+                              "$ref": "#/$defs/bool"
+                            }
+                          },
+                          "required": [
+                            "rows",
+                            "columns"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "empty"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "kind": {
+                  "const": "table"
+                },
+                "labels": {
+                  "$ref": "#/$defs/NonGridLabels"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/TextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "x_tick"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "y_tick"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "guide_title"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "guide_entry"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "guide_number"
+                            ]
+                          },
                           {
                             "required": [
                               "value"
@@ -38925,6 +39459,113 @@
         "cell_value_format": {
           "$ref": "#/$defs/NumericFormat"
         },
+        "cells": {
+          "items": {
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "dependentRequired": {
+                  "edge_order": [
+                    "style"
+                  ]
+                }
+              }
+            ],
+            "properties": {
+              "at": {
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "column_key": {
+                        "$ref": "#/$defs/RawKey"
+                      },
+                      "row_id": {
+                        "$ref": "#/$defs/usize"
+                      }
+                    },
+                    "required": [
+                      "row_id",
+                      "column_key"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "column_slot": {
+                        "$ref": "#/$defs/usize"
+                      },
+                      "row_id": {
+                        "$ref": "#/$defs/usize"
+                      }
+                    },
+                    "required": [
+                      "row_id",
+                      "column_slot"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "column_key": {
+                        "$ref": "#/$defs/RawKey"
+                      },
+                      "row_slot": {
+                        "$ref": "#/$defs/usize"
+                      }
+                    },
+                    "required": [
+                      "row_slot",
+                      "column_key"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "column_slot": {
+                        "$ref": "#/$defs/usize"
+                      },
+                      "row_slot": {
+                        "$ref": "#/$defs/usize"
+                      }
+                    },
+                    "required": [
+                      "row_slot",
+                      "column_slot"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "column_span": {
+                "$ref": "#/$defs/usize"
+              },
+              "display": {
+                "$ref": "#/$defs/Text"
+              },
+              "edge_order": {
+                "$ref": "#/$defs/usize"
+              },
+              "row_span": {
+                "$ref": "#/$defs/usize"
+              },
+              "style": {
+                "$ref": "#/$defs/CellStyle"
+              },
+              "value": {
+                "$ref": "#/$defs/ContentReference"
+              }
+            },
+            "required": [
+              "at"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "coefficient_reference_line": {
           "$ref": "#/$defs/Option_f64"
         },
@@ -40347,7 +40988,8 @@
             "matrix",
             "beeswarm",
             "waterfall",
-            "drawing"
+            "drawing",
+            "table"
           ]
         },
         "labels": {
@@ -42119,6 +42761,413 @@
         "subtitle": {
           "$ref": "#/$defs/Text"
         },
+        "table": {
+          "additionalProperties": false,
+          "properties": {
+            "align_columns": {
+              "additionalProperties": false,
+              "properties": {
+                "axis": {
+                  "const": "x"
+                },
+                "panel": {
+                  "$ref": "#/$defs/PanelPath"
+                },
+                "positions": {
+                  "allOf": [
+                    {
+                      "minItems": 1
+                    }
+                  ],
+                  "items": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/f64"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "date": {
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "date"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "fold": {
+                            "$ref": "#/$defs/Option_u32"
+                          },
+                          "offset_seconds": {
+                            "$ref": "#/$defs/Option_i32"
+                          },
+                          "timestamp": {
+                            "$ref": "#/$defs/String"
+                          },
+                          "timezone": {
+                            "anyOf": [
+                              {
+                                "$ref": "#/$defs/String"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "offset_seconds": {
+                                    "$ref": "#/$defs/i32"
+                                  }
+                                },
+                                "required": [
+                                  "offset_seconds"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "timestamp"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "duration_ns": {
+                            "pattern": "^-?[0-9]+$",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "duration_ns"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                },
+                "unit": {
+                  "$ref": "#/$defs/String"
+                }
+              },
+              "required": [
+                "panel",
+                "axis",
+                "positions"
+              ],
+              "type": "object"
+            },
+            "column_headers": {
+              "items": {
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "dependentRequired": {
+                      "edge_order": [
+                        "style"
+                      ]
+                    }
+                  }
+                ],
+                "properties": {
+                  "at": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "column_slot": {
+                            "$ref": "#/$defs/usize"
+                          }
+                        },
+                        "required": [
+                          "column_slot"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "column_key": {
+                            "$ref": "#/$defs/RawKey"
+                          }
+                        },
+                        "required": [
+                          "column_key"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "column_span": {
+                    "$ref": "#/$defs/usize"
+                  },
+                  "display": {
+                    "$ref": "#/$defs/Text"
+                  },
+                  "edge_order": {
+                    "$ref": "#/$defs/usize"
+                  },
+                  "row_span": {
+                    "$ref": "#/$defs/usize"
+                  },
+                  "style": {
+                    "$ref": "#/$defs/CellStyle"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/TableHeaderValue"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "column_styles": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "at": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "column_slot": {
+                            "$ref": "#/$defs/usize"
+                          }
+                        },
+                        "required": [
+                          "column_slot"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "column_key": {
+                            "$ref": "#/$defs/RawKey"
+                          }
+                        },
+                        "required": [
+                          "column_key"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "style": {
+                    "$ref": "#/$defs/CellStyle"
+                  }
+                },
+                "required": [
+                  "at",
+                  "style"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "column_tracks": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "index": {
+                    "$ref": "#/$defs/usize"
+                  },
+                  "size": {
+                    "$ref": "#/$defs/TrackSize",
+                    "allOf": [
+                      {
+                        "not": {
+                          "required": [
+                            "opposite_index"
+                          ],
+                          "type": "object"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "index",
+                  "size"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "formats": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "column_key": {
+                    "$ref": "#/$defs/RawKey"
+                  },
+                  "format": {
+                    "$ref": "#/$defs/NumericFormat"
+                  }
+                },
+                "required": [
+                  "column_key",
+                  "format"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "row_headers": {
+              "items": {
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "dependentRequired": {
+                      "edge_order": [
+                        "style"
+                      ]
+                    }
+                  }
+                ],
+                "properties": {
+                  "at": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "row_slot": {
+                            "$ref": "#/$defs/usize"
+                          }
+                        },
+                        "required": [
+                          "row_slot"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "row_id": {
+                            "$ref": "#/$defs/usize"
+                          }
+                        },
+                        "required": [
+                          "row_id"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "column_span": {
+                    "$ref": "#/$defs/usize"
+                  },
+                  "display": {
+                    "$ref": "#/$defs/Text"
+                  },
+                  "edge_order": {
+                    "$ref": "#/$defs/usize"
+                  },
+                  "row_span": {
+                    "$ref": "#/$defs/usize"
+                  },
+                  "style": {
+                    "$ref": "#/$defs/CellStyle"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/TableHeaderValue"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "row_styles": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "at": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "row_slot": {
+                            "$ref": "#/$defs/usize"
+                          }
+                        },
+                        "required": [
+                          "row_slot"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "row_id": {
+                            "$ref": "#/$defs/usize"
+                          }
+                        },
+                        "required": [
+                          "row_id"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "style": {
+                    "$ref": "#/$defs/CellStyle"
+                  }
+                },
+                "required": [
+                  "at",
+                  "style"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "row_tracks": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "index": {
+                    "$ref": "#/$defs/usize"
+                  },
+                  "size": {
+                    "$ref": "#/$defs/TrackSize",
+                    "allOf": [
+                      {
+                        "not": {
+                          "required": [
+                            "opposite_index"
+                          ],
+                          "type": "object"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "index",
+                  "size"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "style": {
+              "$ref": "#/$defs/CellStyle"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
         "text_layouts": {
           "$ref": "#/$defs/TextRoles"
         },
@@ -42167,6 +43216,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "raincloud_hue_label",
                         "line_width_label",
                         "raw_overlay",
@@ -42310,6 +43361,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -42437,6 +43490,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -42562,6 +43617,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -42688,6 +43745,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -42798,6 +43857,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -42940,6 +44001,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -43089,6 +44152,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -43236,6 +44301,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -43348,6 +44415,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -43451,6 +44520,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -43562,6 +44633,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -43677,6 +44750,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "raincloud_hue_label",
                         "point_size_label",
                         "line_width_label",
@@ -43770,6 +44845,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -43877,6 +44954,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -43982,6 +45061,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -44093,6 +45174,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -44203,6 +45286,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -44308,6 +45393,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -44413,6 +45500,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "point_size_label",
                         "line_width_label",
@@ -44518,6 +45607,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -44642,6 +45733,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "panel_themes",
                         "color_label",
                         "raincloud_hue_label",
@@ -44778,6 +45871,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "panel_themes",
                         "color_label",
                         "raincloud_hue_label",
@@ -44885,6 +45980,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "raincloud_hue_label",
                         "point_size_label",
                         "line_width_label",
@@ -44998,6 +46095,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -45110,6 +46209,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "raincloud_hue_label",
                         "point_size_label",
                         "line_width_label",
@@ -45247,6 +46348,168 @@
                   ]
                 }
               }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "panel_themes",
+                        "x_label",
+                        "y_label",
+                        "color_label",
+                        "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
+                        "added_layers",
+                        "raw_overlay",
+                        "line_path_style",
+                        "interaction_connectors",
+                        "legend",
+                        "legend_composition",
+                        "bar_spacing",
+                        "point_outline_visible",
+                        "markers_visible",
+                        "color_by_sign",
+                        "zero_line",
+                        "axes",
+                        "local_axis_overrides",
+                        "axis_text",
+                        "color_label_format",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
+                        "fill_alpha_label_format",
+                        "matrix_tick_formats",
+                        "categorical_color_scale",
+                        "continuous_color_scale",
+                        "significance_mark_style",
+                        "significance_layout",
+                        "interaction_styles",
+                        "guides",
+                        "point_layers",
+                        "bar_point_layers",
+                        "panel_text_annotations",
+                        "panel_tags",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "point_alpha",
+                        "line_alpha",
+                        "fill_alpha",
+                        "endpoints",
+                        "fixed_color",
+                        "primary_visible",
+                        "point_color",
+                        "point_size",
+                        "line_width",
+                        "point_shape_override",
+                        "point_outline_stroke",
+                        "primary_path_effects",
+                        "element_overrides"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "required": [],
+                  "type": "object"
+                },
+                "kind": {
+                  "const": "table"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/VisualTextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "x_tick"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "y_tick"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "guide_title"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "guide_entry"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "guide_number"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
             }
           ]
         }
@@ -45288,6 +46551,104 @@
         },
         "cell_value_format": {
           "$ref": "#/$defs/NumericFormatStyle"
+        },
+        "cells": {
+          "items": {
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "dependentRequired": {
+                  "edge_order": [
+                    "style"
+                  ]
+                }
+              }
+            ],
+            "properties": {
+              "at": {
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "column_key": {
+                        "$ref": "#/$defs/RawKey"
+                      },
+                      "row_id": {
+                        "$ref": "#/$defs/usize"
+                      }
+                    },
+                    "required": [
+                      "row_id",
+                      "column_key"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "column_slot": {
+                        "$ref": "#/$defs/usize"
+                      },
+                      "row_id": {
+                        "$ref": "#/$defs/usize"
+                      }
+                    },
+                    "required": [
+                      "row_id",
+                      "column_slot"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "column_key": {
+                        "$ref": "#/$defs/RawKey"
+                      },
+                      "row_slot": {
+                        "$ref": "#/$defs/usize"
+                      }
+                    },
+                    "required": [
+                      "row_slot",
+                      "column_key"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "column_slot": {
+                        "$ref": "#/$defs/usize"
+                      },
+                      "row_slot": {
+                        "$ref": "#/$defs/usize"
+                      }
+                    },
+                    "required": [
+                      "row_slot",
+                      "column_slot"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "display": {
+                "$ref": "#/$defs/ProseStyle"
+              },
+              "edge_order": {
+                "$ref": "#/$defs/usize"
+              },
+              "style": {
+                "$ref": "#/$defs/CellStyle"
+              }
+            },
+            "required": [
+              "at"
+            ],
+            "type": "object"
+          },
+          "type": "array"
         },
         "color_by_sign": {
           "$ref": "#/$defs/bool"
@@ -45411,7 +46772,8 @@
             "matrix",
             "beeswarm",
             "waterfall",
-            "drawing"
+            "drawing",
+            "table"
           ]
         },
         "labels_at": {
@@ -45619,6 +46981,239 @@
         },
         "subtitle": {
           "$ref": "#/$defs/ProseStyle"
+        },
+        "table": {
+          "additionalProperties": false,
+          "properties": {
+            "column_headers": {
+              "items": {
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "dependentRequired": {
+                      "edge_order": [
+                        "style"
+                      ]
+                    }
+                  }
+                ],
+                "properties": {
+                  "at": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "column_slot": {
+                            "$ref": "#/$defs/usize"
+                          }
+                        },
+                        "required": [
+                          "column_slot"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "column_key": {
+                            "$ref": "#/$defs/RawKey"
+                          }
+                        },
+                        "required": [
+                          "column_key"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "display": {
+                    "$ref": "#/$defs/ProseStyle"
+                  },
+                  "edge_order": {
+                    "$ref": "#/$defs/usize"
+                  },
+                  "style": {
+                    "$ref": "#/$defs/CellStyle"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "column_styles": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "at": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "column_slot": {
+                            "$ref": "#/$defs/usize"
+                          }
+                        },
+                        "required": [
+                          "column_slot"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "column_key": {
+                            "$ref": "#/$defs/RawKey"
+                          }
+                        },
+                        "required": [
+                          "column_key"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "style": {
+                    "$ref": "#/$defs/CellStyle"
+                  }
+                },
+                "required": [
+                  "at",
+                  "style"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "formats": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "column_key": {
+                    "$ref": "#/$defs/RawKey"
+                  },
+                  "format": {
+                    "$ref": "#/$defs/NumericFormatStyle"
+                  }
+                },
+                "required": [
+                  "column_key",
+                  "format"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "row_headers": {
+              "items": {
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "dependentRequired": {
+                      "edge_order": [
+                        "style"
+                      ]
+                    }
+                  }
+                ],
+                "properties": {
+                  "at": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "row_slot": {
+                            "$ref": "#/$defs/usize"
+                          }
+                        },
+                        "required": [
+                          "row_slot"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "row_id": {
+                            "$ref": "#/$defs/usize"
+                          }
+                        },
+                        "required": [
+                          "row_id"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "display": {
+                    "$ref": "#/$defs/ProseStyle"
+                  },
+                  "edge_order": {
+                    "$ref": "#/$defs/usize"
+                  },
+                  "style": {
+                    "$ref": "#/$defs/CellStyle"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "row_styles": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "at": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "row_slot": {
+                            "$ref": "#/$defs/usize"
+                          }
+                        },
+                        "required": [
+                          "row_slot"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "row_id": {
+                            "$ref": "#/$defs/usize"
+                          }
+                        },
+                        "required": [
+                          "row_id"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "style": {
+                    "$ref": "#/$defs/CellStyle"
+                  }
+                },
+                "required": [
+                  "at",
+                  "style"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "style": {
+              "$ref": "#/$defs/CellStyle"
+            }
+          },
+          "required": [],
+          "type": "object"
         },
         "text_layouts": {
           "$ref": "#/$defs/VisualTextRoles"
@@ -45672,6 +47267,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "raincloud_hue_label",
                         "line_width_label",
                         "raw_overlay",
@@ -45815,6 +47412,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -45942,6 +47541,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -46067,6 +47668,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -46193,6 +47796,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -46303,6 +47908,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -46445,6 +48052,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -46594,6 +48203,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -46741,6 +48352,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -46853,6 +48466,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -46956,6 +48571,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -47067,6 +48684,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -47182,6 +48801,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "raincloud_hue_label",
                         "point_size_label",
                         "line_width_label",
@@ -47275,6 +48896,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -47382,6 +49005,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -47487,6 +49112,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -47598,6 +49225,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -47708,6 +49337,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -47813,6 +49444,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -47918,6 +49551,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "point_size_label",
                         "line_width_label",
@@ -48023,6 +49658,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -48147,6 +49784,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "panel_themes",
                         "color_label",
                         "raincloud_hue_label",
@@ -48283,6 +49922,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "panel_themes",
                         "color_label",
                         "raincloud_hue_label",
@@ -48390,6 +50031,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "raincloud_hue_label",
                         "point_size_label",
                         "line_width_label",
@@ -48503,6 +50146,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -48615,6 +50260,8 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "cells",
+                        "table",
                         "raincloud_hue_label",
                         "point_size_label",
                         "line_width_label",
@@ -48752,6 +50399,168 @@
                   ]
                 }
               }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "panel_themes",
+                        "x_label",
+                        "y_label",
+                        "color_label",
+                        "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
+                        "added_layers",
+                        "raw_overlay",
+                        "line_path_style",
+                        "interaction_connectors",
+                        "legend",
+                        "legend_composition",
+                        "bar_spacing",
+                        "point_outline_visible",
+                        "markers_visible",
+                        "color_by_sign",
+                        "zero_line",
+                        "axes",
+                        "local_axis_overrides",
+                        "axis_text",
+                        "color_label_format",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
+                        "fill_alpha_label_format",
+                        "matrix_tick_formats",
+                        "categorical_color_scale",
+                        "continuous_color_scale",
+                        "significance_mark_style",
+                        "significance_layout",
+                        "interaction_styles",
+                        "guides",
+                        "point_layers",
+                        "bar_point_layers",
+                        "panel_text_annotations",
+                        "panel_tags",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "point_alpha",
+                        "line_alpha",
+                        "fill_alpha",
+                        "endpoints",
+                        "fixed_color",
+                        "primary_visible",
+                        "point_color",
+                        "point_size",
+                        "line_width",
+                        "point_shape_override",
+                        "point_outline_stroke",
+                        "primary_path_effects",
+                        "element_overrides"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "required": [],
+                  "type": "object"
+                },
+                "kind": {
+                  "const": "table"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/VisualTextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "x_tick"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "y_tick"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "guide_title"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "guide_entry"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "guide_number"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
             }
           ]
         }
@@ -48793,6 +50602,104 @@
         },
         "cell_value_format": {
           "$ref": "#/$defs/NumericFormatStyle"
+        },
+        "cells": {
+          "items": {
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "dependentRequired": {
+                  "edge_order": [
+                    "style"
+                  ]
+                }
+              }
+            ],
+            "properties": {
+              "at": {
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "column_key": {
+                        "$ref": "#/$defs/RawKey"
+                      },
+                      "row_id": {
+                        "$ref": "#/$defs/usize"
+                      }
+                    },
+                    "required": [
+                      "row_id",
+                      "column_key"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "column_slot": {
+                        "$ref": "#/$defs/usize"
+                      },
+                      "row_id": {
+                        "$ref": "#/$defs/usize"
+                      }
+                    },
+                    "required": [
+                      "row_id",
+                      "column_slot"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "column_key": {
+                        "$ref": "#/$defs/RawKey"
+                      },
+                      "row_slot": {
+                        "$ref": "#/$defs/usize"
+                      }
+                    },
+                    "required": [
+                      "row_slot",
+                      "column_key"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "column_slot": {
+                        "$ref": "#/$defs/usize"
+                      },
+                      "row_slot": {
+                        "$ref": "#/$defs/usize"
+                      }
+                    },
+                    "required": [
+                      "row_slot",
+                      "column_slot"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "display": {
+                "$ref": "#/$defs/ProseStyle"
+              },
+              "edge_order": {
+                "$ref": "#/$defs/usize"
+              },
+              "style": {
+                "$ref": "#/$defs/CellStyle"
+              }
+            },
+            "required": [
+              "at"
+            ],
+            "type": "object"
+          },
+          "type": "array"
         },
         "color_by_sign": {
           "$ref": "#/$defs/bool"
@@ -48916,7 +50823,8 @@
             "matrix",
             "beeswarm",
             "waterfall",
-            "drawing"
+            "drawing",
+            "table"
           ]
         },
         "labels_at": {
@@ -49124,6 +51032,239 @@
         },
         "subtitle": {
           "$ref": "#/$defs/ProseStyle"
+        },
+        "table": {
+          "additionalProperties": false,
+          "properties": {
+            "column_headers": {
+              "items": {
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "dependentRequired": {
+                      "edge_order": [
+                        "style"
+                      ]
+                    }
+                  }
+                ],
+                "properties": {
+                  "at": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "column_slot": {
+                            "$ref": "#/$defs/usize"
+                          }
+                        },
+                        "required": [
+                          "column_slot"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "column_key": {
+                            "$ref": "#/$defs/RawKey"
+                          }
+                        },
+                        "required": [
+                          "column_key"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "display": {
+                    "$ref": "#/$defs/ProseStyle"
+                  },
+                  "edge_order": {
+                    "$ref": "#/$defs/usize"
+                  },
+                  "style": {
+                    "$ref": "#/$defs/CellStyle"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "column_styles": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "at": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "column_slot": {
+                            "$ref": "#/$defs/usize"
+                          }
+                        },
+                        "required": [
+                          "column_slot"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "column_key": {
+                            "$ref": "#/$defs/RawKey"
+                          }
+                        },
+                        "required": [
+                          "column_key"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "style": {
+                    "$ref": "#/$defs/CellStyle"
+                  }
+                },
+                "required": [
+                  "at",
+                  "style"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "formats": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "column_key": {
+                    "$ref": "#/$defs/RawKey"
+                  },
+                  "format": {
+                    "$ref": "#/$defs/NumericFormatStyle"
+                  }
+                },
+                "required": [
+                  "column_key",
+                  "format"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "row_headers": {
+              "items": {
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "dependentRequired": {
+                      "edge_order": [
+                        "style"
+                      ]
+                    }
+                  }
+                ],
+                "properties": {
+                  "at": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "row_slot": {
+                            "$ref": "#/$defs/usize"
+                          }
+                        },
+                        "required": [
+                          "row_slot"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "row_id": {
+                            "$ref": "#/$defs/usize"
+                          }
+                        },
+                        "required": [
+                          "row_id"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "display": {
+                    "$ref": "#/$defs/ProseStyle"
+                  },
+                  "edge_order": {
+                    "$ref": "#/$defs/usize"
+                  },
+                  "style": {
+                    "$ref": "#/$defs/CellStyle"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "row_styles": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "at": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "row_slot": {
+                            "$ref": "#/$defs/usize"
+                          }
+                        },
+                        "required": [
+                          "row_slot"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "row_id": {
+                            "$ref": "#/$defs/usize"
+                          }
+                        },
+                        "required": [
+                          "row_id"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "style": {
+                    "$ref": "#/$defs/CellStyle"
+                  }
+                },
+                "required": [
+                  "at",
+                  "style"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "style": {
+              "$ref": "#/$defs/CellStyle"
+            }
+          },
+          "required": [],
+          "type": "object"
         },
         "text_layouts": {
           "$ref": "#/$defs/VisualTextRoles"
@@ -51657,6 +53798,102 @@
     },
     "String": {
       "type": "string"
+    },
+    "TableHeaderValue": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/String"
+        },
+        {
+          "$ref": "#/$defs/bool"
+        },
+        {
+          "$ref": "#/$defs/ExactInteger"
+        },
+        {
+          "$ref": "#/$defs/f64"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "missing": {
+              "const": true
+            }
+          },
+          "required": [
+            "missing"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "category": {
+              "$ref": "#/$defs/RawKey"
+            }
+          },
+          "required": [
+            "category"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "time_ns": {
+              "$ref": "#/$defs/usize"
+            }
+          },
+          "required": [
+            "time_ns"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "temporal": {
+              "$ref": "#/$defs/RawKey"
+            }
+          },
+          "required": [
+            "temporal"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "float": {
+              "enum": [
+                "nan",
+                "inf",
+                "-inf"
+              ]
+            }
+          },
+          "required": [
+            "float"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "coefficient": {
+              "$ref": "#/$defs/ExactInteger"
+            },
+            "scale": {
+              "$ref": "#/$defs/i32"
+            }
+          },
+          "required": [
+            "coefficient",
+            "scale"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "TagNesting": {
       "enum": [

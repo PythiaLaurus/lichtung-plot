@@ -182,7 +182,18 @@ impl Styles {
         Ok(self.clock)
     }
 
-    pub(crate) fn stamp(&mut self, mut cell: Cell) -> Result<Cell> {
+    pub(crate) fn stamp(&mut self, cell: Cell) -> Result<Cell> {
+        self.stamp_at(cell, None)
+    }
+
+    // Headers and body anchors share the cell priority level but are
+    // reconstructed from separate lists. Keep their relative edge order.
+    pub(crate) fn stamp_at(&mut self, mut cell: Cell, order: Option<u64>) -> Result<Cell> {
+        if let Some(order) = order {
+            self.clock = self.clock.max(order);
+            cell.style_order = order;
+            return Ok(cell);
+        }
         if cell.get_style().is_some_and(|s| s.edges.is_some()) {
             cell.style_order = self.next_order()?;
         }
@@ -203,6 +214,17 @@ impl Styles {
                 .map_or(0, |c| c.order),
             0,
         ]
+    }
+
+    pub(crate) fn ordered(&self, rows: bool) -> Vec<(&MemberAddress, &CellStyle)> {
+        let mut rules = if rows { &self.rows } else { &self.columns }
+            .values()
+            .collect::<Vec<_>>();
+        rules.sort_by_key(|r| r.order);
+        rules
+            .into_iter()
+            .map(|r| (&r.address, r.style.as_ref()))
+            .collect()
     }
 
     pub(crate) fn table(&self) -> Option<&CellStyle> {
@@ -227,10 +249,25 @@ impl Styles {
         id: Option<usize>,
         style: CellStyle,
     ) -> Result<()> {
-        style.validate()?;
         let address = id.map_or(MemberAddress::Slot(slot), MemberAddress::RowId);
+        self.set_axis(true, slot, address, style)
+    }
+
+    pub(crate) fn set_axis(
+        &mut self,
+        row: bool,
+        slot: usize,
+        address: MemberAddress,
+        style: CellStyle,
+    ) -> Result<()> {
+        style.validate()?;
         let order = self.next_order()?;
-        Arc::make_mut(&mut self.rows).insert(
+        Arc::make_mut(if row {
+            &mut self.rows
+        } else {
+            &mut self.columns
+        })
+        .insert(
             slot,
             Rule {
                 order,
@@ -258,18 +295,8 @@ impl Styles {
 
 impl TableData {
     pub(crate) fn set_column_style(&mut self, slot: usize, style: CellStyle) -> Result<()> {
-        style.validate()?;
-        let address = self.column_address(slot);
-        let order = self.styles.next_order()?;
-        Arc::make_mut(&mut self.styles.columns).insert(
-            slot,
-            Rule {
-                order,
-                address,
-                style: Arc::new(style),
-            },
-        );
-        Ok(())
+        self.styles
+            .set_axis(false, slot, self.column_address(slot), style)
     }
 
     pub(super) fn apply_styles(

@@ -71,7 +71,7 @@ impl TryFrom<&crate::coordinates::Ticks> for PanelContent {
 }
 
 impl PanelContent {
-    fn plot(plot: PlotDescription) -> Self {
+    pub(super) fn plot(plot: PlotDescription) -> Self {
         Self(if plot.kind() == crate::plots::PlotKind::Table {
             Payload::Table(plot)
         } else {

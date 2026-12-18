@@ -141,6 +141,15 @@ fn plot(text: &mut String, owner: &str, kind: PlotKind, mode: Mode) -> Result<()
     if mode.grouped {
         text.push_str("binding = \"data\"\n");
     }
+    if kind == PlotKind::Table {
+        match mode.name {
+            "columns" => text.push_str(
+                "all = true\n# Or select original keys instead, e.g. keys = [\"station\", \"n\"]\n",
+            ),
+            "empty" => text.push_str("rows = 2\ncolumns = 2\n"),
+            _ => {}
+        }
+    }
     scalar_fields(text, mode.fields, "")?;
     for field in mode.fields {
         if let Some(Example::Group(fields)) = field.example {

@@ -1899,6 +1899,63 @@ to compatible original cells on the receiver, without changing its data or
 order. Clearing the slot removes its entry. Independent plots in a `Faceted`
 root use their own ordinary `theme` field instead.
 
+### Table recipes
+
+`kind = "table"` rebuilds `RecipeFigure::Table` or an ordinary Table panel
+inside a Canvas. The input mode determines the body address space:
+
+- `input.columns = { binding = "data", keys = ["station", "n"] }` selects
+  original fields in the specified order. A shared selection keeps the A10
+  selector, including `all = true` and `numeric_only = true`, rather than
+  the last set of expanded keys. Independently supplied vectors use an
+  ordered `input.columns` array of `{column_key, name?, values}` entries;
+  each `values` is a separate binding reference.
+- `input.rows = { binding = "rows" }` takes a rectangle in logical row
+  order. Its headers and body addresses remain positional even if the new
+  rectangle comes from a named table.
+- `input.empty = { rows = 2, columns = 3 }` declares sparse topology.
+  Each occupied anchor has its own value binding. Unoccupied slots are
+  holes, distinct from bound nulls.
+
+A dense shape has related `rows` and `columns` dimensions. `source_rows`
+binds IDs aligned to the row dimension. A `[[plot.cells]]` entry targets
+one actual anchor with `at = { row_id = 10, column_key = "B" }` or the
+corresponding `row_slot` and/or `column_slot` rules. A display-only edit
+uses the new observation. A replacement uses `value = { binding = "cell" }`
+with its own scalar requirement, even when equal to the old observation.
+Missing IDs, keys or anchors, collisions and out-of-range slots fail the
+build. Neither the input rectangle nor edited scalar values enter the file.
+
+Core bindings accept borrowed arrays of `TableColumn`, rectangular arrays
+of values convertible to `CellValue`, and `CellValue` for individual edits.
+A selected field keeps its actual source, field index and validity.
+`BindingObject::with_table_column` lets adapters supply a lossless column
+lazily alongside the existing vector conversion for other roles.
+
+`plot.table` contains the table-wide `style`, ordered `row_styles` and
+`column_styles` with one-axis `at` addresses, `formats` with original
+`column_key` and `format`, and `row_headers` and `column_headers`.
+A header `value` is an authored, typed label. Automatically derived names
+are regenerated from the selected fields. `row_tracks` and `column_tracks`
+use the same sparse `index` and `size` entries as Canvas, excluding aspect
+ratios. `plot.table.align_columns` retains the supplier `panel`, `axis="x"`,
+ordered numeric or exact temporal `positions` and optional numeric `unit`.
+It excludes explicit column tracks. Style does not replace the alignment.
+An independent Cell uses `input.empty` with shape 1×1, `standalone_cell=true`
+and its own scalar binding, so a new mount does not inherit old neighbors.
+Cell and header declarations share optional
+`display`, `row_span`, `column_span` and `style` fields. The latter includes
+text style, alignment, padding, fill and individual physical edge strokes.
+`edge_order` retains the tie-break order of explicit strokes across body
+and header lists, independent of the order in which they are restored.
+
+Table Style retains the visual rules and format policies, using only the
+addresses needed to attach them. A styled display override projects the
+appearance of its `Text`, never the string or original scalar. Application
+requires the actual matching anchor and preserves its current value source,
+display content and footprint. Tracks and header values are Full-only.
+The same fields and constraints apply to a Table panel in a Canvas.
+
 ### Matrix Full Recipes
 
 The optional `plot.matrix` table adds regional rules to the ordered

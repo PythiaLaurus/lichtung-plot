@@ -89,6 +89,16 @@ pub(crate) fn list(ctx: &mut Schema) -> serde_json::Value {
     schema::array(schema::record(ctx, ENTRY))
 }
 
+pub(crate) fn table_list(ctx: &mut Schema) -> serde_json::Value {
+    let mut entry = schema::record(ctx, ENTRY);
+    let size = schema::with(
+        ctx.reference::<TrackSize>(),
+        serde_json::json!({"not":{"type":"object","required":["opposite_index"]}}),
+    );
+    schema::declare_property(&mut entry, "size", size);
+    schema::array(entry)
+}
+
 pub(crate) fn capture(
     fields: &mut InlineTable,
     name: &str,

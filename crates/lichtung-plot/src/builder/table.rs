@@ -73,11 +73,98 @@ impl Cell {
     /// the source grid, while the new cell fills exactly its own allocation.
     pub(crate) fn into_component_table(self) -> Result<Plot<Table>> {
         let fill = TrackSize::weight(1.)?;
-        let mut table = Plot::table([[self.span(1, 1)?]])?
+        let mut table = Plot::table_empty(1, 1)?
+            .set_cell(0, 0, self.span(1, 1)?.placed(Some(0)))?
             .column_track(0, fill)?
             .row_track(0, fill)?;
         table.table_mut().standalone_cell = true;
         Ok(table)
+    }
+}
+
+impl ColumnAlignment {
+    pub(crate) fn new(
+        panel: PanelPath,
+        axis: AxisRef,
+        positions: Vec<AxisValue>,
+        unit: Option<String>,
+    ) -> Result<Self> {
+        if axis != AxisRef::X {
+            return Err(Error::Data(format!("table column alignment requires the primary horizontal scientific axis X, got {axis:?}").into()));
+        }
+        if positions.is_empty() {
+            return Err(Error::Data(
+                "table alignment requires at least one position".into(),
+            ));
+        }
+        for (i, position) in positions.iter().enumerate() {
+            if position.value_type() != positions[0].value_type()
+                || position.as_numeric().is_some_and(|n| !n.is_finite())
+            {
+                return Err(Error::Data(
+                    format!(
+                        "table column {i} requires a finite {} position",
+                        positions[0].type_name()
+                    )
+                    .into(),
+                ));
+            }
+            if i > 0 {
+                let prior = &positions[i - 1];
+                let increasing = match position.as_numeric() {
+                    Some(n) => prior.as_numeric().is_some_and(|v| v < n),
+                    None => prior.exact_temporal() < position.exact_temporal(),
+                };
+                if !increasing {
+                    return Err(Error::Data(
+                        format!("table positions must be strictly increasing at column {i}").into(),
+                    ));
+                }
+            }
+        }
+        let mut alignment = Self {
+            panel,
+            axis,
+            positions,
+            unit: None,
+        };
+        if let Some(unit) = unit {
+            alignment.set_unit(unit)?;
+        }
+        Ok(alignment)
+    }
+
+    fn set_unit(&mut self, unit: String) -> Result<()> {
+        if self.positions[0].as_numeric().is_none() || unit.is_empty() {
+            return Err(Error::Data(
+                "a nonempty position unit requires numeric table positions".into(),
+            ));
+        }
+        self.unit = Some(unit);
+        Ok(())
+    }
+}
+
+impl TableData {
+    pub(crate) fn align_columns(&mut self, alignment: ColumnAlignment) -> Result<()> {
+        if !self.columns.is_empty() {
+            return Err(Error::Data(
+                "table column tracks conflict with axis alignment".into(),
+            ));
+        }
+        let expected = self.shape.1;
+        let positions = &alignment.positions;
+        if positions.len() != expected {
+            return Err(Error::Data(
+                format!(
+                    "table has {expected} columns, got {} axis positions",
+                    positions.len()
+                )
+                .into(),
+            ));
+        }
+        self.alignment = Some(Arc::new(alignment));
+        Ok(())
     }
 }
 
@@ -106,57 +193,10 @@ impl Plot<Table> {
         axis: AxisRef,
         positions: impl IntoIterator<Item = impl Into<AxisValue>>,
     ) -> Result<Self> {
-        if axis != AxisRef::X {
-            return Err(Error::Data(format!("table column alignment requires the primary horizontal scientific axis X, got {axis:?}").into()));
-        }
-        if !self.table_data().columns.is_empty() {
-            return Err(Error::Data(
-                "table column tracks conflict with axis alignment".into(),
-            ));
-        }
         let positions =
             crate::data::source::collect_source(positions.into_iter().map(|p| Ok(p.into())))?;
-        let expected = self.table_shape().1;
-        if positions.len() != expected {
-            return Err(Error::Data(
-                format!(
-                    "table has {expected} columns, got {} axis positions",
-                    positions.len()
-                )
-                .into(),
-            ));
-        }
-        for (i, position) in positions.iter().enumerate() {
-            if position.value_type() != positions[0].value_type()
-                || position.as_numeric().is_some_and(|n| !n.is_finite())
-            {
-                return Err(Error::Data(
-                    format!(
-                        "table column {i} requires a finite {} position",
-                        positions[0].type_name()
-                    )
-                    .into(),
-                ));
-            }
-            if i > 0 {
-                let prior = &positions[i - 1];
-                let increasing = match position.as_numeric() {
-                    Some(n) => prior.as_numeric().is_some_and(|v| v < n),
-                    None => prior.exact_temporal() < position.exact_temporal(),
-                };
-                if !increasing {
-                    return Err(Error::Data(
-                        format!("table positions must be strictly increasing at column {i}").into(),
-                    ));
-                }
-            }
-        }
-        self.table_mut().alignment = Some(Arc::new(ColumnAlignment {
-            panel: panel.into(),
-            axis,
-            positions,
-            unit: None,
-        }));
+        let alignment = ColumnAlignment::new(panel.into(), axis, positions, None)?;
+        self.table_mut().align_columns(alignment)?;
         Ok(self)
     }
 
@@ -175,13 +215,7 @@ impl Plot<Table> {
             .alignment
             .as_mut()
             .ok_or_else(|| Error::Data("column_position_unit requires align_columns".into()))?;
-        let unit = unit.into();
-        if alignment.positions[0].as_numeric().is_none() || unit.is_empty() {
-            return Err(Error::Data(
-                "a nonempty position unit requires numeric table positions".into(),
-            ));
-        }
-        Arc::make_mut(alignment).unit = Some(unit);
+        Arc::make_mut(alignment).set_unit(unit.into())?;
         Ok(self)
     }
 

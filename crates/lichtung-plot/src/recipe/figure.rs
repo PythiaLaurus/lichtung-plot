@@ -29,7 +29,6 @@ macro_rules! families {
             pub(crate) fn from_description(description:crate::builder::PlotDescription) -> Self {
                 let mapped = description.payload.has_mounted_panels();
                 match description.kind() {
-                    PlotKind::Table => unreachable!("Table has no recipe input mode"),
                     $($(PlotKind::$family if mapped =>
                         Self::$mapped(Plot::from_recipe_description(description)),)?
                       PlotKind::$family=>Self::$family(Plot::from_recipe_description(description)),)+
@@ -238,6 +237,10 @@ pub(crate) fn check_plot(source: &crate::builder::PlotDescription) -> Result<()>
         ));
     }
     let appearance = source.resolve_theme()?;
+    if source.kind() == PlotKind::Table {
+        source.configured_source_rows()?;
+        return Ok(());
+    }
     let operation = crate::font::canonical::OperationContext::new();
     let (registry, _) = crate::plots::shared_x::prepare_plot(source, &operation, &appearance)?;
     crate::layout::interior::guide::validate_categorical_scale(
@@ -260,5 +263,5 @@ families! {
     Heatmap=>"heatmap", Bar=>"bar", HorizontalBar=>"horizontal_bar", StackedBar=>"stacked_bar",
     StackedHorizontalBar=>"stacked_horizontal_bar", Boxplot=>"boxplot", Violin=>"violin", Raincloud=>"raincloud",
     Regression=>"regression", Marginal=>"marginal" [MappedMarginal], Matrix=>"matrix" [MappedMatrix], Beeswarm=>"beeswarm", Waterfall=>"waterfall",
-    Drawing=>"drawing",
+    Drawing=>"drawing",Table=>"table",
 }

@@ -89,6 +89,14 @@ impl Inputs {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum BindingValueType {
+    /// A dense rectangular body, addressed by row and column position.
+    TableRows,
+    /// An ordered selection of original, possibly heterogeneous table fields.
+    TableColumns,
+    /// An independent column of lossless table scalars.
+    TableColumn,
+    /// One independent scientific table value, including a real null.
+    CellValue,
     /// Scientific numeric values.
     Numeric,
     /// Exact categorical values.
@@ -216,6 +224,46 @@ impl BindingRequirement {
     /// Named, shared dimensions, without old observation counts.
     pub fn shape(&self) -> &[String] {
         &self.shape
+    }
+
+    pub(super) fn table_role(
+        item: &Item,
+        role: String,
+        value_type: BindingValueType,
+        fallback: Option<&str>,
+        path: &str,
+    ) -> Result<Self> {
+        let reference = DataReference::read(item, fallback).map_err(|e| e.with_prefix(&role))?;
+        if reference.scope.is_some() || reference.value_name.is_some() || reference.verbatim_label {
+            return Err(invalid(format!(
+                "{role}: table bindings do not use vector names or scopes"
+            )));
+        }
+        let rows = format!("{path}.rows");
+        let shape = match value_type {
+            BindingValueType::TableColumns | BindingValueType::TableRows => {
+                vec![rows, format!("{path}.columns")]
+            }
+            BindingValueType::TableColumn => vec![rows],
+            BindingValueType::CellValue => Vec::new(),
+            _ => unreachable!("table role"),
+        };
+        if shape.len() < 2
+            && !matches!(
+                reference.selector,
+                BindingSelector::Whole | BindingSelector::Key(_) | BindingSelector::Index(_)
+            )
+        {
+            return Err(invalid(format!("{role}: expected a single field")));
+        }
+        Ok(Self {
+            role,
+            reference,
+            value_type,
+            temporal_type: None,
+            shape,
+            upstream: Vec::new(),
+        })
     }
 
     pub(crate) fn content_role(

@@ -200,7 +200,9 @@ impl PanelStyle {
             .payload_mut(index)
             .ok_or_else(|| invalid("missing Canvas style target"))?;
         match (self.content, target) {
-            (PanelAppearance::Plot(style), Payload::Plot(plot)) if plot.panel_root.is_none() => {
+            (PanelAppearance::Plot(style), Payload::Plot(plot) | Payload::Table(plot))
+                if plot.panel_root.is_none() =>
+            {
                 style
                     .apply(plot)
                     .map_err(|e| e.with_prefix(&format!("{:?}.plot", self.address)))?;
@@ -622,15 +624,10 @@ impl Canvas {
                 .payload(index)
                 .expect("actual populated owner")
             {
-                Payload::Table(_) => {
-                    return Err(invalid(format!(
-                        "panels[{ordinal}]: unsupported Table style recipe"
-                    )))
-                }
                 Payload::Plot(plot) if plot.panel_root.is_some() => {
                     return Err(invalid(format!("panels[{ordinal}]: direct Canvas declarations cannot be exported in a portable style recipe")));
                 }
-                Payload::Plot(plot) => (
+                Payload::Plot(plot) | Payload::Table(plot) => (
                     "plot",
                     plot.capture_style(false)
                         .map_err(|e| e.with_prefix(&format!("panels[{ordinal}].plot")))?,

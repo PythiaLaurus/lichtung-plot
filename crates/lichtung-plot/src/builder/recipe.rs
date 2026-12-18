@@ -305,6 +305,8 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
         )
     }),
     grammar::custom("input", true, |_| grammar::primitive("object")),
+    crate::recipe::table::CELLS,
+    crate::recipe::table::TABLE,
     connector::LIST,
     grammar::optional::<AxisOrder>("axis_order"),
     grammar::custom("row_slots", false, |_| {
@@ -671,6 +673,9 @@ impl Blueprint {
             read_format(fields, "fill_alpha_label_format")?.map(std::sync::Arc::new),
         ];
         let matrix_tick_formats = matrix_numbers::read(fields.get(matrix_numbers::FIELD))?;
+        let table = (kind == PlotKind::Table)
+            .then(|| crate::recipe::table::read(fields, path, binding.as_deref(), requirements))
+            .transpose()?;
         let labels_at =
             point_labels::read(fields, path, &domain, binding.as_deref(), requirements)?;
         let guides: Vec<crate::elements::GuideSpec> = field(fields, "guides", Some(Vec::new()))?;
@@ -791,6 +796,9 @@ impl Blueprint {
                     labels.apply(resolver, |values, options| {
                         description.bind_point_labels(values, options)
                     })?;
+                }
+                if let Some(plan) = table {
+                    plan.install(description, Some(resolver))?;
                 }
                 additional(description, resolver)?;
                 description.payload_mut().panel_themes =
@@ -1659,6 +1667,22 @@ impl PlotDescription {
                 "source_rows",
                 context.rows(rows, "source_rows", &format!("{path}.source_rows"))?,
             );
+        }
+        if let crate::input::PlotInput::Table(data) = payload.input.as_ref() {
+            crate::recipe::table::capture(
+                data,
+                self.configured_source_rows()?,
+                Some(context),
+                path,
+                &mut fields,
+            )?;
+            authored(
+                &mut fields,
+                "text_layouts",
+                &payload.text_layouts,
+                &crate::text::roles::TextRoles::default(),
+            );
+            return Ok(fields.into());
         }
         for (role, value) in [
             ("hue", &payload.hue),

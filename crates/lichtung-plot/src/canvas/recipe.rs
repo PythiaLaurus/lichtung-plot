@@ -558,7 +558,7 @@ impl Blueprint {
             crate::operation::check()?;
             let source = panel.source.build(resolver)?;
             let payload = match source.0 {
-                DeclaredContent::Plot(plot) => placement::Payload::Plot(*plot),
+                DeclaredContent::Plot(plot) => placement::PanelContent::plot(*plot).0,
                 DeclaredContent::Text(text) => placement::Payload::Text(text),
                 DeclaredContent::Fixed(source) => {
                     placement::Payload::Fixed(panel.fixed.admit(source)?)
@@ -824,14 +824,12 @@ fn capture_panel_payload(
     panel_path: &str,
 ) -> Result<()> {
     match payload {
-        placement::Payload::Table(_) => {
-            return Err(invalid(format!("{panel_path}: unsupported Table recipe")))
-        }
         placement::Payload::Axis(_) => return Err(unsupported_axis(panel_path)),
         placement::Payload::Vacant => {
             panel.insert("vacant", true.into());
         }
         placement::Payload::Plot(_)
+        | placement::Payload::Table(_)
         | placement::Payload::Text(_)
         | placement::Payload::Element(_)
         | placement::Payload::Canvas(_)
@@ -846,7 +844,7 @@ fn capture_panel_payload(
                 )?,
             );
         }
-        placement::Payload::Plot(plot) => {
+        placement::Payload::Plot(plot) | placement::Payload::Table(plot) => {
             panel.insert(
                 "plot",
                 plot.capture_recipe(context, &format!("{panel_path}.plot"))?,

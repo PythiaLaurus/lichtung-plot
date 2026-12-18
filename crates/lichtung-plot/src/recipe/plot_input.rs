@@ -112,6 +112,7 @@ pub(crate) fn read(
         return collection::read(item, kind, mode, path, fallback, requirements, &allowed);
     }
     match (kind, mode) {
+        (PlotKind::Table, _) => super::table::read_input(item, mode, path, fallback, requirements),
         (PlotKind::Scatter, "xy") => {
             let mut group = group!()?;
             let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
@@ -987,9 +988,7 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             fields.insert("base", base.encode());
             Ok(group_record("deltas", fields))
         }
-        PlotInput::Table(_) => Err(crate::Error::Data(
-            "Table input has no recipe declaration".into(),
-        )),
+        PlotInput::Table(data) => super::table::capture_input(data, context, path),
         PlotInput::Drawing => Ok(group_record("blank", fields)),
     }
 }

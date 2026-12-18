@@ -44,6 +44,7 @@ impl CellSource {
     // scalar equality here would misclassify NaNs and same-value replacements.
     fn same_observation(&self, other: &Self) -> bool {
         match (self, other) {
+            (Self::Rows(a, i), Self::Rows(b, j)) => i == j && a.reference() == b.reference(),
             (Self::Scalar(a), Self::Scalar(b)) => a.reference() == b.reference(),
             (Self::Column(a, i), Self::Column(b, j)) => i == j && Arc::ptr_eq(a, b),
             _ => false,
@@ -52,13 +53,13 @@ impl CellSource {
 }
 
 impl TableData {
-    pub(super) fn column_address(&self, slot: usize) -> MemberAddress {
+    pub(crate) fn column_address(&self, slot: usize) -> MemberAddress {
         self.field(slot).map_or(MemberAddress::Slot(slot), |field| {
             MemberAddress::Key(field.key().clone())
         })
     }
 
-    pub(super) fn resolve_row(
+    pub(crate) fn resolve_row(
         &self,
         address: &MemberAddress,
         rows: Option<&SourceRows>,
@@ -75,7 +76,7 @@ impl TableData {
         }
     }
 
-    pub(super) fn resolve_column(&self, address: &MemberAddress) -> Result<usize> {
+    pub(crate) fn resolve_column(&self, address: &MemberAddress) -> Result<usize> {
         match address {
             MemberAddress::Key(key) => {
                 if matches!(self.body, Body::Rows(_)) {
@@ -97,9 +98,21 @@ impl TableData {
         &mut self,
         at: Position,
         row_id: Option<usize>,
-        mut cell: Cell,
+        cell: Cell,
     ) -> Result<()> {
+        let row = row_id.map_or(MemberAddress::Slot(at.0), MemberAddress::RowId);
         self.check_position(at)?;
+        self.edit_at(at, row, self.column_address(at.1), cell, None)
+    }
+
+    pub(crate) fn edit_at(
+        &mut self,
+        at: Position,
+        row: MemberAddress,
+        column: MemberAddress,
+        mut cell: Cell,
+        order: Option<u64>,
+    ) -> Result<()> {
         let previous = match &self.body {
             Body::Rows(cells) => cells.anchors.get(&at),
             Body::Columns(columns) => Some(&columns.fields[at.1].cells[at.0]),
@@ -108,13 +121,11 @@ impl TableData {
             old.edit().is_some_and(CellEdit::replaces_value)
                 || !old.source.same_observation(&cell.source)
         });
-        if let Some(old) = previous.filter(|old| old.same_edges(&cell)) {
+        if let Some(old) = previous.filter(|old| order.is_none() && old.same_edges(&cell)) {
             cell.style_order = old.style_order;
         } else {
-            cell = self.styles.stamp(cell)?;
+            cell = self.styles.stamp_at(cell, order)?;
         }
-        let row = row_id.map_or(MemberAddress::Slot(at.0), MemberAddress::RowId);
-        let column = self.column_address(at.1);
         cell.edit = Some(Arc::new(CellEdit {
             row,
             column,

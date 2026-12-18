@@ -63,11 +63,17 @@ impl TableField {
 /// or `CellValue::Missing` for nulls. No other scalar is treated as null.
 #[derive(Debug, Clone)]
 pub struct TableColumn {
-    field: TableField,
-    values: Vec<CellValue>,
+    pub(crate) field: TableField,
+    pub(crate) values: Vec<CellValue>,
 }
 
 impl TableColumn {
+    pub(crate) fn set_identity(&mut self, key: RawKey, name: Option<&str>) -> Result<()> {
+        validate_key(&key)?;
+        self.field.key = key;
+        self.field.name = name.map(str::to_owned);
+        Ok(())
+    }
     /// Capture a named column as an independent vector. Its key supplies
     /// the default header unless an original field name is supplied.
     pub fn new(
@@ -287,12 +293,9 @@ impl TableData {
             }
             let field = Arc::new(column.field);
             if let Some(name) = &field.name {
-                headers.set(
-                    (0, slot),
-                    Cell::new(name.clone()),
-                    (1, width),
-                    "column header",
-                )?;
+                let mut header = Cell::new(name.clone());
+                header.default_header = true;
+                headers.set((0, slot), header, (1, width), "column header")?;
             }
             let cells =
                 collect_source(column.values.into_iter().enumerate().map(|(row, value)| {

@@ -99,6 +99,15 @@ pub(super) fn projection_schema() -> serde_json::Value {
 // TOML reaches the native description without going through generic marker
 // bounds. Admit the same owner-level fields before resolving any data.
 pub(super) fn validate_family(fields: &dyn TableLike, kind: PlotKind, path: &str) -> Result<()> {
+    if kind == PlotKind::Table {
+        for (name, _) in fields.iter() {
+            if !permits(kind, name) {
+                return Err(invalid(format!("{path}.{name}: unsupported for table")));
+            }
+        }
+        return Ok(());
+    }
+    require_fields(fields, kind, path, false, crate::recipe::table::FIELDS)?;
     for (admitted, names) in permissions(kind) {
         require_fields(fields, kind, path, admitted, names)?;
     }
@@ -112,6 +121,9 @@ pub(super) fn read_drawing(
     kind: PlotKind,
     path: &str,
 ) -> Result<(bool, bool)> {
+    if kind == PlotKind::Table {
+        return Ok((false, false));
+    }
     let mapped = REGIONAL_RULES.iter().any(|name| fields.contains_key(name));
     require_fields(
         fields,
@@ -294,6 +306,26 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
     permissions
 }
 pub(super) fn permits(kind: PlotKind, name: &str) -> bool {
+    if crate::recipe::table::FIELDS.contains(&name) {
+        return kind == PlotKind::Table;
+    }
+    if kind == PlotKind::Table {
+        return matches!(
+            name,
+            "kind"
+                | "scope"
+                | "binding"
+                | "input"
+                | "theme"
+                | "default_theme"
+                | "title"
+                | "subtitle"
+                | "caption"
+                | "text_layouts"
+                | "size"
+                | "source_rows"
+        );
+    }
     permissions(kind)
         .into_iter()
         .all(|(allowed, fields)| allowed || !fields.contains(&name))

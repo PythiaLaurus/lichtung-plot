@@ -171,7 +171,14 @@ impl<'a> BindingField<'a> {
 #[derive(Clone)]
 pub struct BindingObject<'a>(Rc<Object<'a>>);
 
+mod table;
+
 enum Object<'a> {
+    TableColumn {
+        len: usize,
+        load: Box<dyn Fn() -> Result<crate::plots::TableColumn> + 'a>,
+        vector: Option<BindingObject<'a>>,
+    },
     Column(Column),
     Content(crate::composition::CompositionSource),
     FormulaBox(crate::FormulaBox),
@@ -1009,6 +1016,7 @@ impl<'a> BindingObject<'a> {
 
     pub(super) fn shape(&self) -> Result<Vec<usize>> {
         match self.object()? {
+            Object::TableColumn { len, .. } => Ok(vec![*len]),
             Object::Column(column) => Ok(vec![column.len()]),
             Object::Rgba8 { width, height, .. } => Ok(vec![*height, *width, 4]),
             Object::Table { rows, fields } => Ok(vec![*rows, fields.len()]),
@@ -1026,7 +1034,11 @@ impl<'a> BindingObject<'a> {
     pub(super) fn column(&self) -> Result<&Column> {
         match self.object()? {
             Object::Column(column) => Ok(column),
-            Object::Sequence { vector, .. } => vector.column(),
+            Object::Sequence { vector, .. }
+            | Object::TableColumn {
+                vector: Some(vector),
+                ..
+            } => vector.column(),
             _ => Err(invalid(
                 "expected a rank-one value, not a table or named object",
             )),

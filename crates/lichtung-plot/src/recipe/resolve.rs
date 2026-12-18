@@ -517,7 +517,7 @@ impl<'a> Resolver<'a> {
         Ok(value)
     }
 
-    fn selected(
+    pub(super) fn selected(
         &mut self,
         reference: &DataReference,
         rectangle: bool,

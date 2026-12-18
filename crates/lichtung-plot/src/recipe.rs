@@ -23,6 +23,7 @@ mod run;
 pub(crate) mod schema;
 mod source;
 pub(crate) mod style;
+pub(crate) mod table;
 mod template;
 pub(crate) mod text;
 pub(crate) mod theme;
@@ -251,8 +252,21 @@ impl Recipe {
 // role groups their own ordinary TOML sections.
 fn section(value: InlineTable) -> Table {
     let mut table = Table::new();
+    let is_table_plot = value.get("kind").and_then(Value::as_str) == Some("table");
     for (key, value) in value {
         let item = match value {
+            Value::Array(cells)
+                if is_table_plot && key == "cells" && cells.iter().all(Value::is_inline_table) =>
+            {
+                let mut entries = toml_edit::ArrayOfTables::new();
+                for cell in cells {
+                    let Value::InlineTable(cell) = cell else {
+                        unreachable!("table cell")
+                    };
+                    entries.push(cell.into_table());
+                }
+                Item::ArrayOfTables(entries)
+            }
             Value::InlineTable(value) if !atomic_table(&value) => Item::Table(section(value)),
             value => Item::Value(value),
         };

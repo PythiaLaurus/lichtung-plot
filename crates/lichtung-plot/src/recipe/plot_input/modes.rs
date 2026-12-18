@@ -369,7 +369,7 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
         K::Beeswarm => vec![group("samples", BEESWARM)],
         K::Waterfall => vec![group("deltas", WATERFALL)],
         K::Drawing => vec![empty("blank")],
-        K::Table => Vec::new(),
+        K::Table => vec![group("columns", &[]), group("rows", &[]), empty("empty")],
     }
 }
 
@@ -382,7 +382,7 @@ pub(in crate::recipe) fn select(kind: PlotKind, name: &str) -> Result<Mode> {
 
 pub(crate) fn schema(ctx: &mut Schema, kind: PlotKind) -> Value {
     grammar::one_of(modes(kind).into_iter().map(|mode|{
-        let mut shape=if mode.grouped {
+        let mut shape=if kind==PlotKind::Table {crate::recipe::table::input_schema(ctx,mode.name)} else if mode.grouped {
             grammar::group(ctx,mode.fields)
         } else if kind == PlotKind::Raincloud && mode.name == "geometry" {
             grammar::one_of([grammar::record(ctx, mode.fields), grammar::record(ctx, RAINCLOUD_RESULT)])
