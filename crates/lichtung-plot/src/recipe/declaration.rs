@@ -145,13 +145,14 @@ impl BindingRequirement {
     pub fn role(&self) -> &str {
         &self.role
     }
-    /// True for the primary series/samples collection of a wide Plot.
+    /// True for a primary collection that expands rows into cells.
     #[doc(hidden)]
-    pub fn is_wide_input(&self) -> bool {
+    pub fn is_cell_input(&self) -> bool {
         self.value_type == BindingValueType::NumericVariables
             && matches!(
                 self.role(),
-                "plot.input.wide.y"
+                "plot.input.grid.fill"
+                    | "plot.input.wide.y"
                     | "plot.input.indexed.y"
                     | "plot.input.wide.value"
                     | "plot.input.columns.value"

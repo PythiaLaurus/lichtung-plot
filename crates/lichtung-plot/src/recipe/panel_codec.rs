@@ -334,18 +334,47 @@ impl DrawBlueprint {
                 .map_err(|e| e.with_prefix(&path))?;
             return Ok(Self(DrawSource::Plot(Box::new(blueprint))));
         }
+        let grid = item.get("recipe").is_some_and(super::panel::uses_grid);
         let mut group = Group::new(
             item,
             &grammar::names(DRAW),
             path,
-            domain.observations(),
+            if grid && domain == PanelDomain::Wide {
+                "faceted.rows"
+            } else {
+                domain.observations()
+            },
             fallback,
             &mut inputs.bindings,
         )
         .map_err(|e| e.with_prefix(path))?;
+        if grid
+            && item.get("collection").is_some_and(|item| {
+                ["keys", "indices", "slice"]
+                    .iter()
+                    .all(|key| item.get(key).is_none())
+            })
+        {
+            group = group.rectangular(&format!("{path}.collection"));
+        }
         let collection = group
             .optional("collection", BindingValueType::NumericVariables)?
             .map(Box::new);
+        if grid
+            && collection.as_ref().is_some_and(|r| {
+                !matches!(
+                    r.selector(),
+                    BindingSelector::Whole
+                        | BindingSelector::Keys(_)
+                        | BindingSelector::Indices(_)
+                        | BindingSelector::Slice(_)
+                )
+            })
+        {
+            return Err(invalid(format!(
+                "{path}.collection: expected an explicit grid selection or rectangle"
+            )));
+        }
         let fallback = group.binding().map(str::to_owned);
         let fields = group.fields;
         let draw = read_draw(fields, path, inputs).map_err(|e| e.with_prefix(path))?;
@@ -385,6 +414,11 @@ impl DrawBlueprint {
 
     fn require_projection(&self, projection: Projection, path: &str) -> Result<()> {
         if let DrawSource::Projected { draw, .. } = &self.0 {
+            if draw.uses_grid() {
+                return Err(invalid(format!(
+                    "{path}: grid projection requires a facet draw"
+                )));
+            }
             for (name, role) in &draw.bindings {
                 if matches!(
                     (projection, role),
@@ -416,6 +450,7 @@ impl DrawBlueprint {
                 collection,
                 region_plots,
             } => {
+                let grid = draw.uses_grid();
                 let mut independent = Vec::new();
                 for (name, req) in draw.independent {
                     let column = match req.value_type() {
@@ -432,8 +467,13 @@ impl DrawBlueprint {
                     bindings: draw.bindings,
                     independent,
                     region_plots: Vec::new(),
+                    collection_path: Vec::new(),
                 });
-                if let Some(binding) = collection {
+                if let Some(mut binding) = collection {
+                    if grid {
+                        resolver.collection_path(&mut binding)?;
+                        draw = draw.with_collection_path(&binding)?;
+                    }
                     draw.collection = resolver.variables(&binding, None)?.1.into();
                 }
                 for (name, plot) in region_plots {
@@ -493,7 +533,11 @@ impl DrawBlueprint {
         if !draw.collection.is_empty() {
             table.insert(
                 "collection",
-                ctx.panel_collection(&draw.collection, &format!("{path}.collection"))?,
+                ctx.panel_collection(
+                    &draw.collection,
+                    &recipe.collection_path,
+                    &format!("{path}.collection"),
+                )?,
             );
         }
         capture_fields(&mut table, draw.fields(), path, ctx, None)?;

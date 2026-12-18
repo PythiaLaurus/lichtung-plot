@@ -265,14 +265,19 @@ impl Rectangle {
         })?;
         if let Some(cells) = &self.cells {
             let slots = self.flatten(&columns, |v, row| v.vector_source().slot(row))?;
-            let origin = self.origin.clone().generated(
-                BindingGeneration::WideExpansion,
-                self.origin.selected_shape().to_vec(),
-            );
+            let origin = if wide {
+                self.origin.clone().generated(
+                    BindingGeneration::WideExpansion,
+                    self.origin.selected_shape().to_vec(),
+                )
+            } else {
+                self.origin.clone().grid_rows(self.rows, false)
+            };
             let mut value =
                 NumericValues::nullable(name, values).with_source_slots(origin, slots)?;
-            value.retain_column_validity(&columns)?;
-            value.bind_panel(cells);
+            if wide || self.keys.len() == 1 {
+                value.bind_panel(cells);
+            }
             return Ok(value);
         }
         let origin = if wide {
@@ -365,6 +370,7 @@ impl Rectangle {
     pub(super) fn grid_axes(
         &self,
         projection: &mut KeyProjection,
+        fill: &NumericValues,
     ) -> Result<(CategoryValues, CategoryValues)> {
         let width = self.keys.len();
         let mut x = Vec::new();
@@ -377,13 +383,13 @@ impl Rectangle {
         for index in 0..self.rows {
             y.push(projection.position_token(0, index, &format!("Row {}", index + 1))?);
         }
-        let xs = CategoryValues::new("Column", (0..self.rows).flat_map(|_| x.iter().cloned()))?
+        let mut xs = CategoryValues::new("Column", (0..self.rows).flat_map(|_| x.iter().cloned()))?
             .with_key_values(KeyValues::repeated_keys(
                 "Column",
                 &(0..width).map(RawKey::from).collect::<Vec<_>>(),
                 self.rows,
             )?)?
-            .with_cycled_source(self.origin.clone().generated_grid_axis(1, width))?;
+            .with_cycled_source(fill.get_source().clone().generated_grid_axis(1, width))?;
         let ys = CategoryValues::new(
             "Row",
             y.into_iter()
@@ -392,8 +398,27 @@ impl Rectangle {
         .with_key_values(KeyValues::Raw(crate::data::RawKeyValues::new(
             "Row",
             (0..self.rows).flat_map(|row| std::iter::repeat_n(RawKey::from(row), width)),
-        )?))?
-        .with_repeated_source(self.origin.clone().generated_grid_axis(0, self.rows), width)?;
+        )?))?;
+        let mut ys = if fill.vector_source().is_identity() {
+            ys.with_repeated_source(
+                fill.get_source().clone().generated_grid_axis(0, self.rows),
+                width,
+            )?
+        } else {
+            let slots = crate::data::source::collect_source(
+                (0..fill.len()).map(|i| Ok(fill.vector_source().slot(i) / width)),
+            )?;
+            ys.with_source_slots(
+                fill.get_source()
+                    .clone()
+                    .generated_grid_axis(0, self.origin.member_shape()[0]),
+                slots,
+            )?
+        };
+        if let Some(rows) = fill.vector_source().panel() {
+            xs.bind_panel(rows);
+            ys.bind_panel(rows);
+        }
         Ok((xs, ys))
     }
 

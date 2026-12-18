@@ -175,6 +175,30 @@ impl PanelDraw {
         Ok(self)
     }
 
+    /// Preserve the adopted reference steps when compacting a collection
+    /// requirement to a whole-object panel input.
+    #[doc(hidden)]
+    pub fn with_collection_path(mut self, req: &BindingRequirement) -> Result<Self> {
+        let Factory::Recipe(recipe) = &mut self.factory else {
+            return Err(Error::Data(
+                "a collection path requires a recipe draw".into(),
+            ));
+        };
+        let steps = req
+            .selectors()
+            .filter(|s| !matches!(s, super::BindingSelector::Whole))
+            .count();
+        Arc::make_mut(recipe).collection_path = req
+            .binding_path()
+            .skip(1)
+            .zip(req.selectors())
+            .filter(|(_, selector)| !matches!(selector, super::BindingSelector::Whole))
+            .take(steps.saturating_sub(1))
+            .map(|(name, selector)| (name.to_owned(), selector.clone()))
+            .collect();
+        Ok(self)
+    }
+
     /// Supply an independently bound regional Plot on a projected host.
     /// Its observation domain is never part of the panel projection.
     #[doc(hidden)]
@@ -340,7 +364,28 @@ impl PanelDraw {
     pub(crate) fn bind_inputs(&self, base: &PanelInputs) -> Result<PanelInputs> {
         let mut inputs = base.bind_fields(&self.fields)?;
         if let Some(first) = self.collection.first() {
-            if first.len() != base.len() {
+            let grid = self.panel_recipe().is_some_and(PanelRecipe::uses_grid);
+            inputs.collection_copies = if grid {
+                match first.get_source().selector() {
+                    None | Some(super::BindingSelector::Whole) => None,
+                    Some(
+                        super::BindingSelector::Keys(_)
+                        | super::BindingSelector::Indices(_)
+                        | super::BindingSelector::Slice(_),
+                    ) => Some(base.wide_source().map_or(1, |s| s.selected_shape()[1])),
+                    _ => {
+                        return Err(Error::Data(
+                            "grid requires an explicit collection or rectangle".into(),
+                        ))
+                    }
+                }
+            } else {
+                Some(1)
+            };
+            if inputs
+                .collection_copies
+                .is_some_and(|copies| first.len().checked_mul(copies) != Some(base.len()))
+            {
                 return Err(Error::Data(
                     format!(
                         "panel collection has {} rows, expected {}",
@@ -350,7 +395,18 @@ impl PanelDraw {
                     .into(),
                 ));
             }
-            inputs.collection.clone_from(&self.collection);
+            if grid
+                && inputs.collection_copies == Some(1)
+                && self.collection.len() == 1
+                && first.get_source().selected_keys().is_some()
+            {
+                // Only a single named, unrepeated source field is a distinct
+                // row gather. Never infer that from one panel's subset.
+                let source = first.get_source().clone().grid_rows(first.len(), true);
+                inputs.collection = [first.clone().with_source(source)?].into();
+            } else {
+                inputs.collection.clone_from(&self.collection);
+            }
         }
         if let Factory::Recipe(recipe) = &self.factory {
             recipe.validate_inputs(&inputs)?;

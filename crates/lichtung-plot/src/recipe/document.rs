@@ -491,11 +491,8 @@ impl Recipe {
                     }
                 }
             }
-            let mut fields = toml_edit::Table::new();
-            for (_, name) in &names {
-                fields.insert(name, Item::Table(toml_edit::Table::new()));
-            }
-            document["bindings"] = Item::Table(fields);
+            document["bindings"] =
+                Item::Table(context.binding_table(|name| lookup[name].to_owned()));
             for warning in &mut context.warnings {
                 warning.binding = lookup[warning.binding.as_str()].to_owned();
             }

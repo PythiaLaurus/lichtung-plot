@@ -564,6 +564,18 @@ impl DataSourceInfo {
         self
     }
 
+    // Grid labels follow local dimensions; members address the source.
+    pub(crate) fn grid_rows(mut self, rows: usize, single_field: bool) -> Self {
+        let info = Arc::make_mut(&mut self.0);
+        if single_field {
+            info.relation_shape = Some(vec![info.selected_shape[0]]);
+        } else if info.relation_shape.is_none() {
+            info.relation_shape = Some(info.selected_shape.clone());
+        }
+        info.selected_shape[0] = rows;
+        self
+    }
+
     pub(crate) fn grid_axis(&self) -> Option<usize> {
         self.0.grid_axis
     }

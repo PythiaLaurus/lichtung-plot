@@ -70,7 +70,7 @@ impl BoundDraw {
     }
 
     fn independent(&self) -> bool {
-        self.draw.get_plot().is_some()
+        self.draw.get_plot().is_some() || self.fields.collection_copies.is_none()
     }
 }
 

@@ -74,6 +74,12 @@ fn locate(source: &Source<'_>, req: &BindingRequirement) -> PyResult<Vec<Selecte
                 let (index, original) = position(*i)?;
                 return Ok(vec![Selected::column(index, original)]);
             }
+            Selector::Slice(slice) => slice
+                .positions(width)
+                .map_err(crate::native_error)?
+                .into_iter()
+                .map(|i| original(i, Selector::Index(i.cast_signed())))
+                .collect(),
             Selector::Keys(keys) => keys.iter().map(key).collect::<PyResult<Vec<_>>>()?,
             Selector::Indices(indices) => indices
                 .iter()
@@ -153,6 +159,11 @@ fn compact(
     for (name, role) in draw.recipe_bindings() {
         projected = projected.bind(name, *role)?;
     }
+    for (req, columns) in slots {
+        if columns.is_empty() && chained(req) {
+            projected = projected.with_collection_path(req)?;
+        }
+    }
     Ok(projected)
 }
 
@@ -168,9 +179,22 @@ pub(super) fn existing(
     let (Some(parent), Some(table)) = (parent, &roots.source_ref) else {
         return Ok(None);
     };
+    captured(parent, Some(table), selector, kind, role)
+}
+
+fn captured(
+    parent: &PanelInputs,
+    table: Option<&super::DataSourceRef>,
+    selector: &Selector,
+    kind: Type,
+    role: &str,
+) -> PyResult<Option<usize>> {
     let mut found = None;
     for (index, (info, ty)) in parent.field_sources().enumerate() {
-        if ty == kind && info.selector() == Some(selector) && info.reference().same_source(table) {
+        if ty == kind
+            && info.selector() == Some(selector)
+            && table.is_none_or(|table| info.reference().same_source(table))
+        {
             if found.is_some_and(|(_, prior)| prior != info.reference()) {
                 return Err(crate::data_error(format!(
                     "{role}: ambiguous captures for {selector:?}"
@@ -180,6 +204,33 @@ pub(super) fn existing(
         }
     }
     Ok(found.map(|(index, _)| index))
+}
+
+fn chained(req: &BindingRequirement) -> bool {
+    req.selectors()
+        .filter(|s| !matches!(s, Selector::Whole))
+        .nth(1)
+        .is_some()
+}
+
+fn select_collection(source: &Source<'_>, req: &BindingRequirement) -> PyResult<Selected> {
+    let selector = req.selector();
+    if matches!(selector, Selector::NumericOnly) {
+        return source.discover();
+    }
+    let fields = locate(source, req)?;
+    // The positions address this capture only. The outer binding references
+    // retain the preceding selections, relative to their own column axes.
+    let selector = req
+        .selectors()
+        .filter(|s| !matches!(s, Selector::Whole))
+        .last()
+        .expect("explicit collection")
+        .clone();
+    Ok(Selected::collection(
+        fields.iter().map(|f| f.indices[0]).collect(),
+        selector,
+    ))
 }
 
 pub(super) struct Plan {
@@ -205,25 +256,8 @@ pub(super) fn plan(
             // Actual positional roles are resolved by the native parent.
             continue;
         }
-        if matches!(req.selector(), Selector::NumericOnly) || req.is_wide_input() {
-            let selector = req.selector();
-            collection = Some(match selector {
-                Selector::NumericOnly => source.discover()?,
-                Selector::Slice(slice) => {
-                    let indices = slice
-                        .positions(source.shape().1)
-                        .map_err(crate::native_error)?;
-                    crate::input::selectors::nonempty_unique(&indices)?;
-                    Selected::collection(indices, selector.clone())
-                }
-                _ => {
-                    let indices = locate(source, req)?
-                        .into_iter()
-                        .map(|column| column.indices[0])
-                        .collect();
-                    Selected::collection(indices, selector.clone())
-                }
-            });
+        if matches!(req.selector(), Selector::NumericOnly) || req.is_cell_input() {
+            collection = Some(select_collection(source, req)?);
             slots.push((req, Vec::new()));
             continue;
         }
@@ -278,6 +312,78 @@ pub(super) fn plan(
         columns,
         collection,
     })
+}
+
+// After a Full rebuild there is no live adapter table. An explicit
+// collection can still use the parent's declared numeric columns, provided
+// their original table, positions and row relation are known.
+pub(super) fn restored(
+    draw: &mut PanelDraw,
+    parent: Option<&PanelInputs>,
+) -> PyResult<PanelInputs> {
+    let Some(parent) = parent else {
+        return Ok(PanelInputs::new());
+    };
+    let requirements = draw
+        .acquisition_requirements()
+        .map_err(crate::native_error)?;
+    let Some((_, req)) = requirements
+        .into_iter()
+        .find(|(_, r)| r.role() == "plot.input.grid.fill")
+    else {
+        return Ok(PanelInputs::new());
+    };
+    let unavailable = || {
+        crate::data_error("restored collection requires explicit fields from one captured table")
+    };
+    let selector = req.selector();
+    if chained(req) {
+        return Err(unavailable());
+    }
+    let selectors: Vec<_> = match selector {
+        Selector::Keys(keys) => keys.iter().cloned().map(Selector::Key).collect(),
+        Selector::Indices(indices) => indices.iter().copied().map(Selector::Index).collect(),
+        _ => return Err(unavailable()),
+    };
+    let columns = selectors
+        .iter()
+        .map(|selector| {
+            let i = captured(parent, None, selector, Type::Numeric, req.role())?
+                .ok_or_else(unavailable)?;
+            parent.numeric_field(i).map_err(crate::native_error)
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    let first = columns.first().ok_or_else(unavailable)?.get_source();
+    let mut indices = Vec::new();
+    for v in &columns {
+        let source = v.get_source();
+        if source.reference() != first.reference()
+            || source.source_shape() != first.source_shape()
+            || source.selected_shape() != [v.len()]
+        {
+            return Err(unavailable());
+        }
+        let Some([index]) = source.selected_indices() else {
+            return Err(unavailable());
+        };
+        indices.push(*index);
+    }
+    let keys = columns
+        .iter()
+        .map(|v| v.get_source().selected_keys()?.first().cloned())
+        .collect();
+    let origin = lichtung_plot::data::DataSourceInfo::selected(
+        first.reference().clone(),
+        selector.clone(),
+        keys,
+        indices,
+        first.source_shape().to_vec(),
+        vec![columns[0].len(), columns.len()],
+    );
+    *draw = compact(draw, 0, &[(req, Vec::new())]).map_err(crate::native_error)?;
+    PanelInputs::observations(parent.len())
+        .with_collection(origin, columns)
+        .map_err(crate::native_error)
 }
 
 pub(super) fn capture(

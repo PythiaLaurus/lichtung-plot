@@ -379,6 +379,8 @@ pub struct PanelInputs {
     columns: Vec<Binding>,
     // A draw's selected column axis is independent of the scalar directory.
     pub(crate) collection: Arc<[NumericValues]>,
+    // None leaves a complete external rectangle on its own domain.
+    pub(crate) collection_copies: Option<usize>,
     // Only the original scientific input declares the primary collection.
     pub(crate) wide_role: Option<DataRole>,
     count: Option<usize>,
@@ -391,6 +393,7 @@ impl Default for PanelInputs {
             alignment: DataSourceRef::capture(),
             columns: Vec::new(),
             collection: Arc::default(),
+            collection_copies: Some(1),
             wide_role: None,
             count: None,
             ids: None,
@@ -599,7 +602,9 @@ impl PanelInputs {
                 "panel collection width differs from its source".into(),
             ));
         }
-        self.align(*rows, "collection", false)?;
+        // Alignment is checked by PanelDraw::bind_inputs, once the actual
+        // parent domain and the inner collection role are both known.
+        self.count.get_or_insert(*rows);
         self.collection = crate::recipe::collection::panel_columns(origin, columns)?.into();
         Ok(self)
     }
@@ -670,9 +675,19 @@ impl PanelInputs {
         };
         let mut panel =
             self.assemble(path, rows.clone(), |_, column| column.project(slots, &rows))?;
-        if !self.collection.is_empty() {
+        if let Some(copies) = self
+            .collection_copies
+            .filter(|_| !self.collection.is_empty())
+        {
+            let source_rows;
+            let indices = if copies == 1 {
+                slots
+            } else {
+                source_rows = collect_source(slots.iter().map(|i| Ok(i / copies)))?;
+                &source_rows
+            };
             panel.collection =
-                collect_source(self.collection.iter().map(|v| v.project(slots, &rows)))?.into();
+                collect_source(self.collection.iter().map(|v| v.project(indices, &rows)))?.into();
         }
         Ok(panel)
     }
@@ -696,6 +711,19 @@ impl PanelInputs {
             };
             (column.source().info(), kind)
         })
+    }
+
+    /// Recover a frozen numeric field on its original row axis. The index
+    /// is the position in field_sources, not a table column number.
+    #[doc(hidden)]
+    pub fn numeric_field(&self, index: usize) -> Result<NumericValues> {
+        let Some(Column::Numeric(v)) = self.columns.get(index).map(|b| &b.column) else {
+            return Err(Error::Data("expected a captured numeric field".into()));
+        };
+        if let Some(copies) = v.vector_source().row_repetition().filter(|&n| n > 1) {
+            return v.select(&collect_source((0..v.len()).step_by(copies).map(Ok))?);
+        }
+        Ok(v.clone())
     }
 
     /// Projected fields for capturing a native constructor's declaration.

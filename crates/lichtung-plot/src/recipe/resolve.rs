@@ -736,28 +736,40 @@ impl<'a> Resolver<'a> {
         let wide = generated.is_some();
         if let Some(policy) = generated {
             rectangle = rectangle.with_generated_columns(policy, &mut self.projection)?;
-            if let Some(column) = self.inputs.panel_collection.first() {
-                let rows = column
-                    .vector_source()
-                    .panel()
-                    .ok_or_else(|| invalid("unprojected panel collection"))?;
-                rectangle.cells = Some(rows.cells(rectangle.shape().1)?);
+        }
+        if let Some(column) = self.inputs.panel_collection.first() {
+            if let Some(rows) = column.vector_source().panel() {
+                rectangle.cells = Some(if wide {
+                    rows.cells(rectangle.shape().1)?
+                } else {
+                    rows.clone()
+                });
+            } else if wide {
+                return Err(invalid("unprojected panel collection"));
             }
         }
-        let values = rectangle.numeric(
+        let mut values = rectangle.numeric(
             &object,
             reference.value_name.as_deref().unwrap_or(default_name),
             wide,
         )?;
+        // Independent rectangles also have a column directory. Retain
+        // per-field validity even for anonymous array columns.
+        if !self.inputs.panel_collection.is_empty() {
+            values.retain_column_validity(self.inputs.panel_collection)?;
+        }
         self.rectangle = Some(rectangle);
         Ok(values)
     }
 
-    pub(crate) fn grid_axes(&mut self) -> Result<(CategoryValues, CategoryValues)> {
+    pub(crate) fn grid_axes(
+        &mut self,
+        fill: &NumericValues,
+    ) -> Result<(CategoryValues, CategoryValues)> {
         self.rectangle
             .as_ref()
             .ok_or_else(|| invalid("grid positions require a primary rectangle"))?
-            .grid_axes(&mut self.projection)
+            .grid_axes(&mut self.projection, fill)
     }
 
     pub(crate) fn grid_row_labels(
@@ -1092,13 +1104,64 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    // Inventory includes all defaults. Only keep the path actually adopted
+    // by this build: an explicit replacement cuts off earlier references.
+    pub(super) fn collection_path(&self, role: &mut super::BindingRequirement) -> Result<()> {
+        let mut name = role.reference.binding.as_str();
+        while self.inputs.get(&RawKey::from(name)).is_none() {
+            crate::operation::check()?;
+            let Some((parent, selector)) = self
+                .definitions
+                .get(name)?
+                .and_then(BindingSource::reference)
+            else {
+                break;
+            };
+            if !matches!(
+                selector,
+                BindingSelector::Whole
+                    | BindingSelector::Keys(_)
+                    | BindingSelector::Indices(_)
+                    | BindingSelector::Slice(_)
+            ) {
+                return Err(invalid("expected an explicit collection binding"));
+            }
+            role.upstream.push((parent.to_owned(), selector.clone()));
+            name = parent;
+        }
+        role.upstream.reverse();
+        Ok(())
+    }
+
+    fn selected_variables(
+        &mut self,
+        role: &super::BindingRequirement,
+    ) -> Result<(Selection<'a>, DataSourceInfo)> {
+        let Some((root, _)) = role.upstream.first() else {
+            return self.selected(&role.reference, true);
+        };
+        let (table, source) = self.fetch(root, None)?;
+        let mut selection = table.select(&BindingSelector::Whole)?;
+        let mut last = &BindingSelector::Whole;
+        for selector in role.selectors() {
+            crate::operation::check()?;
+            if !matches!(selector, BindingSelector::Whole) {
+                selection = selection.select_columns(selector)?;
+                last = selector;
+            }
+        }
+        selection.adopt(true)?;
+        let info = selection.info(&source, root, last)?;
+        Ok((selection, info))
+    }
+
     pub(super) fn variables(
         &mut self,
         role: &super::BindingRequirement,
         shared: Option<&mut super::collection::VariableCache>,
     ) -> Result<(DataSourceInfo, Vec<NumericValues>)> {
         let reference = &role.reference;
-        self.selected(reference, true)
+        self.selected_variables(role)
             .and_then(|(selection, mut source)| {
                 if let Some(member) = reference.matrix_member() {
                     source = DataSourceInfo::selected_optional(

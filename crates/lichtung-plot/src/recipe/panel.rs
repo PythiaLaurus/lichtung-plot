@@ -20,6 +20,9 @@ pub(crate) struct PanelRecipe<T = PanelColumn> {
     pub(crate) recipe: Arc<Recipe>,
     pub(crate) bindings: Vec<(String, PanelRole)>,
     pub(crate) region_plots: Vec<(String, PanelDraw)>,
+    // Intermediate external bindings, in source-to-draw order. The last
+    // selector stays on the collection itself, relative to the last binding.
+    pub(crate) collection_path: Vec<(String, BindingSelector)>,
     pub(super) independent: Vec<(String, T)>,
 }
 
@@ -39,15 +42,21 @@ pub(crate) enum Collection {
 impl Collection {
     fn supplies(self, req: &BindingRequirement) -> bool {
         use BindingSelector::{Indices, Keys, NumericOnly, Slice, Whole};
-        if !req.is_wide_input() && req.role() != "plot.input.columns.variables" {
+        if !req.is_cell_input() && req.role() != "plot.input.columns.variables" {
             return false;
         }
         match self {
             // Discovery runs against the outer logical table, never a panel.
+            Self::Acquire if req.role() == "plot.input.grid.fill" => {
+                matches!(req.selector(), Indices(_) | Keys(_) | Slice(_))
+                    && req
+                        .selectors()
+                        .all(|s| matches!(s, Whole | Indices(_) | Keys(_) | Slice(_)))
+            }
             Self::Acquire => {
                 req.is_direct()
                     && (matches!(req.selector(), NumericOnly)
-                        || req.is_wide_input()
+                        || req.is_cell_input()
                             && matches!(req.selector(), Indices(_) | Keys(_) | Slice(_)))
             }
             Self::Projected(present) => present && req.selectors().all(|s| matches!(s, Whole)),
@@ -77,6 +86,13 @@ pub(super) fn validate_child(plot: &toml_edit::Item) -> Result<PlotKind> {
     plot_kind(kind)
 }
 
+pub(super) fn uses_grid(recipe: &toml_edit::Item) -> bool {
+    recipe
+        .get("plot")
+        .and_then(|plot| plot.get("input"))
+        .is_some_and(|input| input.get("grid").is_some())
+}
+
 impl<T> PanelRecipe<T> {
     pub(crate) fn new(recipe: Recipe) -> Self {
         Self {
@@ -84,7 +100,12 @@ impl<T> PanelRecipe<T> {
             bindings: Vec::new(),
             independent: Vec::new(),
             region_plots: Vec::new(),
+            collection_path: Vec::new(),
         }
+    }
+
+    pub(crate) fn uses_grid(&self) -> bool {
+        uses_grid(self.recipe.document.as_item())
     }
 
     pub(crate) fn check_region(&self, name: &str) -> Result<()> {
@@ -228,7 +249,7 @@ impl PanelRecipe {
                 .bindings()
                 .iter()
                 .flat_map(super::BindingInfo::requirements)
-                .find(|r| r.is_wide_input() || r.role() == "plot.input.columns.variables")
+                .find(|r| r.is_cell_input() || r.role() == "plot.input.columns.variables")
                 .ok_or_else(|| invalid("missing primary panel collection"))?
                 .role()
                 .to_owned();
@@ -339,6 +360,14 @@ impl PanelRecipe {
     }
 
     pub(crate) fn build(&self, panel: &PanelData) -> Result<Plot> {
+        if self.uses_grid()
+            && !matches!(
+                panel.path().steps().last(),
+                Some(crate::layout::PanelStep::Facet(_))
+            )
+        {
+            return Err(invalid("grid projection requires a facet draw"));
+        }
         let mut inputs = Bindings::new();
         for (name, column) in &self.independent {
             inputs = inputs.bind(name.as_str(), column)?;

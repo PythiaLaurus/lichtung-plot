@@ -620,7 +620,9 @@ constructs an independent root. A constructor can take its required roles,
 coordinates or primary sample input from the plot's captured observations.
 Explicit arguments take precedence. For `PanelRole.DATA`, an exact selector
 with the same source and interpretation uses its existing captured role;
-additional selections read the table at attachment. An alias is never an
+additional selections read the table at attachment. A collection is one
+selection: never assemble a new collection from earlier scalar captures
+or individual members of another collection. An alias is never an
 implicit positional role. No grouping field is added to the projection
 merely because it selects a panel.
 
@@ -669,6 +671,14 @@ Generated row positions use the original zero-based row positions. Cells
 follow row-major order; row-scoped coordinates and channels repeat their
 original source slots. One column preserves the parent's observation IDs.
 Multiple columns create a new cell domain without inherited IDs.
+
+For a Heatmap facet draw, `grid=cols["b", "a"]` selects ordered numeric
+columns. Gather the panel or subtotal's actual parent rows before expanding
+the cells. Grid positions are local; even missing cells retain their original
+row slots, field identities and validity. On a previously expanded parent,
+one column keeps the observation IDs, not IDs for repeated source rows.
+A directly supplied two-dimensional grid has its own row domain even when
+its length matches the parent. Grid and record coordinates are exclusive.
 
 Python `facet_map`, `plot.map_facets`, `Faceted.map_facets` (replace and
 overlay) and `facet_margins` also accept an existing `Plot` instance as
@@ -1979,16 +1989,28 @@ source through `Data` with the matching binding type. A callback reads the
 enum sequence via `values(DataRole::EstimateStatus)` or passes the projected
 `PanelData::estimate_status` declaration to `Plot::with_estimate_status`.
 
-For Python wide, indexed and column-sample draws, and for square Matrix
-draws with direct variables or numeric discovery, `draw.collection` records
-one external numeric collection requirement. A direct rectangle has its
-own binding. Resolve ordered selectors or explicit numeric discovery against
-the original logical column axis at attachment and on each replacement,
-including for Plot recipes mapped through `PanelRole.DATA`. The inner primary
+For Python wide, indexed, column-sample and Heatmap grid draws, and for
+square Matrix draws with direct variables or numeric discovery,
+`draw.collection` records one external numeric collection requirement.
+A direct rectangle has its own binding. Resolve ordered selectors or
+explicit numeric discovery against the original logical column axis at
+attachment and on each replacement, including for Plot recipes mapped
+through `PanelRole.DATA`. The inner primary
 input consumes that whole projected collection, independently
 of scalar fields such as hue or group. Neither the current list of columns
 nor a discovery request on the panel's own field directory is substituted.
 A whole collection in the inner draw requires this outer supply.
+
+For Heatmap, the inner role is `plot.input.grid.fill`. The outer collection
+accepts ordered keys, signed indices or a slice on the parent table, or
+a whole independent rectangle. Heatmap has no numeric discovery option.
+For a chain of selections, retain intermediate steps as external binding
+references. Resolve each step on the preceding logical column axis at
+every replacement, keeping member positions on the original table.
+Bound row labels follow the projected rows; literal labels must fit the
+resulting axis. When attaching a new grid recipe to a restored split
+without a retained table, only explicitly captured numeric fields from
+one original table can supply the collection.
 
 When converting a wide row split, the primary numeric `y` or `value` entry
 in `inputs.fields` carries the original `column_identity` policy and an

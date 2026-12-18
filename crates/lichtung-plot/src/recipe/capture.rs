@@ -23,6 +23,7 @@ struct Namespace {
     groups: Vec<Group>,
     names: Vec<String>,
     explicit_names: Vec<(String, String)>,
+    references: std::collections::HashMap<String, (String, BindingSelector)>,
 }
 
 pub(crate) struct Capture {
@@ -935,11 +936,26 @@ impl Capture {
     }
 
     pub(crate) fn bindings(&self) -> toml_edit::Table {
-        let mut table = toml_edit::Table::new();
-        for name in &self.namespace.borrow().names {
-            table.insert(name, toml_edit::Item::Table(toml_edit::Table::new()));
+        self.binding_table(str::to_owned)
+    }
+
+    pub(super) fn binding_table(&self, rename: impl Fn(&str) -> String) -> toml_edit::Table {
+        let namespace = self.namespace.borrow();
+        let entries = namespace
+            .names
+            .iter()
+            .map(|name| {
+                let source = namespace.references.get(name).map(|(parent, selector)| {
+                    super::BindingSource::binding(rename(parent)).selector(selector.clone())
+                });
+                (rename(name), source)
+            })
+            .collect();
+        super::resolve::Registry {
+            entries,
+            default: None,
         }
-        table
+        .encode()
     }
 }
 

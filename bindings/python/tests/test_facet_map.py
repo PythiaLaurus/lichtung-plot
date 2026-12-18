@@ -227,6 +227,38 @@ def test_independent_raincloud_result_rebinds_without_gathering_parent_rows():
     assert geometry.get_profiles() is not None
 
 
+def test_grid_slice_rebinds_from_one_cell_per_parent_row_to_multiple_cells():
+    table = pd.DataFrame(dict(g=["a", "b", "a"], rid=[10, 11, 12], u=[1., 2., 3.]))
+    root = lp.facet_map(table, row="g", draw=lp.heatmap,
+                        draw_options={"grid": lp.cols[2:]}).source_rows("rid")
+    a = PanelPath.root().facet("a")
+    assert root.get_panel(a).data(DataRole.FILL).source_rows == (10, 12)
+
+    changed = table.assign(v=pd.array([4., 5., None], dtype="Float64"))
+    child = root.get_recipe().build({"data": changed}).get_panel(a)
+    fill = child.data(DataRole.FILL)
+    assert tuple(fill) == (1., 4., 3., None) and fill.source_rows is None
+    missing = fill.members(3).entries[0]
+    assert missing.field_key == "v" and missing.members[0].address.value == 2
+
+
+def test_grid_recipe_replays_relative_selection_on_replacement():
+    from lichtung_plot.data import PanelRole
+
+    data = pd.DataFrame(dict(g=["a", "b", "a"], u=[1., 2., 3.]))
+    recipe = lp.heatmap(data, grid=lp.cols["u",]).get_recipe().rename_binding("data", "measures")
+    recipe.add_binding("data").set_binding_source("measures", binding="data", indices=slice(1, None))
+    recipe.set_selector("plot.input.grid.fill", indices=[-1])
+    draw = PanelDraw.recipe(recipe, bind={"data": PanelRole.DATA})
+    root = lp.facet_map(data, row="g", draw=draw)
+    for name in ("v", "w"):
+        data[name] = [4., 5., 6.]
+        root = root.get_recipe().build({"data": data})
+        fill = root.get_panel(PanelPath.root().facet("a")).data(DataRole.FILL)
+        cell = fill.members(1).entries[0]
+        assert cell.field_key == name and cell.members[0].address.value == 2
+
+
 def test_draw_options_conversion_cannot_overwrite_a_nested_edit():
     table = pd.DataFrame(dict(g=["a", "a"], t=[1., 2.], v=[3., 4.]))
     root = lp.facet_map(table, row="g", draw=lp.line, draw_options={"x": "t", "y": "v"})

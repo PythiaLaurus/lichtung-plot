@@ -355,7 +355,7 @@ fn capture_fields(
         // The native bind checks those against the actual requirements.
         return match source {
             Some(source) => recipe::capture(source, fields.py(), draw, parent, roots, aliases),
-            None => Ok(PanelInputs::new()),
+            None => recipe::restored(draw, parent),
         };
     }
     let wide = parent.and_then(PanelInputs::wide_source);

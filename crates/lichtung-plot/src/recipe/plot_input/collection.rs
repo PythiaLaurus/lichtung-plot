@@ -66,7 +66,7 @@ pub(super) fn read(
         let fill = group.required("fill", BindingValueType::NumericVariables)?;
         return Ok(Box::new(move |resolver| {
             let fill = fill.primary_rectangle(resolver, "Value", None)?;
-            let (x, y) = resolver.grid_axes()?;
+            let (x, y) = resolver.grid_axes(&fill)?;
             Ok(PlotInput::Heatmap { x, y, fill })
         }));
     }

@@ -74,10 +74,6 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
     "waterfall": {"category": "category", "delta": "numeric"},
 }
 
-_UNSUPPORTED_OPTIONS: dict[str, tuple[str, ...]] = {
-    "heatmap": ("grid",),
-}
-
 
 def _fail(name: str, message: str) -> TypeError:
     return TypeError(f"draw_options for {name}(): {message}")
@@ -120,13 +116,6 @@ def prepare(
         raise _fail(name, f"expected a mapping or None, got {type(draw_options).__name__}")
     if "data" in options:
         raise _fail(name, "'data' is not accepted; each panel supplies its own projected fields")
-    for key in _UNSUPPORTED_OPTIONS.get(name, ()):
-        if options.get(key) is not None:
-            raise _fail(
-                name,
-                f"option {key!r} is not supported by direct panel projection; "
-                "provide projected field roles",
-            )
     signature = inspect.signature(construct)
     try:
         signature.bind_partial(**options)
@@ -139,6 +128,14 @@ def prepare(
         # No parent observations: keep the independent declaration, but
         # inherit the receiving root's theme like other constructor draws.
         return construct(**options).default_theme(None)
+    if name == "heatmap" and "grid" in options:
+        if len(options) != 1:
+            raise _fail(name, "heatmap requires exactly grid or complete x, y, fill records")
+
+        def grid_draw(panel: "PanelData", collection: object = None) -> "Plot":
+            return construct(grid=collection)
+
+        return grid_draw, (("collection", "grid", options["grid"]),)
     if name == "scatter":
         points = options.pop("points", None)
         unpack = options.pop("unpack", None)

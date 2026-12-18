@@ -12,20 +12,36 @@ impl Capture {
     pub(crate) fn panel_collection(
         &mut self,
         columns: &[crate::NumericValues],
+        upstream: &[(String, BindingSelector)],
         path: &str,
     ) -> Result<Value> {
         let snapshots = columns
             .iter()
             .map(|v| Snapshot::whole(SnapshotValues::Numeric(v.clone())))
             .collect();
-        self.reference(
-            columns[0].get_source(),
-            snapshots,
+        let source = columns[0].get_source();
+        if upstream.is_empty() {
+            return self.reference(source, snapshots, "collection", "collection", path, false);
+        }
+        let mut binding = self.group(
+            super::Captured {
+                source: source.clone(),
+                columns: snapshots,
+            },
             "collection",
-            "collection",
-            path,
-            false,
-        )
+        )?;
+        for (name, selector) in upstream {
+            let child = self.name(name);
+            self.namespace
+                .borrow_mut()
+                .references
+                .insert(child.clone(), (binding, selector.clone()));
+            binding = child;
+        }
+        let selector = source
+            .selector()
+            .ok_or_else(|| super::invalid("collection path has no final selector"))?;
+        Ok(self.selected_reference(binding, selector.clone(), None, path, false))
     }
 
     pub(crate) fn matrix(&mut self, grid: &VariableValues, path: &str) -> Result<Value> {

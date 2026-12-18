@@ -1131,6 +1131,25 @@ pub(super) struct Selection<'a> {
 }
 
 impl Selection<'_> {
+    // Resolve each step on the previous subset, but keep the positions of
+    // the original logical table for capture and scientific member addresses.
+    pub(super) fn select_columns(self, selector: &BindingSelector) -> Result<Self> {
+        let mut next = self.value.select(selector)?;
+        if let Some(original) = self.positions {
+            let indices = next
+                .positions
+                .as_mut()
+                .ok_or_else(|| invalid("expected ordered table columns"))?;
+            for index in indices {
+                *index = *original
+                    .get(*index)
+                    .ok_or_else(|| invalid("invalid column projection"))?;
+            }
+            next.source_shape = self.source_shape;
+        }
+        Ok(next)
+    }
+
     pub(super) fn adopt(&mut self, rectangle: bool) -> Result<()> {
         self.value = self.value.adopt(rectangle)?;
         if self.positions.is_none() {
