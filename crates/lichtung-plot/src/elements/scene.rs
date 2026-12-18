@@ -2683,6 +2683,11 @@ impl Element {
     pub fn properties(&self) -> crate::elements::ElementProperties {
         if let Some(env) = &self.closed_env {
             let mut properties = env.properties.clone();
+            if let Some(spec) = self.get_bracket() {
+                properties.record.bracket_depth_px = spec.bracket_depth_px;
+                properties.record.bracket_offset_px = spec.bracket_offset_px;
+                properties.record.text = spec.get_text().cloned();
+            }
             if self.get_at().is_some() || self.get_guide().is_some() {
                 properties.record.placement_offset = self.offset;
             }

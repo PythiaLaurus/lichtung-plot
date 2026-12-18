@@ -9,10 +9,18 @@ use crate::{Error, Result};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+// Keep row_id distinct from row_slot and preserve the address used to
+// clear an edit after a detached declaration is mounted again.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Member {
+    Layer(ElementSelection),
+    Leaf(ElementSelection),
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct LocalEdits {
     declaration: Option<Box<LocalEditRecord>>,
-    rows: HashMap<usize, LocalEditRecord>,
+    rows: HashMap<Member, LocalEditRecord>,
 }
 
 impl Element {
@@ -36,7 +44,64 @@ impl Element {
     }
 
     pub(crate) fn local_row(&self, slot: usize) -> Option<&LocalEditRecord> {
-        self.local_edits.as_ref()?.rows.get(&slot)
+        self.local_edits
+            .as_ref()?
+            .rows
+            .get(&Member::Leaf(ElementSelection::RowSlot(slot)))
+    }
+
+    pub(in crate::elements::ops) fn snapshot_member(
+        &mut self,
+        layer: bool,
+        selection: &ElementSelection,
+        record: &LocalEditRecord,
+    ) -> Result<()> {
+        let rows = &mut Arc::make_mut(self.local_edits.get_or_insert_with(Default::default)).rows;
+        rows.try_reserve(1)
+            .map_err(|e| Error::Render(format!("snapshot row edits: {e}").into()))?;
+        let key = if layer {
+            Member::Layer(selection.clone())
+        } else {
+            Member::Leaf(selection.clone())
+        };
+        rows.insert(key, record.clone());
+        Ok(())
+    }
+
+    pub(in crate::elements::ops) fn install_bracket_members(
+        &mut self,
+        layer: &crate::data::InstanceId,
+        overrides: &mut HashMap<ops::OverrideKey, LocalEditRecord>,
+    ) -> Result<()> {
+        let Some(edits) = &mut self.local_edits else {
+            return Ok(());
+        };
+
+        overrides
+            .try_reserve(edits.rows.len())
+            .map_err(|e| Error::Render(format!("installed row edits: {e}").into()))?;
+        for (member, record) in &edits.rows {
+            crate::operation::check()?;
+            let (instance, selection) = match member {
+                Member::Leaf(s) => (&self.id, s),
+                Member::Layer(s) => (layer, s),
+            };
+            overrides.insert(
+                ops::OverrideKey {
+                    instance: instance.clone(),
+                    occurrence: None,
+                    selection: Some(selection.clone()),
+                },
+                record.clone(),
+            );
+        }
+        self.local_edits = edits.declaration.as_ref().map(|record| {
+            Arc::new(LocalEdits {
+                declaration: Some(record.clone()),
+                ..LocalEdits::default()
+            })
+        });
+        Ok(())
     }
 
     pub(crate) fn apply_local(&mut self, row: Option<usize>, edits: &[ElementEdit]) -> Result<()> {
@@ -51,7 +116,8 @@ impl Element {
                 .rows
                 .try_reserve(1)
                 .map_err(|e| Error::Render(format!("local row edits: {e}").into()))?;
-            let record = sparse.rows.entry(slot).or_default();
+            let key = Member::Leaf(ElementSelection::RowSlot(slot));
+            let record = sparse.rows.entry(key.clone()).or_default();
             for edit in edits {
                 record.apply(edit);
             }
@@ -59,7 +125,7 @@ impl Element {
             effective.merge_from(record);
             ops::validate_effective_fields(&effective, edits)?;
             if record.is_empty() {
-                sparse.rows.remove(&slot);
+                sparse.rows.remove(&key);
             }
         } else {
             let mut record = sparse.declaration.take().map(|r| *r).unwrap_or_default();

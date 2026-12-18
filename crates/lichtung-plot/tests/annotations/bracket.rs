@@ -157,6 +157,18 @@ fn bracket_labels_share_the_original_record_and_frozen_ink() -> Result<()> {
         }
     }
     assert!(glyph);
+    // Detaching the declaration must keep the row ID address, not just
+    // bake the edited style into the first surviving stroke.
+    let copy = Plot::drawing().add_named(plot.read_element(&leaf)?, "copy")?;
+    let copied = copy
+        .element_ref(ElementQuery::children(&copy.element_ref("copy")?))?
+        .row_id(0);
+    assert_eq!(
+        copy.element_properties(&copied)?.bracket_offset_px()?,
+        Some(-3.)
+    );
+    let copy = copy.edit_elements([copied.clone()], [Edit::clear(Field::BracketOffsetPx)])?;
+    assert_eq!(copy.element_properties(&copied)?.bracket_offset_px()?, None);
     let changed = plot.edit_elements([leaf.clone()], [Edit::text("replacement")])?;
     let reset = changed.edit_elements([leaf.clone()], [Edit::clear(Field::Text)])?;
     assert!(reset.element_properties(&leaf)?.text()?.is_none());

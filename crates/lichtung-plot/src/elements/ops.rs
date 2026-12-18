@@ -3984,6 +3984,7 @@ fn apply_local_record_to_snapshot_element(
 }
 
 fn apply_snapshot_element_overrides(
+    layer_id: &InstanceId,
     elements: &mut [Element],
     overrides: &HashMap<OverrideKey, LocalEditRecord>,
     default_theme: Option<&crate::theme::ResolvedTheme>,
@@ -3991,7 +3992,40 @@ fn apply_snapshot_element_overrides(
     if overrides.is_empty() {
         return Ok(());
     }
+    // Index only sparse member directives, never expand a complete row domain.
+    let mut members = HashMap::<_, Vec<_>>::new();
+    for el in authored_declarations(elements) {
+        crate::operation::check()?;
+        if el.get_bracket().is_some() {
+            members
+                .try_reserve(2)
+                .map_err(|e| Error::Render(format!("snapshot members: {e}").into()))?;
+            members.entry(layer_id.clone()).or_default();
+            members.insert(el.id.clone(), Vec::new());
+        }
+    }
+    if !members.is_empty() {
+        for (key, record) in overrides {
+            crate::operation::check()?;
+            if let (None, Some(selection), Some(rows)) = (
+                &key.occurrence,
+                &key.selection,
+                members.get_mut(&key.instance),
+            ) {
+                crate::layout::fit::reserve_growth(rows, 1, "snapshot members")?;
+                rows.push((selection, record));
+            }
+        }
+    }
     visit_authored_mut(elements, |el| {
+        if el.get_bracket().is_some() {
+            for (is_layer, rows) in [(true, members.get(layer_id)), (false, members.get(&el.id))] {
+                for &(selection, rec) in rows.into_iter().flatten() {
+                    crate::operation::check()?;
+                    el.snapshot_member(is_layer, selection, rec)?;
+                }
+            }
+        }
         if let Some(rec) = overrides.get(&OverrideKey {
             instance: el.id.clone(),
             occurrence: None,
@@ -4007,14 +4041,17 @@ fn apply_snapshot_element_overrides(
     })
 }
 
-/// After assigning fresh identities, return detached guide requests to
+/// After assigning fresh identities, return detached requests to
 /// the same map used for host edits, clears and portable recipe addresses.
-pub(crate) fn install_guide_edits(
+pub(crate) fn install_snapshot_edits(
+    layer: &InstanceId,
     elements: &mut [Element],
     overrides: &mut HashMap<OverrideKey, LocalEditRecord>,
 ) -> Result<()> {
     visit_authored_mut(elements, |el| {
-        if let Some(record) = el.take_guide_record() {
+        if el.get_bracket().is_some() {
+            el.install_bracket_members(layer, overrides)?;
+        } else if let Some(record) = el.take_guide_record() {
             overrides.insert(
                 OverrideKey {
                     instance: el.id.clone(),
@@ -4432,6 +4469,7 @@ pub(crate) fn read_element(
                 }
             }
             apply_snapshot_element_overrides(
+                &cloned.id,
                 &mut cloned.elements,
                 &desc.payload.element_overrides,
                 resolved_theme.as_ref(),
@@ -4636,6 +4674,7 @@ pub(crate) fn read_element(
                 .then(|| desc.resolve_theme().ok())
                 .flatten();
             apply_snapshot_element_overrides(
+                &layer.id,
                 std::slice::from_mut(&mut el),
                 &desc.payload.element_overrides,
                 resolved_theme.as_ref(),
@@ -6885,7 +6924,7 @@ pub(crate) fn replace_element(
                 ));
             };
             let mut fresh = new_layer.into_added_content(0)?.with_fresh_identity();
-            staged.payload_mut().install_guide_edits(&mut fresh)?;
+            staged.payload_mut().install_snapshot_edits(&mut fresh)?;
             if let crate::builder::AddedLayerContent::Scientific(ref sci) = fresh {
                 crate::elements::overlay::validate_scientific_overlay_compatibility(
                     &staged,
@@ -6953,7 +6992,7 @@ pub(crate) fn replace_element(
                 .with_domain_revision(Some(new_id))
             } else {
                 let mut fresh = new_layer.into_added_content(0)?.with_fresh_identity();
-                staged.payload_mut().install_guide_edits(&mut fresh)?;
+                staged.payload_mut().install_snapshot_edits(&mut fresh)?;
                 if let crate::builder::AddedLayerContent::Scientific(ref sci) = fresh {
                     crate::elements::overlay::validate_scientific_overlay_compatibility(
                         &staged,
@@ -7024,7 +7063,7 @@ pub(crate) fn replace_element(
                 ));
             };
             let mut fresh = new_layer.into_added_content(0)?.with_fresh_identity();
-            staged.payload_mut().install_guide_edits(&mut fresh)?;
+            staged.payload_mut().install_snapshot_edits(&mut fresh)?;
             // Replacing an authored declaration retains the destination attachment
             // unless the replacement explicitly supplies a different directive.
             if let (Some(old), crate::builder::AddedLayerContent::Authored(new)) = (
@@ -7107,14 +7146,15 @@ pub(crate) fn replace_element(
             }
             let mut fresh = new_el.with_fresh_identity();
             fresh.closed_env = None;
-            install_guide_edits(
+            let layer_id = staged.payload.added_layers[vec_index].id().clone();
+            install_snapshot_edits(
+                &layer_id,
                 std::slice::from_mut(&mut fresh),
                 &mut staged.payload_mut().element_overrides,
             )?;
             let layer_ref = staged.payload.added_layers[vec_index]
                 .as_authored()
                 .expect("authored layer entry");
-            let layer_id = layer_ref.id.clone();
             let parent_id = if path.len() == 1 {
                 layer_id.clone()
             } else {
