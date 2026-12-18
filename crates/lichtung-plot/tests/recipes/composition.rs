@@ -337,3 +337,84 @@ fn nested_slot_owner_and_free_panel_recipe_round_trip() -> lichtung_plot::Result
     assert!(Recipe::read(&bad).is_err());
     Ok(())
 }
+
+#[test]
+fn connector_placement_owns_both_targets_and_only_borrows_the_paint_gap(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        elements::CurveShape,
+        style::{ArrowEnds, ArrowHead, ArrowStyle, LineCap, LinePattern, Stroke},
+        Color, Element,
+    };
+    let base = Plot::line(
+        NumericValues::new("x", [0., 1.]),
+        NumericValues::new("y", [1., 0.]),
+    )
+    .render()?;
+    let gap = base
+        .layout_report()?
+        .boundaries()
+        .iter()
+        .find(|gap| {
+            gap.ahead()
+                .is_some_and(|next| matches!(next.role(), PaintRole::Primary | PaintRole::Body))
+        })
+        .unwrap()
+        .clone();
+    let link = Element::connector(
+        PlacePoint::project((0.2, 0.8))?.offset(2., -3.)?,
+        PlacePoint::on(RectRef::plot_area(PanelPath::root()), Anchor::Center),
+    )?
+    .name("slope")?
+    .shrink_px(3., 7.)?
+    .with_curve(CurveShape::new(-0.3, 60., 3)?.inflect(true))?
+    .stroke(
+        Stroke::new(Color::rgb(35, 82, 177), 2.)?
+            .cap(LineCap::Round)
+            .pattern(LinePattern::Dashed),
+    )
+    .arrow(ArrowStyle::new(ArrowHead::Open, ArrowEnds::Both, 9., 4.)?);
+    let mark = Placement::connector(link.clone())?.at_boundary(gap);
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("link.toml");
+    mark.recipe(&file)?;
+    let recipe = Recipe::read(file)?;
+    assert!(recipe.bindings().is_empty());
+    let placements = recipe.placements()?;
+    let restored = placements[0].get_connector().unwrap();
+    assert_eq!(restored.get_name(), Some("slope"));
+    assert_eq!(restored.get_connector(), link.get_connector());
+    assert_eq!(restored.get_stroke(), link.get_stroke());
+    assert_eq!(restored.get_arrow(), link.get_arrow());
+    assert_eq!(
+        base.compose(placements)?.encode(Format::svg())?,
+        base.compose([mark])?.encode(Format::svg())?
+    );
+    Ok(())
+}
+
+#[test]
+fn connector_placement_refuses_a_second_source_or_target_even_when_disabled(
+) -> lichtung_plot::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("link.toml");
+    let declaration = r#"recipe_version="0.5.0"
+[[placements]]
+connector={start=[10,20],end={project=[1,2],panel="B"}}
+"#;
+    std::fs::write(&file, declaration)?;
+    let link = Recipe::read(&file)?.placements()?.remove(0);
+    assert_eq!(
+        link.get_connector().unwrap().get_connector().unwrap().end,
+        PlacePoint::project((1., 2.))?.panel(PanelPath::from("B"))?
+    );
+    for extra in ["asset=\"badge.svg\"", "at=[0,0]", "fit=false"] {
+        std::fs::write(&file, format!("{declaration}{extra}"))?;
+        let error = Recipe::read(&file).err().unwrap().to_string();
+        assert!(
+            error.contains("connector") && error.contains(extra.split('=').next().unwrap()),
+            "{error}"
+        );
+    }
+    Ok(())
+}

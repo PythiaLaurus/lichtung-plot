@@ -4487,6 +4487,222 @@
       "required": [],
       "type": "object"
     },
+    "Connector": {
+      "additionalProperties": false,
+      "properties": {
+        "arrow": {
+          "additionalProperties": false,
+          "properties": {
+            "ends": {
+              "enum": [
+                "start",
+                "end",
+                "both"
+              ]
+            },
+            "head": {
+              "enum": [
+                "none",
+                "open",
+                "filled"
+              ]
+            },
+            "length": {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            "width": {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "ends",
+            "head",
+            "length",
+            "width"
+          ],
+          "type": "object"
+        },
+        "blend": {
+          "$ref": "#/$defs/String"
+        },
+        "clip": {
+          "$ref": "#/$defs/DataClip"
+        },
+        "curve": {
+          "additionalProperties": false,
+          "properties": {
+            "angle": {
+              "exclusiveMaximum": 180,
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            "control_points": {
+              "$ref": "#/$defs/usize",
+              "allOf": [
+                {
+                  "minimum": 1
+                }
+              ]
+            },
+            "curvature": {
+              "$ref": "#/$defs/f64"
+            },
+            "inflect": {
+              "$ref": "#/$defs/bool"
+            },
+            "space": {
+              "const": "projected"
+            },
+            "square": {
+              "$ref": "#/$defs/bool"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "end": {
+          "$ref": "#/$defs/PlacePoint"
+        },
+        "fill": {
+          "const": false
+        },
+        "fill_rule": {
+          "$ref": "#/$defs/String"
+        },
+        "isolation": {
+          "$ref": "#/$defs/String"
+        },
+        "line_alpha": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "line_cap": {
+          "$ref": "#/$defs/String"
+        },
+        "line_color": {
+          "$ref": "#/$defs/Color"
+        },
+        "line_join": {
+          "$ref": "#/$defs/String"
+        },
+        "line_pattern": {
+          "$ref": "#/$defs/LinePattern"
+        },
+        "line_width": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "miter_limit": {
+          "$ref": "#/$defs/f64"
+        },
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "opacity": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "path_effects": {
+          "type": "array"
+        },
+        "shrink_end_px": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "shrink_start_px": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "start": {
+          "$ref": "#/$defs/PlacePoint"
+        },
+        "stroke": {
+          "anyOf": [
+            {
+              "const": false
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "cap": {
+                  "enum": [
+                    "butt",
+                    "round",
+                    "square"
+                  ]
+                },
+                "join": {
+                  "enum": [
+                    "miter",
+                    "round",
+                    "bevel"
+                  ]
+                },
+                "miter_limit": {
+                  "minimum": 1,
+                  "type": "number"
+                },
+                "paint": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Color"
+                    },
+                    {
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "solid",
+                            "linear",
+                            "radial",
+                            "hatch",
+                            "tile"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "pattern": {
+                  "$ref": "#/$defs/LinePattern"
+                },
+                "space": {
+                  "enum": [
+                    "screen",
+                    "local"
+                  ]
+                },
+                "width": {
+                  "minimum": 0,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "paint",
+                "width"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "visible": {
+          "$ref": "#/$defs/bool"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "type": "object"
+    },
     "ContentReference": {
       "anyOf": [
         {
@@ -16904,252 +17120,271 @@
       ]
     },
     "Placement": {
-      "additionalProperties": false,
-      "allOf": [
+      "oneOf": [
         {
-          "oneOf": [
-            {
-              "required": [
-                "plot"
-              ]
-            },
-            {
-              "required": [
-                "text"
-              ]
-            },
-            {
-              "required": [
-                "asset"
-              ]
-            },
-            {
-              "required": [
-                "frozen"
-              ]
-            },
-            {
-              "required": [
-                "native"
-              ]
-            },
-            {
-              "required": [
-                "canvas"
-              ]
-            },
-            {
-              "required": [
-                "drawn"
-              ]
-            },
-            {
-              "required": [
-                "use"
-              ]
-            }
-          ]
-        },
-        {
-          "dependentRequired": {
-            "binding_map": [
-              "use"
-            ]
-          },
-          "not": {
-            "required": [
-              "use",
-              "binding"
-            ]
-          }
-        },
-        {
-          "oneOf": [
-            {
-              "required": [
-                "at"
-              ]
-            },
-            {
-              "required": [
-                "box"
-              ]
-            },
-            {
-              "required": [
-                "slot"
-              ]
-            }
-          ]
-        },
-        {
+          "additionalProperties": false,
           "allOf": [
             {
-              "if": {
+              "oneOf": [
+                {
+                  "required": [
+                    "plot"
+                  ]
+                },
+                {
+                  "required": [
+                    "text"
+                  ]
+                },
+                {
+                  "required": [
+                    "asset"
+                  ]
+                },
+                {
+                  "required": [
+                    "frozen"
+                  ]
+                },
+                {
+                  "required": [
+                    "native"
+                  ]
+                },
+                {
+                  "required": [
+                    "canvas"
+                  ]
+                },
+                {
+                  "required": [
+                    "drawn"
+                  ]
+                },
+                {
+                  "required": [
+                    "use"
+                  ]
+                }
+              ]
+            },
+            {
+              "dependentRequired": {
+                "binding_map": [
+                  "use"
+                ]
+              },
+              "not": {
                 "required": [
-                  "at"
+                  "use",
+                  "binding"
                 ]
-              },
-              "then": {
-                "properties": {
-                  "fit": {
-                    "const": false
-                  },
-                  "position": {
-                    "const": false
-                  }
-                }
               }
             },
             {
-              "if": {
-                "anyOf": [
-                  {
-                    "required": [
-                      "box"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "slot"
-                    ]
-                  }
-                ]
-              },
-              "then": {
-                "properties": {
-                  "anchor": {
-                    "const": false
-                  },
-                  "height": {
-                    "const": false
-                  },
-                  "width": {
-                    "const": false
-                  }
+              "oneOf": [
+                {
+                  "required": [
+                    "at"
+                  ]
+                },
+                {
+                  "required": [
+                    "box"
+                  ]
+                },
+                {
+                  "required": [
+                    "slot"
+                  ]
                 }
-              }
+              ]
             },
             {
-              "if": {
-                "properties": {
-                  "image_rendering": {
-                    "not": {
-                      "const": false
+              "allOf": [
+                {
+                  "if": {
+                    "required": [
+                      "at"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "fit": {
+                        "const": false
+                      },
+                      "position": {
+                        "const": false
+                      }
                     }
                   }
                 },
-                "required": [
-                  "image_rendering"
-                ]
-              },
-              "then": {
-                "anyOf": [
-                  {
-                    "required": [
-                      "asset"
+                {
+                  "if": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "box"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "slot"
+                        ]
+                      }
                     ]
                   },
-                  {
+                  "then": {
+                    "properties": {
+                      "anchor": {
+                        "const": false
+                      },
+                      "height": {
+                        "const": false
+                      },
+                      "width": {
+                        "const": false
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "image_rendering": {
+                        "not": {
+                          "const": false
+                        }
+                      }
+                    },
                     "required": [
-                      "use"
+                      "image_rendering"
+                    ]
+                  },
+                  "then": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "asset"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "use"
+                        ]
+                      }
                     ]
                   }
-                ]
-              }
+                }
+              ]
             }
-          ]
-        }
-      ],
-      "properties": {
-        "anchor": {
-          "$ref": "#/$defs/Option_Anchor"
-        },
-        "asset": {
-          "anyOf": [
-            {
+          ],
+          "properties": {
+            "anchor": {
+              "$ref": "#/$defs/Option_Anchor"
+            },
+            "asset": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/String"
+                },
+                {
+                  "$ref": "#/$defs/ContentReference"
+                }
+              ]
+            },
+            "at": {
+              "$ref": "#/$defs/PlacePoint"
+            },
+            "binding": {
               "$ref": "#/$defs/String"
             },
-            {
+            "binding_map": {
+              "additionalProperties": {
+                "$ref": "#/$defs/String"
+              },
+              "type": "object"
+            },
+            "boundary": {
+              "$ref": "#/$defs/Option_BoundaryRef"
+            },
+            "box": {
+              "$ref": "#/$defs/BoxTarget"
+            },
+            "canvas": {
+              "$ref": "#/$defs/Canvas"
+            },
+            "drawn": {
+              "$ref": "#/$defs/DrawnSource"
+            },
+            "fit": {
+              "$ref": "#/$defs/Option_ObjectFit"
+            },
+            "frozen": {
               "$ref": "#/$defs/ContentReference"
+            },
+            "height": {
+              "$ref": "#/$defs/Option_f64"
+            },
+            "image_rendering": {
+              "$ref": "#/$defs/Option_ImageRendering"
+            },
+            "native": {
+              "$ref": "#/$defs/ContentReference"
+            },
+            "plot": {
+              "$ref": "#/$defs/Plot"
+            },
+            "position": {
+              "$ref": "#/$defs/Option_ObjectPosition"
+            },
+            "projection_from": {
+              "$ref": "#/$defs/Option_PanelPath"
+            },
+            "slot": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/usize"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                {
+                  "$ref": "#/$defs/SlotReference"
+                }
+              ]
+            },
+            "text": {
+              "$ref": "#/$defs/TextPanel"
+            },
+            "use": {
+              "$ref": "#/$defs/String"
+            },
+            "width": {
+              "$ref": "#/$defs/Option_f64"
             }
-          ]
-        },
-        "at": {
-          "$ref": "#/$defs/PlacePoint"
-        },
-        "binding": {
-          "$ref": "#/$defs/String"
-        },
-        "binding_map": {
-          "additionalProperties": {
-            "$ref": "#/$defs/String"
           },
+          "required": [],
           "type": "object"
         },
-        "boundary": {
-          "$ref": "#/$defs/Option_BoundaryRef"
-        },
-        "box": {
-          "$ref": "#/$defs/BoxTarget"
-        },
-        "canvas": {
-          "$ref": "#/$defs/Canvas"
-        },
-        "drawn": {
-          "$ref": "#/$defs/DrawnSource"
-        },
-        "fit": {
-          "$ref": "#/$defs/Option_ObjectFit"
-        },
-        "frozen": {
-          "$ref": "#/$defs/ContentReference"
-        },
-        "height": {
-          "$ref": "#/$defs/Option_f64"
-        },
-        "image_rendering": {
-          "$ref": "#/$defs/Option_ImageRendering"
-        },
-        "native": {
-          "$ref": "#/$defs/ContentReference"
-        },
-        "plot": {
-          "$ref": "#/$defs/Plot"
-        },
-        "position": {
-          "$ref": "#/$defs/Option_ObjectPosition"
-        },
-        "projection_from": {
-          "$ref": "#/$defs/Option_PanelPath"
-        },
-        "slot": {
-          "anyOf": [
-            {
-              "items": {
-                "$ref": "#/$defs/usize"
-              },
-              "maxItems": 2,
-              "minItems": 2,
-              "type": "array"
+        {
+          "additionalProperties": false,
+          "properties": {
+            "boundary": {
+              "$ref": "#/$defs/Option_BoundaryRef"
             },
-            {
-              "$ref": "#/$defs/SlotReference"
+            "connector": {
+              "$ref": "#/$defs/Connector"
             }
-          ]
-        },
-        "text": {
-          "$ref": "#/$defs/TextPanel"
-        },
-        "use": {
-          "$ref": "#/$defs/String"
-        },
-        "width": {
-          "$ref": "#/$defs/Option_f64"
+          },
+          "required": [
+            "connector"
+          ],
+          "type": "object"
         }
-      },
-      "required": [],
-      "type": "object"
+      ]
     },
     "PlacementStyle": {
       "additionalProperties": false,

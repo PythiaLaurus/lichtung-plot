@@ -65,6 +65,8 @@ use crate::{Color, Error, Result, Text};
 
 use super::{path_text, paths};
 
+pub(crate) mod connector;
+
 fn num(item: &Item, label: &str) -> Result<f64> {
     item.as_float()
         .or_else(|| item.as_integer().map(|i| i as f64))
@@ -1010,6 +1012,59 @@ pub(crate) fn decode_path_effects(item: &Item) -> Result<Vec<PathEffect>> {
         }
     }
     Ok(out)
+}
+
+fn insert_curve(t: &mut InlineTable, shape: CurveShape) {
+    t.insert("curvature", shape.get_curvature().encode());
+    t.insert("angle", shape.get_angle().encode());
+    t.insert("control_points", shape.get_control_point_count().encode());
+    if shape.get_square() {
+        t.insert("square", Value::from(true));
+    }
+    if shape.get_inflect() {
+        t.insert("inflect", Value::from(true));
+    }
+    if shape.get_space() != crate::layers::LineSpace::Projected {
+        t.insert("space", Value::from("data"));
+    }
+}
+
+fn read_curve(t: &dyn TableLike) -> Result<CurveShape> {
+    let curv = t
+        .get("curvature")
+        .map(|v| num(v, "curvature"))
+        .transpose()?
+        .unwrap_or(0.5);
+    let angle = t
+        .get("angle")
+        .map(|v| num(v, "angle"))
+        .transpose()?
+        .unwrap_or(90.0);
+    let ncp: usize = field(t, "control_points", Some(5))?;
+    let mut shape = CurveShape::new(curv, angle, ncp)?;
+    if field::<bool>(t, "square", Some(false))? {
+        shape = shape.square(true);
+    }
+    if field::<bool>(t, "inflect", Some(false))? {
+        shape = shape.inflect(true);
+    }
+    if let Some(sp_item) = t.get("space") {
+        let sp_str = sp_item
+            .as_str()
+            .ok_or_else(|| invalid("curve space must be a string"))?;
+        let sp = match sp_str {
+            "projected" => crate::layers::LineSpace::Projected,
+            "data" => crate::layers::LineSpace::Data,
+            other => {
+                return Err(invalid(format!(
+                    "unknown curve space {other:?}; expected \"projected\" or \"data\""
+                )))
+            }
+        };
+        shape = shape.space(sp);
+    }
+
+    Ok(shape)
 }
 
 fn encode_arrow(a: ArrowStyle) -> Value {
@@ -2029,18 +2084,7 @@ fn capture_element(
             if let Some(v) = y1 {
                 t.insert("y1", vec_f64_encode(v));
             }
-            t.insert("curvature", shape.get_curvature().encode());
-            t.insert("angle", shape.get_angle().encode());
-            t.insert("control_points", shape.get_control_point_count().encode());
-            if shape.get_square() {
-                t.insert("square", Value::from(true));
-            }
-            if shape.get_inflect() {
-                t.insert("inflect", Value::from(true));
-            }
-            if shape.get_space() != crate::layers::LineSpace::Projected {
-                t.insert("space", Value::from("data"));
-            }
+            insert_curve(&mut t, *shape);
         }
         ElementKind::Rect {
             x,
@@ -2909,39 +2953,7 @@ fn read_element_template(
             e
         }
         "curve" => {
-            let curv = t
-                .get("curvature")
-                .map(|v| num(v, "curvature"))
-                .transpose()?
-                .unwrap_or(0.5);
-            let angle = t
-                .get("angle")
-                .map(|v| num(v, "angle"))
-                .transpose()?
-                .unwrap_or(90.0);
-            let ncp: usize = field(t, "control_points", Some(5))?;
-            let mut shape = CurveShape::new(curv, angle, ncp)?;
-            if field::<bool>(t, "square", Some(false))? {
-                shape = shape.square(true);
-            }
-            if field::<bool>(t, "inflect", Some(false))? {
-                shape = shape.inflect(true);
-            }
-            if let Some(sp_item) = t.get("space") {
-                let sp_str = sp_item
-                    .as_str()
-                    .ok_or_else(|| invalid("curve space must be a string"))?;
-                let sp = match sp_str {
-                    "projected" => crate::layers::LineSpace::Projected,
-                    "data" => crate::layers::LineSpace::Data,
-                    other => {
-                        return Err(invalid(format!(
-                            "unknown curve space {other:?}; expected \"projected\" or \"data\""
-                        )))
-                    }
-                };
-                shape = shape.space(sp);
-            }
+            let shape = read_curve(t)?;
             let mut e = Element::segment_template();
             e.kind = ElementKind::Curve {
                 x0: t.get("x0").map(|v| vec_f64_decode(v, "x0")).transpose()?,

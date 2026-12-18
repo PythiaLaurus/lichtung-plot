@@ -2256,7 +2256,10 @@ pub(crate) fn element_own_properties(
     }
 }
 
-fn direct_record(el: &Element, override_rec: Option<&LocalEditRecord>) -> LocalEditRecord {
+pub(crate) fn direct_record(
+    el: &Element,
+    override_rec: Option<&LocalEditRecord>,
+) -> LocalEditRecord {
     let mut rec = override_rec.cloned().unwrap_or_default();
     overlay_element_direct_fields(&mut rec, el);
     if matches!(

@@ -5830,6 +5830,25 @@ Read the declaration via `Placement::get_connector` and the targets, lengths
 and optional projected `CurveShape` via `Element::get_connector`; arrows and
 stroke use the ordinary Element directives. `with_endpoints` preserves paint.
 
+In a portable `[[placements]]` item, `connector` replaces both the ordinary
+content source and the single target. Its only optional sibling is the usual
+`boundary`. The same rule applies inside composition steps and source nodes.
+For example:
+
+```toml
+[[placements]]
+connector = { name = "peak", start = { project = [10, 5], panel = "A" }, end = { project = [10, 2], panel = "B", offset = [0, 3] }, shrink_end_px = 4, stroke = { paint = "#C83344", width = 1.2 } }
+```
+
+`start` and `end` are required, independent `PlacePoint` declarations.
+Keep their typed panel paths, original keys, coordinates, axis choices and
+offsets. Resolve them on the receiving base; reading the placement alone
+requires neither a base nor a bound native Element. Optional `name`,
+`shrink_start_px` and `shrink_end_px` (default lengths zero), `curve`
+(the projected curve fields `curvature`, `angle`, `control_points`, `square`,
+`inflect`), `arrow`, `stroke` and sparse local line, clip and compositing
+directives use the native Element rules. Never capture the resulting path.
+
 The default is a straight line. `with_curve` builds the projected quadratic
 spline before `shrink_px` removes finite nonnegative CSS arc lengths from
 both ends. Retained spans stay quadratic and arrow directions use the new

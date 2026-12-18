@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use toml_edit::{InlineTable, Item, TableLike, Value};
 
 use crate::{
-    builder::recipe::Blueprint,
+    builder::recipe::{overrides::connector, Blueprint},
     recipe::{
         capture::Capture,
         codec::{choice, field, invalid, table, Codec},
@@ -202,6 +202,11 @@ const PLACEMENT_FIELDS: &[grammar::Field] = &[
     grammar::optional::<String>("binding"),
 ];
 
+const CONNECTOR_PLACEMENT: &[grammar::Field] = &[
+    grammar::custom("connector", true, connector::schema),
+    grammar::optional::<Option<crate::layout::BoundaryRef>>("boundary"),
+];
+
 pub(crate) fn placement_schema(ctx: &mut Schema) -> serde_json::Value {
     ctx.named("Placement",|ctx|{
         let mut properties=content_properties(ctx,true);
@@ -211,11 +216,12 @@ pub(crate) fn placement_schema(ctx: &mut Schema) -> serde_json::Value {
         properties.extend(PLACEMENT_FIELDS.iter().map(|field|(field.name,positions[field.name].clone())));
         let shape=content_rules(grammar::object(properties,&[]),true);
         let shape=grammar::with(shape,grammar::exclusive(&["at","box","slot"]));
-        grammar::with(shape,serde_json::json!({"allOf":[
+        let ordinary = grammar::with(shape,serde_json::json!({"allOf":[
             {"if":{"required":["at"]},"then":{"properties":{"fit":{"const":false},"position":{"const":false}}}},
             {"if":{"anyOf":[{"required":["box"]},{"required":["slot"]}]},"then":{"properties":{"anchor":{"const":false},"width":{"const":false},"height":{"const":false}}}},
             {"if":{"required":["image_rendering"],"properties":{"image_rendering":{"not":{"const":false}}}},"then":{"anyOf":[{"required":["asset"]},{"required":["use"]}]}}
-        ]}))
+        ]}));
+        grammar::one_of([ordinary, grammar::record(ctx, CONNECTOR_PLACEMENT)])
     })
 }
 
@@ -804,7 +810,12 @@ pub(crate) fn capture_fixed_panel(
 use super::{placement::Target, Placement};
 use crate::layout::{Anchor, BoundaryRef, BoxTarget, PlacePoint};
 
-pub(crate) struct SupplyPlacement {
+pub(crate) enum SupplyPlacement {
+    Single(Box<SinglePlacement>),
+    Connector(Box<connector::Connector>, Option<BoundaryRef>),
+}
+
+pub(crate) struct SinglePlacement {
     source: SupplyContent,
     target: Target,
     fit: Option<ObjectFit>,
@@ -818,12 +829,15 @@ pub(crate) struct SupplyPlacement {
 
 impl SupplyPlacement {
     pub(crate) fn slot_target(&self) -> Result<(&crate::layout::PanelPath, usize, usize)> {
-        if self.boundary.is_some() {
+        let Self::Single(item) = self else {
+            return Err(invalid("layout connectors belong in canvas.connectors"));
+        };
+        if item.boundary.is_some() {
             return Err(invalid(
                 "editable Canvas placements cannot use a frozen paint boundary",
             ));
         }
-        match &self.target {
+        match &item.target {
             Target::Box(target) => target.reservation_slot(),
             Target::Connector | Target::At(_) => None,
         }
@@ -831,16 +845,24 @@ impl SupplyPlacement {
     }
 
     pub(crate) fn build(self, resolver: &mut Resolver<'_>) -> Result<Placement> {
+        let item = match self {
+            Self::Single(item) => item,
+            Self::Connector(link, boundary) => {
+                let mut placement = Placement::connector(link.build(resolver)?)?;
+                placement.boundary = boundary;
+                return Ok(placement);
+            }
+        };
         let placement = Placement {
-            source: self.source.build(resolver)?,
-            target: self.target,
-            fit: self.fit,
-            position: self.position,
-            anchor: self.anchor,
-            requested: self.requested,
-            rendering: self.rendering,
-            boundary: self.boundary,
-            projection_from: self.projection_from.map(ProjectionFrom::from),
+            source: item.source.build(resolver)?,
+            target: item.target,
+            fit: item.fit,
+            position: item.position,
+            anchor: item.anchor,
+            requested: item.requested,
+            rendering: item.rendering,
+            boundary: item.boundary,
+            projection_from: item.projection_from.map(ProjectionFrom::from),
             content_axes: super::placement::ContentAxes::default(),
         };
         placement.validate()?;
@@ -854,6 +876,18 @@ pub(crate) fn read_placement(
     fallback: Option<&str>,
     requirements: &mut Inputs,
 ) -> Result<SupplyPlacement> {
+    if let Some(link) = item.get("connector") {
+        let fields = grammar::record_fields(item, CONNECTOR_PLACEMENT)
+            .map_err(|e| e.with_prefix(&format!("{path}.connector")))?;
+        return Ok(SupplyPlacement::Connector(
+            Box::new(connector::Connector::read(
+                link,
+                &format!("{path}.connector"),
+                requirements,
+            )?),
+            field(fields, "boundary", Some(None))?,
+        ));
+    }
     let mut allowed = grammar::names(PLACEMENT_FIELDS);
     allowed.extend(CONTENT_FIELDS);
     allowed.extend(FIXED_FIELDS);
@@ -886,7 +920,7 @@ pub(crate) fn read_placement(
             )))
         }
     };
-    let options = SupplyPlacement {
+    let options = SinglePlacement {
         source: read_content(fields, path, fallback, requirements, true)?,
         target,
         fit: field(fields, "fit", Some(None))?,
@@ -922,7 +956,7 @@ pub(crate) fn read_placement(
     if options.rendering.is_some() && !fields.contains_key("asset") {
         return Err(invalid("image_rendering requires image content"));
     }
-    Ok(options)
+    Ok(SupplyPlacement::Single(Box::new(options)))
 }
 
 fn check_canvas(canvas: &crate::Canvas, parent: Option<&crate::Theme>) -> Result<()> {
@@ -979,11 +1013,18 @@ impl Placement {
 
     pub(crate) fn capture_recipe(&self, context: &mut Capture, path: &str) -> Result<Value> {
         let mut fields = InlineTable::new();
-        capture_content(&self.source, &mut fields, context, path)?;
+        if let Some(link) = self.get_connector() {
+            self.validate().map_err(|e| e.with_prefix(path))?;
+            fields.insert(
+                "connector",
+                connector::capture(link)
+                    .map_err(|e| e.with_prefix(&format!("{path}.connector")))?,
+            );
+        } else {
+            capture_content(&self.source, &mut fields, context, path)?;
+        }
         match &self.target {
-            Target::Connector => {
-                return Err(invalid("layout connectors are not supported in recipes"))
-            }
+            Target::Connector => {}
             Target::At(at) => {
                 fields.insert("at", at.encode());
             }

@@ -39,7 +39,7 @@ impl Element {
         self.local_edits.as_ref()?.rows.get(&slot)
     }
 
-    fn apply_local(&mut self, row: Option<usize>, edits: &[ElementEdit]) -> Result<()> {
+    pub(crate) fn apply_local(&mut self, row: Option<usize>, edits: &[ElementEdit]) -> Result<()> {
         use crate::orchestrator::elements_draw::element_local_fields_valid;
         let mut sparse = self
             .local_edits
