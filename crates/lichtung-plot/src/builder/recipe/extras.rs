@@ -1550,10 +1550,6 @@ fn read_alpha(
     Ok(alpha)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "reads extra plot collections and allocates stable layer slots in declaration order"
-)]
 pub(super) fn read(
     kind: crate::spec::PlotKind,
     mode: Option<CollectionMode>,
@@ -1613,23 +1609,15 @@ pub(super) fn read(
     let mut points = Vec::new();
     if let Some(items) = fields.get("point_layers") {
         for (index, item) in array_items(items)?.enumerate() {
-            points.push(read_point_layer(
-                item,
-                &format!("{path}.point_layers[{index}]"),
-                fallback,
-                requirements,
-            )?);
+            let path = format!("{path}.point_layers[{index}]");
+            points.push(read_point_layer(item, &path, fallback, requirements)?);
         }
     }
     let mut bar_points = Vec::new();
     if let Some(items) = fields.get("bar_point_layers") {
         for (index, item) in array_items(items)?.enumerate() {
-            bar_points.push(read_bar_point_layer(
-                item,
-                &format!("{path}.bar_point_layers[{index}]"),
-                fallback,
-                requirements,
-            )?);
+            let path = format!("{path}.bar_point_layers[{index}]");
+            bar_points.push(read_bar_point_layer(item, &path, fallback, requirements)?);
         }
     }
     Ok(Box::new(move |description, resolver| {
@@ -1656,32 +1644,15 @@ pub(super) fn read(
         if let Some(histogram) = histogram {
             payload.histogram_composite = Arc::new(histogram(resolver)?);
         }
-        let built_points: Vec<PointLayer> = points
+        // Restore slots together with the other added layers and their paint order.
+        payload.point_layers = points
             .into_iter()
             .map(|build| build(resolver))
             .collect::<Result<_>>()?;
-        let built_bar_points: Vec<BarPointLayer> = bar_points
+        payload.bar_point_layers = bar_points
             .into_iter()
             .map(|build| build(resolver))
             .collect::<Result<_>>()?;
-        for pl in built_points {
-            let slot = payload.next_added_slot;
-            payload.next_added_slot += 1;
-            payload.point_layers.push(pl);
-            payload.point_layer_slots.push(slot);
-            payload
-                .layer_draw_order
-                .push(crate::elements::LayerSlot::Added(slot));
-        }
-        for bpl in built_bar_points {
-            let slot = payload.next_added_slot;
-            payload.next_added_slot += 1;
-            payload.bar_point_layers.push(bpl);
-            payload.bar_point_layer_slots.push(slot);
-            payload
-                .layer_draw_order
-                .push(crate::elements::LayerSlot::Added(slot));
-        }
         Ok(())
     }))
 }

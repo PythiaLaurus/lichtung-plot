@@ -5203,6 +5203,48 @@ fn decode_added_layer(
     )))
 }
 
+// Only supplemental points lack explicit slots in Full. They are declared in
+// acquisition order, so recover their live slots by number, not paint position.
+fn restore_point_slots(
+    desc: &mut PlotDescription,
+    added: &[AddedLayerEntry],
+    order: Option<&[LayerSlot]>,
+) -> Result<()> {
+    let p = desc.payload_mut();
+    let count = p.point_layers.len() + p.bar_point_layers.len();
+    if count == 0 {
+        return Ok(());
+    }
+    let mut slots = if let Some(order) = order {
+        let mut live: std::collections::BTreeSet<_> = order
+            .iter()
+            .filter_map(|slot| match slot {
+                LayerSlot::Primary => None,
+                LayerSlot::Added(id) => Some(*id),
+            })
+            .collect();
+        for entry in added {
+            live.remove(&entry.slot);
+        }
+        if live.len() != count {
+            return Err(invalid(
+                "layer_draw_order must contain each active layer once",
+            ));
+        }
+        live.into_iter().collect::<Vec<_>>()
+    } else {
+        (0..count).collect()
+    };
+    p.next_added_slot = slots[count - 1]
+        .checked_add(1)
+        .ok_or_else(|| invalid("point layer slot overflow"))?;
+    p.layer_draw_order
+        .extend(slots.iter().copied().map(LayerSlot::Added));
+    p.bar_point_layer_slots = slots.split_off(p.point_layers.len());
+    p.point_layer_slots = slots;
+    Ok(())
+}
+
 fn validate_rebuilt_added_layers(desc: &PlotDescription) -> Result<()> {
     let mut seen_slots: std::collections::HashSet<_> = desc
         .payload
@@ -8584,6 +8626,7 @@ pub(crate) fn read_plot_v04(
             .into_iter()
             .map(|pending| pending.build(resolver))
             .collect::<Result<Vec<_>>>()?;
+        restore_point_slots(desc, &built_added_layers, layer_draw_order.as_deref())?;
         {
             let p = desc.payload_mut();
             p.primary_visible = primary_visible;
