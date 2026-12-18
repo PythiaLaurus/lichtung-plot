@@ -4,6 +4,7 @@ from enum import Enum as _Enum
 from typing import Literal as _Literal, TypeAlias as _TypeAlias
 
 from ._native import (
+    BracketSpec,
     PlotTextAnnotation,
     PointLabels,
     ConnectorSpec,
@@ -51,6 +52,7 @@ class ElementRole(_Enum):
     POINT = "point"
     LINE = "line"
     SEGMENT = "segment"
+    BRACKET = "bracket"
     PATH = "path"
     RECTANGLE = "rectangle"
     POLYGON = "polygon"
@@ -209,6 +211,8 @@ class ElementEditField(_Enum):
 
 
 AngleUnitValue: _TypeAlias = _Literal["degree", "radian"]
+BracketShapeValue: _TypeAlias = _Literal["curly", "square"]
+BracketSideValue: _TypeAlias = _Literal["left", "right"]
 ImageOriginValue: _TypeAlias = _Literal["upper", "lower"]
 ImageSamplingValue: _TypeAlias = _Literal["nearest", "bilinear"]
 InterpolationStageValue: _TypeAlias = _Literal["rgba", "values"]
@@ -218,10 +222,13 @@ DomainUseValue: _TypeAlias = _Literal["include", "ignore", "x_only", "y_only"]
 SignificanceMark: _TypeAlias = float | _Literal["ns", "*", "**", "***", "****"]
 
 __all__ = [
+    "BracketSpec",
     "PlotTextAnnotation",
     "PointLabels",
     "AngleUnitValue",
     "ConnectorSpec",
+    "BracketShapeValue",
+    "BracketSideValue",
     "CurveShape",
     "CustomElementContext",
     "CustomScopeValue",

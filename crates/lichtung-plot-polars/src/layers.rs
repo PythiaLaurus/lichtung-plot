@@ -508,7 +508,7 @@ impl<'source> LayerAdapter<'source> {
         Ok(self)
     }
 
-    /// Bind paired endpoints `(x0, y0, x1, y1)` for segments or `27cb` curves.
+    /// Bind paired endpoints `(x0, y0, x1, y1)` for segments, `27bm` brackets or `27cb` curves.
     pub fn endpoints(
         mut self,
         x0: impl crate::binding::AxisInput,
@@ -544,7 +544,7 @@ impl<'source> LayerAdapter<'source> {
         Ok(self)
     }
 
-    /// Bind per-row text labels.
+    /// Bind per-row text labels for path labels or `27bm` brackets.
     pub fn text(mut self, input: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
         let cap = Capture::recapture(self.source, self.source_ref.as_ref());
         let vals = cap.bind(input, 1, |i, s| i.bind_category(s, "layer text"))?;

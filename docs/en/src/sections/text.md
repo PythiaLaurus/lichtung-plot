@@ -131,6 +131,44 @@ assert hidden[0].hide_reason is LabelHideReason.OVERLAP_LIMIT
 assert hidden[0].conflicts[0].reference is not None
 ```
 
+### Brackets between data endpoints
+
+`Element.bracket(start, end)` keeps both typed `DataPosition` endpoints (or
+coordinate pairs) and projects them as a directed page chord. The default is a
+left curly bracket, zero offset and 15 CSS px depth; `bracket_shape`, `bracket_side`,
+`bracket_offset_px` and `bracket_depth_px` choose the drawing, while `bracket_text`
+adds an optional label. `Element.bracket_template()` binds one pair per row from a real `Layer`'s `x0`, `y0`, `x1`, `y1` and optional
+`text` inputs. The same binding uses logical column indices on ndarray and exact
+field names on Polars through `LayerAdapter::from_data(...).endpoints(...).text(...)`;
+no statistical comparison is inferred or performed.
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.elements import ElementRole
+
+direct = (lp.Element.bracket((10.0, 2.0), (1000.0, 8.0))
+          .bracket_shape("square").bracket_side("right")
+          .bracket_text("span").bracket_depth_px(15.0).bracket_offset_px(-3.0))
+spec = direct.get_bracket()
+assert spec is not None and spec.endpoints is not None
+assert (spec.shape, spec.side) == ("square", "right")
+assert (spec.bracket_depth_px, spec.bracket_offset_px) == (15.0, -3.0)
+
+rows = {"x0": [0.0, 1.0], "y0": [2.0, 3.0], "x1": [3.0, 4.0], "y1": [4.0, 5.0],
+        "label": ["A vs B", "C vs D"], "id": [40, 11]}
+plot = lp.scatter(x=[0.0, 4.0], y=[1.0, 6.0]).add(
+    lp.Layer([lp.Element.bracket_template()], data=rows, x0="x0", y0="y0",
+             x1="x1", y1="y1", text="label", source_rows="id"),
+    name="brackets",
+)
+span = plot.element_ref(parent=plot.element_ref("brackets"), role=ElementRole.BRACKET)
+assert span.role == ElementRole.BRACKET
+plot.edit_elements(span.row_id(11), bracket_offset_px=5.0)
+assert plot.element_properties(span.row_id(11)).bracket_offset_px == 5.0
+assert plot.element_properties(span.row_id(40)).bracket_offset_px is None
+assert plot.render().encode("svg")
+```
+
 <a id="text-options"></a>
 ### Text policies and ownership
 

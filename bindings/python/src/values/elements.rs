@@ -1,15 +1,16 @@
-//! Native vector geometry, paint, compositing, path effects, transforms, and elements (`01`/`03`/`03a`/`04`/`27bk`/`27cb`).
+//! Native vector geometry, paint, compositing, path effects, transforms, and elements (`01`/`03`/`03a`/`04`/`27bk`/`27bm`/`27cb`).
 
 mod path_text;
 
 use lichtung_plot as core;
 use lichtung_plot::{
-    coordinates::{Affine2D, DataClip, Transform2D},
-    data::{AxisValues, SourceRows},
+    coordinates::{Affine2D, DataClip, DataCoordinate, DataPosition, Transform2D},
+    data::{AxisValues, RawKey, SourceRows},
     elements::{
-        AngleUnit, ArcEnd, ConnectorSpec, CurveShape, CustomElementContext, CustomElementScope,
-        Element, Geometry2D, GuideRangeEffect, ImageOrigin, ImageSampling, InterpolationStage,
-        LineSpace, MultiPolygon, Path2D, PixelData, Polygon,
+        AngleUnit, ArcEnd, BracketShape, BracketSide, BracketSpec, ConnectorSpec, CurveShape,
+        CustomElementContext, CustomElementScope, Element, Geometry2D, GuideRangeEffect,
+        ImageOrigin, ImageSampling, InterpolationStage, LineSpace, MultiPolygon, Path2D, PixelData,
+        Polygon,
     },
     layout::Rect,
     style::{
@@ -35,6 +36,7 @@ use super::layout_report::{PyInkExtent, PyRect};
 use super::numeric::coords::extract_axis_ref;
 use super::placement::{parse_anchor, PyPlacePoint};
 use super::policy::PyContinuousColorScale;
+use super::text::{PyDataCoordinate, PyDataPosition};
 use super::theme::{PyColor, PyOpaqueColor};
 use super::{PyText, PyTextPosition};
 use crate::callbacks::{self, CallbackRoots};
@@ -261,6 +263,84 @@ fn extract_text(value: &Bound<'_, PyAny>) -> PyResult<core::Text> {
         return Ok(core::Text::new(s));
     }
     Err(PyTypeError::new_err("text must be str or Text"))
+}
+
+fn extract_data_coordinate(value: &Bound<'_, PyAny>) -> PyResult<DataCoordinate> {
+    if let Ok(coord) = value.extract::<PyRef<'_, PyDataCoordinate>>() {
+        return Ok(coord.native.clone());
+    }
+    if let Ok(numeric) = numeric_argument::<f64>(value) {
+        return DataCoordinate::numeric(numeric).map_err(native_error);
+    }
+    Ok(match super::data::capture_key(value)? {
+        RawKey::Date(date) => DataCoordinate::date(date),
+        RawKey::Instant(instant) => DataCoordinate::instant(instant),
+        RawKey::Duration(duration) => DataCoordinate::duration(duration),
+        other => DataCoordinate::key(other),
+    })
+}
+
+fn extract_data_position(value: &Bound<'_, PyAny>, label: &str) -> PyResult<DataPosition> {
+    if let Ok(position) = value.extract::<PyRef<'_, PyDataPosition>>() {
+        return Ok(position.native.clone());
+    }
+    if value.is_instance_of::<PyString>() {
+        return Err(PyTypeError::new_err(format!(
+            "{label} must be a DataPosition or (x, y) coordinate pair"
+        )));
+    }
+    let items = value
+        .try_iter()
+        .map_err(|_| {
+            PyTypeError::new_err(format!(
+                "{label} must be a DataPosition or (x, y) coordinate pair"
+            ))
+        })?
+        .collect::<PyResult<Vec<_>>>()?;
+    if items.len() != 2 {
+        return Err(PyValueError::new_err(format!(
+            "{label} requires exactly two coordinates; got {}",
+            items.len()
+        )));
+    }
+    Ok(DataPosition::new(
+        extract_data_coordinate(&items[0])?,
+        extract_data_coordinate(&items[1])?,
+    ))
+}
+
+fn parse_bracket_shape(shape: &str) -> PyResult<BracketShape> {
+    match shape {
+        "curly" => Ok(BracketShape::Curly),
+        "square" => Ok(BracketShape::Square),
+        other => Err(PyValueError::new_err(format!(
+            "bracket shape must be 'curly' or 'square'; got {other:?}"
+        ))),
+    }
+}
+
+fn parse_bracket_side(side: &str) -> PyResult<BracketSide> {
+    match side {
+        "left" => Ok(BracketSide::Left),
+        "right" => Ok(BracketSide::Right),
+        other => Err(PyValueError::new_err(format!(
+            "bracket side must be 'left' or 'right'; got {other:?}"
+        ))),
+    }
+}
+
+fn bracket_shape_name(shape: BracketShape) -> &'static str {
+    match shape {
+        BracketShape::Curly => "curly",
+        BracketShape::Square => "square",
+    }
+}
+
+fn bracket_side_name(side: BracketSide) -> &'static str {
+    match side {
+        BracketSide::Left => "left",
+        BracketSide::Right => "right",
+    }
 }
 
 type MappingSelection = (core::data::RawKey, String, usize, usize);
@@ -2572,6 +2652,65 @@ impl PyPointLabels {
     }
 }
 
+#[pyclass(
+    name = "BracketSpec",
+    module = "lichtung_plot.elements",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq)]
+pub(crate) struct PyBracketSpec(pub(crate) BracketSpec);
+
+#[pymethods]
+impl PyBracketSpec {
+    #[getter]
+    fn endpoints<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        self.0
+            .endpoints
+            .as_ref()
+            .map(|[start, end]| {
+                PyTuple::new(
+                    py,
+                    [
+                        PyDataPosition {
+                            native: start.clone(),
+                        },
+                        PyDataPosition {
+                            native: end.clone(),
+                        },
+                    ],
+                )
+            })
+            .transpose()
+    }
+
+    #[getter]
+    fn shape(&self) -> &'static str {
+        bracket_shape_name(self.0.shape)
+    }
+
+    #[getter]
+    fn side(&self) -> &'static str {
+        bracket_side_name(self.0.side)
+    }
+
+    #[getter]
+    fn bracket_depth_px(&self) -> Option<f64> {
+        self.0.bracket_depth_px
+    }
+
+    #[getter]
+    fn bracket_offset_px(&self) -> Option<f64> {
+        self.0.bracket_offset_px
+    }
+
+    #[getter]
+    fn text(&self) -> Option<PyText> {
+        self.0.get_text().map(PyText::from)
+    }
+}
+
 #[pymethods]
 impl PyElement {
     fn get_point_labels(&self, py: Python<'_>) -> PyResult<Option<PyPointLabels>> {
@@ -2581,6 +2720,9 @@ impl PyElement {
 
     fn get_text(&self, py: Python<'_>) -> PyResult<Option<PyText>> {
         let (native, _) = self.snapshot(py)?;
+        if let Some(spec) = native.get_bracket() {
+            return Ok(spec.get_text().map(PyText::from));
+        }
         Ok(native.get_text().map(PyText::from))
     }
 
@@ -2590,6 +2732,61 @@ impl PyElement {
             .get_at()
             .cloned()
             .map(|native| PyTextPosition { native }))
+    }
+
+    fn get_bracket(&self, py: Python<'_>) -> PyResult<Option<PyBracketSpec>> {
+        let (native, _) = self.snapshot(py)?;
+        Ok(native.get_bracket().cloned().map(PyBracketSpec))
+    }
+
+    fn get_bracket_depth_px(&self, py: Python<'_>) -> PyResult<Option<f64>> {
+        Ok(self.ensure_live_native(py)?.get_bracket_depth_px())
+    }
+
+    fn get_bracket_offset_px(&self, py: Python<'_>) -> PyResult<Option<f64>> {
+        Ok(self.ensure_live_native(py)?.get_bracket_offset_px())
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (start, end, *, text=None, shape="curly", side="left", bracket_depth_px=None, bracket_offset_px=None))]
+    fn bracket(
+        start: &Bound<'_, PyAny>,
+        end: &Bound<'_, PyAny>,
+        text: Option<&Bound<'_, PyAny>>,
+        shape: &str,
+        side: &str,
+        #[pyo3(from_py_with = numeric_argument)] bracket_depth_px: Option<f64>,
+        #[pyo3(from_py_with = numeric_argument)] bracket_offset_px: Option<f64>,
+    ) -> PyResult<Self> {
+        let shape = parse_bracket_shape(shape)?;
+        let side = parse_bracket_side(side)?;
+        let mut element = Element::bracket(
+            extract_data_position(start, "bracket start")?,
+            extract_data_position(end, "bracket end")?,
+        )
+        .map_err(native_error)?;
+        element = element
+            .bracket_shape(shape)
+            .map_err(native_error)?
+            .bracket_side(side)
+            .map_err(native_error)?;
+        if let Some(text) = text {
+            element = element
+                .bracket_text(extract_text(text)?)
+                .map_err(native_error)?;
+        }
+        if let Some(depth) = bracket_depth_px {
+            element = element.bracket_depth_px(depth).map_err(native_error)?;
+        }
+        if let Some(offset) = bracket_offset_px {
+            element = element.bracket_offset_px(offset).map_err(native_error)?;
+        }
+        Ok(Self::plain(element))
+    }
+
+    #[staticmethod]
+    fn bracket_template() -> Self {
+        Self::plain(Element::bracket_template())
     }
 
     #[staticmethod]
@@ -3244,6 +3441,62 @@ impl PyElement {
         ))
     }
 
+    fn bracket_text(&self, py: Python<'_>, text: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        let text = extract_text(text)?;
+        Ok(Self::from_parts_with_layout(
+            native.bracket_text(text).map_err(native_error)?,
+            roots,
+            layout_root,
+        ))
+    }
+
+    fn bracket_shape(&self, py: Python<'_>, shape: &str) -> PyResult<Self> {
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        let shape = parse_bracket_shape(shape)?;
+        Ok(Self::from_parts_with_layout(
+            native.bracket_shape(shape).map_err(native_error)?,
+            roots,
+            layout_root,
+        ))
+    }
+
+    fn bracket_side(&self, py: Python<'_>, side: &str) -> PyResult<Self> {
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        let side = parse_bracket_side(side)?;
+        Ok(Self::from_parts_with_layout(
+            native.bracket_side(side).map_err(native_error)?,
+            roots,
+            layout_root,
+        ))
+    }
+
+    fn bracket_depth_px(
+        &self,
+        py: Python<'_>,
+        #[pyo3(from_py_with = numeric_argument)] depth: f64,
+    ) -> PyResult<Self> {
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        Ok(Self::from_parts_with_layout(
+            native.bracket_depth_px(depth).map_err(native_error)?,
+            roots,
+            layout_root,
+        ))
+    }
+
+    fn bracket_offset_px(
+        &self,
+        py: Python<'_>,
+        #[pyo3(from_py_with = numeric_argument)] offset: f64,
+    ) -> PyResult<Self> {
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        Ok(Self::from_parts_with_layout(
+            native.bracket_offset_px(offset).map_err(native_error)?,
+            roots,
+            layout_root,
+        ))
+    }
+
     fn viewport(&self, py: Python<'_>, rect: &Bound<'_, PyAny>) -> PyResult<Self> {
         let (native, roots, layout_root) = self.snapshot_owned(py)?;
         let r = if let Ok(pr) = rect.extract::<PyRef<'_, PyRect>>() {
@@ -3521,5 +3774,6 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyPixelData>()?;
     module.add_class::<PyCustomElementContext>()?;
     module.add_class::<PyPointLabels>()?;
+    module.add_class::<PyBracketSpec>()?;
     module.add_class::<PyElement>()
 }

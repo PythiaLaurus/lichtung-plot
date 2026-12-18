@@ -15,7 +15,7 @@ from lichtung_plot.coordinates import (
 )
 from lichtung_plot.data import BooleanValues, CategoryValues, DataRole, DataRoleInfo, DataValue, Duration, EstimateStatusBinding, IntegerValues, LocalTimestamp, NativeDataValue, NumericValues, PanelData, RawKey, RawKeyValues, TextValues, TimeValues, Timestamp
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
-from lichtung_plot.elements import ConnectorSpec, CurveShape, DrawnElement, ElementInfo, ElementProperties, ElementRef, Geometry2D, Hit, MultiPolygon, Path2D, PathText, PickFrame, PickedElement, PlotTextAnnotation, Polygon, SignificanceLayout
+from lichtung_plot.elements import BracketSpec, ConnectorSpec, CurveShape, DrawnElement, ElementInfo, ElementProperties, ElementRef, Geometry2D, Hit, MultiPolygon, Path2D, PathText, PickFrame, PickedElement, PlotTextAnnotation, Polygon, SignificanceLayout
 from lichtung_plot.formatting import NumericExplanation, NumericOperand
 from lichtung_plot.guides import (
     GuideHit, Legend, LegendAnchor, LegendContent, LegendEdit, LegendEntry, LegendGroup,
@@ -135,6 +135,24 @@ def formula_box_contract(asset: ImageAsset) -> None:
     assert_type(Text.runs([run]).replace_run([0], run.copy_with(alt=None)), Text)
     TextRun.formula(asset)  # type: ignore[arg-type]
     box.advance = 1  # type: ignore[misc]
+
+
+def bracket_contract(position: DataPosition) -> None:
+    el = (Element.bracket(position, (2.0, 3.0))
+          .bracket_shape("square").bracket_side("right")
+          .bracket_text("span").bracket_depth_px(15.0).bracket_offset_px(-3.0))
+    assert_type(el, Element)
+    spec = el.get_bracket()
+    assert_type(spec, BracketSpec | None)
+    if spec is not None:
+        assert_type(spec.endpoints, tuple[DataPosition, DataPosition] | None)
+        assert_type(spec.shape, Literal["curly", "square"])
+        assert_type(spec.side, Literal["left", "right"])
+        spec.shape = "square"  # type: ignore[misc]
+    assert_type(Element.bracket_template(), Element)
+    assert_type(el.get_bracket_depth_px(), float | None)
+    el.bracket_shape("oval")  # type: ignore[arg-type]
+    el.bracket_side("above")  # type: ignore[arg-type]
 
 
 def path_label_contract(plot: Line, route: ElementRef, text: Text) -> None:

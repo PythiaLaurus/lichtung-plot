@@ -119,6 +119,43 @@ assert hidden[0].hide_reason is LabelHideReason.OVERLAP_LIMIT
 assert hidden[0].conflicts[0].reference is not None
 ```
 
+### 两个数据端点之间的括注
+
+`Element.bracket(start, end)` 原样保留两个有类型的 `DataPosition` 端点（或坐标对），
+再投影为有向页面弦线。默认是左侧花括、零偏移和 15 CSS px 括深；`bracket_shape`、
+`bracket_side`、`bracket_offset_px` 与 `bracket_depth_px` 选择画法，`bracket_text` 添加可选
+标签。`Element.bracket_template()`从真实 `Layer` 的
+`x0`、`y0`、`x1`、`y1` 与可选 `text` 输入逐行绑定一对端点。ndarray 用逻辑列下标绑定，Polars
+用原字段名，经 `LayerAdapter::from_data(...).endpoints(...).text(...)` 复用同一绑定；
+不会推断或执行统计检验。
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.elements import ElementRole
+
+direct = (lp.Element.bracket((10.0, 2.0), (1000.0, 8.0))
+          .bracket_shape("square").bracket_side("right")
+          .bracket_text("span").bracket_depth_px(15.0).bracket_offset_px(-3.0))
+spec = direct.get_bracket()
+assert spec is not None and spec.endpoints is not None
+assert (spec.shape, spec.side) == ("square", "right")
+assert (spec.bracket_depth_px, spec.bracket_offset_px) == (15.0, -3.0)
+
+rows = {"x0": [0.0, 1.0], "y0": [2.0, 3.0], "x1": [3.0, 4.0], "y1": [4.0, 5.0],
+        "label": ["A vs B", "C vs D"], "id": [40, 11]}
+plot = lp.scatter(x=[0.0, 4.0], y=[1.0, 6.0]).add(
+    lp.Layer([lp.Element.bracket_template()], data=rows, x0="x0", y0="y0",
+             x1="x1", y1="y1", text="label", source_rows="id"),
+    name="brackets",
+)
+span = plot.element_ref(parent=plot.element_ref("brackets"), role=ElementRole.BRACKET)
+assert span.role == ElementRole.BRACKET
+plot.edit_elements(span.row_id(11), bracket_offset_px=5.0)
+assert plot.element_properties(span.row_id(11)).bracket_offset_px == 5.0
+assert plot.element_properties(span.row_id(40)).bracket_offset_px is None
+assert plot.render().encode("svg")
+```
+
 <a id="text-options"></a>
 ### 文本策略与归属
 
