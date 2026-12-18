@@ -12,9 +12,7 @@ use super::{
 use crate::callbacks::CallbackHolder;
 use lichtung_plot::{
     self as core,
-    data::{
-        FacetProjection, IntoPanelDraw, PanelData, PanelDraw, PanelDrawKind, PanelInputs, PanelRole,
-    },
+    data::{FacetProjection, IntoPanelDraw, PanelData, PanelDraw, PanelDrawKind, PanelInputs},
     elements::ViewTarget,
     layout::{FacetMapMode, FacetMarginMode, FacetSpec, FacetVars},
     CategoryValues,
@@ -580,14 +578,7 @@ fn constructor_draw(
     // A derived panel inherits the root's actual theme. Only a Plot
     // returned by a user factory has its own construction context.
     let plot = all_families!(erase_panel_plot, native.as_ref()).default_theme(None);
-    let recipe = plot.get_recipe().map_err(crate::native_error)?;
-    let mut draw = PanelDraw::recipe(&recipe);
-    for binding in recipe.bindings() {
-        draw = draw
-            .bind(binding.name(), PanelRole::Data)
-            .map_err(crate::native_error)?;
-    }
-    Ok(draw)
+    PanelDraw::constructor(&plot).map_err(crate::native_error)
 }
 
 fn build(

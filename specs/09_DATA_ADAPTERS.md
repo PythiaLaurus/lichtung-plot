@@ -639,6 +639,15 @@ subtotal run that declaration on their own members. The same protocol applies
 to `map_facets` and `facet_margins`; take the receiver snapshot before
 reading options. Function and recipe declarations take no extra options.
 
+For columnar Histogram and Raincloud geometry, project only the bins or
+summary (including summary hue). Resolve KDE, rug, density and point
+arguments once through the ordinary constructor. Selectors use only
+`kde_data`, `rug_data`, `density_data` or `point_data`, respectively;
+without a component source supply direct vectors. Retain the selected
+native columns, not the auxiliary tables. The ordinary completeness,
+sample/geometry exclusion and within-component length rules apply.
+Selecting geometry excludes implicit sample roles from an existing split.
+
 Python `facet_map`, `plot.map_facets`, `Faceted.map_facets` (replace and
 overlay) and `facet_margins` also accept an existing `Plot` instance as
 `draw`. Snapshot its native configuration, independent source bindings,
@@ -1887,8 +1896,14 @@ and edits use the generated raw keys, never their display labels.
 
 `draw.recipe` is a structured Full Plot with its own version and binding
 namespace. `draw.bind` substitutes the projected `data`, `x`, `y` or `value`
-for each required binding. References inside that namespace remain local;
-file defaults are removed, never read on a panel. `shrink` is optional and
+for panel inputs. A binding used by one whole auxiliary geometry vector
+instead takes an explicit outer vector, for example
+`draw.bind.kde_x={values={binding="curve",key="time"}}`. The inner role
+determines its type and component row domain. The outer selector is editable
+and runs once per build, before drawing panels. Neither a panel role nor
+an enclosing table default supplies a missing component source.
+References inside the inner namespace remain local; file defaults are
+removed, never read on a panel. `shrink` is optional and
 an explicit `false` survives the round trip. Each `margins` entry records
 its original `over` fields, `mode` (`nested` by default or `independent`)
 and optional alternate `draw`. Recompute each subtotal from its members.

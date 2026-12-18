@@ -29,6 +29,7 @@ pub(crate) struct Capture {
     prefix: String,
     table_base: Option<String>,
     collection: Option<DataSourceInfo>,
+    pub(super) constructor: Option<Vec<(String, crate::data::PanelColumn)>>,
     pub(crate) warnings: Vec<RecipeWarning>,
 }
 
@@ -196,6 +197,7 @@ impl Capture {
             prefix: String::new(),
             table_base: None,
             collection: None,
+            constructor: None,
             warnings: Vec::new(),
         }
     }
@@ -206,6 +208,7 @@ impl Capture {
             prefix: self.prefix.clone(),
             table_base: None,
             collection: None,
+            constructor: None,
             warnings: Vec::new(),
         }
     }
@@ -444,6 +447,28 @@ impl Capture {
         field: &str,
         verbatim_label: bool,
     ) -> Result<Value> {
+        // The selector belongs to the enclosing map. The private Plot
+        // recipe receives the already selected, unprojected vector.
+        if self.constructor.is_some() && super::panel::component_domain(field).is_some() {
+            use crate::data::PanelColumn;
+            let column = match snapshot.values {
+                SnapshotValues::Numeric(v) => PanelColumn::Numeric(v),
+                SnapshotValues::Category(v) => PanelColumn::Category(v),
+                _ => return Err(invalid(format!("{field}: expected a geometry vector"))),
+            };
+            let binding = self.name(role);
+            self.constructor
+                .as_mut()
+                .expect("constructor capture")
+                .push((binding.clone(), column));
+            return Ok(self.selected_reference(
+                binding,
+                BindingSelector::Whole,
+                None,
+                field,
+                verbatim_label,
+            ));
+        }
         let source = projection.info();
         let (columns, scope) = if let Some(copies) = projection.row_repetition() {
             let [rows] = source.member_shape() else {

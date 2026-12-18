@@ -12150,10 +12150,15 @@
               "properties": {
                 "bind": {
                   "additionalProperties": {
-                    "enum": [
-                      "value",
-                      "data"
-                    ]
+                    "if": {
+                      "type": "string"
+                    },
+                    "then": {
+                      "enum": [
+                        "value",
+                        "data"
+                      ]
+                    }
                   },
                   "type": "object"
                 },
@@ -12271,11 +12276,16 @@
               "properties": {
                 "bind": {
                   "additionalProperties": {
-                    "enum": [
-                      "x",
-                      "y",
-                      "data"
-                    ]
+                    "if": {
+                      "type": "string"
+                    },
+                    "then": {
+                      "enum": [
+                        "x",
+                        "y",
+                        "data"
+                      ]
+                    }
                   },
                   "type": "object"
                 },
@@ -15071,7 +15081,26 @@
           "properties": {
             "bind": {
               "additionalProperties": {
-                "$ref": "#/$defs/PanelRole"
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/PanelRole"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "binding": {
+                        "$ref": "#/$defs/String"
+                      },
+                      "values": {
+                        "$ref": "#/$defs/VectorReference"
+                      }
+                    },
+                    "required": [
+                      "values"
+                    ],
+                    "type": "object"
+                  }
+                ]
               },
               "type": "object"
             },
@@ -39969,11 +39998,16 @@
                       "properties": {
                         "bind": {
                           "additionalProperties": {
-                            "enum": [
-                              "x",
-                              "y",
-                              "data"
-                            ]
+                            "if": {
+                              "type": "string"
+                            },
+                            "then": {
+                              "enum": [
+                                "x",
+                                "y",
+                                "data"
+                              ]
+                            }
                           },
                           "type": "object"
                         },
@@ -40124,10 +40158,15 @@
                       "properties": {
                         "bind": {
                           "additionalProperties": {
-                            "enum": [
-                              "value",
-                              "data"
-                            ]
+                            "if": {
+                              "type": "string"
+                            },
+                            "then": {
+                              "enum": [
+                                "value",
+                                "data"
+                              ]
+                            }
                           },
                           "type": "object"
                         },
@@ -40271,12 +40310,17 @@
                         "properties": {
                           "bind": {
                             "additionalProperties": {
-                              "enum": [
-                                "value",
-                                "x",
-                                "y",
-                                "data"
-                              ]
+                              "if": {
+                                "type": "string"
+                              },
+                              "then": {
+                                "enum": [
+                                  "value",
+                                  "x",
+                                  "y",
+                                  "data"
+                                ]
+                              }
                             },
                             "type": "object"
                           },

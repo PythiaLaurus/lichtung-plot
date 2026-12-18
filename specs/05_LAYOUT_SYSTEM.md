@@ -203,6 +203,12 @@ fields or parent IDs; a fitted line supplied this way is never refitted
 on the target's rows. `PanelDraw::kind()` distinguishes `Plot`, `Recipe`
 and `Function`; `get_plot()` borrows the independent declaration.
 
+A projected constructor may combine panel rows with independent supplied
+geometry. A panel or subtotal gathers its Histogram bins or Raincloud
+summary on its actual slots. It consumes each auxiliary component in full,
+in source order, including after parent ID changes. Equal lengths do not
+transfer parent slots or IDs to the component.
+
 `Plot::map_facets(&self, draw)` borrows an existing split and constructs a
 new `Faceted` from its original observation roles, row identities, grouping
 and layout policies. Its grouping columns select the members; they are not

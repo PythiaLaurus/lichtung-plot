@@ -17,6 +17,8 @@ _Kind = Literal["numeric", "category", "axis"]
 _Callback = Callable[["PanelData"], "Plot"]
 _Fields = tuple[tuple[str, str, object], ...]
 
+# Only observation-aligned fields belong here. Auxiliary geometry arguments
+# go straight to the ordinary constructor, including when supplied as vectors.
 _FIELDS: dict[str, dict[str, _Kind]] = {
     "scatter": {"x": "axis", "y": "axis", "hue": "category"},
     "line": {"x": "axis", "y": "axis", "hue": "category", "group": "category"},
@@ -53,8 +55,7 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
     },
     "histogram": {
         "samples": "numeric", "bin_lower": "numeric", "bin_upper": "numeric",
-        "bin_height": "numeric", "kde_x": "numeric", "kde_y": "numeric",
-        "rug_x": "numeric", "rug_baseline": "numeric", "rug_top": "numeric",
+        "bin_height": "numeric",
     },
     "stacked_bar": {"category": "category", "value": "numeric", "series": "category"},
     "stacked_horizontal_bar": {
@@ -65,10 +66,7 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
     "raincloud": {
         "category": "category", "value": "numeric", "series": "category",
         "q1": "numeric", "median": "numeric", "q3": "numeric",
-        "density_category": "category", "density_y": "numeric",
-        "normalized_width": "numeric", "point_category": "category",
-        "point_y": "numeric", "normalized_strip": "numeric",
-        "hue": "category", "density_hue": "category", "point_hue": "category",
+        "hue": "category",
     },
     "regression": {"x": "numeric", "y": "numeric"},
     "beeswarm": {"category": "category", "value": "numeric", "color": "numeric"},
@@ -78,8 +76,6 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
 _WIDE_OPTIONS = ("by_row_position", "by_column_name", "numeric_only")
 _UNSUPPORTED_OPTIONS: dict[str, tuple[str, ...]] = {
     "heatmap": ("grid",),
-    "histogram": ("kde_data", "rug_data"),
-    "raincloud": ("density_data", "point_data"),
 }
 
 
@@ -183,11 +179,25 @@ def prepare(
         key for key in roles if key in ("x", "y", "value")
         or signature.parameters[key].default is inspect.Parameter.empty
     }
-    if "samples" in roles and not options.keys() & {
-        "samples", "estimate", "bin_lower", "bin_upper", "bin_height",
-    }:
+    if "samples" in roles and not options.keys() & {"samples", "estimate"}:
         implicit.update({"samples", "estimate"} & roles.keys())
     implicit.difference_update(options)
+    # Even an incomplete geometry request must reach the constructor
+    # without inherited samples masking its missing-component diagnostic.
+    if name == "histogram" and (
+        options.keys() & {
+            "bin_lower", "bin_upper", "bin_height", "bin_stat", "kde_x", "kde_y",
+            "rug_x", "rug_baseline", "rug_top",
+        }
+        or options.get("value_dimension") is not None
+        or options.get("height_dimension") is not None
+    ):
+        implicit.discard("samples")
+    if name == "raincloud" and options.keys() & {
+        "q1", "median", "q3", "density_category", "density_y", "normalized_width",
+        "point_category", "point_y", "normalized_strip",
+    }:
+        implicit.discard("value")
 
     def projected(panel: "PanelData") -> "Plot":
         from .data import DataRole

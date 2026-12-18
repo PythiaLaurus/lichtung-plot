@@ -23,11 +23,12 @@ use super::{
     collection::CategoryRequest,
     declaration::{Group, Inputs},
     keys::{selector_shape, SELECTOR_FIELDS},
+    panel::{component_domain, PanelRecipe},
     plot_input::{read_duration_unit, resolve_axis, DURATION_UNITS},
     resolve::{DataReference, Resolver},
     schema::{self as grammar, Schema},
     source::{item_value, BINDING_REFERENCE_FIELDS},
-    BindingRequirement, BindingValueType, Recipe, RECIPE_VERSION,
+    BindingRequirement, BindingSelector, BindingValueType, Recipe, RECIPE_VERSION,
 };
 
 choice!(PanelRole {X=>"x", Y=>"y", Value=>"value", Data=>"data"});
@@ -79,10 +80,18 @@ const INPUTS: &[grammar::Field] = &[
 const DRAW: &[grammar::Field] = &[
     grammar::custom("recipe", true, |ctx| grammar::record(ctx, INNER)),
     grammar::custom("bind", true, |ctx| {
-        grammar::dictionary(ctx.reference::<PanelRole>())
+        grammar::dictionary(grammar::one_of([
+            ctx.reference::<PanelRole>(),
+            grammar::group(ctx, COMPONENT),
+        ]))
     }),
     grammar::custom("fields", false, |ctx| fields_schema(ctx, true)),
 ];
+const COMPONENT: &[grammar::Field] = &[grammar::custom(
+    "values",
+    true,
+    DataReference::vector_schema,
+)];
 const INDEPENDENT: &[grammar::Field] = &[grammar::custom(
     "plot",
     true,
@@ -199,7 +208,7 @@ pub(crate) struct DrawBlueprint(DrawSource);
 enum DrawSource {
     Plot(Box<PlotBlueprint>),
     Projected {
-        draw: PanelDraw,
+        draw: PanelRecipe<BindingRequirement>,
         fields: Vec<Scalar>,
     },
 }
@@ -256,7 +265,9 @@ impl Projection {
                     "if":{"properties":{"kind":{"const":"estimate_status"}}},
                     "else":{"properties":{"values":DataReference::vector_schema(ctx)}}
                 }},
-                "bind":grammar::dictionary(grammar::choices(roles))
+                "bind":grammar::dictionary(json!({
+                    "if":{"type":"string"}, "then":grammar::choices(roles)
+                }))
             }}),
         )
     }
@@ -293,22 +304,16 @@ impl DrawBlueprint {
             &mut inputs.bindings,
         )
         .map_err(|e| e.with_prefix(path))?;
-        let draw = read_draw(group.fields).map_err(|e| e.with_prefix(path))?;
         let fallback = group.binding().map(str::to_owned);
-        let fields = read_fields(
-            group.fields,
-            path,
-            fallback.as_deref(),
-            inputs,
-            domain,
-            true,
-        )?;
+        let fields = group.fields;
+        let draw = read_draw(fields, path, inputs).map_err(|e| e.with_prefix(path))?;
+        let fields = read_fields(fields, path, fallback.as_deref(), inputs, domain, true)?;
         Ok(Self(DrawSource::Projected { draw, fields }))
     }
 
     fn require_projection(&self, projection: Projection, path: &str) -> Result<()> {
         if let DrawSource::Projected { draw, .. } = &self.0 {
-            for (name, role) in draw.recipe_bindings() {
+            for (name, role) in &draw.bindings {
                 if matches!(
                     (projection, role),
                     (Projection::Value, PanelRole::X | PanelRole::Y)
@@ -332,7 +337,23 @@ impl DrawBlueprint {
                         .into_panel_draw(),
                 )
             }
-            DrawSource::Projected { mut draw, fields } => {
+            DrawSource::Projected { draw, fields } => {
+                let mut independent = Vec::new();
+                for (name, req) in draw.independent {
+                    let column = match req.value_type() {
+                        BindingValueType::Numeric => PanelColumn::Numeric(req.numeric(resolver)?),
+                        BindingValueType::Category => {
+                            PanelColumn::Category(req.category(resolver)?)
+                        }
+                        _ => unreachable!("geometry vector"),
+                    };
+                    independent.push((name, column));
+                }
+                let mut draw = PanelDraw::from_recipe(PanelRecipe {
+                    recipe: draw.recipe,
+                    bindings: draw.bindings,
+                    independent,
+                });
                 for field in fields {
                     let column = field.build(resolver)?;
                     draw.attach(field.selector, column);
@@ -360,20 +381,30 @@ impl DrawBlueprint {
             table.insert("plot", value);
             return Ok(table.into());
         }
-        let recipe = draw.get_recipe().ok_or_else(|| {
+        let recipe = draw.panel_recipe().ok_or_else(|| {
             invalid(format!(
                 "{path}: a function cannot be captured as a portable panel recipe"
             ))
         })?;
-        draw.recipe_requirements()
-            .map_err(|e| e.with_prefix(path))?;
+        recipe.requirements().map_err(|e| e.with_prefix(path))?;
         let mut bind = InlineTable::new();
-        for (name, role) in draw.recipe_bindings() {
+        for (name, role) in &recipe.bindings {
             bind.insert(name, role.encode());
+        }
+        for (name, column) in &recipe.independent {
+            let field = format!("{path}.bind.{}.values", toml_edit::Key::new(name));
+            let values = match column {
+                PanelColumn::Numeric(v) => ctx.numeric(v, name, &field)?,
+                PanelColumn::Category(v) => ctx.category(v, name, &field)?,
+                _ => unreachable!("geometry vector"),
+            };
+            let mut component = InlineTable::new();
+            component.insert("values", values);
+            bind.insert(name, component.into());
         }
         table.insert(
             "recipe",
-            capture_inner(recipe, &bind).map_err(|e| e.with_prefix(path))?,
+            capture_inner(&recipe.recipe, &bind).map_err(|e| e.with_prefix(path))?,
         );
         table.insert("bind", bind.into());
         capture_fields(&mut table, draw.fields(), path, ctx, None)?;
@@ -404,7 +435,11 @@ fn capture_inner(recipe: &Recipe, bind: &InlineTable) -> Result<Value> {
     Ok(inner.into())
 }
 
-fn read_draw(fields: &dyn TableLike) -> Result<PanelDraw> {
+fn read_draw(
+    fields: &dyn TableLike,
+    path: &str,
+    inputs: &mut Inputs,
+) -> Result<PanelRecipe<BindingRequirement>> {
     let inner = grammar::record_fields(
         fields
             .get("recipe")
@@ -433,15 +468,49 @@ fn read_draw(fields: &dyn TableLike) -> Result<PanelDraw> {
         bindings,
         warnings,
     };
-    let mut draw = PanelDraw::recipe(&recipe);
+    let mut draw = PanelRecipe::new(recipe);
     let bind = fields
         .get("bind")
         .and_then(Item::as_table_like)
         .ok_or_else(|| invalid("panel draw requires a bind table"))?;
     for (name, role) in bind.iter() {
-        draw = draw.bind(name, PanelRole::decode(role, None)?)?;
+        if role.is_str() {
+            draw.bind(name.to_owned(), PanelRole::decode(role, None)?)?;
+            continue;
+        }
+        // The inner declaration determines both the type and the row
+        // relation. An outer vector cannot replace an arbitrary panel role.
+        let invalid_component = || {
+            invalid(format!(
+                "bind {name:?} requires a single independent geometry vector"
+            ))
+        };
+        let [req] = draw
+            .recipe
+            .bindings()
+            .iter()
+            .find(|b| b.name() == name)
+            .ok_or_else(invalid_component)?
+            .requirements()
+        else {
+            return Err(invalid_component());
+        };
+        let domain = component_domain(req.role()).ok_or_else(invalid_component)?;
+        if !req.is_direct() || req.selector() != &BindingSelector::Whole {
+            return Err(invalid_component());
+        }
+        let mut group = Group::new(
+            role,
+            &grammar::names(COMPONENT),
+            format!("{path}.bind.{}", toml_edit::Key::new(name)),
+            format!("{path}.{domain}.rows"),
+            None,
+            &mut inputs.bindings,
+        )?;
+        draw.independent
+            .push((name.to_owned(), group.required("values", req.value_type())?));
     }
-    draw.recipe_requirements()?;
+    draw.requirements()?;
     Ok(draw)
 }
 

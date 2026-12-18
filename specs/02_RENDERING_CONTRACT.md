@@ -156,6 +156,9 @@ strings, retaining within-group input order and original point rows for
 observation alpha. Nullable columns preserve validity, but supplied geometry
 requires present finite values. Private prepared marks/groups are operation
 results; the supplied geometry getters retain original native columns.
+For a mapped constructor, validate the supplied geometry against each
+panel's actual bins or summary. A density or point group absent from that
+summary is still an error; do not filter or recompute component data.
 Sampled violin/raincloud retain the nominal 64-node shared support and closing
 seams. At a narrow representable support, repeated rounded coordinates are
 omitted; when a group's interior densities all underflow to zero, additional

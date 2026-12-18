@@ -1,4 +1,6 @@
 //! Explicit substitutions into a Full Plot's existing binding graph.
+use std::sync::Arc;
+
 use crate::{
     data::{
         AxisValueType, DataRole, PanelColumn, PanelData, PanelInputs, PanelRole, RawKey,
@@ -14,9 +16,17 @@ use super::{
 };
 
 #[derive(Clone)]
-pub(crate) struct PanelRecipe {
-    pub(crate) recipe: Recipe,
+pub(crate) struct PanelRecipe<T = PanelColumn> {
+    pub(crate) recipe: Arc<Recipe>,
     pub(crate) bindings: Vec<(String, PanelRole)>,
+    pub(super) independent: Vec<(String, T)>,
+}
+
+// These groups have their own row axes even if their lengths happen to
+// agree with the bins or summary. Match the direct Plot input only.
+pub(super) fn component_domain(role: &str) -> Option<&str> {
+    let (domain, _) = role.strip_prefix("plot.input.geometry.")?.split_once('.')?;
+    matches!(domain, "kde" | "rug" | "density" | "points").then_some(domain)
 }
 
 impl PanelRole {
@@ -41,11 +51,12 @@ pub(super) fn validate_child(plot: &toml_edit::Item) -> Result<PlotKind> {
     plot_kind(kind)
 }
 
-impl PanelRecipe {
-    pub(crate) fn new(recipe: &Recipe) -> Self {
+impl<T> PanelRecipe<T> {
+    pub(crate) fn new(recipe: Recipe) -> Self {
         Self {
-            recipe: recipe.clone(),
+            recipe: Arc::new(recipe),
             bindings: Vec::new(),
+            independent: Vec::new(),
         }
     }
 
@@ -58,7 +69,7 @@ impl PanelRecipe {
         {
             return Err(invalid(format!("unknown panel recipe binding {name:?}")));
         }
-        if self.role(&name).is_some() {
+        if self.role(&name).is_some() || self.has_component(&name) {
             return Err(invalid(format!("duplicate panel recipe binding {name:?}")));
         }
         self.bindings.push((name, role));
@@ -70,6 +81,10 @@ impl PanelRecipe {
             .iter()
             .find(|(key, _)| key == name)
             .map(|(_, role)| *role)
+    }
+
+    fn has_component(&self, name: &str) -> bool {
+        self.independent.iter().any(|(key, _)| key == name)
     }
 
     pub(crate) fn requirements(&self) -> Result<Vec<(PanelRole, &BindingRequirement)>> {
@@ -85,6 +100,9 @@ impl PanelRecipe {
         // Adopt only the nearest explicit replacement, never a file default.
         let mut result = Vec::new();
         for binding in self.recipe.bindings() {
+            if self.has_component(binding.name()) {
+                continue;
+            }
             let role = self.role(binding.name());
             if role.is_none()
                 && binding
@@ -99,7 +117,7 @@ impl PanelRecipe {
                 if requirement
                     .binding_path()
                     .skip(1)
-                    .any(|name| self.role(name).is_some())
+                    .any(|name| self.role(name).is_some() || self.has_component(name))
                 {
                     continue;
                 }
@@ -123,6 +141,25 @@ impl PanelRecipe {
             }
         }
         Ok(result)
+    }
+}
+
+impl PanelRecipe {
+    pub(crate) fn constructor(plot: &Plot) -> Result<Self> {
+        let mut capture = super::capture::Capture::new();
+        capture.constructor = Some(Vec::new());
+        let input = plot.description().capture_recipe(&mut capture, "plot")?;
+        let independent = capture.constructor.take().expect("constructor capture");
+        let mut draw = Self::new(Recipe::from_capture("plot", input, capture)?);
+        draw.independent = independent;
+        draw.bindings = draw
+            .recipe
+            .bindings()
+            .iter()
+            .filter(|binding| !draw.has_component(binding.name()))
+            .map(|binding| (binding.name().to_owned(), PanelRole::Data))
+            .collect();
+        Ok(draw)
     }
 
     pub(crate) fn validate_inputs(&self, base: &PanelInputs) -> Result<()> {
@@ -208,6 +245,9 @@ impl PanelRecipe {
     pub(crate) fn build(&self, panel: &PanelData) -> Result<Plot> {
         let mut inputs = Bindings::new();
         inputs.panel_only = true;
+        for (name, column) in &self.independent {
+            inputs = inputs.bind(name.as_str(), column)?;
+        }
         for (name, role) in &self.bindings {
             inputs = if let Some(position) = role.positional() {
                 inputs.bind(name.as_str(), panel.column(position.into())?.0)?
@@ -224,6 +264,11 @@ fn check_selection(
     role: PanelRole,
     requirement: &BindingRequirement,
 ) -> Result<()> {
+    if let Some(domain) = component_domain(requirement.role()) {
+        return Err(invalid(format!(
+            "{domain} requires an independent input, not panel role {role:?}"
+        )));
+    }
     let mut vector = role != PanelRole::Data;
     let variables = requirement.value_type() == Type::NumericVariables;
     match requirement.value_type() {

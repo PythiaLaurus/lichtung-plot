@@ -110,10 +110,22 @@ impl PanelDraw {
     /// before mounting; panel draws never fall back to file data.
     #[must_use]
     pub fn recipe(recipe: &Recipe) -> Self {
+        Self::from_recipe(PanelRecipe::new(recipe.clone()))
+    }
+
+    /// Capture a native constructor applied to `PanelInputs::constructor_data`.
+    #[doc(hidden)]
+    pub fn constructor(plot: &Plot) -> Result<Self> {
+        crate::operation::run(&crate::operation::OperationOptions::default(), || {
+            PanelRecipe::constructor(plot).map(Self::from_recipe)
+        })
+    }
+
+    pub(crate) fn from_recipe(recipe: PanelRecipe) -> Self {
         Self {
             fields: Vec::new(),
             declaration: super::InstanceId::new(),
-            factory: Factory::Recipe(Arc::new(PanelRecipe::new(recipe))),
+            factory: Factory::Recipe(Arc::new(recipe)),
         }
     }
 
@@ -155,8 +167,12 @@ impl PanelDraw {
 
     /// Original projected recipe, absent for functions and independent plots.
     pub fn get_recipe(&self) -> Option<&Recipe> {
+        self.panel_recipe().map(|recipe| recipe.recipe.as_ref())
+    }
+
+    pub(crate) fn panel_recipe(&self) -> Option<&PanelRecipe> {
         match &self.factory {
-            Factory::Recipe(recipe) => Some(&recipe.recipe),
+            Factory::Recipe(recipe) => Some(recipe),
             _ => None,
         }
     }

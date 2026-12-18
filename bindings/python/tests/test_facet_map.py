@@ -176,6 +176,43 @@ def test_constructor_draw_reprojects_bootstrap_units_on_full_rebuild():
     assert tuple(root.get_panel(a).data(DataRole.SAMPLING_UNITS)) == ("u", "u")
 
 
+def test_histogram_draw_rebinds_the_curve_without_gathering_parent_slots():
+    bins = pd.DataFrame(dict(g=["a", "b", "a"], lo=[0., 0., 1.], hi=[1., 1., 2.],
+                             h=[1., 2., 3.], rid=[10, 11, 12]))
+    curve = pd.DataFrame(dict(x=[0., 1., 2.], h=[.2, .6, .2]))
+    root = lp.facet_map(bins, row="g", draw=lp.histogram, draw_options={
+        "bin_lower": "lo", "bin_upper": "hi", "bin_height": "h", "bin_stat": "density",
+        "kde_data": curve, "kde_x": "x", "kde_y": "h",
+    })
+    a = PanelPath.root().facet("a")
+    geometry = root.source_rows("rid").get_panel(a).get_geometry()
+    assert geometry.get_bins().bin_height.row_slot(1) == 2
+    _, density = geometry.get_kde().get_precomputed()
+    assert tuple(density) == (.2, .6, .2) and density.row_slot(1) is None
+
+    recipe = root.get_recipe()
+    changed = bins.assign(g=["b", "a", "b"])
+    inputs = {b.name: changed if b.requirements[0].shape == ["faceted.rows"]
+              else curve.assign(h=[.1, .8, .1]) for b in recipe.bindings()}
+    geometry = recipe.build(inputs).get_panel(a).get_geometry()
+    assert tuple(geometry.get_bins().bin_height) == (2.,)
+    assert tuple(geometry.get_kde().get_precomputed()[1]) == (.1, .8, .1)
+
+
+def test_raincloud_draw_on_sample_split_keeps_direct_point_and_density_domains():
+    table = pd.DataFrame(dict(g=["a", "b"], c=["x", "x"], m=[1., 2.]))
+    split = lp.raincloud(table, category="c", value="m").facet_row("g")
+    root = split.map_facets(lp.raincloud, draw_options={
+        "category": "c", "q1": [0., 1.], "median": "m", "q3": [2., 3.],
+        "density_category": ["x"] * 3, "density_y": [0., 1., 3.], "normalized_width": [0., 1., 0.],
+        "point_category": ["x", "x"], "point_y": [1., 2.], "normalized_strip": [.1, .2],
+    })
+    geometry = root.get_panel(PanelPath.root().facet("b")).get_geometry()
+    assert tuple(geometry.median) == (2.,)
+    assert tuple(geometry.density_y) == (0., 1., 3.)
+    assert tuple(geometry.point_y) == (1., 2.) and geometry.point_y.row_slot(0) is None
+
+
 def test_draw_options_conversion_cannot_overwrite_a_nested_edit():
     table = pd.DataFrame(dict(g=["a", "a"], t=[1., 2.], v=[3., 4.]))
     root = lp.facet_map(table, row="g", draw=lp.line, draw_options={"x": "t", "y": "v"})
