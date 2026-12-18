@@ -3,17 +3,18 @@
 use toml_edit::{InlineTable, Item, TableLike, Value};
 
 use crate::{
-    data::LabelValues,
+    data::{ExactInteger, LabelValues},
     elements::{point_labels::BoundLabels, PointLabels},
     recipe::{
         capture::Capture,
-        codec::{field, invalid, Encode, TryEncode, Writer},
+        codec::{choice, field, invalid, Codec, Encode, TryEncode, Writer},
         declaration::{BindingRequirement, BindingValueType, Group},
         resolve::{DataReference, Resolver},
         schema::{self as grammar, Schema},
         style::prose,
     },
-    text::TextLayout,
+    style::{ArrowStyle, Stroke, StyleOverride},
+    text::{LabelRepel, RepelDirection, RepelFailure, TextLayout},
     Color, Result, TextSyntax,
 };
 
@@ -26,6 +27,7 @@ const FIELDS: &[grammar::Field] = &[
     grammar::optional::<TextLayout>("layout"),
     COLOR,
     ALPHA,
+    REPEL,
 ];
 
 const COLOR: grammar::Field = grammar::optional::<Color>("color");
@@ -34,11 +36,171 @@ const ALPHA: grammar::Field = grammar::custom(
     false,
     |_| serde_json::json!({"type":"number","minimum":0,"maximum":1}),
 );
+const REPEL: grammar::Field = grammar::optional::<LabelRepel>("repel");
 const APPEARANCE: &[grammar::Field] = &[
     grammar::custom("layout", false, prose::layout_schema),
     COLOR,
     ALPHA,
+    REPEL,
 ];
+
+choice!(RepelDirection { Both=>"both", X=>"x", Y=>"y" });
+choice!(RepelFailure { Error=>"error", Hide=>"hide" });
+
+fn exact_integer_schema(ctx: &mut Schema, minimum: u64) -> serde_json::Value {
+    let pattern = if minimum > 0 {
+        "^\\+?[1-9][0-9_]*$"
+    } else {
+        "^\\+?[0-9][0-9_]*$"
+    };
+    grammar::with(
+        ctx.reference::<ExactInteger>(),
+        serde_json::json!({
+            "if": { "type": "integer" },
+            "then": { "minimum": minimum, "maximum": u64::MAX },
+            "else": {
+                "properties": {
+                    "integer": { "pattern": pattern }
+                }
+            }
+        }),
+    )
+}
+
+fn positive_iterations_schema(ctx: &mut Schema) -> serde_json::Value {
+    exact_integer_schema(ctx, 1)
+}
+
+const REPEL_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<RepelDirection>("direction"),
+    grammar::custom(
+        "box_padding_px",
+        false,
+        |_| serde_json::json!({"type":"number","minimum":0}),
+    ),
+    grammar::custom(
+        "point_padding_px",
+        false,
+        |_| serde_json::json!({"type":"number","minimum":0}),
+    ),
+    grammar::custom(
+        "min_leader_px",
+        false,
+        |_| serde_json::json!({"type":"number","minimum":0}),
+    ),
+    grammar::custom("max_iterations", false, positive_iterations_schema),
+    grammar::custom("seed", false, |ctx| exact_integer_schema(ctx, 0)),
+    grammar::custom("max_overlaps", false, |ctx| exact_integer_schema(ctx, 0)),
+    grammar::optional::<RepelFailure>("failure"),
+    grammar::custom("leader", false, |ctx| {
+        grammar::any_of([grammar::literal(false), ctx.reference::<Stroke>()])
+    }),
+    grammar::optional::<ArrowStyle>("leader_arrow"),
+];
+
+impl TryEncode for LabelRepel {
+    fn try_encode(&self, mut writer: Writer<'_>) -> Result<Value> {
+        self.validate()?;
+        let mut fields = InlineTable::new();
+        fields.insert("direction", self.get_direction().encode());
+        fields.insert("box_padding_px", self.get_box_padding_px().encode());
+        fields.insert("point_padding_px", self.get_point_padding_px().encode());
+        fields.insert("min_leader_px", self.get_min_leader_px().encode());
+        fields.insert("max_iterations", self.get_max_iterations().encode());
+        fields.insert("seed", ExactInteger::from(self.get_seed()).encode());
+        if let Some(overlaps) = self.get_max_overlaps() {
+            fields.insert("max_overlaps", overlaps.encode());
+        }
+        fields.insert("failure", self.get_failure().encode());
+        match self.get_leader() {
+            StyleOverride::Inherited => {}
+            StyleOverride::Disabled => {
+                fields.insert("leader", Value::from(false));
+            }
+            StyleOverride::Set(stroke) => {
+                fields.insert(
+                    "leader",
+                    stroke.encode_field(writer.as_deref_mut(), "leader")?,
+                );
+            }
+        }
+        if let Some(arrow) = self.get_leader_arrow() {
+            fields.insert("leader_arrow", arrow.encode_field(writer, "leader_arrow")?);
+        }
+        Ok(fields.into())
+    }
+}
+
+impl Codec for LabelRepel {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::with(
+            grammar::record(ctx, REPEL_FIELDS),
+            serde_json::json!({
+                "if": {
+                    "properties": { "leader": { "const": false } },
+                    "required": ["leader"]
+                },
+                "then": {
+                    "properties": { "leader_arrow": false }
+                }
+            }),
+        )
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        let fields = grammar::record_fields(item, REPEL_FIELDS)?;
+        let mut policy = LabelRepel::default();
+        if fields.contains_key("direction") {
+            policy = policy.direction(field(fields, "direction", None)?);
+        }
+        if fields.contains_key("box_padding_px") {
+            policy = policy.box_padding_px(field(fields, "box_padding_px", None)?)?;
+        }
+        if fields.contains_key("point_padding_px") {
+            policy = policy.point_padding_px(field(fields, "point_padding_px", None)?)?;
+        }
+        if fields.contains_key("min_leader_px") {
+            policy = policy.min_leader_px(field(fields, "min_leader_px", None)?)?;
+        }
+        if fields.contains_key("max_iterations") {
+            let iterations: usize = field(fields, "max_iterations", None)?;
+            policy = policy
+                .max_iterations(iterations)
+                .map_err(|error| error.with_prefix("max_iterations"))?;
+        }
+        if fields.contains_key("seed") {
+            let seed: ExactInteger = field(fields, "seed", None)?;
+            let seed = seed
+                .to_u128()
+                .and_then(|value| u64::try_from(value).ok())
+                .ok_or_else(|| invalid("seed must be an unsigned 64-bit integer"))
+                .map_err(|error| error.with_prefix("seed"))?;
+            policy = policy.seed(seed);
+        }
+        if fields.contains_key("max_overlaps") {
+            let overlaps: usize = field(fields, "max_overlaps", None)?;
+            policy = policy.max_overlaps(Some(overlaps));
+        }
+        if fields.contains_key("failure") {
+            policy = policy.failure(field(fields, "failure", None)?);
+        }
+        if let Some(value) = fields.get("leader") {
+            policy = match value.as_bool() {
+                Some(false) => policy.leader(StyleOverride::Disabled),
+                Some(true) => return Err(invalid("leader must be false or a stroke table")),
+                None => policy.leader(StyleOverride::Set(
+                    Stroke::decode(value, None).map_err(|error| error.with_prefix("leader"))?,
+                )),
+            };
+        }
+        if fields.contains_key("leader_arrow") {
+            let arrow: ArrowStyle = field(fields, "leader_arrow", None)?;
+            policy = policy.leader_arrow(Some(arrow));
+        }
+        policy.validate()?;
+        Ok(policy)
+    }
+}
 
 pub(super) fn style_schema(ctx: &mut Schema) -> serde_json::Value {
     ctx.named("PointLabelStyle", |ctx| grammar::record(ctx, APPEARANCE))
@@ -102,6 +264,10 @@ fn appearance(fields: &dyn TableLike) -> Result<PointLabels> {
             .alpha(field(fields, "alpha", None)?)
             .map_err(|e| e.with_prefix("alpha"))?;
     }
+    if fields.contains_key("repel") {
+        let policy: LabelRepel = field(fields, "repel", None)?;
+        options = options.repel(policy);
+    }
     Ok(options)
 }
 
@@ -126,6 +292,9 @@ pub(super) fn capture_style(fields: &mut InlineTable, options: &PointLabels) -> 
         );
     }
     write_paint(&mut style, options);
+    if let Some(policy) = options.get_repel() {
+        style.insert("repel", policy.encode_field(None, "labels_at.repel")?);
+    }
     if !style.is_empty() {
         fields.insert("labels_at", style.into());
     }
@@ -159,7 +328,7 @@ pub(super) fn apply_style(
     if let Some(syntax) = labels.options.get_syntax() {
         style = style.syntax(syntax);
     }
-    labels.options = style.repel(labels.options.get_repel().cloned());
+    labels.options = style;
     Ok(())
 }
 
@@ -186,18 +355,13 @@ impl Pending {
 pub(super) fn capture(
     labels: &BoundLabels,
     context: &mut Capture,
-    writer: Writer<'_>,
+    mut writer: Writer<'_>,
     path: &str,
     role: &str,
 ) -> Result<Value> {
     if labels.standalone {
         return Err(invalid(format!(
             "{path}.labels_at cannot encode a standalone label collection"
-        )));
-    }
-    if labels.options.get_repel().is_some() {
-        return Err(invalid(format!(
-            "{path}.labels_at.repel cannot be saved in a recipe yet"
         )));
     }
     let field = format!("{path}.labels_at.values");
@@ -217,10 +381,16 @@ pub(super) fn capture(
     if let Some(layout) = options.get_layout() {
         fields.insert(
             "layout",
-            layout.encode_field(writer, &format!("{path}.labels_at.layout"))?,
+            layout.encode_field(writer.as_deref_mut(), &format!("{path}.labels_at.layout"))?,
         );
     }
     write_paint(&mut fields, options);
+    if let Some(policy) = options.get_repel() {
+        fields.insert(
+            "repel",
+            policy.encode_field(writer, &format!("{path}.labels_at.repel"))?,
+        );
+    }
     Ok(fields.into())
 }
 

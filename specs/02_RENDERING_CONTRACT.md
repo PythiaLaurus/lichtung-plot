@@ -808,8 +808,15 @@ Scatter and supplemental PointLayer retain the original data, training
 domains, optional label values, source rows and local edits. Leader, arrow,
 frame and text use a single observation selection for picking and frozen
 extraction. Re-layout solves against the new projection; replay of an
-Output or extracted member retains its actual CSS geometry. Recipe capture
-rejects unrepresentable repel declarations and custom label leader roles.
+Output or extracted member retains its actual CSS geometry. Full recipes
+retain the declared repel policy and label source; Style retains only the
+visual request without scientific values. Neither stores solved boxes,
+displacements, conflicts or leader paths. The policy records direction,
+finite nonnegative paddings and minimum leader length, positive iteration
+limit, exact nonnegative seed and overlap threshold, failure policy,
+inherited/disabled/complete Stroke leader and optional ArrowStyle. Capture
+rejects callback or pathless tile leaders and malformed combinations instead
+of dropping them.
 
 PointLayer legend_label accepts Text. Its source tree identifies the layer
 independently of block style and layout. For literal categorical names,

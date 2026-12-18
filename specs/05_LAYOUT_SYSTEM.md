@@ -891,14 +891,14 @@ path; `Text::outline` and `Output::text_outline` never include it.
 Frame tile elements must be callback-free. Full and Style declarations, and
 Canvas Layout declarations where layouts are retained, preserve
 TextLayout.frame as frame={shape="square"|"round"|"pill", radius_px?,
-padding?, fill?, stroke?} and the complete
-AnnotationTheme.text_frame={padding, fill, stroke} role. An omitted fill or
-stroke inherits the host role, explicit false disables it, and a complete
-Paint or Stroke is retained recursively; omitted padding inherits while
-explicit zero insets remain distinct. A round frame carries its authored
-nonnegative radius_px. Path labels reject frames in declarations and local
-edits, and nonportable tile paints or callbacks fail extraction instead of
-dropping the paint.
+padding?, fill?, stroke?} and the complete AnnotationTheme.text_frame and
+independent AnnotationTheme.label_leader roles. An omitted fill or stroke
+inherits the host role, explicit false disables it, and a complete Paint or
+Stroke is retained recursively; omitted padding inherits while explicit zero
+insets remain distinct. A round frame carries its authored nonnegative
+radius_px. Path labels reject frames in declarations and local edits, and
+nonportable tile paints or callbacks fail extraction instead of dropping
+the paint.
 
 ### Observation Label Clearance
 
@@ -927,7 +927,12 @@ values with the actual member reference, original slot and optional row ID,
 anchor, final bounds, displacement, optional leader endpoints, hidden reason
 and `LabelConflict` records with the opposing reference, obstacle bounds
 and intersection of the clearance envelopes. Coordinates use the report's top-down page
-CSS pixels. Missing values have no label occurrence.
+CSS pixels. Missing values have no label occurrence. Full declarations
+retain the authored policy and label source, while Style retains only the
+visual request; both preserve inherited or explicit leader/disabled state
+and never serialize those solved boxes, displacements, conflicts or leader
+paths. Rebuilding solves against the new panel, projection, obstacle set and
+inherited `AnnotationTheme::label_leader`.
 
 ### Fixed Inline Formula Graphics
 

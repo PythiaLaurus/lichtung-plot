@@ -6,6 +6,7 @@ mod configuration;
 mod definitions;
 mod faceted;
 mod formulas;
+mod labels;
 mod marginal;
 mod matrix;
 mod outlines;

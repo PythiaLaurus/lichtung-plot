@@ -1250,30 +1250,47 @@ fn read_curve(t: &dyn TableLike) -> Result<CurveShape> {
     Ok(shape)
 }
 
-fn encode_arrow(a: ArrowStyle) -> Value {
-    let mut t = InlineTable::new();
-    t.insert("ends", Value::from(a.get_ends().as_str()));
-    t.insert("head", Value::from(a.get_head().as_str()));
-    t.insert("length", a.get_length_px().encode());
-    t.insert("width", a.get_width_px().encode());
-    Value::from(t)
+impl Encode for ArrowStyle {
+    fn encode(&self) -> Value {
+        let mut t = InlineTable::new();
+        t.insert("ends", Value::from(self.get_ends().as_str()));
+        t.insert("head", Value::from(self.get_head().as_str()));
+        t.insert("length", self.get_length_px().encode());
+        t.insert("width", self.get_width_px().encode());
+        Value::from(t)
+    }
 }
 
-fn decode_arrow(item: &Item) -> Result<ArrowStyle> {
-    let t = table(item, &["ends", "head", "length", "width"])?;
-    let ends = ArrowEnds::parse_str(str_field(t, "ends")?)?;
-    let head = ArrowHead::parse_str(str_field(t, "head")?)?;
-    let length = num(
-        t.get("length")
-            .ok_or_else(|| invalid("arrow missing length"))?,
-        "length",
-    )?;
-    let width = num(
-        t.get("width")
-            .ok_or_else(|| invalid("arrow missing width"))?,
-        "width",
-    )?;
-    ArrowStyle::new(head, ends, length, width)
+impl Codec for ArrowStyle {
+    fn schema(_: &mut Schema) -> serde_json::Value {
+        let size = serde_json::json!({ "type": "number", "exclusiveMinimum": 0.0 });
+        grammar::object(
+            [
+                ("ends", grammar::choices(&["end", "start", "both"])),
+                ("head", grammar::choices(&["none", "open", "filled"])),
+                ("length", size.clone()),
+                ("width", size),
+            ],
+            &["ends", "head", "length", "width"],
+        )
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        let t = table(item, &["ends", "head", "length", "width"])?;
+        let ends = ArrowEnds::parse_str(str_field(t, "ends")?)?;
+        let head = ArrowHead::parse_str(str_field(t, "head")?)?;
+        let length = num(
+            t.get("length")
+                .ok_or_else(|| invalid("arrow missing length"))?,
+            "length",
+        )?;
+        let width = num(
+            t.get("width")
+                .ok_or_else(|| invalid("arrow missing width"))?,
+            "width",
+        )?;
+        ArrowStyle::new(head, ends, length, width)
+    }
 }
 
 // ── ScaleRef & ScaleGroup (shared between Plot and Canvas recipes) ───────────
@@ -2632,7 +2649,7 @@ fn capture_element_body(
         );
     }
     if let Some(ar) = el.arrow {
-        t.insert("arrow", encode_arrow(ar));
+        t.insert("arrow", ar.encode());
     }
     if let Some(tf) = &el.transform {
         t.insert("transform", encode_transform(tf));
@@ -3494,7 +3511,7 @@ fn read_element_template(
         el.path_effects = decode_path_effects(pe)?;
     }
     if let Some(ar) = t.get("arrow") {
-        el.arrow = Some(decode_arrow(ar)?);
+        el.arrow = Some(ArrowStyle::decode(ar, None)?);
     }
     if let Some(tf) = t.get("transform") {
         el.transform = Some(decode_transform(tf)?);
@@ -4114,7 +4131,7 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
             ("point_radius", num_val.clone()),
             ("point_outline", serde_json::json!({})),
             ("path_effects", serde_json::json!({ "type": "array" })),
-            ("arrow", serde_json::json!({ "type": "object" })),
+            ("arrow", ctx.reference::<ArrowStyle>()),
             ("opacity", num_val.clone()),
             ("blend", serde_json::json!({ "type": "string" })),
             ("isolation", serde_json::json!({ "type": "string" })),
@@ -6113,7 +6130,7 @@ fn encode_local_record(
         t.insert("body_width", v.encode());
     }
     if let Some(ar) = rec.arrow {
-        t.insert("arrow", encode_arrow(ar));
+        t.insert("arrow", ar.encode());
     }
     if let Some(v) = rec.bracket_depth_px {
         t.insert("bracket_depth_px", v.encode());
@@ -6422,7 +6439,7 @@ fn decode_local_record<'a>(
                 fields.push(F::BodyWidth);
             }
             "arrow" => {
-                rec.arrow = Some(decode_arrow(v)?);
+                rec.arrow = Some(ArrowStyle::decode(v, None)?);
                 fields.push(F::Arrow);
             }
             "bracket_depth_px" => {

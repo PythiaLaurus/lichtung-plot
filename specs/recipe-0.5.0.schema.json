@@ -590,6 +590,40 @@
         }
       ]
     },
+    "ArrowStyle": {
+      "additionalProperties": false,
+      "properties": {
+        "ends": {
+          "enum": [
+            "end",
+            "start",
+            "both"
+          ]
+        },
+        "head": {
+          "enum": [
+            "none",
+            "open",
+            "filled"
+          ]
+        },
+        "length": {
+          "exclusiveMinimum": 0.0,
+          "type": "number"
+        },
+        "width": {
+          "exclusiveMinimum": 0.0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "ends",
+        "head",
+        "length",
+        "width"
+      ],
+      "type": "object"
+    },
     "AttachedGuideStyles": {
       "items": {
         "additionalProperties": false,
@@ -4865,38 +4899,7 @@
       "additionalProperties": false,
       "properties": {
         "arrow": {
-          "additionalProperties": false,
-          "properties": {
-            "ends": {
-              "enum": [
-                "start",
-                "end",
-                "both"
-              ]
-            },
-            "head": {
-              "enum": [
-                "none",
-                "open",
-                "filled"
-              ]
-            },
-            "length": {
-              "exclusiveMinimum": 0,
-              "type": "number"
-            },
-            "width": {
-              "exclusiveMinimum": 0,
-              "type": "number"
-            }
-          },
-          "required": [
-            "ends",
-            "head",
-            "length",
-            "width"
-          ],
-          "type": "object"
+          "$ref": "#/$defs/ArrowStyle"
         },
         "blend": {
           "$ref": "#/$defs/String"
@@ -5828,7 +5831,7 @@
               "$ref": "#/$defs/Anchor"
             },
             "arrow": {
-              "type": "object"
+              "$ref": "#/$defs/ArrowStyle"
             },
             "at": {
               "additionalProperties": false,
@@ -5930,7 +5933,7 @@
               "$ref": "#/$defs/Anchor"
             },
             "arrow": {
-              "type": "object"
+              "$ref": "#/$defs/ArrowStyle"
             },
             "at": {
               "additionalProperties": false,
@@ -6032,7 +6035,7 @@
               "$ref": "#/$defs/Anchor"
             },
             "arrow": {
-              "type": "object"
+              "$ref": "#/$defs/ArrowStyle"
             },
             "at": {
               "additionalProperties": false,
@@ -6146,7 +6149,7 @@
               "$ref": "#/$defs/Anchor"
             },
             "arrow": {
-              "type": "object"
+              "$ref": "#/$defs/ArrowStyle"
             },
             "at": {
               "additionalProperties": false,
@@ -6240,7 +6243,7 @@
               "$ref": "#/$defs/Anchor"
             },
             "arrow": {
-              "type": "object"
+              "$ref": "#/$defs/ArrowStyle"
             },
             "at": {
               "additionalProperties": false,
@@ -6372,7 +6375,7 @@
               "$ref": "#/$defs/f64"
             },
             "arrow": {
-              "type": "object"
+              "$ref": "#/$defs/ArrowStyle"
             },
             "at": {
               "additionalProperties": false,
@@ -6505,7 +6508,7 @@
               "$ref": "#/$defs/Anchor"
             },
             "arrow": {
-              "type": "object"
+              "$ref": "#/$defs/ArrowStyle"
             },
             "asset": {
               "anyOf": [
@@ -6620,7 +6623,7 @@
               "$ref": "#/$defs/Anchor"
             },
             "arrow": {
-              "type": "object"
+              "$ref": "#/$defs/ArrowStyle"
             },
             "at": {
               "additionalProperties": false,
@@ -6726,7 +6729,7 @@
               "$ref": "#/$defs/Anchor"
             },
             "arrow": {
-              "type": "object"
+              "$ref": "#/$defs/ArrowStyle"
             },
             "at": {
               "additionalProperties": false,
@@ -6820,7 +6823,7 @@
               "$ref": "#/$defs/Anchor"
             },
             "arrow": {
-              "type": "object"
+              "$ref": "#/$defs/ArrowStyle"
             },
             "at": {
               "additionalProperties": false,
@@ -6928,7 +6931,7 @@
               "$ref": "#/$defs/Anchor"
             },
             "arrow": {
-              "type": "object"
+              "$ref": "#/$defs/ArrowStyle"
             },
             "at": {
               "additionalProperties": false,
@@ -7026,7 +7029,7 @@
               "$ref": "#/$defs/Anchor"
             },
             "arrow": {
-              "type": "object"
+              "$ref": "#/$defs/ArrowStyle"
             },
             "at": {
               "additionalProperties": false,
@@ -7144,7 +7147,7 @@
           ],
           "properties": {
             "arrow": {
-              "type": "object"
+              "$ref": "#/$defs/ArrowStyle"
             },
             "blend": {
               "type": "string"
@@ -7215,7 +7218,7 @@
               "$ref": "#/$defs/Anchor"
             },
             "arrow": {
-              "type": "object"
+              "$ref": "#/$defs/ArrowStyle"
             },
             "at": {
               "additionalProperties": false,
@@ -7312,7 +7315,7 @@
               "$ref": "#/$defs/Anchor"
             },
             "arrow": {
-              "type": "object"
+              "$ref": "#/$defs/ArrowStyle"
             },
             "at": {
               "additionalProperties": false,
@@ -7462,7 +7465,7 @@
               "$ref": "#/$defs/Anchor"
             },
             "arrow": {
-              "type": "object"
+              "$ref": "#/$defs/ArrowStyle"
             },
             "at": {
               "additionalProperties": false,
@@ -7595,7 +7598,7 @@
               "$ref": "#/$defs/Anchor"
             },
             "arrow": {
-              "type": "object"
+              "$ref": "#/$defs/ArrowStyle"
             },
             "at": {
               "additionalProperties": false,
@@ -7713,7 +7716,7 @@
               "$ref": "#/$defs/Anchor"
             },
             "arrow": {
-              "type": "object"
+              "$ref": "#/$defs/ArrowStyle"
             },
             "at": {
               "additionalProperties": false,
@@ -10971,6 +10974,9 @@
         "estimates": {
           "$ref": "#/$defs/Inherited_EstimateAnnotationGeometry"
         },
+        "label_leader": {
+          "$ref": "#/$defs/Stroke"
+        },
         "panel_text_padding": {
           "$ref": "#/$defs/Insets"
         },
@@ -12256,6 +12262,126 @@
         "last",
         "both"
       ]
+    },
+    "LabelRepel": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "leader": {
+                "const": false
+              }
+            },
+            "required": [
+              "leader"
+            ]
+          },
+          "then": {
+            "properties": {
+              "leader_arrow": false
+            }
+          }
+        }
+      ],
+      "properties": {
+        "box_padding_px": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "direction": {
+          "$ref": "#/$defs/RepelDirection"
+        },
+        "failure": {
+          "$ref": "#/$defs/RepelFailure"
+        },
+        "leader": {
+          "anyOf": [
+            {
+              "const": false
+            },
+            {
+              "$ref": "#/$defs/Stroke"
+            }
+          ]
+        },
+        "leader_arrow": {
+          "$ref": "#/$defs/ArrowStyle"
+        },
+        "max_iterations": {
+          "$ref": "#/$defs/ExactInteger",
+          "allOf": [
+            {
+              "else": {
+                "properties": {
+                  "integer": {
+                    "pattern": "^\\+?[1-9][0-9_]*$"
+                  }
+                }
+              },
+              "if": {
+                "type": "integer"
+              },
+              "then": {
+                "maximum": 18446744073709551615,
+                "minimum": 1
+              }
+            }
+          ]
+        },
+        "max_overlaps": {
+          "$ref": "#/$defs/ExactInteger",
+          "allOf": [
+            {
+              "else": {
+                "properties": {
+                  "integer": {
+                    "pattern": "^\\+?[0-9][0-9_]*$"
+                  }
+                }
+              },
+              "if": {
+                "type": "integer"
+              },
+              "then": {
+                "maximum": 18446744073709551615,
+                "minimum": 0
+              }
+            }
+          ]
+        },
+        "min_leader_px": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "point_padding_px": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "seed": {
+          "$ref": "#/$defs/ExactInteger",
+          "allOf": [
+            {
+              "else": {
+                "properties": {
+                  "integer": {
+                    "pattern": "^\\+?[0-9][0-9_]*$"
+                  }
+                }
+              },
+              "if": {
+                "type": "integer"
+              },
+              "then": {
+                "maximum": 18446744073709551615,
+                "minimum": 0
+              }
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
     },
     "Labels": {
       "additionalProperties": false,
@@ -51830,6 +51956,9 @@
         },
         "layout": {
           "$ref": "#/$defs/VisualTextLayout"
+        },
+        "repel": {
+          "$ref": "#/$defs/LabelRepel"
         }
       },
       "required": [],
@@ -51851,6 +51980,9 @@
         },
         "layout": {
           "$ref": "#/$defs/TextLayout"
+        },
+        "repel": {
+          "$ref": "#/$defs/LabelRepel"
         },
         "syntax": {
           "$ref": "#/$defs/TextSyntax"
@@ -52715,6 +52847,19 @@
           ],
           "type": "object"
         }
+      ]
+    },
+    "RepelDirection": {
+      "enum": [
+        "both",
+        "x",
+        "y"
+      ]
+    },
+    "RepelFailure": {
+      "enum": [
+        "error",
+        "hide"
       ]
     },
     "RootRequest": {

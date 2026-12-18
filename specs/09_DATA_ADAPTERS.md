@@ -1587,9 +1587,22 @@ explicit `syntax`. For native trees use
 This requires `BindingValueType::TextValues`, supplied in memory as
 `data::TextValues`; a file column cannot supply it. Retain an explicit
 `syntax` even here, without parsing native trees. `data::LabelValues` supplies
-the type of its actual variant. Both forms retain optional `layout`, `color`
-and `alpha` independently. Only the reference and requests are saved, never
-row contents or derived display trees.
+the type of its actual variant. Both forms retain optional `layout`, `color`,
+`alpha` and `repel` independently. Only the reference and requests are
+saved, never row contents, derived display trees or solved layout geometry.
+`repel` stores the policy declaration: `direction` (`both`, `x`, `y`),
+finite nonnegative CSS `box_padding_px`, `point_padding_px` and
+`min_leader_px`, positive `max_iterations`, exact nonnegative `seed` and
+optional `max_overlaps`, `failure` (`error`, `hide`), optional
+`leader=false` or complete Stroke, and optional `leader_arrow` ArrowStyle
+(requiring an enabled leader). Omitted fields use native defaults; omitted
+`leader` inherits the effective `AnnotationTheme::label_leader`. Full keeps
+the true original bindings and label source, while Style retains only the
+visual request without scientific values or samples. Capture rejects
+nonportable leader strokes, callbacks and invalid combinations at their field
+instead of dropping them; dashed gap paints and tile-text formula failures
+propagate like other Strokes. Rebuilding original-key selectors and source
+row identities reattaches the same policy to the supplied observations.
 
 Direct vectors normally receive `labels_at` or `points_labels_at` binding
 names, subject to ordinary owner prefixes and collision resolution. The
@@ -2400,7 +2413,10 @@ with `Recipe::style`, including a grid Plot or nested Canvas selected with
 `style_in` by its complete path. Resolve that root's theme through the
 actual ancestors, even when the source is already a style. Descendants
 match local panel names or anchors within the selected branch. This
-projection requires neither the old files nor fonts.
+projection requires neither the old files nor fonts. Theme capture retains
+`annotations.text_frame` and `annotations.label_leader` as complete
+independent roles; nonportable leader strokes or callbacks fail extraction
+before changing any receiver.
 
 Applying a style to an existing owner retains its input snapshots, scientific
 windows, exact ticks, category membership and order, statistical policies,
@@ -2509,12 +2525,15 @@ Reject duplicate addresses, absent owners and incompatible roles. Never
 search for matching display words or use draw order.
 
 `labels_at` applies only to an existing Scatter or supplemental point
-binding. It replaces the group's optional `layout`, `color` and `alpha`
-requests. Omit the group when none was requested. The receiver retains
-its column, syntax, original row IDs, missing values, displayed trees and
-member edits. Per-row text and its fragments belong to the input, even
-when every row looks alike. Literal `labels` cannot satisfy `labels_at`;
-`label_text_layout` is a separate point-layer fallback for either source.
+binding. It replaces the group's optional `layout`, `color`, `alpha` and
+`repel` requests, keeping the receiver's syntax and data direction. Omit the
+group when none was requested; an explicit group without `repel` clears that
+request. The receiver retains its column, original row IDs, missing values,
+displayed trees and member edits. Per-row text and its fragments belong to
+the input, even when every row looks alike. Literal `labels` cannot satisfy
+`labels_at`; `label_text_layout` is a separate point-layer fallback for
+either source. Capture and projection retain the repel policy declaration
+without source observations or solved label geometry.
 
 #### Native element text and local text edits
 

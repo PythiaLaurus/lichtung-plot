@@ -1135,7 +1135,8 @@ record!(try AnnotationTheme {
     waterfall_shelf => get_waterfall_shelf [borrow],
     planning_backdrop => get_planning_backdrop [copy],
     text_frame => get_text_frame [borrow],
-} inherit get_label_leader);
+    label_leader => get_label_leader [borrow],
+});
 
 record!(try StrokeTheme {
     color => get_color [copy],
@@ -1239,17 +1240,9 @@ impl TryEncode for Theme {
         {
             value.insert("preset", Value::from(*name));
         } else {
-            // The unencoded label leader must come from a real preset.
-            let (preset, _) = PRESETS
-                .iter()
-                .find(|(_, preset)| {
-                    self.annotations().get_label_leader()
-                        == preset().annotations().get_label_leader()
-                })
-                .ok_or_else(|| {
-                    invalid("custom annotations.label_leader cannot be saved in a recipe yet")
-                })?;
-            value.insert("preset", Value::from(*preset));
+            // Every component, including both annotation roles, is encoded
+            // below, so any preset can provide the construction baseline.
+            value.insert("preset", Value::from("publication"));
             value.insert("surfaces", self.surfaces().encode());
             value.insert("typography", self.typography().encode());
             value.insert(

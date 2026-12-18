@@ -657,8 +657,14 @@ including quoting and repeated preferences. `annotations.text_frame` retains
 its complete role: `padding` is an Insets value and optional `fill` / `stroke`
 are complete Paint / Stroke values or `false` when absent; a handwritten
 partial override inherits omitted fields and edges from the chosen preset
-before rebuilding the valid role. No visual declaration is inferred from a
-previously published image.
+before rebuilding the valid role. `annotations.label_leader` retains its
+complete independent Stroke (paint, width, pattern, cap, join, miter limit
+and stroke space); omitted subfields use Stroke defaults, and omitted
+annotation roles inherit the selected preset while rebuilding the complete
+Theme. Full preserves both explicit `theme` and `default_theme` slots;
+nonportable leader paints or callbacks fail extraction at the field instead
+of being dropped. No visual declaration is inferred from a previously
+published image.
 
 ## Color Spaces, Named Catalogs, Normalization, And Multi-Component Scales
 

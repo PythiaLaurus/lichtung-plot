@@ -72,8 +72,12 @@ Full 配方保留标签设置与选择器。要换绑 Polars 表，用保留原�
 包含实际 `reference`、`panel`、`row_slot`、`row_id`、`anchor`、可选
 `box_rect`、`offset`、`leader` 路径、`hidden`、`hide_reason`
 （`LabelHideReason`）及 `conflicts`。每条 `LabelConflict` 给出可定位对方的
-`reference`、`obstacle_rect` 和净空包络的 `overlap`。在可移植编码完成前，
-配方捕获会拒绝避碰声明和自定义 `AnnotationTheme.label_leader` 画笔。
+`reference`、`obstacle_rect` 和净空包络的 `overlap`。Full 配方保留避碰规则、
+原标签来源及真实绑定；Style 配方只保留其视觉请求，不携带科学值。Full 配方保留
+完整 Theme 及其 `theme`、`default_theme` 双槽；Style 记录有效根 Theme。两者都
+保留 `AnnotationTheme.text_frame` 与 `AnnotationTheme.label_leader` 两个角色，
+引线按完整 `Stroke` 声明编码，绝不保存求解后的标签框、冲突或引线路径。不可移植的
+画笔、回调或嵌套公式失败与其他描边一样在所属字段报告。
 读出 `DataLabel` 子件后也可独立挂装该标签集合：它保留原锚点和成员，使用新面板，
 但不安装同级数据点。
 

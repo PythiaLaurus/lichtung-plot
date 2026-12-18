@@ -2,8 +2,8 @@
 //! Keep the two PlacePoints and sparse line directives, never the measured path.
 use super::{
     decode_local_record, encode_local_record, field, grammar, insert_curve, invalid, ops, paths,
-    read_curve, record_field_to_edit, Codec, Element, ElementEditField, Encode, InlineTable,
-    Inputs, Item, LinePattern, Resolver, Result, Schema, Value,
+    read_curve, record_field_to_edit, ArrowStyle, Codec, Element, ElementEditField, Encode,
+    InlineTable, Inputs, Item, LinePattern, Resolver, Result, Schema, Value,
 };
 use crate::{
     composition::Placement,
@@ -26,19 +26,6 @@ const CURVE: &[grammar::Field] = &[
     grammar::optional::<bool>("inflect"),
     grammar::custom("space", false, |_| grammar::literal("projected")),
 ];
-
-fn arrow(_: &mut Schema) -> serde_json::Value {
-    let size = json!({"type":"number","exclusiveMinimum":0});
-    grammar::object(
-        [
-            ("ends", grammar::choices(&["start", "end", "both"])),
-            ("head", grammar::choices(&["none", "open", "filled"])),
-            ("length", size.clone()),
-            ("width", size),
-        ],
-        &["ends", "head", "length", "width"],
-    )
-}
 
 const FIELDS: &[grammar::Field] = &[
     grammar::mandatory::<PlacePoint>("start"),
@@ -63,7 +50,7 @@ fn alpha(_: &mut Schema) -> serde_json::Value {
 
 const PROPERTIES: &[grammar::Field] = &[
     grammar::optional::<Option<crate::style::Stroke>>("stroke"),
-    grammar::custom("arrow", false, arrow),
+    grammar::optional::<ArrowStyle>("arrow"),
     grammar::optional::<crate::Color>("line_color"),
     grammar::custom(
         "line_width",

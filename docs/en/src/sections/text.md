@@ -83,11 +83,17 @@ member order with the actual `reference`, `panel`, `row_slot`, `row_id`,
 `anchor`, optional `box_rect`, `offset`, `leader` path, `hidden`,
 `hide_reason` (`LabelHideReason`), and `conflicts`. Each `LabelConflict`
 identifies the opposing `reference` when addressable, `obstacle_rect` and
-`overlap` clearance envelope. Recipe capture rejects repel declarations and
-custom `AnnotationTheme.label_leader` strokes until portable encoding exists.
-The collection can also be mounted independently after reading a `DataLabel`
-child; it keeps the original anchors and uses the new panel without installing
-sibling points.
+`overlap` clearance envelope. Full recipes retain the repel policy, original
+label source and true bindings, while Style recipes retain only its visual
+request without scientific values. Full recipes preserve the complete Theme
+with its `theme` and `default_theme` slots; Style records the effective root
+Theme. Both retain `AnnotationTheme.text_frame` and
+`AnnotationTheme.label_leader`, encode leaders as complete `Stroke`
+declarations, and never store solved label boxes, conflicts or leader paths.
+Nonportable paints, callbacks or nested formula failures fail at their field
+like other strokes. The collection can also be mounted independently after
+reading a `DataLabel` child; it keeps the original anchors and uses the new
+panel without installing sibling points.
 
 ```python
 from lichtung_plot import Color, Theme, scatter
