@@ -55,7 +55,7 @@ from .guides import (
     LegendRef,
     LegendSymbol,
 )
-from .layout import AlignmentGroup, BoundaryRef, CollectAxes, FacetCell, FacetKey, FacetLayout, FacetVars, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSelection, PanelSlot, PanelTagSequence, PlotComponent, PositionComponent, TextPanel, TrackSize
+from .layout import AlignmentGroup, BoundaryRef, CollectAxes, FacetCell, FacetKey, FacetLayout, FacetVars, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSelection, PanelSlot, PanelTagSequence, PlotComponent, PositionComponent, TextPanel, TrackSize, ZoomRegion
 from .operation import CancelToken
 from .output import BinaryWriter, FormatName, PixelBuffer, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
 from .style import (
@@ -4298,6 +4298,87 @@ class Canvas(_Elements):
     @staticmethod
     def grid(rows: int, columns: int) -> Canvas:
         return Canvas._from_owner(_native._CanvasOwner.grid(rows, columns))
+
+    @staticmethod
+    def facet_zoom(
+        p: Plot, *, x_limits: _native._AxisWindowInput | None = None,
+        y_limits: _native._AxisWindowInput | None = None,
+        side: Literal["left", "right", "top", "bottom"] = "right",
+        zoom_ratio: float = 1.5, show_region: bool = True, connectors: bool = True,
+    ) -> Canvas:
+        """Snapshot p into context and zoom plots. Omitted axes follow the context."""
+        return Canvas._from_owner(_native._CanvasOwner.facet_zoom(
+            p, x_limits=x_limits, y_limits=y_limits, side=side,
+            zoom_ratio=zoom_ratio, show_region=show_region, connectors=connectors,
+        ))
+
+    def get_zoom_regions(self) -> tuple[ZoomRegion, ...]:
+        """Read the ordered relations declared on this Canvas."""
+        return self._owner.get_zoom_regions()
+
+    def set_zoom_region(self, region: ZoomRegion) -> Canvas:
+        """Install or replace a relation between two existing plot panels."""
+        self._owner.set_zoom_region(region)
+        return self
+
+    def remove_zoom_region(self, context: _native._CanvasPanel, zoom: _native._CanvasPanel) -> Canvas:
+        """Remove the directed relation and retain both plots."""
+        self._owner.remove_zoom_region(context, zoom)
+        return self
+
+    def get_panel(self, panel: _native._CanvasPanel) -> Plot:
+        """Return an independent plot snapshot without Canvas-owned relations."""
+        return self._owner.get_panel(panel)
+
+    def axis_in(
+        self, panel: _native._CanvasPanel,
+        axis: Literal["x", "y", "top", "bottom", "left", "right"] | AxisRef,
+        *,
+        window: tuple[object, object] | Literal["auto"] | None = None,
+        scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
+        reversed: bool | None = None,
+        major: TickGeneration | TimeTicks | Sequence[tuple[object, str]] | Literal["auto"] | None = None,
+        ticks: Sequence[tuple[object, str]] | Literal["auto"] | None = None,
+        minor: MinorTicks | None = None,
+        minor_ticks: MinorTicks | None = None,
+        breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
+        format: NumericFormat | None | object = _UNSET,
+        minor_format: NumericFormat | None | object = _UNSET,
+        title: TextInput | None = None,
+        visible: bool | None = None,
+        result_unit: str | None | object = _UNSET,
+    ) -> Canvas:
+        """Edit a mounted plot. Setting a window ends inheritance on this axis."""
+        clear_format = format is None
+        fmt_val = None if (format is _UNSET or format is None) else cast(NumericFormat, format)
+        clear_minor_format = minor_format is None
+        mfmt_val = (
+            None
+            if (minor_format is _UNSET or minor_format is None)
+            else cast(NumericFormat, minor_format)
+        )
+        clear_result_unit = result_unit is None
+        ru_val = None if (result_unit is _UNSET or result_unit is None) else cast(str, result_unit)
+        self._owner.axis_in(
+            panel, axis,
+            window=window,
+            scale=scale,
+            reversed=reversed,
+            major=major,
+            ticks=ticks,
+            minor=minor,
+            minor_ticks=minor_ticks,
+            breaks=breaks,
+            format=fmt_val,
+            clear_format=clear_format,
+            minor_format=mfmt_val,
+            clear_minor_format=clear_minor_format,
+            title=title,
+            visible=visible,
+            result_unit=ru_val,
+            clear_result_unit=clear_result_unit,
+        )
+        return self
 
     @staticmethod
     def mosaic(rows: Sequence[Sequence[str]], *, empty: str = ".") -> Canvas:

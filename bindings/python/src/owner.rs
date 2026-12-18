@@ -118,6 +118,7 @@ pub(crate) enum ElementRootSlot {
     PrimaryMarks,
     PrimaryProjection,
     PlacementSupplier,
+    PanelBinding,
     PlotRoots,
     Projection,
 }
@@ -143,6 +144,7 @@ impl ElementRootSlot {
 }
 
 pub(crate) struct RootCapture {
+    bindings: Vec<(PanelPath, Box<canvas::PanelBinding>)>,
     /// Callback roots keyed by a panel path relative to the captured content root.
     pub(crate) scoped: Vec<(PanelPath, ElementRootSlot, CallbackRoots)>,
     pub(crate) roots: CallbackRoots,
@@ -152,6 +154,7 @@ pub(crate) struct RootCapture {
 impl RootCapture {
     pub(crate) fn plain(roots: CallbackRoots, projection_roots: CallbackRoots) -> Self {
         Self {
+            bindings: Vec::new(),
             scoped: Vec::new(),
             roots,
             projection_roots,
@@ -808,6 +811,17 @@ impl PlotRoots {
     /// Write into an outer temporary so a partial failed copy is dropped only
     /// after the caller has released its PyO3 borrow.
     fn clone_into(&self, py: Python<'_>, target: &mut Self) -> PyResult<()> {
+        self.clone_scopes_into(py, target, false)
+    }
+
+    // A mounted scope with all of its pins in PanelStore still has an
+    // address. Keep it until those pins have been rejoined on detach.
+    fn clone_scopes_into(
+        &self,
+        py: Python<'_>,
+        target: &mut Self,
+        keep_empty: bool,
+    ) -> PyResult<()> {
         target.matrix_draws = self.matrix_draws.copy(py)?;
         target
             .regions
@@ -820,14 +834,14 @@ impl PlotRoots {
         let count = self
             .insets
             .iter()
-            .filter(|entry| !entry.roots.is_empty())
+            .filter(|entry| keep_empty || !entry.roots.is_empty())
             .count();
         target
             .insets
             .try_reserve(count)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
         for entry in &self.insets {
-            if entry.roots.is_empty() {
+            if !keep_empty && entry.roots.is_empty() {
                 continue;
             }
             let mut roots = PlotScopeRoots::default();
@@ -1008,6 +1022,7 @@ impl PlotRoots {
             entry.roots.capture_scoped_at(py, &panel, &mut scoped)?;
         }
         Ok(RootCapture {
+            bindings: Vec::new(),
             scoped,
             roots: Vec::new(),
             projection_roots: Vec::new(),
@@ -1938,6 +1953,7 @@ fn native_snapshot<T>(native: Option<&Arc<T>>) -> PyResult<Arc<T>> {
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<plot::PyPlotOwner>()?;
     module.add_class::<canvas::PyCanvasOwner>()?;
+    module.add_class::<canvas::PyZoomRegion>()?;
     module.add_class::<faceted::PyFacetedOwner>()?;
     composition::register(module)?;
     publication::register(module)

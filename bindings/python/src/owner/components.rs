@@ -396,6 +396,29 @@ impl Changes {
         Ok(changes)
     }
 
+    /// Canvas keeps the editable pins in its declaration index. Replay only
+    /// the structural changes on the slot types needed for Plot readback.
+    pub(super) fn structure_at(&self, mount: &PanelPath, roots: &PlotRoots) -> PyResult<Self> {
+        let mut local = Self::default();
+        let mut include = |relative: PanelPath| -> PyResult<()> {
+            if let Some(scope) = self.scopes.get(&mount.prefixed(&relative)) {
+                if !scope.moves.is_empty() || !scope.removed.is_empty() {
+                    let target = local.scope(&relative)?;
+                    target.moves.clone_from(&scope.moves);
+                    target.removed.clone_from(&scope.removed);
+                }
+            }
+            Ok(())
+        };
+        include(PanelPath::root())?;
+        for entry in &roots.insets {
+            if !entry.roots.components.is_empty() {
+                include(entry.key.materialize())?;
+            }
+        }
+        Ok(local)
+    }
+
     /// Check all destinations and reserve retirement space before changing
     /// any edge. Drop returned groups only outside the mutable owner borrow.
     pub(super) fn apply(

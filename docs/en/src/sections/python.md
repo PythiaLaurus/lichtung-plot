@@ -299,6 +299,41 @@ grid.pair_mark("t", "w", "blank").clear_pair_mark("t", "w")
 grid.encode("svg")
 ```
 
+### Show a peak beside its full signal
+
+`Canvas.facet_zoom` mounts two editable snapshots named `context` and `zoom`.
+Give `x_limits`, `y_limits`, or both. The detail uses the same observations
+and inherits each omitted axis from the current overview, including automatic
+ranges. Here the first rendering shares y. The second gives the peak its own
+y window and marks a slightly wider interval on the overview.
+
+```python
+from lichtung_plot import Canvas, line
+from lichtung_plot.coordinates import AxisWindow2D
+from lichtung_plot.layout import ZoomRegion
+
+signal = line(x=[0., 12., 13., 14.5, 30.], y=[0., 2., 8., 3., 1.]).x_limits(0., 30.)
+page = Canvas.facet_zoom(signal, x_limits=(12., 14.5), zoom_ratio=1.5).size(960, 400)
+overview = page.render()
+page.axis_in("zoom", "y", window=(1., 9.))
+marker = AxisWindow2D(x=(11., 15.), y=(0., 9.))
+page.set_zoom_region(ZoomRegion("context", "zoom", source_window=marker))
+assert page.get_zoom_regions()[0].source_window == marker
+detail = page.get_panel("zoom").title("Peak")
+assert page.render().encode("svg") and detail.render().encode("svg")
+```
+
+`source_window` changes only the marker. Without it, the band and the two
+links follow the actual detail window. Toggle them independently with
+`show_region` and `connectors`. `side` places the detail on the `left`,
+`right` (default), `top` or `bottom`; `zoom_ratio` sets its relative track weight.
+
+`get_panel` returns an independent Plot. To edit the mounted plot, use
+`page.axis_in("zoom", "y", window="auto")` for the detail's own automatic
+range. To follow the overview again, call
+`page.set_zoom_region(ZoomRegion("context", "zoom", inherit_axes=("y",)))`.
+`page.remove_zoom_region("context", "zoom")` keeps both panels.
+
 ### Independent heterogeneous faceted roots
 
 `facet_series(panels, *, layout=...)` accepts an ordered iterable of

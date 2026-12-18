@@ -42,9 +42,12 @@ struct ElementRootKey {
 }
 
 mod roots;
+mod zoom;
 use roots::{Changes, PanelStore};
+pub(crate) use zoom::{PanelBinding, PyZoomRegion};
 
 struct PanelRoots {
+    binding: Option<Box<PanelBinding>>,
     anchor: PanelAnchor,
     key: Option<ElementRootKey>,
     roots: CallbackRoots,
@@ -79,16 +82,22 @@ impl PanelStore {
     fn install(&mut self, placed: &PanelAnchor, incoming: &mut RootCapture) {
         if !incoming.roots.is_empty() || !incoming.projection_roots.is_empty() {
             self.push(PanelRoots {
+                binding: None,
                 anchor: placed.clone(),
                 key: None,
                 roots: std::mem::take(&mut incoming.roots),
                 projection_roots: std::mem::take(&mut incoming.projection_roots),
             });
         }
+        for (relative, binding) in incoming.bindings.drain(..) {
+            let panel = anchor_panel(placed).prefixed(&relative);
+            self.push(PanelRoots::binding(placed.clone(), panel, binding));
+        }
         if !incoming.scoped.is_empty() {
             let prefix = anchor_panel(placed);
             for (relative, slot, group_roots) in incoming.scoped.drain(..) {
                 self.push(PanelRoots {
+                    binding: None,
                     anchor: placed.clone(),
                     key: Some(ElementRootKey {
                         panel: prefix.prefixed(&relative),
@@ -217,6 +226,9 @@ impl PanelTarget {
                     ));
                 }
                 let ((row, column), suffix) = canvas.place_panel_path(&path, content)?;
+                for (relative, _) in &mut incoming.bindings {
+                    *relative = suffix.prefixed(relative);
+                }
                 for (relative, _, _) in &mut incoming.scoped {
                     *relative = suffix.prefixed(relative);
                 }
@@ -647,7 +659,8 @@ impl PyCanvasOwner {
             let entries = incoming
                 .scoped
                 .len()
-                .checked_add(usize::from(unscoped))
+                .checked_add(incoming.bindings.len())
+                .and_then(|n| n.checked_add(usize::from(unscoped)))
                 .ok_or_else(|| PyMemoryError::new_err("callback root entry count overflow"))?;
             roots
                 .try_reserve(entries)
@@ -741,7 +754,8 @@ impl PyCanvasOwner {
         let new_entries = incoming
             .scoped
             .len()
-            .checked_add(usize::from(unscoped))
+            .checked_add(incoming.bindings.len())
+            .and_then(|n| n.checked_add(usize::from(unscoped)))
             .ok_or_else(|| PyMemoryError::new_err("callback root entry count overflow"))?;
         let mut retired = Vec::new();
         let mut retired_native = None;
@@ -948,7 +962,11 @@ impl PyCanvasOwner {
             .roots
             .iter()
             .try_fold(self.slot_roots.len(), |count, panel| {
-                if panel_roots_are_projection(panel) {
+                if let Some(binding) = &panel.binding {
+                    count
+                        .checked_add(binding.roots.non_projection_root_count()?)
+                        .ok_or_else(|| PyMemoryError::new_err("callback root count overflow"))
+                } else if panel_roots_are_projection(panel) {
                     Ok(count)
                 } else {
                     count.checked_add(panel.roots.len()).ok_or_else(|| {
@@ -968,7 +986,9 @@ impl PyCanvasOwner {
         pins.try_reserve(count)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
         for panel in self.roots.iter() {
-            if !panel_roots_are_projection(panel) {
+            if let Some(binding) = &panel.binding {
+                binding.roots.append_non_projection_roots(py, &mut pins);
+            } else if !panel_roots_are_projection(panel) {
                 pins.extend(panel.roots.iter().map(|root| root.clone_ref(py)));
             }
         }
@@ -986,7 +1006,11 @@ impl PyCanvasOwner {
         self.roots
             .iter()
             .try_fold(self.recipe_projection_roots.len(), |count, panel| {
-                let count = if panel_roots_are_projection(panel) {
+                let count = if let Some(binding) = &panel.binding {
+                    count
+                        .checked_add(binding.roots.projection_root_count()?)
+                        .ok_or_else(|| PyMemoryError::new_err("callback root count overflow"))?
+                } else if panel_roots_are_projection(panel) {
                     count.checked_add(panel.roots.len()).ok_or_else(|| {
                         PyMemoryError::new_err("callback root count overflows storage")
                     })?
@@ -1005,7 +1029,9 @@ impl PyCanvasOwner {
         pins.try_reserve(count)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
         for panel in self.roots.iter() {
-            if panel_roots_are_projection(panel) {
+            if let Some(binding) = &panel.binding {
+                binding.roots.append_projection_roots(py, &mut pins);
+            } else if panel_roots_are_projection(panel) {
                 pins.extend(panel.roots.iter().map(|root| root.clone_ref(py)));
             }
             pins.extend(panel.projection_roots.iter().map(|root| root.clone_ref(py)));
@@ -1027,6 +1053,10 @@ impl PyCanvasOwner {
         pins.try_reserve(count)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
         for panel in self.roots.iter() {
+            if let Some(binding) = &panel.binding {
+                binding.roots.append_non_projection_roots(py, &mut pins);
+                binding.roots.append_projection_roots(py, &mut pins);
+            }
             pins.extend(panel.roots.iter().map(|root| root.clone_ref(py)));
             pins.extend(panel.projection_roots.iter().map(|root| root.clone_ref(py)));
         }
@@ -1062,12 +1092,19 @@ impl PyCanvasOwner {
             .iter()
             .filter(|panel| panel.key.is_some() && !panel.roots.is_empty())
             .count();
+        let mut bindings = Vec::new();
         let mut scoped = Vec::new();
         scoped
             .try_reserve(scoped_count)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
         for panel in self.roots.iter() {
             if let Some(key) = &panel.key {
+                if let Some(binding) = &panel.binding {
+                    bindings
+                        .try_reserve(1)
+                        .map_err(|e| PyMemoryError::new_err(e.to_string()))?;
+                    bindings.push((key.panel.clone(), binding.copy(py)?));
+                }
                 if !panel.roots.is_empty() {
                     scoped.push((key.panel.clone(), key.slot, clone_roots(py, &panel.roots)?));
                 }
@@ -1124,6 +1161,7 @@ impl PyCanvasOwner {
         Ok((
             native,
             RootCapture {
+                bindings,
                 scoped,
                 roots,
                 projection_roots,
@@ -1144,6 +1182,182 @@ impl PyCanvasOwner {
 
 #[pymethods]
 impl PyCanvasOwner {
+    #[pyo3(signature = (
+        panel,
+        axis,
+        *,
+        window=None,
+        scale=None,
+        reversed=None,
+        major=None,
+        ticks=None,
+        minor=None,
+        minor_ticks=None,
+        breaks=None,
+        format=None,
+        clear_format=false,
+        minor_format=None,
+        clear_minor_format=false,
+        title=None,
+        visible=None,
+        result_unit=None,
+        clear_result_unit=false,
+    ))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "DF16 shared Plot.axis_in local axis override keywords"
+    )]
+    fn axis_in(
+        slf: &Bound<'_, Self>,
+        panel: &Bound<'_, PyAny>,
+        axis: &Bound<'_, PyAny>,
+        window: Option<&Bound<'_, PyAny>>,
+        scale: Option<&Bound<'_, PyAny>>,
+        reversed: Option<&Bound<'_, PyAny>>,
+        major: Option<&Bound<'_, PyAny>>,
+        ticks: Option<&Bound<'_, PyAny>>,
+        minor: Option<&Bound<'_, PyAny>>,
+        minor_ticks: Option<&Bound<'_, PyAny>>,
+        breaks: Option<&Bound<'_, PyAny>>,
+        format: Option<&Bound<'_, PyAny>>,
+        clear_format: bool,
+        minor_format: Option<&Bound<'_, PyAny>>,
+        clear_minor_format: bool,
+        title: Option<&Bound<'_, PyAny>>,
+        visible: Option<&Bound<'_, PyAny>>,
+        result_unit: Option<String>,
+        clear_result_unit: bool,
+    ) -> PyResult<()> {
+        let py = slf.py();
+        let (expected, _pins) = slf.try_borrow()?.snapshot(py)?;
+        let path = panel_selector(panel)?;
+        let axis_ref = values::object_model::extract_overlay_axis_ref(axis)?;
+        if let Some(side) = axis
+            .extract::<&str>()
+            .ok()
+            .and_then(|s| lichtung_plot::coordinates::AxisSide::parse(s).ok())
+        {
+            let plot = expected.get_panel(&path).map_err(crate::native_error)?;
+            if plot
+                .secondary_axes()
+                .iter()
+                .filter(|(_, s)| s.side() == side)
+                .count()
+                > 1
+            {
+                return Err(PyValueError::new_err(
+                    "ambiguous bare axis side in axis_in; specify AxisRef.secondary(side, index)",
+                ));
+            }
+        }
+        let (edit, roots) = values::object_model::extract_axis_options(
+            window,
+            scale,
+            reversed.map(PyAnyMethods::extract).transpose()?,
+            major,
+            ticks,
+            minor,
+            minor_ticks,
+            breaks,
+            format,
+            clear_format,
+            minor_format,
+            clear_minor_format,
+            title,
+            visible.map(PyAnyMethods::extract).transpose()?,
+            result_unit,
+            clear_result_unit,
+        )?;
+        let changes = roots.changes(
+            &edit,
+            scale.is_some(),
+            major.or(ticks),
+            clear_format,
+            clear_minor_format,
+        );
+        let candidate = expected
+            .as_ref()
+            .clone()
+            .axis_in(&path, axis_ref.clone(), edit)
+            .map_err(crate::native_error)?;
+        let mut staged = Changes::default();
+        if changes.iter().any(|(_, pins)| pins.is_some()) {
+            let panel = zoom::canonical(&expected, &path)?;
+            let mut binding = {
+                let owner = slf.try_borrow()?;
+                owner.check_structure_version(&expected)?;
+                owner.roots.binding(py, &panel)?
+            };
+            binding.roots.root.local_axes.apply(
+                py,
+                &axis_ref,
+                &lichtung_plot::elements::ViewTarget::Each,
+                &changes,
+            )?;
+            staged = Changes::binding(&candidate, panel, binding)?;
+        }
+        Self::commit_declarations(slf, &expected, candidate, staged)
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (p, *, x_limits=None, y_limits=None, side, zoom_ratio, show_region, connectors))]
+    #[expect(clippy::too_many_arguments, reason = "Canvas.facet_zoom keywords")]
+    fn facet_zoom(
+        py: Python<'_>,
+        p: &Bound<'_, PyAny>,
+        x_limits: Option<&Bound<'_, PyAny>>,
+        y_limits: Option<&Bound<'_, PyAny>>,
+        side: &Bound<'_, PyAny>,
+        zoom_ratio: &Bound<'_, PyAny>,
+        show_region: &Bound<'_, PyAny>,
+        connectors: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        Self::build_zoom(
+            py,
+            p,
+            x_limits,
+            y_limits,
+            side,
+            zoom_ratio,
+            show_region,
+            connectors,
+        )
+    }
+
+    fn get_panel(slf: &Bound<'_, Self>, panel: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        Self::detach_panel(slf, panel)
+    }
+
+    fn get_zoom_regions<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        let canvas = native_snapshot(self.native.as_ref())?;
+        PyTuple::new(
+            py,
+            canvas
+                .get_zoom_regions()
+                .iter()
+                .cloned()
+                .map(|native| PyZoomRegion { native }),
+        )
+    }
+
+    fn set_zoom_region(slf: &Bound<'_, Self>, region: &PyZoomRegion) -> PyResult<()> {
+        Self::update(slf, |canvas| canvas.set_zoom_region(region.native.clone()))
+    }
+
+    fn remove_zoom_region(
+        slf: &Bound<'_, Self>,
+        context: &Bound<'_, PyAny>,
+        zoom: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let (expected, _pins) = slf.try_borrow()?.snapshot(slf.py())?;
+        let candidate = expected
+            .as_ref()
+            .clone()
+            .remove_zoom_region(panel_selector(context)?, panel_selector(zoom)?)
+            .map_err(crate::native_error)?;
+        Self::commit_declarations(slf, &expected, candidate, Changes::default())
+    }
+
     #[staticmethod]
     fn grid(py: Python<'_>, rows: &Bound<'_, PyAny>, columns: &Bound<'_, PyAny>) -> PyResult<Self> {
         let default_theme = PyTheme::capture_default(py)?;
@@ -1311,6 +1525,11 @@ impl PyCanvasOwner {
                 .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
             for panel in owner.roots.iter() {
                 roots.push(PanelRoots {
+                    binding: panel
+                        .binding
+                        .as_ref()
+                        .map(|b| b.copy(slf.py()))
+                        .transpose()?,
                     anchor: panel.anchor.clone(),
                     key: panel.key.clone(),
                     roots: clone_roots(slf.py(), &panel.roots)?,
@@ -3015,6 +3234,10 @@ impl PyCanvasOwner {
         reason = "PyO3 GC traversal requires an owned PyVisit argument"
     )]
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        for binding in self.roots.iter().filter_map(|entry| entry.binding.as_ref()) {
+            binding.inputs.traverse(&visit)?;
+            binding.roots.traverse(&visit)?;
+        }
         for root in self
             .roots
             .iter()

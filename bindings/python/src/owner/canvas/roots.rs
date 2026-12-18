@@ -14,7 +14,7 @@ use lichtung_plot::elements::ElementQuery;
 #[derive(Default)]
 pub(super) struct PanelStore {
     entries: Vec<PanelRoots>,
-    by_panel: HashMap<PanelPath, HashMap<ElementRootSlot, usize>>,
+    pub(super) by_panel: HashMap<PanelPath, HashMap<ElementRootSlot, usize>>,
 }
 
 impl PanelStore {
@@ -176,6 +176,19 @@ pub(super) struct Changes {
 }
 
 impl Changes {
+    pub(super) fn binding(
+        canvas: &Canvas,
+        panel: PanelPath,
+        binding: Box<super::PanelBinding>,
+    ) -> PyResult<Self> {
+        let anchor = PyCanvasOwner::panel_anchor(canvas, &panel)
+            .ok_or_else(|| PyRuntimeError::new_err("missing callback panel anchor"))?;
+        let entry = PanelRoots::binding(anchor, panel, binding);
+        Ok(Self {
+            retire: HashSet::from([entry.key.clone().expect("panel binding")]),
+            new: vec![entry],
+        })
+    }
     fn set(&mut self, canvas: &Canvas, key: ElementRootKey, roots: CallbackRoots) -> PyResult<()> {
         self.retire.try_reserve(1).map_err(|e| memory(&e))?;
         self.retire.insert(key.clone());
@@ -184,6 +197,7 @@ impl Changes {
                 .ok_or_else(|| PyRuntimeError::new_err("missing callback panel anchor"))?;
             self.new.try_reserve(1).map_err(|e| memory(&e))?;
             self.new.push(PanelRoots {
+                binding: None,
                 anchor,
                 key: Some(key),
                 roots,
@@ -422,6 +436,30 @@ impl Changes {
         components: components::Changes,
     ) -> PyResult<()> {
         use ElementRootSlot::{Component, ComponentProjection, ComponentSupplier};
+        if components
+            .scopes
+            .values()
+            .any(|s| !s.moves.is_empty() || !s.removed.is_empty())
+        {
+            for entry in store.iter() {
+                let (Some(binding), Some(key)) = (&entry.binding, &entry.key) else {
+                    continue;
+                };
+                let mut local = components.structure_at(&key.panel, &binding.roots)?;
+                if !local.scopes.is_empty() {
+                    let mut staged = binding.copy(py)?;
+                    local.apply(py, &mut staged.roots)?;
+                    self.retire.try_reserve(1).map_err(|e| memory(&e))?;
+                    self.new.try_reserve(1).map_err(|e| memory(&e))?;
+                    self.retire.insert(key.clone());
+                    self.new.push(PanelRoots::binding(
+                        entry.anchor.clone(),
+                        key.panel.clone(),
+                        staged,
+                    ));
+                }
+            }
+        }
         for (panel, mut scope) in components.scopes {
             let key = |slot| ElementRootKey {
                 panel: panel.clone(),

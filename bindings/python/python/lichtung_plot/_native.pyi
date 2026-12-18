@@ -83,6 +83,7 @@ __all__: list[str] = [
     "DevicePartial",
     "DataError",
     "PanelPath",
+    "ZoomRegion",
     "PanelSelection",
     "ColorChannel",
     "Affine2D",
@@ -8973,6 +8974,38 @@ class _CanvasOwner:
     def data(self, role: DataSelector, /) -> DataValue: ...
     def __new__(cls, _unavailable: NoReturn, /) -> _CanvasOwner: ...
     @staticmethod
+    def facet_zoom(
+        p: _Plot, *, x_limits: _AxisWindowInput | None = None,
+        y_limits: _AxisWindowInput | None = None,
+        side: Literal["left", "right", "top", "bottom"],
+        zoom_ratio: float, show_region: bool, connectors: bool,
+    ) -> _CanvasOwner: ...
+    def get_zoom_regions(self) -> tuple[ZoomRegion, ...]: ...
+    def set_zoom_region(self, region: ZoomRegion) -> None: ...
+    def remove_zoom_region(self, context: _CanvasPanel, zoom: _CanvasPanel) -> None: ...
+    def get_panel(self, panel: _CanvasPanel) -> _Plot: ...
+    def axis_in(
+        self, panel: _CanvasPanel,
+        axis: Literal["x", "y", "top", "bottom", "left", "right"] | AxisRef,
+        *,
+        window: tuple[object, object] | Literal["auto"] | None = None,
+        scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
+        reversed: bool | None = None,
+        major: TickGeneration | TimeTicks | Sequence[tuple[object, str]] | Literal["auto"] | None = None,
+        ticks: Sequence[tuple[object, str]] | Literal["auto"] | None = None,
+        minor: MinorTicks | None = None,
+        minor_ticks: MinorTicks | None = None,
+        breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
+        format: NumericFormat | None = None,
+        clear_format: bool = False,
+        minor_format: NumericFormat | None = None,
+        clear_minor_format: bool = False,
+        title: str | Text | None = None,
+        visible: bool | None = None,
+        result_unit: str | None = None,
+        clear_result_unit: bool = False,
+    ) -> None: ...
+    @staticmethod
     def grid(rows: int, columns: int) -> _CanvasOwner: ...
     @staticmethod
     def mosaic(rows: Sequence[Sequence[str]], *, empty: str = ".") -> _CanvasOwner: ...
@@ -9542,6 +9575,30 @@ class AxisScale:
 
 _AxisWindowInput: TypeAlias = tuple[float, float] | _TimeWindow
 _AxisWindow: TypeAlias = tuple[float, float] | _TimeDomain
+
+_CanvasPanel: TypeAlias = PanelPath | tuple[int, int] | str
+
+@final
+class ZoomRegion:
+    def __new__(
+        cls, context: _CanvasPanel, zoom: _CanvasPanel, *,
+        inherit_axes: Iterable[Literal["x", "y"] | AxisRef] = (),
+        source_window: AxisWindow2D | None = None,
+        show_region: bool = True, connectors: bool = True,
+    ) -> ZoomRegion: ...
+    @property
+    def context(self) -> PanelPath: ...
+    @property
+    def zoom(self) -> PanelPath: ...
+    @property
+    def inherit_axes(self) -> tuple[AxisRef, ...]: ...
+    @property
+    def source_window(self) -> AxisWindow2D | None: ...
+    @property
+    def show_region(self) -> bool: ...
+    @property
+    def connectors(self) -> bool: ...
+    def __eq__(self, other: object) -> bool: ...
 
 @final
 class AxisWindow2D:

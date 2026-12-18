@@ -246,6 +246,38 @@ grid.pair_mark("t", "w", "blank").clear_pair_mark("t", "w")
 grid.encode("svg")
 ```
 
+### 并排查看完整信号与峰值细节
+
+`Canvas.facet_zoom` 把同一张图的两份可编辑快照放在 `context` 和 `zoom` 板上。
+可指定 `x_limits`、`y_limits` 或两者。细节板使用全部观测，未指定的轴跟随全貌板
+当次的有效范围，包括自动范围。下例首次渲染时两板的 y 范围相同；随后为峰值单独
+设置 y 窗口，并在全貌板上标出稍宽的区间。
+
+```python
+from lichtung_plot import Canvas, line
+from lichtung_plot.coordinates import AxisWindow2D
+from lichtung_plot.layout import ZoomRegion
+
+signal = line(x=[0., 12., 13., 14.5, 30.], y=[0., 2., 8., 3., 1.]).x_limits(0., 30.)
+page = Canvas.facet_zoom(signal, x_limits=(12., 14.5), zoom_ratio=1.5).size(960, 400)
+overview = page.render()
+page.axis_in("zoom", "y", window=(1., 9.))
+marker = AxisWindow2D(x=(11., 15.), y=(0., 9.))
+page.set_zoom_region(ZoomRegion("context", "zoom", source_window=marker))
+assert page.get_zoom_regions()[0].source_window == marker
+detail = page.get_panel("zoom").title("Peak")
+assert page.render().encode("svg") and detail.render().encode("svg")
+```
+
+`source_window` 只改全貌板上的标框。省略它时，参照带和两条连线跟随细节板的实际窗口。
+用 `show_region` 和 `connectors` 分别控制显隐。`side` 可选 `left`、`right`（默认）、
+`top` 或 `bottom`，`zoom_ratio` 设置细节板相对全貌板的轨道权重。
+
+`get_panel` 返回独立的 Plot。要让画布中的细节板按自己的数据自动定范围，调用
+`page.axis_in("zoom", "y", window="auto")`。要重新跟随全貌板，调用
+`page.set_zoom_region(ZoomRegion("context", "zoom", inherit_axes=("y",)))`。
+`page.remove_zoom_region("context", "zoom")` 解除关系后仍保留两板。
+
 ### 独立异类分面根
 
 `facet_series(panels, *, layout=...)` 接收有序的 `(原键, Plot)` 可迭代对象，返回
