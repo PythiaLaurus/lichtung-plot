@@ -7,6 +7,12 @@
 - Advance the native recipe grammar and JSON Schema to `recipe_version = "0.5.0"`
   (`specs/recipe-0.5.0.schema.json`). Update existing `0.4.0` declarations'
   `recipe_version` to `"0.5.0"`.
+- Replace `FacetCell.get_single()` and `get_grid()` with the `single_level`
+  and `grid_levels` properties in Python, or `single_level()` and
+  `grid_levels()` in Rust. Each level is a `FacetKey`; use `get_raw()` for
+  its original key. A pair passed to `facet` selects a row and column.
+  Use `FacetCell.single(pair)` (Rust: `FacetCell::single(pair)`) when the
+  pair itself is one key.
 
 ### Added
 
@@ -39,6 +45,24 @@
   ordinary, boundary and context patterns from years to fractional seconds.
   Portable recipes retain the policy. Existing defaults and handwritten tick
   labels are unchanged.
+- Nest canvases, reserve slots and place items across grid cells or freely
+  within a panel. Size tracks by content, fixed lengths, weights, bounds or
+  aspect ratio. Align plot areas, allocated boxes or first text baselines.
+- Place axes, tick bands, grids, legends and color bars independently.
+  Borrow a panel's scale for a second axis or grid. Share a range across
+  panels and optionally synchronize ticks and formatting.
+- Anchor insets and annotations to panel rectangles or data coordinates.
+  Inspect the final composition with `render_for_picking()`; each placed
+  copy has its own `placement_index`.
+- Combine plots by original key with `facet_series`, or use `facet_map`
+  to draw each panel from its own observations. Select panels by key,
+  edit them together, and compute subtotals and totals from the source
+  rows. `FacetMargin.total()` in Python and `FacetMargin::total()` in Rust
+  distinguish a total from a category named `"all"`.
+- Choose separate row and column variables for a rectangular Matrix,
+  omit the upper triangle with `corner`, and override individual pairs.
+  Customize the joint plot and both margins of a Marginal plot while
+  keeping their measurement axes aligned.
 
 ## 0.4.1 — 2026-12-10
 
