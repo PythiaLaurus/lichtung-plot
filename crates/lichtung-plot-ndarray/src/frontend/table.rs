@@ -264,3 +264,19 @@ impl<'source> PlotAdapter<'source, kind::Table> {
         self.plot.get_row_track(row)
     }
 }
+
+impl TryFrom<PlotAdapter<'_, kind::Table>> for crate::layout::PlotComponent {
+    type Error = lichtung_plot::Error;
+
+    fn try_from(table: PlotAdapter<'_, kind::Table>) -> crate::Result<Self> {
+        table.plot.try_into()
+    }
+}
+
+impl TryFrom<&PlotAdapter<'_, kind::Table>> for crate::layout::PlotComponent {
+    type Error = lichtung_plot::Error;
+
+    fn try_from(table: &PlotAdapter<'_, kind::Table>) -> crate::Result<Self> {
+        (&table.plot).try_into()
+    }
+}
