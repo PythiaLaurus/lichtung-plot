@@ -345,6 +345,15 @@ impl TableData {
         }
     }
 
+    /// Borrow the same column storage used for cell readback. Recipe capture
+    /// compares overlapping selectors without copying the rectangle.
+    pub(crate) fn column_cells(&self, slot: usize) -> Option<&Arc<Vec<Cell>>> {
+        match &self.body {
+            Body::Rows(_) => None,
+            Body::Columns(columns) => Some(&columns.fields.get(slot)?.cells),
+        }
+    }
+
     pub(crate) fn column_key(&self, slot: usize) -> RawKey {
         self.field(slot)
             .map_or_else(|| slot.into(), |field| field.key().clone())

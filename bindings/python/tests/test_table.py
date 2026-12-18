@@ -448,6 +448,24 @@ def test_named_columns_preserve_pandas_temporal_category_and_retained_row_ids() 
         lp.table(None)
 
 
+def test_table_recipe_shares_only_compatible_row_id_captures() -> None:
+    pd = pytest.importorskip("pandas")
+    rows = pd.DataFrame({"id": pd.array([2**64 - 1, 10], dtype="UInt64"), "n": [3, 7]})
+    t = lp.table(rows).source_rows("id")
+    t.set_cell(1, 1, t.cell(1, 1).copy_with(display="reviewed"))
+    recipe = t.get_recipe()
+    assert len(recipe.bindings()) == 1
+    rebound = recipe.build({"data": rows.iloc[::-1, ::-1]})
+    assert rebound.cell_by_key(10, "n").display.source == "reviewed"
+    assert rebound.get_source_rows() == (10, 2**64 - 1)
+
+    # A subsequent selector can observe a different value in the same
+    # physical column. The two IDs would alias after conversion to float.
+    rows.loc[0, "id"] = 2**64 - 2
+    t.source_rows("id")
+    assert len(t.get_recipe().bindings()) == 2
+
+
 def test_table_recipe_rebinds_exact_fields_and_scalar_by_both_keys(tmp_path) -> None:
     pd = pytest.importorskip("pandas")
     from lichtung_plot.recipe import Recipe

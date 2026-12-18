@@ -250,6 +250,20 @@ Table `source_rows` aligns unique IDs to body rows, excluding headers.
 `cell_by_key(id, key)` require actual IDs. Hand-authored columns have
 zero-based integer keys. Replacing headers does not affect either axis.
 
+Python `table(data, columns=...)` selects logical columns from a NumPy
+matrix, pandas DataFrame or eager Polars DataFrame. Omitting `columns`
+selects all original fields. The separate `table(rows=...)` accepts a
+rectangular sequence of rows. `TableField` and `Cell.source_field` expose
+the actual input metadata. Python recipe bindings use the same exact
+column readers for these rectangles and for independent Series or vectors.
+A scalar `Cell` bound to a value edit supplies its value only.
+
+A later `source_rows` selection on the same logical table can share the
+rectangle binding when the shape and selected fields are compatible.
+Compare overlapping ID observations as exact integers. A conflicting
+capture needs its own binding; a replaced cell cannot establish agreement
+with the original source. An explicitly supplied ID vector stays independent.
+
 Both adapters expose their exact `Table<'source> = PlotAdapter<'source, kind::Table>`
 with `new` and `from_data` constructors and forward native table reads,
 edits, headers, tracks and `table_value_format`. Constructors return the

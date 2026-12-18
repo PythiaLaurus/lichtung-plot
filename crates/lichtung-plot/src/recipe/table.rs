@@ -84,7 +84,7 @@ pub(super) fn capture_input(data: &TableData, ctx: &mut Capture, path: &str) -> 
                     "{role}: expected the complete ordered selection of a shared rectangle"
                 )));
             }
-            input.insert("columns", ctx.content_reference(source, "data", &role)?);
+            input.insert("columns", ctx.table_reference(source, data, &role)?);
         } else {
             let mut fields = Array::new();
             for i in 0..data.shape.1 {

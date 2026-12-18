@@ -398,6 +398,29 @@ assert b"12.5%" in updated.encode("svg", preserve_text=True)
 `display=None` 恢复按当前值格式化。稀疏表用 `Table.empty(rows, columns)`
 留出空位，先以 `set_cell` 放入真实单元，之后才可用 `set_cell_value` 改值。
 
+命名表用 `columns` 选出要显示的列。这里的 `id` 列只提供行身份。
+二月的行顺序反转后，显示文字仍跟随行 ID 10 和原列键 `cost`，
+新金额保留小数末尾的零。
+
+```python
+from decimal import Decimal
+import polars as pl
+from lichtung_plot import cols, table
+
+jan = pl.DataFrame({"id": [10, 20], "cost": [Decimal("1.00"), None]})
+costs = table(jan, columns=cols["cost"]).source_rows("id")
+old = costs.cell_by_key(10, "cost")
+costs.set_cell(0, 0, old.copy_with(display="reviewed"))
+
+feb = pl.DataFrame({"id": [20, 10], "cost": [None, Decimal("2.50")]})
+updated = costs.get_recipe().build({"data": feb})
+cell = updated.cell(1, 0)
+assert cell.value.as_tuple() == Decimal("2.50").as_tuple()
+assert cell.display.source == "reviewed"
+assert updated.table_field(0).key == "cost"
+assert not updated.cell_by_key(20, "cost").is_valid
+```
+
 ### 图片与已有定稿
 
 可以直接把固定图像与科学图排在同一 Canvas。放置本地素材时固定其资源，

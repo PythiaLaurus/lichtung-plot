@@ -476,6 +476,30 @@ cell. `display=None` restores formatting from the current value. For a
 sparse body, `Table.empty(rows, columns)` leaves holes; insert a real cell
 with `set_cell` before using `set_cell_value`.
 
+For a named table, select the fields to show with `columns`. Here the ID
+column supplies row identity without appearing in the table. When February's
+rows arrive in the opposite order, the display override follows ID 10 and
+the original key `cost`. The new decimal value keeps its trailing zero.
+
+```python
+from decimal import Decimal
+import polars as pl
+from lichtung_plot import cols, table
+
+jan = pl.DataFrame({"id": [10, 20], "cost": [Decimal("1.00"), None]})
+costs = table(jan, columns=cols["cost"]).source_rows("id")
+old = costs.cell_by_key(10, "cost")
+costs.set_cell(0, 0, old.copy_with(display="reviewed"))
+
+feb = pl.DataFrame({"id": [20, 10], "cost": [None, Decimal("2.50")]})
+updated = costs.get_recipe().build({"data": feb})
+cell = updated.cell(1, 0)
+assert cell.value.as_tuple() == Decimal("2.50").as_tuple()
+assert cell.display.source == "reviewed"
+assert updated.table_field(0).key == "cost"
+assert not updated.cell_by_key(20, "cost").is_valid
+```
+
 ### Images and frozen panels
 
 Use fixed image content alongside scientific panels. A local source is captured

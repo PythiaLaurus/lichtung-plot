@@ -61,6 +61,7 @@ enum SnapshotValues {
     Boolean(BooleanValues),
     Integer(crate::data::IntegerValues),
     Rows(SourceRows),
+    Table(std::sync::Arc<Vec<crate::plots::Cell>>),
     Status(crate::data::EstimateStatusBinding),
     Targets(std::sync::Arc<[crate::elements::SignificanceTarget]>),
     Marks(std::sync::Arc<[crate::elements::SignificanceMark]>),
@@ -85,6 +86,7 @@ impl Snapshot {
             SnapshotValues::Boolean(values) => values.len(),
             SnapshotValues::Integer(values) => values.len(),
             SnapshotValues::Rows(values) => values.len(),
+            SnapshotValues::Table(values) => values.len(),
             SnapshotValues::Status(values) => values.statuses().len(),
             SnapshotValues::Targets(values) => values.len(),
             SnapshotValues::Marks(values) => values.len(),
@@ -190,6 +192,28 @@ impl Snapshot {
             }
             (SnapshotValues::Boolean(a), SnapshotValues::Boolean(b)) => {
                 compare!(|row| a.get(row), |row| b.get(row))
+            }
+            (SnapshotValues::Rows(_), SnapshotValues::Table(_)) => other.agrees(self),
+            (SnapshotValues::Table(cells), SnapshotValues::Rows(ids)) => {
+                for row in 0..self.len {
+                    crate::operation::check()?;
+                    let cell = &cells[self.start + row * self.stride];
+                    // A replacement belongs to its own binding. Its value
+                    // provides no evidence about the original ID column.
+                    if cell
+                        .edit()
+                        .is_some_and(crate::plots::CellEdit::replaces_value)
+                    {
+                        return Ok(None);
+                    }
+                    let crate::plots::CellValue::Integer(value) = cell.value() else {
+                        return Ok(Some(false));
+                    };
+                    if value.to_usize() != ids.get(other.start + row * other.stride) {
+                        return Ok(Some(false));
+                    }
+                }
+                Ok(Some(true))
             }
             (SnapshotValues::Rows(a), SnapshotValues::Rows(b)) => {
                 compare!(|row| a.get(row), |row| b.get(row))
@@ -390,10 +414,35 @@ impl Capture {
         role: &str,
         path: &str,
     ) -> Result<Value> {
+        self.content_columns(source, Vec::new(), role, path)
+    }
+
+    pub(crate) fn table_reference(
+        &mut self,
+        source: &DataSourceInfo,
+        data: &crate::plots::table::TableData,
+        path: &str,
+    ) -> Result<Value> {
+        let columns = crate::data::source::collect_source((0..data.shape.1).map(|slot| {
+            let cells = data
+                .column_cells(slot)
+                .ok_or_else(|| invalid("missing table column"))?;
+            Ok(Snapshot::whole(SnapshotValues::Table(cells.clone())))
+        }))?;
+        self.content_columns(source, columns, "data", path)
+    }
+
+    fn content_columns(
+        &mut self,
+        source: &DataSourceInfo,
+        columns: Vec<Snapshot>,
+        role: &str,
+        path: &str,
+    ) -> Result<Value> {
         let binding = self.group(
             Captured {
                 source: source.clone(),
-                columns: Vec::new(),
+                columns,
             },
             role,
         )?;
