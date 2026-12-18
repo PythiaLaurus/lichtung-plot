@@ -250,6 +250,51 @@ Table `source_rows` aligns unique IDs to body rows, excluding headers.
 `cell_by_key(id, key)` require actual IDs. Hand-authored columns have
 zero-based integer keys. Replacing headers does not affect either axis.
 
+Both adapters expose their exact `Table<'source> = PlotAdapter<'source, kind::Table>`
+with `new` and `from_data` constructors and forward native table reads,
+edits, headers, tracks and `table_value_format`. Constructors return the
+standard `AdapterError`; binding failures retain the original logical column
+and dtype, and no table conversion routes integers through `f64` or values
+through `str`. Both preserve column order, original keys, per-column
+metadata and either shared rectangle or independent vector capture.
+
+ndarray `Table::from_data(source, columns)` selects ordered logical columns
+by zero-based indices, slices or `..` and retains the source for later
+selectors and `source_rows`. Reversed, transposed, Fortran, noncontiguous and
+negative-stride views keep logical row and column order. A `(values, present)`
+pair requires equal rank and shape in every dimension before any column is
+read; false validity and absent `Option` values become real missing cells,
+while present NaN, signed zero, empty strings and zero remain valid. Plain
+matrices create unnamed columns with original integer indices as keys and no
+headers; `ColumnProjection` identities supply exact raw string keys and names
+without generating headers for missing identities. Direct `Table::new(source)`
+snapshots every logical column (or every projected column) as a shared direct
+rectangle. Original element dtype is retained for signed/unsigned integers
+through 128 bits, floats, Bool and text; failure reports the original logical
+column.
+
+Polars `Table::from_data(source, columns)` selects ordered fields by exact
+name, name slice, `..` or `ColumnProjection`, preserving original keys, order,
+schema positions, chunks and one shared `DataSourceInfo` capture with the
+authored selector, source shape and selection shape. `Table::new(columns)`
+accepts ordered independent `Series`/`Column` collections (or a frame or
+projection): direct vectors keep their own names as keys and independent direct
+captures, while a projected selection retains its shared rectangle origin.
+Column lengths must agree; mismatches report the actual column name.
+Unsupported dtypes report `AdapterError::UnsupportedDtype` with the original
+column name and exact `DataType`, and unselected fields are never read. Mapping
+is exact: signed/unsigned integers 8/16/32/64/128 to `ExactInteger`; Float16/32/64
+to `Float` with NaN, infinities and signed zero preserved; Boolean to
+`Boolean`; String to literal `Text`; Categorical/Enum decoded actual strings to
+`Category(RawKey::String)`; Null to all `Missing` with the original dtype; Date
+to `Date`; naive Datetime to `LocalTimestamp`; timezone-aware Datetime to
+`Instant` with zone, offset and fold; Duration to exact nanosecond `Duration`.
+`TableField::dtype` retains Polars' debug dtype spelling and temporal
+`TimeUnit` is attached as the original unit (`ns`/`us`/`ms`) for Datetime and
+Duration, including all-null columns. Within the adapter's locked feature set,
+Polars Decimal and Time are not enabled and are rejected like other unsupported
+dtypes instead of being coerced.
+
 Native original values also include immutable `data::NdArray<T, D>`
 arrays and exact date, instant and elapsed-duration columns. Arrays retain
 their rank, row-major logical order and null slots, and require a complete
