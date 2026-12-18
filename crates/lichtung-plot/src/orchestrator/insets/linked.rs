@@ -91,6 +91,31 @@ pub(super) fn reconcile(
     parent: &super::PlotOccurrenceId,
     resources: &crate::font::canonical::OperationContext,
 ) -> Result<()> {
+    reconcile_measurements(registry, insets, parent)?;
+    let panels = &mut registry.panels;
+    if panels[parent.slot].source.payload.joint_panel().is_some()
+        && !panels[parent.slot].has_canvas_axis()
+    {
+        crate::plots::shared_x::finish_panel(&mut panels[parent.slot], resources)?;
+    }
+    for &index in insets.roots_for(parent) {
+        let level = &insets.levels[index];
+        if let super::ChildArea::Strip { strip, .. } = level.area {
+            let child = &mut panels[level.single_id().slot];
+            if !child.has_canvas_axis() {
+                crate::plots::shared_x::finish_panel(child, resources)
+                    .map_err(|e| e.with_prefix(strip.name()))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn reconcile_measurements(
+    registry: &mut PlotRegistryBuilder<'_>,
+    insets: &super::PreparedInsets,
+    parent: &super::PlotOccurrenceId,
+) -> Result<()> {
     let panels = &mut registry.panels;
     for side in 0..2 {
         let children = || insets.linked_children(parent, side);
@@ -176,21 +201,6 @@ pub(super) fn reconcile(
                 .sources_mut()[side];
             axis.base_seed = Some(seed);
             axis.base_provenance = provenance;
-        }
-    }
-    if panels[parent.slot].source.payload.joint_panel().is_some()
-        && !panels[parent.slot].has_canvas_axis()
-    {
-        crate::plots::shared_x::finish_panel(&mut panels[parent.slot], resources)?;
-    }
-    for &index in insets.roots_for(parent) {
-        let level = &insets.levels[index];
-        if let super::ChildArea::Strip { strip, .. } = level.area {
-            let child = &mut panels[level.single_id().slot];
-            if !child.has_canvas_axis() {
-                crate::plots::shared_x::finish_panel(child, resources)
-                    .map_err(|e| e.with_prefix(strip.name()))?;
-            }
         }
     }
     Ok(())

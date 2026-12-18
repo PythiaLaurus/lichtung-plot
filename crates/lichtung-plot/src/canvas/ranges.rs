@@ -883,7 +883,7 @@ fn reconcile_primary(
     ticks: &mut Vec<Arc<CanvasSharedTickGroup>>,
 ) -> Result<()> {
     let side = usize::from(group.axis == AxisRef::Y);
-    let (share, level, ordinal) = (group.share, group.level, group.ordinal);
+    let share = group.share;
     let label = ["x", "y"][side];
     let name = ["x-axis", "y-axis"][side];
     let owner = &panels[members[0].slot];
@@ -963,30 +963,42 @@ fn reconcile_primary(
         return Err(Error::Data("sharing Forest exponents with raw numeric axes requires an explicit domain and mode='domain'".into()));
     }
     if share == RangeShare::Ticks {
-        let context = format!("canvas {label}-range group with mode='ticks'");
-        let policy = primary_policy(panels, members, side, &context)?;
-        fit::reserve_growth(ticks, 1, "Canvas primary tick groups")?;
-        let shared = CanvasSharedTickGroup::new(
-            [AxisRef::X, AxisRef::Y][side].clone(),
-            super::copy_occurrence_members(&group.members, "Canvas tick group members")?,
-            (level, ordinal),
-            policy,
-            panels,
-        )?;
-        for child in &members[group.members.len()..] {
-            panels[child.slot]
-                .axes
-                .as_mut()
-                .expect("prepared strip")
-                .sources_mut()[side]
-                .canvas
-                .as_mut()
-                .expect("linked measurement member")
-                .ticks = Some(Arc::clone(&shared));
-        }
-        ticks.push(shared);
+        share_primary_ticks(panels, group, members, side, ticks)?;
     }
     install_primary(panels, members, side, &window, configured, name)
+}
+
+fn share_primary_ticks(
+    panels: &mut [PlotRegistrationBuild<'_>],
+    group: &RangeGroup<'_>,
+    members: &[PlotOccurrenceId],
+    side: usize,
+    ticks: &mut Vec<Arc<CanvasSharedTickGroup>>,
+) -> Result<()> {
+    let label = ["x", "y"][side];
+    let context = format!("canvas {label}-range group with mode='ticks'");
+    let policy = primary_policy(panels, members, side, &context)?;
+    fit::reserve_growth(ticks, 1, "Canvas primary tick groups")?;
+    let shared = CanvasSharedTickGroup::new(
+        group.axis.clone(),
+        super::copy_occurrence_members(&group.members, "Canvas tick group members")?,
+        (group.level, group.ordinal),
+        policy,
+        panels,
+    )?;
+    for child in &members[group.members.len()..] {
+        panels[child.slot]
+            .axes
+            .as_mut()
+            .expect("prepared strip")
+            .sources_mut()[side]
+            .canvas
+            .as_mut()
+            .expect("linked measurement member")
+            .ticks = Some(Arc::clone(&shared));
+    }
+    ticks.push(shared);
+    Ok(())
 }
 
 fn install_primary(
