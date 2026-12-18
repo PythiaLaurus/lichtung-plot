@@ -82,7 +82,11 @@ fn frozen_connector_uses_both_panel_windows_and_owns_the_gap() -> Result<()> {
 
 #[test]
 fn connector_rejects_conflicting_targets_and_reports_the_failed_endpoint() -> Result<()> {
-    let base = page(100.)?.render()?;
+    let mut canvas = page(100.)?;
+    assert!(canvas
+        .place_panel_placement(Placement::connector(link()?)?)
+        .is_err());
+    let base = canvas.render()?;
     assert!(Placement::connector(link()?)?
         .fit(ObjectFit::Fill)
         .validate()
@@ -210,5 +214,110 @@ fn live_copy_waits_for_the_root_connector_and_protects_its_birth() -> Result<()>
     let copy = out.layout_report()?.rect(&RectRef::panel("copy"))?;
     assert!((copy.width() - out.drawn_element(&root)?.width()).abs() < 1e-6);
     assert!(page.remove_elements([root]).is_err());
+    Ok(())
+}
+
+#[test]
+fn facet_connector_is_one_parent_component_not_a_repeated_float() -> Result<()> {
+    use lichtung_plot::{
+        elements::{ElementEdit, ElementQuery, ElementSnapshot},
+        layout::{FacetSpec, PaintRole},
+    };
+    let point = |site| PlacePoint::project((0.5, 0.5))?.panel(PanelPath::root().facet(site));
+    let plot = Plot::scatter(
+        NumericValues::new("x", [0., 1., 0., 1.]),
+        NumericValues::new("y", [0., 1., 0., 1.]),
+    )
+    .facet(FacetSpec::column(super::CategoryValues::new(
+        "site",
+        ["A", "A", "B", "B"],
+    )?))
+    .size(910, 400)
+    .add_connector(Element::connector(point("A")?, point("B")?)?.name("pair")?)?;
+    let query = || {
+        ElementQuery::root()
+            .role(ElementRole::Connector)
+            .name("pair")
+    };
+    let owner = plot.element_ref(query())?;
+    assert!(plot
+        .elements(query().panel(PanelPath::root().facet("A")))?
+        .is_empty());
+    let plot = plot.edit_elements([owner.clone()], ElementEdit::line_width(5.)?)?;
+    let ElementSnapshot::Element(link) = plot.read_element(&owner)? else {
+        panic!("expected link")
+    };
+    assert!(plot
+        .clone()
+        .replace_element(
+            &owner,
+            link.clone().with_endpoints(point("A")?, point("absent")?)?
+        )
+        .is_err());
+    let plot = plot.replace_element(&owner, link.with_endpoints(point("B")?, point("A")?)?)?;
+    let fresh = plot.element_ref(query())?;
+    assert_ne!(fresh, owner);
+    assert_eq!(plot.element_properties(&fresh)?.line_width()?, Some(5.));
+    let frame = plot.render_for_picking()?;
+    let batches = frame.output().layout_report()?.paint_order();
+    assert_eq!(
+        batches
+            .iter()
+            .filter(|b| b.role() == PaintRole::Annotation && b.owner() == &PanelPath::root())
+            .count(),
+        1
+    );
+    let center = |site| frame.project_in(&PanelPath::root().facet(site), (0.5, 0.5));
+    let (x0, y0) = center("A")?.unwrap();
+    let (x1, y1) = center("B")?.unwrap();
+    let hits = frame.hit_test((x0.midpoint(x1), y0.midpoint(y1)))?;
+    assert_eq!(hits[0].element().unwrap().reference(), Some(&fresh));
+    assert_eq!(
+        frame.output().drawn_element(&fresh)?.panel(),
+        &PanelPath::root()
+    );
+    assert!(plot.remove_elements([fresh])?.elements(query())?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn nested_plot_connector_paints_over_both_inset_surfaces_in_its_local_scope() -> Result<()> {
+    use lichtung_plot::{elements::ElementQuery, layout::LayoutRect};
+    let panel = || {
+        Plot::scatter(
+            NumericValues::new("x", [0., 1.]),
+            NumericValues::new("y", [0., 1.]),
+        )
+        .x_limits(0., 1.)
+        .y_limits(0., 1.)
+    };
+    let point = |index| PlacePoint::project((0.5, 0.5))?.panel(PanelPath::root().inset(index));
+    let parent = panel()
+        .inset(panel(), LayoutRect::fraction(0.02, 0.1, 0.4, 0.8)?)?
+        .inset(panel(), LayoutRect::fraction(0.58, 0.1, 0.4, 0.8)?)?
+        .add_connector(
+            Element::connector(point(0)?, point(1)?)?
+                .stroke(Stroke::new(Color::rgb(5, 19, 132), 4.)?),
+        )?;
+    let plot = panel()
+        .inset(parent, LayoutRect::fraction(0.05, 0.05, 0.9, 0.9)?)?
+        .size(1100, 650);
+    let local = PanelPath::root().inset(0);
+    let owner = plot.element_ref(
+        ElementQuery::root()
+            .panel(local.clone())
+            .role(ElementRole::Connector),
+    )?;
+    let frame = plot.render_for_picking()?;
+    let center = |index| frame.project_in(&local.clone().inset(index), (0.5, 0.5));
+    let (x0, y0) = center(0)?.unwrap();
+    let (x1, y1) = center(1)?.unwrap();
+    for fraction in [0.05, 0.5, 0.95] {
+        let hits = frame.hit_test((x0 + fraction * (x1 - x0), y0 + fraction * (y1 - y0)))?;
+        assert_eq!(
+            hits.first().and_then(|h| h.element()?.reference()),
+            Some(&owner)
+        );
+    }
     Ok(())
 }

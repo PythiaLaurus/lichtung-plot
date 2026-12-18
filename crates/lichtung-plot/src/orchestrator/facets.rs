@@ -1353,6 +1353,12 @@ impl OwnedFacetPlan {
                     scene.picking,
                 )?;
             }
+            scene.placements.defer_plot_connectors(
+                scene.root,
+                &self.plot_at(0).plot_id,
+                frame.panel_box,
+                backend,
+            )?;
         }
         Ok(())
     }

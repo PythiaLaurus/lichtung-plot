@@ -116,3 +116,41 @@ impl CapturedCanvasPlacement {
         Ok(())
     }
 }
+
+impl CanvasPlacementContext<'_> {
+    // One registered producer supplies the declaration and style for the
+    // common owner. It is never selected as either endpoint's projection.
+    pub(crate) fn defer_plot_connectors(
+        &self,
+        root: &Root<'_>,
+        id: &super::PlotOccurrenceId,
+        frame: PixelRect,
+        backend: &mut dyn Backend,
+    ) -> Result<()> {
+        let registered = root.plot(id)?;
+        let owner = &registered.scope.occurrence.declaring_panel;
+        let mut clipped = FreePanelBackend::new(backend, frame);
+        for (index, item) in registered
+            .source
+            .floating_components_spec()
+            .iter()
+            .enumerate()
+        {
+            crate::operation::check()?;
+            if item.placement.get_connector().is_none() {
+                continue;
+            }
+            let token = with_paint(&mut clipped, owner, PaintRole::Annotation, None, |b| {
+                b.defer_placement()
+            })?;
+            self.defer(PlacementTask::Float(super::CapturedFloat {
+                connector_frame: Some(frame),
+                id: id.clone(),
+                owner: owner.clone(),
+                index,
+                token,
+            }))?;
+        }
+        Ok(())
+    }
+}

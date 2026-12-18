@@ -1644,7 +1644,19 @@ impl<K: crate::kind::Marker> Plot<K> {
             .target
             .map(|target| PanelTarget::new(&self.description, target, context))
             .transpose()?;
-        if target.is_none() && !matches!(component.kind, PlotComponentKind::GridLines { .. }) {
+        let connector = match &component.kind {
+            PlotComponentKind::Placement(item) => item.get_connector(),
+            _ => None,
+        };
+        if let Some(link) = connector {
+            if target.is_some() {
+                return Err(crate::Error::Data(
+                    "connector targets belong on its two endpoints, not on the component".into(),
+                ));
+            }
+            self.description.validate_connector_targets(link)?;
+        } else if target.is_none() && !matches!(component.kind, PlotComponentKind::GridLines { .. })
+        {
             self.description.validate_destination(None, context)?;
         }
         match component.kind {
@@ -1805,6 +1817,12 @@ impl<K: crate::kind::Marker> Plot<K> {
             .component_order
             .push(super::description::ComponentOrder::GridLines(index));
         Ok(self)
+    }
+
+    /// Attach an ordered connector to this Plot's layout. Both target paths
+    /// start at this Plot, including when it is mounted inside another Plot.
+    pub fn add_connector(self, link: crate::Element) -> crate::Result<Self> {
+        self.component(crate::composition::Placement::connector(link)?)
     }
 
     fn attach_floating_component(

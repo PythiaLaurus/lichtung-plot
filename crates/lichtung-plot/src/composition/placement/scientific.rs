@@ -97,6 +97,10 @@ impl super::PlotFloatingOccurrence<'_> {
             let Some((_, float)) = plot.floating_component(id) else {
                 continue;
             };
+            if let Some(link) = float.get_connector() {
+                plot.validate_connector_targets(link)?;
+                continue;
+            }
             if float.scientific_host().is_none() {
                 continue;
             }

@@ -961,6 +961,7 @@ pub(crate) fn clip_for_inset(outer: PixelRect, parent_area: PixelRect) -> Option
 }
 
 struct InsetRenderWork {
+    finish: bool,
     index: usize,
     clip: PixelRect,
     parent_id: PlotOccurrenceId,
@@ -1005,6 +1006,15 @@ fn paint_source_mark(
 }
 
 impl MeasuredInsetPlan {
+    fn has_connectors(&self, root: &Root<'_>) -> Result<bool, Error> {
+        let owner = root.plot(&self.plot_at(0).plot_id)?;
+        Ok(owner
+            .source
+            .floating_components_spec()
+            .iter()
+            .any(|f| f.placement.get_connector().is_some()))
+    }
+
     fn render(
         &self,
         root: &Root<'_>,
@@ -1095,6 +1105,7 @@ pub(crate) fn render_parent_insets(
             })?
         };
         stack.push(InsetRenderWork {
+            finish: false,
             index,
             clip,
             parent_id: parent_id.clone(),
@@ -1104,6 +1115,16 @@ pub(crate) fn render_parent_insets(
     while let Some(work) = stack.pop() {
         crate::operation::checkpoint()?;
         let node = plan.inset_plan(work.index);
+        if work.finish {
+            let mut clipped = crate::canvas::FreePanelBackend::new(backend, work.clip);
+            placement_context.defer_plot_connectors(
+                root,
+                &node.plot_at(0).plot_id,
+                node.frame.panel_box,
+                &mut clipped,
+            )?;
+            continue;
+        }
         if let Some(mark) = node.source_mark.as_ref() {
             if let Some(source_clip) = work.source_clip {
                 paint_source_mark(
@@ -1117,6 +1138,15 @@ pub(crate) fn render_parent_insets(
             }
         }
         node.render(root, work.clip, placement_context, backend, picking)?;
+        // The layout owner paints its links after all descendants. Retain
+        // the complete inherited clip through the iterative postorder pass.
+        if node.has_connectors(root)? {
+            crate::layout::fit::reserve_growth(&mut stack, 1, "inset connector traversal")?;
+            stack.push(InsetRenderWork {
+                finish: true,
+                ..work
+            });
+        }
         if !node.children.is_empty() {
             crate::layout::fit::reserve_growth(
                 &mut stack,
@@ -1144,6 +1174,7 @@ pub(crate) fn render_parent_insets(
                 continue;
             };
             stack.push(InsetRenderWork {
+                finish: false,
                 index: child,
                 clip,
                 parent_id: plot.plot_id.clone(),

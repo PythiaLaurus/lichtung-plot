@@ -5802,7 +5802,15 @@ and receives its own reference identity. Resolve after layout, respecting
 frame dependencies and the declaring content clip rather than either data
 clip. Read, edit, reorder, replace or remove through ordinary element access.
 An extracted `DrawnElement` reuses the accepted ink independently of both
-scientific projections.
+scientific projections. A connector cannot be installed as a free panel.
+
+`Plot::add_connector` attaches a `Placement::connector` component to the
+declaring Plot, also accessible through `get_components()`. The endpoint
+paths start at that Plot. A facet or inset step therefore selects its actual
+child even inside a repeated mount. A connector has no per-facet component
+target. Query its declaring path, not a facet path. Ordinary floating
+placements paint before insets; layout connectors paint once, in their own
+sibling order, after the owner's descendants and within its inherited clip.
 
 `Placement` accepts a native Plot (including the two adapter captures), a
 Canvas, native text-panel content, a sealed image, or an existing frozen

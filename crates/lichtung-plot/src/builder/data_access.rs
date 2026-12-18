@@ -262,6 +262,22 @@ impl PlotDescription {
         })
     }
 
+    pub(crate) fn validate_connector_targets(&self, link: &crate::Element) -> Result<()> {
+        let base = OccurrenceIdentity::root_plot(self);
+        link.validate_connector()?.check_paths(|path, projected| {
+            let target = self.resolve_inset_path(&base, path.steps())?;
+            if projected
+                && target.plot.has_facets()
+                && target.canonical_panel == target.occurrence.declaring_panel
+            {
+                return Err(Error::Data(
+                    format!("expected an occupied facet at {path:?}").into(),
+                ));
+            }
+            Ok(())
+        })
+    }
+
     fn validate_edited_floats<'a>(
         &self,
         refs: impl IntoIterator<Item = &'a ElementRef>,

@@ -307,6 +307,11 @@ impl PlotDescription {
                         self.validate_component_target(target.declaration(), "GridLines")?;
                     }
                 }
+                ComponentOrder::Placement(index)
+                    if self.floating_components_spec()[index]
+                        .placement
+                        .get_connector()
+                        .is_some() => {}
                 ComponentOrder::Placement(_) => self.validate_destination(
                     self.component_target(entry),
                     "Plot floating placement",

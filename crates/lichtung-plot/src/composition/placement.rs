@@ -376,7 +376,7 @@ pub(crate) struct PlotFloatingOccurrence<'a> {
     host_panel: crate::layout::PanelPath,
     scope_prefix: crate::layout::PanelPath,
     partition: Option<crate::layout::PanelPath>,
-    captured: &'a crate::elements::drawn::CapturedPanelProjection,
+    captured: Option<&'a crate::elements::drawn::CapturedPanelProjection>,
     context: &'a crate::canvas::CanvasPlacementContext<'a>,
     origin: crate::layout::Rect,
     projections: &'a crate::elements::drawn::ProjectionIndex,
@@ -397,12 +397,19 @@ impl<'a> PlotFloatingOccurrence<'a> {
         context: &'a crate::canvas::CanvasPlacementContext<'_>,
         plot_panel: &crate::layout::PanelPath,
         declaring_panel: &crate::layout::PanelPath,
+        connector_frame: Option<crate::layout::PixelRect>,
     ) -> Result<Self> {
         let report = context
             .report
             .ok_or_else(|| Error::Render("missing layout for floating Plot component".into()))?;
         let host_panel = report.canonical_panel(plot_panel)?;
-        let scope_prefix = Self::prefix(declaring_panel);
+        // A connector has a common layout owner, which may have no
+        // projection itself. Both endpoints are local to that owner.
+        let scope_prefix = if connector_frame.is_some() {
+            declaring_panel.clone()
+        } else {
+            Self::prefix(declaring_panel)
+        };
         let partition = (&host_panel != declaring_panel).then(|| declaring_panel.clone());
         let projections = context.projections.ok_or_else(|| {
             Error::Render(
@@ -410,8 +417,14 @@ impl<'a> PlotFloatingOccurrence<'a> {
                     .into(),
             )
         })?;
-        let captured = projections.panel_projection(context.panels, &scope_prefix, &host_panel)?;
-        let origin = report.rect(&crate::layout::RectRef::plot_area(host_panel.clone()))?;
+        let (captured, origin) = if let Some(frame) = connector_frame {
+            (None, Rect::from_panel(frame, report.viewport().height())?)
+        } else {
+            (
+                Some(projections.panel_projection(context.panels, &scope_prefix, &host_panel)?),
+                report.rect(&crate::layout::RectRef::plot_area(host_panel.clone()))?,
+            )
+        };
         Ok(Self {
             report,
             host_panel,
@@ -505,8 +518,10 @@ impl crate::elements::drawn::PlacementBase for PlotFloatingOccurrence<'_> {
             |target| {
                 let captured = if let Some(path) = target {
                     self.panel_projection(&self.canonical_panel(path)?)?
+                } else if let Some(captured) = self.captured {
+                    captured
                 } else {
-                    self.captured
+                    self.panel_projection(&self.host_panel)?
                 };
                 if !captured.is_scientific() {
                     return Err(Error::Data(
@@ -529,11 +544,11 @@ impl crate::elements::drawn::PlacementBase for PlotFloatingOccurrence<'_> {
     }
 
     fn unique_panel(&self) -> Option<&crate::elements::drawn::CapturedPanelProjection> {
-        Some(self.captured)
+        self.captured
     }
 
     fn panel_count(&self) -> usize {
-        1
+        usize::from(self.captured.is_some())
     }
 
     fn drawn_element(
@@ -1655,6 +1670,9 @@ impl Placement {
     }
 
     pub(crate) fn install_component(self) -> Result<Self> {
+        if let Some(link) = self.get_connector() {
+            return Self::install_connector(link.try_snapshot()?);
+        }
         let mut placement =
             self.install_with(crate::canvas::element_panel::ElementPanelSource::floating)?;
         placement.source.install_scientific(true)?;
@@ -1873,7 +1891,12 @@ impl Placement {
         }
         Ok(match &self.target {
             Target::Box(target) => target.reservation_slot(),
-            Target::Connector | Target::At(_) => None,
+            Target::At(_) => None,
+            Target::Connector => {
+                return Err(Error::Data(
+                    "connectors do not allocate a free panel; use Canvas::add_connector".into(),
+                ))
+            }
         })
     }
 

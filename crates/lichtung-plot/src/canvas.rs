@@ -161,6 +161,7 @@ struct CapturedCanvasPlacement {
 }
 
 struct CapturedFloat {
+    connector_frame: Option<PixelRect>,
     id: PlotOccurrenceId,
     owner: PanelPath,
     index: usize,
@@ -257,10 +258,11 @@ impl<'a> CanvasPlacementContext<'a> {
         };
         for (index, float) in placements.iter().enumerate() {
             crate::operation::check()?;
-            if float
-                .target
-                .as_ref()
-                .is_some_and(|target| !target.matches_plot_panel(cell))
+            if float.placement.get_connector().is_some()
+                || float
+                    .target
+                    .as_ref()
+                    .is_some_and(|target| !target.matches_plot_panel(cell))
             {
                 continue;
             }
@@ -280,6 +282,7 @@ impl<'a> CanvasPlacementContext<'a> {
             })?;
             if native {
                 self.defer(PlacementTask::Float(CapturedFloat {
+                    connector_frame: None,
                     id: plot.plot_id.clone(),
                     owner: owner.clone(),
                     index,
@@ -332,6 +335,7 @@ impl<'a> CanvasPlacementContext<'a> {
                 &local,
                 &plot.owner,
                 &registered.scope.occurrence.declaring_panel,
+                None,
             )?;
             let declarations = registered.source.floating_components_spec();
             for (index, token) in plot.tokens {
@@ -2374,6 +2378,7 @@ fn validate_captured_placement_dependencies(
                     context,
                     &item.owner,
                     &registered.scope.occurrence.declaring_panel,
+                    item.connector_frame,
                 )?;
                 let placement = &registered.source.floating_components_spec()[item.index].placement;
                 suppliers
@@ -2508,6 +2513,7 @@ impl CapturedFloat {
             context,
             &self.owner,
             &owner.declaring_panel,
+            self.connector_frame,
         )?;
         let resolve = |reference: &crate::layout::RectRef| {
             let full = occurrence.canonical_rect(reference)?;
@@ -10018,6 +10024,12 @@ impl Canvas {
             placement_context,
             backend,
             picking,
+        )?;
+        placement_context.defer_plot_connectors(
+            root,
+            &panel.plot.plot_id,
+            panel.plot.selected.cell,
+            backend,
         )
     }
 

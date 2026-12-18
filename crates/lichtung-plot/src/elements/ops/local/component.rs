@@ -352,10 +352,18 @@ pub(crate) fn move_elements(
     // placements (such as a legend) keep their original paint slots.
     let first = sibling(first_ref)?;
     let mut slots = Vec::new();
-    if matches!(first, ComponentOrder::Placement(_)) {
+    if let ComponentOrder::Placement(first_index) = first {
+        // Layout connectors paint after child panels. Ordinary floats have
+        // earlier slots, and cannot move across that boundary.
+        let connector = desc.floating_components_spec()[first_index]
+            .placement
+            .get_connector()
+            .is_some();
         for (i, float) in desc.floating_components_spec().iter().enumerate() {
             crate::operation::check()?;
-            if float.placement.component_birth().is_some() {
+            if float.placement.component_birth().is_some()
+                && float.placement.get_connector().is_some() == connector
+            {
                 crate::layout::fit::reserve_growth(&mut slots, 1, "floating declaration slots")?;
                 slots.push(i);
             }
@@ -363,9 +371,11 @@ pub(crate) fn move_elements(
     }
     let rank = |entry| match (first, entry) {
         (ComponentOrder::Element(_), ComponentOrder::Element(i)) => Ok(i),
-        (ComponentOrder::Placement(_), ComponentOrder::Placement(i)) => slots
-            .binary_search(&i)
-            .map_err(|_| Error::Data("missing floating component".into())),
+        (ComponentOrder::Placement(_), ComponentOrder::Placement(i)) => {
+            slots.binary_search(&i).map_err(|_| {
+                Error::Data("connectors and ordinary floats have separate sibling orders".into())
+            })
+        }
         _ => Err(Error::Data(
             "Element rails and floating placements have separate sibling orders".into(),
         )),

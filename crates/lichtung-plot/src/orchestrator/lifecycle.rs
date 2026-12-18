@@ -1211,6 +1211,12 @@ fn render_plot_scene(
                 placement_context,
                 backend,
                 picking,
+            )?;
+            placement_context.defer_plot_connectors(
+                root,
+                &plot.plot_id,
+                layout.frame.panel_box,
+                backend,
             )
         }
         MeasuredRootContent::Facets(plan) => plan.render(
