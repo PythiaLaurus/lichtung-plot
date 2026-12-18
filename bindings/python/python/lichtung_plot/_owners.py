@@ -684,6 +684,10 @@ class Plot(_Handle):
         requires an explicit `facet` (a literal original key, never `"all"`
         broadcast) or `target` (`"all"`, one PanelPath, a PanelSelection or a
         sequence of PanelPaths); `facet` and `target` are mutually exclusive.
+        For Matrix or Marginal, pass a local cell or region path, or a nonempty
+        sequence of them, as `target`. Each distinct region gets the same slot
+        after existing insets on the host and selected drawings. For a faceted
+        child, append `.facet(key)` to the inset path to address a panel.
         `source_window` marks a typed parent-data region without changing the
         child window; `connectors` joins its frame to the inset when coordinates
         correspond or a source window is supplied. The child configuration and

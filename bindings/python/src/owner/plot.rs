@@ -849,7 +849,7 @@ impl PyPlotOwner {
                     }
                     None => None,
                 };
-                let roots = owner.roots.reconcile_facet_roots(py, |_, target| {
+                let roots = owner.roots.reconcile_facet_roots(py, |target| {
                     inset_selected_panels(occupied.as_deref(), occupied_index.as_ref(), target)
                 })?;
                 Ok(Some(roots))
@@ -2255,15 +2255,10 @@ owner_api! {
         source_window: Option<PyRef<'_, PyAxisWindow2D>>,
     ) -> PyResult<()> {
         let py = slf.py();
-        // Snapshot the receiver before rect/target conversions or PanelSelection
-        // resolution can re-enter and edit it.
-        let (expected, slot) = {
-            let owner = slf.try_borrow()?;
-            (
-                native_snapshot(owner.native.as_ref())?,
-                owner.roots.inset_count(),
-            )
-        };
+        // Conversions may edit either owner. Capture both without holding
+        // a Python borrow through conversion or selection.
+        let expected = native_snapshot(slf.try_borrow()?.native.as_ref())?;
+        let (child_native, child_forest) = child.try_borrow()?.snapshot_inset_forest(py)?;
         let source_window = source_window.map(|window| window.native.clone());
         let rect = crate::values::layout_report::parse_inset_rect(rect)?;
         let view_target = values::object_model::extract_view_target_with_selection(
@@ -2275,10 +2270,6 @@ owner_api! {
             },
         )?;
         let options = inset_options(connectors, source_window, facet.is_some(), view_target);
-        let (child_native, child_forest) = {
-            let child = child.try_borrow()?;
-            child.snapshot_inset_forest(py)?
-        };
         let child_plot = all_families!(
             call_configs,
             (*child_native).clone(),
@@ -2298,17 +2289,23 @@ owner_api! {
             };
         }
         let incoming = Arc::new(all_families!(inset_all, expected.as_ref().clone())?);
-        let target_for_roots = options.get_target().cloned();
-        let (child_roots, child_template) = if child_forest.entry_count()? == 0 {
-            (PlotRoots::default(), None)
-        } else {
-            let (selected, parent_has_facets) =
-                inset_occurrence_selection(expected.as_ref(), target_for_roots.as_ref())?;
-            child_forest.into_occurrence_roots(py, &selected, slot, parent_has_facets)?
+        let (selected, retain_template) =
+            inset_occurrence_selection(&expected, options.get_target())?;
+        let slot = {
+            let owner = slf.try_borrow()?;
+            owner.check_structure_version(&expected)?;
+            owner.roots.next_inset_slot(&selected)
         };
+        let (child_roots, child_template) =
+            child_forest.into_occurrence_roots(py, &selected, slot, retain_template)?;
         let mut incoming_roots = Some(child_roots);
         let mut declaration = Some(super::PlotInsetDeclaration {
-            target: target_for_roots,
+            slot,
+            target: match options.get_target() {
+                Some(core::elements::ViewTarget::Members(_)) =>
+                    Some(core::elements::ViewTarget::Members(selected)),
+                target => target.cloned(),
+            },
             template: child_template,
         });
         let mut retired = None;

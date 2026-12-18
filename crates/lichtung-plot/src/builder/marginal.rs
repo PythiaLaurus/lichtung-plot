@@ -149,6 +149,15 @@ impl Plot<MappedMarginal> {
         self.rebind(|plot| plot.group(values))
     }
 
+    /// Identity of the actual mount, retained when a channel edit is a no-op.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn marginal_occurrence(&self, path: &PanelPath) -> Option<&crate::data::InstanceId> {
+        self.description
+            .mounted_strip(path)
+            .map(|panel| &panel.identity)
+    }
+
     /// Whether acquiring this child exchanged its producer's axes. Bindings
     /// use the same permutation for axis-owned resources on each acquisition.
     #[doc(hidden)]

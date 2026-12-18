@@ -355,7 +355,7 @@ impl<'a> Iterator for ComponentRootsIter<'a> {
 
 struct InsetRouteNode {
     slot: usize,
-    facet: Option<Arc<PanelPath>>,
+    parent: Option<Arc<PanelPath>>,
     rest: Option<Arc<InsetRouteNode>>,
 }
 
@@ -381,17 +381,17 @@ enum InsetRootKey {
 }
 
 impl InsetRootKey {
-    fn occurrence_facet(panel: &PanelPath) -> Option<Arc<PanelPath>> {
+    fn occurrence_parent(panel: &PanelPath) -> Option<Arc<PanelPath>> {
         (!panel.is_root()).then(|| Arc::new(panel.clone()))
     }
 
     fn materialize_route(route: &InsetRouteNode) -> PanelPath {
-        let mut path = route
-            .facet
-            .as_ref()
-            .map_or_else(PanelPath::root, |facet| facet.as_ref().clone());
+        let mut path = PanelPath::root();
         let mut node = route;
         loop {
+            if let Some(parent) = &node.parent {
+                path = path.prefixed(parent);
+            }
             path = path.inset(node.slot);
             match node.rest.as_deref() {
                 Some(rest) => node = rest,
@@ -412,25 +412,25 @@ impl InsetRootKey {
         }
     }
 
-    fn from_occurrence(facet: Option<Arc<PanelPath>>, slot: usize) -> Self {
+    fn from_occurrence(parent: Option<Arc<PanelPath>>, slot: usize) -> Self {
         Self::Route(Arc::new(InsetRouteNode {
             slot,
-            facet,
+            parent,
             rest: None,
         }))
     }
 
-    fn prefixed_with_occurrence(&self, facet: Option<Arc<PanelPath>>, slot: usize) -> Self {
+    fn prefixed_with_occurrence(&self, parent: Option<Arc<PanelPath>>, slot: usize) -> Self {
         match self {
             Self::Route(route) => Self::Route(Arc::new(InsetRouteNode {
                 slot,
-                facet,
+                parent,
                 rest: Some(Arc::clone(route)),
             })),
             Self::Path { prefix, base } => Self::Path {
                 prefix: Some(Arc::new(InsetRouteNode {
                     slot,
-                    facet,
+                    parent,
                     rest: prefix.clone(),
                 })),
                 base: Arc::clone(base),
@@ -438,30 +438,35 @@ impl InsetRootKey {
         }
     }
 
-    fn leading_unfaceted_slot(&self) -> Option<usize> {
+    fn split_root_inset(&self) -> Option<(usize, StrippedInsetKey)> {
         match self {
-            Self::Route(node)
-            | Self::Path {
-                prefix: Some(node), ..
-            } if node.facet.is_none() => Some(node.slot),
-            _ => None,
-        }
-    }
-
-    fn strip_prefixed_slot(&self, slot: usize) -> Option<StrippedInsetKey> {
-        match self {
-            Self::Route(node) if node.facet.is_none() && node.slot == slot => match &node.rest {
-                Some(rest) => Some(StrippedInsetKey::Inset(Self::Route(Arc::clone(rest)))),
-                None => Some(StrippedInsetKey::Root),
-            },
+            Self::Route(node) if node.parent.is_none() => Some((
+                node.slot,
+                node.rest.as_ref().map_or(StrippedInsetKey::Root, |rest| {
+                    StrippedInsetKey::Inset(Self::Route(Arc::clone(rest)))
+                }),
+            )),
             Self::Path {
                 prefix: Some(node),
                 base,
-            } if node.facet.is_none() && node.slot == slot => {
-                Some(StrippedInsetKey::Inset(Self::Path {
+            } if node.parent.is_none() => Some((
+                node.slot,
+                StrippedInsetKey::Inset(Self::Path {
                     prefix: node.rest.clone(),
                     base: Arc::clone(base),
-                }))
+                }),
+            )),
+            Self::Path { prefix: None, base } => {
+                let (slot, rest) = base.split_inset()?;
+                let key = if rest.is_root() {
+                    StrippedInsetKey::Root
+                } else {
+                    StrippedInsetKey::Inset(Self::Path {
+                        prefix: None,
+                        base: Arc::new(rest),
+                    })
+                };
+                Some((slot, key))
             }
             _ => None,
         }
@@ -479,6 +484,8 @@ struct PlotInsetRoots {
 }
 
 struct PlotInsetDeclaration {
+    // Original slots can be sparse, including on detached regional drawings.
+    slot: usize,
     target: Option<ViewTarget>,
     template: Option<Box<PlotForest>>,
 }
@@ -610,12 +617,12 @@ impl PlotForest {
         target
             .try_reserve(count)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        let facet = InsetRootKey::occurrence_facet(parent);
+        let prefix = InsetRootKey::occurrence_parent(parent);
         if !self.root.is_empty() {
             let mut roots = PlotScopeRoots::default();
             self.root.clone_into(py, &mut roots)?;
             target.push(PlotInsetRoots {
-                key: InsetRootKey::from_occurrence(facet.clone(), slot),
+                key: InsetRootKey::from_occurrence(prefix.clone(), slot),
                 roots,
             });
         }
@@ -626,7 +633,7 @@ impl PlotForest {
             let mut roots = PlotScopeRoots::default();
             entry.roots.clone_into(py, &mut roots)?;
             target.push(PlotInsetRoots {
-                key: entry.key.prefixed_with_occurrence(facet.clone(), slot),
+                key: entry.key.prefixed_with_occurrence(prefix.clone(), slot),
                 roots,
             });
         }
@@ -643,11 +650,11 @@ impl PlotForest {
         target
             .try_reserve(count)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        let facet = InsetRootKey::occurrence_facet(parent);
+        let prefix = InsetRootKey::occurrence_parent(parent);
         let Self { root, insets } = self;
         if !root.is_empty() {
             target.push(PlotInsetRoots {
-                key: InsetRootKey::from_occurrence(facet.clone(), slot),
+                key: InsetRootKey::from_occurrence(prefix.clone(), slot),
                 roots: root,
             });
         }
@@ -656,7 +663,7 @@ impl PlotForest {
                 continue;
             }
             target.push(PlotInsetRoots {
-                key: entry.key.prefixed_with_occurrence(facet.clone(), slot),
+                key: entry.key.prefixed_with_occurrence(prefix.clone(), slot),
                 roots: entry.roots,
             });
         }
@@ -750,6 +757,7 @@ fn clone_inset_declarations(
             None => None,
         };
         target.push(PlotInsetDeclaration {
+            slot: declaration.slot,
             target: declaration.target.clone(),
             template,
         });
@@ -812,47 +820,18 @@ impl PlotRoots {
             if entry.roots.is_empty() {
                 continue;
             }
-            let extracted = if let Some(slot) = entry.key.leading_unfaceted_slot() {
-                if self
-                    .declarations
-                    .get(slot)
-                    .is_some_and(|declaration| declaration.template.is_none())
-                {
-                    entry
-                        .key
-                        .strip_prefixed_slot(slot)
-                        .map(|stripped| (slot, stripped))
-                } else {
-                    None
-                }
-            } else if let InsetRootKey::Path { prefix: None, base } = &entry.key {
-                base.split_inset().and_then(|(slot, rest)| {
-                    if self
-                        .declarations
-                        .get(slot)
-                        .is_none_or(|declaration| declaration.template.is_some())
-                    {
-                        return None;
-                    }
-                    let stripped = if rest.is_root() {
-                        StrippedInsetKey::Root
-                    } else {
-                        StrippedInsetKey::Inset(InsetRootKey::Path {
-                            prefix: None,
-                            base: Arc::new(rest),
-                        })
-                    };
-                    Some((slot, stripped))
-                })
-            } else {
-                None
-            };
-            let Some((slot, stripped)) = extracted else {
+            let Some((slot, stripped)) = entry.key.split_root_inset() else {
                 continue;
             };
+            let Ok(index) = self.declarations.binary_search_by_key(&slot, |d| d.slot) else {
+                continue;
+            };
+            if self.declarations[index].template.is_some() {
+                continue;
+            }
             let mut roots = PlotScopeRoots::default();
             entry.roots.clone_into(py, &mut roots)?;
-            let template = &mut templates[slot];
+            let template = &mut templates[index];
             match stripped {
                 StrippedInsetKey::Root => template.root = roots,
                 StrippedInsetKey::Inset(key) => {
@@ -870,7 +849,7 @@ impl PlotRoots {
     fn reconcile_facet_roots(
         &self,
         py: Python<'_>,
-        mut select: impl FnMut(usize, Option<&ViewTarget>) -> PyResult<Vec<PanelPath>>,
+        mut select: impl FnMut(Option<&ViewTarget>) -> PyResult<Vec<PanelPath>>,
     ) -> PyResult<Self> {
         let count = self.declarations.len();
         let templates = self.reconcile_templates(py)?;
@@ -885,13 +864,11 @@ impl PlotRoots {
         selected
             .try_reserve(count)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        for (slot, (declaration, entries)) in
-            self.declarations.iter().zip(&template_counts).enumerate()
-        {
+        for (declaration, entries) in self.declarations.iter().zip(&template_counts) {
             if *entries == 0 || declaration.target.is_none() {
                 selected.push(Vec::new());
             } else {
-                selected.push(select(slot, declaration.target.as_ref())?);
+                selected.push(select(declaration.target.as_ref())?);
             }
         }
         let mut target = Self::default();
@@ -913,21 +890,26 @@ impl PlotRoots {
             .insets
             .try_reserve(total)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        for (slot, (((declaration, panels), template), entries)) in self
+        for (((declaration, panels), template), entries) in self
             .declarations
             .iter()
             .zip(&selected)
             .zip(templates)
             .zip(&template_counts)
-            .enumerate()
         {
             let retain = declaration.target.is_some() && *entries > 0;
             if retain {
                 for panel in panels {
-                    template.clone_prefixed_into(py, panel, slot, &mut target.insets)?;
+                    template.clone_prefixed_into(
+                        py,
+                        panel,
+                        declaration.slot,
+                        &mut target.insets,
+                    )?;
                 }
             }
             target.declarations.push(PlotInsetDeclaration {
+                slot: declaration.slot,
                 target: declaration.target.clone(),
                 template: retain.then(|| Box::new(template)),
             });
@@ -1093,10 +1075,6 @@ impl PlotRoots {
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
         self.append_all_roots(py, &mut pins);
         Ok(pins)
-    }
-
-    fn inset_count(&self) -> usize {
-        self.declarations.len()
     }
 
     fn has_rebuildable_inset_roots(&self) -> bool {

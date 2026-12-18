@@ -940,6 +940,26 @@ def test_callback_free_inset_accepts_its_first_layout_after_copy():
     assert callback() is None
 
 
+def test_rebound_region_detaches_only_live_nested_inset_callbacks():
+    from lichtung_plot import histogram, marginal
+    from lichtung_plot.layout import MarginalRegion
+
+    rect = (.1, .1, .8, .8)
+    joint, top = (PanelPath.root().marginal(r) for r in (MarginalRegion.JOINT, MarginalRegion.TOP))
+    host = marginal(x=[0., 1.], y=[1., 2.], joint=chart().inset(chart(), rect=rect))
+    badge, base = tracked_group("badge")
+    split = chart().facet_row(["a", "b"]).inset(chart().component(badge, side="top"), facet="b", rect=rect)
+    host.inset(split, target=[joint, top], rect=rect).top(histogram)
+    panel = host.get_panel(top)
+    del host, split, badge
+    gc.collect()
+    assert base() is not None
+    path = PanelPath.root().inset(1).facet("b").inset(0)
+    panel.remove_elements(panel.element_ref(panel=path, name="badge"))
+    gc.collect()
+    assert base() is None
+
+
 def test_component_view_preserves_repeated_members_and_rejects_unoccupied_targets():
     def host():
         return (

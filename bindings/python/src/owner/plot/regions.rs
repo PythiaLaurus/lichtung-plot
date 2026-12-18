@@ -4,6 +4,8 @@ use std::sync::{Arc, OnceLock};
 
 use lichtung_plot::{
     coordinates::AxisRef,
+    data::PanelDrawKind,
+    elements::ViewTarget,
     kind::{MappedMarginal, MarginalFamily},
     layout::{MarginalRegion, PanelPath},
     Plot,
@@ -18,13 +20,13 @@ use super::{native_snapshot, NativePlot, PlotRoots, PyPlotOwner};
 use crate::{
     callbacks::{self, CallbackHolder, CallbackRoots},
     input::{self, Config, InputRoots},
-    owner::{faceted, CallbackSlot, DrawnPanel, PlotScopeRoots},
+    owner::{faceted, CallbackSlot, DrawnPanel, PlotInsetDeclaration, PlotScopeRoots},
 };
 
 pub(in crate::owner) struct RegionBinding {
     factory: Option<Py<CallbackHolder>>,
     inputs: InputRoots,
-    declarations: Vec<crate::owner::PlotInsetDeclaration>,
+    declarations: Vec<PlotInsetDeclaration>,
 }
 
 impl RegionBinding {
@@ -49,6 +51,18 @@ impl RegionBinding {
 }
 
 impl PlotRoots {
+    // Draw-local slots precede host slots. An unselected drawing does not
+    // contribute to this batch's high-water mark.
+    pub(super) fn next_inset_slot(&self, selected: &[PanelPath]) -> usize {
+        selected
+            .iter()
+            .filter_map(|path| self.regions.get(path)?.declarations.last())
+            .chain(self.declarations.last())
+            .map(|d| d.slot + 1)
+            .max()
+            .unwrap_or_default()
+    }
+
     pub(super) fn install_host_axis(
         &mut self,
         py: Python<'_>,
@@ -69,19 +83,20 @@ impl PlotRoots {
         Ok(())
     }
 
-    // Clear changed subtrees in one pass, retaining only the host controls
-    // that the native mount replays. A retired path keeps no scopes.
-    pub(super) fn retire_regions(
+    // Reset changed subtrees in one pass, including native <-> mounted
+    // transitions. The host replays axes and original inset declarations.
+    pub(super) fn reset_regions(
         &mut self,
-        keep: impl Fn(&PanelPath) -> bool,
+        py: Python<'_>,
+        reset: impl Fn(&PanelPath) -> bool,
         replace: impl Fn(&PanelPath) -> bool,
-    ) {
-        self.regions.retain(|path, _| keep(path));
+    ) -> PyResult<()> {
+        self.regions.retain(|path, _| !reset(path));
         self.insets.retain_mut(|entry| {
             let Some((root, local)) = entry.key.materialize().split_region() else {
                 return true;
             };
-            if keep(&root) {
+            if !reset(&root) {
                 return true;
             }
             if local.is_root() && replace(&root) && entry.roots.host_axes.is_some() {
@@ -94,6 +109,16 @@ impl PlotRoots {
             false
         });
         self.lookup = OnceLock::new();
+        for declaration in &self.declarations {
+            if let (Some(ViewTarget::Members(paths)), Some(template)) =
+                (&declaration.target, &declaration.template)
+            {
+                for path in paths.iter().filter(|p| reset(p)) {
+                    template.clone_prefixed_into(py, path, declaration.slot, &mut self.insets)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn replace_marginal(
@@ -130,9 +155,6 @@ impl PlotRoots {
         if let Some(old) = self.roots_at_mut(&path)? {
             child.root.host_axes = old.host_axes.take();
         }
-        if self.regions.contains_key(&path) {
-            self.retire_regions(|p| *p != path, |_| false);
-        }
         if !child.root.is_empty() {
             *self.roots_at_mut_or_insert(&path)? = child.root;
         }
@@ -158,6 +180,18 @@ impl PlotRoots {
             inputs = binding.inputs.clone_ref(py);
             roots.declarations = crate::owner::clone_inset_declarations(py, &binding.declarations)?;
         }
+        // Installed host declarations are ordinary local insets on a
+        // detached child. Keep their slots, but only its live callback roots.
+        for declaration in &self.declarations {
+            if matches!(&declaration.target, Some(ViewTarget::Members(paths)) if paths.contains(path))
+            {
+                roots.declarations.push(PlotInsetDeclaration {
+                    slot: declaration.slot,
+                    target: None,
+                    template: None,
+                });
+            }
+        }
         // Reading every cell in a Matrix should not scan every other
         // cell's callbacks. Only inset-bearing children need the subtree.
         if roots.declarations.is_empty() {
@@ -182,12 +216,7 @@ impl PlotRoots {
             roots.root.extra.extend(axes.extra);
             for (axis, pins) in axes.projection {
                 let retired = roots.prepare_axis_scale_override()?;
-                roots.replace_axis_scale_override(
-                    axis,
-                    lichtung_plot::elements::ViewTarget::Each,
-                    pins,
-                    retired,
-                );
+                roots.replace_axis_scale_override(axis, ViewTarget::Each, pins, retired);
             }
         }
         Ok((roots, inputs))
@@ -213,6 +242,9 @@ fn edit(
     let (plot, events) = prepare(&baseline, &mut staged)?;
     for event in events {
         let (path, roots, inputs, factory) = event.into_region();
+        staged
+            .roots
+            .reset_regions(slf.py(), |p| p == &path, |_| true)?;
         staged
             .roots
             .replace_marginal(&plot, path, roots, inputs, factory)?;
@@ -278,7 +310,10 @@ fn attach<K: MarginalFamily + Send>(
             _ => unreachable!("validated side"),
         })?;
     // Python factories supply their own snapshot in the draw batch.
-    if events.is_empty() {
+    let retained = matches!(staged.native.as_deref(), Some(NativePlot::MappedMarginal(c))
+        if c.native.marginal_occurrence(&path) == plot.marginal_occurrence(&path));
+    if !retained && events.is_empty() {
+        staged.roots.reset_regions(py, |p| p == &path, |_| true)?;
         staged
             .roots
             .replace_marginal(&plot, path, roots, child_inputs, None)?;
@@ -364,11 +399,35 @@ pub(super) fn rebind(
         };
         let plot = config.native.clone();
         let channel = role.capture(staged, value)?;
-        callbacks::draw_batch(slf.py(), vec![], move || match channel {
+        let (plot, events) = callbacks::draw_batch(slf.py(), vec![], move || match channel {
             Binding::SourceRows(ids) => plot.source_rows(ids),
             Binding::Hue(values) => plot.hue(values),
             Binding::Group(values) => plot.group(values),
-        })
+        })?;
+        // Native recipes emit no Python draw event. Only a new occurrence
+        // retires its local inset edits and replays the host declarations.
+        if staged.roots.declarations.is_empty() {
+            return Ok((plot, events));
+        }
+        for side in [
+            MarginalRegion::Joint,
+            MarginalRegion::Top,
+            MarginalRegion::Right,
+        ] {
+            if !plot
+                .panel_draw(side)
+                .is_some_and(|draw| draw.kind() == PanelDrawKind::Recipe)
+            {
+                continue;
+            }
+            let path = PanelPath::root().marginal(side);
+            if config.native.marginal_occurrence(&path) != plot.marginal_occurrence(&path) {
+                staged
+                    .roots
+                    .reset_regions(slf.py(), |p| p == &path, |_| true)?;
+            }
+        }
+        Ok((plot, events))
     })
 }
 

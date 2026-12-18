@@ -78,25 +78,27 @@ impl PlotRoots {
         events: Vec<DrawnPanel>,
     ) -> PyResult<()> {
         self.matrix_draws.retain_rules(plot);
-        let previous: HashSet<_> = match baseline {
-            NativePlot::MappedMatrix(c) => {
-                c.native.matrix_occurrences().map(|(_, id, _)| id).collect()
-            }
-            _ => HashSet::new(),
+        let mut previous: HashMap<_, _> = match baseline {
+            NativePlot::MappedMatrix(c) => c
+                .native
+                .matrix_occurrences()
+                .map(|(path, id, _)| (path, id))
+                .collect(),
+            _ => HashMap::new(),
         };
-        let mut kept = HashSet::new();
         let mut changed = HashMap::new();
         for (path, id, draw) in plot.matrix_occurrences() {
-            if previous.contains(id) {
-                kept.insert(path);
-            } else {
+            if previous.remove(&path) != Some(id) {
                 changed.insert(path, draw);
             }
         }
-        self.retire_regions(
-            |path| kept.contains(path),
-            |path| changed.contains_key(path),
-        );
+        if !previous.is_empty() || !changed.is_empty() {
+            self.reset_regions(
+                py,
+                |path| previous.contains_key(path) || changed.contains_key(path),
+                |path| changed.contains_key(path),
+            )?;
+        }
         for event in events {
             let (path, roots, inputs, _) = event.into_region();
             if !matches!(changed.remove(&path), Some(Some(d)) if d.kind() == PanelDrawKind::Function)
