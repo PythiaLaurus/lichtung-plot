@@ -2966,6 +2966,23 @@ somewhere inside root, unless their own explicit TextLayout permits clipping or
 local overflow. Final physical root containment remains mandatory. Scientific
 windows alone grant no layout-overflow permission.
 
+`SignificanceLayout::inside()` uses the existing automatic upper-limit
+expansion and reports insufficient room in a fixed window. `outside()`
+reserves the measured stack beyond the value axis's increasing end, after
+the primary and secondary axis ink. This is the top for vertical bars and
+right for horizontal bars, changing to bottom and left respectively for a
+reversed value axis. It never expands the scientific window. The band feeds
+the panel's actual edge requirement, including label overhang, tick ends,
+stroke clearance and padding. If it cannot fit, the fixed-size layout fails.
+Reversing an axis changes line and tick direction without mirroring glyphs.
+
+A panel's `LayoutNode::significance()` reports `SignificanceComparison`
+entries in original annotation order. `source_index()` includes attached
+slots in the numbering but attached marks have no shelf. `level()` starts
+at zero nearest the data. `line()` and `tips()` give the two canonical
+endpoints and corresponding tick ends in top-down page CSS pixels.
+`is_hidden()` entries retain their index and placement with no geometry.
+
 ## Topology, Feedback And Reuse
 
 Structural addresses are closed `(role_discriminant,slot_index)` sequences in

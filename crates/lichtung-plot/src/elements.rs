@@ -7,8 +7,8 @@ pub use crate::layers::{
 pub use crate::significance::{
     significance_attached, significance_pairwise, Attached, Pairwise, Significance,
     SignificanceAnnotation, SignificanceBinding, SignificanceFacetInput, SignificanceLayout,
-    SignificanceMark, SignificanceMarkInput, SignificanceOrder, SignificanceTarget,
-    SignificanceTargetInput,
+    SignificanceMark, SignificanceMarkInput, SignificanceOrder, SignificancePlacement,
+    SignificanceTarget, SignificanceTargetInput,
 };
 pub use crate::spec::{PlotTextAnnotation, SignificanceMarkStyle};
 

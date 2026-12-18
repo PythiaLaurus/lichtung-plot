@@ -2,6 +2,16 @@
 
 use crate::{Error, Result};
 
+/// Which side of the scientific frame contains the comparisons.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SignificancePlacement {
+    /// Allow automatic data limits to expand for the comparisons.
+    #[default]
+    Inside,
+    /// Reserve a measured band beyond the increasing end of the value axis.
+    Outside,
+}
+
 /// Order used to assign comparisons to the first unoccupied shelf.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SignificanceOrder {
@@ -19,6 +29,7 @@ pub enum SignificanceOrder {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[must_use]
 pub struct SignificanceLayout {
+    placement: SignificancePlacement,
     order: SignificanceOrder,
     hide_ns: bool,
     step_px: Option<f64>,
@@ -29,6 +40,19 @@ impl SignificanceLayout {
     /// Place comparisons inside the data panel (the default).
     pub fn inside() -> Self {
         Self::default()
+    }
+
+    /// Keep the value window unchanged and lay out a separate bracket band.
+    pub fn outside() -> Self {
+        Self {
+            placement: SignificancePlacement::Outside,
+            ..Self::default()
+        }
+    }
+
+    /// Requested position relative to the scientific frame.
+    pub const fn get_placement(&self) -> SignificancePlacement {
+        self.placement
     }
 
     /// Set the order used to pack overlapping comparisons.

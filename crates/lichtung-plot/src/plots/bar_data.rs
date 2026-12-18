@@ -861,7 +861,7 @@ impl BarPayload {
         for entry in &self.points {
             geometry.scatter(std::slice::from_ref(&entry.point), &entry.style, clip)?;
         }
-        for bracket in &significance.brackets {
+        for bracket in significance.inside_brackets() {
             geometry.bracket(crate::render::backend::PlannedSignificanceCall {
                 capture: None,
                 bracket: &bracket.geometry,

@@ -1,13 +1,17 @@
 //! Significance bracket planning and rendering for categorical plots.
 
+mod band;
 mod binding;
 mod layout;
+mod report;
 mod spec;
 pub use binding::{
     significance_attached, significance_pairwise, SignificanceBinding, SignificanceFacetInput,
     SignificanceMarkInput, SignificanceTargetInput,
 };
-pub use layout::{SignificanceLayout, SignificanceOrder};
+pub use layout::{SignificanceLayout, SignificanceOrder, SignificancePlacement};
+pub(crate) use report::visible;
+pub use report::SignificanceComparison;
 
 pub use spec::SignificanceAnnotation;
 pub use spec::{Attached, Pairwise, Significance, SignificanceMark, SignificanceTarget};
@@ -27,11 +31,14 @@ use crate::theme::spacing::ExactLength;
 pub(crate) struct SignificancePlan {
     pub(crate) y_range: (f64, f64),
     pub(crate) brackets: Vec<PlannedSignificanceBracket>,
+    band: Option<band::Band>,
+    pub(crate) hidden: Vec<usize>,
 }
 
 #[derive(Debug)]
 pub(crate) struct PlannedSignificanceBracket {
     pub(crate) source_index: usize,
+    level: usize,
     pub(crate) capture: std::sync::Arc<crate::text::target::TextCapture>,
     pub(crate) geometry: SignificanceBracket,
     pub(crate) label: DeferredAnnotationTextPlan,
@@ -64,6 +71,8 @@ struct ResolvedComparison {
     left: usize,
     right: usize,
     level: usize,
+    anchors: [f64; 2],
+    adjusted_gap: Option<f64>,
     label: DeferredAnnotationTextPlan,
 }
 
@@ -77,7 +86,7 @@ pub(crate) fn plan<'a>(
     categories: &[String],
     rendered_maxima: &[f64],
     y_range: (f64, f64),
-    panel: PixelRect,
+    projection: &crate::layout::Projection,
     theme: &crate::text::TextRequestContext<'_, '_>,
     scope: &crate::layout::fit::FitScope,
 ) -> Result<SignificancePlan, crate::layout::fit::PlanError> {
@@ -96,7 +105,7 @@ pub(crate) fn plan<'a>(
         y_range,
         registered.raw_windows()[0].map(|window| window.pair()),
         registered.raw_windows()[1].map(|window| window.pair()),
-        panel,
+        projection,
         LegendAnnotationConstraint::NoObstacle,
         false,
         registered
@@ -246,7 +255,7 @@ fn plan_comparisons_at_with_label<'a>(
     y_range: (f64, f64),
     categorical_x_override: Option<(f64, f64)>,
     y_limits: Option<(f64, f64)>,
-    panel: PixelRect,
+    projection: &crate::layout::Projection,
     legend_constraint: LegendAnnotationConstraint,
     horizontal: bool,
     layout: SignificanceLayout,
@@ -254,6 +263,12 @@ fn plan_comparisons_at_with_label<'a>(
     theme: &crate::text::TextRequestContext<'_, '_>,
     scope: &crate::layout::fit::FitScope,
 ) -> Result<SignificancePlan, crate::layout::fit::PlanError> {
+    let physical = projection.panel_box();
+    let panel = if horizontal {
+        PixelRect::new(physical.y0, physical.y1, physical.x0, physical.x1)
+    } else {
+        physical
+    };
     validate_range(y_range, y_limits.is_some())?;
     if categories.len() != rendered_maxima.len()
         || anchor_positions.is_some_and(|positions| positions.len() != categories.len())
@@ -303,6 +318,7 @@ fn plan_comparisons_at_with_label<'a>(
 
     let mut resolved = Vec::new();
     let mut comparison_pairs = Vec::new();
+    let mut hidden = Vec::new();
     let eligible = crate::data::source::collect_source(
         annotations
             .clone()
@@ -354,6 +370,8 @@ fn plan_comparisons_at_with_label<'a>(
         comparison_pairs.push(pair);
         let source = annotation.mark().glyph()?;
         if layout.hides(annotation) {
+            crate::data::source::reserve_source(&mut hidden, 1)?;
+            hidden.push(source_index);
             continue;
         }
         let text_plan =
@@ -375,11 +393,25 @@ fn plan_comparisons_at_with_label<'a>(
                 scope,
                 (source_index, &eligible),
             ))?;
+        let anchor = |index: usize| {
+            let value =
+                anchor_positions.map_or_else(|| index as f64 + 0.5, |positions| positions[index]);
+            projection.try_project_axis(
+                if horizontal {
+                    crate::layout::AxisSide::Left
+                } else {
+                    crate::layout::AxisSide::Bottom
+                },
+                value,
+            )
+        };
         resolved.push(ResolvedComparison {
             source_index,
             left: pair.0,
             right: pair.1,
             level: 0,
+            adjusted_gap: None,
+            anchors: [anchor(pair.0)?, anchor(pair.1)?],
             label: DeferredAnnotationTextPlan::from_resolved(text_plan),
         });
     }
@@ -398,6 +430,8 @@ fn plan_comparisons_at_with_label<'a>(
         return Ok(SignificancePlan {
             y_range: planned_range,
             brackets: Vec::new(),
+            band: None,
+            hidden,
         });
     }
 
@@ -430,19 +464,12 @@ fn plan_comparisons_at_with_label<'a>(
     for (comparison, label) in resolved.iter_mut().zip(labels) {
         comparison.label = DeferredAnnotationTextPlan::from_resolved(label);
     }
-    let anchor = |index: usize| {
-        panel.x0
-            + anchor_positions.map_or_else(
-                || (index as f64 + 0.5) / categories.len() as f64,
-                |positions| positions[index],
-            ) * panel.width()
-    };
     // Compare projected lengths, not differences of indices in a list that
     // also contains cluster centres and may omit individual series.
     let span = |pair: &ResolvedComparison| match layout.get_order() {
         SignificanceOrder::Anchor => 0.0,
         SignificanceOrder::SpanAscending => {
-            let distance = (anchor(pair.right) - anchor(pair.left)).abs();
+            let distance = (pair.anchors[1] - pair.anchors[0]).abs();
             (distance * 1024.0).round_ties_even()
         }
     };
@@ -457,9 +484,22 @@ fn plan_comparisons_at_with_label<'a>(
     // complete centered label and bracket ink, not just category indices.
     let mut occupied_levels = Vec::<Vec<(f64, f64)>>::new();
 
+    let reversed = if horizontal {
+        projection.x_reversed()
+    } else {
+        projection.y_reversed()
+    };
+    let clearance = f64::from(
+        theme
+            .annotations
+            .get_significance()
+            .get_bracket_stroke()
+            .get_width(),
+    ) / 2.0
+        + 1. / 1024.;
     for comparison in &mut resolved {
-        let start = anchor(comparison.left).min(anchor(comparison.right));
-        let end = anchor(comparison.left).max(anchor(comparison.right));
+        let start = comparison.anchors[0].min(comparison.anchors[1]);
+        let end = comparison.anchors[0].max(comparison.anchors[1]);
         let center = f64::midpoint(start, end);
         let footprint = label_footprint(&comparison.label.plan, horizontal)?;
         let (lower, upper) = if horizontal {
@@ -467,14 +507,6 @@ fn plan_comparisons_at_with_label<'a>(
         } else {
             (footprint.x0, footprint.x1)
         };
-        let clearance = f64::from(
-            theme
-                .annotations
-                .get_significance()
-                .get_bracket_stroke()
-                .get_width(),
-        ) / 2.0
-            + 1.0 / 1024.0;
         let interval = (
             start.min(center + lower) - clearance,
             end.max(center + upper) + clearance,
@@ -501,59 +533,74 @@ fn plan_comparisons_at_with_label<'a>(
         comparison.level = level;
     }
 
-    let mut level_maxima = vec![f64::NEG_INFINITY; occupied_levels.len()];
-    let mut level_label_extents = vec![0.0_f64; occupied_levels.len()];
-    for comparison in &resolved {
-        let span_maximum = rendered_maxima[comparison.left..=comparison.right]
-            .iter()
-            .copied()
-            .fold(f64::NEG_INFINITY, f64::max);
-        level_maxima[comparison.level] = level_maxima[comparison.level].max(span_maximum);
-        let footprint = label_footprint(&comparison.label.plan, horizontal)?;
-        let label_extent = if horizontal {
-            footprint.x1.max(comparison.label.plan.occupied_size().0)
-        } else {
-            footprint.y1.max(comparison.label.plan.occupied_size().1)
-        };
-        level_label_extents[comparison.level] =
-            level_label_extents[comparison.level].max(label_extent);
-    }
-
-    let available_height =
-        annotation_capacity(panel, annotation_ceiling)?.pixels_rounded(SpatialRounding::Floor)?;
-    let mut minimum_height = metrics.data_gap.add_length(&metrics.tick_height);
-    for extent in level_label_extents
-        .iter()
-        .take(level_label_extents.len().saturating_sub(1))
+    let (planned_range, line_positions, band) = if layout.get_placement()
+        == SignificancePlacement::Outside
     {
-        minimum_height = minimum_height.add_length(&significance_level_spacing(*extent, &metrics)?);
-    }
-    let minimum_height = minimum_height
-        .add_pixels(level_label_extents.last().copied().unwrap_or_default())?
-        .add_length(&metrics.label_gap)
-        .add_length(&metrics.panel_padding.times(3))
-        .pixels_rounded(SpatialRounding::Ceil)?;
-    if available_height <= minimum_height {
-        return Err(scope.failure(crate::layout::fit::FitKind::TrackOrResidual, format!(
+        let (band, positions) = band::Band::measure(
+            &mut resolved,
+            occupied_levels.len(),
+            &metrics,
+            horizontal,
+            reversed,
+            clearance,
+        )?;
+        (y_range, positions, Some(band))
+    } else {
+        let mut level_maxima = vec![f64::NEG_INFINITY; occupied_levels.len()];
+        let mut level_label_extents = vec![0.0_f64; occupied_levels.len()];
+        for comparison in &mut resolved {
+            let span_maximum = rendered_maxima[comparison.left..=comparison.right]
+                .iter()
+                .copied()
+                .fold(f64::NEG_INFINITY, f64::max);
+            level_maxima[comparison.level] = level_maxima[comparison.level].max(span_maximum);
+            let footprint = label_footprint(&comparison.label.plan, horizontal)?;
+            let label_extent = if reversed {
+                // Mirror the shelf, not the text. Include the ink on both sides
+                // of the baseline and shift the anchor clear of the stroke.
+                let (lo, hi) = if horizontal {
+                    (footprint.x0, footprint.x1)
+                } else {
+                    (footprint.y0, footprint.y1)
+                };
+                let offset = hi.max(0.) + clearance;
+                comparison.adjusted_gap = Some(effective.gap_pixels()? + offset);
+                offset + (-lo).max(0.) + clearance
+            } else if horizontal {
+                footprint.x1.max(comparison.label.plan.occupied_size().0)
+            } else {
+                footprint.y1.max(comparison.label.plan.occupied_size().1)
+            };
+            level_label_extents[comparison.level] =
+                level_label_extents[comparison.level].max(label_extent);
+        }
+
+        let available_height = annotation_capacity(panel, annotation_ceiling)?
+            .pixels_rounded(SpatialRounding::Floor)?;
+        let mut minimum_height = metrics.data_gap.add_length(&metrics.tick_height);
+        for extent in level_label_extents
+            .iter()
+            .take(level_label_extents.len().saturating_sub(1))
+        {
+            minimum_height =
+                minimum_height.add_length(&significance_level_spacing(*extent, &metrics)?);
+        }
+        let minimum_height = minimum_height
+            .add_pixels(level_label_extents.last().copied().unwrap_or_default())?
+            .add_length(&metrics.label_gap)
+            .add_length(&metrics.panel_padding.times(3))
+            .pixels_rounded(SpatialRounding::Ceil)?;
+        if available_height <= minimum_height {
+            return Err(scope.failure(crate::layout::fit::FitKind::TrackOrResidual, format!(
             "plot panel space below the inside legend is too short for {} significance level(s): {:.1}px available, more than {:.1}px required; increase chart height, move/hide the legend, or reduce comparisons",
             level_maxima.len(),
             available_height,
             minimum_height
         )).into());
-    }
+        }
 
-    let (planned_range, line_positions) = if let Some(limits) = y_limits {
-        let Some(lines) = place_lines(
-            limits,
-            panel,
-            &level_maxima,
-            &level_label_extents,
-            annotation_ceiling,
-            global_maximum,
-            &metrics,
-        )?
-        else {
-            let suggested = expand_upper_limit(
+        let (planned_range, line_positions) = if let Some(limits) = y_limits {
+            let Some(lines) = place_lines(
                 limits,
                 panel,
                 &level_maxima,
@@ -562,30 +609,29 @@ fn plan_comparisons_at_with_label<'a>(
                 global_maximum,
                 &metrics,
             )?
-            .0;
-            let remedy = if annotation_ceiling.is_some() {
-                "increase the upper limit, move/hide the legend, or use automatic y limits"
-            } else {
-                "increase the upper limit or use automatic y limits"
-            };
-            return Err(scope.failure(crate::layout::fit::FitKind::OverlayCollision, format!(
+            else {
+                let suggested = expand_upper_limit(
+                    limits,
+                    panel,
+                    &level_maxima,
+                    &level_label_extents,
+                    annotation_ceiling,
+                    global_maximum,
+                    &metrics,
+                )?
+                .0;
+                let remedy = if annotation_ceiling.is_some() {
+                    "increase the upper limit, move/hide the legend, or use automatic y limits"
+                } else {
+                    "increase the upper limit or use automatic y limits"
+                };
+                return Err(scope.failure(crate::layout::fit::FitKind::OverlayCollision, format!(
                 "explicit y_limits ({}, {}) leave insufficient room for significance brackets; y_max must be at least {}; {remedy}",
                 limits.0, limits.1, suggested.1
             )).into());
-        };
-        (limits, lines)
-    } else if let Some(lines) = place_lines(
-        y_range,
-        panel,
-        &level_maxima,
-        &level_label_extents,
-        annotation_ceiling,
-        global_maximum,
-        &metrics,
-    )? {
-        (y_range, lines)
-    } else {
-        expand_upper_limit(
+            };
+            (limits, lines)
+        } else if let Some(lines) = place_lines(
             y_range,
             panel,
             &level_maxima,
@@ -593,7 +639,27 @@ fn plan_comparisons_at_with_label<'a>(
             annotation_ceiling,
             global_maximum,
             &metrics,
-        )?
+        )? {
+            (y_range, lines)
+        } else {
+            expand_upper_limit(
+                y_range,
+                panel,
+                &level_maxima,
+                &level_label_extents,
+                annotation_ceiling,
+                global_maximum,
+                &metrics,
+            )?
+        };
+
+        let mut lines = line_positions;
+        if reversed {
+            for line in &mut lines {
+                *line = panel.y1 - (*line - panel.y0);
+            }
+        }
+        (planned_range, lines, None)
     };
 
     resolved.sort_by(|left, right| {
@@ -603,48 +669,60 @@ fn plan_comparisons_at_with_label<'a>(
             .then_with(|| left.right.cmp(&right.right))
             .then_with(|| left.label.plan.source.cmp(&right.label.plan.source))
     });
-    let category_width = panel.width() / categories.len() as f64;
     let mut brackets = crate::layout::fit::collect(
         "significance brackets",
         resolved.into_iter().map(|comparison| {
-            let anchor = |index: usize| {
-                anchor_positions.map_or_else(
-                    || panel.x0 + (index as f64 + 0.5) * category_width,
-                    |positions| panel.x0 + positions[index] * panel.width(),
-                )
-            };
-            let x_left = anchor(comparison.left);
-            let x_right = anchor(comparison.right);
+            let [x_left, x_right] = comparison.anchors;
+            let mut style =
+                effective.bracket_style(&comparison.label.plan, &metrics.tick_height)?;
+            style.reversed = reversed;
+            if let Some(gap) = comparison.adjusted_gap {
+                style.label_gap = gap;
+            }
             Ok(PlannedSignificanceBracket {
                 source_index: comparison.source_index,
+                level: comparison.level,
                 capture: std::sync::Arc::default(),
                 geometry: SignificanceBracket {
                     x_left,
                     x_right,
                     y: line_positions[comparison.level],
                     label: comparison.label.plan.source.clone(),
-                    orientation: BracketOrientation::Vertical,
+                    orientation: if horizontal {
+                        BracketOrientation::Horizontal
+                    } else {
+                        BracketOrientation::Vertical
+                    },
                 },
-                style: effective.bracket_style(&comparison.label.plan, &metrics.tick_height)?,
+                style,
                 label: comparison.label,
             })
         }),
     )?;
 
+    if band.is_none() {
+        validate_packing(&mut brackets, physical, horizontal, scope)?;
+    }
+    Ok(SignificancePlan {
+        y_range: planned_range,
+        brackets,
+        band,
+        hidden,
+    })
+}
+
+fn validate_packing(
+    brackets: &mut [PlannedSignificanceBracket],
+    containing: PixelRect,
+    horizontal: bool,
+    scope: &crate::layout::fit::FitScope,
+) -> Result<(), crate::layout::fit::PlanError> {
     let mut labels = Vec::new();
     crate::data::source::reserve_source(&mut labels, brackets.len())?;
-    let containing = if horizontal {
-        PixelRect::new(panel.y0, panel.y1, panel.x0, panel.x1)
-    } else {
-        panel
-    };
-    for bracket in &mut brackets {
+    for bracket in brackets.iter_mut() {
         let mut geometry = crate::render::geometry::GeometrySnapshot::new();
-        let mut painted = bracket.geometry.clone();
-        if horizontal {
-            painted.orientation = BracketOrientation::Horizontal;
-        }
-        let canonical = crate::render::backend::validate_bracket(&painted, &bracket.style)?;
+        let canonical =
+            crate::render::backend::validate_bracket(&bracket.geometry, &bracket.style)?;
         let placement =
             crate::render::backend::planned_bracket_placement(canonical, &bracket.label.plan)?;
         let label = crate::layout::text::placement::contain(
@@ -661,7 +739,7 @@ fn plan_comparisons_at_with_label<'a>(
             DeferredAnnotationTextPlan::from_resolved(bracket.label.plan.clone().hide()?);
         geometry.bracket(PlannedSignificanceCall {
             capture: None,
-            bracket: &painted,
+            bracket: &bracket.geometry,
             style: &bracket.style,
             label: &path_only,
         })?;
@@ -689,10 +767,7 @@ fn plan_comparisons_at_with_label<'a>(
         bracket.label = DeferredAnnotationTextPlan::from_resolved(label.plan);
     }
 
-    Ok(SignificancePlan {
-        y_range: planned_range,
-        brackets,
-    })
+    Ok(())
 }
 
 fn label_footprint(
@@ -722,7 +797,7 @@ pub(crate) fn plan_grouped<'a>(
     rendered_maxima: &[Vec<f64>],
     group_width: f64,
     y_range: (f64, f64),
-    panel: PixelRect,
+    projection: &crate::layout::Projection,
     stacked: bool,
     theme: &crate::text::TextRequestContext<'_, '_>,
     scope: &crate::layout::fit::FitScope,
@@ -735,7 +810,7 @@ pub(crate) fn plan_grouped<'a>(
         rendered_maxima,
         group_width,
         y_range,
-        panel,
+        projection,
         LegendAnnotationConstraint::NoObstacle,
         stacked,
         false,
@@ -757,7 +832,7 @@ pub(crate) fn plan_horizontal<'a>(
     rendered_maxima: &[Vec<f64>],
     group_width: f64,
     x_range: (f64, f64),
-    panel: PixelRect,
+    projection: &crate::layout::Projection,
     stacked: bool,
     theme: &crate::text::TextRequestContext<'_, '_>,
     scope: &crate::layout::fit::FitScope,
@@ -770,7 +845,7 @@ pub(crate) fn plan_horizontal<'a>(
         rendered_maxima,
         group_width,
         x_range,
-        PixelRect::new(panel.y0, panel.y1, panel.x0, panel.x1),
+        projection,
         LegendAnnotationConstraint::NoObstacle,
         stacked,
         true,
@@ -814,7 +889,7 @@ fn plan_grouped_oriented<'a>(
     rendered_maxima: &[Vec<f64>],
     group_width: f64,
     numeric_range: (f64, f64),
-    panel: PixelRect,
+    projection: &crate::layout::Projection,
     legend_constraint: LegendAnnotationConstraint,
     stacked: bool,
     horizontal: bool,
@@ -848,7 +923,7 @@ fn plan_grouped_oriented<'a>(
                 .copied()
                 .fold(f64::NEG_INFINITY, f64::max),
         );
-        positions.push((category_index as f64 + 0.5) / categories.len() as f64);
+        positions.push(category_index as f64 + 0.5);
         for (group_index, group) in group_keys.iter().enumerate() {
             if !rendered_maxima[category_index][group_index].is_finite() {
                 continue;
@@ -862,7 +937,7 @@ fn plan_grouped_oriented<'a>(
             let center = category_index as f64
                 + 0.5
                 + ((group_index as f64 + 0.5) / group_count as f64 - 0.5) * group_width;
-            positions.push(center / categories.len() as f64);
+            positions.push(center);
         }
     }
     let mut order = (0..labels.len()).collect::<Vec<_>>();
@@ -894,7 +969,7 @@ fn plan_grouped_oriented<'a>(
     }
     let effective =
         theme.effective_significance(registered.source.significance_mark_style_override())?;
-    let mut result = plan_comparisons_at_with_label(
+    plan_comparisons_at_with_label(
         annotations,
         &labels,
         &maxima,
@@ -911,7 +986,7 @@ fn plan_grouped_oriented<'a>(
         } else {
             registered.raw_windows()[1].map(|window| window.pair())
         },
-        panel,
+        projection,
         legend_constraint,
         horizontal,
         registered
@@ -922,13 +997,7 @@ fn plan_grouped_oriented<'a>(
         &effective,
         theme,
         scope,
-    )?;
-    if horizontal {
-        for bracket in &mut result.brackets {
-            bracket.geometry.orientation = BracketOrientation::Horizontal;
-        }
-    }
-    Ok(result)
+    )
 }
 
 fn resolve_grouped_endpoint(

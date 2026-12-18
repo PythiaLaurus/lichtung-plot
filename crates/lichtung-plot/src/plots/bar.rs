@@ -131,7 +131,7 @@ pub(crate) fn measure_marks(
             categories,
             &rendered_maxima,
             base_y_range,
-            panel,
+            &layout.projection,
             theme,
             context.fit_scope(),
         )?
@@ -144,7 +144,7 @@ pub(crate) fn measure_marks(
             &grouped_maxima,
             theme.marks.get_extents().get_categories().group_span(false),
             base_y_range,
-            panel,
+            &layout.projection,
             mode == BarMode::Stacked,
             theme,
             context.fit_scope(),

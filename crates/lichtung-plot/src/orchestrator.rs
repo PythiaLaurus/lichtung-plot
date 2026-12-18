@@ -187,7 +187,7 @@ fn finish_selected_interior(
         source.kind(),
         PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud
     ) {
-        if let Some(significance) = &result.significance {
+        if let Some(significance) = result.significance.as_ref().filter(|p| !p.is_outside()) {
             for bracket in &significance.brackets {
                 geometry.bracket(crate::render::backend::PlannedSignificanceCall {
                     capture: None,
@@ -234,6 +234,9 @@ fn finish_selected_interior(
     )?
     .map(crate::data::source::source_arc)
     .transpose()?;
+    if let (Some(plan), Some(axes)) = (&mut result.significance, &mut result.axes) {
+        plan.install_outside(axes, &result.layout.projection, context.fit_scope())?;
+    }
     if let Some(grids) = context
         .registered
         .policy
@@ -328,6 +331,9 @@ fn finish_selected_interior(
     // Fit and visibility used facet-local indices. The winning declaration
     // uses the original annotation slot, even after shelf sorting.
     if let Some(plan) = &mut result.significance {
+        for index in &mut plan.hidden {
+            *index = context.registered.policy.significance_indices[*index];
+        }
         for bracket in &mut plan.brackets {
             bracket.source_index =
                 context.registered.policy.significance_indices[bracket.source_index];

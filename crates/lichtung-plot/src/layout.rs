@@ -43,6 +43,7 @@ mod report_json;
 pub use facet_binding::FacetBinding;
 pub use position::PositionComponent;
 mod root_geometry;
+pub use crate::significance::SignificanceComparison;
 pub(crate) use path::PanelStep;
 pub use path::{MarginalRegion, PanelOrder, PanelPath};
 pub(crate) use report::{

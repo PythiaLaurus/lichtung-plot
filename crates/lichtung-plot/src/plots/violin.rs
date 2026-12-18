@@ -558,7 +558,6 @@ pub(crate) fn measure_marks(
     let rendered_maxima =
         crate::data::source::collect_source((0..x_levels.len()).map(|_| Ok(support_range.1)))?;
     let overlay = chart.raw_overlay_spec();
-    let panel = context.assignment.local.body;
     let colors = retained.resolved_colors(
         chart,
         &context.registered.axes,
@@ -578,7 +577,7 @@ pub(crate) fn measure_marks(
             x_levels,
             &rendered_maxima,
             base_display_range,
-            panel,
+            &layout.projection,
             theme,
             context.fit_scope(),
         )?
@@ -600,7 +599,7 @@ pub(crate) fn measure_marks(
             &grouped_maxima,
             0.72,
             base_display_range,
-            panel,
+            &layout.projection,
             false,
             theme,
             context.fit_scope(),

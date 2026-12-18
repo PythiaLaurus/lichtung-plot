@@ -278,6 +278,7 @@ pub struct BracketStyle {
     pub label_gap: f64,
     /// Retained selected tick height; canonical validation has no default.
     pub(crate) tick_height: f64,
+    pub(crate) reversed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1270,7 +1271,12 @@ pub(crate) fn validate_bracket(
                 .into(),
         ));
     }
-    coordinates::canonical_bracket(bracket, style.tick_height, style.label_gap)
+    let direction = if style.reversed { -1.0 } else { 1.0 };
+    coordinates::canonical_bracket(
+        bracket,
+        direction * style.tick_height,
+        direction * style.label_gap,
+    )
 }
 
 pub(crate) fn planned_bracket_placement(

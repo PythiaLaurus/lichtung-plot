@@ -1311,7 +1311,11 @@ fn plan_plot_attempt(
     };
     let panel_axes = &result.axes;
     let chrome = if let Some(axes) = &panel_axes {
-        Some(axes.geometry_snapshot()?)
+        let mut chrome = axes.geometry_snapshot()?;
+        if let Some(plan) = &result.significance {
+            plan.record_outside(&mut chrome)?;
+        }
+        Some(chrome)
     } else if let Some(crate::layout::interior::SelectedMarkPlan {
         payload: crate::layout::interior::MarkPayload::Matrix(payload),
         ..

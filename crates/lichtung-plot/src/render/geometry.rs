@@ -1732,6 +1732,7 @@ mod tests {
                     weight: crate::text::TextWeight::Normal,
                     label_gap: 4.0,
                     tick_height: 7.0,
+                    reversed: false,
                 },
             ),
             "polygon" => geometry.draw_polygon(

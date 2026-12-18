@@ -131,7 +131,7 @@ pub(crate) fn measure_marks(
         &rendered_maxima,
         theme.marks.get_extents().get_categories().group_span(true),
         base_x_range,
-        panel_box,
+        &layout.projection,
         mode == BarMode::Stacked,
         theme,
         context.fit_scope(),

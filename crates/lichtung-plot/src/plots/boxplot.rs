@@ -369,7 +369,6 @@ pub(crate) fn measure_marks(
         grouped_maxima[stat.x_index][stat.group_index] = maximum;
     }
     let overlay = chart.raw_overlay_spec();
-    let panel = context.assignment.local.body;
     let colors = {
         let retained = categorical_distribution::retained(Some(context.family()?))?;
         retained.resolved_colors(
@@ -392,7 +391,7 @@ pub(crate) fn measure_marks(
             x_levels,
             &rendered_maxima,
             base_y_range,
-            panel,
+            &layout.projection,
             theme,
             context.fit_scope(),
         )?
@@ -405,7 +404,7 @@ pub(crate) fn measure_marks(
             &grouped_maxima,
             0.72,
             base_y_range,
-            panel,
+            &layout.projection,
             false,
             theme,
             context.fit_scope(),

@@ -1141,7 +1141,7 @@ impl CoordinateExtrasSnapshot {
             }
         }
         if let Some(axes) = &mut result.axes {
-            axes.reserve_secondary_text(extra);
+            axes.reserve_edge_space(extra);
         } else if let Some(gutters) = &mut result.grid_axis_gutters {
             for (gutter, value) in
                 gutters

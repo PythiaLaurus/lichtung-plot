@@ -384,6 +384,7 @@ pub struct LayoutNode {
     pub(crate) clips: Vec<Rect>,
     pub(crate) rect_ref: Option<RectRef>,
     pub(crate) children: Vec<Self>,
+    significance: Box<[super::SignificanceComparison]>,
 }
 
 impl LayoutNode {
@@ -402,6 +403,7 @@ impl LayoutNode {
             clips: Vec::new(),
             rect_ref,
             children: Vec::new(),
+            significance: Box::default(),
         }
     }
 
@@ -438,6 +440,12 @@ impl LayoutNode {
     /// A semantic selector if this node has an unambiguous reusable rectangle.
     pub fn rect_ref(&self) -> Option<&RectRef> {
         self.rect_ref.as_ref()
+    }
+
+    /// Pairwise comparisons for this panel, including omitted results, in
+    /// original declaration order. Other nodes have an empty slice.
+    pub fn significance(&self) -> &[super::SignificanceComparison] {
+        &self.significance
     }
 
     /// Child layout nodes in their actual layout order.
@@ -638,6 +646,9 @@ impl LayoutNode {
             allocated,
             Some(RectRef::panel(owner.clone())),
         );
+        if let Some(plan) = &plot.result.significance {
+            node.significance = plan.report(source, root_height)?;
+        }
         let marks = plot.result.marks.as_ref().expect("accepted plot has marks");
         match &marks.payload {
             MarkPayload::Matrix(payload) => {

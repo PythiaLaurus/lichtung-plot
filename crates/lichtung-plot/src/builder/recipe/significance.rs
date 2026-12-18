@@ -16,12 +16,18 @@ use crate::{
     significance::{
         significance_attached, significance_pairwise, Significance, SignificanceAnnotation,
         SignificanceBinding, SignificanceFacetInput, SignificanceLayout, SignificanceMark,
-        SignificanceMarkInput, SignificanceOrder, SignificanceTarget, SignificanceTargetInput,
+        SignificanceMarkInput, SignificanceOrder, SignificancePlacement, SignificanceTarget,
+        SignificanceTargetInput,
     },
     Result,
 };
 
 use crate::recipe::schema::{self as grammar, Schema};
+
+crate::recipe::codec::choice!(SignificancePlacement {
+    Inside => "inside",
+    Outside => "outside",
+});
 
 crate::recipe::codec::choice!(SignificanceOrder {
     Anchor => "anchor",
@@ -29,6 +35,7 @@ crate::recipe::codec::choice!(SignificanceOrder {
 });
 
 const LAYOUT_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<SignificancePlacement>("placement"),
     grammar::optional::<SignificanceOrder>("order"),
     grammar::optional::<bool>("hide_ns"),
     grammar::custom(
@@ -50,6 +57,7 @@ impl Codec for SignificanceLayout {
 
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
+        fields.insert("placement", self.get_placement().encode());
         fields.insert("order", self.get_order().encode());
         fields.insert("hide_ns", self.get_hide_ns().encode());
         if let Some(value) = self.get_step_px() {
@@ -69,7 +77,11 @@ impl Codec for SignificanceLayout {
                 .map(|v| f64::decode(v, None).map_err(|e| e.with_prefix(key)))
                 .transpose()
         };
-        Self::inside()
+        let layout = match field(fields, "placement", Some(SignificancePlacement::Inside))? {
+            SignificancePlacement::Inside => Self::inside(),
+            SignificancePlacement::Outside => Self::outside(),
+        };
+        layout
             .order(field(fields, "order", Some(SignificanceOrder::default()))?)
             .hide_ns(field(fields, "hide_ns", Some(false))?)
             .step_px(length("step_px")?)?

@@ -102,6 +102,7 @@ impl EffectiveSignificance {
             line_height: label.line_height(),
             weight: label.style.weight,
             label_gap: self.gap_pixels()?,
+            reversed: false,
             tick_height: tick_height.pixels_rounded(SpatialRounding::NearestEven)?,
         })
     }

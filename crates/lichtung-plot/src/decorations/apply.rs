@@ -111,14 +111,7 @@ pub(crate) fn draw_body(
     source: &crate::builder::PlotDescription,
     backend: &mut dyn Backend,
 ) -> Result<crate::spec::DecorationMode, Error> {
-    let sig_visible = crate::elements::primary_emit::resolve_primary_role_override(
-        source,
-        crate::elements::ElementRole::Significance,
-        None,
-        None,
-    )
-    .visible
-    .unwrap_or(true);
+    let sig_visible = crate::significance::visible(source);
     let mode = plan
         .result
         .draw_body(&plan.panel_path, source, backend, sig_visible)?;

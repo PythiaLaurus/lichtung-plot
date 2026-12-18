@@ -50819,6 +50819,9 @@
         "order": {
           "$ref": "#/$defs/SignificanceOrder"
         },
+        "placement": {
+          "$ref": "#/$defs/SignificancePlacement"
+        },
         "step_px": {
           "minimum": 0,
           "type": "number"
@@ -50871,6 +50874,12 @@
       "enum": [
         "anchor",
         "span_ascending"
+      ]
+    },
+    "SignificancePlacement": {
+      "enum": [
+        "inside",
+        "outside"
       ]
     },
     "SizeUnit": {

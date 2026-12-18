@@ -136,6 +136,62 @@ fn packing_reorders_shelves_without_renumbering_supplied_results() -> lichtung_p
     Ok(())
 }
 
+#[test]
+fn outside_comparisons_follow_reversed_value_edge_and_dodged_series() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::DataCoordinate,
+        elements::{SignificanceLayout, SignificanceTarget},
+        layout::{PanelPath, RectRef},
+    };
+    let result = |a, b| {
+        Significance::between(
+            SignificanceTarget::category_series("A", a),
+            SignificanceTarget::category_series("B", b),
+            SignificanceMark::FourStars,
+        )
+    };
+    let plot = Plot::horizontal_bar(
+        CategoryValues::new("group", ["A", "A", "B", "B"])?,
+        BarInput::estimates(NumericValues::new("value", [5., 3., 4., 5.])),
+    )
+    .series(CategoryValues::new("sample", ["x", "y", "x", "y"])?)
+    .significance([result("x", "y"), result("y", "x")])
+    .x_limits(0., 5.)
+    .x_reversed(true)
+    .size(720, 420);
+    // Both compared outer bars touch the exact limit; no inside shelf fits.
+    assert!(plot.clone().render().is_err());
+    let outside = plot.significance_layout(SignificanceLayout::outside().tick_height_px(6.)?)?;
+    let frame = outside.render_for_picking()?;
+    let report = frame.output().layout_report()?;
+    let area = report.rect(&RectRef::plot_area(PanelPath::root()))?;
+    let mut nodes = report.nodes().iter().collect::<Vec<_>>();
+    let items = loop {
+        let node = nodes.pop().expect("accepted comparison panel");
+        if !node.significance().is_empty() {
+            break node.significance();
+        }
+        nodes.extend(node.children());
+    };
+    let [first, second] = items else {
+        panic!("expected both supplied results")
+    };
+    assert_eq!((first.level(), second.level()), (Some(0), Some(1)));
+    let line = first.line().unwrap();
+    let tips = first.tips().unwrap();
+    assert!(second.line().unwrap()[0].0 < line[0].0);
+    for (index, (group, sample)) in [("A", "x"), ("B", "y")].into_iter().enumerate() {
+        let (x, y) = frame
+            .project((5., DataCoordinate::category_series(group, sample)))?
+            .unwrap();
+        assert!((x - area.left()).abs() < 0.001);
+        assert!(tips[index].0 < x && (y - line[index].1).abs() < 0.001);
+        assert!((tips[index].0 - line[index].0 - 6.).abs() < 0.001);
+    }
+    assert!(outside.size(80, 420).render().is_err());
+    Ok(())
+}
+
 fn bracket_line_y_values(svg: &str) -> Vec<f64> {
     svg.lines()
         .filter(|line| line.contains("class=\"significance-bracket\""))

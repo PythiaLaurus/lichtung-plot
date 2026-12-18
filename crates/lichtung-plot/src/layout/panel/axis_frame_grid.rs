@@ -411,7 +411,7 @@ impl AxisSystemPlan {
         band
     }
 
-    pub(crate) fn reserve_secondary_text(&mut self, extra: EdgeSpaceRequirements) {
+    pub(crate) fn reserve_edge_space(&mut self, extra: EdgeSpaceRequirements) {
         self.requirements.left = self.requirements.left.max(extra.left);
         self.requirements.right = self.requirements.right.max(extra.right);
         self.requirements.bottom = self.requirements.bottom.max(extra.bottom);
