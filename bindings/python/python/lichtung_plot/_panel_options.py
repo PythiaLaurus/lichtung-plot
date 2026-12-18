@@ -20,6 +20,7 @@ _Fields = tuple[tuple[str, str, object], ...]
 # Only observation-aligned fields belong here. Auxiliary geometry arguments
 # go straight to the ordinary constructor, including when supplied as vectors.
 _FIELDS: dict[str, dict[str, _Kind]] = {
+    "Drawing": {},
     "scatter": {"x": "axis", "y": "axis", "hue": "category"},
     "line": {"x": "axis", "y": "axis", "hue": "category", "group": "category"},
     "density": {"value": "numeric", "hue": "category", "group": "category"},
@@ -119,10 +120,6 @@ def prepare(
         raise _fail(name, f"expected a mapping or None, got {type(draw_options).__name__}")
     if "data" in options:
         raise _fail(name, "'data' is not accepted; each panel supplies its own projected fields")
-    if name in ("histogram", "raincloud") and options.get("geometry") is not None:
-        # These complete inputs already own distinct component domains. Use
-        # the ordinary constructor for exclusivity, labels and validation.
-        return construct(**options).default_theme(None)
     for key in _UNSUPPORTED_OPTIONS.get(name, ()):
         if options.get(key) is not None:
             raise _fail(
@@ -136,6 +133,12 @@ def prepare(
     except TypeError as error:
         parameters = ", ".join(signature.parameters)
         raise _fail(name, f"{error}; actual parameters: {parameters}") from None
+    if name == "Drawing" or (
+        name in ("histogram", "raincloud") and options.get("geometry") is not None
+    ):
+        # No parent observations: keep the independent declaration, but
+        # inherit the receiving root's theme like other constructor draws.
+        return construct(**options).default_theme(None)
     if name == "scatter":
         points = options.pop("points", None)
         unpack = options.pop("unpack", None)

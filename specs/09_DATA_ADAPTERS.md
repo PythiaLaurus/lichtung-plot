@@ -680,6 +680,10 @@ edits to the original `Plot` do not alter mounted snapshots. `draw_options`
 with a `Plot` is rejected like for `PanelDraw`. Deleting a live overlay layer
 or replacing a subtotal releases only the callback roots no longer referenced.
 Full capture records `draw.plot` and rebuilt maps retain later edits.
+The Python constructor `draw=lp.Drawing` takes only its optional `axes`
+through `draw_options`. It consumes no observations and inherits the parent
+theme. Use free scales for an axisless drawing. An explicitly supplied
+`lp.Drawing()` instance retains its own construction defaults.
 Supplying a complete Histogram or Raincloud `geometry` to a constructor
 also produces an independent drawing. Its bins, density and points retain
 their own membership rather than being indexed by the parent row slots.
