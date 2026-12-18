@@ -72,10 +72,12 @@ fn transpose_refs(x: &mut Option<AxisRef>, y: &mut Option<AxisRef>) -> Result<()
 impl PlotDescription {
     /// Resolve the factory's logical declarations exactly once, before applying
     /// physical panel edits. Scientific overlays are flattened at attachment.
-    pub(crate) fn transpose_primary_axes(&mut self) -> Result<()> {
+    /// Return whether this acquisition actually exchanged the axes.
+    pub(crate) fn transpose_primary_axes(&mut self) -> Result<bool> {
         // An extracted Right snapshot already owns physical axes and layers.
         if self.payload.axis_order == AxisOrder::Transposed {
-            return self.validate_transposition();
+            self.validate_transposition()?;
+            return Ok(false);
         }
         self.transpose_primary()?;
         for entry in self.added_layers_mut() {
@@ -88,7 +90,7 @@ impl PlotDescription {
                 AddedLayerContent::Authored(layer) => transpose_layer(layer)?,
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     pub(crate) fn validate_transposition(&self) -> Result<()> {

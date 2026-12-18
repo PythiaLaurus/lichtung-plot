@@ -96,6 +96,30 @@ impl PlotRoots {
         self.lookup = OnceLock::new();
     }
 
+    fn replace_marginal(
+        &mut self,
+        plot: &Plot<MappedMarginal>,
+        path: PanelPath,
+        mut child: Self,
+        inputs: InputRoots,
+        factory: Option<Py<CallbackHolder>>,
+    ) -> PyResult<()> {
+        // A detached Right may already have physical axes. Follow the actual
+        // acquisition before merging the host's physical controls.
+        if plot.marginal_axes_swapped(&path) {
+            use CallbackSlot as C;
+            for (x, y) in [
+                (C::XFormat, C::YFormat),
+                (C::XTick, C::YTick),
+                (C::XMinorFormat, C::YMinorFormat),
+                (C::XScale, C::YScale),
+            ] {
+                child.root.slots.swap(x.index(), y.index());
+            }
+        }
+        self.replace_region(path, child, inputs, factory)
+    }
+
     pub(super) fn replace_region(
         &mut self,
         path: PanelPath,
@@ -108,17 +132,6 @@ impl PlotRoots {
         }
         if self.regions.contains_key(&path) {
             self.retire_regions(|p| *p != path, |_| false);
-        }
-        if path == PanelPath::root().marginal(MarginalRegion::Right) {
-            use CallbackSlot as C;
-            for (x, y) in [
-                (C::XFormat, C::YFormat),
-                (C::XTick, C::YTick),
-                (C::XMinorFormat, C::YMinorFormat),
-                (C::XScale, C::YScale),
-            ] {
-                child.root.slots.swap(x.index(), y.index());
-            }
         }
         if !child.root.is_empty() {
             *self.roots_at_mut_or_insert(&path)? = child.root;
@@ -200,7 +213,9 @@ fn edit(
     let (plot, events) = prepare(&baseline, &mut staged)?;
     for event in events {
         let (path, roots, inputs, factory) = event.into_region();
-        staged.roots.replace_region(path, roots, inputs, factory)?;
+        staged
+            .roots
+            .replace_marginal(&plot, path, roots, inputs, factory)?;
     }
     let config = input::defaults(Config::restored(plot)?, &staged.inputs, vec![]);
     staged.native = Some(Arc::new(NativePlot::MappedMarginal(config)));
@@ -255,15 +270,20 @@ fn attach<K: MarginalFamily + Send>(
     let (inputs, bound) = declaration.regional(&staged.inputs, &parent)?;
     staged.inputs = inputs;
     let (draw, pin, roots, child_inputs) = bound.into_region();
-    staged
-        .roots
-        .replace_region(path, roots, child_inputs, None)?;
-    callbacks::draw_batch(py, pin.into_iter().collect(), move || match side {
-        MarginalRegion::Joint => plot.joint(draw),
-        MarginalRegion::Top => plot.top(draw),
-        MarginalRegion::Right => plot.right(draw),
-        _ => unreachable!("validated side"),
-    })
+    let (plot, events) =
+        callbacks::draw_batch(py, pin.into_iter().collect(), move || match side {
+            MarginalRegion::Joint => plot.joint(draw),
+            MarginalRegion::Top => plot.top(draw),
+            MarginalRegion::Right => plot.right(draw),
+            _ => unreachable!("validated side"),
+        })?;
+    // Python factories supply their own snapshot in the draw batch.
+    if events.is_empty() {
+        staged
+            .roots
+            .replace_marginal(&plot, path, roots, child_inputs, None)?;
+    }
+    Ok((plot, events))
 }
 
 pub(super) fn mount(

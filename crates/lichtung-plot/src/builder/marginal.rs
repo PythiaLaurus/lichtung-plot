@@ -148,6 +148,16 @@ impl Plot<MappedMarginal> {
         self.rebind(|plot| plot.group(values))
     }
 
+    /// Whether acquiring this child exchanged its producer's axes. Bindings
+    /// use the same permutation for axis-owned resources on each acquisition.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn marginal_axes_swapped(&self, path: &PanelPath) -> bool {
+        self.description
+            .mounted_strip(path)
+            .is_some_and(|panel| panel.binding.axes_swapped)
+    }
+
     /// Snapshot an independently owned scientific child without rerunning its draw.
     pub fn get_panel(&self, panel: &PanelPath) -> Result<Plot> {
         let mounted = self

@@ -81,6 +81,7 @@ impl MarginalStrip {
 pub(crate) struct StripBinding {
     pub(crate) strip: MarginalStrip,
     pub(crate) draw: PanelDraw,
+    pub(crate) axes_swapped: bool,
 }
 
 pub(crate) type StripPanel = crate::builder::mount::MountedPanel<StripBinding>;
@@ -117,14 +118,17 @@ impl StripPanel {
         child
             .validate_value_alignment()
             .map_err(|e| e.with_prefix(strip.name()))?;
-        if strip == MarginalStrip::Right {
-            child
+        let axes_swapped = strip == MarginalStrip::Right
+            && child
                 .transpose_primary_axes()
                 .map_err(|e| e.with_prefix(strip.name()))?;
-        }
         Self::acquire(
             child,
-            StripBinding { strip, draw },
+            StripBinding {
+                strip,
+                draw,
+                axes_swapped,
+            },
             chart.payload.strips[strip.slot()].as_deref(),
         )
         .map(Box::new)
