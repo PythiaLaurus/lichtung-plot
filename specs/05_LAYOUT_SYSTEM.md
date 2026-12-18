@@ -4373,7 +4373,14 @@ reservations and two independent theme slots. `Layout` retains the container
 and strips its leaves recursively. A member path may end at a vacant slot
 but cannot descend through it. Resolve aliases and reject duplicate claims
 even before a slot is filled; only actual Plot members participate in
-scientific preparation. Scientific `Plot` element discovery,
+scientific preparation. `Canvas::panel_named(path, item)` and Python
+`canvas.panel(path, item)` take a complete grid `PanelPath` to fill such
+a slot, using its entire footprint. A path fill never replaces a mount or
+occupied leaf. Shared axes use the new content at preparation, including
+font-independent `Recipe.check`; no old limits or ticks are supplied by
+the template.
+
+Scientific `Plot` element discovery,
 readback, atomic editing, replacement, same-panel reordering, removal, and
 `data_roles`/`data` access support full prefixed `PanelPath` selectors across
 nested grid and free panels (rejecting covered cells, containers addressed as

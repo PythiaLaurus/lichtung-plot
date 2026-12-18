@@ -1391,51 +1391,6 @@ impl ResolvedBorrowedPlot<'_> {
 }
 
 impl Canvas {
-    pub(super) fn resolve_borrowed_references(
-        &self,
-        plots: &mut [PlotRegistration<'_>],
-        topology: &mut crate::orchestrator::root::PreparedCanvasTopology,
-        insets: &mut crate::orchestrator::insets::PreparedInsets,
-        borrowed_axes: &[usize],
-        grid_plots: &[usize],
-    ) -> Result<()> {
-        if borrowed_axes.is_empty() && grid_plots.is_empty() {
-            return Ok(());
-        }
-        let node = [super::CanvasNodeMeta {
-            canvas: self,
-            effective_theme: self.get_theme().or(self.get_default_theme()),
-            prefix_path: crate::layout::PanelPath::root(),
-            prefix_address: ComponentAddress::root(),
-            ancestors: crate::elements::AncestorChain::EMPTY,
-            children: Vec::new(),
-        }];
-        let mut named_indices = [None];
-        if !borrowed_axes.is_empty() {
-            resolve_level_borrowed_axes(
-                &node,
-                0,
-                plots,
-                std::slice::from_mut(topology),
-                insets,
-                borrowed_axes,
-                &mut named_indices,
-            )?;
-        }
-        if !grid_plots.is_empty() {
-            resolve_level_plot_grid_lines(
-                &node,
-                0,
-                plots,
-                std::slice::from_mut(topology),
-                insets,
-                grid_plots,
-                &mut named_indices,
-            )?;
-        }
-        Ok(())
-    }
-
     pub(super) fn measure_plot_grid_lines<'a>(
         &self,
         root: CanvasScope<'a, '_>,

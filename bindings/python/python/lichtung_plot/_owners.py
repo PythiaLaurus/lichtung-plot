@@ -4256,10 +4256,10 @@ class Canvas(_Elements):
     ) -> Canvas: ...
 
     @overload
-    def panel(self, row: str, column: Plot | Canvas | Faceted | _NativePanelInput, *, overwrite: bool = False) -> Canvas: ...
+    def panel(self, row: str | PanelPath, column: Plot | Canvas | Faceted | _NativePanelInput, *, overwrite: bool = False) -> Canvas: ...
 
     @overload
-    def panel(self, row: str, *, plot: Plot | Canvas | Faceted | _NativePanelInput, overwrite: bool = False) -> Canvas: ...
+    def panel(self, row: str | PanelPath, *, plot: Plot | Canvas | Faceted | _NativePanelInput, overwrite: bool = False) -> Canvas: ...
 
     @overload
     def panel(
@@ -4272,7 +4272,7 @@ class Canvas(_Elements):
 
     @overload
     def panel(
-        self, row: str, column: _ImageInput, *,
+        self, row: str | PanelPath, column: _ImageInput, *,
         width: float | None = None, height: float | None = None,
         fit: ObjectFit = "contain", position: PositionInput = "center",
         image_rendering: ImageRendering = "auto", overwrite: bool = False,
@@ -4280,7 +4280,7 @@ class Canvas(_Elements):
 
     @overload
     def panel(
-        self, row: str, *, plot: _ImageInput,
+        self, row: str | PanelPath, *, plot: _ImageInput,
         width: float | None = None, height: float | None = None,
         fit: ObjectFit = "contain", position: PositionInput = "center",
         image_rendering: ImageRendering = "auto", overwrite: bool = False,
@@ -4293,7 +4293,7 @@ class Canvas(_Elements):
     ) -> Canvas: ...
 
     @overload
-    def panel(self, row: str, *, title: TextInput, body: TextInput, overwrite: bool = False) -> Canvas: ...
+    def panel(self, row: str | PanelPath, *, title: TextInput, body: TextInput, overwrite: bool = False) -> Canvas: ...
 
     @overload
     def panel(
@@ -4339,7 +4339,7 @@ class Canvas(_Elements):
     def panel(
         self,
         row: (
-            int | str | Placement | Plot | Canvas | Faceted | _NativePanelInput | _ImageInput
+            int | str | PanelPath | Placement | Plot | Canvas | Faceted | _NativePanelInput | _ImageInput
             | _native.ElementRef | None
         ),
         column: int | Plot | Canvas | Faceted | _NativePanelInput | _ImageInput | None = None,
@@ -4367,7 +4367,9 @@ class Canvas(_Elements):
     ) -> Canvas:
         """Place native content, a nested Canvas, a fixed source or a user panel.
 
-        Grid placement uses row/column or a named anchor. Free placement uses
+        Grid placement uses row/column or a named anchor. A ``PanelPath``
+        fills a vacant slot through nested grids without replacing a mount.
+        Free placement uses
         ``Canvas.panel(item, rect=...)`` with a fractional four-tuple or an
         explicit ``layout.LayoutRect``, or ``Canvas.panel(item, at=... | box=...)``
         as the native ``Placement`` shorthand. A complete ``Placement`` is
@@ -4472,8 +4474,8 @@ class Canvas(_Elements):
         row_span_value = row_span if _is_set(row_span) else 1
         column_span_value = column_span if _is_set(column_span) else 1
         overwrite_value = overwrite if _is_set(overwrite) else False
-        target: tuple[int, int] | str
-        if isinstance(row, str):
+        target: tuple[int, int] | str | PanelPath
+        if isinstance(row, (str, PanelPath)):
             target = row
             if column is not None:
                 if plot is not None or isinstance(column, int):

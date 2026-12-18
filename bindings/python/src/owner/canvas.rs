@@ -144,6 +144,7 @@ enum PanelTarget {
         column_span: usize,
     },
     Named(String),
+    Slot(PanelPath),
     Free {
         name: Option<String>,
         rect: LayoutRect,
@@ -159,6 +160,14 @@ impl PanelTarget {
                 ));
             }
             return Ok(Self::Named(name.to_str()?.to_owned()));
+        }
+        if let Ok(path) = target.extract::<PyRef<'_, PyPanelPath>>() {
+            if (row_span, column_span) != (1, 1) {
+                return Err(PyTypeError::new_err(
+                    "a slot path uses its declared footprint",
+                ));
+            }
+            return Ok(Self::Slot(path.native.clone()));
         }
         let pair = target.cast::<PyTuple>()?;
         if pair.len() != 2 {
@@ -185,6 +194,7 @@ impl PanelTarget {
         canvas: &mut Canvas,
         content: PanelContent,
         overwrite: bool,
+        incoming: &mut RootCapture,
     ) -> lichtung_plot::Result<PanelAnchor> {
         match self {
             Self::Grid {
@@ -198,6 +208,18 @@ impl PanelTarget {
             }
             Self::Named(name) => {
                 let (row, column) = canvas.place_panel_named(&name, content, overwrite)?;
+                Ok(PanelAnchor::Grid(row, column))
+            }
+            Self::Slot(path) => {
+                if overwrite {
+                    return Err(lichtung_plot::Error::Data(
+                        "a slot path only fills an empty grid anchor".into(),
+                    ));
+                }
+                let ((row, column), suffix) = canvas.place_panel_path(&path, content)?;
+                for (relative, _, _) in &mut incoming.scoped {
+                    *relative = suffix.prefixed(relative);
+                }
                 Ok(PanelAnchor::Grid(row, column))
             }
             Self::Free { name, rect } => {
@@ -625,8 +647,8 @@ impl PyCanvasOwner {
             roots
                 .try_reserve(entries)
                 .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-            let free_target = matches!(target, PanelTarget::Free { .. });
-            if !free_target {
+            let preserve_roots = matches!(target, PanelTarget::Free { .. } | PanelTarget::Slot(_));
+            if !preserve_roots {
                 retired
                     .try_reserve(roots.len())
                     .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
@@ -634,9 +656,9 @@ impl PyCanvasOwner {
             let canvas = Arc::make_mut(native);
             let replaces_region = overwrite && matches!(target, PanelTarget::Grid { .. });
             let placed = target
-                .place(canvas, content, overwrite)
+                .place(canvas, content, overwrite, &mut incoming)
                 .map_err(crate::native_error)?;
-            if !free_target {
+            if !preserve_roots {
                 // A grid overwrite can also evict a span whose anchor lies outside it.
                 let mut index = 0;
                 while index < roots.len() {

@@ -817,6 +817,14 @@ pub(crate) enum PanelIntrinsics {
     Element(element_panel::ElementPanelIntrinsics),
 }
 
+struct CanvasScience<'src> {
+    themes: Vec<ResolvedTheme>,
+    bands: Vec<Vec<usize>>,
+    topologies: Vec<PreparedCanvasTopology>,
+    plots: Vec<crate::orchestrator::registration::PlotRegistration<'src>>,
+    insets: crate::orchestrator::insets::PreparedInsets,
+}
+
 struct PreparedCanvasInteriors {
     topology: PreparedCanvasTopology,
     borrowed_axes: Vec<usize>,
@@ -4023,14 +4031,78 @@ impl Canvas {
         !self.connectors.is_empty() || self.placements.has_free_placements()
     }
 
-    /// Fill the entire footprint of a named empty slot.
+    /// Fill a declared grid slot by name or by its complete path through
+    /// nested grids. The leaf consumes its entire original footprint.
     pub fn panel_named(
         mut self,
-        name: &str,
+        slot: impl Into<PanelPath>,
         item: impl TryInto<PanelContent, Error: Into<Error>>,
     ) -> Result<Self, Error> {
-        self.place_panel_named(name, item, false)?;
+        let path = slot.into();
+        if let [PanelStep::Named(name)] = path.steps() {
+            self.place_panel_named(name, item, false)?;
+        } else {
+            self.place_panel_path(&path, item)?;
+        }
         Ok(self)
+    }
+
+    /// Fill a grid slot without replacing a mount. Return the top-level
+    /// anchor and the canonical suffix for host-owned callback roots.
+    #[doc(hidden)]
+    pub fn place_panel_path(
+        &mut self,
+        path: &PanelPath,
+        item: impl TryInto<PanelContent, Error: Into<Error>>,
+    ) -> Result<((usize, usize), PanelPath), Error> {
+        let Some((leaf, ancestors)) = path.steps().split_last() else {
+            return Err(Error::Data("expected a Canvas grid slot path".into()));
+        };
+        let mut suffix = Vec::new();
+        crate::layout::fit::reserve(&mut suffix, ancestors.len(), "Canvas slot path")?;
+        let mut root = None;
+        // Editing within a supplied native configuration detaches that
+        // occurrence from its whole-object binding only on success.
+        let mut candidate = self.clone();
+        let mut canvas = &mut candidate;
+        for step in ancestors {
+            crate::operation::check()?;
+            let index = canvas.placements.resolve_step(step)?;
+            let (row, column) = canvas
+                .placements
+                .grid_coord(index)
+                .ok_or_else(|| Error::Data(format!("expected a grid mount at {step:?}").into()))?;
+            if root.is_none() {
+                root = Some((row, column));
+            } else {
+                suffix.push(PanelStep::Cell(row, column));
+            }
+            let placements = Arc::make_mut(&mut canvas.placements);
+            placements.set_content_origin(index, None);
+            canvas = placements.canvas_mut(index).ok_or_else(|| {
+                Error::Data(format!("expected a nested Canvas at {step:?}").into())
+            })?;
+        }
+        let index = canvas.placements.resolve_step(leaf)?;
+        let footprint = canvas.placements.footprint(index).ok_or_else(|| {
+            Error::Data(format!("expected a declared grid slot at {path:?}").into())
+        })?;
+        if root.is_some() {
+            suffix.push(PanelStep::Cell(footprint.row, footprint.column));
+        }
+        canvas.place_panel(
+            footprint.row,
+            footprint.column,
+            footprint.row_span,
+            footprint.column_span,
+            item,
+            false,
+        )?;
+        self.placements = candidate.placements;
+        Ok((
+            root.unwrap_or((footprint.row, footprint.column)),
+            PanelPath::from_steps_owned(suffix),
+        ))
     }
 
     /// Explicitly replace the content of a named slot, preserving its footprint.
@@ -6201,67 +6273,6 @@ impl Canvas {
     }
 
     #[expect(
-        clippy::too_many_arguments,
-        reason = "nested Canvas registration receives the shared registry and full ancestor prefix"
-    )]
-    fn prepare_registrations<'src>(
-        &'src self,
-        stage: &mut crate::layout::kernel::PreparedStage<'_>,
-        registry: &mut crate::orchestrator::registration::PlotRegistryBuilder<'src>,
-        root: &ResolvedTheme,
-        appearances: Vec<Option<ResolvedTheme>>,
-        prefix_path: &crate::layout::PanelPath,
-        prefix_address: &crate::layout::ComponentAddress,
-        root_id: &crate::data::InstanceId,
-        ancestors: &crate::elements::AncestorChain,
-        level: usize,
-        scale_plan: &scale::CanvasScalePlan,
-    ) -> Result<PreparedCanvasInteriors, Error> {
-        let PreparedCanvasInteriors {
-            mut topology,
-            borrowed_axes,
-            grid_plots,
-            inset_parents,
-        } = self.prepare_interiors(
-            stage,
-            registry,
-            appearances,
-            prefix_path,
-            prefix_address,
-            root_id,
-            ancestors,
-            level,
-            Some((
-                scale_plan,
-                &mut crate::orchestrator::insets::PreparedInsets::default(),
-            )),
-        )?;
-        topology.headers = self.prepared_headers()?;
-        let operation = stage.operation();
-        self.prepare_authored_guides(&mut topology.slots, root, prefix_address, &operation, level)?;
-        let descriptor = self.prepare_level_guides(
-            registry,
-            &topology.slots,
-            root,
-            prefix_path,
-            &operation,
-            level,
-        )?;
-        if let Some(descriptor) = descriptor {
-            topology.shared_guide = Some(GuideSlot {
-                descriptor,
-                owner: prefix_address.child(crate::layout::AddressRole::CanvasSharedLegend, 0)?,
-            });
-        }
-        Ok(PreparedCanvasInteriors {
-            topology,
-            borrowed_axes,
-            grid_plots,
-            inset_parents,
-        })
-    }
-
-    #[expect(
         clippy::too_many_lines,
         reason = "one placement combines the scoped base, shared callback cache and frozen paint context"
     )]
@@ -6424,65 +6435,26 @@ impl Canvas {
 
     pub(crate) fn check_recipe_science(&self) -> crate::Result<()> {
         self.root_size.validate()?;
-        let (root, appearances) = resolve_appearances(
-            self.get_theme().or(self.get_default_theme()),
-            &self.placements,
-            &self.guide_text_layouts,
-        )?;
+        let nodes = collect_canvas_nodes(self)?;
         if self.placements.slots().next().is_some() || self.placements.has_layout_free_panels() {
-            let nodes = collect_canvas_nodes(self)?;
-            self.validate_structure_local()?;
-            let mut scale_plan = scale::CanvasScalePlan::prepare(&nodes)?;
-            let mut appearance_levels = Vec::new();
-            crate::layout::fit::reserve(
-                &mut appearance_levels,
-                nodes.len(),
-                "Canvas scale appearances",
-            )?;
-            appearance_levels.push(appearances.clone());
-            for _ in 1..nodes.len() {
-                appearance_levels.push(Vec::new());
-            }
-            scale_plan.resolve_categorical_defaults(&appearance_levels)?;
             crate::layout::kernel::prepare_only(|stage| {
-                let mut registry = crate::orchestrator::registration::PlotRegistryBuilder::new(
-                    stage.operation().root_identity(),
-                );
-                let PreparedCanvasInteriors {
-                    mut topology,
-                    borrowed_axes,
-                    grid_plots,
-                    ..
-                } = self.prepare_registrations(
-                    stage,
-                    &mut registry,
-                    &root,
-                    appearances,
-                    &crate::layout::PanelPath::root(),
-                    &crate::layout::ComponentAddress::root(),
-                    &self.placements.root_id,
-                    &crate::elements::AncestorChain::EMPTY,
-                    0,
-                    &scale_plan,
-                )?;
-                let mut plots = registry.finish()?;
-                let mut insets = crate::orchestrator::insets::PreparedInsets::default();
-                self.resolve_borrowed_references(
-                    &mut plots,
-                    &mut topology,
-                    &mut insets,
-                    &borrowed_axes,
-                    &grid_plots,
-                )?;
-                Ok(())
+                self.prepare_canvas_science(stage, &nodes).map(drop)
             })?;
         }
+        for node in nodes {
+            self.check_recipe_placements(&node)?;
+        }
+        Ok(())
+    }
+
+    fn check_recipe_placements(&self, node: &CanvasNodeMeta<'_>) -> crate::Result<()> {
         let mut fallback = None;
-        for (_, _, placement) in self.placements.free_placements() {
+        for (_, _, placement) in node.canvas.placements.free_placements() {
             let theme = if let Some((owner, row, column)) = placement.editable_target_borrow()? {
-                self.resolve_reserved_slot(owner, row, column)?.1
+                self.resolve_reserved_slot(&node.prefix_path.prefixed(owner), row, column)?
+                    .1
             } else {
-                self.get_theme().or(self.get_default_theme())
+                node.effective_theme
             };
             let parent = match theme {
                 Some(theme) => theme,
@@ -6495,28 +6467,18 @@ impl Canvas {
 
     #[expect(
         clippy::too_many_lines,
-        reason = "one preparation pass registers all nested Canvas levels, shared fonts and intrinsics"
+        reason = "register all mounts in one scientific batch before the font census"
     )]
-    pub(crate) fn prepare_root<'src>(
+    fn prepare_canvas_science<'src>(
         &'src self,
         stage: &mut crate::layout::kernel::PreparedStage<'_>,
-    ) -> Result<Root<'src>, Error> {
-        if self.placements.slots().next().is_none()
-            && !self.placements.has_layout_free_panels()
-            && self.placements.has_free_placements()
-            && self.root_size.exact_size().is_none()
-        {
-            return Err(Error::Data(
-                "a Canvas with only point or box placements requires an explicit size".into(),
-            ));
-        }
-        let nodes = collect_canvas_nodes(self)?;
-        let (level_routes, claims) = guide_panel::resolve_legend_routes(&nodes)?;
+        nodes: &[CanvasNodeMeta<'src>],
+    ) -> Result<CanvasScience<'src>, Error> {
         let mut themes = Vec::new();
         let mut appearances = Vec::new();
         crate::layout::fit::reserve(&mut themes, nodes.len(), "Canvas level themes")?;
         crate::layout::fit::reserve(&mut appearances, nodes.len(), "Canvas level appearances")?;
-        for node in &nodes {
+        for node in nodes {
             let (theme, plots) = resolve_appearances(
                 node.effective_theme,
                 &node.canvas.placements,
@@ -6525,12 +6487,11 @@ impl Canvas {
             themes.push(theme);
             appearances.push(plots);
         }
-        let text = crate::text::TextService::default();
         let bands = self.validate_structure_local()?;
         for node in nodes.iter().skip(1) {
             node.canvas.validate_structure_local()?;
         }
-        let mut scale_plan = scale::CanvasScalePlan::prepare(&nodes)?;
+        let mut scale_plan = scale::CanvasScalePlan::prepare(nodes)?;
         scale_plan.resolve_categorical_defaults(&appearances)?;
         let mut registry = crate::orchestrator::registration::PlotRegistryBuilder::new(
             stage.operation().root_identity(),
@@ -6642,7 +6603,7 @@ impl Canvas {
             topologies[level].slots[slot] = Some(CanvasAnchor::Facets(Box::new(composition)));
         }
         let groups = if tree_ranges {
-            let groups = ranges::declare_tree(&mut registry.panels, &nodes, &topologies)?;
+            let groups = ranges::declare_tree(&mut registry.panels, nodes, &topologies)?;
             crate::orchestrator::scientific_overlay::unify_temporal_axes(
                 &mut registry.panels,
                 groups
@@ -6781,13 +6742,50 @@ impl Canvas {
         }
         let mut plots = registry.finish()?;
         axis::resolve_all_borrowed_references(
-            &nodes,
+            nodes,
             &mut plots,
             &mut topologies,
             &mut insets,
             &pending_refs,
         )?;
         crate::layout::panel::validate_local_grid_lines(&mut plots)?;
+        Ok(CanvasScience {
+            themes,
+            bands,
+            topologies,
+            plots,
+            insets,
+        })
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one preparation pass registers all nested Canvas levels, shared fonts and intrinsics"
+    )]
+    pub(crate) fn prepare_root<'src>(
+        &'src self,
+        stage: &mut crate::layout::kernel::PreparedStage<'_>,
+    ) -> Result<Root<'src>, Error> {
+        if self.placements.slots().next().is_none()
+            && !self.placements.has_layout_free_panels()
+            && self.placements.has_free_placements()
+            && self.root_size.exact_size().is_none()
+        {
+            return Err(Error::Data(
+                "a Canvas with only point or box placements requires an explicit size".into(),
+            ));
+        }
+        let nodes = collect_canvas_nodes(self)?;
+        let (level_routes, claims) = guide_panel::resolve_legend_routes(&nodes)?;
+        let CanvasScience {
+            themes,
+            bands,
+            mut topologies,
+            mut plots,
+            mut insets,
+        } = self.prepare_canvas_science(stage, &nodes)?;
+        let text = crate::text::TextService::default();
+        let operation = stage.operation();
         let scientific_results = crate::orchestrator::science::collect(&plots, &operation)?;
         let plot_intrinsics = crate::data::source::collect_source(plots.iter().map(|plot| {
             Ok((

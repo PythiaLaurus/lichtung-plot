@@ -8641,7 +8641,7 @@ class _CanvasOwner:
     def labels(self, labels: Labels) -> None: ...
     def panel(
         self,
-        target: tuple[int, int] | str,
+        target: tuple[int, int] | str | PanelPath,
         plot: _PlotOwner,
         *,
         row_span: int = 1,
@@ -8650,7 +8650,7 @@ class _CanvasOwner:
     ) -> None: ...
     def panel_canvas(
         self,
-        target: tuple[int, int] | str,
+        target: tuple[int, int] | str | PanelPath,
         canvas: _CanvasOwner,
         *,
         row_span: int,
@@ -8659,7 +8659,7 @@ class _CanvasOwner:
     ) -> None: ...
     def panel_faceted(
         self,
-        target: tuple[int, int] | str,
+        target: tuple[int, int] | str | PanelPath,
         faceted: _FacetedOwner,
         *,
         row_span: int,
@@ -8667,12 +8667,12 @@ class _CanvasOwner:
         overwrite: bool = False,
     ) -> None: ...
     def panel_text(
-        self, target: tuple[int, int] | str, title: _Text, body: _Text, unset: object, *,
+        self, target: tuple[int, int] | str | PanelPath, title: _Text, body: _Text, unset: object, *,
         row_span: int = 1, column_span: int = 1, overwrite: bool = False,
     ) -> None: ...
     def panel_native_content(
         self,
-        target: tuple[int, int] | str,
+        target: tuple[int, int] | str | PanelPath,
         content: _NativePanelInput,
         *,
         row_span: int = 1,
@@ -8680,7 +8680,7 @@ class _CanvasOwner:
         overwrite: bool = False,
     ) -> None: ...
     def panel_fixed(
-        self, target: tuple[int, int] | str, source: ImageAsset | Output | Composite | _Path, *,
+        self, target: tuple[int, int] | str | PanelPath, source: ImageAsset | Output | Composite | _Path, *,
         width: float | None = None, height: float | None = None,
         fit: ObjectFit, position: PositionInput, image_rendering: ImageRendering,
         row_span: int = 1, column_span: int = 1, overwrite: bool = False,

@@ -229,3 +229,75 @@ fn canvas_connectors_follow_rebound_panels_in_declaration_order() -> lichtung_pl
     assert!(empty.elements(query())?.is_empty());
     Ok(())
 }
+
+#[test]
+fn nested_layout_retrains_vacant_slots_on_the_new_axes() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{layout::PanelPath, scales::RangeShare, Text};
+
+    let leaf = PanelPath::from("branch").panel_named("peer");
+    let peers = [PanelPath::from("peer"), leaf.clone()];
+    let source = Canvas::mosaic([["branch", "peer"]])?
+        .size(1000, 520)
+        .panel_named(
+            "branch",
+            Canvas::mosaic([["peer", "peer"]])?.panel_named("peer", line())?,
+        )?
+        .panel_named("peer", line())?
+        .range_group(AxisRef::Y, peers.clone())?
+        .range_group_with(AxisRef::X, RangeShare::Ticks, peers)?;
+    let layout = source.get_recipe_with_scope(CanvasRecipeScope::Layout)?;
+    assert!(layout.bindings().is_empty());
+    layout.check()?;
+    let RecipeFigure::Canvas(empty) = layout.build()? else {
+        panic!("Canvas")
+    };
+    empty.layout_report()?;
+    assert!(empty
+        .clone()
+        .panel_named(PanelPath::from("branch").panel(0, 1), line())
+        .is_err());
+    let partial = empty.panel_named(
+        "peer",
+        line()
+            .y_limits(0., 20.)
+            .x_ticks(vec![(0., Text::new("start")), (1., Text::new("middle"))]),
+    )?;
+    partial.layout_report()?;
+    // A Full recipe must preserve the still-empty member and both claims.
+    let partial = partial.get_recipe()?;
+    let x = NumericValues::new("day", [0., 1., 2.]);
+    let y = NumericValues::new("value", [3., 4., 2.]);
+    let RecipeFigure::Canvas(rebound) = partial.build_with([("peer_x", &x), ("peer_y", &y)])?
+    else {
+        panic!("Canvas")
+    };
+    let bad_domain = rebound
+        .clone()
+        .panel_named(&leaf, line().y_limits(0., 10.))?;
+    let err = bad_domain
+        .get_recipe()?
+        .check_with([
+            ("peer_x", &x),
+            ("peer_y", &y),
+            ("branch_peer_x", &x),
+            ("branch_peer_y", &y),
+        ])
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("conflicting explicit windows"), "{err}");
+    let bad_ticks = rebound
+        .clone()
+        .panel_named(&leaf, line().x_ticks(vec![(1., Text::new("other"))]))?;
+    let err = bad_ticks.layout_report().unwrap_err().to_string();
+    assert!(err.contains("tick"), "{err}");
+    let filled = rebound.panel_named(&leaf, line())?;
+    let frame = filled.render_for_picking()?;
+    // The direct peer's new [0,20] window must reach the nested panel.
+    let area = frame
+        .output()
+        .layout_report()?
+        .rect(&lichtung_plot::layout::RectRef::plot_area(&leaf))?;
+    let (_, mid) = frame.project_in(&leaf, (1., 10.))?.unwrap();
+    assert!(((mid - area.top()) / area.height() - 0.5).abs() < 1e-6);
+    Ok(())
+}

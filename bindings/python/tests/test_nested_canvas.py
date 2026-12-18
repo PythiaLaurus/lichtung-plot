@@ -28,6 +28,27 @@ def _scale(calls: list[float] | None = None):
     return AxisScale.function(fwd, inv), weakref.ref(fwd)
 
 
+def test_nested_slot_fill_keeps_sibling_callbacks_until_mount_retires():
+    child = Canvas.mosaic([["a", "b"]])
+    page = Canvas.mosaic([["group"]]).panel("group", child)
+    page = page.get_recipe(scope="layout").build()
+    group = PanelPath.root().panel("group")
+
+    def fill(name):
+        scale, callback = _scale()
+        plot = scatter(x=[1., 2.], y=[1., 2.]).x_scale(scale)
+        assert page.panel(group.panel(name), plot) is page
+        return callback
+
+    first = fill("a")
+    second = fill("b")
+    gc.collect()
+    assert first() is not None and second() is not None
+    page.panel("group", Text("replacement"), overwrite=True)
+    gc.collect()
+    assert first() is None and second() is None
+
+
 def _nested_parent():
     calls: list[float] = []
     active, active_ref = _scale(calls)
