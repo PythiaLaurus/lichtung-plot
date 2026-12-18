@@ -131,6 +131,9 @@ fn validate_build_element(root: &Element) -> Result<()> {
             ElementKind::Text { .. } | ElementKind::PathText { .. } => {
                 return Err(unsupported("does not support text or path text elements"));
             }
+            ElementKind::Bracket { .. } => {
+                return Err(unsupported("a bracket requires scientific endpoints"))
+            }
             ElementKind::Connector { .. } => {
                 return Err(unsupported("a connector requires a layout"))
             }

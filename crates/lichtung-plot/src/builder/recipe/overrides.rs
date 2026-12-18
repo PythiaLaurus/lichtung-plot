@@ -2017,6 +2017,11 @@ fn capture_element(
                 t.insert("y", vec_f64_encode(ys));
             }
         }
+        ElementKind::Bracket { .. } => {
+            return Err(invalid(format!(
+                "{path}: native bracket recipe unavailable"
+            )))
+        }
         ElementKind::Segment { x0, y0, x1, y1 } => {
             t.insert("kind", Value::from("segment"));
             if let Some(v) = x0 {

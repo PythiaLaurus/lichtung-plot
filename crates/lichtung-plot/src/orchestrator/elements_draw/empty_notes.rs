@@ -214,6 +214,7 @@ impl Destination<'_> {
         let op = self.operation;
         let partitions = NativePartitions::default();
         let lines = PanelLines {
+            registered: None,
             gaps: path_text::gap::Panel::default(),
             members: MemberOverrides::default(),
             carriers: &path_text::NativeLayers::default(),

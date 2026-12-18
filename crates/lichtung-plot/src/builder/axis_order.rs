@@ -209,6 +209,13 @@ fn transpose_layer(layer: &mut crate::elements::AuthoredLayer) -> Result<()> {
         check_transform(element.transform.as_ref())?;
         match &mut element.kind {
             ElementKind::Point { x, y } | ElementKind::Line { x, y } => swap(x, y),
+            ElementKind::Bracket { spec } => {
+                if let Some(pair) = &mut spec.endpoints {
+                    for position in pair {
+                        swap(&mut position.x, &mut position.y);
+                    }
+                }
+            }
             ElementKind::Segment { x0, y0, x1, y1 } => {
                 swap(x0, y0);
                 swap(x1, y1);

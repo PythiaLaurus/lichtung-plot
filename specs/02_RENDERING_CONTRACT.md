@@ -295,6 +295,18 @@ Each native segment is one independent directed endpoint pair. Use the
 inline pairs of `Element::segment` or `Element::segments`, or the four
 `Layer::endpoints` columns for `Element::segment_template()`.
 
+A native `Element::bracket(start, end)` retains both typed `DataPosition`s.
+`Element::bracket_template()` reads one ordered pair per original
+`Layer::endpoints` row. Project each endpoint independently into final
+page CSS before constructing the arms. For a projected chord `(dx,dy)`
+in top-down CSS, the left unit normal is `(dy,-dx)/hypot(dx,dy)`.
+The right side negates only that normal. Reject coincident projections
+with the original record identity. Missing pairs contribute no ink.
+The signed offset moves both tips; the positive depth locates the
+central cusp or square crosspiece relative to those tips. The default
+is a left curly bracket, zero offset and 15 CSS px depth. Neither the
+arms nor their offset train a data domain or imply significance.
+
 Each `Element::arc()` record is one directed `ArcSegment` in a source
 `Path2D`. Read the centre, radius and angles together. In the declared
 `AngleUnit`, `Layer::arc_stop` travels by stop minus start, whereas

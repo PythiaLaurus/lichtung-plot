@@ -8,6 +8,10 @@ use super::{
 use crate::{Error, Result};
 
 pub(crate) fn leaf(el: &Element) -> bool {
+    el.get_bracket().is_some() || carrier(el)
+}
+
+pub(crate) fn carrier(el: &Element) -> bool {
     matches!(
         el.kind,
         ElementKind::Segment { .. } | ElementKind::Arc { .. } | ElementKind::Curve { .. }
@@ -16,6 +20,7 @@ pub(crate) fn leaf(el: &Element) -> bool {
 
 pub(crate) fn name(el: &Element) -> &'static str {
     match el.kind {
+        ElementKind::Bracket { .. } => "bracket",
         ElementKind::Arc { .. } => "arc",
         ElementKind::Curve { .. } => "curve",
         ElementKind::Segment { .. } => "segment",
@@ -26,7 +31,9 @@ pub(crate) fn name(el: &Element) -> &'static str {
 pub(super) fn member_field(el: &Element, field: ElementEditField) -> bool {
     use ElementEditField as F;
     super::polyline::member_field(field)
-        || matches!(field, F::Arrow | F::Transform)
+        || field == F::Transform
+        || (el.get_bracket().is_some() && matches!(field, F::BracketOffsetPx | F::BracketDepthPx))
+        || (carrier(el) && field == F::Arrow)
         || (matches!(el.kind, ElementKind::Arc { .. })
             && matches!(
                 field,
@@ -41,10 +48,13 @@ pub(super) fn member_field(el: &Element, field: ElementEditField) -> bool {
 
 pub(crate) fn count(el: &Element, layer: Option<&AuthoredLayer>) -> Option<usize> {
     match &el.kind {
+        ElementKind::Bracket { spec } if spec.endpoints.is_some() => Some(1),
         ElementKind::Segment { x0: Some(x), .. } | ElementKind::Curve { x0: Some(x), .. } => {
             Some(x.len())
         }
-        ElementKind::Segment { .. } | ElementKind::Curve { .. } => Some(layer?.x0.as_ref()?.len()),
+        ElementKind::Bracket { .. } | ElementKind::Segment { .. } | ElementKind::Curve { .. } => {
+            Some(layer?.x0.as_ref()?.len())
+        }
         ElementKind::Arc { cx: Some(x), .. } => Some(x.len()),
         ElementKind::Arc { .. } => Some(layer?.arc_radius.as_ref()?.len()),
         _ => None,

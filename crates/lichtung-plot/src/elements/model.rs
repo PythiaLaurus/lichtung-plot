@@ -36,6 +36,8 @@ pub enum ElementRole {
     Line,
     /// Two-endpoint segment declaration.
     Segment,
+    /// Bracket joining projected scientific endpoints.
+    Bracket,
     /// General vector path declaration (including `27bk` arcs and `27cb` curves).
     Path,
     /// Axis-aligned rectangle declaration.
@@ -120,6 +122,7 @@ impl ElementRole {
             Self::Point => "point",
             Self::Line => "line",
             Self::Segment => "segment",
+            Self::Bracket => "bracket",
             Self::Path => "path",
             Self::Rectangle => "rectangle",
             Self::Polygon => "polygon",
@@ -168,6 +171,7 @@ impl ElementRole {
             "point" => Self::Point,
             "line" => Self::Line,
             "segment" => Self::Segment,
+            "bracket" => Self::Bracket,
             "path" => Self::Path,
             "rectangle" => Self::Rectangle,
             "polygon" => Self::Polygon,

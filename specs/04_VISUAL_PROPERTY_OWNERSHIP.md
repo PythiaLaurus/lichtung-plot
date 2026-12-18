@@ -212,6 +212,13 @@ leaf, shared before panel-local at each address. Transform, effects,
 clipping and compositing belong to the declaration. A row is not an
 independently editable piece of a collective stroke.
 
+A native bracket owns the ordinary fixed stroke and two independent
+CSS requests: `bracket_depth_px` (positive finite) and `bracket_offset_px`
+(signed finite). Local getters report explicit requests only. A row edit
+overrides the declaration; clearing it restores inheritance. Clearing a
+declaration request restores the default without changing either endpoint,
+side, shape or stroke. The significance theme does not supply these fields.
+
 Independent segment, arc and curve records accept fixed stroke, arrow,
 visibility and transform edits. Arc records also accept fixed fill and
 fill-rule edits. A curve's effective transform acts on just the endpoints

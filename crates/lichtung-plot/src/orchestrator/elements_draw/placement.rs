@@ -100,6 +100,7 @@ pub(super) fn emit(
     let partitions = NativePartitions::prepare(source, None)?;
     let carriers = path_text::NativeLayers::new(source, None, panel, request.theme)?;
     let lines = PanelLines {
+        registered: None,
         gaps: path_text::gap::Panel::default(),
         panel,
         carriers: &carriers,

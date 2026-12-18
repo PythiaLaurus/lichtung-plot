@@ -15,6 +15,7 @@ mod placement;
 pub(crate) use placement::{
     validate_live_placement_axes, PanelCapture, StandaloneInput, StandaloneOutput,
 };
+mod bracket;
 mod polyline;
 mod record;
 mod standalone;
@@ -306,6 +307,7 @@ impl AuthoredElementsSnapshot {
         let carriers = path_text::NativeLayers::new(source, facet_cell, &local_panel, theme)?;
         let native = polyline::Sources::new(partitions);
         let mut lines = PanelLines {
+            registered: host_context.map(|ctx| ctx.registered),
             gaps: path_text::gap::Panel::default(),
             panel: active_panel,
             carriers: &carriers,
@@ -1002,7 +1004,9 @@ fn has_inline_coordinates(el: &Element) -> bool {
     matches!(
         el.kind,
         ElementKind::Markers { .. } | ElementKind::PixelImage { .. } | ElementKind::Guide { .. }
-    )
+    ) || el
+        .get_bracket()
+        .is_some_and(|spec| spec.endpoints.is_some())
 }
 
 pub(crate) fn element_uses_data_space(el: &Element, inherited: Option<&Transform2D>) -> bool {
@@ -1139,7 +1143,8 @@ pub(crate) fn element_is_standalone_local(el: &Element) -> Result<bool> {
                     "layout connectors require Placement::connector or add_connector".into(),
                 ))
             }
-            ElementKind::Markers { .. }
+            ElementKind::Bracket { .. }
+            | ElementKind::Markers { .. }
             | ElementKind::Guide { .. }
             | ElementKind::Custom { .. }
             | ElementKind::PixelImage { .. } => return Ok(false),
@@ -2434,6 +2439,7 @@ fn collect_leaf_text_requirements(
         | ElementKind::Frozen { .. }
         | ElementKind::Point { .. }
         | ElementKind::Line { .. }
+        | ElementKind::Bracket { .. }
         | ElementKind::Segment { .. }
         | ElementKind::Guide { .. }
         | ElementKind::Rect { .. }
@@ -3457,6 +3463,7 @@ fn apply_authored_record(
         if let Some(fr) = rec.fill_rule {
             el.fill_rule = Some(fr);
         }
+        el.apply_bracket_record(rec);
         if let Some(ar) = rec.arrow {
             el.arrow = Some(ar);
         }
@@ -3680,6 +3687,7 @@ fn geometry_kind_for_element(el: &Element) -> Vec<crate::elements::GeometryKind>
         ElementKind::Point { .. } | ElementKind::Markers { .. } => vec![G::Point],
         ElementKind::Guide { guide } if guide.is_band() => vec![G::Polygon],
         ElementKind::Line { .. } | ElementKind::Guide { .. } => vec![G::Line],
+        ElementKind::Bracket { .. } => vec![G::Path],
         ElementKind::Segment { .. } => vec![G::Segment],
         ElementKind::Connector { .. }
         | ElementKind::Path { .. }
@@ -4586,6 +4594,7 @@ fn emit_leaf_captured(
                 let is_row_pick = matches!(
                     &el.kind,
                     ElementKind::Point { x: None, y: None }
+                        | ElementKind::Bracket { .. }
                         | ElementKind::Segment { .. }
                         | ElementKind::Arc { .. }
                         | ElementKind::Curve { .. }
@@ -4674,7 +4683,8 @@ fn emit_leaf_captured(
                                         };
                                         let (x_src, y_src) = match &el.kind {
                                             ElementKind::Markers { x, y, .. } => (Some(x), Some(y)),
-                                            ElementKind::Segment { .. }
+                                            ElementKind::Bracket { .. }
+                                            | ElementKind::Segment { .. }
                                             | ElementKind::Curve { .. } => (None, None),
                                             _ => (layer.x.as_ref(), layer.y.as_ref()),
                                         };
@@ -5787,7 +5797,10 @@ fn emit_leaf_element(
                 },
             )?;
         }
-        ElementKind::Segment { .. } | ElementKind::Arc { .. } | ElementKind::Curve { .. } => {
+        ElementKind::Bracket { .. }
+        | ElementKind::Segment { .. }
+        | ElementKind::Arc { .. }
+        | ElementKind::Curve { .. } => {
             record::prepare(
                 el,
                 layer,
@@ -8925,18 +8938,21 @@ fn element_has_projected_data(element: &Element, layer: Option<&AuthoredLayer>) 
             }
         }
         ElementKind::Markers { x, y, .. } => axes(&[x, y], 1)?,
+        ElementKind::Bracket { spec } if spec.endpoints.is_some() => layer_row_allowed(layer, 0),
+        ElementKind::Bracket { .. } => match layer.and_then(AuthoredLayer::endpoint_columns) {
+            Some(cols) => axes(&cols, 1)?,
+            None => {
+                return Err(Error::Data(
+                    "bracket_template requires layer endpoints".into(),
+                ))
+            }
+        },
         ElementKind::Segment { x0, y0, x1, y1 } | ElementKind::Curve { x0, y0, x1, y1, .. } => {
             if let (Some(x0), Some(y0), Some(x1), Some(y1)) = (x0, y0, x1, y1) {
                 inline(&[x0, y0, x1, y1], 1)?
             } else {
-                let columns = layer.and_then(|l| {
-                    l.x0.as_ref()
-                        .zip(l.y0.as_ref())
-                        .zip(l.x1.as_ref())
-                        .zip(l.y1.as_ref())
-                });
-                match columns {
-                    Some((((x0, y0), x1), y1)) => axes(&[x0, y0, x1, y1], 1)?,
+                match layer.and_then(AuthoredLayer::endpoint_columns) {
+                    Some(cols) => axes(&cols, 1)?,
                     None => false,
                 }
             }
@@ -9401,6 +9417,7 @@ fn build_custom_context(
 /// Shared only within this panel and measurement pass. A cached `None`
 /// means this installation had no selected plan in this occurrence.
 struct PanelLines<'a> {
+    registered: Option<&'a crate::orchestrator::registration::PlotRegistration<'a>>,
     gaps: path_text::gap::Panel<'a>,
     members: MemberOverrides,
     carriers: &'a path_text::NativeLayers<'a>,

@@ -443,6 +443,12 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
             F::Transform,
             F::Clip,
         ],
+        R::Bracket => {
+            let mut fields = editable_fields_for_role(R::Segment);
+            fields.retain(|f| *f != F::Arrow);
+            fields.extend([F::BracketDepthPx, F::BracketOffsetPx]);
+            fields
+        }
         R::Segment => vec![
             F::Stroke,
             F::LineColor,
@@ -758,7 +764,7 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
         | R::ReferenceLine
         | R::Rug
         | R::Connector => vec![G::Segment],
-        R::Path | R::MissingMark => vec![G::Path],
+        R::Path | R::Bracket | R::MissingMark => vec![G::Path],
         R::Bar | R::Bin | R::BoxBody | R::Cell | R::Rectangle | R::ReferenceBand => {
             vec![G::Rectangle]
         }
@@ -2161,6 +2167,10 @@ fn overlay_element_direct_fields(rec: &mut LocalEditRecord, el: &Element) {
     rec.point_shape.clone_from(&el.point_shape);
     rec.point_size = el.point_radius;
     rec.point_outline.clone_from(&el.point_outline);
+    if let Some(spec) = el.get_bracket() {
+        rec.bracket_depth_px = spec.bracket_depth_px;
+        rec.bracket_offset_px = spec.bracket_offset_px;
+    }
     rec.arrow = el.arrow;
     if let Some(text) = el.kind.declared_text() {
         rec.text = Some(text.clone());
@@ -3849,6 +3859,7 @@ fn apply_local_record_to_snapshot_element(
     rec: &LocalEditRecord,
     default_theme: Option<&crate::theme::ResolvedTheme>,
 ) {
+    el.apply_bracket_record(rec);
     if let Some(v) = rec.visible {
         el.visible = Some(v);
     }
@@ -5736,6 +5747,21 @@ fn apply_element_field(
     use ElementEditValue as V;
     if edit_guide_field(el, r, edit) {
         return Ok(());
+    }
+    if let ElementKind::Bracket { spec } = &mut el.kind {
+        let target = match edit.field {
+            F::BracketDepthPx => Some(&mut spec.bracket_depth_px),
+            F::BracketOffsetPx => Some(&mut spec.bracket_offset_px),
+            _ => None,
+        };
+        if let Some(target) = target {
+            *target = match &edit.value {
+                V::Float(v) => Some(*v),
+                V::Clear => None,
+                _ => unreachable!("validated bracket dimension"),
+            };
+            return Ok(());
+        }
     }
     let is_text = el.kind.declared_text().is_some();
     let is_point_or_markers = matches!(

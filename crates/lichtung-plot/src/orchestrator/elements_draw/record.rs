@@ -31,15 +31,23 @@ fn endpoints(
             .all(f64::is_finite)
             .then_some([(x, y), (u, v)]);
     }
-    let l = layer?;
+    bound_endpoints(layer?, frame, i)
+}
+
+pub(super) fn bound_endpoints(
+    l: &AuthoredLayer,
+    frame: &FrameContext<'_>,
+    i: usize,
+) -> Option<[(f64, f64); 2]> {
+    let [x0, y0, x1, y1] = l.endpoint_columns()?;
     Some([
         (
-            axis_coord(l.x0.as_ref()?, i, frame, true)?,
-            axis_coord(l.y0.as_ref()?, i, frame, false)?,
+            axis_coord(x0, i, frame, true)?,
+            axis_coord(y0, i, frame, false)?,
         ),
         (
-            axis_coord(l.x1.as_ref()?, i, frame, true)?,
-            axis_coord(l.y1.as_ref()?, i, frame, false)?,
+            axis_coord(x1, i, frame, true)?,
+            axis_coord(y1, i, frame, false)?,
         ),
     ])
 }
@@ -122,7 +130,7 @@ impl<'a> Sources<'a> {
 
     pub(super) fn new(layer: &AuthoredLayer, refs: &[&'a ElementRef]) -> Result<Self> {
         let leaves: HashMap<_, _> = super::authored_declarations(&layer.elements)
-            .filter(|el| record::leaf(el))
+            .filter(|el| record::carrier(el))
             .map(|el| (&el.id, el))
             .collect();
         let mut sources = Self::default();
@@ -139,7 +147,8 @@ impl<'a> Sources<'a> {
 }
 
 pub(super) fn in_css(el: &Element) -> bool {
-    matches!(&el.kind, ElementKind::Curve { shape, .. } if shape.get_space() == LineSpace::Projected)
+    el.get_bracket().is_some()
+        || matches!(&el.kind, ElementKind::Curve { shape, .. } if shape.get_space() == LineSpace::Projected)
 }
 
 fn build(
@@ -311,7 +320,13 @@ pub(super) fn prepare<'a>(
     let base_frame = frame_with_secondary_temporal(frame, tf);
     let base = resolve_style_stroke(&el.stroke, Some(&default), tf, &base_frame, theme)?;
     let fill = arc_fill(el, None, tf, &base_frame, theme)?;
-    for slot in 0..count(el, layer).unwrap_or(0) {
+    let count = count(el, layer);
+    if el.get_bracket().is_some() && count.is_none() {
+        return Err(crate::Error::Data(
+            "bracket_template requires layer endpoints".into(),
+        ));
+    }
+    for slot in 0..count.unwrap_or(0) {
         crate::operation::check()?;
         if mask.is_some_and(|m| m.get(slot) != Some(&true)) {
             continue;
@@ -328,15 +343,21 @@ pub(super) fn prepare<'a>(
         }
         let tf = transform(el, tf.clone(), edit.as_ref())?;
         let frame = frame_with_secondary_temporal(frame, &tf);
-        let Some(raw) = source(
-            el,
-            layer,
-            &frame,
-            &tf,
-            slot,
-            scales.map(|ctx| ctx.lines.carriers),
-        )?
-        else {
+        let raw = if let Some(spec) = el.get_bracket() {
+            super::bracket::project(spec, layer, scales, slot, &tf, &frame, edit.as_ref(), theme)
+                .map_err(|e| super::bracket::error(e, el, layer, slot))?
+                .map(Cow::Owned)
+        } else {
+            source(
+                el,
+                layer,
+                &frame,
+                &tf,
+                slot,
+                scales.map(|ctx| ctx.lines.carriers),
+            )?
+        };
+        let Some(raw) = raw else {
             continue;
         };
         // A lone move has no painted record, even with arrows or a fill.
@@ -375,6 +396,7 @@ pub(super) fn prepare<'a>(
             .and_then(|e| e.fill_rule)
             .or(el.fill_rule)
             .unwrap_or_default();
+        crate::layout::fit::reserve_growth(shapes, 1, "native record shapes")?;
         shapes.push(PreparedShape {
             path_css: match gap {
                 Some(route) => ShapePath::Carrier(route, name(el)),

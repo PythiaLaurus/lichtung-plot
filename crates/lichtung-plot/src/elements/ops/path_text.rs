@@ -353,7 +353,7 @@ impl<'a> NativePath<'a> {
         let leaf = element_at_path(layer, &indices).expect("resolved leaf");
         match &leaf.kind {
             ElementKind::Path { .. } => {}
-            _ if super::record::leaf(leaf) => {}
+            _ if super::record::carrier(leaf) => {}
             ElementKind::Line { x, y } => {
                 if (x.is_none() || y.is_none()) && (layer.x.is_none() || layer.y.is_none()) {
                     return Err(Error::Data(
@@ -417,7 +417,7 @@ impl<'a> NativePath<'a> {
 /// not single declarations. Other line-like candidates still make it ambiguous.
 fn unique_candidate(elements: &[Element]) -> Result<&Element> {
     let mut candidates = authored_declarations(elements).filter(|el| {
-        super::record::leaf(el)
+        super::record::carrier(el)
             || matches!(el.kind, ElementKind::Path { .. } | ElementKind::Line { .. })
     });
     let leaf = candidates
@@ -517,7 +517,7 @@ pub(crate) fn resolve<'a>(
         let leaf = unique_candidate(&layer.elements)?;
         NativePath::by_id(layer, &leaf.id)?
     };
-    if super::record::leaf(native.leaf) {
+    if super::record::carrier(native.leaf) {
         native.row = Some(super::record::carrier_slot(layer, native.leaf, reference)?);
     } else if let Some(selection) = reference.selection() {
         let ElementSelection::Group(key) = selection else {
@@ -800,6 +800,15 @@ pub(crate) fn validate_placement(desc: &PlotDescription, layer: &AuthoredLayer) 
     super::visit_authored(&layer.elements, false, |el, conflict| {
         if matches!(el.kind, ElementKind::Group { .. }) {
             return Ok(Some(conflict || positioned(desc, el)));
+        }
+        if el
+            .get_bracket()
+            .is_some_and(|spec| spec.endpoints.is_none())
+            && layer.x0.is_none()
+        {
+            return Err(Error::Data(
+                "bracket_template requires layer endpoints (x0, y0, x1, y1)".into(),
+            ));
         }
         if validate_label(desc, layer, el)? {
             if conflict || positioned(desc, el) {

@@ -119,6 +119,12 @@ impl Leaves {
     fn capture(&mut self, step: Step, element: &Element) -> Result<()> {
         self.path.push(step);
         match &element.kind {
+            ElementKind::Bracket { .. } => {
+                return Err(invalid(format!(
+                    "element_path {}: native bracket style unavailable",
+                    self.path.encode()
+                )))
+            }
             ElementKind::Text { text, .. } | ElementKind::PathText { text, .. } => {
                 self.text(
                     element.role(),

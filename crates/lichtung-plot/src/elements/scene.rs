@@ -1253,6 +1253,11 @@ pub enum ElementKind {
         /// Optional inline `y` coordinates.
         y: Option<Vec<f64>>,
     },
+    /// Directed pair with a screen-space bracket.
+    Bracket {
+        /// Original endpoints and arm geometry.
+        spec: Box<super::BracketSpec>,
+    },
     /// Independent finite line segments `(x0, y0) -> (x1, y1)`.
     Segment {
         /// Optional inline start `x0`.
@@ -2585,6 +2590,7 @@ impl Element {
             ElementKind::Guide { .. } => R::ReferenceLine,
             ElementKind::Connector { .. } => R::Connector,
             ElementKind::Segment { .. } => R::Segment,
+            ElementKind::Bracket { .. } => R::Bracket,
             ElementKind::Path { .. } | ElementKind::Arc { .. } | ElementKind::Curve { .. } => {
                 R::Path
             }
@@ -3284,6 +3290,7 @@ fn opt_vec_eq(a: &Option<Vec<f64>>, b: &Option<Vec<f64>>) -> bool {
 )]
 fn kind_eq(a: &ElementKind, b: &ElementKind) -> bool {
     match (a, b) {
+        (ElementKind::Bracket { spec: a }, ElementKind::Bracket { spec: b }) => a == b,
         (ElementKind::Connector { spec: a }, ElementKind::Connector { spec: b }) => a == b,
         (ElementKind::Guide { guide: a }, ElementKind::Guide { guide: b }) => a == b,
         (ElementKind::Point { x: x1, y: y1 }, ElementKind::Point { x: x2, y: y2 })
@@ -4007,6 +4014,15 @@ impl AuthoredLayer {
         )
     }
 
+    pub(crate) fn endpoint_columns(&self) -> Option<[&AxisValues; 4]> {
+        Some([
+            self.x0.as_ref()?,
+            self.y0.as_ref()?,
+            self.x1.as_ref()?,
+            self.y1.as_ref()?,
+        ])
+    }
+
     /// Validate that all bound columns on this authored layer share a consistent row count
     /// and that paired geometry groups (`endpoints`, `arc_*`, `split_col`) are complete.
     pub(crate) fn validate_alignment(&self) -> Result<()> {
@@ -4249,6 +4265,17 @@ fn extend_element_bounds(
                 if let Some((a, b)) = guide.anchors(horizontal) {
                     include_bound(acc, a);
                     include_bound(acc, b);
+                }
+            }
+        }
+        ElementKind::Bracket { spec } => {
+            if let Some(pair) = &spec.endpoints {
+                for pos in pair {
+                    if let Some(value) =
+                        (if horizontal { pos.get_x() } else { pos.get_y() }).get_numeric_value()
+                    {
+                        include_bound(acc, value);
+                    }
                 }
             }
         }

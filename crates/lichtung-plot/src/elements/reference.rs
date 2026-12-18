@@ -965,7 +965,7 @@ impl Layer {
         Ok(self)
     }
 
-    /// Bind paired endpoint columns `(x0, y0, x1, y1)` for segments or `27cb` curves.
+    /// Bind paired endpoint columns `(x0, y0, x1, y1)` for segments, curves or brackets.
     pub fn endpoints(
         mut self,
         x0: impl Into<crate::data::AxisValues>,

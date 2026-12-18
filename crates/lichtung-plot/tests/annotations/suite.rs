@@ -1,3 +1,4 @@
+mod bracket;
 mod elements;
 mod panel_notes;
 mod path_text;
