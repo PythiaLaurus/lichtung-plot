@@ -71,6 +71,7 @@ use crate::{Color, Error, Result, Text};
 use super::{path_text, paths};
 
 pub(crate) mod connector;
+pub(crate) mod local;
 
 choice!(BracketShape { Curly => "curly", Square => "square" });
 choice!(BracketSide { Left => "left", Right => "right" });
@@ -664,7 +665,7 @@ fn encode_paint(paint: &Paint, writer: Writer<'_>) -> Result<Value> {
                 crate::style::TileSource::Element(el) => {
                     t.insert(
                         "element",
-                        capture_element(el, None, None, writer, "tile.element")?,
+                        capture_element(el, None, None, writer, "tile.element", false)?,
                     );
                 }
                 crate::style::TileSource::Image(asset) => {
@@ -1998,6 +1999,7 @@ enum PendingAssetSource {
 
 enum PendingElement {
     Paths(Box<PendingElement>, paths::ElementPaths),
+    Edited(Box<PendingElement>, Vec<local::Edits>),
     Static(Box<Element>),
     Group {
         template: Box<Element>,
@@ -2022,6 +2024,13 @@ impl PendingElement {
     fn build(self, resolver: &mut Resolver<'_>) -> Result<Element> {
         match self {
             Self::Static(el) => Ok(*el),
+            Self::Edited(base, edits) => {
+                let mut element = base.build(resolver)?;
+                for edit in edits {
+                    edit.install(&mut element, resolver)?;
+                }
+                Ok(element)
+            }
             Self::Paths(base, paths) => {
                 let mut element = base.build(resolver)?;
                 paths.apply(resolver, &mut element)?;
@@ -2195,8 +2204,9 @@ fn capture_element(
     capture: Option<&mut Capture>,
     writer: Writer<'_>,
     path: &str,
+    local: bool,
 ) -> Result<Value> {
-    nested_element(|| capture_element_body(el, plot, capture, writer, path))
+    nested_element(|| capture_element_body(el, plot, capture, writer, path, local))
 }
 
 fn capture_element_body(
@@ -2205,8 +2215,9 @@ fn capture_element_body(
     mut capture: Option<&mut Capture>,
     mut writer: Writer<'_>,
     path: &str,
+    local: bool,
 ) -> Result<Value> {
-    if el.has_component_layout() {
+    if !local && el.has_component_layout() {
         return Err(invalid(format!(
             "{path}: non-portable responsive Element group layout cannot be exported in a portable recipe"
         )));
@@ -2410,6 +2421,7 @@ fn capture_element_body(
                     capture.as_deref_mut(),
                     writer.as_deref_mut(),
                     &format!("{path}.children[{i}]"),
+                local,
                 )?);
             }
             t.insert("children", Value::from(arr));
@@ -2456,13 +2468,12 @@ fn capture_element_body(
                     Some(cap),
                     writer.as_deref_mut(),
                     &format!("{path}.symbol"),
+                false,
                 )?,
             );
         }
         ElementKind::Custom { .. } => {
-            return Err(invalid(
-                "non-portable Element.custom callback cannot be exported in a portable recipe",
-            ));
+            return Err(invalid(format!("{path}: non-portable Element.custom callback cannot be exported in a portable recipe")));
         }
         ElementKind::ImageAsset {
             asset,
@@ -2640,52 +2651,10 @@ fn capture_element_body(
     if let Some(name) = &el.name {
         t.insert("name", Value::from(name.as_str()));
     }
-    Compositing::from(el).insert(&mut t);
-    match &el.fill {
-        StyleOverride::Inherited => {}
-        StyleOverride::Disabled => {
-            t.insert("fill", Value::from(false));
-        }
-        StyleOverride::Set(p) => {
-            t.insert("fill", p.try_encode(writer.as_deref_mut())?);
-        }
+    if local {
+        local::capture_fields(el, &mut t, writer.as_deref_mut(), path)?;
     }
-    match &el.stroke {
-        StyleOverride::Inherited => {}
-        StyleOverride::Disabled => {
-            t.insert("stroke", Value::from(false));
-        }
-        StyleOverride::Set(s) => {
-            t.insert("stroke", s.try_encode(writer.as_deref_mut())?);
-        }
-    }
-    if let Some(fr) = el.fill_rule {
-        t.insert("fill_rule", Value::from(fr.as_str()));
-    }
-    if let Some(ps) = &el.point_shape {
-        t.insert("point_shape", ps.encode());
-    }
-    if let Some(pr) = el.point_radius {
-        t.insert("point_radius", pr.encode());
-    }
-    match &el.point_outline {
-        StyleOverride::Inherited => {}
-        StyleOverride::Disabled => {
-            t.insert("point_outline", Value::from(false));
-        }
-        StyleOverride::Set(s) => {
-            t.insert("point_outline", s.try_encode(writer.as_deref_mut())?);
-        }
-    }
-    if !el.path_effects.is_empty() {
-        t.insert(
-            "path_effects",
-            encode_path_effects(&el.path_effects, writer)?,
-        );
-    }
-    if let Some(ar) = el.arrow {
-        t.insert("arrow", ar.encode());
-    }
+    capture_appearance(el, &mut t, writer).map_err(|e| e.with_prefix(path))?;
     if let Some(tf) = &el.transform {
         t.insert("transform", encode_transform(tf));
     }
@@ -2733,6 +2702,56 @@ fn capture_element_body(
         }
     }
     Ok(Value::from(t))
+}
+
+fn capture_appearance(el: &Element, t: &mut InlineTable, mut writer: Writer<'_>) -> Result<()> {
+    Compositing::from(el).insert(t);
+    match &el.fill {
+        StyleOverride::Inherited => {}
+        StyleOverride::Disabled => {
+            t.insert("fill", Value::from(false));
+        }
+        StyleOverride::Set(p) => {
+            t.insert("fill", p.try_encode(writer.as_deref_mut())?);
+        }
+    }
+    match &el.stroke {
+        StyleOverride::Inherited => {}
+        StyleOverride::Disabled => {
+            t.insert("stroke", Value::from(false));
+        }
+        StyleOverride::Set(s) => {
+            t.insert("stroke", s.try_encode(writer.as_deref_mut())?);
+        }
+    }
+    if let Some(fr) = el.fill_rule {
+        t.insert("fill_rule", Value::from(fr.as_str()));
+    }
+    if let Some(ps) = &el.point_shape {
+        t.insert("point_shape", ps.encode());
+    }
+    if let Some(pr) = el.point_radius {
+        t.insert("point_radius", pr.encode());
+    }
+    match &el.point_outline {
+        StyleOverride::Inherited => {}
+        StyleOverride::Disabled => {
+            t.insert("point_outline", Value::from(false));
+        }
+        StyleOverride::Set(s) => {
+            t.insert("point_outline", s.try_encode(writer.as_deref_mut())?);
+        }
+    }
+    if !el.path_effects.is_empty() {
+        t.insert(
+            "path_effects",
+            encode_path_effects(&el.path_effects, writer)?,
+        );
+    }
+    if let Some(ar) = el.arrow {
+        t.insert("arrow", ar.encode());
+    }
+    Ok(())
 }
 
 const GUIDE_ELEMENT_FIELDS: &[&str] = &[
@@ -2931,6 +2950,15 @@ fn optional_str_field<'a>(t: &'a dyn TableLike, key: &str) -> Result<Option<&'a 
     }
 }
 
+fn image_rendering(fields: &dyn TableLike) -> Result<crate::composition::ImageRendering> {
+    use crate::composition::ImageRendering;
+    match optional_str_field(fields, "rendering")? {
+        None | Some("auto" | "smooth") => Ok(ImageRendering::Auto),
+        Some("crisp-edges" | "pixelated") => Ok(ImageRendering::CrispEdges),
+        Some(other) => Err(invalid(format!("unknown image rendering {other:?}"))),
+    }
+}
+
 fn decode_static_element(item: &Item) -> Result<Element> {
     let mut unused = Inputs::default();
     unwrap_static_element(read_element(
@@ -2945,6 +2973,7 @@ fn decode_static_element(item: &Item) -> Result<Element> {
 fn unwrap_static_element(pending: PendingElement) -> Result<Element> {
     match pending {
         PendingElement::Static(el) => Ok(*el),
+        PendingElement::Edited(..) => unreachable!("local edits require a standalone owner"),
         PendingElement::Paths(..) => Err(invalid("a decorative tile requires static paths")),
         PendingElement::Group {
             mut template,
@@ -3000,6 +3029,7 @@ enum ElementOwner<'a> {
         links: &'a mut path_text::Links,
     },
     Marker,
+    Local,
     Tile,
 }
 
@@ -3014,11 +3044,18 @@ fn read_element(
     let element = nested_element(|| {
         read_element_template(item, path, fallback, requirements, owner, &mut paths)
     })?;
-    Ok(if paths.is_empty() {
+    let element = if paths.is_empty() {
         element
     } else {
         PendingElement::Paths(Box::new(element), paths)
-    })
+    };
+    if matches!(owner, ElementOwner::Local) {
+        let edits = local::read_edits(item, path, requirements)?;
+        if !edits.is_empty() {
+            return Ok(PendingElement::Edited(Box::new(element), edits));
+        }
+    }
+    Ok(element)
 }
 
 fn read_element_template(
@@ -3034,13 +3071,18 @@ fn read_element_template(
         .as_table_like()
         .ok_or_else(|| invalid("element must be a TOML table"))?;
     let kind_str = str_field(raw, "kind")?;
+    let local = matches!(owner, ElementOwner::Local);
+    if local {
+        local::role(kind_str)?;
+    }
     let t = if kind_str == path_text::KIND {
         if !allow_data_bindings {
             return Err(invalid(
                 "pathtext cannot appear inside a decorative tile paint",
             ));
         }
-        table_checked(item, path_text::admits).map_err(|e| e.with_prefix(path))?
+        table_checked(item, |k| path_text::admits(k) || (local && k == "edits"))
+            .map_err(|e| e.with_prefix(path))?
     } else if kind_str == "guide" {
         if !allow_data_bindings {
             return Err(invalid(
@@ -3114,6 +3156,9 @@ fn read_element_template(
         })?
     } else {
         table_checked(item, |k| {
+            if local {
+                return local::admits(kind_str, k);
+            }
             if k == "text_position" {
                 return matches!(kind_str, "text" | "panel_tag") && allow_data_bindings;
             }
@@ -3303,6 +3348,7 @@ fn read_element_template(
             };
             e
         }
+        "path" if t.contains_key("points") || t.contains_key("closed") => local::point_path(t)?,
         "path" | "polygon" => {
             let polygon = kind_str == "polygon";
             paths::Input::read(
@@ -3385,16 +3431,13 @@ fn read_element_template(
             };
             let width = t.get("width").map(|v| num(v, "width")).transpose()?;
             let height = t.get("height").map(|v| num(v, "height")).transpose()?;
-            let rendering = match t.get("rendering").and_then(Item::as_str) {
-                None | Some("auto" | "smooth") => crate::composition::ImageRendering::Auto,
-                Some("crisp-edges" | "pixelated") => crate::composition::ImageRendering::CrispEdges,
-                Some(other) => return Err(invalid(format!("unknown image rendering {other:?}"))),
-            };
+            let rendering = image_rendering(t)?;
             pending_image_asset = Some((source, width, height, rendering));
             let mut placeholder = Element::point();
             placeholder.range_effect = Some(crate::elements::GuideRangeEffect::Exclude);
             placeholder
         }
+        "rect" if t.contains_key("box") => local::rectangle(t)?,
         "rect" => Element::rect(
             num(t.get("x").ok_or_else(|| invalid("rect missing x"))?, "x")?,
             num(t.get("y").ok_or_else(|| invalid("rect missing y"))?, "y")?,
@@ -3451,6 +3494,9 @@ fn read_element_template(
                     .stage(&mut pending.geometry)
                     .unwrap_or_else(Element::point);
                 if label.kind.layer_xy_guide() {
+                    if local {
+                        return Err(invalid("local path_text requires a standalone path"));
+                    }
                     let ElementOwner::Layer {
                         has_xy, grouped, ..
                     } = owner
@@ -3482,7 +3528,12 @@ fn read_element_template(
             })
             .collect::<Result<Vec<_>>>()?;
             pending_group_kids = Some(kids);
-            Element::group(Vec::new())
+            let group = Element::group(Vec::new());
+            if local {
+                local::configure_group(group, t)?
+            } else {
+                group
+            }
         }
         "markers" => {
             let domain = format!("{path}.rows");
@@ -3622,10 +3673,7 @@ fn read_element_template(
         other => return Err(invalid(format!("unknown element kind {other:?}"))),
     };
     if let Some(n) = t.get("name") {
-        el.name = Some(String::decode(n, None)?);
-    }
-    if let Some(rot) = t.get("rotation") {
-        el.rotation = Some(num(rot, "rotation")?);
+        el = el.name(String::decode(n, None)?)?;
     }
     Compositing::read(t)?.apply(&mut el);
     if let Some(f) = t.get("fill") {
@@ -3650,7 +3698,11 @@ fn read_element_template(
             .stage(&mut pending.fields.shape);
     }
     if let Some(pr) = t.get("point_radius") {
-        el.point_radius = Some(num(pr, "point_radius")?);
+        let radius = num(pr, "point_radius")?;
+        if local && radius < 0.0 {
+            return Err(invalid("point_radius must be nonnegative"));
+        }
+        el.point_radius = Some(radius);
     }
     if let Some(po) = t.get("point_outline") {
         el.point_outline = if po.as_bool() == Some(false) {
@@ -3695,7 +3747,12 @@ fn read_element_template(
         el.rotation = Some(num(rot, "rotation")?);
     }
     if let Some(vp) = t.get("viewport") {
-        el.viewport = Some(crate::layout::Rect::decode(vp, None)?);
+        el.viewport = Some(if local && vp.is_array() {
+            let [x, y, width, height] = local::quad(vp, "viewport")?;
+            crate::layout::Rect::new(x, y, width, height)?
+        } else {
+            crate::layout::Rect::decode(vp, None)?
+        });
     }
     if let Some(re) = t.get("range_effect") {
         el.range_effect = Some(match re.as_str() {
@@ -4256,7 +4313,12 @@ fn duration_unit_schema() -> serde_json::Value {
 }
 
 fn element_schema(ctx: &mut Schema) -> serde_json::Value {
-    ctx.named("Element", |ctx| {
+    element_schema_for(ctx, false)
+}
+
+fn element_schema_for(ctx: &mut Schema, local: bool) -> serde_json::Value {
+    let name = if local { "LocalElement" } else { "Element" };
+    ctx.named(name, |ctx| {
         let num_val = ctx.reference::<f64>();
         let num_arr = grammar::array(num_val.clone());
         let pair = grammar::pair(num_val.clone());
@@ -4272,7 +4334,7 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
         let origin_schema = grammar::choices(&["upper", "lower"]);
         let sampling_schema = grammar::choices(&["nearest", "bilinear"]);
         let stage_schema = grammar::choices(&["rgba", "values"]);
-        let child_ref = element_schema(ctx);
+        let child_ref = element_schema_for(ctx, local);
         let style_props: Vec<(&str, serde_json::Value)> = vec![
             ("name", serde_json::json!({ "type": "string" })),
             ("visible", serde_json::json!({ "type": "boolean" })),
@@ -4335,7 +4397,7 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
                 "properties": props
             })
         };
-        grammar::one_of([
+        let variants = [
             variant(
                 "guide",
                 vec![("guide", ctx.reference::<crate::elements::GuideSpec>())],
@@ -4586,7 +4648,12 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
                     "range_effect": grammar::choices(&["include", "exclude"])
                 }
             }),
-        ])
+        ];
+        if local {
+            local::variants(ctx, variants)
+        } else {
+            grammar::one_of(variants)
+        }
     })
 }
 
@@ -5142,6 +5209,7 @@ fn encode_added_layer(
                     Some(cap),
                     writer.as_deref_mut(),
                     &format!("{path}.elements[{el_idx}]"),
+                false,
                 )?);
             }
             t.insert("elements", Value::from(els));

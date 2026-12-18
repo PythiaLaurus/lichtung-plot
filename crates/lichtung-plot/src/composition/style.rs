@@ -3,7 +3,7 @@
 use toml_edit::{InlineTable, Item, TableLike, Value};
 
 use crate::{
-    builder::recipe::style::PlotStyle,
+    builder::recipe::{overrides::local, style::PlotStyle},
     canvas::style::{CanvasStyle, TextPanelStyle},
     coordinates::axis_recipe,
     recipe::codec::{field, invalid, table, Codec, Encode},
@@ -40,6 +40,7 @@ pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
                 "text"=>crate::canvas::style::text_panel_schema(ctx),
                 "axis"=>axis_recipe::axis_style_schema(ctx),
                 "ticks"=>axis_recipe::ticks_style_schema(ctx),
+                "element"=>local::style_schema(ctx),
                 "asset"|"frozen"|"native"=>grammar::object([], &[]),
                 _=>unreachable!("current style content"),
             };
@@ -56,7 +57,7 @@ pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
 }
 
 pub(crate) const CONTENT: &[&str] = &[
-    "plot", "canvas", "text", "asset", "frozen", "native", "axis", "ticks", "guide",
+    "plot", "canvas", "text", "asset", "frozen", "native", "axis", "ticks", "guide", "element",
 ];
 
 pub(crate) struct FixedAppearance {
@@ -101,6 +102,7 @@ enum SourceAppearance {
     Canvas(Box<CanvasStyle>),
     Text(TextPanelStyle),
     Guide(GuideStyle),
+    Element(Box<local::Style>),
     Fixed { frozen: bool },
     Native,
 }
@@ -127,6 +129,7 @@ impl SourceAppearance {
                 .map_err(|e| e.with_prefix(&format!("{path}.guide"))),
             "text" => TextPanelStyle::read(item).map(Self::Text),
             "axis" | "ticks" => Ok(Self::Axis(Box::new(axis_recipe::Style::read(kind, item)?))),
+            "element" => local::Style::read(item).map(Box::new).map(Self::Element),
             "asset" | "frozen" => {
                 table(item, &[])?;
                 Ok(Self::Fixed {
@@ -162,9 +165,16 @@ impl SourceAppearance {
                 InlineTable::new().into(),
             ),
             Source::Drawn(_) => ("frozen", InlineTable::new().into()),
-            Source::Element(_) | Source::Panel(_) | Source::Local(_) | Source::DrawnRef(_) => {
-                ("native", InlineTable::new().into())
-            }
+            Source::Local(source) => ("element", local::Style::capture(source.root())?),
+            Source::Element(snapshot) => match snapshot.as_ref() {
+                crate::elements::ElementSnapshot::Element(el)
+                    if crate::canvas::element_panel::ElementPanelSource::accepts(el)? =>
+                {
+                    ("element", local::Style::capture(el)?)
+                }
+                _ => ("native", InlineTable::new().into()),
+            },
+            Source::Panel(_) | Source::DrawnRef(_) => ("native", InlineTable::new().into()),
             Source::Axis(axis) => axis_recipe::Style::capture(axis)?,
         };
         fields.insert(name, value);
@@ -187,6 +197,15 @@ impl SourceAppearance {
                     .map_err(|e| e.with_prefix("guide"))?;
             }
             (Self::Text(style), Source::Text(text)) => style.apply(text)?,
+            (Self::Element(style), Source::Local(local)) => {
+                style.apply(std::sync::Arc::make_mut(local).root_mut())?;
+            }
+            (Self::Element(style), Source::Element(snapshot)) => {
+                let crate::elements::ElementSnapshot::Element(el) = snapshot.as_mut() else {
+                    return Err(invalid("expected local element"));
+                };
+                style.apply(el)?;
+            }
             (Self::Fixed { frozen }, Source::Fixed(target)) if frozen == target.is_frozen() => {
                 return Ok(())
             }
@@ -269,6 +288,8 @@ pub(crate) fn project_placement(item: &Item) -> Result<Value> {
             "canvas",
             crate::canvas::style::project(canvas, None, false)?,
         );
+    } else if let Some(element) = source.get("element") {
+        style.insert("element", local::Style::project(element)?);
     } else if let Some(text) = source.get("text") {
         style.insert(
             "text",

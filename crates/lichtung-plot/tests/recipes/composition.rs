@@ -470,3 +470,163 @@ fn free_canvas_replays_named_placements_in_paint_order_with_sparse_addresses(
     );
     Ok(())
 }
+
+#[test]
+fn local_element_definition_rebuilds_grid_and_placement_without_native_inputs(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{elements::ElementQuery, Element};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("arrow.toml");
+    std::fs::write(
+        &path,
+        r##"
+recipe_version="0.5.0"
+[definitions.arrow.element]
+kind="group"
+space="local_css_px"
+viewport=[0,0,20,10]
+children=[
+ {kind="rect",box=[0,4,12,2],fill="#17324D"},
+ {kind="path",points=[[12,0],[20,5],[12,10]],closed=true,fill="#17324D"},
+]
+[canvas]
+rows=1
+columns=1
+panels=[{row=0,column=0,use="arrow"}]
+[base]
+native=true
+[[placements]]
+use="arrow"
+at=[80,50]
+anchor={local=[20,5]}
+"##,
+    )?;
+    let recipe = Recipe::read(&path)?;
+    let RecipeFigure::Canvas(grid) = recipe.build()? else {
+        panic!("expected canvas")
+    };
+    let root = grid.element_ref(ElementQuery::root())?;
+    assert!(root.layer_slot().is_none());
+    let arrow = grid.read_element(&root)?;
+    let group = arrow.get_element().unwrap();
+    assert_eq!(
+        group.get_viewport(),
+        Some(lichtung_plot::layout::Rect::new(0., 0., 20., 10.)?)
+    );
+    assert!(group.get_elements().unwrap()[1]
+        .get_path()
+        .unwrap()
+        .has_closed_contour());
+    let expected = grid
+        .render()?
+        .compose([Placement::at(&arrow, (80., 50.))?.anchor(Anchor::local(20., 5.)?)])?;
+    let recaptured = recipe.composition()?.recipe(&path)?;
+    assert!(recaptured.bindings().is_empty());
+    let plan = Recipe::read(&path)?.composition()?;
+    assert_eq!(
+        plan.compose()?.encode(Format::svg())?,
+        expected.encode(Format::svg())?
+    );
+
+    std::fs::write(
+        &path,
+        r#"
+recipe_version="0.5.0"
+[bindings.model]
+[canvas]
+rows=1
+columns=1
+panels=[{row=0,column=0,native={binding="model"}}]
+[base]
+native=true
+[[placements]]
+native={binding="model"}
+at=[80,50]
+"#,
+    )?;
+    let bound = Recipe::read(path)?
+        .composition_with([("model", group)])?
+        .get_recipe()?;
+    assert_eq!(bound.bindings().len(), 1);
+    assert_eq!(bound.bindings()[0].name(), "model");
+    assert_eq!(bound.bindings()[0].requirements().len(), 2);
+    assert!(bound.composition().is_err());
+    bound
+        .composition_with([("model", Element::text("new label"))])?
+        .compose()?;
+    Ok(())
+}
+
+#[test]
+fn local_element_callbacks_report_the_actual_child_without_running() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        elements::{CustomElementCallback, CustomElementScope},
+        Element,
+    };
+    let callback = Element::custom(
+        CustomElementScope::Group,
+        CustomElementCallback::new(|_| panic!("capture invoked callback")),
+    );
+    let group = Element::group([Element::text("key"), callback]);
+    let canvas = Canvas::grid(1, 1)?.panel(0, 0, &group)?;
+    let error = canvas.get_recipe().unwrap_err().to_string();
+    assert!(
+        error.contains("canvas.panels[0].element.children[1]") && error.contains("callback"),
+        "{error}"
+    );
+    let item = Placement::at(group, (0., 0.))?;
+    let error = item.get_recipe().unwrap_err().to_string();
+    assert!(
+        error.contains("placements[0].element.children[1]") && error.contains("callback"),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn local_element_layout_round_trips_nested_flow_and_rejects_programs() -> lichtung_plot::Result<()>
+{
+    use lichtung_plot::{
+        layout::{
+            BadgeLayout, ComponentIntrinsicContext, ComponentLayout, ComponentMeasureContext,
+            ComponentOutcome, Constraints, Requirements,
+        },
+        Element,
+    };
+    struct Callback;
+    impl ComponentLayout for Callback {
+        fn intrinsic(
+            &self,
+            _: &mut ComponentIntrinsicContext<'_>,
+        ) -> lichtung_plot::Result<Requirements> {
+            panic!("capture measured the group")
+        }
+        fn measure(
+            &self,
+            _: &mut ComponentMeasureContext<'_>,
+            _: Constraints,
+        ) -> lichtung_plot::Result<ComponentOutcome> {
+            panic!("capture measured the group")
+        }
+    }
+
+    let badge = Element::group([Element::text("key"), Element::rect(0., 0., 18., 8.)?]);
+    let nest = |child| Element::group([Element::text("Title"), child]).layout(BadgeLayout);
+    let custom = nest(badge.clone().layout(Callback)?)?;
+    let canvas = Canvas::grid(1, 1)?.panel(0, 0, &custom)?;
+    let error = canvas.get_recipe().unwrap_err().to_string();
+    assert!(
+        error.contains("canvas.panels[0].element.children[1].layout") && error.contains("callback"),
+        "{error}"
+    );
+
+    let responsive = nest(badge.layout(BadgeLayout)?)?;
+    let plan = CompositionPlan::new(&responsive, [Placement::at(&responsive, (8., 6.))?])?;
+    let recipe = plan.get_recipe()?;
+    assert!(recipe.bindings().is_empty());
+    assert_eq!(
+        recipe.composition()?.compose()?.encode(Format::svg())?,
+        plan.compose()?.encode(Format::svg())?
+    );
+    Ok(())
+}

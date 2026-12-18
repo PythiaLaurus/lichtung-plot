@@ -43,6 +43,24 @@ impl Element {
         edits.declaration.map(|record| *record)
     }
 
+    pub(crate) fn local_rows(&self) -> Result<Vec<(usize, &LocalEditRecord)>> {
+        let Some(edits) = &self.local_edits else {
+            return Ok(Vec::new());
+        };
+        let mut rows = Vec::new();
+        reserve_growth(&mut rows, edits.rows.len(), "local element row edits")?;
+        for (member, record) in &edits.rows {
+            let Member::Leaf(ElementSelection::RowSlot(index)) = member else {
+                return Err(Error::Data(
+                    "standalone local elements require row_slot selections".into(),
+                ));
+            };
+            rows.push((*index, record));
+        }
+        rows.sort_unstable_by_key(|(slot, _)| *slot);
+        Ok(rows)
+    }
+
     pub(crate) fn local_row(&self, slot: usize) -> Option<&LocalEditRecord> {
         self.local_edits
             .as_ref()?
@@ -216,7 +234,7 @@ pub(crate) fn edit(
     Ok(())
 }
 
-pub(super) fn fields(element: &Element, selected: bool) -> Vec<ElementEditField> {
+pub(crate) fn fields(element: &Element, selected: bool) -> Vec<ElementEditField> {
     // A standalone tree cannot contain a hosted path-text dependency.
     let mut fields = ops::authored_fields(element);
     if selected {

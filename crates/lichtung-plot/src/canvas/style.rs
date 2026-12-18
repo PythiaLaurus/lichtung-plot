@@ -5,7 +5,7 @@ use std::{collections::HashSet, sync::Arc};
 use toml_edit::{InlineTable, Item, TableLike, Value};
 
 use crate::{
-    builder::recipe::style::PlotStyle,
+    builder::recipe::{overrides::local, style::PlotStyle},
     composition::style::{FixedAppearance, PlacementStyle},
     coordinates::axis_recipe,
     operation::{self, OperationOptions},
@@ -32,7 +32,7 @@ const TEXT_PANEL_STYLE: &[grammar::Field] = &[
 ];
 
 const PANEL_ROLES: &[&str] = &[
-    "plot", "canvas", "text", "asset", "frozen", "axis", "ticks", "guide",
+    "plot", "canvas", "text", "asset", "frozen", "axis", "ticks", "guide", "element",
 ];
 
 const PANEL_STYLE_FIELDS: &[grammar::Field] = &[
@@ -47,6 +47,7 @@ const PANEL_STYLE_FIELDS: &[grammar::Field] = &[
     grammar::custom("axis", false, axis_recipe::axis_style_schema),
     grammar::custom("ticks", false, axis_recipe::ticks_style_schema),
     grammar::optional::<GuideStyle>("guide"),
+    grammar::custom("element", false, local::style_schema),
     grammar::custom("asset", false, crate::composition::style::fixed_schema),
     grammar::custom("frozen", false, crate::composition::style::fixed_schema),
 ];
@@ -143,6 +144,7 @@ enum PanelAppearance {
     Canvas(Box<CanvasStyle>),
     Text(TextPanelStyle),
     Guide(GuideStyle),
+    Element(Box<local::Style>),
     Fixed(FixedAppearance),
 }
 
@@ -193,6 +195,9 @@ impl PanelStyle {
                 &format!("{path}.canvas"),
                 false,
             )?)),
+            "element" => PanelAppearance::Element(Box::new(
+                local::Style::read(item).map_err(|e| e.with_prefix(&format!("{path}.element")))?,
+            )),
             "text" => PanelAppearance::Text(
                 TextPanelStyle::read(item).map_err(|e| e.with_prefix(&format!("{path}.text")))?,
             ),
@@ -229,6 +234,11 @@ impl PanelStyle {
                 style
                     .apply(Arc::make_mut(child))
                     .map_err(|e| e.with_prefix(&format!("{:?}.canvas", self.address)))?;
+            }
+            (PanelAppearance::Element(style), Payload::Element(source)) => {
+                style
+                    .apply(Arc::make_mut(source).root_mut())
+                    .map_err(|e| e.with_prefix(&format!("{:?}.element", self.address)))?;
             }
             (PanelAppearance::Text(style), Payload::Text(text)) => {
                 style
@@ -644,11 +654,11 @@ impl Canvas {
                         .style()
                         .map_err(|e| e.with_prefix(&format!("panels[{ordinal}].guide")))?,
                 ),
-                Payload::Element(_) => {
-                    return Err(super::recipe::unsupported_element(&format!(
-                        "panels[{ordinal}]"
-                    )))
-                }
+                Payload::Element(source) => (
+                    "element",
+                    local::Style::capture(source.root())
+                        .map_err(|e| e.with_prefix(&format!("panels[{ordinal}].element")))?,
+                ),
                 Payload::Fixed(fixed) => (
                     if fixed.is_frozen() { "frozen" } else { "asset" },
                     FixedAppearance::capture(fixed),
@@ -822,6 +832,12 @@ fn project_contents(source: &dyn TableLike, style: &mut InlineTable) -> Result<(
                     "canvas",
                     project(canvas, None, false)
                         .map_err(|e| e.with_prefix(&format!("panels[{index}].canvas")))?,
+                );
+            } else if let Some(element) = source.get("element") {
+                style.insert(
+                    "element",
+                    local::Style::project(element)
+                        .map_err(|e| e.with_prefix(&format!("panels[{index}].element")))?,
                 );
             } else if let Some(text) = source.get("text") {
                 style.insert(

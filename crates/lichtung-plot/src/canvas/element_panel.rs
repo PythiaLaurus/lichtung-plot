@@ -109,7 +109,7 @@ fn validate_responsive_children(root: &Element) -> Result<()> {
     Ok(())
 }
 
-fn validate_component_declaration(el: &Element) -> Result<()> {
+pub(crate) fn validate_component_declaration(el: &Element) -> Result<()> {
     el.visit_text(&mut crate::Text::validate_content)?;
     if el.has_component_layout() {
         if !matches!(el.kind, ElementKind::Group { .. }) {
@@ -159,6 +159,10 @@ impl ElementPanelSource {
 
     pub(crate) fn root(&self) -> &Element {
         &self.layer.elements[0]
+    }
+
+    pub(crate) fn root_mut(&mut self) -> &mut Element {
+        &mut self.layer.elements[0]
     }
 
     pub(crate) fn replace(

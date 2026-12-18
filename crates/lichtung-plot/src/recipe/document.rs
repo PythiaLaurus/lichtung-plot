@@ -720,6 +720,9 @@ fn rebase_content_assets(item: &mut Item, base: &Path) -> Result<()> {
     if let Some(guide) = fields.get_mut("guide") {
         rebase_guide_assets(guide, base)?;
     }
+    if let Some(element) = fields.get_mut("element") {
+        rebase_element_assets(element, base)?;
+    }
     if let Some(plot) = fields.get_mut("plot") {
         rebase_plot_assets(plot, base)?;
     }

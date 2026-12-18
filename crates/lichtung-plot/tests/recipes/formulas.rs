@@ -190,3 +190,142 @@ fn style_matches_only_the_formula_role_without_loading_its_input() -> Result<()>
     );
     Ok(())
 }
+
+fn local_key(
+    size: f64,
+    math: &str,
+    paint: lichtung_plot::Color,
+    flow: bool,
+) -> Result<lichtung_plot::Canvas> {
+    use lichtung_plot::{
+        composition::Placement,
+        coordinates::{Affine2D, Transform2D},
+        layout::{BadgeLayout, ReservedSlot},
+        Canvas, Element,
+    };
+    let patch = Element::rect(0., 0., size, 9.)?
+        .name("patch")?
+        .fill_paint(paint)
+        .no_stroke()
+        .transform(Transform2D::local().after(Affine2D::translate(size, 1.)?));
+    let label = Element::text(Text::runs(vec![
+        TextRun::Math(math.into()),
+        TextRun::formula(measured(size)?),
+    ]))
+    .name("label")?;
+    let key = Element::group([patch, label]).name("key")?;
+    let key = if flow {
+        key.layout(BadgeLayout)?
+    } else {
+        key.viewport(Rect::new(0., 0., 170., 60.)?)
+    };
+    Canvas::grid(1, 2)?
+        .panel(0, 0, key)?
+        .reserve(0, 1, ReservedSlot::at_least(120., 80.)?)?
+        .panel_placement(Placement::in_slot(
+            Element::segment(0., 0., size, 8.)?
+                .name("line")?
+                .opacity(size / 100.)?,
+            0,
+            1,
+        )?)
+}
+
+#[test]
+fn local_element_groups_preserve_inputs_and_edits_but_style_only_the_receivers_roles() -> Result<()>
+{
+    use lichtung_plot::{
+        elements::{ElementEdit, ElementQuery},
+        recipe::CanvasRecipeScope,
+        Canvas, Color, Element,
+    };
+    let blue = Color::rgb(20, 60, 240);
+    let root = ElementQuery::root().panel((0, 0).into()).name("key");
+    let child = |canvas: &Canvas, name: &str| {
+        canvas.element_ref(ElementQuery::children(&canvas.element_ref(root.clone())?).name(name))
+    };
+    let placed =
+        |canvas: &Canvas| ElementQuery::root().panel(canvas.free_panels()[0].path().clone());
+    let source = local_key(12., "x_1", blue, true)?;
+    let label = child(&source, "label")?;
+    let row = source.element_ref(placed(&source))?.row_slot(0);
+    let source = source
+        .edit_elements([label], ElementEdit::font_size(21.)?)?
+        .edit_elements([row], ElementEdit::visible(false))?;
+    let full = source.get_recipe()?;
+    assert_eq!(full.bindings().len(), 1);
+    let input = &full.bindings()[0];
+    assert!(input.requirements()[0]
+        .role()
+        .contains(".element.children[1].text.runs[1].formula"));
+    let RecipeFigure::Canvas(rebuilt) = full.build_with([(input.name(), measured(26.)?)])? else {
+        panic!("canvas")
+    };
+    assert!(rebuilt
+        .read_element(&rebuilt.element_ref(root.clone())?)?
+        .get_element()
+        .unwrap()
+        .get_layout()
+        .is_some());
+    assert_eq!(
+        rebuilt
+            .element_properties(&rebuilt.element_ref(placed(&rebuilt))?.row_slot(0))?
+            .visible()?,
+        Some(false)
+    );
+    let rebuilt_label = rebuilt.element_properties(&child(&rebuilt, "label")?)?;
+    assert_eq!(rebuilt_label.font_size()?, Some(21.));
+    let text = rebuilt_label.text()?.unwrap();
+    assert_eq!(text.parts()[0], TextRun::Math("x_1".into()));
+    assert_eq!(
+        text.parts()[1].get_formula().unwrap().advance().to_bits(),
+        26_f64.to_bits()
+    );
+    let layout = source.get_recipe_with_scope(CanvasRecipeScope::Layout)?;
+    assert!(layout.bindings().is_empty());
+    let RecipeFigure::Canvas(vacant) = layout.build()? else {
+        panic!("canvas")
+    };
+    assert!(vacant.slots().iter().all(|s| !s.is_filled()));
+    let target = local_key(31., "y_2", Color::rgb(180, 25, 25), false)?;
+    let patch = child(&target, "patch")?;
+    let label = child(&target, "label")?;
+    let line = target.element_ref(placed(&target))?;
+    for style in [
+        source.get_recipe_with_scope(CanvasRecipeScope::Style)?,
+        full.style()?,
+    ] {
+        assert!(style.bindings().is_empty());
+        let styled = target.clone().apply_style(&style)?;
+        let actual = styled.read_element(&patch)?;
+        let old = target.read_element(&patch)?;
+        let donor = source.read_element(&child(&source, "patch")?)?;
+        assert_eq!(
+            actual.get_element().unwrap().get_transform(),
+            old.get_element().unwrap().get_transform()
+        );
+        assert_eq!(
+            actual.get_element().unwrap().local_ink_bounds()?,
+            old.get_element().unwrap().local_ink_bounds()?
+        );
+        assert_eq!(
+            actual.get_element().unwrap().get_fill(),
+            donor.get_element().unwrap().get_fill()
+        );
+        assert_eq!(
+            styled.element_properties(&label)?.text()?,
+            target.element_properties(&label)?.text()?
+        );
+        assert_eq!(styled.element_properties(&label)?.font_size()?, Some(21.));
+        assert_eq!(styled.element_properties(&line)?.opacity()?, Some(0.12));
+        assert_eq!(
+            styled.element_properties(&line.row_slot(0))?.visible()?,
+            None
+        );
+        let mismatch = target
+            .clone()
+            .replace_element(&patch, Element::point_at(0., 0.)?)?;
+        assert!(mismatch.apply_style(&style).is_err());
+    }
+    Ok(())
+}

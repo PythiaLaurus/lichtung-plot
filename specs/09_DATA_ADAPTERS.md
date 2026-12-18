@@ -2495,6 +2495,35 @@ leaves receiver targets, names and declaration IDs in place. Selecting a
 floating Plot or Canvas from Full by name or free path uses the mount's
 effective theme. An exact slot borrower inherits from the owner of the
 reservation; an inset box uses the Canvas declaring the placement.
+A grid panel, composition base or placement may supply a standalone local
+`element` directly or through a `definitions` entry. It uses the authored
+Element geometry, transform, clip, paint and structured text declarations.
+For example:
+
+```toml
+[definitions.arrow.element]
+kind = "group"
+space = "local_css_px"
+viewport = [0, 0, 20, 10]
+children = [
+  {kind="rect", box=[0,4,12,2], fill="#17324D"},
+  {kind="path", points=[[12,0],[20,5],[12,10]], closed=true, fill="#17324D"},
+]
+```
+
+The compact `box` and `viewport` arrays give left, top, width and height.
+`space="local_css_px"` selects the local transform. Capture writes the
+corresponding native rect fields, viewport, transform and path commands.
+Groups retain child order. `layout="badge"` selects `BadgeLayout` and
+recomputes flow under the new constraints. Custom layout and build callbacks
+fail export at their declaration. Full capture keeps sparse `edits` and
+`row_edits` (`row_slot`, `properties`) on their owning elements. A supplied
+`native={binding="model"}` retains the whole-object binding across capture.
+
+Canvas Style matches the actual `element.role` at each ordered group child.
+It transfers paint, compositing and text appearance, preserving the receiving
+geometry, local transforms, clips, text content, row selections, responsive
+layout and placement targets. Layout scope leaves the grid footprint vacant.
 
 Full `canvas.connectors` is an ordered array of the dual-target declarations
 in `05` (Placement and final composition). These are editable components of
@@ -2708,9 +2737,11 @@ Use `role="path_text"` for a path label, including on its local edit
 selector even if the edit is the only visual request. A plain Text
 and a PathText are not interchangeable. Use the attachment `name` or the
 actual unnamed `slot`, never draw order, a text search or the ordinal of
-a rendered mark. A native Element or Layer in a Canvas grid panel uses
-the same rules in the panel's Drawing. A bound text column remains an
-input, including when the authored element is its empty template.
+a rendered mark. A scientific Element or Layer in a Canvas grid panel uses
+the same rules in the panel's Drawing. A local `element` panel matches
+roles on its own tree as described under Canvas Recipes. A bound text
+column remains an input, including when the authored element is its empty
+template.
 
 Reference guides keep their ordered guide appearance. A separate local
 element override on a guide targets its actual attachment and element path

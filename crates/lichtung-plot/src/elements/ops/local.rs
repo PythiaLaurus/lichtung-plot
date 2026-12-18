@@ -2,7 +2,7 @@
 pub(super) mod component;
 mod edits;
 mod structure;
-pub(crate) use edits::{check_targets, edit, LocalEdits, Target};
+pub(crate) use edits::{check_targets, edit, fields, LocalEdits, Target};
 use std::{
     collections::HashMap,
     sync::{Arc, OnceLock},
@@ -255,10 +255,7 @@ impl<'a> LocalTree<'a> {
             return Err(stale());
         }
         if let Some(selection) = r.selection() {
-            let count = match &element.kind {
-                ElementKind::Point { x: Some(x), .. } => x.len(),
-                _ => record::count(element, None).unwrap_or_default(),
-            };
+            let count = row_count(element);
             if !matches!(selection, ElementSelection::RowSlot(i) if *i < count) {
                 return Err(unknown_key_error(format!(
                     "no {selection:?} in local {:?}",
@@ -271,6 +268,13 @@ impl<'a> LocalTree<'a> {
             parent: parent.map(|p| self.reference(p, grandparent, r.panel())),
             order,
         })
+    }
+}
+
+pub(crate) fn row_count(element: &Element) -> usize {
+    match &element.kind {
+        ElementKind::Point { x: Some(x), .. } => x.len(),
+        _ => record::count(element, None).unwrap_or_default(),
     }
 }
 

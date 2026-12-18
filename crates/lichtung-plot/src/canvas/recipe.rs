@@ -3,7 +3,7 @@
 use toml_edit::{InlineTable, Item, Value};
 
 use crate::{
-    builder::recipe::overrides::connector,
+    builder::recipe::overrides::{connector, local},
     composition::{
         recipe::{
             capture_fixed_panel, read_content, FixedOptions, SupplyContent, CONTENT_FIELDS,
@@ -1113,12 +1113,6 @@ fn capture_slot(slot: &super::PanelSlot) -> InlineTable {
     panel
 }
 
-pub(super) fn unsupported_element(path: &str) -> crate::Error {
-    invalid(format!(
-        "{path}: standalone local Element recipes are unsupported"
-    ))
-}
-
 fn capture_panel_payload(
     zoom: Option<(&super::zoom::recipe::SourceGroups, PanelPath)>,
     payload: &placement::Payload,
@@ -1178,7 +1172,12 @@ fn capture_panel_payload(
                 crate::recipe::guide::Guide::Symbol(symbol).capture(context, panel_path)?,
             );
         }
-        placement::Payload::Element(_) => return Err(unsupported_element(panel_path)),
+        placement::Payload::Element(source) => {
+            panel.insert(
+                "element",
+                local::capture(source.root(), context, &format!("{panel_path}.element"))?,
+            );
+        }
         placement::Payload::Fixed(fixed) => {
             capture_fixed_panel(fixed, panel, context, origin, panel_path)?;
         }
@@ -1301,6 +1300,16 @@ impl Canvas {
             if let placement::Payload::Plot(plot) = payload {
                 if let Some(root) = &plot.panel_root {
                     if layout || self.placements.content_origin(index).is_none() {
+                        if plot.has_element_root() {
+                            if let Some(element) = plot
+                                .added_layers_spec()
+                                .first()
+                                .and_then(|entry| entry.as_authored())
+                                .and_then(|layer| layer.elements.first())
+                            {
+                                local::check_programs(element, &format!("{panel_path}.element"))?;
+                            }
+                        }
                         return Err(invalid(format!(
                             "{panel_path}: direct Canvas {root:?} panels cannot be exported in a portable recipe"
                         )));
@@ -1314,12 +1323,7 @@ impl Canvas {
                 reserved.insert("min_width", width.encode());
                 reserved.insert("min_height", height.encode());
                 panel.insert("reserve", reserved.into());
-            } else if !layout
-                || matches!(
-                    payload,
-                    placement::Payload::Canvas(_) | placement::Payload::Element(_)
-                )
-            {
+            } else if !layout || matches!(payload, placement::Payload::Canvas(_)) {
                 context.owner(&prefix, |context| {
                     capture_panel_payload(
                         zoom.as_ref().map(|(groups, parent)| {
