@@ -244,6 +244,33 @@ def test_canvas_recipe_native_content_and_explicit_binding_owner_names(tmp_path)
         recipe.build({"model": source})
 
 
+def test_recipe_path_conversion_keeps_the_entry_snapshot_and_rejects_stale_style(tmp_path):
+    import lichtung_plot as lp
+    from lichtung_plot.plots import CellStyle
+
+    page = lp.Canvas.grid(1, 1).title("before")
+    target = lp.table(rows=[[1]])
+    style_path = tmp_path / "style.toml"
+    lp.table(rows=[[2]]).table_style(CellStyle(alignment="end")).recipe(style_path, scope="style")
+
+    class Destination:
+        def __fspath__(self):
+            page.title("after")
+            return str(tmp_path / "page.toml")
+
+    class Source:
+        def __fspath__(self):
+            target.set_cell_value(0, 0, 77)
+            return str(style_path)
+
+    page.recipe(Destination())
+    assert Recipe.read(tmp_path / "page.toml").build().get_title().source == "before"
+    assert page.get_title().source == "after"
+    with pytest.raises(RuntimeError, match="stale edit"):
+        target.apply_style(Source())
+    assert target.cell(0, 0).value == 77 and target.get_table_style() is None
+
+
 def test_style_application_releases_replaced_callback_roots_and_keeps_failed_edits_atomic():
     import gc
     import weakref

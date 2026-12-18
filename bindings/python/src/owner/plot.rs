@@ -5549,8 +5549,8 @@ owner_api! {
     #[pyo3(signature=(path,*,scope="full",cancel=None))]
     fn recipe(slf:&Bound<'_,Self>,path:&Bound<'_,PyAny>,scope:&str,cancel:Option<PyRef<'_,PyCancelToken>>)->PyResult<crate::recipe::PyRecipe> {
         let scope=crate::recipe::plot_scope(scope)?;
-        let path=path.extract::<std::path::PathBuf>()?;
         let (native,pins)=slf.try_borrow()?.snapshot(slf.py())?;
+        let path=path.extract::<std::path::PathBuf>()?;
         let declaration=callbacks::with_operation(slf.py(),pins,None,operation::options(cancel),move |operation|{
             all_families!(call_configs,native.as_ref(),config=>config.native.recipe_with_scope_and_operation(&path,scope,operation))
         })?;
@@ -5559,8 +5559,8 @@ owner_api! {
 
     #[pyo3(signature=(source,*,cancel=None))]
     fn apply_style(slf: &Bound<'_,Self>, source: &Bound<'_,PyAny>, cancel: Option<PyRef<'_,PyCancelToken>>) -> PyResult<()> {
-        let source=crate::recipe::StyleArgument::parse(source)?;
         let (expected,pins)=slf.try_borrow()?.snapshot(slf.py())?;
+        let source=crate::recipe::StyleArgument::parse(source)?;
         let snapshot=Arc::clone(&expected);
         let prepared=callbacks::with_operation(slf.py(),pins,None,operation::options(cancel),move |operation|{
             Ok(all_families!(map_configs,snapshot.as_ref().clone(),config=>{

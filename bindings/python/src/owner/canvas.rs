@@ -922,7 +922,16 @@ impl PyCanvasOwner {
         options: OperationOptions,
         operation: impl FnOnce(&Canvas, &OperationOptions) -> lichtung_plot::Result<T> + Send,
     ) -> PyResult<T> {
-        let (native, pins) = slf.try_borrow()?.snapshot(slf.py())?;
+        let snapshot = slf.try_borrow()?.snapshot(slf.py())?;
+        Self::with_captured(slf, snapshot, options, operation)
+    }
+
+    fn with_captured<T: Send>(
+        slf: &Bound<'_, Self>,
+        (native, pins): (Arc<Canvas>, CallbackRoots),
+        options: OperationOptions,
+        operation: impl FnOnce(&Canvas, &OperationOptions) -> lichtung_plot::Result<T> + Send,
+    ) -> PyResult<T> {
         let context = lichtung_plot::errors::ErrorContext::new()
             .with_panel(lichtung_plot::layout::PanelPath::root());
         callbacks::with_operation(
@@ -1246,11 +1255,14 @@ impl PyCanvasOwner {
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<crate::recipe::PyRecipe> {
         let scope = crate::recipe::canvas_scope(scope)?;
+        let snapshot = slf.try_borrow()?.snapshot(slf.py())?;
         let path = path.extract::<std::path::PathBuf>()?;
-        let declaration =
-            Self::with_snapshot(slf, operation::options(cancel), move |canvas, options| {
-                canvas.recipe_with_scope_and_operation(path, scope, options)
-            })?;
+        let declaration = Self::with_captured(
+            slf,
+            snapshot,
+            operation::options(cancel),
+            move |canvas, options| canvas.recipe_with_scope_and_operation(path, scope, options),
+        )?;
         crate::recipe::PyRecipe::extracted(slf.py(), declaration)
     }
 
@@ -1260,8 +1272,8 @@ impl PyCanvasOwner {
         source: &Bound<'_, PyAny>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<()> {
-        let source = crate::recipe::StyleArgument::parse(source)?;
         let (expected, pins) = slf.try_borrow()?.snapshot(slf.py())?;
+        let source = crate::recipe::StyleArgument::parse(source)?;
         let snapshot = Arc::clone(&expected);
         let prepared = callbacks::with_operation(
             slf.py(),
