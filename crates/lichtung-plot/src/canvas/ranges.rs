@@ -886,10 +886,8 @@ fn reconcile_primary(
     let (share, level, ordinal) = (group.share, group.level, group.ordinal);
     let label = ["x", "y"][side];
     let name = ["x-axis", "y-axis"][side];
-    let first = panels[members[0].slot]
-        .axes
-        .as_ref()
-        .expect("prepared axes");
+    let owner = &panels[members[0].slot];
+    let first = owner.axes.as_ref().expect("prepared axes");
     let reference = &first.sources()[side];
     let temporal = reference.temporal.is_some();
     let exponent = side == 0 && first.logarithmic();
@@ -904,10 +902,8 @@ fn reconcile_primary(
         crate::operation::check()?;
         let panel = &panels[id.slot];
         if panel.source.kind() == crate::spec::PlotKind::Drawing
-            && !panel
-                .source
-                .drawing_axes_spec()
-                .contains(&[AxisRef::X, AxisRef::Y][side])
+            && panel.policy.linked_axes[side].is_none()
+            && !panel.source.drawing_axes_spec().contains(&group.axis)
         {
             return Err(Error::Data(
                 format!("canvas {label}-range group requires a declared {name}").into(),
@@ -950,8 +946,16 @@ fn reconcile_primary(
         )?;
         mixed_space |= exponent != (side == 0 && axes.logarithmic());
         if !configured {
-            window.include(axes.ranges()[side]);
+            if let Some(seed) = axes.sources()[side].base_seed {
+                window.include(seed.pair());
+            }
         }
+    }
+    if !configured && !temporal && reference.categories.is_none() && window.automatic.is_none() {
+        return Err(Error::Data(format!(
+            "canvas {label}-range group at {:?} needs Marginal measurement data or explicit {label}_limits",
+            owner.scope.panel_path()
+        ).into()));
     }
     // Forest automatic seeds are mathematical exponents; never invent raw
     // endpoints by inverting rounded logs. An authored raw Domain is lossless.

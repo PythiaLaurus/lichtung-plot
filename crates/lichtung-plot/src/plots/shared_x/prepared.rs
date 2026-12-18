@@ -359,7 +359,7 @@ pub(crate) fn prepare_plot_registration(
                     panel.scope.temporal_axes[0].as_ref(),
                     panel.scope.temporal_axes[1].as_ref(),
                 ],
-                panel.policy.matrix_measurements,
+                [0, 1].map(|side| panel.policy.is_measurement(side)),
             )?;
             Ok(PreparedFamily::Drawing(marks))
         }
@@ -576,7 +576,8 @@ pub(crate) fn prepare_plot_registration(
 struct ReferenceAxisConfig<'a, 'src> {
     estimate_fallback: Option<(f64, f64)>,
     explicit_training: bool,
-    // Only range-group members defer numeric tick bounds to the parent.
+    // Shared measurements defer numeric tick bounds to their owner.
+    linked: [bool; 2],
     members: [Option<&'a crate::orchestrator::registration::CanvasAxisMember>; 2],
     labels: Option<&'a crate::formatting::Labels>,
     scientific_overlays:
@@ -619,6 +620,7 @@ pub(crate) fn prepare_panel_axes(
     }
     let config = ReferenceAxisConfig {
         explicit_training: panel.scope.facet_shrink.is_some(),
+        linked: panel.policy.linked_axes.each_ref().map(Option::is_some),
         members: panel.canvas_axes.each_ref().map(Option::as_ref),
         labels: Some(&panel.policy.labels),
         scientific_overlays: &panel.scientific_overlays,
@@ -1034,7 +1036,7 @@ pub(crate) fn prepare_registered(
                         panel.scope.temporal_axes[0].as_ref(),
                         panel.scope.temporal_axes[1].as_ref(),
                     ],
-                    panel.policy.matrix_measurements,
+                    [0, 1].map(|side| panel.policy.is_measurement(side)),
                 )?),
                 PlotKind::Scatter => {
                     let (marks, ranges) =
@@ -1814,6 +1816,7 @@ fn prepare(
     };
     let ReferenceAxisConfig {
         members,
+        linked,
         labels,
         explicit_training,
         ..
@@ -2025,7 +2028,7 @@ fn prepare(
         if let Some(exact) = &spec.exact_ticks {
             // A local seed precedes range reconciliation and panel-specific
             // axis edits. Validate these ticks in the actual axis plan instead.
-            if members[side].is_some() || facet.is_some() {
+            if members[side].is_some() || linked[side] || facet.is_some() {
                 continue;
             }
 
@@ -2081,7 +2084,10 @@ fn prepare(
         } else {
             policies[side]
         };
-        source.base_seed = Some(DisplayExtent {
+        // A Drawing's local placeholder must never train a linked measurement.
+        let untrained = linked[side]
+            && matches!(family, Some(PreparedFamily::Drawing(m)) if [m.x_range, m.y_range][side].is_none());
+        source.base_seed = (!untrained).then_some(DisplayExtent {
             lower: ranges[side].0,
             upper: ranges[side].1,
         });

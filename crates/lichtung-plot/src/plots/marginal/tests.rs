@@ -205,6 +205,49 @@ fn both_strip_windows_reach_the_same_canvas_peer_with_its_own_direction() -> cra
 }
 
 #[test]
+fn axisless_regions_project_measurements_supplied_by_a_canvas_peer() -> crate::Result<()> {
+    use crate::{coordinates::AxisRef, layout::RectRef, Canvas};
+    let plot = Plot::marginal(N::new("x", [-9., -6., -3.]), N::new("y", [1., 4., 2.]))
+        .joint(Plot::drawing())?
+        .top(Plot::drawing().y_limits(0., 1.))?
+        .right(Plot::drawing().y_limits(0., 1.))?
+        .x_reversed(true);
+    let left = PanelPath::root().panel(0, 0);
+    let other = PanelPath::root().panel(0, 1);
+    let peer = Plot::scatter(N::new("x", [5001., 5004.]), N::new("y", [52., 56.]));
+    let frame = Canvas::grid(1, 2)?
+        .size(2000, 1000)
+        .panel(0, 0, plot)?
+        .panel(0, 1, peer)?
+        .range_group(AxisRef::X, [left.clone(), other.clone()])?
+        .range_group(AxisRef::Y, [left.clone(), other])?
+        .render_for_picking()?;
+    let joint = left.clone().marginal(MarginalRegion::Joint);
+    let top = left.clone().marginal(MarginalRegion::Top);
+    let right = left.marginal(MarginalRegion::Right);
+    let rect = frame
+        .output()
+        .layout_report()?
+        .rect(&RectRef::plot_area(&joint))?;
+    let project = |x, y| -> crate::Result<_> {
+        let a = frame.project_in(&joint, (x, y))?.unwrap();
+        assert_eq!(
+            a.0.to_bits(),
+            frame.project_in(&top, (x, 0.5))?.unwrap().0.to_bits()
+        );
+        assert_eq!(
+            a.1.to_bits(),
+            frame.project_in(&right, (0.5, y))?.unwrap().1.to_bits()
+        );
+        Ok(a)
+    };
+    let a = project(5001., 52.)?;
+    let b = project(5004., 56.)?;
+    assert!(a.0 - b.0 > rect.width() / 2. && a.1 - b.1 > rect.height() / 2.);
+    Ok(())
+}
+
+#[test]
 fn changing_group_reports_the_factory_error_at_the_edit() -> crate::Result<()> {
     let x = N::new("x", [1., 2., 3.]);
     let plot = Plot::marginal(x.clone(), x).top(|s: &PanelData| {

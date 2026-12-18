@@ -779,7 +779,7 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         .enumerate()
         {
             if self.registered.axes.sources()[side].canvas.is_some()
-                || self.registered.policy.matrix_measurements[side]
+                || self.registered.policy.is_measurement(side)
             {
                 // The entry already consumed all members' feedback for this round.
                 continue;

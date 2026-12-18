@@ -878,7 +878,7 @@ fn drawing_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind; 2] {
     [x_kind, y_kind]
 }
 
-fn infer_drawing_axis_kind(desc: &PlotDescription, horizontal: bool) -> AxisDomainKind {
+pub(crate) fn infer_drawing_axis_kind(desc: &PlotDescription, horizontal: bool) -> AxisDomainKind {
     let spec = if horizontal {
         desc.x_axis_spec()
     } else {

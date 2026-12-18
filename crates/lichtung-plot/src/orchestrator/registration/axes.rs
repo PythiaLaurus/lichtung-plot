@@ -132,6 +132,17 @@ impl super::PlotRegistration<'_> {
                 .contains(&[AxisRef::X, AxisRef::Y][side])
     }
 
+    /// A Marginal supplies the measurement projection even to an axisless
+    /// Drawing. Its other dimension still needs its own scientific domain.
+    pub(crate) fn primary_has_domain(&self, side: usize) -> bool {
+        let super::FamilyRef::Drawing(prepared) = self.family.as_ref() else {
+            return true;
+        };
+        self.policy.linked_axes[side].is_some()
+            || [prepared.x_range, prepared.y_range][side].is_some()
+            || self.local_ticks(side).0.window.is_some()
+    }
+
     /// A Drawing's fallback pixel range can place artwork, but cannot
     /// supply an implicit domain for a scientific secondary ruler.
     pub(crate) fn secondary_has_domain(
@@ -139,12 +150,8 @@ impl super::PlotRegistration<'_> {
         reference: &crate::coordinates::AxisRef,
         secondary: &crate::coordinates::SecondaryAxis,
     ) -> bool {
-        let super::FamilyRef::Drawing(prepared) = self.family.as_ref() else {
-            return true;
-        };
         let side = usize::from(!secondary.side().is_horizontal());
-        [prepared.x_range, prepared.y_range][side].is_some()
-            || self.local_ticks(side).0.window.is_some()
+        self.primary_has_domain(side)
             || (matches!(
                 secondary.kind(),
                 crate::coordinates::SecondaryAxisKind::Independent

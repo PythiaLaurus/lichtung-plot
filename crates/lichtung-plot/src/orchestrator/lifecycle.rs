@@ -563,13 +563,10 @@ fn panel_axis_kinds(
         }
     }
     if let super::registration::FamilyRef::Drawing(prepared) = registered.family.as_ref() {
-        let (horiz_spec, _) = registered.local_ticks(0);
-        let (vert_spec, _) = registered.local_ticks(1);
-        if horiz_spec.window.is_none() && prepared.x_range.is_none() {
-            axis_kinds[0] = PanelAxisKind::Unprojected;
-        }
-        if vert_spec.window.is_none() && prepared.y_range.is_none() {
-            axis_kinds[1] = PanelAxisKind::Unprojected;
+        for (side, kind) in axis_kinds.iter_mut().enumerate() {
+            if !registered.primary_has_domain(side) {
+                *kind = PanelAxisKind::Unprojected;
+            }
         }
         if prepared.x_categories.is_some() {
             axis_kinds[0] = PanelAxisKind::Categorical;

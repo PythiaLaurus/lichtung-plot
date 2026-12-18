@@ -98,6 +98,8 @@ pub(super) fn reconcile(
             continue;
         }
         let members = || std::iter::once(parent).chain(children());
+        let central = panels[parent.slot].axes.as_ref().expect("prepared Joint");
+        let grouped = central.sources()[side].canvas.is_some();
         let mut window = None;
         let mut trained: Option<DisplayExtent> = None;
         let mut unit = crate::orchestrator::registration::SharedUnit::default();
@@ -114,6 +116,11 @@ pub(super) fn reconcile(
                     )
                     .into(),
                 ));
+            }
+            // Canvas has already collected the explicit windows. Leave each
+            // automatic seed optional until all its peers can contribute.
+            if grouped {
+                continue;
             }
             let (spec, ..) = panel.source.effective_primary_axis_spec(
                 side,
@@ -146,13 +153,20 @@ pub(super) fn reconcile(
                 }));
             }
         }
+        if grouped {
+            continue;
+        }
         let (seed, provenance) = if let Some((lower, upper)) = window {
             (DisplayExtent { lower, upper }, RangeProvenance::Configured)
+        } else if let Some(seed) = trained {
+            (seed, RangeProvenance::Automatic)
         } else {
-            (
-                trained.ok_or_else(|| Error::Data("untrained Marginal measurement".into()))?,
-                RangeProvenance::Automatic,
-            )
+            let axis = ["x", "y"][side];
+            let strip = MarginalStrip::DENSITIES[side].name();
+            return Err(Error::Data(format!(
+                "{:?}: marginal.joint and {strip} need {axis} measurement data or explicit {axis}_limits",
+                panels[parent.slot].scope.panel_path()
+            ).into()));
         };
         for id in members() {
             let axis = &mut panels[id.slot]

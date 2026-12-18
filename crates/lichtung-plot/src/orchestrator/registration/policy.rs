@@ -48,6 +48,10 @@ pub(crate) struct AxisTextVisibility {
 }
 
 impl PlotScopePolicy {
+    pub(crate) fn is_measurement(&self, side: usize) -> bool {
+        self.matrix_measurements[side] || self.linked_axes[side].is_some()
+    }
+
     pub(crate) fn request_secondary(
         &mut self,
         reference: &crate::coordinates::AxisRef,

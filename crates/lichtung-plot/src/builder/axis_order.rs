@@ -6,7 +6,7 @@ use super::{description::AddedLayerContent, PlotDescription};
 use crate::{
     coordinates::{Aspect, AxisRef, DataClip, Orientation, Transform2D},
     elements::{
-        overlay::{plot_axis_domain_kinds, AxisDomainKind},
+        overlay::{infer_drawing_axis_kind, plot_axis_domain_kinds, AxisDomainKind},
         ElementKind,
     },
     layout::{AxisSide, Projection},
@@ -108,7 +108,14 @@ impl PlotDescription {
     }
 
     pub(crate) fn validate_transposition(&self) -> Result<()> {
-        if !plot_axis_domain_kinds(self)
+        // Transpose the drawing's coordinates, including hidden dimensions.
+        // An undeclared ruler says nothing about the type of the artwork.
+        let kinds = if self.kind() == PlotKind::Drawing {
+            [true, false].map(|horizontal| infer_drawing_axis_kind(self, horizontal))
+        } else {
+            plot_axis_domain_kinds(self)
+        };
+        if !kinds
             .iter()
             .all(|kind| matches!(kind, AxisDomainKind::Numeric | AxisDomainKind::Any))
             || !self.coordinates_spec().is_cartesian()

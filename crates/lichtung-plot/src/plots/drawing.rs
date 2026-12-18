@@ -414,7 +414,7 @@ pub(crate) fn measure(
         .unwrap_or((0.0, ph));
     let mut ranges = [x_range, y_range];
     for (side, axis) in context.registered.axes.sources().iter().enumerate() {
-        if axis.canvas.is_some() || context.registered.policy.matrix_measurements[side] {
+        if axis.canvas.is_some() || context.registered.policy.is_measurement(side) {
             ranges[side] = context.axis_range(
                 [
                     crate::layout::AxisSide::Bottom,

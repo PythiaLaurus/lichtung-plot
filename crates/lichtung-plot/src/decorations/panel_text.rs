@@ -157,24 +157,19 @@ pub(crate) fn measure(
         .expect("installed panel text reference");
     let registered = reference.registered;
     // An axisless Drawing has pixel fallback ranges for artwork only.
-    if let crate::orchestrator::registration::FamilyRef::Drawing(drawing) =
-        registered.family.as_ref()
-    {
-        for (side, needed) in data_axes(element).into_iter().enumerate() {
-            if needed
-                && [drawing.x_range, drawing.y_range][side].is_none()
-                && registered.local_ticks(side).0.window.is_none()
-                && registered.axes.sources()[side].canvas.is_none()
-            {
-                return Err(crate::Error::Data(
-                    format!(
-                        "panel annotation requires a {}-axis domain",
-                        ["x", "y"][side]
-                    )
-                    .into(),
+    for (side, needed) in data_axes(element).into_iter().enumerate() {
+        if needed
+            && !registered.primary_has_domain(side)
+            && registered.axes.sources()[side].canvas.is_none()
+        {
+            return Err(crate::Error::Data(
+                format!(
+                    "panel annotation requires a {}-axis domain",
+                    ["x", "y"][side]
                 )
-                .into());
-            }
+                .into(),
+            )
+            .into());
         }
     }
     let coordinates = position
