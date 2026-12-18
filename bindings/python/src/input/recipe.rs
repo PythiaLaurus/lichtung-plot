@@ -5,13 +5,14 @@ use std::sync::{Arc, Mutex};
 
 use lichtung_plot::{
     data::{RawKey, RawKeyValues},
+    plots::TableColumn,
     recipe::{BindingColumnType, BindingField, BindingInput, BindingObject},
     Error, Result,
 };
 use pyo3::{
     exceptions::PyTypeError,
     prelude::*,
-    types::{PyDict, PyFloat},
+    types::{PyBool, PyDict, PyFloat, PyInt},
 };
 
 use super::{
@@ -210,26 +211,7 @@ fn object<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<Binding
         }
         let (rows, columns, rank) = array::shape(value)?;
         if rank == 1 {
-            let kind = value
-                .getattr("dtype")?
-                .getattr("kind")?
-                .extract::<String>()?;
-            if kind == "m" || kind == "M" {
-                let mut roots = super::InputRoots::default();
-                let mut aliases = Vec::new();
-                if let Some(axis) = super::columns::try_temporal_axis(
-                    None,
-                    value,
-                    "value",
-                    1,
-                    &mut roots,
-                    &mut aliases,
-                )? {
-                    return axis_binding_object(value.py(), axis);
-                }
-            }
-            let (scratch, _) = array::numpy(value)?;
-            return scratch.recipe_vector("value");
+            return Ok(vector(value, rows, failures));
         }
         return table(value, rows, columns, failures);
     }
@@ -238,6 +220,66 @@ fn object<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<Binding
     {
         let (rows, columns) = value.getattr("shape")?.extract()?;
         return table(value, rows, columns, failures);
+    }
+    if super::instance(value, "pandas", "Series")? || super::instance(value, "polars", "Series")? {
+        return Ok(vector(value, value.len()?, failures));
+    }
+    if super::native_sequence(value) {
+        return sequence(value, failures);
+    }
+    // Scalar inputs are consumed only by independent table edits. They
+    // must not become general singleton scientific vectors.
+    let scalar = super::table::recipe_value(value)?;
+    Ok(BindingObject::cell_value(scalar))
+}
+
+// Defer both interpretations: plotting vectors have their own key and
+// numeric contracts, which need not admit a lossless table value (or vice versa).
+fn lazy_column<'a>(
+    len: usize,
+    failures: &Failures,
+    vector: impl Fn(Python<'_>) -> PyResult<BindingObject<'a>> + 'a,
+    exact: impl Fn(Python<'_>) -> PyResult<TableColumn> + 'a,
+) -> BindingObject<'a> {
+    let errors = failures.clone();
+    let vector = BindingObject::deferred(move || host(&errors, &vector));
+    let errors = failures.clone();
+    vector.with_table_column(len, move || host(&errors, &exact))
+}
+
+fn vector<'a>(value: &Bound<'_, PyAny>, rows: usize, failures: &Failures) -> BindingObject<'a> {
+    let original = value.clone().unbind();
+    let exact = value.clone().unbind();
+    lazy_column(
+        rows,
+        failures,
+        move |py| plot_vector(original.bind(py)),
+        move |py| super::table::vector(exact.bind(py)),
+    )
+}
+
+fn plot_vector<'a>(value: &Bound<'_, PyAny>) -> PyResult<BindingObject<'a>> {
+    if super::instance(value, "numpy", "ndarray")? {
+        let kind = value
+            .getattr("dtype")?
+            .getattr("kind")?
+            .extract::<String>()?;
+        if kind == "m" || kind == "M" {
+            let mut roots = super::InputRoots::default();
+            let mut aliases = Vec::new();
+            if let Some(axis) = super::columns::try_temporal_axis(
+                None,
+                value,
+                "value",
+                1,
+                &mut roots,
+                &mut aliases,
+            )? {
+                return axis_binding_object(value.py(), axis);
+            }
+        }
+        let (scratch, _) = array::numpy(value)?;
+        return scratch.recipe_vector("value");
     }
     if super::instance(value, "pandas", "Series")? {
         let name = value.getattr("name")?;
@@ -252,20 +294,11 @@ fn object<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<Binding
         }
         return raw_vector(&name, pandas::series_keys(value)?);
     }
-    if super::instance(value, "polars", "Series")? {
-        if let Some(axis) = super::columns::try_polars_temporal_series(value, "recipe values")? {
-            return axis_binding_object(value.py(), axis);
-        }
-        let column = super::polars::import_series(value, "recipe values")?;
-        return lichtung_plot_polars::recipe_column(&column).map_err(crate::native_error);
+    if let Some(axis) = super::columns::try_polars_temporal_series(value, "recipe values")? {
+        return axis_binding_object(value.py(), axis);
     }
-    if super::native_sequence(value) {
-        return sequence(value, failures);
-    }
-    // Scalar inputs are consumed only by independent table edits. They
-    // must not become general singleton scientific vectors.
-    let scalar = crate::values::table::cell_value_from_python(value)?;
-    Ok(BindingObject::cell_value(scalar))
+    let column = super::polars::import_series(value, "recipe values")?;
+    lichtung_plot_polars::recipe_column(&column).map_err(crate::native_error)
 }
 
 fn scalar(value: &Bound<'_, PyAny>) -> PyResult<Option<RawKey>> {
@@ -376,29 +409,22 @@ fn sequence<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<Bindi
             .collect::<PyResult<Vec<_>>>()?;
         return Ok(BindingObject::facet_cells(facets));
     }
-    if !values.iter().any(super::native_sequence) {
-        return raw_vector("value", values);
-    }
+    let nested = values.iter().any(super::native_sequence);
     let rows = values.len();
     let values = Arc::new(values.into_iter().map(Bound::unbind).collect::<Vec<_>>());
-    let vector = BindingObject::deferred({
-        let values = values.clone();
-        let failures = failures.clone();
-        move || {
-            host(&failures, |py| {
-                raw_vector(
-                    "value",
-                    values.iter().map(|value| value.bind(py).clone()).collect(),
-                )
-            })
-        }
-    });
+    let vector = sequence_column("value".to_owned(), values.clone(), failures);
+    if !nested {
+        return Ok(vector);
+    }
     let rectangle = BindingObject::deferred({
         let values = values.clone();
         let failures = failures.clone();
         move || {
             host(&failures, |py| {
-                sequence_rectangle(values.iter().map(|value| value.bind(py).clone()).collect())
+                sequence_rectangle(
+                    values.iter().map(|value| value.bind(py).clone()).collect(),
+                    &failures,
+                )
             })
         }
     });
@@ -462,24 +488,73 @@ fn sequence_rgba8<'a>(values: Vec<Bound<'_, PyAny>>) -> PyResult<BindingObject<'
     BindingObject::rgba8(width.unwrap_or(0), height, bytes).map_err(crate::native_error)
 }
 
-fn sequence_rectangle<'a>(values: Vec<Bound<'_, PyAny>>) -> PyResult<BindingObject<'a>> {
+fn sequence_column<'a>(
+    name: String,
+    values: Arc<Vec<Py<PyAny>>>,
+    failures: &Failures,
+) -> BindingObject<'a> {
+    let vector = values.clone();
+    lazy_column(
+        values.len(),
+        failures,
+        move |py| raw_vector(&name, vector.iter().map(|v| v.bind(py).clone()).collect()),
+        move |py| {
+            let cells = values
+                .iter()
+                .map(|value| super::table::recipe_value(value.bind(py)))
+                .collect::<PyResult<Vec<_>>>()?;
+            TableColumn::unnamed(0, cells).map_err(crate::native_error)
+        },
+    )
+}
+
+// Discovery needs only type evidence. Converting every field here would
+// evaluate unselected objects and force Decimal and time through RawKey.
+fn numeric_column(values: &[Bound<'_, PyAny>]) -> PyResult<bool> {
+    let mut present = false;
+    for value in values.iter().filter(|v| !v.is_none()) {
+        if value.is_instance_of::<PyBool>()
+            || !(value.is_instance_of::<PyInt>()
+                || value.is_instance_of::<PyFloat>()
+                || super::instance(value, "numpy", "floating")?
+                || (super::instance(value, "numpy", "integer")?
+                    && !super::instance(value, "numpy", "timedelta64")?))
+        {
+            return Ok(false);
+        }
+        present = true;
+    }
+    Ok(present)
+}
+
+fn sequence_rectangle<'a>(
+    values: Vec<Bound<'_, PyAny>>,
+    failures: &Failures,
+) -> PyResult<BindingObject<'a>> {
     let rows = values.len();
     let values = values
         .into_iter()
         .map(|row| super::entries(&row, "recipe matrix row"))
         .collect::<PyResult<Vec<_>>>()?;
     let columns = values.first().map_or(0, Vec::len);
-    if values.iter().any(|row| row.len() != columns) {
-        return Err(crate::data_error(
-            "recipe matrix rows must have equal widths",
-        ));
+    for (index, row) in values.iter().enumerate() {
+        if row.len() != columns {
+            return Err(crate::data_error(format!(
+                "recipe matrix row {index} has {} columns, expected {columns}",
+                row.len()
+            )));
+        }
     }
     let fields = (0..columns)
         .map(|index| {
             let name = format!("Column {}", index + 1);
-            let column = values.iter().map(|row| row[index].clone()).collect();
-            let object = raw_vector(&name, column)?;
-            let numeric = object.numeric_dtype().map_err(crate::native_error)?;
+            let column = values
+                .iter()
+                .map(|row| row[index].clone())
+                .collect::<Vec<_>>();
+            let numeric = numeric_column(&column)?;
+            let values = Arc::new(column.into_iter().map(Bound::unbind).collect());
+            let object = sequence_column(name.clone(), values, failures);
             Ok(BindingField::new(None, name, numeric, object))
         })
         .collect::<PyResult<Vec<_>>>()?;
@@ -507,6 +582,62 @@ impl Field {
         }
         Ok(())
     }
+
+    fn source<'py>(
+        &self,
+        owner: &Bound<'py, PyAny>,
+        index: usize,
+        shape: (usize, usize),
+    ) -> PyResult<Source<'py>> {
+        let source = Source::new(owner)?;
+        if source.shape() != shape {
+            return Err(crate::data_error("recipe source shape changed"));
+        }
+        match &source {
+            Source::Numpy { object, .. } => self.verify_dtype(&object.getattr("dtype")?)?,
+            Source::Polars { object, names, .. } => {
+                if names[index] != self.name {
+                    return Err(crate::data_error("recipe source identity changed"));
+                }
+                self.verify_dtype(&object.getattr("schema")?.get_item(&self.name)?)?;
+            }
+            Source::Pandas(table) => {
+                let prior = self.host_key.as_ref().expect("pandas field");
+                if !pandas::same_captured_key(
+                    prior.bind(owner.py()),
+                    &table.keys[index],
+                    pandas::KeyMatch::OriginalSlot,
+                )? {
+                    return Err(crate::data_error("recipe source identity changed"));
+                }
+                self.verify_dtype(&table.dtypes()?[index])?;
+            }
+        }
+        Ok(source)
+    }
+
+    fn plot_vector<'a>(&self, source: &Source<'_>, index: usize) -> PyResult<BindingObject<'a>> {
+        match source {
+            Source::Numpy { .. } => source
+                .numpy_column(index, Role::Numeric)?
+                .recipe_vector(&self.name),
+            Source::Polars { object, .. } => {
+                let series = object.call_method1("to_series", (index,))?;
+                if let Some(axis) =
+                    super::columns::try_polars_temporal_series(&series, "recipe values")?
+                {
+                    axis_binding_object(object.py(), axis)
+                } else {
+                    let column = source.polars_column(index, Role::Numeric)?;
+                    lichtung_plot_polars::recipe_column(&column).map_err(crate::native_error)
+                }
+            }
+            Source::Pandas(table) if self.numeric => table
+                .import(index, Role::Numeric)?
+                .recipe_vector(&self.name),
+            Source::Pandas(table) => raw_vector(&self.name, table.raw_key_column(index)?),
+        }
+    }
 }
 
 fn table<'a>(
@@ -523,71 +654,33 @@ fn table<'a>(
     source.verify()?;
     let owner = Arc::new(value.clone().unbind());
     let result = fields
-        .iter()
-        .cloned()
+        .into_iter()
         .enumerate()
         .map(|(index, field)| {
-            let name = field.name.clone();
-            let key = field.key.clone();
-            let numeric = field.numeric;
-            let owner = owner.clone();
-            let failures = failures.clone();
-            let object = BindingObject::deferred(move || {
-                host(&failures, |py| {
-                    let source = Source::new(owner.bind(py))?;
-                    if source.shape() != (rows, columns) {
-                        return Err(crate::data_error("recipe source shape changed"));
-                    }
-                    let result = match &source {
-                        Source::Numpy { object, .. } => {
-                            field.verify_dtype(&object.getattr("dtype")?)?;
-                            source
-                                .numpy_column(index, Role::Numeric)?
-                                .recipe_vector(&field.name)?
-                        }
-                        Source::Polars { object, names, .. } => {
-                            if names[index] != field.name {
-                                return Err(crate::data_error("recipe source identity changed"));
-                            }
-                            field
-                                .verify_dtype(&object.getattr("schema")?.get_item(&field.name)?)?;
-                            let series = object.call_method1("to_series", (index,))?;
-                            if let Some(axis) = super::columns::try_polars_temporal_series(
-                                &series,
-                                "recipe values",
-                            )? {
-                                axis_binding_object(py, axis)?
-                            } else {
-                                let column = source.polars_column(index, Role::Numeric)?;
-                                lichtung_plot_polars::recipe_column(&column)
-                                    .map_err(crate::native_error)?
-                            }
-                        }
-                        Source::Pandas(table) => {
-                            let prior = field.host_key.as_ref().expect("pandas field");
-                            if !pandas::same_captured_key(
-                                prior.bind(py),
-                                &table.keys[index],
-                                pandas::KeyMatch::OriginalSlot,
-                            )? {
-                                return Err(crate::data_error("recipe source identity changed"));
-                            }
-                            field.verify_dtype(&table.dtypes()?[index])?;
-                            if field.numeric {
-                                table
-                                    .import(index, Role::Numeric)?
-                                    .recipe_vector(&field.name)?
-                            } else {
-                                // Key roles have their own source-validity capture.
-                                raw_vector(&field.name, table.raw_key_column(index)?)?
-                            }
-                        }
-                    };
+            let vector_owner = owner.clone();
+            let vector_field = field.clone();
+            let table_owner = owner.clone();
+            let object = lazy_column(
+                rows,
+                failures,
+                move |py| {
+                    let source =
+                        vector_field.source(vector_owner.bind(py), index, (rows, columns))?;
+                    let result = vector_field.plot_vector(&source, index)?;
                     source.verify()?;
                     Ok(result)
-                })
-            });
-            BindingField::new(key, name, numeric, object)
+                },
+                {
+                    let field = field.clone();
+                    move |py| {
+                        let source = field.source(table_owner.bind(py), index, (rows, columns))?;
+                        let result = super::table::column(py, &source, index, field.key.as_ref())?;
+                        source.verify()?;
+                        Ok(result)
+                    }
+                },
+            );
+            BindingField::new(field.key, field.name, field.numeric, object)
         })
         .collect();
     Ok(BindingObject::table(rows, result))

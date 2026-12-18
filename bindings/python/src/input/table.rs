@@ -58,8 +58,12 @@ fn unsupported_column(py: Python<'_>, key: &RawKey, dtype: &str) -> PyErr {
     ))
 }
 
+// Preserve exceptions raised by Python code. Only annotate conversion
+// errors produced by the bridge itself with the field and logical dtype.
 fn column_error(py: Python<'_>, key: &RawKey, dtype: &str, error: PyErr) -> PyErr {
-    if error.is_instance_of::<PyTypeError>(py) || error.is_instance_of::<PyValueError>(py) {
+    if error.traceback(py).is_none()
+        && (error.is_instance_of::<PyTypeError>(py) || error.is_instance_of::<PyValueError>(py))
+    {
         crate::data_error(format!(
             "table column {}: unsupported dtype {dtype}: {}",
             key_label(py, key),
@@ -208,12 +212,10 @@ fn object_values(
 
 fn pandas_column(
     py: Python<'_>,
-    table: &pandas::Table<'_>,
-    index: usize,
+    series: &Bound<'_, PyAny>,
     key: &RawKey,
 ) -> PyResult<(Vec<CellValue>, String, Option<String>)> {
-    let rows = table.shape.0;
-    let series = table.selected_series(index)?;
+    let rows = series.len()?;
     let dtype = series.getattr("dtype")?;
     let dtype_str: String = dtype.str()?.extract()?;
     let pd = PyModule::import(py, "pandas")?;
@@ -229,7 +231,7 @@ fn pandas_column(
     let values;
     let mut unit = None;
     if category {
-        values = object_values(py, &series, rows, true, key, &dtype_str)?;
+        values = object_values(py, series, rows, true, key, &dtype_str)?;
     } else if datetime || timedelta {
         let mut out = Vec::new();
         reserve(&mut out, rows)?;
@@ -257,16 +259,16 @@ fn pandas_column(
                 if pandas::logical_dtype(&dtype)?.is_none() {
                     return Err(unsupported_column(py, key, &dtype_str));
                 }
-                let scratch = pandas::series_values(&series, Role::Numeric)?;
+                let scratch = pandas::series_values(series, Role::Numeric)?;
                 values = scratch_values(&scratch, false);
             }
             "O" => {
-                values = object_values(py, &series, rows, false, key, &dtype_str)?;
+                values = object_values(py, series, rows, false, key, &dtype_str)?;
             }
             _ => return Err(unsupported_column(py, key, &dtype_str)),
         }
     } else if pandas::logical_dtype(&dtype)?.is_some() {
-        let scratch = pandas::series_values(&series, Role::Numeric)?;
+        let scratch = pandas::series_values(series, Role::Numeric)?;
         values = scratch_values(&scratch, false);
     } else {
         return Err(unsupported_column(py, key, &dtype_str));
@@ -468,7 +470,7 @@ fn polars_column(
         values = out;
     } else {
         let column = super::polars::import_series(series, "table").map_err(|error| {
-            if error.is_instance_of::<PyTypeError>(py) {
+            if error.traceback(py).is_none() && error.is_instance_of::<PyTypeError>(py) {
                 unsupported_column(py, key, &dtype_str)
             } else {
                 error
@@ -600,6 +602,92 @@ fn numpy_column(
     Ok((scratch_values(&scratch, false), dtype_str, None))
 }
 
+/// Read one field without assigning its source. The recipe resolver and the
+/// direct constructor each attach their own actual selection afterwards.
+pub(super) fn column(
+    py: Python<'_>,
+    source: &Source<'_>,
+    index: usize,
+    key: Option<&RawKey>,
+) -> PyResult<TableColumn> {
+    let fallback = RawKey::from(index);
+    let label = key.unwrap_or(&fallback);
+    let captured = match source {
+        Source::Pandas(table) => pandas_column(py, &table.selected_series(index)?, label)?,
+        Source::Polars { .. } => {
+            polars_column(py, source.polars_series_object(index)?.bind(py), label)?
+        }
+        Source::Numpy { object, .. } => numpy_column(py, object, source, index, label)?,
+    };
+    if captured.0.len() != source.shape().0 {
+        return Err(crate::data_error(
+            "table column length differs from source rows",
+        ));
+    }
+    typed_column(index, key, captured)
+}
+
+fn typed_column(
+    index: usize,
+    key: Option<&RawKey>,
+    (values, dtype, unit): (Vec<CellValue>, String, Option<String>),
+) -> PyResult<TableColumn> {
+    let mut column = match key {
+        Some(key) => TableColumn::new(key.clone(), values),
+        None => TableColumn::unnamed(index, values),
+    }
+    .map_err(crate::native_error)?
+    .with_dtype(dtype);
+    if let Some(unit) = unit {
+        column = column.with_unit(unit);
+    }
+    Ok(column)
+}
+
+/// Recipes take values only: presentation and source are installed by the
+/// native declaration. A NumPy scalar needs its dtype even for one value
+/// (in particular, `.item()` can turn nanosecond timestamps into integers).
+pub(super) fn recipe_value(value: &Bound<'_, PyAny>) -> PyResult<CellValue> {
+    if let Ok(cell) = value.cast::<crate::values::table::PyCell>() {
+        return Ok(cell.get().native.value().clone());
+    }
+    if super::instance(value, "numpy", "generic")? {
+        let view = value.call_method1("reshape", ((1, 1),))?;
+        let source = Source::new(&view)?;
+        if source.shape() != (1, 1) {
+            return Err(crate::data_error("NumPy scalar must contain one value"));
+        }
+        let (mut values, _, _) =
+            numpy_column(value.py(), &view, &source, 0, &RawKey::from(0usize))?;
+        return values
+            .pop()
+            .ok_or_else(|| crate::data_error("missing NumPy scalar"));
+    }
+    crate::values::table::cell_value_from_python(value)
+}
+
+/// Direct vectors have no parent table. Their authored key and optional
+/// header come from the recipe, independently of a Series name.
+pub(super) fn vector(value: &Bound<'_, PyAny>) -> PyResult<TableColumn> {
+    let py = value.py();
+    if super::instance(value, "numpy", "ndarray")? {
+        let view = value.call_method1("reshape", ((value.len()?, 1),))?;
+        return column(py, &Source::new(&view)?, 0, None);
+    }
+    let name = value.getattr("name")?;
+    let key = if name.is_none() {
+        RawKey::from(0usize)
+    } else {
+        crate::values::data::capture_key(&name)?
+    };
+    let captured = if super::instance(value, "pandas", "Series")? {
+        pandas_column(py, value, &key)?
+    } else {
+        polars_column(py, value, &key)?
+    };
+    typed_column(0, None, captured)
+}
+
 /// Capture ordered named or unnamed columns from a table-like source.
 pub(crate) fn columns(
     py: Python<'_>,
@@ -613,37 +701,12 @@ pub(crate) fn columns(
     let selected = source.table_selection(requested)?;
     let mut aliases = Vec::new();
     let (_, origin) = source.capture_selection(&selected, &mut roots, &mut aliases)?;
-    let keys = origin.selected_keys().map(<[_]>::to_vec);
+    let keys = origin.selected_keys();
     let mut table_columns = Vec::new();
     reserve(&mut table_columns, selected.indices.len())?;
     for (ordinal, &index) in selected.indices.iter().enumerate() {
-        let key = keys
-            .as_ref()
-            .map_or_else(|| RawKey::from(index), |keys| keys[ordinal].clone());
-        let (values, dtype, unit) = match &source {
-            Source::Pandas(table) => pandas_column(py, table, index, &key)?,
-            Source::Polars { .. } => {
-                let object = source.polars_series_object(index)?;
-                let series = object.bind(py);
-                polars_column(py, series, &key)?
-            }
-            Source::Numpy { .. } => numpy_column(py, data, &source, index, &key)?,
-        };
-        if values.len() != source.shape().0 {
-            return Err(crate::data_error(
-                "table column length differs from source rows",
-            ));
-        }
-        let mut column = if keys.is_some() {
-            TableColumn::new(key, values).map_err(crate::native_error)?
-        } else {
-            TableColumn::unnamed(index, values).map_err(crate::native_error)?
-        };
-        column = column.with_dtype(dtype);
-        if let Some(unit) = unit {
-            column = column.with_unit(unit);
-        }
-        column = column
+        let key = keys.map(|keys| &keys[ordinal]);
+        let column = column(py, &source, index, key)?
             .with_source_field(origin.clone(), ordinal)
             .map_err(crate::native_error)?;
         table_columns.push(column);

@@ -447,6 +447,81 @@ def test_named_columns_preserve_pandas_temporal_category_and_retained_row_ids() 
     with pytest.raises(TypeError):
         lp.table(None)
 
+
+def test_table_recipe_rebinds_exact_fields_and_scalar_by_both_keys(tmp_path) -> None:
+    pd = pytest.importorskip("pandas")
+    from lichtung_plot.recipe import Recipe
+
+    original = lp.table(pd.DataFrame({7: [1, 2], "7": [3, 4]})).source_rows([10, 20])
+    original.set_cell(0, 1, Cell(0, display="reviewed")).recipe(tmp_path / "table.toml")
+    recipe = Recipe.read(tmp_path / "table.toml")
+    edit = next(b.name for b in recipe.bindings() if b.requirements[0].value_type == "cell_value")
+    amount = Decimal("12345678901234567890.0100")
+    frame = pd.DataFrame({"7": [amount, None], 7: pd.array([None, 2**64 - 1], dtype="UInt64")})
+    args = {"data": frame, "source_rows": [20, 10]}
+    with pytest.raises(DataError, match=r"cells\[0\]\.value"):
+        recipe.build(args)
+    t = recipe.build({**args, edit: time(12, 30)})
+    assert t.cell(1, 0).value == time(12, 30)
+    assert t.cell_by_key(10, "7").display.source == "reviewed"
+    assert t.cell(1, 0).source.binding_name == edit
+    assert t.cell(0, 0).value.as_tuple() == amount.as_tuple()
+    assert t.cell(1, 1).value == 2**64 - 1 and not t.cell(0, 1).is_valid
+    assert t.table_field(1).dtype == "UInt64"
+    assert t.table_field(1).source.selected_keys == ("7", 7)
+
+
+def test_table_recipe_reads_only_selected_values_and_preserves_host_errors() -> None:
+    pd = pytest.importorskip("pandas")
+    failure = TypeError("cannot read measurement")
+
+    class Broken(int):
+        def __int__(self):
+            raise failure
+
+    frame = pd.DataFrame({"bad": pd.Series([Broken(1)], dtype=object), "ok": [1]})
+    recipe = lp.table(frame, columns=["ok"]).get_recipe()
+    assert recipe.build({"data": frame}).cell(0, 0).value == 1
+    with pytest.raises(TypeError) as error:
+        recipe.build({"data": frame.rename(columns={"ok": "bad", "bad": "ok"})})
+    assert error.value is failure
+
+
+def test_table_recipe_rows_and_scalar_keep_only_the_supplied_values() -> None:
+    amount = Decimal("1.200")
+    rows = lp.table(rows=[[1, 2]]).set_cell(0, 1, Cell(3, display="old")).get_recipe()
+    key = ("A", 2**80)
+    t = rows.build({"rows": [[amount, 0]], "cell": Cell.category(key)})
+    assert t.cell(0, 0).value.as_tuple() == amount.as_tuple()
+    assert t.cell(0, 1).value == key and t.cell(0, 1).display.source == "old"
+
+
+def test_table_recipe_independent_vectors_keep_dtype_unit_and_mask(tmp_path) -> None:
+    np = pytest.importorskip("numpy")
+    pl = pytest.importorskip("polars")
+    from lichtung_plot.recipe import Recipe
+
+    amount = Decimal("1.200")
+    path = tmp_path / "vectors.toml"
+    path.write_text('''recipe_version = "0.5.0"
+[bindings.x]
+[bindings.y]
+[plot]
+kind = "table"
+input.columns = [
+    {column_key = "elapsed", values = {binding = "x"}},
+    {column_key = "amount", values = {binding = "y"}},
+]
+''')
+    x = np.ma.array([1, -3], dtype="timedelta64[ns]", mask=[True, False])[::-1]
+    y = pl.Series("other", [amount, None], dtype=pl.Decimal(18, 3))
+    t = Recipe.read(path).build({"x": x, "y": y})
+    assert t.cell(0, 0).value == Duration(-3) and not t.cell(1, 0).is_valid
+    assert t.table_field(0).unit == "ns" and t.table_field(0).source.source_shape == (2,)
+    assert t.column_key(1) == "amount" and t.table_field(1).dtype == str(y.dtype)
+    assert t.cell(0, 1).value.as_tuple() == amount.as_tuple()
+
+
 def test_table_canvas_capture_retains_callback_roots() -> None:
     reached: list[tuple[tuple[int, int] | None, str, str]] = []
 

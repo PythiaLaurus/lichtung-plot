@@ -962,6 +962,7 @@ fn evaluate<T: Send>(
 ) -> PyResult<(T, RetainedRoots)> {
     let native = slf.borrow().native.clone();
     let mut sources = Vec::new();
+    let mut cells = Vec::new();
     if let Some(bindings) = bindings {
         for item in bindings.call_method0("items")?.try_iter()? {
             let item = item?.cast_into::<PyTuple>()?;
@@ -970,10 +971,22 @@ fn evaluate<T: Send>(
                     "bindings must contain name/value pairs",
                 ));
             }
-            sources.push((
-                item.get_item(0)?.extract::<String>()?,
-                item.get_item(1)?.unbind(),
-            ));
+            let name = item.get_item(0)?.extract::<String>()?;
+            let value = item.get_item(1)?;
+            // A Cell can also supply native composition content. Only a
+            // scalar edit adopts its value without importing presentation.
+            if let Ok(cell) = value.cast::<crate::values::table::PyCell>() {
+                if native.bindings().iter().any(|info| {
+                    info.name() == name
+                        && info.requirements().iter().any(|req| {
+                            req.value_type() == lichtung_plot::recipe::BindingValueType::CellValue
+                        })
+                }) {
+                    cells.push((name, cell.get().native.value().clone()));
+                    continue;
+                }
+            }
+            sources.push((name, value.unbind()));
         }
     }
     let (pins, retained) = collect_recipe_pins(slf.py(), &native, &sources, mode)?;
@@ -981,6 +994,9 @@ fn evaluate<T: Send>(
     let errors = Arc::clone(&failures);
     let result = callbacks::with_operation(slf.py(), pins, None, options, move |operation| {
         let mut bindings = Bindings::new();
+        for (name, value) in cells {
+            bindings = bindings.bind(name, value)?;
+        }
         for (name, value) in sources {
             bindings = bindings.bind(name, PythonBinding::new(value, failures.clone()))?;
         }
