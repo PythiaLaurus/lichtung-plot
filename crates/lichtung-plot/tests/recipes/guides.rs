@@ -270,7 +270,8 @@ fn borrowed_slot_style_matches_glyph_roles_and_preserves_labels() -> Result<()> 
             .unwrap()
             .to_string();
         assert!(
-            error.contains("slot_placements[0]") && error.contains("symbol part"),
+            error.contains("placements[0]: guide: groups[0]: entries[0]: symbol[0]")
+                && error.contains("symbol part"),
             "{error}"
         );
     }
