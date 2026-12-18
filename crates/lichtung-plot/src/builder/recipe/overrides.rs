@@ -27,7 +27,7 @@ use crate::builder::{AddedLayerEntry, PlotDescription};
 use crate::coordinates::space::Affine2D;
 use crate::coordinates::{
     AxisOptions, AxisRef, AxisScale, CoordinateFrame, CoordinateGrid, Coordinates, DataClip,
-    FloatingAxis, Transform2D,
+    DataPosition, FloatingAxis, Transform2D,
 };
 use crate::data::{AxisValues, GroupKey, InstanceId, RawKey};
 use crate::elements::model::{
@@ -39,12 +39,15 @@ use crate::elements::path::{AngleUnit, ArcEnd, CurveShape, Geometry2D, Path2D, P
 use crate::elements::scene::{
     AuthoredLayer, Element, ElementKind, ImageOrigin, ImageSampling, InterpolationStage, PixelData,
 };
-use crate::elements::{ops, ElementQuery, ElementRef, LayerKey, LayerSlot, SignificanceMarkStyle};
+use crate::elements::{
+    ops, BracketShape, BracketSide, ElementQuery, ElementRef, LayerKey, LayerSlot,
+    SignificanceMarkStyle,
+};
 use crate::layout::{Anchor, FacetCell, PanelPath};
 use crate::numeric::format::NumericFormat;
 use crate::recipe::capture::{portable_key, Capture};
 use crate::recipe::codec::{
-    array_items, field, invalid, table, table_checked, Codec, Encode, TryEncode, Writer,
+    array_items, choice, field, invalid, table, table_checked, Codec, Encode, TryEncode, Writer,
 };
 use crate::recipe::declaration::{BindingRequirement, BindingValueType, Group, Inputs};
 use crate::recipe::resolve::Resolver;
@@ -68,6 +71,9 @@ use crate::{Color, Error, Result, Text};
 use super::{path_text, paths};
 
 pub(crate) mod connector;
+
+choice!(BracketShape { Curly => "curly", Square => "square" });
+choice!(BracketSide { Left => "left", Right => "right" });
 
 fn num(item: &Item, label: &str) -> Result<f64> {
     item.as_float()
@@ -2238,10 +2244,39 @@ fn capture_element_body(
                 t.insert("y", vec_f64_encode(ys));
             }
         }
-        ElementKind::Bracket { .. } => {
-            return Err(invalid(format!(
-                "{path}: native bracket recipe unavailable"
-            )))
+        ElementKind::Bracket { spec } => {
+            t.insert("kind", Value::from("bracket"));
+            if let Some(pair) = &spec.endpoints {
+                let mut endpoints = Array::new();
+                for position in pair {
+                    endpoints.push(position.encode());
+                }
+                t.insert("endpoints", Value::from(endpoints));
+            }
+            if spec.shape != BracketShape::default() {
+                t.insert("shape", spec.shape.encode());
+            }
+            if spec.side != BracketSide::default() {
+                t.insert("side", spec.side.encode());
+            }
+            if let Some(depth) = spec.bracket_depth_px {
+                ElementEdit::bracket_depth_px(depth)?;
+                t.insert("bracket_depth_px", depth.encode());
+            }
+            if let Some(offset) = spec.bracket_offset_px {
+                ElementEdit::bracket_offset_px(offset)?;
+                t.insert("bracket_offset_px", offset.encode());
+            }
+            if spec.text != Text::UNSET {
+                let owner = format!("{path}.text");
+                if spec.text.is_provided() {
+                    spec.text.validate_recipe_text(&owner)?;
+                }
+                t.insert(
+                    "text",
+                    spec.text.encode_field(writer.as_deref_mut(), &owner)?,
+                );
+            }
         }
         ElementKind::Segment { x0, y0, x1, y1 } => {
             t.insert("kind", Value::from("segment"));
@@ -3043,6 +3078,40 @@ fn read_element_template(
             ));
         }
         table(item, FROZEN_ELEMENT_FIELDS)?
+    } else if kind_str == "bracket" {
+        table_checked(item, |k| {
+            matches!(
+                k,
+                "kind"
+                    | "name"
+                    | "visible"
+                    | "fill"
+                    | "stroke"
+                    | "fill_rule"
+                    | "point_shape"
+                    | "point_radius"
+                    | "point_outline"
+                    | "path_effects"
+                    | "arrow"
+                    | "opacity"
+                    | "blend"
+                    | "isolation"
+                    | "transform"
+                    | "clip"
+                    | "at"
+                    | "anchor"
+                    | "offset"
+                    | "rotation"
+                    | "viewport"
+                    | "range_effect"
+                    | "endpoints"
+                    | "shape"
+                    | "side"
+                    | "bracket_depth_px"
+                    | "bracket_offset_px"
+                    | "text"
+            )
+        })?
     } else {
         table_checked(item, |k| {
             if k == "text_position" {
@@ -3059,6 +3128,11 @@ fn read_element_template(
                     | "y0"
                     | "x1"
                     | "y1"
+                    | "endpoints"
+                    | "shape"
+                    | "side"
+                    | "bracket_depth_px"
+                    | "bracket_offset_px"
                     | "path"
                     | "cx"
                     | "cy"
@@ -3103,6 +3177,22 @@ fn read_element_template(
             )
         })?
     };
+    if kind_str != "bracket" {
+        if let Some(field) = [
+            "endpoints",
+            "shape",
+            "side",
+            "bracket_depth_px",
+            "bracket_offset_px",
+        ]
+        .into_iter()
+        .find(|key| t.get(key).is_some())
+        {
+            return Err(invalid(format!(
+                "{path}: bracket field {field:?} requires element kind \"bracket\""
+            )));
+        }
+    }
     let mut pending_group_kids: Option<Vec<PendingElement>> = None;
     let mut pending_image_asset: Option<(
         PendingAssetSource,
@@ -3148,6 +3238,68 @@ fn read_element_template(
                 y0: t.get("y0").map(|v| vec_f64_decode(v, "y0")).transpose()?,
                 x1: t.get("x1").map(|v| vec_f64_decode(v, "x1")).transpose()?,
                 y1: t.get("y1").map(|v| vec_f64_decode(v, "y1")).transpose()?,
+            };
+            e
+        }
+        "bracket" => {
+            let endpoints = t
+                .get("endpoints")
+                .map(|item| {
+                    let mut positions = array_items(item)?;
+                    let first = positions
+                        .next()
+                        .ok_or_else(|| invalid("bracket endpoints require two positions"))?;
+                    let second = positions
+                        .next()
+                        .ok_or_else(|| invalid("bracket endpoints require two positions"))?;
+                    if positions.next().is_some() {
+                        return Err(invalid("bracket endpoints require exactly two positions"));
+                    }
+                    Ok([
+                        DataPosition::decode(first, None)?,
+                        DataPosition::decode(second, None)?,
+                    ])
+                })
+                .transpose()?;
+            let shape = t
+                .get("shape")
+                .map(|item| BracketShape::decode(item, None))
+                .transpose()
+                .map_err(|e| e.with_prefix(&format!("{path}.shape")))?
+                .unwrap_or_default();
+            let side = t
+                .get("side")
+                .map(|item| BracketSide::decode(item, None))
+                .transpose()
+                .map_err(|e| e.with_prefix(&format!("{path}.side")))?
+                .unwrap_or_default();
+            let mut spec = crate::elements::BracketSpec {
+                endpoints,
+                shape,
+                side,
+                ..crate::elements::BracketSpec::default()
+            };
+            if let Some(item) = t.get("bracket_depth_px") {
+                let depth = num(item, "bracket_depth_px")?;
+                ElementEdit::bracket_depth_px(depth)?;
+                spec.bracket_depth_px = Some(depth);
+            }
+            if let Some(item) = t.get("bracket_offset_px") {
+                let offset = num(item, "bracket_offset_px")?;
+                ElementEdit::bracket_offset_px(offset)?;
+                spec.bracket_offset_px = Some(offset);
+            }
+            if let Some(item) = t.get("text") {
+                let owner = format!("{path}.text");
+                let text = Text::decode(item, None).map_err(|error| error.with_prefix(&owner))?;
+                if text.is_provided() {
+                    text.validate_recipe_text(&owner)?;
+                }
+                spec.text = text;
+            }
+            let mut e = Element::bracket_template();
+            e.kind = ElementKind::Bracket {
+                spec: Box::new(spec),
             };
             e
         }
@@ -4206,6 +4358,21 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
                     ("y0", num_arr.clone()),
                     ("x1", num_arr.clone()),
                     ("y1", num_arr.clone()),
+                ],
+                &[],
+            ),
+            variant(
+                "bracket",
+                vec![
+                    ("endpoints", grammar::pair(ctx.reference::<DataPosition>())),
+                    ("shape", ctx.reference::<BracketShape>()),
+                    ("side", ctx.reference::<BracketSide>()),
+                    (
+                        "bracket_depth_px",
+                        serde_json::json!({"type":"number","exclusiveMinimum":0}),
+                    ),
+                    ("bracket_offset_px", serde_json::json!({"type":"number"})),
+                    ("text", ctx.reference::<Text>()),
                 ],
                 &[],
             ),
@@ -5737,7 +5904,8 @@ fn find_element_path(
 fn guarded_style_role(role: ElementRole) -> Option<ElementRole> {
     matches!(
         role,
-        ElementRole::PathText
+        ElementRole::Bracket
+            | ElementRole::PathText
             | ElementRole::PanelTag
             | ElementRole::ReferenceLine
             | ElementRole::ReferenceBand
@@ -8127,6 +8295,13 @@ fn override_rows_schema(ctx: &mut Schema, style_only: bool) -> serde_json::Value
                 "properties": {
                     "text": text,
                     "text_style": ctx.reference::<TextTheme>(),
+                    "bracket_depth_px": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                    },
+                    "bracket_offset_px": {
+                        "type": "number"
+                    },
                     "clip": clip_schema(ctx),
                     "point_shape": if style_only { ctx.reference::<PointShape>() } else { paths::shape_schema(ctx) },
                     "text_layout": ctx.reference::<TextLayout>()
@@ -8223,6 +8398,7 @@ pub(crate) fn project_style_overrides_from_source(source: &dyn TableLike) -> Res
                     ))
                 })?;
             match leaf.get("kind").and_then(Item::as_str) {
+                Some("bracket") => selector.role = Some(ElementRole::Bracket),
                 Some(path_text::KIND) => selector.role = Some(ElementRole::PathText),
                 Some("panel_tag") => selector.role = Some(ElementRole::PanelTag),
                 Some("guide") => {

@@ -2579,6 +2579,26 @@ and overflow requests. A text leaf may also specify `visible`, `opacity`,
 Reject path-incompatible layout both in `text.layout` and in local
 `text_layout` edits, before committing the application.
 
+Native brackets use `kind = "bracket"`. A fixed pair stores the ordered
+typed `DataPosition` values in `endpoints`; a `Layer::bracket_template()`
+omits `endpoints` and consumes the owning layer's `x0/y0/x1/y1` columns
+and optional `text` column. `shape` (`curly` or `square`), `side`
+(`left` or `right`), explicit positive finite `bracket_depth_px` and
+signed finite `bracket_offset_px` preserve the declaration; absent
+dimensions restore defaults rather than sharing a stroke width. Optional
+Full `text` retains complete structured text, frames, formula inputs and
+appearance-only style and layout; capture uses the owning content writer
+so formula boxes and nested tile paints keep actual bindings. Style rows
+use `role = "bracket"` for text appearance, `shape`, `side`, the two
+bracket dimensions, local stroke and path effects, and compositing; they
+never carry or resolve typed endpoints, bound columns, source rows, text
+content or formula inputs. Bracket-only Style fields require role
+`bracket`. Applying a bracket style keeps the receiving endpoints or
+template, layer columns, original rows and text body, and rejects a
+different role or incompatible text structure. Local bracket edits use
+`bracket_depth_px`/`bracket_offset_px` in `element_overrides`; the old
+`width_px`/`offset_px` spellings are not aliases.
+
 A path label can receive a style from a label on another kind of guide.
 Do not resolve a path binding to project the style. The receiver keeps
 its text, alternatives, carrier, geometry, row or group selection,

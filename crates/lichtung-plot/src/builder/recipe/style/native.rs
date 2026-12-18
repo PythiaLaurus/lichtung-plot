@@ -7,16 +7,23 @@ use serde_json::json;
 use toml_edit::{Array, InlineTable, Item, TableLike, Value};
 
 use crate::{
-    elements::{AuthoredLayer, Element, ElementKind, ElementRole},
+    elements::{
+        AuthoredLayer, BracketShape, BracketSide, BracketSpec, Element, ElementEdit, ElementKind,
+        ElementRole,
+    },
     recipe::{
-        codec::{array_items, field, invalid, Codec, Encode},
+        codec::{array_items, field, invalid, Codec, Encode, TryEncode},
         schema::{self as grammar, Schema},
     },
+    style::{PathEffect, Stroke, StyleOverride},
     Result, Text,
 };
 
 use super::{
-    super::{overrides::Compositing, path_text},
+    super::{
+        overrides::{self, Compositing},
+        path_text,
+    },
     layers::ordered,
     ProseStyle,
 };
@@ -58,7 +65,7 @@ const LEAF: &[grammar::Field] = &[
         path
     }),
     grammar::custom("role", false, |_| {
-        grammar::choices(&["text", "panel_tag", path_text::KIND])
+        grammar::choices(&["text", "panel_tag", path_text::KIND, "bracket"])
     }),
     grammar::optional::<ProseStyle>("text"),
     grammar::optional::<bool>("visible"),
@@ -71,17 +78,205 @@ const LEAF: &[grammar::Field] = &[
     grammar::custom("isolation", false, |_| {
         grammar::choices(&["auto", "isolate"])
     }),
+    grammar::optional::<BracketShape>("shape"),
+    grammar::optional::<BracketSide>("side"),
+    grammar::custom(
+        "bracket_depth_px",
+        false,
+        |_| json!({"type":"number","exclusiveMinimum":0}),
+    ),
+    grammar::optional::<f64>("bracket_offset_px"),
+    grammar::custom("stroke", false, |ctx| {
+        grammar::any_of([grammar::literal(false), ctx.reference::<Stroke>()])
+    }),
+    grammar::custom("path_effects", false, |_| json!({"type":"array"})),
+];
+
+const BRACKET_FIELDS: &[&str] = &[
+    "shape",
+    "side",
+    "bracket_depth_px",
+    "bracket_offset_px",
+    "stroke",
+    "path_effects",
 ];
 
 pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
-    grammar::array(grammar::with(
+    let leaves = grammar::with(
         grammar::record(ctx, LEAF),
         json!({
             "anyOf":LEAF[2..].iter().map(|f| grammar::required(&[f.name])).collect::<Vec<_>>(),
             "if":{"required":["role"],"properties":{"role":{"const":path_text::KIND}}},
             "then":{"properties":{"text":{"properties":{"layout":path_text::style_layout(ctx)}}}}
         }),
+    );
+    grammar::array(grammar::with(
+        leaves,
+        json!({
+            "if":{"properties":{"role":{"not":{"const":"bracket"}}}},
+            "then":grammar::forbidden(BRACKET_FIELDS)
+        }),
     ))
+}
+
+struct BracketStyle {
+    shape: Option<BracketShape>,
+    side: Option<BracketSide>,
+    depth_px: Option<f64>,
+    offset_px: Option<f64>,
+    stroke: Option<StyleOverride<Stroke>>,
+    path_effects: Option<Vec<PathEffect>>,
+}
+
+impl BracketStyle {
+    fn capture(element: &Element, spec: &BracketSpec) -> Self {
+        Self {
+            shape: Some(spec.shape),
+            side: Some(spec.side),
+            depth_px: spec.bracket_depth_px,
+            offset_px: spec.bracket_offset_px,
+            stroke: match &element.stroke {
+                StyleOverride::Inherited => None,
+                StyleOverride::Disabled => Some(StyleOverride::Disabled),
+                StyleOverride::Set(stroke) => Some(StyleOverride::Set(stroke.clone())),
+            },
+            path_effects: (!element.path_effects.is_empty()).then(|| element.path_effects.clone()),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.shape.is_none()
+            && self.side.is_none()
+            && self.depth_px.is_none()
+            && self.offset_px.is_none()
+            && self.stroke.is_none()
+            && self.path_effects.is_none()
+    }
+
+    fn insert(&self, row: &mut InlineTable, owner: &str) -> Result<()> {
+        if let Some(shape) = self.shape {
+            row.insert("shape", shape.encode());
+        }
+        if let Some(side) = self.side {
+            row.insert("side", side.encode());
+        }
+        if let Some(depth) = self.depth_px {
+            ElementEdit::bracket_depth_px(depth)
+                .map_err(|e| e.with_prefix(&format!("{owner}.bracket_depth_px")))?;
+            row.insert("bracket_depth_px", depth.encode());
+        }
+        if let Some(offset) = self.offset_px {
+            ElementEdit::bracket_offset_px(offset)
+                .map_err(|e| e.with_prefix(&format!("{owner}.bracket_offset_px")))?;
+            row.insert("bracket_offset_px", offset.encode());
+        }
+        if let Some(stroke) = &self.stroke {
+            match stroke {
+                StyleOverride::Inherited => {}
+                StyleOverride::Disabled => {
+                    row.insert("stroke", Value::from(false));
+                }
+                StyleOverride::Set(stroke) => {
+                    row.insert(
+                        "stroke",
+                        stroke
+                            .try_encode(None)
+                            .map_err(|e| e.with_prefix(&format!("{owner}.stroke")))?,
+                    );
+                }
+            }
+        }
+        if let Some(effects) = &self.path_effects {
+            row.insert(
+                "path_effects",
+                overrides::encode_path_effects(effects, None)
+                    .map_err(|e| e.with_prefix(&format!("{owner}.path_effects")))?,
+            );
+        }
+        Ok(())
+    }
+
+    fn read(fields: &dyn TableLike, owner: &str) -> Result<Self> {
+        let shape = fields
+            .get("shape")
+            .map(|item| BracketShape::decode(item, None))
+            .transpose()
+            .map_err(|e| e.with_prefix(&format!("{owner}.shape")))?;
+        let side = fields
+            .get("side")
+            .map(|item| BracketSide::decode(item, None))
+            .transpose()
+            .map_err(|e| e.with_prefix(&format!("{owner}.side")))?;
+        let depth_px: Option<f64> = fields
+            .get("bracket_depth_px")
+            .map(|item| {
+                let value = f64::decode(item, None)?;
+                ElementEdit::bracket_depth_px(value)?;
+                Ok(value)
+            })
+            .transpose()
+            .map_err(|e: crate::Error| e.with_prefix(&format!("{owner}.bracket_depth_px")))?;
+        let offset_px: Option<f64> = fields
+            .get("bracket_offset_px")
+            .map(|item| {
+                let value = f64::decode(item, None)?;
+                ElementEdit::bracket_offset_px(value)?;
+                Ok(value)
+            })
+            .transpose()
+            .map_err(|e: crate::Error| e.with_prefix(&format!("{owner}.bracket_offset_px")))?;
+        let stroke = match fields.get("stroke") {
+            None => None,
+            Some(value) if value.as_bool() == Some(false) => Some(StyleOverride::Disabled),
+            Some(value) => Some(StyleOverride::Set(
+                overrides::decode_stroke(value)
+                    .map_err(|e| e.with_prefix(&format!("{owner}.stroke")))?,
+            )),
+        };
+        let path_effects = fields
+            .get("path_effects")
+            .map(|value| {
+                overrides::decode_path_effects(value)
+                    .map_err(|e| e.with_prefix(&format!("{owner}.path_effects")))
+            })
+            .transpose()?
+            .filter(|effects| !effects.is_empty());
+        Ok(Self {
+            shape,
+            side,
+            depth_px,
+            offset_px,
+            stroke,
+            path_effects,
+        })
+    }
+
+    fn apply(self, element: &mut Element) -> Result<()> {
+        {
+            let ElementKind::Bracket { spec } = &mut element.kind else {
+                return Err(invalid("expected a bracket element"));
+            };
+            if let Some(shape) = self.shape {
+                spec.shape = shape;
+            }
+            if let Some(side) = self.side {
+                spec.side = side;
+            }
+            if let Some(depth) = self.depth_px {
+                spec.bracket_depth_px = Some(depth);
+            }
+            if let Some(offset) = self.offset_px {
+                spec.bracket_offset_px = Some(offset);
+            }
+        }
+        if let Some(stroke) = self.stroke {
+            element.stroke = stroke;
+        }
+        if let Some(path_effects) = self.path_effects {
+            element.path_effects = path_effects;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -91,11 +286,12 @@ struct Leaves {
 }
 
 impl Leaves {
-    fn text(
+    fn leaf(
         &mut self,
         role: ElementRole,
         text: Option<&Text>,
         compositing: Compositing,
+        bracket: Option<&BracketStyle>,
     ) -> Result<()> {
         let mut row = InlineTable::new();
         let owner = format!("elements element_path {}", self.path.encode());
@@ -106,6 +302,9 @@ impl Leaves {
                 path_text::check_layout(text.get_layout()).map_err(|e| e.with_prefix(&owner))?;
             }
             ProseStyle::insert(&mut row, "text", text).map_err(|e| e.with_prefix(&owner))?;
+        }
+        if let Some(bracket) = bracket {
+            bracket.insert(&mut row, &owner)?;
         }
         compositing.insert(&mut row);
         if !row.is_empty() {
@@ -118,14 +317,26 @@ impl Leaves {
         Ok(())
     }
 
+    fn text(
+        &mut self,
+        role: ElementRole,
+        text: Option<&Text>,
+        compositing: Compositing,
+    ) -> Result<()> {
+        self.leaf(role, text, compositing, None)
+    }
+
     fn capture(&mut self, step: Step, element: &Element) -> Result<()> {
         self.path.push(step);
         match &element.kind {
-            ElementKind::Bracket { .. } => {
-                return Err(invalid(format!(
-                    "element_path {}: native bracket style unavailable",
-                    self.path.encode()
-                )))
+            ElementKind::Bracket { spec } => {
+                let bracket = BracketStyle::capture(element, spec);
+                self.leaf(
+                    ElementRole::Bracket,
+                    Some(&spec.text),
+                    Compositing::from(element),
+                    Some(&bracket),
+                )?;
             }
             ElementKind::Text { text, .. } | ElementKind::PathText { text, .. } => {
                 self.text(
@@ -144,6 +355,28 @@ impl Leaves {
         }
         self.path.pop();
         Ok(())
+    }
+
+    fn project_bracket(&mut self, element: &Item) -> Result<()> {
+        let fields = element
+            .as_table_like()
+            .ok_or_else(|| invalid("bracket element must be a table"))?;
+        let owner = format!("element_path {}", self.path.encode());
+        let text = fields
+            .get("text")
+            .map(|item| Text::decode(item, None))
+            .transpose()
+            .map_err(|e: crate::Error| e.with_prefix(&format!("{owner}.text")))?;
+        let compositing = Compositing::read(fields)?;
+        let mut bracket = BracketStyle::read(fields, &owner)?;
+        bracket.shape = Some(bracket.shape.unwrap_or_default());
+        bracket.side = Some(bracket.side.unwrap_or_default());
+        self.leaf(
+            ElementRole::Bracket,
+            text.as_ref(),
+            compositing,
+            Some(&bracket),
+        )
     }
 
     fn project(&mut self, step: Step, element: &Item) -> Result<()> {
@@ -170,6 +403,7 @@ impl Leaves {
                     Compositing::read(element.as_table_like().expect("element declaration"))?,
                 )?;
             }
+            Some("bracket") => self.project_bracket(element)?,
             Some("group") => {
                 for (i, child) in array_items(required("children")?)?.enumerate() {
                     self.project(Step::Index(i), child)?;
@@ -229,6 +463,7 @@ struct Leaf {
     role: ElementRole,
     text: Option<ProseStyle>,
     compositing: Compositing,
+    bracket: Option<BracketStyle>,
 }
 
 pub(super) struct Elements(Vec<Leaf>);
@@ -249,7 +484,26 @@ impl Elements {
                 None | Some(Some("text")) => ElementRole::Text,
                 Some(Some(path_text::KIND)) => ElementRole::PathText,
                 Some(Some("panel_tag")) => ElementRole::PanelTag,
-                _ => return Err(invalid("expected role text, panel_tag or path_text")),
+                Some(Some("bracket")) => ElementRole::Bracket,
+                _ => {
+                    return Err(invalid(
+                        "expected role text, panel_tag, path_text or bracket",
+                    ))
+                }
+            };
+            let owner = format!("element_path {}", path.encode());
+            let bracket = if role == ElementRole::Bracket {
+                Some(BracketStyle::read(fields, &owner)?)
+            } else {
+                if let Some(field) = BRACKET_FIELDS
+                    .iter()
+                    .find(|field| fields.contains_key(field))
+                {
+                    return Err(invalid(format!(
+                        "elements {owner}: {field} requires role bracket"
+                    )));
+                }
+                None
             };
             let compositing = Compositing::read(fields)?;
             // A pure compositing edit must not reset the receiver's typography.
@@ -257,7 +511,10 @@ impl Elements {
                 .contains_key("text")
                 .then(|| field::<ProseStyle>(fields, "text", None))
                 .transpose()?;
-            if text.is_none() && compositing == Compositing::default() {
+            if text.is_none()
+                && compositing == Compositing::default()
+                && bracket.as_ref().is_none_or(BracketStyle::is_empty)
+            {
                 return Err(invalid("expected text appearance or a local visual edit"));
             }
             if role == ElementRole::PathText {
@@ -269,6 +526,7 @@ impl Elements {
                 role,
                 text,
                 compositing,
+                bracket,
             })
         })
         .map(Self)
@@ -285,6 +543,9 @@ impl Elements {
                     leaf.role.as_str(),
                     element.role().as_str()
                 )));
+            }
+            if let Some(bracket) = leaf.bracket {
+                bracket.apply(element).map_err(|e| e.with_prefix(&owner))?;
             }
             let text = element
                 .kind

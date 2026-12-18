@@ -189,3 +189,163 @@ fn bracket_labels_share_the_original_record_and_frozen_ink() -> Result<()> {
     assert!(!encode(out)?.contains("missing"));
     Ok(())
 }
+
+fn bracket_recipe_roundtrip(
+    recipe: &lichtung_plot::recipe::Recipe,
+) -> Result<(lichtung_plot::recipe::Recipe, String)> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("bracket.toml");
+    recipe.write(&path)?;
+    let source = std::fs::read_to_string(&path)?;
+    Ok((lichtung_plot::recipe::Recipe::read(&path)?, source))
+}
+
+#[test]
+fn bracket_recipe_keeps_typed_endpoints_and_formula_binding() -> Result<()> {
+    use lichtung_plot::{
+        composition::ImageAsset,
+        recipe::{Bindings, RecipeFigure},
+        FormulaBox, Text, TextRun,
+    };
+    let measured = |width| -> Result<FormulaBox> {
+        let svg = format!("<svg xmlns='http://www.w3.org/2000/svg' width='{width}' height='12'/>");
+        FormulaBox::from_asset(ImageAsset::from_svg_bytes(svg.as_bytes())?, 8.)
+    };
+    let pair = [
+        (2., 1.).into_data_position()?,
+        (9., 8.).into_data_position()?,
+    ];
+    let text = Text::runs(vec![TextRun::formula(measured(20)?)]);
+    let recipe = Plot::drawing()
+        .add_named(
+            Element::bracket(&pair[0], &pair[1])?.bracket_text(text)?,
+            "b",
+        )?
+        .get_recipe()?;
+    let (stored, toml) = bracket_recipe_roundtrip(&recipe)?;
+    assert!(toml.contains("kind = \"bracket\""), "{toml}");
+    let binding = stored
+        .bindings()
+        .iter()
+        .find(|binding| {
+            binding
+                .requirements()
+                .iter()
+                .any(|req| req.role().ends_with(".elements[0].text.runs[0].formula"))
+        })
+        .expect("formula binding")
+        .name()
+        .to_owned();
+    let RecipeFigure::Drawing(plot) =
+        stored.build_with(&Bindings::new().bind(binding.as_str(), measured(40)?)?)?
+    else {
+        panic!("expected drawing")
+    };
+    let leaf = plot.element_ref(ElementQuery::children(&plot.element_ref("b")?))?;
+    let snapshot = plot.read_element(&leaf)?;
+    let spec = snapshot.get_element().unwrap().get_bracket().unwrap();
+    assert_eq!(spec.endpoints.as_ref(), Some(&pair));
+    let formula = spec.get_text().unwrap().parts()[0].get_formula().unwrap();
+    assert_eq!(formula.advance().to_bits(), 40_f64.to_bits());
+    assert!(recipe.style()?.bindings().is_empty());
+    Ok(())
+}
+
+#[test]
+fn bracket_style_keeps_receiver_science_body_and_rejects_wrong_role() -> Result<()> {
+    use lichtung_plot::{
+        data::DataRole, elements::Layer, CategoryValues, NumericValues, Text, Theme,
+    };
+    let title = Theme::publication()
+        .typography()
+        .get_root()
+        .get_title()
+        .clone()
+        .font_size(21.)?;
+    let layer = |element, label: &str, x0: f64| -> Result<Layer> {
+        Layer::new([element])
+            .endpoints(
+                NumericValues::new("x0", [x0]),
+                NumericValues::new("y0", [2.]),
+                NumericValues::new("x1", [8.]),
+                NumericValues::new("y1", [7.]),
+            )?
+            .text(CategoryValues::new("label", [label])?)
+    };
+    let styled = Element::bracket_template()
+        .bracket_shape(BracketShape::Square)?
+        .bracket_side(BracketSide::Right)?
+        .bracket_depth_px(22.)?
+        .bracket_offset_px(-5.)?
+        .bracket_text(Text::new("SECRET").style(title))?;
+    let source = Plot::drawing().add_named(layer(styled, "SOURCE", 12345.678)?, "link")?;
+    let full = source.get_recipe()?;
+    let (style, toml) = bracket_recipe_roundtrip(&full.style()?)?;
+    assert!(style.bindings().is_empty() && toml.contains("role = \"bracket\""));
+    for excluded in ["SECRET", "SOURCE", "endpoints", "12345.678", "x0"] {
+        assert!(!toml.contains(excluded), "{excluded}: {toml}");
+    }
+    let target = Plot::drawing()
+        .size(400, 300)
+        .x_limits(0., 10.)
+        .y_limits(0., 10.)
+        .add_named(
+            layer(Element::bracket_template(), "TARGET_BODY", 2.)?,
+            "link",
+        )?;
+    let applied = target.apply_style(&style)?;
+    let root = applied.element_ref("link")?;
+    let leaf = applied.element_ref(ElementQuery::children(&root))?;
+    let snapshot = applied.read_element(&leaf)?;
+    let spec = snapshot.get_element().unwrap().get_bracket().unwrap();
+    assert!(spec.endpoints.is_none());
+    assert_eq!(
+        (spec.shape, spec.side),
+        (BracketShape::Square, BracketSide::Right)
+    );
+    assert_eq!(
+        (spec.bracket_depth_px, spec.bracket_offset_px),
+        (Some(22.), Some(-5.))
+    );
+    let layer = applied.read_element(&root)?;
+    assert_eq!(layer.numeric(DataRole::X0)?.get(0).unwrap(), Some(2.));
+    assert_eq!(
+        layer.category(DataRole::Text)?.get(0),
+        Some(Some("TARGET_BODY"))
+    );
+    let out = applied.render()?;
+    let svg =
+        String::from_utf8(out.encode(Format::svg().preserve_text(true))?.to_vec()).expect("UTF-8");
+    assert!(svg.contains("TARGET_BODY") && !svg.contains("SECRET"));
+    assert!((out.text_metrics(root.row_slot(0))?.font_size() - 21.).abs() < 1e-6);
+    let wrong = Plot::drawing().add_named(Element::segment(0., 0., 1., 1.)?, "link")?;
+    let err = wrong
+        .apply_style(&style)
+        .err()
+        .expect("role mismatch")
+        .to_string();
+    assert!(err.contains("bracket") && err.contains("segment"), "{err}");
+    Ok(())
+}
+
+#[test]
+fn bracket_recipe_rejects_legacy_aliases_and_wrong_fields() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("bad.toml");
+    for (body, needle) in [
+        ("kind=\"bracket\",width_px=2", "unknown declaration field"),
+        ("kind=\"bracket\",offset_px=-2", "unknown declaration field"),
+        ("kind=\"segment\",bracket_offset_px=-1", "bracket field"),
+        ("kind=\"bracket\",bracket_depth_px=0", "bracket_depth_px"),
+    ] {
+        std::fs::write(
+            &path,
+            format!("recipe_version=\"0.5.0\"\n[plot]\nkind=\"drawing\"\ninput.blank={{}}\nprimary_present=false\n[[plot.added_layers]]\nslot=0\nelements=[{{ {body} }}]\n"),
+        )?;
+        let err = lichtung_plot::recipe::Recipe::read(&path)
+            .expect_err("invalid recipe")
+            .to_string();
+        assert!(err.contains(needle), "{body}: {err}");
+    }
+    Ok(())
+}

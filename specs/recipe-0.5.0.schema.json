@@ -1069,6 +1069,36 @@
                       "required": [
                         "isolation"
                       ]
+                    },
+                    {
+                      "required": [
+                        "shape"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "side"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "bracket_depth_px"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "bracket_offset_px"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "stroke"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "path_effects"
+                      ]
                     }
                   ],
                   "if": {
@@ -1092,11 +1122,43 @@
                       }
                     }
                   }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "role": {
+                        "not": {
+                          "const": "bracket"
+                        }
+                      }
+                    }
+                  },
+                  "then": {
+                    "propertyNames": {
+                      "not": {
+                        "enum": [
+                          "shape",
+                          "side",
+                          "bracket_depth_px",
+                          "bracket_offset_px",
+                          "stroke",
+                          "path_effects"
+                        ]
+                      }
+                    }
+                  }
                 }
               ],
               "properties": {
                 "blend": {
                   "$ref": "#/$defs/String"
+                },
+                "bracket_depth_px": {
+                  "exclusiveMinimum": 0,
+                  "type": "number"
+                },
+                "bracket_offset_px": {
+                  "$ref": "#/$defs/f64"
                 },
                 "element_path": {
                   "items": {
@@ -1128,11 +1190,31 @@
                   "minimum": 0,
                   "type": "number"
                 },
+                "path_effects": {
+                  "type": "array"
+                },
                 "role": {
                   "enum": [
                     "text",
                     "panel_tag",
-                    "path_text"
+                    "path_text",
+                    "bracket"
+                  ]
+                },
+                "shape": {
+                  "$ref": "#/$defs/BracketShape"
+                },
+                "side": {
+                  "$ref": "#/$defs/BracketSide"
+                },
+                "stroke": {
+                  "anyOf": [
+                    {
+                      "const": false
+                    },
+                    {
+                      "$ref": "#/$defs/Stroke"
+                    }
                   ]
                 },
                 "text": {
@@ -2676,6 +2758,18 @@
           ],
           "type": "object"
         }
+      ]
+    },
+    "BracketShape": {
+      "enum": [
+        "curly",
+        "square"
+      ]
+    },
+    "BracketSide": {
+      "enum": [
+        "left",
+        "right"
       ]
     },
     "Canvas": {
@@ -6172,6 +6266,120 @@
             "blend": {
               "type": "string"
             },
+            "bracket_depth_px": {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            "bracket_offset_px": {
+              "type": "number"
+            },
+            "clip": {
+              "$ref": "#/$defs/DataClip"
+            },
+            "endpoints": {
+              "items": {
+                "$ref": "#/$defs/DataPosition"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "fill": {},
+            "fill_rule": {
+              "type": "string"
+            },
+            "isolation": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "bracket"
+            },
+            "name": {
+              "type": "string"
+            },
+            "offset": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "opacity": {
+              "$ref": "#/$defs/f64"
+            },
+            "path_effects": {
+              "type": "array"
+            },
+            "point_outline": {},
+            "point_radius": {
+              "$ref": "#/$defs/f64"
+            },
+            "point_shape": {
+              "$ref": "#/$defs/PointShapeInput"
+            },
+            "range_effect": {
+              "enum": [
+                "include",
+                "exclude"
+              ]
+            },
+            "rotation": {
+              "$ref": "#/$defs/f64"
+            },
+            "shape": {
+              "$ref": "#/$defs/BracketShape"
+            },
+            "side": {
+              "$ref": "#/$defs/BracketSide"
+            },
+            "stroke": {},
+            "text": {
+              "$ref": "#/$defs/Text"
+            },
+            "transform": {},
+            "viewport": {
+              "$ref": "#/$defs/Rect"
+            },
+            "visible": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "anchor": {
+              "$ref": "#/$defs/Anchor"
+            },
+            "arrow": {
+              "$ref": "#/$defs/ArrowStyle"
+            },
+            "at": {
+              "additionalProperties": false,
+              "properties": {
+                "point": {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "transform": {}
+              },
+              "required": [
+                "point"
+              ],
+              "type": "object"
+            },
+            "blend": {
+              "type": "string"
+            },
             "clip": {
               "$ref": "#/$defs/DataClip"
             },
@@ -8030,6 +8238,13 @@
           "properties": {
             "minProperties": 1,
             "properties": {
+              "bracket_depth_px": {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              "bracket_offset_px": {
+                "type": "number"
+              },
               "clip": false,
               "placement_anchor": false,
               "placement_offset": false,
@@ -9768,6 +9983,13 @@
                         "properties": {
                           "minProperties": 1,
                           "properties": {
+                            "bracket_depth_px": {
+                              "exclusiveMinimum": 0,
+                              "type": "number"
+                            },
+                            "bracket_offset_px": {
+                              "type": "number"
+                            },
                             "clip": {
                               "$ref": "#/$defs/DataClip"
                             },
@@ -13934,6 +14156,13 @@
           "properties": {
             "minProperties": 1,
             "properties": {
+              "bracket_depth_px": {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              "bracket_offset_px": {
+                "type": "number"
+              },
               "clip": {
                 "$ref": "#/$defs/DataClip"
               },
@@ -40744,6 +40973,13 @@
               "properties": {
                 "minProperties": 1,
                 "properties": {
+                  "bracket_depth_px": {
+                    "exclusiveMinimum": 0,
+                    "type": "number"
+                  },
+                  "bracket_offset_px": {
+                    "type": "number"
+                  },
                   "clip": {
                     "$ref": "#/$defs/DataClip"
                   },
