@@ -2401,6 +2401,18 @@ axis has no cuts. The resulting shape must match `rows` and `columns`.
 A cut axis cannot also have track declarations. Style preserves the
 recipient's grid, cuts and track policies.
 
+Full and Layout preserve ordered `canvas.alignments` entries with primary
+`axis`, canonical direct `panels`, `box` and `edges` under the native
+`AlignmentOptions` and `AxisRef` validation. Reading resolves canonical
+panel aliases, rejects duplicate or aliased members, secondary/floating axes
+and invalid baseline options, and keeps repeated declarations and member
+order. A Full recipe validates compatible filled members at build and retains
+explicit vacant slots for later refill, while unknown holes remain errors.
+Layout keeps vacant slots in their groups. Only filled members participate
+in the calculation. Replacements and removals of aligned members fail.
+Style captures and projects no alignments, and applying a style preserves the
+receiver's alignments.
+
 Canvas layout scope retains the grid, footprints, reservations and layout
 policies while removing the previous panel contents and their scientific
 requirements. A vacant slot is a fillable anchor with its full footprint,

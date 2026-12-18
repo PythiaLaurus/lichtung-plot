@@ -16,7 +16,9 @@ use crate::{
     },
     recipe::{
         capture::Capture,
-        codec::{array_items, choice, field, invalid, table, Codec, Encode, TryEncode, Writer},
+        codec::{
+            array, array_items, choice, field, invalid, table, Codec, Encode, TryEncode, Writer,
+        },
         declaration::{BindingRequirement, Inputs},
         resolve::Resolver,
         tracks, CanvasRecipeScope,
@@ -28,8 +30,9 @@ use crate::{
 use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{
-    placement, Arc, AxisRef, Canvas, CanvasCategoryLabels, CanvasHeader, CanvasLegendPolicy,
-    LegendComposition, PanelPath, PanelProse, ReservedSlot, TextPanel, Theme, ZoomRegion,
+    placement, AlignmentBox, AlignmentEdges, AlignmentOptions, Arc, AxisRef, Canvas,
+    CanvasCategoryLabels, CanvasHeader, CanvasLegendPolicy, LegendComposition, PanelPath,
+    PanelProse, ReservedSlot, TextPanel, Theme, ZoomRegion,
 };
 
 // Nested declarations share the caller's operation and synchronously
@@ -46,6 +49,8 @@ pub(super) fn unsupported_axis(path: &str) -> crate::Error {
 }
 
 choice!(CanvasCategoryLabels {EveryPlot=>"every_plot",FirstColumnPerRow=>"first_column_per_row"});
+choice!(AlignmentBox {PlotArea=>"plot_area", Allocated=>"allocated"});
+choice!(AlignmentEdges {Both=>"both", Start=>"start", End=>"end", Center=>"center", Baseline=>"baseline"});
 choice!(CollectAxes {None=>"none", X=>"x", Y=>"y", Both=>"both"});
 choice!(CanvasLegendPolicy {PerPlot=>"per_plot",Shared=>"shared",Hidden=>"hidden"});
 
@@ -288,6 +293,31 @@ impl Panels {
     }
 }
 
+fn read_alignments(item: &Item, canvas: &mut Canvas, path: &str) -> Result<()> {
+    for (index, item) in array_items(item)?.enumerate() {
+        crate::operation::check()?;
+        let entry_path = format!("{path}.alignments[{index}]");
+        let fields = grammar::record_fields(item, ALIGNMENT_FIELDS)
+            .map_err(|error| error.with_prefix(&entry_path))?;
+        let axis: AxisRef =
+            field(fields, "axis", None).map_err(|error| error.with_prefix(&entry_path))?;
+        let panels: Vec<PanelPath> =
+            field(fields, "panels", None).map_err(|error| error.with_prefix(&entry_path))?;
+        let target: AlignmentBox = field(fields, "box", Some(AlignmentBox::default()))
+            .map_err(|error| error.with_prefix(&entry_path))?;
+        let edges: AlignmentEdges = field(fields, "edges", Some(AlignmentEdges::default()))
+            .map_err(|error| error.with_prefix(&entry_path))?;
+        let options = match target {
+            AlignmentBox::PlotArea => AlignmentOptions::edges(edges),
+            AlignmentBox::Allocated => AlignmentOptions::allocated(edges),
+        };
+        canvas
+            .place_recipe_alignment(axis, options, panels)
+            .map_err(|error| error.with_prefix(&entry_path))?;
+    }
+    Ok(())
+}
+
 fn read_range_groups(item: &Item, canvas: &mut Canvas, panels: &Panels) -> Result<Vec<TreeRange>> {
     let mut deferred = Vec::new();
     for item in array_items(item)? {
@@ -369,6 +399,7 @@ const FIELDS: &[grammar::Field] = &[
     grammar::custom("range_groups", false, |ctx| {
         grammar::array(grammar::record(ctx, RANGE_GROUP_FIELDS))
     }),
+    grammar::custom("alignments", false, alignments_schema),
     super::zoom::recipe::LIST,
     grammar::custom(
         "scale_groups",
@@ -399,6 +430,31 @@ const RANGE_GROUP_FIELDS: &[grammar::Field] = &[
     grammar::custom("mode", false, |_| grammar::choices(&["domain", "ticks"])),
     grammar::mandatory::<Vec<PanelPath>>("panels"),
 ];
+
+const ALIGNMENT_FIELDS: &[grammar::Field] = &[
+    grammar::custom("axis", true, |_| grammar::choices(&["x", "y"])),
+    grammar::custom("panels", true, |ctx| {
+        grammar::with(
+            grammar::array(ctx.reference::<PanelPath>()),
+            serde_json::json!({"minItems":2,"uniqueItems":true}),
+        )
+    }),
+    grammar::optional::<AlignmentBox>("box"),
+    grammar::optional::<AlignmentEdges>("edges"),
+];
+
+fn alignments_schema(ctx: &mut Schema) -> serde_json::Value {
+    grammar::array(grammar::with(
+        grammar::record(ctx, ALIGNMENT_FIELDS),
+        serde_json::json!({
+            "if":{"required":["edges"],"properties":{"edges":{"const":"baseline"}}},
+            "then":{
+                "required":["axis","box"],
+                "properties":{"axis":{"const":"y"},"box":{"const":"allocated"}}
+            }
+        }),
+    ))
+}
 
 const GUIDE_LAYOUT_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Option<crate::text::TextLayout>>("title"),
@@ -588,6 +644,9 @@ impl Blueprint {
                     panels.push(canvas.columns, panel)?;
                 }
             }
+        }
+        if let Some(alignments) = fields.get("alignments") {
+            read_alignments(alignments, &mut canvas, path)?;
         }
         let tree_ranges = fields
             .get("range_groups")
@@ -1048,6 +1107,8 @@ impl Canvas {
         check_descent()?;
         let layout = scope == CanvasRecipeScope::Layout;
         self.validate_recipe_canvas(path)?;
+        self.validate_alignments()
+            .map_err(|error| error.with_prefix(&format!("{path}.alignments")))?;
         if !layout {
             self.validate_recipe_text()?;
         }
@@ -1232,6 +1293,20 @@ impl Canvas {
         }
     }
 
+    fn encode_alignments(&self) -> Result<toml_edit::Array> {
+        let mut alignments = toml_edit::Array::new();
+        for group in self.alignments() {
+            crate::operation::check()?;
+            let mut fields = InlineTable::new();
+            fields.insert("axis", group.axis().encode());
+            fields.insert("box", group.get_box().encode());
+            fields.insert("edges", group.edges().encode());
+            fields.insert("panels", array(group.panels()));
+            alignments.push(Value::from(fields));
+        }
+        Ok(alignments)
+    }
+
     fn capture_recipe_configuration(
         &self,
         mut writer: Writer<'_>,
@@ -1239,11 +1314,6 @@ impl Canvas {
         path: &str,
         layout: bool,
     ) -> Result<InlineTable> {
-        if self.has_alignments() {
-            return Err(invalid(format!(
-                "{path}.alignments: Canvas alignment declarations are not supported in recipes"
-            )));
-        }
         let mut fields = InlineTable::new();
         fields.insert("rows", self.rows.encode());
         fields.insert("columns", self.columns.encode());
@@ -1320,6 +1390,10 @@ impl Canvas {
         let groups = self.encode_range_groups(layout)?;
         if !groups.is_empty() {
             fields.insert("range_groups", groups.into());
+        }
+        let alignments = self.encode_alignments()?;
+        if !alignments.is_empty() {
+            fields.insert("alignments", alignments.into());
         }
         if !layout && !self.zoom_regions.is_empty() {
             fields.insert("zoom_regions", super::zoom::recipe::encode_list(self)?);

@@ -3865,8 +3865,19 @@ canonical 1/1024 CSS-pixel layout quanta; component rails keep their
 hard edge-track allocation outside the aligned plot area within the panel's
 real allocated span. Alignment uses the existing eight-round feedback limit
 without rerendering trial widths or invoking extra callbacks, and absent alignments
-leave default geometry unchanged. `Full` and `Layout` recipe capture explicitly
-reject nonempty alignment declarations instead of dropping them.
+leave default geometry unchanged. `Full` and `Layout` recipes retain ordered
+`canvas.alignments` declarations using primary `AxisRef` and direct
+`PanelPath` addresses with `box` (`"plot_area"`/`"allocated"`, default
+`"plot_area"`) and `edges` (`"both"`/`"start"`/`"end"`/`"center"`/
+`"baseline"`, default `"both"`) validated through native
+`AlignmentOptions`. Reading resolves canonical panel aliases and rejects
+duplicate or aliased members, secondary/floating axes and invalid baseline
+options. Full build validates compatible filled members while retaining
+explicit vacant slots for later refill; unknown holes remain errors. Layout
+retains real declarations on retained vacant slots before refill, validates
+any filled members and replacement/removal policy, and applies the constraint
+when the members exist. Style capture and projection omit alignments; applying
+a style preserves the receiver's alignments.
 
 Python exposes `Canvas.align(axis, panels, *, box="plot_area", edges="both")`,
 `alignments()`, `clear_alignments()` and `clear_alignment(axis)`. `axis` accepts

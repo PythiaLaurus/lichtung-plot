@@ -176,6 +176,21 @@
     "AccentPalette": {
       "$ref": "#/$defs/Vec_OpaqueColor"
     },
+    "AlignmentBox": {
+      "enum": [
+        "plot_area",
+        "allocated"
+      ]
+    },
+    "AlignmentEdges": {
+      "enum": [
+        "both",
+        "start",
+        "end",
+        "center",
+        "baseline"
+      ]
+    },
     "AlphaDeclaration": {
       "oneOf": [
         {
@@ -2776,6 +2791,71 @@
         {
           "additionalProperties": false,
           "properties": {
+            "alignments": {
+              "items": {
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "edges": {
+                          "const": "baseline"
+                        }
+                      },
+                      "required": [
+                        "edges"
+                      ]
+                    },
+                    "then": {
+                      "properties": {
+                        "axis": {
+                          "const": "y"
+                        },
+                        "box": {
+                          "const": "allocated"
+                        }
+                      },
+                      "required": [
+                        "axis",
+                        "box"
+                      ]
+                    }
+                  }
+                ],
+                "properties": {
+                  "axis": {
+                    "enum": [
+                      "x",
+                      "y"
+                    ]
+                  },
+                  "box": {
+                    "$ref": "#/$defs/AlignmentBox"
+                  },
+                  "edges": {
+                    "$ref": "#/$defs/AlignmentEdges"
+                  },
+                  "panels": {
+                    "allOf": [
+                      {
+                        "minItems": 2,
+                        "uniqueItems": true
+                      }
+                    ],
+                    "items": {
+                      "$ref": "#/$defs/PanelPath"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "axis",
+                  "panels"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
             "auto_panel_tags": {
               "$ref": "#/$defs/PanelTagSequence"
             },
@@ -3434,6 +3514,71 @@
             }
           ],
           "properties": {
+            "alignments": {
+              "items": {
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "edges": {
+                          "const": "baseline"
+                        }
+                      },
+                      "required": [
+                        "edges"
+                      ]
+                    },
+                    "then": {
+                      "properties": {
+                        "axis": {
+                          "const": "y"
+                        },
+                        "box": {
+                          "const": "allocated"
+                        }
+                      },
+                      "required": [
+                        "axis",
+                        "box"
+                      ]
+                    }
+                  }
+                ],
+                "properties": {
+                  "axis": {
+                    "enum": [
+                      "x",
+                      "y"
+                    ]
+                  },
+                  "box": {
+                    "$ref": "#/$defs/AlignmentBox"
+                  },
+                  "edges": {
+                    "$ref": "#/$defs/AlignmentEdges"
+                  },
+                  "panels": {
+                    "allOf": [
+                      {
+                        "minItems": 2,
+                        "uniqueItems": true
+                      }
+                    ],
+                    "items": {
+                      "$ref": "#/$defs/PanelPath"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "axis",
+                  "panels"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
             "auto_panel_tags": {
               "$ref": "#/$defs/PanelTagSequence"
             },

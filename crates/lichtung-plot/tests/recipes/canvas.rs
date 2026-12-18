@@ -13,6 +13,20 @@ fn line() -> lichtung_plot::Plot<lichtung_plot::kind::Line> {
     )
 }
 
+fn bind_numeric<'a>(
+    recipe: &Recipe,
+    x: &'a NumericValues,
+    y: &'a NumericValues,
+) -> lichtung_plot::Result<lichtung_plot::recipe::Bindings<'a>> {
+    let mut inputs = lichtung_plot::recipe::Bindings::new();
+    for binding in recipe.bindings() {
+        let role = binding.requirements()[0].role();
+        let axis = role.rsplit_once('.').map(|(_, field)| field);
+        inputs = inputs.bind(binding.name(), if axis == Some("x") { x } else { y })?;
+    }
+    Ok(inputs)
+}
+
 #[test]
 fn layout_keeps_named_spans_reservations_and_both_themes_without_inputs(
 ) -> lichtung_plot::Result<()> {
@@ -680,5 +694,240 @@ plot = { kind = "line", input = { xy = { binding = "xy", x = "time", y = "value"
     )?;
     let error = Recipe::read(&layout_path).unwrap_err().to_string();
     assert!(error.contains("zoom_regions"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn canvas_alignments_round_trip_full_and_nested_groups_in_order() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        layout::{PanelPath, RectRef},
+        AlignmentEdges, AlignmentOptions, Text,
+    };
+
+    let nested = Canvas::grid(2, 1)?
+        .panel(0, 0, line())?
+        .panel(1, 0, line().y_label("a much longer y title"))?
+        .align_with(AxisRef::X, [(0, 0), (1, 0)], AlignmentOptions::both())?;
+    let source = Canvas::grid(2, 2)?
+        .size(1000, 800)
+        .panel(0, 0, line())?
+        .name_panel(0, 0, "upper")?
+        .panel(1, 0, line())?
+        .name_panel(1, 0, "lower")?
+        .panel(0, 1, nested)?
+        .name_panel(0, 1, "inset")?
+        .panel(1, 1, Text::new("caption"))?
+        .name_panel(1, 1, "caption")?
+        .align_with(AxisRef::X, ["upper", "lower"], AlignmentOptions::both())?
+        .align_with(
+            AxisRef::X,
+            ["inset", "caption"],
+            AlignmentOptions::allocated(AlignmentEdges::End),
+        )?;
+    let recipe = source.get_recipe()?;
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("align.toml");
+    recipe.write(&file)?;
+    let recipe = Recipe::read(&file)?;
+    let x = NumericValues::new("day", [0., 1., 2.]);
+    let y = NumericValues::new("value", [3., 4., 2.]);
+    let inputs = bind_numeric(&recipe, &x, &y)?;
+    let RecipeFigure::Canvas(restored) = recipe.build_with(&inputs)? else {
+        panic!("expected Canvas");
+    };
+    assert_eq!(restored.alignments(), source.alignments());
+    let nested_path = PanelPath::from("inset").panel(0, 0);
+    assert_eq!(
+        restored
+            .layout_report()?
+            .rect(&RectRef::plot_area(&nested_path))?,
+        source
+            .layout_report()?
+            .rect(&RectRef::plot_area(&nested_path))?
+    );
+    Ok(())
+}
+
+#[test]
+fn layout_alignments_persist_before_refill_and_enforce_members_and_removal(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        layout::{PanelPath, RectRef},
+        AlignmentOptions, Text,
+    };
+
+    let source = Canvas::grid(2, 3)?
+        .size(960, 600)
+        .panel(0, 0, line())?
+        .name_panel(0, 0, "upper")?
+        .panel(1, 0, line())?
+        .name_panel(1, 0, "lower")?
+        .panel(0, 1, Text::new("left"))?
+        .name_panel(0, 1, "label")?
+        .panel(0, 2, Text::new("right"))?
+        .name_panel(0, 2, "unit")?
+        .align_with(AxisRef::X, ["upper", "lower"], AlignmentOptions::both())?
+        .align_with(AxisRef::Y, ["label", "unit"], AlignmentOptions::baseline())?;
+    let layout = source.get_recipe_with_scope(CanvasRecipeScope::Layout)?;
+    assert!(layout.bindings().is_empty());
+    let RecipeFigure::Canvas(template) = layout.build()? else {
+        panic!("expected Canvas template");
+    };
+    assert_eq!(template.alignments(), source.alignments());
+    assert!(template.slots().iter().all(|slot| !slot.is_filled()));
+    template.layout_report()?;
+    let error = template
+        .clone()
+        .set_panel(0, 0, line())
+        .err()
+        .expect("aligned slot replacement must fail")
+        .to_string();
+    assert!(
+        error.contains("alignment") && error.contains("required by"),
+        "{error}"
+    );
+    let wrong = template
+        .clone()
+        .panel_named("upper", Text::new("not a plot"))?
+        .panel_named("lower", line())?;
+    let error = wrong.layout_report().unwrap_err().to_string();
+    assert!(error.contains("not an actual Plot"), "{error}");
+    let partial = template.clone().panel_named("upper", line())?;
+    let full = partial.get_recipe()?;
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("partial.toml");
+    full.write(&file)?;
+    let loaded = Recipe::read(&file)?;
+    let x = NumericValues::new("day", [0., 1., 2.]);
+    let y = NumericValues::new("value", [3., 4., 2.]);
+    let inputs = bind_numeric(&loaded, &x, &y)?;
+    let RecipeFigure::Canvas(partial) = loaded.build_with(&inputs)? else {
+        panic!("expected partially refilled Canvas");
+    };
+    assert_eq!(partial.alignments(), source.alignments());
+    let filled = partial
+        .panel_named("lower", line())?
+        .panel_named("label", Text::new("left"))?
+        .panel_named("unit", Text::new("right"))?;
+    assert_eq!(filled.alignments(), source.alignments());
+    let source_report = source.layout_report()?;
+    let report = filled.layout_report()?;
+    for name in ["upper", "lower"] {
+        let path = PanelPath::from(name);
+        assert_eq!(
+            report.rect(&RectRef::plot_area(&path))?,
+            source_report.rect(&RectRef::plot_area(&path))?
+        );
+    }
+    let error = filled
+        .clone()
+        .set_panel(0, 0, line())
+        .err()
+        .expect("aligned panel replacement must fail")
+        .to_string();
+    assert!(
+        error.contains("alignment") && error.contains("required by"),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn style_preserves_receiver_alignments_without_writing_recipe_alignments(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{AlignmentEdges, AlignmentOptions, Text};
+
+    let source = Canvas::grid(1, 2)?
+        .size(500, 240)
+        .theme(Theme::chi())
+        .panel(0, 0, line())?
+        .panel(0, 1, Text::new("note"))?
+        .align_with(
+            AxisRef::Y,
+            [(0, 0), (0, 1)],
+            AlignmentOptions::allocated(AlignmentEdges::End),
+        )?;
+    let receiver = Canvas::grid(1, 2)?
+        .size(500, 240)
+        .panel(0, 0, line())?
+        .panel(0, 1, Text::new("note"))?
+        .align_with(
+            AxisRef::Y,
+            [(0, 0), (0, 1)],
+            AlignmentOptions::allocated(AlignmentEdges::Center),
+        )?;
+    let style_recipes = [
+        source.get_recipe_with_scope(CanvasRecipeScope::Style)?,
+        source.get_recipe()?.style()?,
+    ];
+    let dir = tempfile::tempdir()?;
+    for (index, style) in style_recipes.into_iter().enumerate() {
+        let file = dir.path().join(format!("style-{index}.toml"));
+        style.write(&file)?;
+        let text = std::fs::read_to_string(&file)?;
+        assert!(!text.contains("alignments"), "{text}");
+        let applied = receiver.clone().apply_style(&style)?;
+        assert_eq!(applied.alignments(), receiver.alignments());
+    }
+    Ok(())
+}
+
+#[test]
+fn alignment_recipes_reject_invalid_axes_options_aliases_and_members() -> lichtung_plot::Result<()>
+{
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("bad.toml");
+    let prefix = r#"recipe_version = "0.5.0"
+[canvas]
+scope = "layout"
+rows = 1
+columns = 2
+panels = [{ row = 0, column = 0, name = "a" }, { row = 0, column = 1, name = "b" }]
+"#;
+    for (tail, expected) in [
+        (
+            "alignments = [{ axis = { side = \"top\", index = 0 }, panels = [\"a\", \"b\"] }]",
+            "primary x and y",
+        ),
+        (
+            "alignments = [{ axis = \"y\", panels = [\"a\", \"b\"], edges = \"baseline\" }]",
+            "baseline alignment requires primary Y and the allocated box",
+        ),
+        (
+            "alignments = [{ axis = \"x\", panels = [\"a\", [0, 0]] }]",
+            "repeats panel",
+        ),
+        (
+            "alignments = [{ axis = \"x\", panels = [[0, 0], [0, 2]] }]",
+            "no declared slot",
+        ),
+        (
+            "alignments = [{ axis = \"x\", panels = [\"a\"] }]",
+            "at least two panels",
+        ),
+    ] {
+        std::fs::write(&path, format!("{prefix}{tail}\n"))?;
+        let error = Recipe::read(&path).unwrap_err().to_string();
+        assert!(error.contains(expected), "{error}");
+    }
+    std::fs::write(
+        &path,
+        r#"recipe_version = "0.5.0"
+[canvas]
+rows = 1
+columns = 2
+panels = [
+  { row = 0, column = 0, name = "a", text = { body = "A" } },
+  { row = 0, column = 1, name = "b", text = { body = "B" } },
+]
+alignments = [{ axis = "x", panels = ["a", "b"] }]
+"#,
+    )?;
+    let error = Recipe::read(&path)?
+        .build()
+        .err()
+        .expect("non-Plot plot-area member must fail")
+        .to_string();
+    assert!(error.contains("not an actual Plot"), "{error}");
     Ok(())
 }

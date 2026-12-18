@@ -344,7 +344,11 @@ impl Canvas {
         &self,
         index: usize,
         options: AlignmentOptions,
+        allow_vacant: bool,
     ) -> Result<(), Error> {
+        if allow_vacant && self.placements.vacant(index) {
+            return Ok(());
+        }
         if options.edges == AlignmentEdges::Baseline
             && self.placements.text(index).is_none()
             && !self
@@ -401,6 +405,7 @@ impl Canvas {
         axis: AxisRef,
         panels: impl IntoIterator<Item = P>,
         options: AlignmentOptions,
+        allow_vacant: bool,
     ) -> Result<AlignmentGroup, Error> {
         if options.edges == AlignmentEdges::Baseline
             && (axis != AxisRef::Y || options.target != AlignmentBox::Allocated)
@@ -413,7 +418,7 @@ impl Canvas {
         let indices = crate::data::source::collect_source(panels.into_iter().map(|panel| {
             let panel = panel.into();
             let index = self.resolve_alignment_panel(&panel)?;
-            self.validate_alignment_member(index, options)?;
+            self.validate_alignment_member(index, options, allow_vacant)?;
             Ok(index)
         }))?;
         if indices.len() < 2 {
@@ -449,6 +454,42 @@ impl Canvas {
             options,
             panels: Arc::new(canonical),
         })
+    }
+
+    /// Install one portable recipe declaration. Layout templates retain
+    /// vacant direct slots as real members until refill; public declarations
+    /// still reject them through `prepare_alignment_group`.
+    pub(crate) fn place_recipe_alignment(
+        &mut self,
+        axis: AxisRef,
+        options: AlignmentOptions,
+        panels: Vec<PanelPath>,
+    ) -> Result<(), Error> {
+        let group = self.prepare_alignment_group(axis, panels, options, true)?;
+        self.push_alignment_group(group)
+    }
+
+    fn push_alignment_group(&mut self, group: AlignmentGroup) -> Result<(), Error> {
+        if let Some(store) = self.alignments.as_mut() {
+            if let Some(groups) = Arc::get_mut(store) {
+                crate::layout::fit::reserve_growth(groups, 1, "Canvas alignment declarations")?;
+                groups.push(group);
+            } else {
+                let capacity = store.len().checked_add(store.len().max(1)).ok_or_else(|| {
+                    Error::Render("Canvas alignment declaration capacity overflowed".into())
+                })?;
+                let mut groups = alignment_vec(capacity, "Canvas alignment declarations")?;
+                groups.extend(store.iter().cloned());
+                groups.push(group);
+                *store = Arc::new(groups);
+            }
+        } else {
+            let mut groups = Vec::new();
+            crate::layout::fit::reserve_growth(&mut groups, 1, "Canvas alignment declarations")?;
+            groups.push(group);
+            self.alignments = Some(Arc::new(groups));
+        }
+        Ok(())
     }
 
     /// Align both physical edges of the actual scientific plot areas of direct sibling Plots.
@@ -504,27 +545,8 @@ impl Canvas {
         panels: impl IntoIterator<Item = P>,
         options: AlignmentOptions,
     ) -> Result<(), Error> {
-        let group = self.prepare_alignment_group(axis, panels, options)?;
-        if let Some(store) = self.alignments.as_mut() {
-            if let Some(groups) = Arc::get_mut(store) {
-                crate::layout::fit::reserve_growth(groups, 1, "Canvas alignment declarations")?;
-                groups.push(group);
-            } else {
-                let capacity = store.len().checked_add(store.len().max(1)).ok_or_else(|| {
-                    Error::Render("Canvas alignment declaration capacity overflowed".into())
-                })?;
-                let mut groups = alignment_vec(capacity, "Canvas alignment declarations")?;
-                groups.extend(store.iter().cloned());
-                groups.push(group);
-                *store = Arc::new(groups);
-            }
-        } else {
-            let mut groups = Vec::new();
-            crate::layout::fit::reserve_growth(&mut groups, 1, "Canvas alignment declarations")?;
-            groups.push(group);
-            self.alignments = Some(Arc::new(groups));
-        }
-        Ok(())
+        let group = self.prepare_alignment_group(axis, panels, options, false)?;
+        self.push_alignment_group(group)
     }
 
     /// Borrow the declared Canvas alignment groups in declaration order.
@@ -610,7 +632,7 @@ impl Canvas {
             for panel in group.panels() {
                 crate::operation::check()?;
                 let index = self.resolve_alignment_panel(panel)?;
-                self.validate_alignment_member(index, group.options())?;
+                self.validate_alignment_member(index, group.options(), true)?;
             }
         }
         Ok(())
@@ -707,6 +729,9 @@ impl Canvas {
                 for panel in group.panels() {
                     crate::operation::check()?;
                     let index = self.resolve_alignment_panel(panel)?;
+                    if self.placements.vacant(index) {
+                        continue;
+                    }
                     if target == AlignmentBox::PlotArea
                         && !matches!(
                             slots.get(index).and_then(Option::as_ref),
@@ -721,6 +746,9 @@ impl Canvas {
                         ));
                     }
                     indices.push(index);
+                }
+                if indices.len() < 2 {
+                    continue;
                 }
                 raw[axis].push(DeclaredAlignmentBinding {
                     edges: group.edges(),
