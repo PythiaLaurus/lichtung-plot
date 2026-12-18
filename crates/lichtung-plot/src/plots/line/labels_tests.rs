@@ -67,6 +67,37 @@ fn removing_the_line_keeps_the_supplemental_row_and_its_label_pickable() -> Resu
 }
 
 #[test]
+fn repel_threshold_counts_unlabelled_points_only_while_painted() -> Result<()> {
+    use crate::{elements::ElementEdit, layout::LabelHideReason, text::LabelRepel};
+    let points = PointLayer::new(
+        NumericValues::new("x", [5.; 2]),
+        NumericValues::new("y", [5.; 2]),
+    )
+    .labels_at(
+        [None, Some("middle")],
+        PointLabels::default().repel(LabelRepel::default().max_overlaps(1)),
+    )?;
+    let plot = line().point_layer(points);
+    let root = reference(&plot)?;
+    let out = plot.render()?;
+    let suppressed = &out.layout_report()?.label_repels()[0];
+    assert_eq!(
+        suppressed.hide_reason(),
+        Some(LabelHideReason::OverlapLimit)
+    );
+    assert_eq!(
+        suppressed.conflicts()[0].reference(),
+        Some(&root.row_slot(0))
+    );
+    let edited = plot.edit_elements([root.row_slot(0)], [ElementEdit::visible(false)])?;
+    let out = edited.render()?;
+    let shown = &out.layout_report()?.label_repels()[0];
+    assert_eq!(shown.reference(), &root.row_slot(1));
+    assert!(!shown.hidden() && !out.text_metrics(shown.reference())?.is_hidden());
+    Ok(())
+}
+
+#[test]
 fn bound_labels_use_line_positions_and_only_their_own_visible_slots() -> Result<()> {
     use crate::elements::ElementRole;
     let plot = line()

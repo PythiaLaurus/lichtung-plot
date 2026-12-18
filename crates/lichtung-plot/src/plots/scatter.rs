@@ -1056,7 +1056,7 @@ pub(crate) fn measure_marks(
                 markers.vector(vector)?;
             } else {
                 for ((points, style), meta) in payload.groups.iter().zip(&payload.point_meta) {
-                    markers.native(points, style, meta, h)?;
+                    markers.native(points, style, meta, h, |_| true)?;
                 }
             }
         }

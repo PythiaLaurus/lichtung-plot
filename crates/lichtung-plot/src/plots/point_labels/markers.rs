@@ -38,6 +38,7 @@ impl Markers {
         style: &PointStyle,
         meta: &[ScatterPointMeta],
         height: f64,
+        visible: impl Fn(usize) -> bool,
     ) -> Result<()> {
         let scatter = CanonicalScatter::new(points, style, height, None)?;
         let pen = scatter
@@ -53,9 +54,13 @@ impl Markers {
                 let r = radius.value() + pen / 2.;
                 for (p, m) in points.into_iter().zip(meta) {
                     crate::operation::check()?;
+                    let slot = m.row_slot.expect("point row");
+                    if !visible(slot) {
+                        continue;
+                    }
                     let (x, y) = (p.x.value(), p.y.value());
                     self.0.push(Marker {
-                        slot: m.row_slot.expect("point row"),
+                        slot,
                         bounds: Rect::new(x - r, y - r, x + r, y + r),
                         edge: Edge::Circle(r),
                     });
@@ -64,6 +69,10 @@ impl Markers {
             CanonicalMarkers::Triangles(triangles) => {
                 for (vertices, m) in triangles.into_iter().zip(meta) {
                     crate::operation::check()?;
+                    let slot = m.row_slot.expect("point row");
+                    if !visible(slot) {
+                        continue;
+                    }
                     let [a, b, c] = vertices.map(|p| Point::new(p.x.value(), p.y.value()));
                     let mut path = BezPath::new();
                     path.move_to(a);
@@ -80,7 +89,7 @@ impl Markers {
                         );
                     }
                     self.0.push(Marker {
-                        slot: m.row_slot.expect("point row"),
+                        slot,
                         bounds: path.bounding_box(),
                         edge: Edge::Paths(vec![path]),
                     });

@@ -1695,7 +1695,18 @@ fn project(
             }
             let mut markers = super::point_labels::Markers::default();
             if group.repels() {
-                markers.native(&points, &style, &meta, h)?;
+                // Supplemental markers apply member visibility at emission,
+                // later than Scatter. Reserve only the rows it will paint.
+                let panel = context.registered.scope.source_facet_path(chart);
+                markers.native(&points, &style, &meta, h, |row| {
+                    crate::elements::primary_emit::aux_slot_visible(
+                        chart,
+                        &source.identity,
+                        panel.as_ref(),
+                        row,
+                        None,
+                    )
+                })?;
             }
             let labels = group.measure(
                 anchors,
