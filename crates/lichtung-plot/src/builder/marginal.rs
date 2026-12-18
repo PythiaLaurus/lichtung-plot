@@ -45,7 +45,8 @@ impl<K: MarginalFamily> Plot<K> {
 
     /// Replace the right density with a scientific drawing of the paired y values.
     ///
-    /// The factory receives y as `Value` and builds in (value, statistic) order.
+    /// The factory receives y as `Value`. Q-Q places the observations on its
+    /// logical y axis; other drawings use (value, statistic) order.
     /// The mounted child has physical (statistic, value) axes, including for
     /// panel-local axis edits, overlays, projection and picking.
     pub fn right(self, draw: impl IntoPanelDraw) -> Result<Plot<MappedMarginal>> {
@@ -165,7 +166,7 @@ impl Plot<MappedMarginal> {
     pub fn marginal_axes_swapped(&self, path: &PanelPath) -> bool {
         self.description
             .mounted_strip(path)
-            .is_some_and(|panel| panel.binding.axes_swapped)
+            .is_some_and(|panel| panel.axes_swapped)
     }
 
     /// Snapshot an independently owned scientific child without rerunning its draw.

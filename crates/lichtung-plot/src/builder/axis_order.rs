@@ -4,12 +4,13 @@
 
 use super::{description::AddedLayerContent, PlotDescription};
 use crate::{
-    coordinates::{Aspect, AxisRef, DataClip, Transform2D},
+    coordinates::{Aspect, AxisRef, DataClip, Orientation, Transform2D},
     elements::{
         overlay::{plot_axis_domain_kinds, AxisDomainKind},
         ElementKind,
     },
     layout::{AxisSide, Projection},
+    plots::PlotKind,
     render::backend::Point2D,
     Error, Result,
 };
@@ -73,10 +74,20 @@ impl PlotDescription {
     /// Resolve the factory's logical declarations exactly once, before applying
     /// physical panel edits. Scientific overlays are flattened at attachment.
     /// Return whether this acquisition actually exchanged the axes.
-    pub(crate) fn transpose_primary_axes(&mut self) -> Result<bool> {
-        // An extracted Right snapshot already owns physical axes and layers.
-        if self.payload.axis_order == AxisOrder::Transposed {
-            self.validate_transposition()?;
+    pub(super) fn orient_measurement(&mut self, measurement: Orientation) -> Result<bool> {
+        // Q-Q produces (theoretical, observed), unlike the usual strip
+        // convention (value, statistic). A snapshot may already be oriented.
+        let target = match (self.kind(), measurement) {
+            (PlotKind::Qq, Orientation::Vertical) => AxisOrder::Direct,
+            (PlotKind::Qq, Orientation::Horizontal) | (_, Orientation::Vertical) => {
+                AxisOrder::Transposed
+            }
+            (_, Orientation::Horizontal) => return Ok(false),
+        };
+        if self.payload.axis_order == target {
+            if target == AxisOrder::Transposed {
+                self.validate_transposition()?;
+            }
             return Ok(false);
         }
         self.transpose_primary()?;
@@ -172,11 +183,20 @@ fn transpose_layer(layer: &mut crate::elements::AuthoredLayer) -> Result<()> {
     swap(&mut layer.x1, &mut layer.y1);
     for element in &mut layer.elements {
         check_clip(element.clip.as_ref())?;
-        check_transform(element.transform.as_ref())?;
         if let Some(((x, y), transform)) = &mut element.at {
             check_transform(Some(transform))?;
             swap(x, y);
         }
+        // A native rule or band spans the panel on its non-data axis.
+        // Rebuild that blend from the exchanged geometry, never a custom one.
+        if let ElementKind::Guide { guide } = &mut element.kind {
+            if element.transform.as_ref() == Some(&guide.default_transform()) {
+                guide.transpose_axes();
+                element.transform = Some(guide.default_transform());
+                continue;
+            }
+        }
+        check_transform(element.transform.as_ref())?;
         match &mut element.kind {
             ElementKind::Point { x, y } | ElementKind::Line { x, y } => swap(x, y),
             ElementKind::Segment { x0, y0, x1, y1 } => {

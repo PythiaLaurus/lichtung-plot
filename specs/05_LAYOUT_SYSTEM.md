@@ -2870,9 +2870,13 @@ publication never run the factory. [Full recipes](09_DATA_ADAPTERS.md#marginal-f
 retain independent Plot and projected Recipe declarations. A function
 fails at its actual `marginal.joint.draw`, `marginal.top.draw` or `marginal.right.draw` path.
 
-Strip factories author logical (value, statistic) coordinates. On Right, exchange
-the primary axis declarations, including titles, windows, directions and
-tick requests. Keep producer ordering, statistical inputs, bins and member
+Strip factories normally author logical (value, statistic) coordinates.
+Q-Q instead produces (theoretical normal quantile, observed value): keep
+that order on Right and transpose it on Top and in univariate Matrix cells.
+Joint and bivariate Matrix cells retain the declared order. Compare the
+snapshot's current order with the required order before exchanging primary
+axis declarations, including titles, windows, directions and tick requests.
+Keep producer ordering, statistical inputs, bins and member
 identities logical. Map trained extents, range policies and mark coordinates
 to physical axes before layout and projection; invert the mapping for
 reducers or clipping in logical coordinates. Never transform rendered pages,

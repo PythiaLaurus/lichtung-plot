@@ -2082,18 +2082,7 @@ impl Element {
     /// A numeric reference line or band. Missing style fields resolve on the receiving plot.
     #[must_use]
     pub fn guide(guide: crate::elements::GuideSpec) -> Self {
-        let transform = match guide.geometry() {
-            crate::elements::GuideGeometry::Horizontal { .. }
-            | crate::elements::GuideGeometry::YBand { .. } => {
-                Transform2D::blend(Transform2D::panel(), Transform2D::data())
-            }
-            crate::elements::GuideGeometry::Vertical { .. }
-            | crate::elements::GuideGeometry::XBand { .. } => {
-                Transform2D::blend(Transform2D::data(), Transform2D::panel())
-            }
-            _ => Ok(Transform2D::data()),
-        }
-        .expect("data and panel axes are separable");
+        let transform = guide.default_transform();
         Self::new(ElementKind::Guide {
             guide: Box::new(guide),
         })

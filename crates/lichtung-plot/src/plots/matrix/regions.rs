@@ -266,8 +266,9 @@ fn mount(
             "Matrix requires a single scientific child area".into(),
         ));
     }
-    child.validate_value_alignment()?;
-    let mut cell = Cell::acquire(child, input, previous)?;
+    let measurement =
+        (input == Input::Value).then_some(crate::coordinates::Orientation::Horizontal);
+    let mut cell = Cell::acquire(child, input, measurement, previous)?;
     chart.install_region_insets(path, &mut cell.child)?;
     Ok(cell)
 }

@@ -248,13 +248,13 @@ drawings at `PanelPath.root().marginal(region)`. Choose `MarginalRegion.JOINT`,
 `MarginalRegion.TOP` or `MarginalRegion.RIGHT`.
 Joint receives paired X/Y; Top receives paired x as `Value` and Right receives
 paired y as `Value`. Functions read that projection through `s.x`/`s.y` or
-`s.value`; an existing `Plot` keeps its own rows. Top/Right factories author
-logical `(value, statistic)` axes, while Right is mounted on physical
-`(statistic, value)` axes, so
-`axis_in("x", target=right, ...)` edits its statistic axis. `get_panel(path)`
-returns a detached snapshot. A Right snapshot already has physical `(statistic, value)`
-axes; its standalone Full recipe records `axis_order = "transposed"`, and reading or
-remounting it does not swap axes or layers again. A detached projected `xy`/`samples`
+`s.value`; an existing `Plot` keeps its own rows. On Right, physical X is the
+statistic, so `axis_in("x", target=right, ...)` edits the theoretical normal
+quantiles for `right=lp.qq`. Observations run vertically on Right and
+horizontally on Top and in univariate Matrix cells. `get_panel(path)` returns
+a detached snapshot with physical axes. Its Full recipe records
+`axis_order = "transposed"` when needed (e.g. a Right histogram or a Top Q-Q plot).
+Remounting on the same side preserves axes and layers. A detached projected `xy`/`samples`
 recipe keeps non-contiguous `row_slots` and original column slots/IDs (`row_slots` still
 expects original-length columns); declarations that are not portable, such as callback
 formatters, fail capture with their actual reason. Export the parent when new data must

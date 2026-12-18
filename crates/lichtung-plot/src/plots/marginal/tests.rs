@@ -291,6 +291,35 @@ fn right_bin_has_physical_count_x_and_joint_y_after_rebinding_both_strips() -> c
 }
 
 #[test]
+fn qq_observations_hit_on_the_shared_measurement_axes() -> crate::Result<()> {
+    let qq = |s: &PanelData| Ok(Plot::qq(s.value()?));
+    let frame = Plot::marginal(
+        N::new("x", [12., 11., 13.]),
+        N::new("y", [101., 103., 102.]),
+    )
+    .source_rows(SourceRows::new([7, 8, 9])?)
+    .top(qq)?
+    .right(qq)?
+    .x_limits(10., 14.)
+    .y_limits(100., 104.)
+    .size(1200, 900)
+    .render_for_picking()?;
+    // The median's theoretical normal quantile is zero on both strips.
+    for (region, position, id) in [
+        (MarginalRegion::Top, (12., 0.), 7),
+        (MarginalRegion::Right, (0., 102.), 9),
+    ] {
+        let path = PanelPath::root().marginal(region);
+        let point = frame.project_in(&path, position)?.unwrap();
+        assert!(frame.hit_test(point)?.iter().any(|hit| hit.panel() == &path
+            && hit
+                .source_rows()
+                .is_some_and(|rows| rows.as_slice() == [id])));
+    }
+    Ok(())
+}
+
+#[test]
 fn primary_row_edits_follow_the_strip_into_its_snapshot() -> crate::Result<()> {
     use crate::elements::{ElementEdit, ElementQuery, LayerSlot};
     let points = Plot::scatter(N::new("v", [2., 3., 4.]), N::new("s", [55., 60., 72.]))

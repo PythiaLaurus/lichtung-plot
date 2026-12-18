@@ -2,6 +2,7 @@
 
 use super::PlotDescription;
 use crate::{
+    coordinates::Orientation,
     data::InstanceId,
     elements::{
         model::{ElementEditValue, LocalEditRecord, OverrideKey},
@@ -86,6 +87,8 @@ impl PlotDescription {
 pub(crate) struct MountedPanel<D> {
     pub(crate) binding: D,
     pub(crate) child: PlotDescription,
+    /// Exchange performed on this acquisition, not the child's final order.
+    pub(crate) axes_swapped: bool,
     pub(crate) identity: InstanceId,
     // Only edits installed by the parent survive regeneration. The draw
     // supplies its own axes, layers and theme afresh on every binding.
@@ -237,8 +240,14 @@ impl<D> MountedPanel<D> {
     pub(crate) fn acquire(
         mut child: PlotDescription,
         binding: D,
+        measurement: Option<Orientation>,
         previous: Option<&Self>,
     ) -> Result<Self> {
+        child.validate_value_alignment()?;
+        let axes_swapped = match measurement {
+            Some(axis) => child.orient_measurement(axis)?,
+            None => false,
+        };
         let mut overlays = Vec::new();
         let mut axis_edits = 0;
         let mut theme_edited = false;
@@ -269,6 +278,7 @@ impl<D> MountedPanel<D> {
             theme_edited,
             binding,
             child,
+            axes_swapped,
             identity: InstanceId::new(),
         })
     }

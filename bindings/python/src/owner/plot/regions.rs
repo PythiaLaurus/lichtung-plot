@@ -125,13 +125,25 @@ impl PlotRoots {
         &mut self,
         plot: &Plot<MappedMarginal>,
         path: PanelPath,
-        mut child: Self,
+        child: Self,
         inputs: InputRoots,
         factory: Option<Py<CallbackHolder>>,
     ) -> PyResult<()> {
-        // A detached Right may already have physical axes. Follow the actual
-        // acquisition before merging the host's physical controls.
-        if plot.marginal_axes_swapped(&path) {
+        let swapped = plot.marginal_axes_swapped(&path);
+        self.replace_region(path, child, inputs, factory, swapped)
+    }
+
+    pub(super) fn replace_region(
+        &mut self,
+        path: PanelPath,
+        mut child: Self,
+        inputs: InputRoots,
+        factory: Option<Py<CallbackHolder>>,
+        axes_swapped: bool,
+    ) -> PyResult<()> {
+        // Follow the actual acquisition (including detached snapshots)
+        // before merging the host's physical controls.
+        if axes_swapped {
             use CallbackSlot as C;
             for (x, y) in [
                 (C::XFormat, C::YFormat),
@@ -141,17 +153,14 @@ impl PlotRoots {
             ] {
                 child.root.slots.swap(x.index(), y.index());
             }
+            for entry in &mut child.root.axis_scale_overrides {
+                entry.axis = match entry.axis {
+                    AxisRef::X => AxisRef::Y,
+                    AxisRef::Y => AxisRef::X,
+                    _ => continue,
+                };
+            }
         }
-        self.replace_region(path, child, inputs, factory)
-    }
-
-    pub(super) fn replace_region(
-        &mut self,
-        path: PanelPath,
-        mut child: Self,
-        inputs: InputRoots,
-        factory: Option<Py<CallbackHolder>>,
-    ) -> PyResult<()> {
         if let Some(old) = self.roots_at_mut(&path)? {
             child.root.host_axes = old.host_axes.take();
         }

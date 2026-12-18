@@ -143,15 +143,15 @@ Use `Plot::marginal(x, y).joint(center)?.top(top)?.right(right)?` to replace the
 three drawings. Select a region by path, for example
 `PanelPath::root().marginal(MarginalRegion::Right)`.
 A projected function receives the paired rows in input order; Joint gets `X` and `Y`,
-Top gets paired x as `Value`, and Right gets paired y as `Value`. Top/Right factories
-author logical `(value, statistic)` axes; Right is mounted on physical
-`(statistic, value)` axes, so `axis_in` edits the statistic with physical X and the
-measurement with physical Y.
+Top gets paired x as `Value`, and Right gets paired y as `Value`. On Right,
+`axis_in` edits the statistic with physical X and the measurement with physical Y.
+For Q-Q, these are the theoretical normal quantiles and the observations.
+Top and univariate Matrix cells put the observations on physical X.
 Parent `source_rows`/`hue`/`group` edits regenerate projected draws; an existing `Plot`
 used as a region keeps its own rows and observations. `get_panel` snapshots an explicitly
-mounted child with its local edits and callbacks. The Right snapshot already has physical
-`(statistic, value)` axes; its standalone Full recipe records `axis_order = "transposed"`,
-and reading or remounting it does not swap the axes or layers again. A detached projected
+mounted child with its local edits and callbacks. A standalone Full recipe records
+`axis_order = "transposed"` when needed (e.g. a Right histogram or a Top Q-Q plot).
+Remounting on the same side preserves the physical axes and layers. A detached projected
 `xy`/`samples` recipe keeps non-contiguous `row_slots` and its original column slots/IDs
 (for example `row_slots = [0, 2]` when one paired row is excluded); binding still expects
 the original-length columns and rejects out-of-range slots. If a captured declaration is

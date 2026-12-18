@@ -2,6 +2,7 @@
 
 use crate::{
     builder::PlotDescription,
+    coordinates::Orientation,
     data::{source::RowSourceContext, DataRole, PanelData, PanelDraw, PanelInputs, PlotData},
     input::PlotInput,
     layout::{ComponentAddress, MarginalRegion, PanelPath},
@@ -81,7 +82,6 @@ impl MarginalStrip {
 pub(crate) struct StripBinding {
     pub(crate) strip: MarginalStrip,
     pub(crate) draw: PanelDraw,
-    pub(crate) axes_swapped: bool,
 }
 
 pub(crate) type StripPanel = crate::builder::mount::MountedPanel<StripBinding>;
@@ -109,26 +109,21 @@ impl StripPanel {
                 error
             })
         };
-        let mut child = draw.generate(project)?.into_description();
+        let child = draw.generate(project)?.into_description();
         if !child.is_single_scientific_area() {
             return Err(Error::Data(
                 format!("{} requires a child with one scientific area", strip.name()).into(),
             ));
         }
-        child
-            .validate_value_alignment()
-            .map_err(|e| e.with_prefix(strip.name()))?;
-        let axes_swapped = strip == MarginalStrip::Right
-            && child
-                .transpose_primary_axes()
-                .map_err(|e| e.with_prefix(strip.name()))?;
+        let measurement = match strip {
+            MarginalStrip::Top => Some(Orientation::Horizontal),
+            MarginalStrip::Right => Some(Orientation::Vertical),
+            MarginalStrip::Joint => None,
+        };
         let mut panel = Self::acquire(
             child,
-            StripBinding {
-                strip,
-                draw,
-                axes_swapped,
-            },
+            StripBinding { strip, draw },
+            measurement,
             chart.payload.strips[strip.slot()].as_deref(),
         )
         .map_err(|e| e.with_prefix(strip.name()))?;

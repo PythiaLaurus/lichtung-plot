@@ -201,11 +201,11 @@ except lp.DataError as error:
 `PanelPath.root().marginal(region)` 挂载区域画法。`region` 取 `MarginalRegion.JOINT`、
 `MarginalRegion.TOP` 或 `MarginalRegion.RIGHT`。
 Joint 接收成对 X／Y；Top 取成对 x 作为 `Value`，Right 取成对 y 作为 `Value`。
-函数通过 `s.x`／`s.y` 或 `s.value` 读取该投影；已有 `Plot` 保留自己的行。Top／Right 工厂
-按逻辑 `(value, statistic)` 轴编写，而 Right 挂载在物理 `(statistic, value)` 轴上，因此
-`axis_in("x", target=right, ...)` 编辑其统计量轴。`get_panel(path)` 返回独立快照。
-Right 快照已拥有物理 `(statistic, value)` 轴；其独立 Full 配方记录
-`axis_order = "transposed"`，读取或再次挂载时不会再次交换轴或图层。独立捕获的投影
+函数通过 `s.x`／`s.y` 或 `s.value` 读取该投影；已有 `Plot` 保留自己的行。Right 的物理 X 是
+统计量轴，因此对 `right=lp.qq`，`axis_in("x", target=right, ...)` 编辑理论正态分位数轴。
+观测值在 Right 沿纵轴排列，在 Top 和 Matrix 单变量格沿横轴排列。`get_panel(path)` 返回
+已采用物理轴的独立快照。独立 Full 配方仅在转轴时记录 `axis_order = "transposed"`，
+例如 Right 直方图或 Top Q-Q 图。同侧重挂保留物理轴和图层。独立捕获的投影
 `xy`／`samples` 配方保留非连续 `row_slots` 与原始列槽／标识（`row_slots` 仍要求原始长度
 的列）；回调格式器等无法移植的声明会按实际原因拒绝捕获。若要让新数据重新计算成对成员，
 请导出父图。`theme_in(None, target=path)` 清除显式槽位。

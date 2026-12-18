@@ -797,8 +797,9 @@ The ndarray and Polars `Marginal` and `MappedMarginal` adapters accept
 `MappedMarginal`. Pass an adapter or core `PanelDraw`, a bare panel function,
 or a native `Plot` by value or reference. Named fields bind once before the
 paired selection; only the parent can supply observation IDs. Joint receives
-`X` and `Y`, Top receives `Value = x`, and Right receives `Value = y` and
-transposes the child axes.
+`X` and `Y`, Top receives `Value = x`, and Right receives `Value = y`.
+The measurement is horizontal on Top and vertical on Right, including
+the observed values of a Q-Q plot.
 
 Changing `source_rows`, `hue` or `group` regenerates projected children
 synchronously and preserves independent drawings. `panel_draw(region)`
@@ -1801,13 +1802,16 @@ of `joint`, `top`, `right`, each with one logical `draw`. Rebuilding returns
   without executing it or substituting its last result.
 
 Mount the logical drawing once, then apply physical parent controls.
-The Right child returned by `get_panel` is already transposed. Its standalone
-Full Plot records `axis_order = "transposed"`. The default `"direct"` is
+The child returned by `get_panel` already has physical axes. Its standalone
+Full Plot records `axis_order = "transposed"` for a transposed producer
+(e.g. a Right histogram or a Top or univariate Matrix Q-Q plot).
+The default `"direct"` (including a Right Q-Q plot) is
 omitted on capture. The order maps logical scientific coordinates to physical
 axes; it does not permute the inputs, reducer, or record IDs. Axis declarations,
 windows, labels and authored geometry are already physical. Scientific layers
 carry their own order. Reading the snapshot or mounting it as an independent
-Right `draw.plot` must not exchange axes or layers again. Transposition requires
+`draw.plot` with the same orientation must not exchange axes or layers again.
+Moving Q-Q between Top and Right exchanges them once. Transposition requires
 one Cartesian pair of numeric primary axes, without secondary or floating
 axes, coordinate grids or a projected window.
 

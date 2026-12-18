@@ -196,6 +196,20 @@ pub struct GuideSpec {
 }
 
 impl GuideSpec {
+    pub(crate) fn default_transform(&self) -> crate::coordinates::Transform2D {
+        use crate::coordinates::Transform2D;
+        match self.geometry {
+            GuideGeometry::Horizontal { .. } | GuideGeometry::YBand { .. } => {
+                Transform2D::blend(Transform2D::panel(), Transform2D::data())
+            }
+            GuideGeometry::Vertical { .. } | GuideGeometry::XBand { .. } => {
+                Transform2D::blend(Transform2D::data(), Transform2D::panel())
+            }
+            _ => Ok(Transform2D::data()),
+        }
+        .expect("data and panel axes are separable")
+    }
+
     pub(crate) fn transpose_axes(&mut self) {
         use GuideGeometry as G;
         let swap = |(x, y)| (y, x);

@@ -82,14 +82,14 @@ impl PlotRoots {
             NativePlot::MappedMatrix(c) => c
                 .native
                 .matrix_occurrences()
-                .map(|(path, id, _)| (path, id))
+                .map(|(path, id, ..)| (path, id))
                 .collect(),
             _ => HashMap::new(),
         };
         let mut changed = HashMap::new();
-        for (path, id, draw) in plot.matrix_occurrences() {
+        for (path, id, draw, swapped) in plot.matrix_occurrences() {
             if previous.remove(&path) != Some(id) {
-                changed.insert(path, draw);
+                changed.insert(path, (draw, swapped));
             }
         }
         if !previous.is_empty() || !changed.is_empty() {
@@ -101,15 +101,15 @@ impl PlotRoots {
         }
         for event in events {
             let (path, roots, inputs, _) = event.into_region();
-            if !matches!(changed.remove(&path), Some(Some(d)) if d.kind() == PanelDrawKind::Function)
-            {
-                return Err(crate::data_error("unexpected Matrix draw event"));
-            }
-            self.replace_region(path, roots, inputs, None)?;
+            let swapped = match changed.remove(&path) {
+                Some((Some(draw), swapped)) if draw.kind() == PanelDrawKind::Function => swapped,
+                _ => return Err(crate::data_error("unexpected Matrix draw event")),
+            };
+            self.replace_region(path, roots, inputs, None, swapped)?;
         }
-        for (path, draw) in changed {
+        for (path, (draw, swapped)) in changed {
             let (roots, inputs) = self.matrix_draws.acquire(py, draw)?;
-            self.replace_region(path, roots, inputs, None)?;
+            self.replace_region(path, roots, inputs, None, swapped)?;
         }
         Ok(())
     }

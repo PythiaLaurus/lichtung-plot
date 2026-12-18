@@ -128,12 +128,12 @@ Marginal 让这些视图共同对应成对的合成实验输入及其单位。�
 用 `Plot::marginal(x, y).joint(center)?.top(top)?.right(right)?` 分别替换三个区域的画法。
 按路径选区，例如 `PanelPath::root().marginal(MarginalRegion::Right)`。
 按投影传入的函数会按输入顺序接收成对行：Joint 取 `X` 与 `Y`，Top 取成对 x 作为 `Value`，
-Right 取成对 y 作为 `Value`。Top／Right 工厂按逻辑 `(value, statistic)` 轴编写；Right 挂载在
-物理 `(statistic, value)` 轴上，因此 `axis_in` 用物理 X 编辑统计量轴、用物理 Y 编辑测量轴。
+Right 取成对 y 作为 `Value`。在 Right 上，`axis_in` 用物理 X 编辑统计量轴、用物理 Y 编辑
+测量轴。对 Q-Q 图，这两轴分别是理论正态分位数和观测值。Top 和 Matrix 单变量格则把观测值放在物理 X 轴上。
 父图修改 `source_rows`／`hue`／`group` 会重建投影画法；作为区域使用的已有 `Plot`
-保留自己的行与观测。`get_panel` 快照显式挂载的子图及其局部编辑和回调。Right 快照已拥有
-物理 `(statistic, value)` 轴；其独立 Full 配方记录 `axis_order = "transposed"`，读取或
-再次挂载时不会再次交换轴或图层。独立捕获的投影 `xy`／`samples` 配方保留非连续
+保留自己的行与观测。`get_panel` 快照显式挂载的子图及其局部编辑和回调。独立 Full 配方
+仅在转轴时记录 `axis_order = "transposed"`，例如 Right 直方图或 Top Q-Q 图。
+同侧重挂保留物理轴和图层。独立捕获的投影 `xy`／`samples` 配方保留非连续
 `row_slots`（例如剔除一个成对行后的 `row_slots = [0, 2]`）以及原始列槽与标识；换绑仍须
 提供原始长度的列，并拒绝越界槽位。若捕获内容含不可移植声明，会报告其实际原因。若希望
 从新数据重新计算成对成员，请导出父图。

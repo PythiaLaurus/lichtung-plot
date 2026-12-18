@@ -379,10 +379,11 @@ impl AuthoredElementsSnapshot {
             };
             if let Some(guide) = entry.guide() {
                 use crate::layout::{MarginalRegion, PanelStep};
-                // The original guide projection on a Marginal is the joint
-                // scatter, not either density strip with a different domain.
+                // Only the parent's own guides default to Joint. A mounted
+                // child owns its guides in the strip's physical projection.
                 if !guide.matches_destination(source, facet_cell)
-                    || (raw_layer.facet_target.is_none()
+                    || (source.kind() == crate::plots::PlotKind::Marginal
+                        && raw_layer.facet_target.is_none()
                         && matches!(
                             active_panel.steps().last(),
                             Some(PanelStep::Marginal(

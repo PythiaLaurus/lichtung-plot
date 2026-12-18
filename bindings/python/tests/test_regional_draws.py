@@ -37,6 +37,27 @@ def test_detached_right_keeps_parent_axis_callback_but_releases_factory():
     assert formatter() is None
 
 
+def test_qq_diagonal_keeps_observation_formatter_on_x_when_remounted_on_top():
+    frame = pytest.importorskip("pandas").DataFrame({"a": [11., 13., 12.], "b": [2., 1., 4.]})
+
+    def tick(ctx):
+        return ctx.format_builtin()
+
+    pin = weakref.ref(tick)
+    qq = lp.qq(value=frame["a"]).y_tick_format(lp.NumericFormat.value_function(tick))
+    matrix = lp.matrix(frame, variables=lp.cols["a", "b"], diagonal=qq)
+    cell = matrix.get_panel(PanelPath.root().matrix("a", "a"))
+    chart = lp.marginal(frame, x="a", y="b", top=cell)
+    top = chart.get_panel(PanelPath.root().marginal(MarginalRegion.TOP))
+    del tick, qq, matrix, cell, chart
+    top.y_tick_format(None)
+    gc.collect()
+    assert pin() is not None
+    top.x_tick_format(None)
+    gc.collect()
+    assert pin() is None
+
+
 def test_matrix_empty_rule_outlives_retired_cell_and_runs_again():
     frame = pytest.importorskip("pandas").DataFrame({7: [0., 2., 1.], "7": [2., 1., 4.]})
     ticks = []

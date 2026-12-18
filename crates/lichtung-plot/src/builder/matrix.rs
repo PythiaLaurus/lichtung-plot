@@ -114,11 +114,12 @@ impl Plot<MappedMatrix> {
         self.regions().rules.draws()
     }
 
-    /// Actual mounts, their birth identities and the selected declarations.
+    /// Actual mounts, birth identities, selected declarations and whether
+    /// acquisition exchanged the axes of each declaration.
     #[doc(hidden)]
     pub fn matrix_occurrences(
         &self,
-    ) -> impl Iterator<Item = (PanelPath, &InstanceId, Option<&PanelDraw>)> {
+    ) -> impl Iterator<Item = (PanelPath, &InstanceId, Option<&PanelDraw>, bool)> {
         let grid = self.description.matrix_variables().expect("Matrix");
         let regions = self.regions();
         regions.cells.iter().map(move |(&(y, x), cell)| {
@@ -128,6 +129,7 @@ impl Plot<MappedMatrix> {
                 PanelPath::root().matrix(a, b),
                 &cell.identity,
                 regions.rules.panel_draw(grid, row, x),
+                cell.axes_swapped,
             )
         })
     }
