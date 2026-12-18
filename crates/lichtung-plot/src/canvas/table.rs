@@ -300,8 +300,11 @@ impl TableSource {
         let PlotInput::Table(data) = plot.input_ref() else {
             unreachable!("table input")
         };
-        if parent.is_some() {
-            // Canvas owns its outer paper and padding, not each individual panel.
+        if data.standalone_cell {
+            theme.surfaces.canvas_root = crate::Color::TRANSPARENT;
+        }
+        if parent.is_some() || data.standalone_cell {
+            // Only an independent table owns outer paper and padding.
             theme.composition = theme
                 .composition
                 .clone()

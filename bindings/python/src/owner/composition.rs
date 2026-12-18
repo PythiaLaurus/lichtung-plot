@@ -74,6 +74,11 @@ fn native_content(
     snapshot_guide!(crate::values::PyLegendGroup);
     snapshot_guide!(crate::values::PyLegendEntry);
     snapshot_guide!(crate::values::PyLegendSymbol);
+    if let Ok(cell) = value.cast::<crate::values::table::PyCell>() {
+        let source =
+            CompositionSource::try_from(&cell.get().native).map_err(crate::native_error)?;
+        return Ok(Some((source, Vec::new())));
+    }
     if let Ok(text) = value.extract::<PyRef<'_, crate::values::PyText>>() {
         let source =
             CompositionSource::try_from(text.native.clone()).map_err(crate::native_error)?;

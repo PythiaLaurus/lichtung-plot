@@ -98,3 +98,37 @@ fn cell_hits_follow_the_winning_edge_and_span_while_holes_reveal_nested_ink() ->
     }
     Ok(())
 }
+
+#[test]
+fn detached_cell_fills_its_new_box_without_bringing_neighboring_tracks_or_paper() -> Result<()> {
+    use lichtung_plot::composition::{CompositionPlan, Placement};
+
+    let table = Plot::table_columns([TableColumn::new("sample", [11, 19])?])?;
+    let source = table.cell(1, 0)?.span(2, 3)?.display("");
+    let fill = CellStyle::new().fill(Paint::from(Color::hex("#114488")?));
+    let area = (70., 40., 190., 100.);
+    let plan = CompositionPlan::new(
+        Plot::drawing().size(400, 300),
+        [
+            Placement::boxed(source.clone().style(fill), area)?,
+            Placement::boxed(&source, area)?,
+        ],
+    )?;
+    let frame = plan.render_for_picking()?;
+    // An unpainted cell must not cover the lower one with table paper.
+    for point in [(71., 41.), (259., 139.)] {
+        let hits = frame.hit_test(point)?;
+        let [hit] = hits.as_slice() else {
+            panic!("expected one painted cell at {point:?}")
+        };
+        assert_eq!(hit.placement_index(), Some(0));
+        let mounted = hit.cell().unwrap();
+        assert_eq!(mounted.row_slot(), Some(0));
+        assert_eq!(mounted.cell().source_slot(), Some(1));
+        assert_eq!(mounted.cell().value(), source.value());
+        assert_eq!(mounted.cell().source(), source.source());
+        assert_eq!(mounted.cell().get_span(), (1, 1));
+    }
+    assert_eq!(source.get_span(), (2, 3));
+    Ok(())
+}

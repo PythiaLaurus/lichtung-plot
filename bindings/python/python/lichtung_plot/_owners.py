@@ -124,7 +124,7 @@ from ._native import (
 _NativePanelInput: TypeAlias = (
     Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement
     | Text | _native.TextPanel | _native.Axis | _native.Ticks | _native.Legend | _native.LegendGroup
-    | _native.LegendEntry | _native.LegendSymbol
+    | _native.LegendEntry | _native.LegendSymbol | _native.Cell
 )
 _LegendContentGroups: TypeAlias = LegendGroup | Sequence[LegendGroup]
 _LegendEdits: TypeAlias = LegendEdit | Sequence[LegendEdit]
@@ -4385,7 +4385,8 @@ class Canvas(_Elements):
         time axis, coordinates.Ticks for a major or minor tick band,
         guides.Legend to move a legend, guides.LegendGroup for independent keys,
         or guides.LegendEntry / guides.LegendSymbol for one authored key or
-        symbol. A bare string names a local image when used as item content.
+        symbol. A Cell fills one allocation with its own value, optional
+        display and style. A bare string names a local image as item content.
         """
         if type(row) is Placement:
             if (column is not None or plot is not None

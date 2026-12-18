@@ -7213,7 +7213,7 @@ class CancelToken:
     def is_cancelled(self) -> bool: ...
 
 _ComposeSource: TypeAlias = (
-    _Canvas | _Plot | ImageAsset | Output | Composite | Text | TextPanel | Axis | Ticks
+    _Canvas | _Plot | Cell | ImageAsset | Output | Composite | Text | TextPanel | Axis | Ticks
     | Legend | LegendGroup | LegendEntry | LegendSymbol
     | Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement | ElementRef
     | str | PathLike[str] | PathLike[bytes]

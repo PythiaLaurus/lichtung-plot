@@ -266,6 +266,11 @@ fn plain_panel_content(
             PanelContent::try_from(&drawn.native).map_err(crate::native_error)?,
             Vec::new(),
         ))
+    } else if let Ok(cell) = content.cast::<values::table::PyCell>() {
+        Ok((
+            PanelContent::try_from(&cell.get().native).map_err(crate::native_error)?,
+            Vec::new(),
+        ))
     } else if let Ok(text) = content.extract::<PyRef<'_, values::PyText>>() {
         Ok((
             PanelContent::try_from(&text.native).map_err(crate::native_error)?,

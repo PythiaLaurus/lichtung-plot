@@ -68,6 +68,19 @@ impl Plot {
     }
 }
 
+impl Cell {
+    /// A copied cell owns its value and appearance. Its old span belongs to
+    /// the source grid, while the new cell fills exactly its own allocation.
+    pub(crate) fn into_component_table(self) -> Result<Plot<Table>> {
+        let fill = TrackSize::weight(1.)?;
+        let mut table = Plot::table([[self.span(1, 1)?]])?
+            .column_track(0, fill)?
+            .row_track(0, fill)?;
+        table.table_mut().standalone_cell = true;
+        Ok(table)
+    }
+}
+
 impl Plot<Table> {
     fn table_data(&self) -> &TableData {
         let PlotInput::Table(data) = self.description.input_ref() else {

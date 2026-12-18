@@ -98,6 +98,20 @@ impl From<PanelProse> for PanelContent {
     }
 }
 
+impl TryFrom<crate::plots::Cell> for PanelContent {
+    type Error = Error;
+    fn try_from(cell: crate::plots::Cell) -> crate::Result<Self> {
+        Ok(cell.into_component_table()?.into())
+    }
+}
+
+impl TryFrom<&crate::plots::Cell> for PanelContent {
+    type Error = Error;
+    fn try_from(cell: &crate::plots::Cell) -> crate::Result<Self> {
+        Self::try_from(cell.clone())
+    }
+}
+
 impl TryFrom<crate::Text> for PanelContent {
     type Error = Error;
 

@@ -22,7 +22,7 @@ ImageRendering: _TypeAlias = _Literal["auto", "crisp-edges"]
 PositionInput: _TypeAlias = str | ObjectPosition | tuple[_PositionComponent | float, _PositionComponent | float]
 
 if _TYPE_CHECKING:
-    from ._native import Element as _Element, Layer as _Layer, Text as _Text, TextPanel as _TextPanel
+    from ._native import Cell as _Cell, Element as _Element, Layer as _Layer, Text as _Text, TextPanel as _TextPanel
     from .coordinates import Axis as _Axis, AxisRef as _AxisRef, Ticks as _Ticks
     _AxisInput: _TypeAlias = _Literal["x", "y"] | _AxisRef
     from .guides import (
@@ -40,7 +40,7 @@ if _TYPE_CHECKING:
     )
     _PlacementSource: _TypeAlias = (
         _Canvas | _Plot | _Output | Composite | ImageAsset | _Text | _TextPanel | _Axis | _Ticks
-        | _Legend | _LegendGroup | _LegendEntry | _LegendSymbol
+        | _Legend | _LegendGroup | _LegendEntry | _LegendSymbol | _Cell
         | _Layer | _Element | _Path2D | _Polygon | _MultiPolygon | _Geometry2D
         | _DrawnElement
         | str | _PathLike[str] | _PathLike[bytes]

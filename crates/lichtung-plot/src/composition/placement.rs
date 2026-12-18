@@ -603,6 +603,20 @@ impl From<&TextPanel> for CompositionSource {
         Self::from(text.clone())
     }
 }
+impl TryFrom<crate::plots::Cell> for CompositionSource {
+    type Error = Error;
+    fn try_from(cell: crate::plots::Cell) -> crate::Result<Self> {
+        Ok(cell.into_component_table()?.into())
+    }
+}
+
+impl TryFrom<&crate::plots::Cell> for CompositionSource {
+    type Error = Error;
+    fn try_from(cell: &crate::plots::Cell) -> crate::Result<Self> {
+        Self::try_from(cell.clone())
+    }
+}
+
 impl TryFrom<crate::Text> for CompositionSource {
     type Error = Error;
     fn try_from(text: crate::Text) -> Result<Self> {

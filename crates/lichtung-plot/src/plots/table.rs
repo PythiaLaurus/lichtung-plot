@@ -266,6 +266,8 @@ pub(crate) struct ColumnAlignment {
 
 #[derive(Debug, Clone)]
 pub(crate) struct TableData {
+    /// A detached cell has no enclosing table paper or outer margin.
+    pub(crate) standalone_cell: bool,
     pub(crate) alignment: Option<Arc<ColumnAlignment>>,
     pub(crate) shape: Position,
     body: Body,
@@ -285,6 +287,7 @@ impl TableData {
             ));
         }
         Ok(Self {
+            standalone_cell: false,
             alignment: None,
             shape: (rows, columns),
             body: Body::Rows(Arc::default()),

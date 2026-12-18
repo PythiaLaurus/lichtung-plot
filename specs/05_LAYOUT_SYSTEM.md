@@ -5846,6 +5846,15 @@ owns its body paint and prose; the report includes no synthetic plot area
 or per-cell data dump. Canvas supplies the outer allocation and inherited
 theme; an explicit table theme still owns its text.
 
+Rust accepts owned and borrowed `plots::Cell` directly in a Canvas panel
+and as a composition source. Python takes `Cell` at the same boundaries.
+Mount one body anchor using the existing table grid and give it the entire
+assigned rectangle. Preserve the scalar, validity, source, explicit display,
+padding and cell style. Its former span, neighboring cells, table-level
+styles and column formatter do not travel with it. The source Cell is
+unchanged. An independent cell adds neither outer paper nor root padding;
+only its own paint can cover underlying content.
+
 Rust `render_for_picking()` registers one layout owner per actual anchor.
 `Hit::cell()` returns an `elements::CellHit`. `Hit::panel()` and
 `Hit::placement_index()` identify the mounted table, including nested and
