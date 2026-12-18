@@ -70,7 +70,7 @@ fn span(
 #[derive(Default)]
 pub(crate) struct SpanAxis {
     units: Option<Units>,
-    literal: Option<String>,
+    literal: crate::orchestrator::registration::SharedUnit,
 }
 
 impl SpanAxis {
@@ -119,26 +119,11 @@ impl SpanAxis {
                 .into(),
             ));
         }
-        if let Some(text) = options
-            .format
-            .as_ref()
-            .and_then(|f| f.unit_reference())
-            .filter(|u| !u.is_empty())
-        {
-            match &self.literal {
-                Some(prior) if prior != text => {
-                    return Err(Error::Data(
-                        format!(
-                            "FacetSpace {name} conflicting units {prior:?} and {text:?} at {:?}",
-                            plot.scope.panel_path()
-                        )
-                        .into(),
-                    ))
-                }
-                None => self.literal = Some(crate::data::source::copy_source_string(text)?),
-                _ => {}
-            }
-        }
+        self.literal.include(
+            options.format.as_deref(),
+            &plot.scope,
+            ["FacetSpace x", "FacetSpace y"][side],
+        )?;
         self.units = Some(unit);
         track.sizing = TrackSizing::Span;
         track.weight = track.weight.max(length);

@@ -5,6 +5,71 @@ use crate::layout::{
 };
 use crate::{coordinates::AxisScale, Error, Text};
 
+/// One witness per shared scientific quantity. A member without a declared
+/// unit neither constrains the others nor bridges two conflicting declarations.
+#[derive(Default)]
+pub(crate) struct SharedUnit(Option<(String, crate::layout::PanelPath)>);
+
+impl SharedUnit {
+    pub(crate) fn include(
+        &mut self,
+        format: Option<&crate::NumericFormat>,
+        scope: &super::Scope,
+        context: &str,
+    ) -> Result<(), Error> {
+        let Some(unit) = format
+            .and_then(|f| f.unit_reference())
+            .filter(|u| !u.is_empty())
+        else {
+            return Ok(());
+        };
+        if let Some((prior, path)) = &self.0 {
+            if prior != unit {
+                return Err(Error::Data(
+                    format!(
+                        "{context} conflicting units {prior:?} at {path:?} and {unit:?} at {:?}",
+                        scope.panel_path()
+                    )
+                    .into(),
+                ));
+            }
+        } else {
+            self.0 = Some((
+                crate::data::source::copy_source_string(unit)?,
+                scope.panel_path(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn include_primary(
+        &mut self,
+        panel: &super::PlotRegistrationBuild<'_>,
+        side: usize,
+    ) -> Result<(), Error> {
+        let source = panel.source;
+        let local;
+        let spec = if source.local_axis_overrides_spec().is_empty() {
+            [source.x_axis_spec(), source.y_axis_spec()][side]
+        } else {
+            let scope = &panel.scope;
+            local = source
+                .effective_primary_axis_spec(
+                    side,
+                    scope.numeric_owner.original_facet.as_ref(),
+                    &scope.local_panel_path(),
+                )
+                .0;
+            &local
+        };
+        self.include(
+            spec.format.as_deref(),
+            &panel.scope,
+            ["shared x", "shared y"][side],
+        )
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DisplayExtent {
     pub(crate) lower: f64,

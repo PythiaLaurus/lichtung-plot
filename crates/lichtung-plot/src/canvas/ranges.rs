@@ -895,6 +895,7 @@ fn reconcile_primary(
     let exponent = side == 0 && first.logarithmic();
     let mut configured = group.explicit.is_some();
     let mut mixed_space = false;
+    let mut unit = crate::orchestrator::registration::SharedUnit::default();
     let mut window = NumericWindow {
         explicit: group.explicit,
         automatic: None,
@@ -942,6 +943,11 @@ fn reconcile_primary(
             configured |= spec.temporal_window.is_some();
             continue;
         }
+        unit.include(
+            spec.format.as_deref(),
+            &panel.scope,
+            ["shared x", "shared y"][side],
+        )?;
         mixed_space |= exponent != (side == 0 && axes.logarithmic());
         if !configured {
             window.include(axes.ranges()[side]);

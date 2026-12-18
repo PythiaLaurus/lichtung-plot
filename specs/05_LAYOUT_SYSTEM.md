@@ -284,9 +284,16 @@ its real regions, e.g. `.facet("A").matrix("t", "v")` or
 same suffix locally. A whole composite is not a single overlay layer.
 
 Fixed and partially shared domains coordinate exposed directions at
-preparation, after order and replacements. Marginal contributes its joint
+preparation, after order and replacements. A shared numeric measurement
+requires agreement of the nonempty literal units in its effective major
+tick formats, even across intervening members without a unit. A conflict
+identifies the two declarations; freeing just that direction allows each
+panel to use its own unit. Marginal contributes its joint
 x/y pair, including linked strip windows. Matrix contributes neither an
 external pair nor an outer tick edge; its axes remain variable-specific.
+Within Matrix the outer variable ruler and all its mounted measurement
+axes share this check across both directions. The other axis of a
+univariate drawing measures its own statistic.
 Explicit Canvas groups, facet axis overrides, guides and span sizing that
 require a unique Matrix axis fail at the addressed child.
 
@@ -3481,7 +3488,10 @@ groups address anchors or complete `PanelPath` occurrences.
 occurrences on primary X/Y and compatible secondary axes.
 Applicable gutter alignment stays local to each set of sibling tracks.
 Fully automatic members union their
-automatic expansions in raw scientific units; consistent explicit numeric or
+automatic expansions in raw scientific units. Nonempty literal numeric
+units on the primary axes must agree, as for fixed facets. Separators,
+placement and label text do not establish or convert units.
+Consistent explicit numeric or
 temporal windows take priority over automatic members, while conflicting
 explicit windows reject with a clear diagnostic before callbacks. Exact numeric or
 temporal ticks are validated against the resolved shared window after window

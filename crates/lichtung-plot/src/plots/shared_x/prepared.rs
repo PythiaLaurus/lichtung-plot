@@ -1388,8 +1388,12 @@ fn reconcile_facet_axis(
     let first = &retained[0];
     let first_source = first.source;
     let first = first.axes.as_ref().expect("prepared facet axes");
+    let mut unit = crate::orchestrator::registration::SharedUnit::default();
     for panel in retained.iter() {
         let axes = panel.axes.as_ref().expect("prepared facet axes");
+        if axes.categories(side).is_none() && axes.sources()[side].temporal.is_none() {
+            unit.include_primary(panel, side)?;
+        }
         let same = match (axes.categories(side), first.categories(side)) {
             (None, None) => true,
             (Some(a), Some(b)) => {

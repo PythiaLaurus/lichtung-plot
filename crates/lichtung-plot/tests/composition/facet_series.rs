@@ -588,7 +588,7 @@ fn category_span_excludes_each_heatmaps_native_guide() -> Result<()> {
 }
 
 #[test]
-fn selected_span_rejects_conflicting_units_across_unlabelled_panels() -> Result<()> {
+fn unlabelled_panel_cannot_bridge_units_in_a_shared_window_or_span() -> Result<()> {
     use lichtung_plot::{
         formatting::{NumericUnit, NumericUnitPlacement},
         layout::FacetSpace,
@@ -602,8 +602,19 @@ fn selected_span_rejects_conflicting_units_across_unlabelled_panels() -> Result<
     let root = Plot::facet_series(
         [("A", plain), ("B", seconds), ("C", meters)],
         FacetLayout::column(),
-    )?
-    .facet_scales(FacetScales::FreeX)?;
+    )?;
+    let error = root.preflight().unwrap_err().to_string();
+    for detail in [
+        "shared x",
+        "conflicting units",
+        "\"B\"",
+        "\"C\"",
+        "\"s\"",
+        "\"m\"",
+    ] {
+        assert!(error.contains(detail), "{error}");
+    }
+    let root = root.facet_scales(FacetScales::FreeX)?;
     root.clone().facet_space(FacetSpace::ByYSpan).preflight()?;
     let error = root
         .facet_space(FacetSpace::ByXSpan)

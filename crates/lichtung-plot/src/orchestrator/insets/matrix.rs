@@ -13,7 +13,9 @@ use crate::{
     },
     orchestrator::{
         assignment::{AxisDomainAssignments, PlotMeasureAssignment},
-        registration::{AxisSpace, DisplayExtent, PreparedAxesOwner, PreparedFamily},
+        registration::{
+            AxisIntentRef, AxisSpace, DisplayExtent, PreparedAxesOwner, PreparedFamily, SharedUnit,
+        },
     },
     plots::matrix::Link,
     Error, Result,
@@ -308,12 +310,33 @@ pub(super) fn finish(
     let Some(PreparedFamily::Matrix(marks)) = &parent.family else {
         return Ok(());
     };
-    let variables = parent
-        .axes
-        .as_ref()
-        .expect("Matrix")
-        .matrix()
-        .expect("Matrix");
+    if marks.links.is_empty() {
+        return Ok(());
+    }
+    let owner = parent.axes.as_ref().expect("Matrix");
+    let variables = owner.matrix().expect("Matrix");
+    // Each original variable can occur on either physical axis. Its outer
+    // ruler participates, but a diagonal statistic is a different quantity.
+    let mut units = crate::data::source::collect_source(variables.iter().map(|axis| {
+        let mut unit = SharedUnit::default();
+        if let Some(axis) = axis {
+            let AxisIntentRef::MatrixVariable { format, .. } =
+                owner.axis_at(parent.source, axis.witness.slot).intent
+            else {
+                unreachable!("Matrix variable")
+            };
+            unit.include(format.map(AsRef::as_ref), &parent.scope, "Matrix")?;
+        }
+        Ok(unit)
+    }))?;
+    for link in &marks.links {
+        let child = &children[link.child - parent.scope.id.slot - 1];
+        for (side, &variable) in link.slots.iter().enumerate() {
+            if !link.single || side == 0 {
+                units[variable].include_primary(child, side)?;
+            }
+        }
+    }
     for link in &marks.links {
         let child = &mut children[link.child - parent.scope.id.slot - 1];
         let axes = child.axes.as_mut().expect("child").sources_mut();

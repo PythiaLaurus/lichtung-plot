@@ -9,6 +9,7 @@ pub(crate) use axes::{
     prepare_axis_labels, prepare_axis_source, AxisIntentRef, AxisSlot, AxisSourceWitness,
     AxisSpace, BaseAxisRef, CanvasAxisMember, DisplayExtent, ExactTicksRef, MarginalStrip,
     PreparedAxes, PreparedAxesOwner, PreparedAxisSource, PreparedCategorySource, PrimaryInput,
+    SharedUnit,
 };
 pub(crate) use colors::{CategoricalBinding, CategoricalDomainSource};
 pub(crate) use policy::{

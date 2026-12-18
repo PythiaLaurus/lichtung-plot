@@ -100,6 +100,7 @@ pub(super) fn reconcile(
         let members = || std::iter::once(parent).chain(children());
         let mut window = None;
         let mut trained: Option<DisplayExtent> = None;
+        let mut unit = crate::orchestrator::registration::SharedUnit::default();
         for id in members() {
             let panel = &panels[id.slot];
             let axis = &panel.axes.as_ref().expect("prepared measurement").sources()[side];
@@ -119,6 +120,11 @@ pub(super) fn reconcile(
                 None,
                 &panel.scope.local_panel_path(),
             );
+            unit.include(
+                spec.format.as_deref(),
+                &panel.scope,
+                ["Marginal x", "Marginal y"][side],
+            )?;
             if let Some(limits) = spec.window {
                 let pair = limits.pair();
                 if window.is_some_and(|prev| prev != pair) {
