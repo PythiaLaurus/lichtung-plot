@@ -1,5 +1,5 @@
 //! Target resolution operates on physical values before any text formatting.
-use super::{error, parser, IntoUnit, QuantityKind, Result, Unit, UnitFormat};
+use super::{parser, IntoUnit, QuantityKind, Result, Unit, UnitFormat};
 use serde::{Deserialize, Serialize};
 
 /// Which physical domain supplies the automatic scale selection.
@@ -58,9 +58,7 @@ impl UnitTarget {
     /// Domain endpoints must be expressed in `source`.
     pub fn resolve(&self, source: &Unit, domain: (f64, f64)) -> Result<Unit> {
         if let Self::Fixed(unit) = self {
-            if !source.is_compatible(unit) {
-                return Err(error("fixed target is incompatible with source unit"));
-            }
+            source.converter_to(unit)?;
             return Ok(unit.clone());
         }
         let size = [domain.0, domain.1]
@@ -77,45 +75,7 @@ impl UnitTarget {
             return Ok(source.clone());
         }
         let mut terms = source.0.terms.clone();
-        let Some(index) = terms.iter().position(|t| {
-            t.atom.prefixable
-                && *t.power.numer() != 0
-                && matches!(
-                    t.atom.base.as_str(),
-                    "m" | "g"
-                        | "s"
-                        | "A"
-                        | "cd"
-                        | "mol"
-                        | "rad"
-                        | "sr"
-                        | "Hz"
-                        | "N"
-                        | "Pa"
-                        | "J"
-                        | "W"
-                        | "C"
-                        | "V"
-                        | "F"
-                        | "Ω"
-                        | "S"
-                        | "Wb"
-                        | "T"
-                        | "H"
-                        | "lm"
-                        | "lx"
-                        | "Bq"
-                        | "Gy"
-                        | "Sv"
-                        | "kat"
-                        | "L"
-                        | "eV"
-                        | "Wh"
-                        | "VA"
-                        | "bit"
-                        | "B"
-                )
-        }) else {
+        let Some(index) = terms.iter().position(eligible) else {
             return Ok(source.clone());
         };
         let registry = source.0.declaration.registry()?;
@@ -133,9 +93,19 @@ impl UnitTarget {
             let Ok(candidate) = registry.parse(&spelling) else {
                 continue;
             };
-            if candidate.0.terms.get(index).is_none_or(|term| {
-                term.atom.base != terms[index].atom.base || term.atom.prefix != symbol
-            }) {
+            if candidate.0.terms.len() != terms.len()
+                || !candidate
+                    .0
+                    .terms
+                    .iter()
+                    .zip(&terms)
+                    .all(|(actual, expected)| {
+                        actual.power == expected.power
+                            && actual.atom.base == expected.atom.base
+                            && actual.atom.prefix == expected.atom.prefix
+                            && actual.atom.delta == expected.atom.delta
+                    })
+            {
                 continue;
             }
             let Ok(convert) = source.converter_to(&candidate) else {
@@ -156,6 +126,46 @@ impl UnitTarget {
         crate::operation::check()?;
         Ok(best.map_or_else(|| source.clone(), |(_, unit)| unit))
     }
+}
+
+fn eligible(t: &parser::Term) -> bool {
+    t.atom.prefixable
+        && *t.power.numer() != 0
+        && matches!(
+            t.atom.base.as_str(),
+            "m" | "g"
+                | "s"
+                | "A"
+                | "cd"
+                | "mol"
+                | "rad"
+                | "sr"
+                | "Hz"
+                | "N"
+                | "Pa"
+                | "J"
+                | "W"
+                | "C"
+                | "V"
+                | "F"
+                | "Ω"
+                | "S"
+                | "Wb"
+                | "T"
+                | "H"
+                | "lm"
+                | "lx"
+                | "Bq"
+                | "Gy"
+                | "Sv"
+                | "kat"
+                | "L"
+                | "eV"
+                | "Wh"
+                | "VA"
+                | "bit"
+                | "B"
+        )
 }
 
 /// Accept a target policy or a unit as a fixed target.

@@ -19,6 +19,7 @@ struct Table {
     reserved: BTreeSet<String>,
     prefix_exceptions: BTreeMap<String, serde_json::Value>,
     measurements: BTreeMap<String, Measurement>,
+    contexts: BTreeMap<String, String>,
     logarithms: BTreeMap<String, LogNames>,
     additional_levels: BTreeMap<String, serde_json::Value>,
 }
@@ -191,6 +192,7 @@ struct Catalog {
     labels: BTreeMap<(String, String, bool), Labels>,
     dimensions: BTreeMap<QuantityKind, DimensionSignature>,
     measurements: BTreeMap<String, Measurement>,
+    contexts: BTreeMap<String, String>,
     families: BTreeMap<String, String>,
 }
 
@@ -357,6 +359,7 @@ impl Catalog {
         let mut result = Self {
             blocked,
             measurements: table.measurements,
+            contexts: table.contexts,
             ..Self::default()
         };
         result.direct(
@@ -419,6 +422,10 @@ pub(super) fn prefixes() -> impl Iterator<Item = (&'static str, &'static str, &'
         .prefixes
         .iter()
         .map(|(name, symbol)| (name.as_str(), symbol.as_str(), &TABLE.scales[symbol]))
+}
+
+pub(super) fn context(id: &str) -> Option<&'static str> {
+    TABLE.contexts.get(id).map(String::as_str)
 }
 
 pub(super) fn blocked(token: &str) -> bool {

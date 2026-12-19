@@ -125,6 +125,11 @@ impl Unit {
             .iter()
             .map(|(id, &p)| (id.as_str(), p.into()))
     }
+    /// Context identifiers and descriptions that must cancel before evaluation.
+    pub fn contexts(&self) -> impl Iterator<Item = (&str, &str)> + '_ {
+        self.symbolic_factors()
+            .filter_map(|(id, _)| Some((id, catalog::context(id)?)))
+    }
     /// Uncancelled CODATA identities, metadata and exact rational exponents.
     pub fn measurements(&self) -> impl Iterator<Item = (&str, &Measurement, (i64, i64))> + '_ {
         self.0

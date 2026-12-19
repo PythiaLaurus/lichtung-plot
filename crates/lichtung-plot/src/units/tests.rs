@@ -483,3 +483,119 @@ fn every_admitted_prefix_product_round_trips_and_preserves_its_exact_scale() {
         }
     }
 }
+
+#[test]
+fn semantic_dimensions_preserve_device_print_and_calendar_roles() {
+    for (source, target, ratio) in [
+        ("px", "pixel", 1.),
+        ("CSS_px", "in", 1. / 96.),
+        ("ppi", "px/in", 1.),
+        ("dpi", "dot/in", 1.),
+        ("bpp", "bit/px", 1.),
+        ("kBd", "symbol/s", 1000.),
+        ("Mpx", "pixel", 1e6),
+        ("mRIU", "RIU", 0.001),
+        ("kD", "debye", 1000.),
+    ] {
+        assert_eq!(convert(1., source, target), ratio, "{source} to {target}");
+    }
+    for (a, b) in [
+        ("px", "CSS_px"),
+        ("dpi", "ppi"),
+        ("dpi", "US_dry_pint"),
+        ("dot", "pixel"),
+        ("molecule", "particle"),
+        ("particle", "mol"),
+        ("month", "s"),
+        ("Bd", "Hz"),
+        ("Bd", "bit/s"),
+    ] {
+        assert!(!unit(a).is_compatible(&unit(b)), "{a} != {b}");
+        assert!(UnitTarget::fixed(b)
+            .unwrap()
+            .resolve(&unit(a), (0., 1.))
+            .is_err());
+    }
+    for token in [
+        "px", "CSS_px", "ppi", "dpi", "Bd", "RIU", "D", "kpx", "month", "symbol", "molecule",
+    ] {
+        let original = unit(token);
+        assert_eq!(
+            UnitTarget::automatic()
+                .resolve(&original, (0., 1e6))
+                .unwrap(),
+            original
+        );
+    }
+}
+
+#[test]
+fn conditional_scales_cancel_each_identity_and_never_supply_a_nominal_value() {
+    let table: serde_json::Value = serde_json::from_str(include_str!("definitions.json")).unwrap();
+    let mut contexts = std::collections::BTreeSet::new();
+    let mut measurements = std::collections::BTreeSet::new();
+    for row in table["definitions"].as_object().unwrap().values() {
+        let name = row["spellings"][0].as_str().unwrap();
+        let u = unit(name);
+        for (id, description) in u.contexts() {
+            assert!(id.starts_with("context:"));
+            assert_eq!(description, table["contexts"][id].as_str().unwrap());
+            contexts.insert(id.to_owned());
+        }
+        for (id, _, _) in u.measurements() {
+            measurements.insert(id.to_owned());
+        }
+        if u.symbolic_factors().next().is_none() {
+            continue;
+        }
+        let q = Quantity::new(-0., &u).unwrap();
+        let reloaded: Quantity = serde_json::from_str(&serde_json::to_string(&q).unwrap()).unwrap();
+        assert_eq!(reloaded.unit(), &u);
+        assert_eq!(
+            reloaded.to(&u).unwrap().value().to_bits(),
+            (-0.0_f64).to_bits()
+        );
+        assert_eq!(UnitTarget::automatic().resolve(&u, (0., 1e9)).unwrap(), u);
+    }
+    assert_eq!(contexts.len(), table["contexts"].as_object().unwrap().len());
+    assert_eq!(
+        measurements.len(),
+        table["measurements"].as_object().unwrap().len()
+    );
+    assert!(measurements.contains("CODATA-2022:alpha"));
+    for (a, b, x) in [
+        ("ftHg_32F", "inHg_0C", 12.),
+        ("quad", "Btu", 1e15),
+        ("cooling_tower_ton", "refrigeration_ton", 1.25),
+        ("A_US*ohm_US", "V_US", 1.),
+        ("sqrt(A_US*ohm_US/V_US)", "1", 1.),
+        ("planck_length/planck_time", "m/s", 299_792_458.),
+    ] {
+        assert_eq!(convert(1., a, b), x, "{a} -> {b}");
+    }
+    let residual = unit("A_US*ohm_US/V_it");
+    assert_eq!(
+        residual.symbolic_factors().collect::<Vec<_>>(),
+        [
+            ("context:US_international_volt", (1, 1)),
+            ("context:mean_international_volt", (-1, 1))
+        ]
+    );
+    for (a, b) in [
+        ("ftHg_0C", "inHg_60F"),
+        ("sidereal_year", "s"),
+        ("Btu", "J"),
+        ("alpha", "1"),
+        ("A_US*ohm_US", "V_it"),
+        ("A_US*ohm_it", "V_US"),
+    ] {
+        let original = Quantity::new(12., a).unwrap();
+        assert!(original.to(b).is_err(), "{a} -> {b}");
+        assert!(UnitTarget::fixed(b)
+            .unwrap()
+            .resolve(original.unit(), (1., 2.))
+            .is_err());
+        assert_eq!(original.value(), 12.);
+        assert_eq!(original.unit().expression(), a);
+    }
+}
