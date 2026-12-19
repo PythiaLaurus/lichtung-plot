@@ -3692,6 +3692,9 @@
                     "type": "object"
                   },
                   {
+                    "$ref": "#/$defs/CanvasRectPanel"
+                  },
+                  {
                     "$ref": "#/$defs/CanvasPlacement"
                   }
                 ]
@@ -4590,6 +4593,237 @@
       "required": [],
       "type": "object"
     },
+    "CanvasRectPanel": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "allOf": [
+            {
+              "oneOf": [
+                {
+                  "required": [
+                    "plot"
+                  ]
+                },
+                {
+                  "required": [
+                    "text"
+                  ]
+                },
+                {
+                  "required": [
+                    "asset"
+                  ]
+                },
+                {
+                  "required": [
+                    "frozen"
+                  ]
+                },
+                {
+                  "required": [
+                    "native"
+                  ]
+                },
+                {
+                  "required": [
+                    "canvas"
+                  ]
+                },
+                {
+                  "required": [
+                    "faceted"
+                  ]
+                },
+                {
+                  "required": [
+                    "drawn"
+                  ]
+                },
+                {
+                  "required": [
+                    "axis"
+                  ]
+                },
+                {
+                  "required": [
+                    "ticks"
+                  ]
+                },
+                {
+                  "required": [
+                    "guide"
+                  ]
+                },
+                {
+                  "required": [
+                    "element"
+                  ]
+                },
+                {
+                  "required": [
+                    "use"
+                  ]
+                }
+              ]
+            },
+            {
+              "not": {
+                "required": [
+                  "reserve"
+                ]
+              }
+            },
+            {
+              "properties": {
+                "vacant": {
+                  "const": false
+                }
+              }
+            },
+            {
+              "dependentRequired": {
+                "binding_map": [
+                  "use"
+                ]
+              }
+            },
+            {
+              "if": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "width"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "height"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "fit"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "position"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "image_rendering"
+                    ]
+                  }
+                ]
+              },
+              "then": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "asset"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "frozen"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "use"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "properties": {
+        "asset": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/String"
+            },
+            {
+              "$ref": "#/$defs/ContentReference"
+            }
+          ]
+        },
+        "axis": {
+          "$ref": "#/$defs/IndependentAxis"
+        },
+        "binding_map": {
+          "additionalProperties": {
+            "$ref": "#/$defs/String"
+          },
+          "type": "object"
+        },
+        "canvas": {
+          "$ref": "#/$defs/Canvas"
+        },
+        "drawn": {
+          "$ref": "#/$defs/DrawnSource"
+        },
+        "element": {
+          "$ref": "#/$defs/LocalElement"
+        },
+        "faceted": {
+          "$ref": "#/$defs/Faceted"
+        },
+        "fit": {
+          "$ref": "#/$defs/ObjectFit"
+        },
+        "free_panel": {
+          "$ref": "#/$defs/u32"
+        },
+        "frozen": {
+          "$ref": "#/$defs/ContentReference"
+        },
+        "guide": {
+          "$ref": "#/$defs/GuideSource"
+        },
+        "height": {
+          "$ref": "#/$defs/Option_f64"
+        },
+        "image_rendering": {
+          "$ref": "#/$defs/ImageRendering"
+        },
+        "name": {
+          "$ref": "#/$defs/String"
+        },
+        "native": {
+          "$ref": "#/$defs/ContentReference"
+        },
+        "plot": {
+          "$ref": "#/$defs/Plot"
+        },
+        "position": {
+          "$ref": "#/$defs/ObjectPosition"
+        },
+        "rect": {
+          "$ref": "#/$defs/LayoutRect"
+        },
+        "text": {
+          "$ref": "#/$defs/TextPanel"
+        },
+        "ticks": {
+          "$ref": "#/$defs/TickBand"
+        },
+        "use": {
+          "$ref": "#/$defs/String"
+        },
+        "width": {
+          "$ref": "#/$defs/Option_f64"
+        }
+      },
+      "required": [
+        "rect"
+      ],
+      "type": "object"
+    },
     "CanvasStyleChild": {
       "additionalProperties": false,
       "properties": {
@@ -4900,7 +5134,141 @@
         },
         "placements": {
           "items": {
-            "$ref": "#/$defs/PlacementStyle"
+            "oneOf": [
+              {
+                "$ref": "#/$defs/PlacementStyle"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "panel": {
+                    "additionalProperties": false,
+                    "allOf": [
+                      {
+                        "oneOf": [
+                          {
+                            "required": [
+                              "plot"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "canvas"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "text"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "asset"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "frozen"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "axis"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "ticks"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "guide"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "element"
+                            ]
+                          }
+                        ]
+                      }
+                    ],
+                    "properties": {
+                      "asset": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "fit": {
+                            "$ref": "#/$defs/ObjectFit"
+                          },
+                          "image_rendering": {
+                            "$ref": "#/$defs/ImageRendering"
+                          },
+                          "position": {
+                            "$ref": "#/$defs/ObjectPosition"
+                          }
+                        },
+                        "required": [],
+                        "type": "object"
+                      },
+                      "axis": {
+                        "$ref": "#/$defs/IndependentAxisStyle"
+                      },
+                      "canvas": {
+                        "$ref": "#/$defs/CanvasStyleChild"
+                      },
+                      "element": {
+                        "$ref": "#/$defs/LocalElementStyle"
+                      },
+                      "frozen": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "fit": {
+                            "$ref": "#/$defs/ObjectFit"
+                          },
+                          "image_rendering": {
+                            "$ref": "#/$defs/ImageRendering"
+                          },
+                          "position": {
+                            "$ref": "#/$defs/ObjectPosition"
+                          }
+                        },
+                        "required": [],
+                        "type": "object"
+                      },
+                      "guide": {
+                        "$ref": "#/$defs/GuideStyle"
+                      },
+                      "plot": {
+                        "$ref": "#/$defs/PlotStyleChild"
+                      },
+                      "text": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "body": {
+                            "$ref": "#/$defs/ProseStyle"
+                          },
+                          "title": {
+                            "$ref": "#/$defs/ProseStyle"
+                          }
+                        },
+                        "required": [],
+                        "type": "object"
+                      },
+                      "ticks": {
+                        "$ref": "#/$defs/TickBandStyle"
+                      }
+                    },
+                    "required": [],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "panel"
+                ],
+                "type": "object"
+              }
+            ]
           },
           "type": "array"
         },
@@ -5287,7 +5655,141 @@
         },
         "placements": {
           "items": {
-            "$ref": "#/$defs/PlacementStyle"
+            "oneOf": [
+              {
+                "$ref": "#/$defs/PlacementStyle"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "panel": {
+                    "additionalProperties": false,
+                    "allOf": [
+                      {
+                        "oneOf": [
+                          {
+                            "required": [
+                              "plot"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "canvas"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "text"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "asset"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "frozen"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "axis"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "ticks"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "guide"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "element"
+                            ]
+                          }
+                        ]
+                      }
+                    ],
+                    "properties": {
+                      "asset": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "fit": {
+                            "$ref": "#/$defs/ObjectFit"
+                          },
+                          "image_rendering": {
+                            "$ref": "#/$defs/ImageRendering"
+                          },
+                          "position": {
+                            "$ref": "#/$defs/ObjectPosition"
+                          }
+                        },
+                        "required": [],
+                        "type": "object"
+                      },
+                      "axis": {
+                        "$ref": "#/$defs/IndependentAxisStyle"
+                      },
+                      "canvas": {
+                        "$ref": "#/$defs/CanvasStyleChild"
+                      },
+                      "element": {
+                        "$ref": "#/$defs/LocalElementStyle"
+                      },
+                      "frozen": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "fit": {
+                            "$ref": "#/$defs/ObjectFit"
+                          },
+                          "image_rendering": {
+                            "$ref": "#/$defs/ImageRendering"
+                          },
+                          "position": {
+                            "$ref": "#/$defs/ObjectPosition"
+                          }
+                        },
+                        "required": [],
+                        "type": "object"
+                      },
+                      "guide": {
+                        "$ref": "#/$defs/GuideStyle"
+                      },
+                      "plot": {
+                        "$ref": "#/$defs/PlotStyleChild"
+                      },
+                      "text": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "body": {
+                            "$ref": "#/$defs/ProseStyle"
+                          },
+                          "title": {
+                            "$ref": "#/$defs/ProseStyle"
+                          }
+                        },
+                        "required": [],
+                        "type": "object"
+                      },
+                      "ticks": {
+                        "$ref": "#/$defs/TickBandStyle"
+                      }
+                    },
+                    "required": [],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "panel"
+                ],
+                "type": "object"
+              }
+            ]
           },
           "type": "array"
         },
@@ -45673,6 +46175,28 @@
             "additionalProperties": false,
             "allOf": [
               {
+                "else": {
+                  "required": [
+                    "side"
+                  ]
+                },
+                "if": {
+                  "required": [
+                    "grid_lines"
+                  ]
+                },
+                "then": {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "side",
+                        "gap"
+                      ]
+                    }
+                  }
+                }
+              },
+              {
                 "oneOf": [
                   {
                     "required": [
@@ -45682,6 +46206,11 @@
                   {
                     "required": [
                       "text"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "grid_lines"
                     ]
                   }
                 ]
@@ -45732,6 +46261,22 @@
                 "minimum": 0,
                 "type": "number"
               },
+              "grid_lines": {
+                "additionalProperties": false,
+                "properties": {
+                  "axis": {
+                    "$ref": "#/$defs/IndependentAxis"
+                  },
+                  "band": {
+                    "$ref": "#/$defs/Band"
+                  }
+                },
+                "required": [
+                  "band",
+                  "axis"
+                ],
+                "type": "object"
+              },
               "plot": {
                 "$ref": "#/$defs/Plot",
                 "allOf": [
@@ -45776,9 +46321,7 @@
                 "$ref": "#/$defs/PanelProse"
               }
             },
-            "required": [
-              "side"
-            ],
+            "required": [],
             "type": "object"
           },
           "type": "array"
@@ -53052,6 +53595,11 @@
                     "required": [
                       "text"
                     ]
+                  },
+                  {
+                    "required": [
+                      "grid_lines"
+                    ]
                   }
                 ]
               },
@@ -53093,6 +53641,22 @@
             "properties": {
               "facet": {
                 "$ref": "#/$defs/FacetCell"
+              },
+              "grid_lines": {
+                "additionalProperties": false,
+                "properties": {
+                  "band": {
+                    "$ref": "#/$defs/Band"
+                  },
+                  "visible": {
+                    "$ref": "#/$defs/bool"
+                  }
+                },
+                "required": [
+                  "band",
+                  "visible"
+                ],
+                "type": "object"
               },
               "plot": {
                 "$ref": "#/$defs/PlotStyleChild",
@@ -57357,6 +57921,11 @@
                     "required": [
                       "text"
                     ]
+                  },
+                  {
+                    "required": [
+                      "grid_lines"
+                    ]
                   }
                 ]
               },
@@ -57398,6 +57967,22 @@
             "properties": {
               "facet": {
                 "$ref": "#/$defs/FacetCell"
+              },
+              "grid_lines": {
+                "additionalProperties": false,
+                "properties": {
+                  "band": {
+                    "$ref": "#/$defs/Band"
+                  },
+                  "visible": {
+                    "$ref": "#/$defs/bool"
+                  }
+                },
+                "required": [
+                  "band",
+                  "visible"
+                ],
+                "type": "object"
               },
               "plot": {
                 "$ref": "#/$defs/PlotStyleChild",
