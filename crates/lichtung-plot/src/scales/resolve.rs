@@ -277,7 +277,10 @@ fn color_channel_to_descriptor(
                 domain,
                 explicit,
                 scale,
-                unit: unit.clone(),
+                unit: unit
+                    .as_ref()
+                    .or_else(|| values.get_unit())
+                    .map(|u| u.expression().to_owned()),
             }))
         }
         ColorChannel::Categorical(cats) => {

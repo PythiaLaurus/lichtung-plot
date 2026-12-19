@@ -284,7 +284,9 @@ fn incompatible_units_do_not_enter_joint_layout() -> Result<()> {
     assert!(error.to_string().contains("conflicting units"));
     let colored = |unit| {
         scatter(0.).point_color(
-            crate::scales::ColorChannel::numeric(NumericValues::new("color", [0., 1.])).unit(unit),
+            crate::scales::ColorChannel::numeric(NumericValues::new("color", [0., 1.]))
+                .unit(unit)
+                .unwrap(),
         )
     };
     let frames = Frames::from_figures([(colored("m"), JAN), (colored("km"), FEB)])?;

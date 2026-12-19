@@ -319,6 +319,7 @@ const CONTINUOUS_SEQUENTIAL: &[grammar::Field] = &[
     grammar::optional::<crate::scales::Normalization>("normalization"),
     grammar::optional::<crate::scales::ColorExtremes>("extremes"),
     grammar::optional::<Vec<f64>>("alpha_range"),
+    grammar::custom("reference_unit", false, crate::recipe::units::unit_schema),
 ];
 
 const CONTINUOUS_DIVERGING: &[grammar::Field] = &[
@@ -329,6 +330,7 @@ const CONTINUOUS_DIVERGING: &[grammar::Field] = &[
     grammar::optional::<crate::scales::Normalization>("normalization"),
     grammar::optional::<crate::scales::ColorExtremes>("extremes"),
     grammar::optional::<Vec<f64>>("alpha_range"),
+    grammar::custom("reference_unit", false, crate::recipe::units::unit_schema),
 ];
 
 const CONTINUOUS_CYCLIC: &[grammar::Field] = &[
@@ -338,6 +340,7 @@ const CONTINUOUS_CYCLIC: &[grammar::Field] = &[
     grammar::optional::<Option<crate::scales::SequentialGradient>>("gradient"),
     grammar::optional::<crate::scales::ColorExtremes>("extremes"),
     grammar::optional::<Vec<f64>>("alpha_range"),
+    grammar::custom("reference_unit", false, crate::recipe::units::unit_schema),
 ];
 
 const CONTINUOUS_BINNED: &[grammar::Field] = &[
@@ -347,11 +350,15 @@ const CONTINUOUS_BINNED: &[grammar::Field] = &[
     grammar::optional::<Option<crate::scales::SequentialGradient>>("gradient"),
     grammar::optional::<crate::scales::ColorExtremes>("extremes"),
     grammar::optional::<Vec<f64>>("alpha_range"),
+    grammar::custom("reference_unit", false, crate::recipe::units::unit_schema),
 ];
 
-impl Encode for ContinuousColorScale {
-    fn encode(&self) -> Value {
+impl TryEncode for ContinuousColorScale {
+    fn try_encode(&self, _: Writer<'_>) -> Result<Value> {
         let mut fields = InlineTable::new();
+        if let Some(unit) = self.get_reference_unit() {
+            fields.insert("reference_unit", crate::recipe::units::encode_unit(unit)?);
+        }
         match self.kind() {
             ContinuousScaleKind::Sequential => {
                 fields.insert("kind", Value::from("sequential"));
@@ -416,7 +423,7 @@ impl Encode for ContinuousColorScale {
         if let Some((a0, a1)) = self.get_alpha_range() {
             fields.insert("alpha_range", vec![a0, a1].encode());
         }
-        fields.into()
+        Ok(fields.into())
     }
 }
 
@@ -445,6 +452,7 @@ impl Codec for ContinuousColorScale {
                 "period",
                 "boundaries",
                 "right_closed",
+                "reference_unit",
             ],
         )?;
         let extremes: crate::scales::ColorExtremes = field(
@@ -508,6 +516,9 @@ impl Codec for ContinuousColorScale {
             _ => return Err(invalid("unknown continuous color scale")),
         };
         scale = scale.extremes(extremes).alpha_range(alpha_pair)?;
+        if let Some(item) = fields.get("reference_unit") {
+            scale = scale.reference_unit(crate::recipe::units::decode_unit(item)?)?;
+        }
         Ok(scale)
     }
 }
@@ -1751,7 +1762,7 @@ pub(super) fn capture(
                 "continuous_color_scale.normalization uses a non-portable callback function and cannot be exported to a recipe".into(),
             ));
         }
-        fields.insert("continuous_color_scale", value.encode());
+        fields.insert("continuous_color_scale", value.try_encode(None)?);
     }
     if let Some(value) = &payload.interaction_styles {
         fields.insert(

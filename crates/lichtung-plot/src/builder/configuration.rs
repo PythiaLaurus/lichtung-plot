@@ -952,6 +952,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         K: crate::kind::ContinuousColor,
     {
         self.description.payload_mut().continuous_color_scale = Some(scale);
+        self.description.capture_color_reference();
         self
     }
 
@@ -2241,7 +2242,10 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// the target panel, layer slot, component, or active numeric scale does not exist.
     #[must_use]
     pub fn get_scale(&self, reference: &crate::scales::ScaleRef) -> Option<(f64, f64)> {
-        self.description.effective_scale_domain(reference)
+        let copy = self.description.measured_scale_copy().ok()?;
+        copy.as_deref()
+            .unwrap_or(&self.description)
+            .effective_scale_domain(reference)
     }
 
     /// Evaluate inverse coordinate projection directly against this plot's configured [`crate::coordinates::Coordinates`].

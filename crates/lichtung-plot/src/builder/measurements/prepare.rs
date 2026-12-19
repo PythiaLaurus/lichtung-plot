@@ -226,7 +226,7 @@ impl PlotDescription {
         let active = self.has_measured_axes() || self.payload.added_layers.iter().any(|entry|
             matches!(&entry.content, AddedLayerContent::Scientific(layer) if layer.source.has_measured_axes())
         );
-        let mut copy = None;
+        let mut copy = self.measured_scale_copy()?;
         if active {
             crate::operation::checkpoint()?;
             let resolve = |side: usize| match shared[side] {
@@ -234,7 +234,7 @@ impl PlotDescription {
                 None => self.resolve_unit(side),
             };
             let targets = [resolve(0)?, resolve(1)?];
-            let plot = copy.insert(Box::new(self.clone()));
+            let plot = copy.get_or_insert_with(|| Box::new(self.clone()));
             let targets = targets.each_ref().map(Option::as_ref);
             plot.apply_targets([None; 2], targets)?;
             let inherited = [self.source_unit(0), self.source_unit(1)];

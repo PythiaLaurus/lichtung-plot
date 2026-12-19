@@ -1,6 +1,7 @@
 //! Immutable, validated opaque scale inputs. Backend stops are publication operands.
 
 use std::sync::Arc;
+mod physical;
 
 use crate::spec::CategoricalColorMap;
 use crate::{Error, Result};
@@ -1186,6 +1187,7 @@ fn zero(value: f64) -> f64 {
 /// Finite exact color limits, including a constant domain.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ColorDomain {
+    unit: Option<crate::units::Unit>,
     minimum: f64,
     maximum: f64,
 }
@@ -1193,17 +1195,25 @@ impl Eq for ColorDomain {}
 
 impl ColorDomain {
     /// Construct finite minimum/maximum with maximum at least minimum; normalize zero.
-    pub fn exact(minimum: f64, maximum: f64) -> Result<Self> {
+    pub fn exact<B: Into<crate::coordinates::AxisBound>>(minimum: B, maximum: B) -> Result<Self> {
+        let (minimum, maximum, unit) = crate::scales::channels::physical_domain(minimum, maximum)?;
         if !minimum.is_finite() || !maximum.is_finite() || maximum < minimum {
             return Err(invalid(
                 "color domain must be finite and ascending, including a constant domain",
             ));
         }
         Ok(Self {
+            unit,
             minimum: zero(minimum),
             maximum: zero(maximum),
         })
     }
+    /// Physical reference of a domain constructed from quantities.
+    #[must_use]
+    pub fn get_unit(&self) -> Option<&crate::units::Unit> {
+        self.unit.as_ref()
+    }
+
     /// Inspect the finite normalized minimum.
     pub fn minimum(&self) -> f64 {
         self.minimum
@@ -1257,8 +1267,9 @@ pub enum ContinuousScaleKind {
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContinuousColorScale {
+    pub(crate) reference: Option<crate::units::Unit>,
     selection: ContinuousSelection,
-    domain: Option<ColorDomain>,
+    domain: Option<std::sync::Arc<ColorDomain>>,
     normalization: Normalization,
     extremes: ColorExtremes,
     alpha_range: Option<(f64, f64)>,
@@ -1284,8 +1295,9 @@ impl ContinuousColorScale {
         domain: Option<ColorDomain>,
     ) -> Result<Self> {
         Ok(Self {
+            reference: domain.as_ref().and_then(ColorDomain::get_unit).cloned(),
             selection: ContinuousSelection::Sequential(gradient),
-            domain,
+            domain: domain.map(std::sync::Arc::new),
             normalization: Normalization::Linear,
             extremes: ColorExtremes::new(),
             alpha_range: None,
@@ -1298,11 +1310,12 @@ impl ContinuousColorScale {
         domain: Option<ColorDomain>,
     ) -> Result<Self> {
         let value = Self {
+            reference: domain.as_ref().and_then(ColorDomain::get_unit).cloned(),
             selection: ContinuousSelection::Diverging {
                 center: zero(center),
                 gradient,
             },
-            domain,
+            domain: domain.map(std::sync::Arc::new),
             normalization: Normalization::Linear,
             extremes: ColorExtremes::new(),
             alpha_range: None,
@@ -1316,8 +1329,9 @@ impl ContinuousColorScale {
         let domain = Some(ColorDomain::exact(start, start + period)?);
         let grad = gradient.map(|g| g.with_cyclic(true));
         Ok(Self {
+            reference: None,
             selection: ContinuousSelection::Cyclic(grad),
-            domain,
+            domain: domain.map(std::sync::Arc::new),
             normalization: norm,
             extremes: ColorExtremes::new(),
             alpha_range: None,
@@ -1337,8 +1351,9 @@ impl ContinuousColorScale {
             _ => unreachable!(),
         };
         Ok(Self {
+            reference: None,
             selection: ContinuousSelection::Binned(gradient),
-            domain: Some(ColorDomain::exact(lo, hi)?),
+            domain: Some(std::sync::Arc::new(ColorDomain::exact(lo, hi)?)),
             normalization: norm,
             extremes: ColorExtremes::new(),
             alpha_range: None,
@@ -1384,7 +1399,7 @@ impl ContinuousColorScale {
     }
     /// Borrow the optional exact domain; None means automatic from active finite values.
     pub fn get_domain(&self) -> Option<&ColorDomain> {
-        self.domain.as_ref()
+        self.domain.as_deref()
     }
     /// Borrow a supplied sequential/cyclic/binned gradient, if applicable.
     pub fn get_sequential_gradient(&self) -> Option<&SequentialGradient> {
@@ -1438,7 +1453,17 @@ impl ContinuousColorScale {
     }
     /// Replace the optional exact domain, preserving kind, center containment, and normalization.
     pub fn domain(mut self, domain: Option<ColorDomain>) -> Result<Self> {
-        self.domain = domain;
+        if let Some(unit) = domain.as_ref().and_then(ColorDomain::get_unit) {
+            if let Some(existing) = &self.reference {
+                if !existing.same_representation(unit) {
+                    return Err(invalid(
+                        "color domain and scale parameters use different references",
+                    ));
+                }
+            }
+            self.reference = Some(unit.clone());
+        }
+        self.domain = domain.map(std::sync::Arc::new);
         self.validate()?;
         Ok(self)
     }

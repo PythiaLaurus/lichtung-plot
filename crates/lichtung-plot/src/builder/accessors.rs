@@ -2045,6 +2045,10 @@ impl PlotDescription {
             let source = policy
                 .unwrap_or(&self.payload.labels)
                 .resolve(values.raw_name())?;
+            let source = match values.get_unit() {
+                Some(unit) => format!("{source} ({})", unit.expression()),
+                None => source,
+            };
             self.payload.color_label.resolve_source(source)
         } else {
             Ok(crate::Text::new(String::new()))

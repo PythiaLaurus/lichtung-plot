@@ -404,7 +404,7 @@ impl PyColorChannel {
         let nv = crate::input::direct_numeric(values, name, "point color")?;
         let mut ch = ColorChannel::numeric(nv);
         if let Some(u) = unit {
-            ch = ch.unit(u);
+            ch = ch.unit(u).map_err(native_error)?;
         }
         Ok(Self::plain(ch))
     }
@@ -519,10 +519,10 @@ impl PyColorChannel {
 
     #[getter]
     fn unit(&self, py: Python<'_>) -> PyResult<Option<String>> {
-        Ok(match self.live_native(py)? {
-            ColorChannel::Numeric { unit, .. } => unit.clone(),
-            _ => None,
-        })
+        Ok(self
+            .live_native(py)?
+            .get_unit_declaration()
+            .map(str::to_owned))
     }
 
     #[getter]
