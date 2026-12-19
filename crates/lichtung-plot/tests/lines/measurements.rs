@@ -263,6 +263,28 @@ fn canvas_domain_is_shared_in_physical_coordinates_and_ticks_use_one_target() ->
     )?
     .render()
     .is_err());
+    // Only the member that requested an automatic target receives it.
+    // Both train on the same range, with the fixed cm member defining
+    // the visible window despite the large data beyond it.
+    let fixed = distance([1., 400_000.])
+        .y_unit("cm")?
+        .y_target_unit("cm")?
+        .y_limits(0., 4.);
+    let automatic = distance([0.01, 3_000.]).y_unit("m")?;
+    position(
+        fixed.clone(),
+        automatic.clone().y_target_unit(UnitTarget::automatic())?,
+        2.,
+        0.00002,
+    )?;
+    position(
+        fixed,
+        automatic.y_target_unit(
+            UnitTarget::automatic().domain(lichtung_plot::units::UnitTargetDomain::Visible),
+        )?,
+        2.,
+        20.,
+    )?;
     assert!(page(a.clone(), b, RangeShare::Ticks)?.render().is_err());
     let shared = page(
         a.y_target_unit(UnitTarget::automatic())?,
@@ -372,5 +394,36 @@ fn automatic_display_uses_the_current_selection_and_visible_physical_range() -> 
         measured_panel(&visible)?.y_unit().unwrap().expression(),
         "mm"
     );
+    Ok(())
+}
+
+#[test]
+fn automatic_zero_domain_uses_the_family_reference_in_either_field_order() -> Result<()> {
+    use lichtung_plot::{
+        data::DataSourceInfo,
+        units::{Unit, UnitTarget},
+    };
+    let zeros = |a: &str, b: &str| -> Result<Output> {
+        let fields = NumericValues::new("length", [0., -0.])
+            .with_source(DataSourceInfo::direct_fields(vec![1, 2], None))?
+            .with_column_units(vec![Some(Unit::parse(a)?), Some(Unit::parse(b)?)])?;
+        Plot::line(NumericValues::new("step", [0., 1.]), fields)
+            .y_target_unit(UnitTarget::automatic())?
+            .render()
+    };
+    for (a, b, expected) in [
+        ("mm", "cm", "m"),
+        ("cm", "mm", "m"),
+        ("mm", "mm", "mm"),
+        ("mg", "g", "kg"),
+    ] {
+        assert_eq!(
+            measured_panel(&zeros(a, b)?)?
+                .y_unit()
+                .unwrap()
+                .expression(),
+            expected
+        );
+    }
     Ok(())
 }

@@ -13,6 +13,31 @@ pub enum UnitTargetDomain {
     Visible,
 }
 
+impl Unit {
+    /// A mixed, degenerate domain has no magnitude from which to select a
+    /// prefix. Recover the common family reference without relying on the
+    /// spelling or insertion order of the first observation.
+    pub(crate) fn family_reference(&self) -> Option<Self> {
+        if self.0.terms.is_empty() || self.0.terms.iter().any(|t| t.atom.custom) {
+            return None;
+        }
+        let mut terms = self.0.terms.clone();
+        for term in &mut terms {
+            if term.atom.prefixable {
+                term.atom.prefix = if term.atom.base == "g" {
+                    "k".into()
+                } else {
+                    String::new()
+                };
+            }
+        }
+        let spelling = parser::format_terms(&terms, UnitFormat::Unicode).ok()?;
+        let base = Self::parse(&spelling).ok()?;
+        self.converter_to(&base).ok()?;
+        Some(base)
+    }
+}
+
 /// A fixed physical target or an explicit automatic prefix policy.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]

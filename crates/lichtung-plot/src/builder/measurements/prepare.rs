@@ -133,6 +133,16 @@ impl PlotDescription {
                 _ => policy = Some(request),
             }
         }
+        Self::resolve_axis_target(plots, side, policy)
+    }
+
+    pub(crate) fn resolve_axis_target(
+        plots: &[&Self],
+        side: usize,
+        policy: Option<&crate::units::UnitTarget>,
+    ) -> Result<Option<Unit>> {
+        use crate::units::UnitTarget;
+        let axis = axis_name(side);
         if let Some(target) = policy.and_then(UnitTarget::fixed_unit) {
             for plot in plots {
                 plot.validate_measurement_target(side, target)?;
@@ -141,6 +151,7 @@ impl PlotDescription {
         }
         let mut reference: Option<Unit> = None;
         let mut bare = None;
+        let mut mixed = false;
         let mut include = |unit: &Unit| -> Result<()> {
             if let Some(first) = &reference {
                 if !first.same_representation(unit) {
@@ -155,6 +166,7 @@ impl PlotDescription {
                         ));
                     }
                     unit.converter_to(first)?;
+                    mixed = true;
                 }
             } else {
                 reference = Some(unit.clone());
@@ -201,7 +213,51 @@ impl PlotDescription {
             return Ok(Some(source.clone()));
         };
         let domain = Self::training_domain(plots, side, source, policy)?;
+        if mixed && domain.0 == 0. && domain.1 == 0. {
+            return Self::zero_reference(plots, side, source).map(Some);
+        }
         policy.resolve(source, domain).map(Some)
+    }
+
+    fn zero_reference(plots: &[&Self], side: usize, source: &Unit) -> Result<Unit> {
+        let axis = axis_name(side);
+        // A single declared host defines the reference of its layers.
+        // Across independent hosts or fields a common prefix family
+        // must establish that reference, irrespective of order.
+        if let [plot] = plots {
+            if let Some(unit) = plot.payload.axes[side]
+                .units
+                .as_ref()
+                .and_then(|u| u.source.as_ref())
+            {
+                return Ok(unit.clone());
+            }
+        }
+        let missing = || {
+            Error::Data(
+                format!(
+                "mixed {axis} measurements have no common reference at zero; set {axis}_target_unit"
+            )
+                .into(),
+            )
+        };
+        let base = source.family_reference().ok_or_else(missing)?;
+        let check = |unit: &Unit| {
+            if !unit
+                .family_reference()
+                .is_some_and(|u| u.same_representation(&base))
+            {
+                return Err(missing());
+            }
+            Ok(())
+        };
+        for plot in plots {
+            if let Some(unit) = plot.source_unit(side) {
+                check(unit)?;
+            }
+            plot.visit_measurements(side, |unit, _| check(unit.ok_or_else(missing)?))?;
+        }
+        Ok(base)
     }
 
     fn validate_measurement_target(&self, side: usize, target: &Unit) -> Result<()> {
@@ -243,8 +299,10 @@ impl PlotDescription {
         policy: &crate::units::UnitTarget,
     ) -> Result<(f64, f64)> {
         let mut domain = (f64::INFINITY, f64::NEG_INFINITY);
-        for plot in plots {
-            if policy.target_domain() == Some(crate::units::UnitTargetDomain::Visible) {
+        // An explicit window on any member fixes the *whole* shared
+        // physical domain. Unwindowed members do not enlarge that window.
+        if policy.target_domain() == Some(crate::units::UnitTargetDomain::Visible) {
+            for plot in plots {
                 let mut axis = plot.payload.axes[side].clone();
                 if axis.window.is_some() {
                     if let Some(unit) = plot.configuration_unit(side) {
@@ -252,11 +310,11 @@ impl PlotDescription {
                     }
                     axis.convert_axis(source)?;
                     let window = axis.window.expect("explicit visible domain");
-                    domain.0 = domain.0.min(window.lower);
-                    domain.1 = domain.1.max(window.upper);
-                    continue;
+                    return Ok((window.lower, window.upper));
                 }
             }
+        }
+        for plot in plots {
             plot.visit_axis_inputs(side, |unit, column| {
                 // A gathered rectangle still refers to the original field
                 // directory. Only its selected logical slots train this axis.
