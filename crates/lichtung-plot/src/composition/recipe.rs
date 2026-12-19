@@ -356,7 +356,7 @@ impl SupplyContent {
     ) -> Result<crate::layout::PlotComponent> {
         use super::PlotFixedSource as Rail;
         use crate::builder::description::PlotComponentKind;
-        let CompositionSource(source, origin) = self.build(resolver)?;
+        let CompositionSource(source, origin, _) = self.build(resolver)?;
         let media = match source {
             Source::Fixed(FixedSource::Image(image)) => Rail::Image(image),
             Source::Fixed(FixedSource::Frozen {
@@ -369,10 +369,10 @@ impl SupplyContent {
             _ => return Err(invalid("expected an image or frozen rail")),
         };
         Ok(crate::layout::PlotComponent {
+            origin,
             target: None,
             kind: PlotComponentKind::Fixed {
                 declaration: Box::new(media),
-                origin,
                 options: None,
             },
         })
@@ -405,23 +405,21 @@ impl SupplyContent {
             Self::Declaration(layer) => {
                 CompositionSource::from_panel_recipe(layer.build(resolver)?)
             }
-            Self::Plot(plot) => Ok(CompositionSource(
-                Source::Plot(Box::new(plot.build_description(resolver)?)),
-                None,
-            )),
+            Self::Plot(plot) => Ok(CompositionSource::unbound(Source::Plot(Box::new(
+                plot.build_description(resolver)?,
+            )))),
             Self::Canvas(canvas) => Ok(canvas.build(resolver)?.into()),
-            Self::Axis(axis) => Ok(CompositionSource(
-                Source::Axis(Box::new(axis.build(resolver)?)),
-                None,
-            )),
+            Self::Axis(axis) => Ok(CompositionSource::unbound(Source::Axis(Box::new(
+                axis.build(resolver)?,
+            )))),
             Self::Faceted(root) => resolver.with_nested_plot(|r| Ok(root.build(r)?.into())),
             Self::Text(text, formulas) => {
                 formulas.resolve(resolver)?;
-                Ok(CompositionSource(Source::Text(text), None))
+                Ok(CompositionSource::unbound(Source::Text(text)))
             }
             Self::Guide(guide, graphics) => {
                 graphics.resolve(resolver)?;
-                Ok(CompositionSource(Source::Guide(guide), None))
+                Ok(CompositionSource::unbound(Source::Guide(guide)))
             }
             Self::Asset(path) => Ok(resolver.asset_path(&path)?.into()),
             Self::Bound(binding) => binding.content(resolver),

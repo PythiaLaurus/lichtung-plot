@@ -14,7 +14,9 @@ impl SharedPayload {
     fn component_source_mut(&mut self, order: usize) -> Result<&mut ElementPanelSource> {
         match self.component_order[order] {
             ComponentOrder::Element(index) => {
-                Some(Arc::make_mut(&mut self.element_components[index].source))
+                let rail = &mut self.element_components[index];
+                rail.origin = None;
+                Some(Arc::make_mut(&mut rail.source))
             }
             ComponentOrder::Placement(index) => {
                 self.floating_components[index].placement.local_source_mut()

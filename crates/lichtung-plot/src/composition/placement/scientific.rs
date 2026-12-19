@@ -82,7 +82,7 @@ impl CompositionSource {
             supports_axes: false,
         };
         panel.refresh_domain()?;
-        Ok(Self(Source::Panel(std::sync::Arc::new(panel)), None))
+        Ok(Self::unbound(Source::Panel(std::sync::Arc::new(panel))))
     }
 
     pub(super) fn install_scientific(&mut self, component: bool) -> Result<()> {

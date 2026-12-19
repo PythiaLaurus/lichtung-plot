@@ -189,3 +189,136 @@ at=[1,2]
     );
     Ok(())
 }
+
+fn native_rail() -> Result<Recipe> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("native.toml");
+    std::fs::write(
+        &path,
+        r#"
+recipe_version="0.5.0"
+[bindings.models]
+[plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+components=[{side="top",gap=3,native={binding="models",key="rail"}}]
+"#,
+    )?;
+    Recipe::read(path)
+}
+
+#[test]
+fn native_rail_rebinds_the_selected_snapshot_and_preserves_guide_roles() -> Result<()> {
+    use lichtung_plot::guides::{Legend, LegendEntry, LegendGroup, LegendSymbol};
+    let recipe = native_rail()?;
+    assert!(recipe
+        .style()
+        .unwrap_err()
+        .to_string()
+        .contains("components[0]"));
+    let model = Bindings::new().bind("rail", Plot::table([[42]])?)?;
+    let RecipeFigure::Drawing(plot) = recipe.build_with([("models", &model)])? else {
+        panic!()
+    };
+    let view = plot.get_components().get(0).unwrap();
+    assert_eq!(view.get_table().unwrap().table_shape(), (1, 1));
+    assert_eq!(view.get_side(), Some(AxisSide::Top));
+    assert_eq!(view.get_gap().to_bits(), 3_f64.to_bits());
+    let mut full = Plot::drawing().component(view)?.get_recipe()?;
+    let entry = LegendEntry::new("A", LegendSymbol::point(None));
+    let group = LegendGroup::entries([entry.clone()])?;
+    let legend = Legend::groups([group.clone()])?;
+    for (i, model) in [
+        Bindings::new().bind("rail", entry)?,
+        Bindings::new().bind("rail", group)?,
+        Bindings::new().bind("rail", legend)?,
+        Bindings::new().bind("rail", TextPanel::new("title", "body")?)?,
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert_eq!(full.bindings()[0].name(), "models");
+        assert_eq!(
+            full.bindings()[0].requirements()[0].role(),
+            "plot.components[0].native"
+        );
+        let RecipeFigure::Drawing(next) = full.build_with([("models", model)])? else {
+            panic!()
+        };
+        let rail = next.get_components().get(0).unwrap();
+        assert!(match i {
+            0 => rail.get_legend_entry().is_some(),
+            1 => rail.get_legend_group().is_some(),
+            2 => rail.get_legend().is_some(),
+            _ => rail.get_text_panel().is_some(),
+        });
+        assert!(next
+            .get_recipe_with_scope(PlotRecipeScope::Style)?
+            .bindings()
+            .is_empty());
+        full = next.get_recipe()?;
+    }
+    Ok(())
+}
+
+#[test]
+fn native_rail_edits_recapture_the_installed_element() -> Result<()> {
+    use lichtung_plot::elements::ElementEdit;
+    let model = Bindings::new().bind("rail", Element::text("old").name("mark")?)?;
+    let RecipeFigure::Drawing(plot) = native_rail()?.build_with([("models", &model)])? else {
+        panic!()
+    };
+    let mark = plot.element_ref("mark")?;
+    let edited = plot
+        .clone()
+        .edit_elements([mark], ElementEdit::text("new"))?;
+    let style = Plot::drawing()
+        .component_with(
+            Element::text("sample").opacity(0.5)?,
+            ComponentOptions::side(AxisSide::Left),
+        )?
+        .get_recipe_with_scope(PlotRecipeScope::Style)?;
+    let styled = plot.clone().apply_style(&style)?;
+    assert_eq!(plot.get_recipe()?.bindings().len(), 1);
+    for (chart, text, opacity) in [(edited, "new", None), (styled, "old", Some(0.5))] {
+        let full = chart.get_recipe()?;
+        assert!(full.bindings().is_empty());
+        let RecipeFigure::Drawing(rebuilt) = full.build()? else {
+            panic!()
+        };
+        let rail = rebuilt.get_components().get(0).unwrap();
+        let element = rail.get_element().unwrap();
+        assert_eq!(element.get_text(), Some(&Text::from(text)));
+        assert_eq!(element.get_opacity(), opacity);
+    }
+    Ok(())
+}
+
+#[test]
+fn native_rail_rejects_non_rail_content_without_fallback() -> Result<()> {
+    let recipe = native_rail()?;
+    for model in [
+        Bindings::new().bind("rail", Plot::drawing())?,
+        Bindings::new().bind("rail", lichtung_plot::Canvas::grid(1, 1)?)?,
+        Bindings::new().bind(
+            "rail",
+            Element::point().at((1., 2.), lichtung_plot::coordinates::Transform2D::data())?,
+        )?,
+        Bindings::new().bind(
+            "rail",
+            lichtung_plot::Layer::new([Element::point()])
+                .x(NumericValues::new("x", [1.]))?
+                .y(NumericValues::new("y", [2.]))?,
+        )?,
+        Bindings::new().bind("rail", Plot::drawing().render()?)?,
+    ] {
+        let error = recipe
+            .build_with([("models", &model)])
+            .err()
+            .expect("invalid rail")
+            .to_string();
+        assert!(error.contains("components[0]"), "{error}");
+    }
+    Ok(())
+}

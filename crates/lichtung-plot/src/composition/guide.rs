@@ -16,6 +16,12 @@ use crate::theme::Theme;
 use crate::{Error, Output, Result};
 pub(crate) use live::LiveGuide;
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum GuideRole {
+    Group,
+    Entry,
+}
+
 #[derive(Clone)]
 pub(crate) enum Source {
     Legend(Legend),

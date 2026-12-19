@@ -20,11 +20,7 @@ use serde_json::json;
 use std::sync::Arc;
 use toml_edit::{InlineTable, Item, TableLike, Value};
 
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Role {
-    Group,
-    Entry,
-}
+pub(super) use crate::composition::GuideRole as Role;
 choice!(Role { Group => "group", Entry => "entry" });
 
 pub(super) fn schema(ctx: &mut Schema, visual: bool) -> serde_json::Value {
@@ -123,6 +119,7 @@ pub(super) fn declaration(source: GuideSource, role: Option<Role>) -> Result<Dec
 
 pub(super) fn component(declaration: Declaration) -> PlotComponent {
     PlotComponent {
+        origin: None,
         target: None,
         kind: PlotComponentKind::Guide {
             declaration,

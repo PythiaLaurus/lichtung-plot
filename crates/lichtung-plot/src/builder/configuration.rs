@@ -1707,6 +1707,7 @@ impl<K: crate::kind::Marker> Plot<K> {
             );
             crate::Error::Data(message.into())
         };
+        let origin = component.origin;
         match component.kind {
             PlotComponentKind::GridLines { declaration, input } => {
                 self.attach_grid_lines(declaration, input, target)
@@ -1714,7 +1715,7 @@ impl<K: crate::kind::Marker> Plot<K> {
             PlotComponentKind::Element {
                 declaration,
                 options: Some(options),
-            } => self.attach_element_rail(*declaration, options, target),
+            } => self.attach_element_rail(*declaration, origin, options, target),
             PlotComponentKind::Element { options: None, .. } => Err(missing_side("Element")),
             PlotComponentKind::Placement(placement) => {
                 self.attach_floating_component(*placement, target)
@@ -1724,11 +1725,10 @@ impl<K: crate::kind::Marker> Plot<K> {
                 options,
             } => {
                 let options = options.ok_or_else(|| missing_side("Table"))?;
-                self.attach_table_rail(declaration, options, target)
+                self.attach_table_rail(declaration, origin, options, target)
             }
             PlotComponentKind::Fixed {
                 declaration,
-                origin,
                 options: Some(options),
             } => self.attach_fixed_rail(*declaration, origin, options, target),
             PlotComponentKind::Fixed { options: None, .. } => Err(missing_side("Fixed")),
@@ -1737,6 +1737,7 @@ impl<K: crate::kind::Marker> Plot<K> {
                 options: Some(options),
             } => self.attach_text_rail(
                 super::description::PlotTextDeclaration::Text(declaration),
+                origin,
                 options,
                 target,
             ),
@@ -1746,6 +1747,7 @@ impl<K: crate::kind::Marker> Plot<K> {
                 options: Some(options),
             } => self.attach_text_rail(
                 super::description::PlotTextDeclaration::Panel(declaration),
+                origin,
                 options,
                 target,
             ),
@@ -1753,7 +1755,7 @@ impl<K: crate::kind::Marker> Plot<K> {
             PlotComponentKind::Guide {
                 declaration,
                 options: Some(options),
-            } => self.attach_guide_rail(declaration, options, target),
+            } => self.attach_guide_rail(declaration, origin, options, target),
             PlotComponentKind::Guide { options: None, .. } => Err(missing_side("Legend")),
         }
     }
@@ -1887,6 +1889,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     fn attach_element_rail(
         mut self,
         declaration: crate::Element,
+        origin: Option<crate::data::DataSourceInfo>,
         options: crate::layout::ComponentOptions,
         target: Option<PanelTarget>,
     ) -> crate::Result<Self> {
@@ -1903,6 +1906,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         payload
             .element_components
             .push(super::description::PlotElementComponent {
+                origin,
                 source,
                 target,
                 side: options.get_side(),
@@ -1942,6 +1946,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     fn attach_table_rail(
         mut self,
         source: std::sync::Arc<Plot<crate::kind::Table>>,
+        origin: Option<crate::data::DataSourceInfo>,
         options: crate::layout::ComponentOptions,
         target: Option<PanelTarget>,
     ) -> crate::Result<Self> {
@@ -1959,6 +1964,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         payload
             .table_components
             .push(super::description::PlotTableComponent {
+                origin,
                 source,
                 target,
                 side,
@@ -1973,6 +1979,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     fn attach_text_rail(
         mut self,
         declaration: super::description::PlotTextDeclaration,
+        origin: Option<crate::data::DataSourceInfo>,
         options: crate::layout::ComponentOptions,
         target: Option<PanelTarget>,
     ) -> crate::Result<Self> {
@@ -1984,6 +1991,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         payload
             .text_components
             .push(super::description::PlotTextComponent {
+                origin,
                 source,
                 target,
                 side: options.get_side(),
@@ -1997,6 +2005,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     fn attach_guide_rail(
         mut self,
         mut declaration: super::description::PlotGuideDeclaration,
+        origin: Option<crate::data::DataSourceInfo>,
         options: crate::layout::ComponentOptions,
         target: Option<PanelTarget>,
     ) -> crate::Result<Self> {
@@ -2040,6 +2049,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         payload
             .guide_components
             .push(super::description::PlotGuideComponent {
+                origin,
                 source,
                 target,
                 side: options.get_side(),

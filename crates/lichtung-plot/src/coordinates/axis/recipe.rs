@@ -167,6 +167,11 @@ pub(crate) fn axis_schema(ctx: &mut Schema) -> serde_json::Value {
 }
 
 impl AxisSource {
+    pub(crate) fn into_rail(self) -> Result<crate::layout::PlotComponent> {
+        let band = self.band();
+        self.declaration.rail(band)
+    }
+
     fn band(&self) -> Option<BandOptions> {
         self.ticks_only.then_some(BandOptions {
             band: if self.minor_only {

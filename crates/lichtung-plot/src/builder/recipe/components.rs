@@ -64,6 +64,11 @@ const FULL: &[grammar::Field] = &[
     grammar::custom("grid_lines", false, |ctx| grammar::record(ctx, GRID)),
     grammar::custom("plot", false, |ctx| table_schema(super::schema(ctx))),
     grammar::optional::<PanelProse>("text"),
+    grammar::custom(
+        "native",
+        false,
+        crate::recipe::resolve::DataReference::content_schema,
+    ),
     grammar::custom("asset", false, placement::asset_schema),
     grammar::custom(
         "frozen",
@@ -108,7 +113,7 @@ pub(super) fn schema(ctx: &mut Schema, visual: bool) -> serde_json::Value {
         // A use site is expanded before the native reader validates the rail type.
         shape["properties"]["use"] = ctx.reference::<String>();
         shape["properties"]["binding_map"] = grammar::dictionary(ctx.reference::<String>());
-        roles.push("use");
+        roles.extend(["use", "native"]);
         grammar::with(
             shape,
             json!({
@@ -141,6 +146,7 @@ const KEYS: &[&str] = &[
 
 enum Content {
     Fixed(Box<placement::SupplyContent>),
+    Native(Box<placement::SupplyContent>),
     Element(Box<local::Blueprint>),
     Placement(placement::SupplyPlacement),
     Grid(Band, Box<axis_recipe::Blueprint>),
@@ -177,7 +183,9 @@ fn entries<T>(
             let fields = grammar::record_fields(item, if visual { STYLE } else { FULL })?;
             let mut payloads = KEYS
                 .iter()
-                .filter_map(|&key| fields.get(key).map(|item| (key, item)));
+                .copied()
+                .chain((!visual).then_some("native"))
+                .filter_map(|key| fields.get(key).map(|item| (key, item)));
             let (key, value) = payloads
                 .next()
                 .filter(|_| payloads.next().is_none())
@@ -232,6 +240,9 @@ pub(super) fn read(
         let selection = ComponentSelection { rail, target };
         let content = match key {
             "asset" | "frozen" | "drawn" => Content::Fixed(Box::new(placement::read_content(
+                fields, path, fallback, inputs,
+            )?)),
+            "native" => Content::Native(Box::new(placement::read_content(
                 fields, path, fallback, inputs,
             )?)),
             "element" => Content::Element(Box::new(local::Blueprint::read(
@@ -308,6 +319,11 @@ impl Component {
                 Content::Fixed(source) => {
                     plot.component_with(source.build_fixed_rail(resolver)?, selection)
                 }
+                Content::Native(source) => {
+                    let item = native_rail(source.build(resolver)?)
+                        .map_err(|e| e.with_prefix("native"))?;
+                    plot.component_with(item, selection)
+                }
                 Content::Element(source) => plot.component_with(source.build(resolver)?, selection),
                 Content::Placement(source) => {
                     let item = nested(|| resolver.with_nested_plot(|r| source.build(r)))?;
@@ -337,6 +353,35 @@ impl Component {
             .map(Plot::into_description)
             .map_err(|e| e.with_prefix(&self.path))
     }
+}
+
+fn native_rail(
+    source: crate::composition::CompositionSource,
+) -> Result<crate::layout::PlotComponent> {
+    use crate::{composition::DeclaredContent, elements::ElementSnapshot, layout::PlotComponent};
+    let crate::composition::CompositionSource(content, origin, role) = source;
+    let mut component: PlotComponent = match content {
+        DeclaredContent::Plot(plot) => Plot::<crate::kind::Any>::from_recipe_description(*plot)
+            .try_into_family::<crate::kind::Table>()?
+            .try_into()?,
+        DeclaredContent::Text(text) => match declaration(&text)? {
+            PlotTextDeclaration::Text(body) => body.try_into()?,
+            PlotTextDeclaration::Panel(panel) => panel.try_into()?,
+        },
+        DeclaredContent::Guide(guide) => guides::component(guides::declaration(guide, role)?),
+        DeclaredContent::Axis(axis) => axis.into_rail()?,
+        DeclaredContent::Element(snapshot) => {
+            let ElementSnapshot::Element(element) = *snapshot else {
+                return Err(invalid(
+                    "a native Plot rail cannot contain a scientific Layer",
+                ));
+            };
+            element.try_into()?
+        }
+        _ => return Err(invalid("incompatible native Plot rail content")),
+    };
+    component.origin = origin;
+    Ok(component)
 }
 
 fn grid_axis(grid: &dyn TableLike) -> Result<&Item> {
@@ -391,8 +436,8 @@ fn capture_entry(
     row: &mut InlineTable,
     path: &str,
     full: Option<&mut Capture>,
-) -> Result<Option<(AxisSide, f64)>> {
-    Ok(match entry {
+) -> Result<()> {
+    match entry {
         ComponentOrder::Placement(index) => {
             let placement = &host.floating_components_spec()[index].placement;
             let value = nested(|| match full {
@@ -403,7 +448,6 @@ fn capture_entry(
             })
             .map_err(|e| e.with_prefix(&format!("{path}.placement")))?;
             row.insert("placement", value);
-            None
         }
         ComponentOrder::Element(index) => {
             let rail = &host.payload.element_components[index];
@@ -414,7 +458,6 @@ fn capture_entry(
             }
             .map_err(|e| e.with_prefix(&format!("{path}.element")))?;
             row.insert("element", value);
-            Some((rail.side, rail.gap))
         }
         ComponentOrder::GridLines(index) => {
             let grid = &host.grid_lines_spec()[index];
@@ -434,12 +477,10 @@ fn capture_entry(
                 ),
             };
             row.insert("grid_lines", value);
-            None
         }
         ComponentOrder::Guide(index) => {
             let rail = &host.payload.guide_components[index];
             guides::capture(&rail.source, row, path, full)?;
-            Some((rail.side, rail.gap))
         }
         ComponentOrder::Table(index) => {
             let rail = &host.payload.table_components[index];
@@ -452,7 +493,6 @@ fn capture_entry(
             }
             .map_err(|e| e.with_prefix(&format!("{path}.plot")))?;
             row.insert("plot", value);
-            Some((rail.side, rail.gap))
         }
         ComponentOrder::Text(index) => {
             let rail = &host.payload.text_components[index];
@@ -466,14 +506,13 @@ fn capture_entry(
             }
             .map_err(|e| e.with_prefix(&format!("{path}.text")))?;
             row.insert("text", value);
-            Some((rail.side, rail.gap))
         }
         ComponentOrder::Fixed(index) => {
             let rail = &host.payload.fixed_components[index];
             fixed::capture(rail, row, path, full)?;
-            Some((rail.side, rail.gap))
         }
-    })
+    }
+    Ok(())
 }
 
 pub(super) fn capture(
@@ -484,7 +523,11 @@ pub(super) fn capture(
 ) -> Result<()> {
     let mut items = Array::new();
     let mut after_connectors = 0_usize;
-    for &entry in host.component_order_spec() {
+    for (&entry, view) in host
+        .component_order_spec()
+        .iter()
+        .zip(host.component_views())
+    {
         crate::operation::check()?;
         // Only connectors have a separate declaration list.
         if matches!(entry, ComponentOrder::Placement(i) if host.floating_components_spec()[i].placement.get_connector().is_some())
@@ -494,24 +537,30 @@ pub(super) fn capture(
         }
         let path = format!("{path}.components[{}]", items.len());
         let mut row = InlineTable::new();
-        let rail = capture_entry(host, entry, &mut row, &path, full.as_deref_mut())?;
+        match (full.as_deref_mut(), view.origin) {
+            (Some(ctx), Some(origin)) if !matches!(entry, ComponentOrder::Fixed(_)) => {
+                row.insert(
+                    "native",
+                    ctx.content_reference(origin, "native", &format!("{path}.native"))?,
+                );
+            }
+            (ctx, _) => capture_entry(host, entry, &mut row, &path, ctx)?,
+        }
         if full.is_some() {
             if after_connectors != 0 {
                 row.insert("after_connectors", after_connectors.encode());
             }
-            if let Some((side, gap)) = rail {
+            if let Some(side) = view.get_side() {
+                let gap = view.get_gap();
                 row.insert("side", side.as_str().into());
                 if gap != 0. {
                     row.insert("gap", gap.encode());
                 }
             }
         }
-        if let Some(target) = host.component_target(entry) {
-            target
-                .declaration()
-                .check_portable()
-                .map_err(|e| e.with_prefix(&path))?;
-            target.declaration().encode_annotation(&mut row);
+        if let Some(target) = view.get_target() {
+            target.check_portable().map_err(|e| e.with_prefix(&path))?;
+            target.encode_annotation(&mut row);
         }
         items.push(Value::from(row));
     }
@@ -527,6 +576,11 @@ pub(super) fn project(source: &dyn TableLike, style: &mut InlineTable) -> Result
         "plot",
         false,
         |fields, key, item, _| {
+            if key == "native" {
+                return Err(invalid(
+                    "bound native content requires its actual configuration to extract style",
+                ));
+            }
             let mut row = InlineTable::new();
             crate::recipe::style::copy_fields(
                 fields,
@@ -624,6 +678,7 @@ pub(super) fn read_style(item: Option<&Item>, path: &str) -> Result<style::Style
                 }
                 (Some(ComponentOrder::Element(index)), Edit::Element(style)) => {
                     let rail = &mut payload.element_components[index];
+                    rail.origin = None;
                     check_target(rail.target.as_ref(), target.as_ref())?;
                     style.apply(Arc::make_mut(&mut rail.source).root_mut())
                 }
@@ -649,16 +704,19 @@ pub(super) fn read_style(item: Option<&Item>, path: &str) -> Result<style::Style
                 }
                 (Some(ComponentOrder::Guide(index)), Edit::Guide(style)) => {
                     let rail = &mut payload.guide_components[index];
+                    rail.origin = None;
                     check_target(rail.target.as_ref(), target.as_ref())?;
                     style.apply(rail)
                 }
                 (Some(ComponentOrder::Table(index)), Edit::Table(style)) => {
                     let rail = &mut payload.table_components[index];
+                    rail.origin = None;
                     check_target(rail.target.as_ref(), target.as_ref())?;
                     style.apply(&mut Arc::make_mut(&mut rail.source).description)
                 }
                 (Some(ComponentOrder::Text(index)), Edit::Text(style)) => {
                     let rail = &mut payload.text_components[index];
+                    rail.origin = None;
                     check_target(rail.target.as_ref(), target.as_ref())?;
                     let mut text = prose(&rail.source.declaration)?;
                     style.apply(&mut text)?;

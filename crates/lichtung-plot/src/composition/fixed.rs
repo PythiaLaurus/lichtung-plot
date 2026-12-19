@@ -278,9 +278,8 @@ impl PanelImage {
 
     // For source-only edits the destination placement owns sizing and fit.
     pub(crate) fn into_placement_source(self) -> Result<super::CompositionSource> {
-        Ok(super::CompositionSource(
+        Ok(super::CompositionSource::unbound(
             super::DeclaredContent::Fixed(self.admit()?.source),
-            None,
         ))
     }
 

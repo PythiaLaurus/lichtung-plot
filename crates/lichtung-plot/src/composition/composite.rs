@@ -569,14 +569,11 @@ fn prepare_scene<'a>(
 
 impl From<Composite> for CompositionSource {
     fn from(composite: Composite) -> Self {
-        Self(
-            super::DeclaredContent::Fixed(FixedSource::Frozen {
-                output: composite.output,
-                composite: true,
-                local_origin: (0., 0.),
-            }),
-            None,
-        )
+        Self::unbound(super::DeclaredContent::Fixed(FixedSource::Frozen {
+            output: composite.output,
+            composite: true,
+            local_origin: (0., 0.),
+        }))
     }
 }
 impl From<&Composite> for CompositionSource {

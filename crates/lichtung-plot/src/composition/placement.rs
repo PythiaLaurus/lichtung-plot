@@ -22,7 +22,16 @@ use crate::{Canvas, Error, Output, Plot, Result};
 pub struct CompositionSource(
     pub(crate) Source,
     pub(crate) Option<crate::data::DataSourceInfo>,
+    // Standalone composition normalizes groups and entries into a Legend.
+    // A bound Plot rail still needs the original component role for readback.
+    pub(crate) Option<super::GuideRole>,
 );
+
+impl CompositionSource {
+    pub(super) fn unbound(source: Source) -> Self {
+        Self(source, None, None)
+    }
+}
 
 /// One native panel projection supplier for a placement declaration.
 ///
@@ -575,17 +584,17 @@ impl crate::elements::drawn::PlacementBase for PlotFloatingOccurrence<'_> {
 
 impl<K: crate::kind::Marker> From<Plot<K>> for CompositionSource {
     fn from(plot: Plot<K>) -> Self {
-        Self(Source::Plot(Box::new(plot.into_description())), None)
+        Self::unbound(Source::Plot(Box::new(plot.into_description())))
     }
 }
 impl<K: crate::kind::Marker> From<&Plot<K>> for CompositionSource {
     fn from(plot: &Plot<K>) -> Self {
-        Self(Source::Plot(Box::new(plot.description().clone())), None)
+        Self::unbound(Source::Plot(Box::new(plot.description().clone())))
     }
 }
 impl From<Canvas> for CompositionSource {
     fn from(canvas: Canvas) -> Self {
-        Self(Source::Canvas(Box::new(canvas)), None)
+        Self::unbound(Source::Canvas(Box::new(canvas)))
     }
 }
 impl From<&Canvas> for CompositionSource {
@@ -595,7 +604,7 @@ impl From<&Canvas> for CompositionSource {
 }
 impl From<crate::Faceted> for CompositionSource {
     fn from(root: crate::Faceted) -> Self {
-        Self(Source::Faceted(Box::new(root)), None)
+        Self::unbound(Source::Faceted(Box::new(root)))
     }
 }
 impl From<&crate::Faceted> for CompositionSource {
@@ -605,7 +614,7 @@ impl From<&crate::Faceted> for CompositionSource {
 }
 impl From<TextPanel> for CompositionSource {
     fn from(text: TextPanel) -> Self {
-        Self(Source::Text(text.into()), None)
+        Self::unbound(Source::Text(text.into()))
     }
 }
 impl From<&TextPanel> for CompositionSource {
@@ -630,10 +639,9 @@ impl TryFrom<&crate::plots::Cell> for CompositionSource {
 impl TryFrom<crate::Text> for CompositionSource {
     type Error = Error;
     fn try_from(text: crate::Text) -> Result<Self> {
-        Ok(Self(
-            Source::Text(crate::canvas::PanelProse::body_only(text)?),
-            None,
-        ))
+        Ok(Self::unbound(Source::Text(
+            crate::canvas::PanelProse::body_only(text)?,
+        )))
     }
 }
 impl TryFrom<&crate::Text> for CompositionSource {
@@ -645,10 +653,9 @@ impl TryFrom<&crate::Text> for CompositionSource {
 impl TryFrom<crate::guides::Legend> for CompositionSource {
     type Error = Error;
     fn try_from(legend: crate::guides::Legend) -> Result<Self> {
-        Ok(Self(
-            Source::Guide(super::guide::Source::Legend(legend)),
-            None,
-        ))
+        Ok(Self::unbound(Source::Guide(super::guide::Source::Legend(
+            legend,
+        ))))
     }
 }
 impl TryFrom<&crate::guides::Legend> for CompositionSource {
@@ -660,7 +667,12 @@ impl TryFrom<&crate::guides::Legend> for CompositionSource {
 impl TryFrom<crate::guides::LegendGroup> for CompositionSource {
     type Error = Error;
     fn try_from(group: crate::guides::LegendGroup) -> Result<Self> {
-        Self::try_from(crate::guides::Legend::groups([group])?)
+        let legend = crate::guides::Legend::groups([group])?;
+        Ok(Self(
+            Source::Guide(super::GuideSource::Legend(legend)),
+            None,
+            Some(super::GuideRole::Group),
+        ))
     }
 }
 impl TryFrom<&crate::guides::LegendGroup> for CompositionSource {
@@ -672,7 +684,13 @@ impl TryFrom<&crate::guides::LegendGroup> for CompositionSource {
 impl TryFrom<crate::guides::LegendEntry> for CompositionSource {
     type Error = Error;
     fn try_from(entry: crate::guides::LegendEntry) -> Result<Self> {
-        Self::try_from(crate::guides::LegendGroup::entries([entry])?)
+        let group = crate::guides::LegendGroup::entries([entry])?;
+        let legend = crate::guides::Legend::groups([group])?;
+        Ok(Self(
+            Source::Guide(super::GuideSource::Legend(legend)),
+            None,
+            Some(super::GuideRole::Entry),
+        ))
     }
 }
 impl TryFrom<&crate::guides::LegendEntry> for CompositionSource {
@@ -690,10 +708,9 @@ impl TryFrom<crate::guides::LegendSymbol> for CompositionSource {
                 "a legend symbol requires at least one part".into(),
             ));
         }
-        Ok(Self(
-            Source::Guide(super::guide::Source::Symbol(symbol)),
-            None,
-        ))
+        Ok(Self::unbound(Source::Guide(super::guide::Source::Symbol(
+            symbol,
+        ))))
     }
 }
 impl TryFrom<&crate::guides::LegendSymbol> for CompositionSource {
@@ -704,7 +721,7 @@ impl TryFrom<&crate::guides::LegendSymbol> for CompositionSource {
 }
 impl From<Output> for CompositionSource {
     fn from(output: Output) -> Self {
-        Self(Source::Fixed(FixedSource::frozen(output)), None)
+        Self::unbound(Source::Fixed(FixedSource::frozen(output)))
     }
 }
 impl From<&Output> for CompositionSource {
@@ -714,7 +731,7 @@ impl From<&Output> for CompositionSource {
 }
 impl From<ImageAsset> for CompositionSource {
     fn from(asset: ImageAsset) -> Self {
-        Self(Source::Fixed(FixedSource::Image(asset)), None)
+        Self::unbound(Source::Fixed(FixedSource::Image(asset)))
     }
 }
 impl From<&ImageAsset> for CompositionSource {
@@ -724,7 +741,7 @@ impl From<&ImageAsset> for CompositionSource {
 }
 impl From<crate::elements::ElementSnapshot> for CompositionSource {
     fn from(snapshot: crate::elements::ElementSnapshot) -> Self {
-        Self(Source::Element(Box::new(snapshot)), None)
+        Self::unbound(Source::Element(Box::new(snapshot)))
     }
 }
 impl From<&crate::elements::ElementSnapshot> for CompositionSource {
@@ -775,7 +792,7 @@ geometry_source!(
 );
 impl From<crate::elements::DrawnElement> for CompositionSource {
     fn from(piece: crate::elements::DrawnElement) -> Self {
-        Self(Source::Drawn(piece), None)
+        Self::unbound(Source::Drawn(piece))
     }
 }
 impl From<&crate::elements::DrawnElement> for CompositionSource {
@@ -785,7 +802,7 @@ impl From<&crate::elements::DrawnElement> for CompositionSource {
 }
 impl From<crate::elements::ElementRef> for CompositionSource {
     fn from(reference: crate::elements::ElementRef) -> Self {
-        Self(Source::DrawnRef(reference), None)
+        Self::unbound(Source::DrawnRef(reference))
     }
 }
 impl From<&crate::elements::ElementRef> for CompositionSource {
@@ -796,7 +813,7 @@ impl From<&crate::elements::ElementRef> for CompositionSource {
 impl TryFrom<crate::coordinates::Axis> for CompositionSource {
     type Error = Error;
     fn try_from(axis: crate::coordinates::Axis) -> Result<Self> {
-        Ok(Self(Source::Axis(Box::new(axis.admit()?)), None))
+        Ok(Self::unbound(Source::Axis(Box::new(axis.admit()?))))
     }
 }
 impl TryFrom<&crate::coordinates::Axis> for CompositionSource {
@@ -808,7 +825,7 @@ impl TryFrom<&crate::coordinates::Axis> for CompositionSource {
 impl TryFrom<crate::coordinates::Ticks> for CompositionSource {
     type Error = Error;
     fn try_from(ticks: crate::coordinates::Ticks) -> Result<Self> {
-        Ok(Self(Source::Axis(Box::new(ticks.admit()?)), None))
+        Ok(Self::unbound(Source::Axis(Box::new(ticks.admit()?))))
     }
 }
 impl TryFrom<&crate::coordinates::Ticks> for CompositionSource {
@@ -1696,7 +1713,7 @@ impl Placement {
         self,
         pending: &mut Vec<crate::composition::release::Pending>,
     ) {
-        let CompositionSource(source, _) = self.source;
+        let source = self.source.0;
         match source {
             Source::Plot(plot) if plot.payload.has_recursive_contents() => {
                 pending.push(crate::composition::release::Pending::Plot(
@@ -1733,10 +1750,7 @@ impl Placement {
         element.validate_connector()?;
         let source = crate::canvas::element_panel::ElementPanelSource::from_component(element);
         Ok(Self::new(
-            CompositionSource(
-                Source::Local(crate::data::source::source_arc(source)?),
-                None,
-            ),
+            CompositionSource::unbound(Source::Local(crate::data::source::source_arc(source)?)),
             Target::Connector,
         ))
     }

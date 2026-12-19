@@ -403,6 +403,7 @@ impl AddedLayerEntry {
 /// attached declarations in declaration order.
 #[derive(Clone)]
 pub struct PlotComponent {
+    pub(crate) origin: Option<crate::data::DataSourceInfo>,
     pub(crate) target: Option<crate::elements::ViewTarget>,
     pub(crate) kind: PlotComponentKind,
 }
@@ -424,7 +425,6 @@ pub(crate) enum PlotComponentKind {
     },
     Fixed {
         declaration: Box<crate::composition::PlotFixedSource>,
-        origin: Option<crate::data::DataSourceInfo>,
         options: Option<crate::layout::ComponentOptions>,
     },
     Text {
@@ -450,6 +450,7 @@ pub(crate) enum PlotComponentKind {
 /// explicit options must respect any intrinsic axis side.
 #[derive(Debug, Clone, Copy)]
 pub struct PlotComponentRef<'a> {
+    pub(super) origin: Option<&'a crate::data::DataSourceInfo>,
     target: Option<&'a crate::elements::ViewTarget>,
     pub(crate) kind: PlotComponentRefKind<'a>,
 }
@@ -823,6 +824,7 @@ impl TryFrom<crate::coordinates::GridLines> for PlotComponent {
     fn try_from(value: crate::coordinates::GridLines) -> crate::Result<Self> {
         let input = value.validate_component()?;
         Ok(Self {
+            origin: None,
             target: None,
             kind: PlotComponentKind::GridLines {
                 declaration: value,
@@ -838,6 +840,7 @@ impl TryFrom<&crate::coordinates::GridLines> for PlotComponent {
     fn try_from(value: &crate::coordinates::GridLines) -> crate::Result<Self> {
         let input = value.validate_component()?;
         Ok(Self {
+            origin: None,
             target: None,
             kind: PlotComponentKind::GridLines {
                 declaration: value.clone(),
@@ -853,6 +856,7 @@ impl TryFrom<crate::Element> for PlotComponent {
     fn try_from(value: crate::Element) -> crate::Result<Self> {
         crate::canvas::element_panel::validate_plot_rail_element(&value)?;
         Ok(Self {
+            origin: None,
             target: None,
             kind: PlotComponentKind::Element {
                 declaration: Box::new(value),
@@ -868,6 +872,7 @@ impl TryFrom<crate::composition::Placement> for PlotComponent {
     fn try_from(value: crate::composition::Placement) -> crate::Result<Self> {
         value.validate_plot_component()?;
         Ok(Self {
+            origin: None,
             target: None,
             kind: PlotComponentKind::Placement(Box::new(value)),
         })
@@ -922,9 +927,9 @@ macro_rules! fixed_component {
 
             fn try_from(value: $ty) -> crate::Result<Self> {
                 Ok(Self {
+                    origin: None,
                     target: None,
                     kind: PlotComponentKind::Fixed {
-                        origin: None,
                         declaration: Box::new(crate::composition::PlotFixedSource::$variant(value)),
                         options: None,
                     },
@@ -981,6 +986,7 @@ impl TryFrom<crate::Plot<crate::kind::Table>> for PlotComponent {
 
     fn try_from(table: crate::Plot<crate::kind::Table>) -> crate::Result<Self> {
         Ok(Self {
+            origin: None,
             target: None,
             kind: PlotComponentKind::Table {
                 declaration: crate::data::source::source_arc(table)?,
@@ -1005,6 +1011,7 @@ impl TryFrom<crate::Text> for PlotComponent {
         crate::operation::check()?;
         value.validate_content("plot text component")?;
         Ok(Self {
+            origin: None,
             target: None,
             kind: PlotComponentKind::Text {
                 declaration: value,
@@ -1030,6 +1037,7 @@ impl TryFrom<crate::layout::TextPanel> for PlotComponent {
         value.get_title().validate_content("text panel title")?;
         value.get_body().validate_content("text panel body")?;
         Ok(Self {
+            origin: None,
             target: None,
             kind: PlotComponentKind::TextPanel {
                 declaration: value,
@@ -1138,6 +1146,7 @@ macro_rules! ruler_component {
                 let source = crate::data::source::source_arc(value.clone().admit()?)?;
                 let options = crate::layout::ComponentOptions::side(source.side);
                 Ok(Self {
+                    origin: None,
                     target: None,
                     kind: PlotComponentKind::Guide {
                         declaration: PlotGuideDeclaration::$item(PlotRuler {
@@ -1167,6 +1176,7 @@ impl TryFrom<crate::guides::Legend> for PlotComponent {
     fn try_from(value: crate::guides::Legend) -> crate::Result<Self> {
         validate_plot_guide_legend(&value)?;
         Ok(Self {
+            origin: None,
             target: None,
             kind: PlotComponentKind::Guide {
                 declaration: PlotGuideDeclaration::Legend(value),
@@ -1190,6 +1200,7 @@ impl TryFrom<crate::guides::LegendGroup> for PlotComponent {
     fn try_from(value: crate::guides::LegendGroup) -> crate::Result<Self> {
         validate_plot_guide_group(&value)?;
         Ok(Self {
+            origin: None,
             target: None,
             kind: PlotComponentKind::Guide {
                 declaration: PlotGuideDeclaration::Group(value),
@@ -1213,6 +1224,7 @@ impl TryFrom<crate::guides::LegendEntry> for PlotComponent {
     fn try_from(value: crate::guides::LegendEntry) -> crate::Result<Self> {
         validate_plot_guide_entry(&value)?;
         Ok(Self {
+            origin: None,
             target: None,
             kind: PlotComponentKind::Guide {
                 declaration: PlotGuideDeclaration::Entry(value),
@@ -1236,6 +1248,7 @@ impl TryFrom<crate::guides::LegendSymbol> for PlotComponent {
     fn try_from(value: crate::guides::LegendSymbol) -> crate::Result<Self> {
         validate_plot_guide_symbol(&value)?;
         Ok(Self {
+            origin: None,
             target: None,
             kind: PlotComponentKind::Guide {
                 declaration: PlotGuideDeclaration::Symbol(value),
@@ -1257,104 +1270,60 @@ impl TryFrom<PlotComponentRef<'_>> for PlotComponent {
     type Error = crate::Error;
 
     fn try_from(value: PlotComponentRef<'_>) -> crate::Result<Self> {
-        match value.kind {
-            PlotComponentRefKind::GridLines(declaration) => {
-                let mut component = Self::try_from(declaration)?;
-                component.target = value.target.cloned();
-                Ok(component)
-            }
-            PlotComponentRefKind::Element {
-                declaration,
-                side,
-                gap,
-            } => {
+        let options = value
+            .get_side()
+            .map(|side| crate::layout::ComponentOptions::side(side).gap(value.get_gap()))
+            .transpose()?;
+        let kind = match value.kind {
+            PlotComponentRefKind::GridLines(declaration) => Self::try_from(declaration)?.kind,
+            PlotComponentRefKind::Placement(placement) => Self::try_from(placement)?.kind,
+            PlotComponentRefKind::Element { declaration, .. } => {
                 crate::canvas::element_panel::validate_plot_rail_element(declaration)?;
-                let options = crate::layout::ComponentOptions::side(side).gap(gap)?;
-                Ok(Self {
-                    target: value.target.cloned(),
-                    kind: PlotComponentKind::Element {
-                        declaration: Box::new(declaration.clone()),
-                        options: Some(options),
-                    },
-                })
+                PlotComponentKind::Element {
+                    declaration: Box::new(declaration.clone()),
+                    options,
+                }
             }
-            PlotComponentRefKind::Placement(placement) => {
-                let mut component = Self::try_from(placement)?;
-                component.target = value.target.cloned();
-                Ok(component)
-            }
-            PlotComponentRefKind::Table(table) => Ok(Self {
-                target: value.target.cloned(),
-                kind: PlotComponentKind::Table {
-                    declaration: Arc::clone(&table.source),
-                    options: Some(
-                        crate::layout::ComponentOptions::side(table.side).gap(table.gap)?,
-                    ),
-                },
-            }),
-            PlotComponentRefKind::Fixed { declaration } => {
-                let options =
-                    crate::layout::ComponentOptions::side(declaration.side).gap(declaration.gap)?;
-                Ok(Self {
-                    target: value.target.cloned(),
-                    kind: PlotComponentKind::Fixed {
-                        origin: declaration.origin.clone(),
-                        declaration: Box::new(declaration.source.clone()),
-                        options: Some(options),
-                    },
-                })
-            }
-            PlotComponentRefKind::Text {
-                declaration,
-                side,
-                gap,
-            } => {
+            PlotComponentRefKind::Table(table) => PlotComponentKind::Table {
+                declaration: Arc::clone(&table.source),
+                options,
+            },
+            PlotComponentRefKind::Fixed { declaration } => PlotComponentKind::Fixed {
+                declaration: Box::new(declaration.source.clone()),
+                options,
+            },
+            PlotComponentRefKind::Text { declaration, .. } => {
                 crate::operation::check()?;
                 declaration.validate_content("plot text component")?;
-                let options = crate::layout::ComponentOptions::side(side).gap(gap)?;
-                Ok(Self {
-                    target: value.target.cloned(),
-                    kind: PlotComponentKind::Text {
-                        declaration: declaration.clone(),
-                        options: Some(options),
-                    },
-                })
+                PlotComponentKind::Text {
+                    declaration: declaration.clone(),
+                    options,
+                }
             }
-            PlotComponentRefKind::TextPanel {
-                declaration,
-                side,
-                gap,
-            } => {
+            PlotComponentRefKind::TextPanel { declaration, .. } => {
                 crate::operation::check()?;
                 declaration
                     .get_title()
                     .validate_content("text panel title")?;
                 declaration.get_body().validate_content("text panel body")?;
-                let options = crate::layout::ComponentOptions::side(side).gap(gap)?;
-                Ok(Self {
-                    target: value.target.cloned(),
-                    kind: PlotComponentKind::TextPanel {
-                        declaration: declaration.clone(),
-                        options: Some(options),
-                    },
-                })
+                PlotComponentKind::TextPanel {
+                    declaration: declaration.clone(),
+                    options,
+                }
             }
-            PlotComponentRefKind::Guide {
-                declaration,
-                side,
-                gap,
-            } => {
+            PlotComponentRefKind::Guide { declaration, .. } => {
                 validate_plot_guide_declaration(declaration)?;
-                let options = crate::layout::ComponentOptions::side(side).gap(gap)?;
-                Ok(Self {
-                    target: value.target.cloned(),
-                    kind: PlotComponentKind::Guide {
-                        declaration: declaration.clone(),
-                        options: Some(options),
-                    },
-                })
+                PlotComponentKind::Guide {
+                    declaration: declaration.clone(),
+                    options,
+                }
             }
-        }
+        };
+        Ok(Self {
+            origin: value.origin.cloned(),
+            target: value.target.cloned(),
+            kind,
+        })
     }
 }
 
@@ -1372,21 +1341,22 @@ pub(crate) struct PlotFloat {
     pub(crate) placement: crate::composition::Placement,
 }
 
+/// The binding describes the entire rail until its content is edited.
 #[derive(Clone)]
-pub(crate) struct PlotElementComponent {
+pub(crate) struct PlotRail<T> {
+    pub(crate) origin: Option<crate::data::DataSourceInfo>,
     pub(crate) target: Option<PanelTarget>,
-    pub(crate) source: std::sync::Arc<crate::canvas::element_panel::ElementPanelSource>,
+    pub(crate) source: T,
     pub(crate) side: crate::coordinates::AxisSide,
     pub(crate) gap: f64,
 }
 
-#[derive(Clone)]
-pub(crate) struct PlotTableComponent {
-    pub(crate) target: Option<PanelTarget>,
-    pub(crate) source: Arc<crate::Plot<crate::kind::Table>>,
-    pub(crate) side: crate::coordinates::AxisSide,
-    pub(crate) gap: f64,
-}
+pub(crate) type PlotElementComponent =
+    PlotRail<Arc<crate::canvas::element_panel::ElementPanelSource>>;
+pub(crate) type PlotTableComponent = PlotRail<Arc<crate::Plot<crate::kind::Table>>>;
+pub(crate) type PlotFixedComponent = PlotRail<crate::composition::PlotFixedSource>;
+pub(crate) type PlotTextComponent = PlotRail<Arc<PlotTextSource>>;
+pub(crate) type PlotGuideComponent = PlotRail<Arc<PlotGuideDeclaration>>;
 
 impl std::fmt::Debug for PlotTableComponent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1396,15 +1366,6 @@ impl std::fmt::Debug for PlotTableComponent {
             .field("gap", &self.gap)
             .finish_non_exhaustive()
     }
-}
-
-#[derive(Clone)]
-pub(crate) struct PlotFixedComponent {
-    pub(crate) origin: Option<crate::data::DataSourceInfo>,
-    pub(crate) target: Option<PanelTarget>,
-    pub(crate) source: crate::composition::PlotFixedSource,
-    pub(crate) side: crate::coordinates::AxisSide,
-    pub(crate) gap: f64,
 }
 
 impl std::fmt::Debug for PlotFixedComponent {
@@ -1441,14 +1402,6 @@ impl PlotTextSource {
             }
         }
     }
-}
-
-#[derive(Clone)]
-pub(crate) struct PlotTextComponent {
-    pub(crate) target: Option<PanelTarget>,
-    pub(crate) source: std::sync::Arc<PlotTextSource>,
-    pub(crate) side: crate::coordinates::AxisSide,
-    pub(crate) gap: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -1490,14 +1443,6 @@ impl PlotGuideDeclaration {
             _ => None,
         }
     }
-}
-
-#[derive(Clone)]
-pub(crate) struct PlotGuideComponent {
-    pub(crate) target: Option<PanelTarget>,
-    pub(crate) source: Arc<PlotGuideDeclaration>,
-    pub(crate) side: crate::coordinates::AxisSide,
-    pub(crate) gap: f64,
 }
 
 impl SharedPayload {
@@ -1595,6 +1540,7 @@ impl SharedPayload {
                 let grids = self.grid_lines.as_deref()?;
                 let declaration = grids.declarations.get(index)?;
                 Some(PlotComponentRef {
+                    origin: None,
                     target: grids.targets[index].as_ref().map(PanelTarget::declaration),
                     kind: PlotComponentRefKind::GridLines(declaration),
                 })
@@ -1602,6 +1548,7 @@ impl SharedPayload {
             ComponentOrder::Element(index) => {
                 let component = self.element_components.get(index)?;
                 Some(PlotComponentRef {
+                    origin: component.origin.as_ref(),
                     target: component.target.as_ref().map(PanelTarget::declaration),
                     kind: PlotComponentRefKind::Element {
                         declaration: component.declaration(),
@@ -1613,6 +1560,7 @@ impl SharedPayload {
             ComponentOrder::Placement(index) => {
                 let component = self.floating_components.get(index)?;
                 Some(PlotComponentRef {
+                    origin: None,
                     target: component.target.as_ref().map(PanelTarget::declaration),
                     kind: PlotComponentRefKind::Placement(&component.placement),
                 })
@@ -1620,6 +1568,7 @@ impl SharedPayload {
             ComponentOrder::Table(index) => {
                 let table = self.table_components.get(index)?;
                 Some(PlotComponentRef {
+                    origin: table.origin.as_ref(),
                     target: table.target.as_ref().map(PanelTarget::declaration),
                     kind: PlotComponentRefKind::Table(table),
                 })
@@ -1627,6 +1576,7 @@ impl SharedPayload {
             ComponentOrder::Fixed(index) => {
                 let component = self.fixed_components.get(index)?;
                 Some(PlotComponentRef {
+                    origin: component.origin.as_ref(),
                     target: component.target.as_ref().map(PanelTarget::declaration),
                     kind: PlotComponentRefKind::Fixed {
                         declaration: component,
@@ -1648,6 +1598,7 @@ impl SharedPayload {
                     },
                 };
                 Some(PlotComponentRef {
+                    origin: component.origin.as_ref(),
                     target: component.target.as_ref().map(PanelTarget::declaration),
                     kind,
                 })
@@ -1655,6 +1606,7 @@ impl SharedPayload {
             ComponentOrder::Guide(index) => {
                 let component = self.guide_components.get(index)?;
                 Some(PlotComponentRef {
+                    origin: component.origin.as_ref(),
                     target: component.target.as_ref().map(PanelTarget::declaration),
                     kind: PlotComponentRefKind::Guide {
                         declaration: &component.source,
