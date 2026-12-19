@@ -65,7 +65,8 @@ as fit recovery.
 | Owner | Composition / chrome / prepared glyphs |
 | --- | --- |
 | Standalone Plot | Plot selection/Theme/source keys |
-| Generic facets | Owning Plot selection/Theme, parent-ordered symbol union; no new Theme scope |
+| Merged row-facet legend | Partition selection and theme, parent-ordered symbol union |
+| Separate Heatmap or Beeswarm facet legend | Occupied child's effective theme, including an explicit panel override |
 | Canvas PerPlot | Each Plot selection and complete resolved Theme |
 | Canvas Shared | Canvas selection/chrome/text, each source Plot's complete glyphs/neutral RGB |
 | Canvas Hidden / Hidden Plot contribution | No scientific explanatory sections/projections/aliases/font work |

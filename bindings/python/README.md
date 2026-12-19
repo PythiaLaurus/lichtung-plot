@@ -307,10 +307,14 @@ Plot layers/overlays, `LegendSymbol.build`
 and recipes do not support responsive layouts.
 
 `with Theme.context(theme): ...` sets the default for new figures in that
-Python context. Plot and Canvas expose separate `theme` and `default_theme`
-slots with matching getters; either can be cleared using `None`. A child
-without an explicit theme inherits the effective Canvas theme before considering
-its own default. Copying and publishing use the already captured configuration.
+Python context. Each new figure captures it before calling user input converters.
+A new asyncio task inherits the context at task creation. `asyncio.to_thread`
+propagates the context when its coroutine runs. For a thread pool, use
+`copy_context().run` from `contextvars` when you need explicit propagation.
+Plot, Canvas and Faceted expose separate `theme` and `default_theme` slots
+with matching getters; either can be cleared using `None`. A child without an
+explicit theme inherits its parent's effective theme before considering its
+own default. Copying and publishing use the already captured configuration.
 
 Plot/Canvas `preflight()` validates without publishing; `render()` freezes a scene
 without writing a file. Each direct SVG or PNG terminal creates a new render

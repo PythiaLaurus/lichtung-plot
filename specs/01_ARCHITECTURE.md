@@ -178,7 +178,9 @@ A clone retains its own declarations and child snapshots.
 - A Plot owns its complete scientific configuration, labels, annotations and
   independent optional explicit and construction-default Themes. An explicit
   local theme wins over the parent's effective theme; without a parent, the
-  local default wins over Publication. Facets introduce no Theme scope.
+  local default wins over Publication. A derived row facet can override its
+  parent's theme. It has no construction default of its own. An independent
+  Plot mounted inside a Faceted root retains both authored slots.
 - Construction defaults are captured in the new native owner from a synchronous
   Rust scope or Python ContextVar. Existing owner copies and source restoration
   preserve the slots; operation preparation never selects appearance from TLS

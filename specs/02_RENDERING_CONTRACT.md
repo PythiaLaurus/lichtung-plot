@@ -567,6 +567,10 @@ unrelated text.
 Complete immutable appearance, inheritance, eighteen text roles, local spacing,
 scales and contrast are defined in [Theme system](03_THEME_SYSTEM.md). Exact
 styles/data-alpha use the [property contract](04_VISUAL_PROPERTY_OWNERSHIP.md).
+Select the effective theme along the actual parent chain before validation,
+font discovery and measurement. Retain that selection through drawing and
+publication. Composing a frozen base prepares each new standalone Plot with
+its own theme slots; it leaves the base and previously drawn pieces unchanged.
 Generated tick choice and numeric spelling are separate policies in
 [numeric presentation](06_NUMERIC_PRESENTATION.md). Exact tick lists stay
 indivisible. Rust `x_ticks` and `y_ticks` accept either `Vec<AxisTick<P>>`

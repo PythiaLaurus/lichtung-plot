@@ -38,10 +38,13 @@ corresponding value and algorithm contracts. Source owners include
 ## Scope And Precedence
 
 Resolve complete appearance first: explicit Plot Theme, otherwise the effective
-parent Canvas Theme when composed, otherwise the Plot's captured or explicitly
-set local default, otherwise Publication. Canvas-owned surfaces/prose/headers/
+parent Theme when mounted, otherwise the Plot's captured or explicitly set
+local default, otherwise Publication. Canvas-owned surfaces/prose/headers/
 TextPanel/Shared chrome use Canvas; Plot-owned marks/axes/annotations/prose use
-Plot. Facets use their owning Plot and Matrix remains a Plot scope.
+Plot. A row facet inherits its Plot's theme unless it has an explicit override.
+An overlaid scientific layer keeps an explicit source theme for its marks.
+Otherwise the host supplies their theme, even when the source captured a
+different construction default.
 
 For a property with these admitted owners, exact element style takes precedence
 over the relevant Plot scale, then the selected complete Theme. A Plot scale

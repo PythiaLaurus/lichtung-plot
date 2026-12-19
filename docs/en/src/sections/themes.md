@@ -9,7 +9,9 @@ AnnotationTheme and ColorScales. `publication`, `nature`, `science` and `chi` ar
 ordinary complete constructors. Plot and Canvas have independent explicit
 `theme` and local `default_theme` slots. A local explicit theme wins over the
 parent's effective value, which wins over the local default, then Publication.
-Facets add no appearance scope. Clear either slot with `None`; inspect the
+Use `theme_in` to override a derived row facet's inherited theme. An independent
+Plot inside a `Faceted` figure keeps both slots when detached.
+Clear either slot with `None`; inspect the
 authored slots through `get_theme()` and `get_default_theme()`.
 
 `AnnotationTheme.text_frame` is a complete `TextFrameTheme` with padding, optional fill and

@@ -7,7 +7,8 @@ Theme 是包含八个组件的完整不可变值：SurfaceTheme、TypographyThem
 LegendTheme、CompositionTheme、MarkTheme、AnnotationTheme、ColorScales。
 `publication`、`nature`、`science`、`chi` 都是普通完整构造函数。
 Plot 和 Canvas 分别保存显式 `theme` 与本地 `default_theme`。优先顺序为本地显式主题、
-实际父级的有效主题、本地缺省、Publication。分面不引入新的外观作用域。
+实际父级的有效主题、本地缺省、Publication。按行派生的分面可以用 `theme_in` 覆盖继承的主题。
+从 `Faceted` 取回独立子图时，它仍保留自己的两个主题槽。
 两槽各可用 `None` 清除，`get_theme()` 和 `get_default_theme()` 读取原声明。
 
 `AnnotationTheme.text_frame` 是完整 `TextFrameTheme`，包含内距、可选填充与描边以及
