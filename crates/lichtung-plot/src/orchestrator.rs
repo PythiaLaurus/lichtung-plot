@@ -32,8 +32,9 @@ pub(crate) use artifacts::{publication_destination, write_atomic};
 pub(crate) use backend::{capture_calls, validate_text_replay_plan, TextReplayPlan};
 pub(crate) use facets::text_census_labels as facet_text_census_labels;
 pub(crate) use lifecycle::{
-    capture_selected, layout_report, plan_scene, render_scene, render_scene_for_picking,
-    render_scene_with_builds, render_scene_with_results, RenderStack,
+    capture_selected, freeze_frame, layout_report, plan_scene, render_scene,
+    render_scene_for_picking, render_scene_with_builds, render_scene_with_results, RegisteredRoot,
+    RenderStack,
 };
 
 #[cfg(test)]

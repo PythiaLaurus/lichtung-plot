@@ -81,6 +81,7 @@
 #![cfg_attr(doc, recursion_limit = "256")]
 
 mod alpha;
+pub mod animation;
 mod builder;
 mod canvas;
 /// Fixed local image resources and native composition.

@@ -616,7 +616,11 @@ impl PlotRegistration<'_> {
             && self.source.axis_scale_spec() == AxisScale::Log10
     }
 
-    fn window_extent(&self, side: usize, range: (f64, f64)) -> Result<DisplayExtent, Error> {
+    pub(crate) fn window_extent(
+        &self,
+        side: usize,
+        range: (f64, f64),
+    ) -> Result<DisplayExtent, Error> {
         let (lower, upper) = if self.resolved_forest_x(side) {
             (
                 crate::numeric::log10(range.0)?,

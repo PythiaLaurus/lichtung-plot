@@ -1735,6 +1735,49 @@ Each occurrence has:
 Repeated images retain separate occurrences. The manifest describes delivery;
 it contains no scientific recipe.
 
+### Finite timed frames
+
+`animation::Frames` captures the same owned native inputs as `Pages` at
+insertion. Each occurrence has a strictly positive `std::time::Duration`.
+Collection, selection and replacement perform no rendering. `frame` takes a
+zero-based index or an exact local name through `output::ItemSelector`;
+`"1"` is a name. `replace` preserves the duration and name; `replace_frame`
+takes an already timed item. The original owners, including adapter data
+views, may be released. A `ConfiguredFrame` keeps the actual plot, canvas
+or faceted declaration. A `TimedOutput` keeps the original frozen scene.
+
+`Frames::render() -> Result<Vec<TimedOutput>>` returns one item per
+occurrence in input order, including repetitions, with direct cuts.
+`TimedOutput::output()` borrows the `Output` and `duration()` returns the
+exact `Duration` before any device quantization. Rendering requires at
+least one frame and a total time representable by `Duration`. These checks
+precede scientific callbacks. Diagnostics for a particular frame record
+its zero-based index in `ErrorContext::frame`.
+
+Configured frames default to `FrameDomains::Shared` and `FrameLayout::Fixed`.
+Corresponding primary axes use native panel paths and preserve existing
+Canvas range groups. Automatic numeric domains include each occurrence's
+scientific extent and any expansion needed to fit mark ink. Resolve these
+domains before measuring text and panels. Consistent explicit windows take
+priority; conflicting windows, units or categorical key order require
+separate domains. Pool temporal observations in integer coordinates before
+projection. Train
+corresponding aesthetic mappings by panel, layer slot and concrete channel
+using the native scale-group rules, including original categorical keys
+and explicit color domains. Independent facet series keep their original
+panel keys. Row partitions use their parent plot's mapping policy. Each
+snapshot retains its own theme.
+
+Fixed layout respects exact root requests and allocates space for the
+measured titles, labels and guides of every occurrence. Align corresponding
+plot areas within that root using additional parent reserves. An impossible
+fit is an error. Keep the original scientific preparation and callback
+caches alive through measurement, then seal and capture only the selected
+plan. `FrameDomains::PerFrame` and `FrameLayout::PerFrame` opt out
+independently. Frozen-only sequences reuse every scene directly. Mixing
+configured and frozen inputs requires both per-frame policies; authors
+can render configurations jointly before assembling a frozen sequence.
+
 ### PDF document properties
 
 A PDF may carry an explicit `DocumentMetadata` value for the document.

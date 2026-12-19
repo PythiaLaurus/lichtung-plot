@@ -683,6 +683,31 @@ pub(crate) struct PlotRegistrationBuild<'src> {
 }
 
 impl<'src> PlotRegistrationBuild<'src> {
+    /// Both standalone plots and mounted panels install the selected mappings
+    /// before any family consumes the source or resolves its palette.
+    pub(crate) fn install_scales(
+        &mut self,
+        operation: &crate::font::canonical::OperationContext,
+        scales: &crate::scales::resolve::ReconciledScales,
+        occurrence: usize,
+    ) {
+        self.scope.scales = EffectiveScaleOverrides::from_reconciled(
+            scales,
+            occurrence,
+            &self.scope.local_panel_path(),
+            self.source,
+        );
+        if let Some(frame) = &operation.frame {
+            frame.install(self);
+        }
+        if let Some(binding) = self.categorical.as_mut() {
+            binding.install_shared(
+                self.scope.scales.primary_categorical_scale_arc().cloned(),
+                self.scope.scales.primary_categorical_order().cloned(),
+            );
+        }
+    }
+
     pub(crate) fn has_canvas_axis(&self) -> bool {
         self.axes
             .as_ref()

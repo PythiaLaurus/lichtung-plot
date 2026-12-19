@@ -839,7 +839,11 @@ pub(crate) fn prepare_independent(
     appearance: &crate::theme::ResolvedTheme,
 ) -> Result<(), Error> {
     let source = panels[0].source;
-    crate::orchestrator::scientific_overlay::unify_plot_temporal_axes(panels, composition)?;
+    crate::orchestrator::scientific_overlay::unify_plot_temporal_axes(
+        panels,
+        composition,
+        resources.frame.as_deref(),
+    )?;
     let mut reconciled_scales = if source.scale_groups_spec().is_empty() {
         crate::scales::resolve::ReconciledScales::default()
     } else {
@@ -873,19 +877,7 @@ pub(crate) fn prepare_registered(
     let source = panels[0].source;
     let source_rows = source.configured_source_rows()?;
     for panel in panels.iter_mut() {
-        let local_panel = panel.scope.local_panel_path();
-        panel.scope.scales =
-            crate::orchestrator::registration::EffectiveScaleOverrides::from_reconciled(
-                scales,
-                occurrence,
-                &local_panel,
-                source,
-            );
-        let shared_cat = panel.scope.scales.primary_categorical_scale_arc().cloned();
-        let shared_order = panel.scope.scales.primary_categorical_order().cloned();
-        if let Some(binding) = panel.categorical.as_mut() {
-            binding.install_shared(shared_cat, shared_order);
-        }
+        panel.install_scales(resources, scales, occurrence);
         crate::scales::resolve::install_facet_channels(source, &mut panel.scope)?;
         crate::orchestrator::scientific_overlay::prepare_panel_scientific_overlays(
             panel, resources,

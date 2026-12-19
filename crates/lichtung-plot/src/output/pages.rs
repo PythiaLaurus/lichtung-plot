@@ -89,15 +89,23 @@ impl From<&str> for ItemSelector {
 impl ItemSelector {
     pub(crate) fn page_index<'a>(
         &self,
+        names: impl ExactSizeIterator<Item = Option<&'a str>>,
+    ) -> Result<usize> {
+        self.item_index(names, "page")
+    }
+
+    pub(crate) fn item_index<'a>(
+        &self,
         mut names: impl ExactSizeIterator<Item = Option<&'a str>>,
+        kind: &str,
     ) -> Result<usize> {
         match self {
             Self::Index(index) if *index < names.len() => Ok(*index),
             Self::Index(index) => Err(Error::Data(
-                format!("pages.items: index {index} outside 0..{}", names.len()).into(),
+                format!("{kind}s.items: index {index} outside 0..{}", names.len()).into(),
             )),
             Self::Name(name) => names.position(|n| n == Some(name.as_str())).ok_or_else(|| {
-                Error::Data(format!("pages.items: unknown page name {name:?}").into())
+                Error::Data(format!("{kind}s.items: unknown {kind} name {name:?}").into())
             }),
         }
     }

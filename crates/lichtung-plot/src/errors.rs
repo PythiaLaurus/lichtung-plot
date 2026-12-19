@@ -308,6 +308,7 @@ impl DiagnosticKind {
 /// are not inferred from error message text.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ErrorContext {
+    frame: Option<usize>,
     operation: Option<OperationPhase>,
     panel: Option<PanelPath>,
     layer: Option<LayerSlot>,
@@ -324,6 +325,18 @@ impl ErrorContext {
     pub fn new() -> Self {
         Self::default()
     }
+    /// Attach the zero-based frame occurrence.
+    #[must_use]
+    pub fn with_frame(mut self, index: usize) -> Self {
+        self.frame = Some(index);
+        self
+    }
+
+    /// Zero-based frame occurrence, when known.
+    pub const fn frame(&self) -> Option<usize> {
+        self.frame
+    }
+
     /// Attach a known operation phase.
     #[must_use]
     pub fn with_operation(mut self, value: OperationPhase) -> Self {

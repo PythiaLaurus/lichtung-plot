@@ -111,6 +111,14 @@ fn plan_scene_captured(
             super::capture_selected(root, plan, &verifier, stage)
         },
     )?;
+    validate_scene(source, &frozen)?;
+    Ok((frozen, results, collector, drawn))
+}
+
+fn validate_scene(
+    source: RootSource<'_>,
+    frozen: &crate::layout::FrozenRoot<TextReplayPlan>,
+) -> crate::Result<()> {
     let (width, height) = frozen.size().layout_dimensions()?;
     validate_text_replay_plan(
         width,
@@ -122,7 +130,23 @@ fn plan_scene_captured(
         },
     )?;
     crate::operation::checkpoint()?;
-    Ok((frozen, results, collector, drawn))
+    Ok(())
+}
+
+pub(crate) fn freeze_frame(
+    stages: crate::layout::kernel::RootStages,
+    root: Root<'_>,
+    measured: crate::layout::MeasuredLayout<MeasuredOwnedPlan>,
+) -> crate::Result<crate::Output> {
+    let source = root.source;
+    let (frozen, collector, drawn) = stages.freeze(root, measured, |root, size, plan, stage| {
+        size.dimensions()?;
+        let verifier = root.sealed_verifier()?;
+        super::capture_selected(root, plan, &verifier, stage)
+    })?;
+    validate_scene(source, &frozen)?;
+    let (scene, _, _) = replay_scene(source, (frozen, std::sync::Arc::from([]), collector, drawn))?;
+    Ok(crate::Output::new(scene))
 }
 
 pub(crate) fn render_scene(source: RootSource<'_>) -> Result<crate::scene::RenderedScene, Error> {
@@ -183,8 +207,17 @@ fn render_scene_captured(
     capture_picking: bool,
     builds: &crate::decorations::legend::build::SharedLegendBuilds,
 ) -> Result<RenderedSceneCapture, Error> {
-    let (frozen, results, mut collector, drawn) =
-        plan_scene_captured(source, capture_results, capture_picking, builds)?;
+    replay_scene(
+        source,
+        plan_scene_captured(source, capture_results, capture_picking, builds)?,
+    )
+}
+
+fn replay_scene(
+    source: RootSource<'_>,
+    capture: PlannedSceneCapture,
+) -> Result<RenderedSceneCapture, Error> {
+    let (frozen, results, mut collector, drawn) = capture;
     let (width, height) = frozen.size().layout_dimensions()?;
     let mut backend = frozen.plan().take_svg_backend()?;
     #[cfg(test)]
@@ -634,7 +667,10 @@ pub(super) fn measure_plot_root(
         )
         .map_err(crate::layout::fit::PlanError::into_error)?;
     route.validate(source)?;
-    let measurement = root.assignment_factory().assign(size);
+    let mut measurement = root.assignment_factory().assign(size);
+    if assigned.exact_size().is_some() && measurement.request.automatic_height() {
+        measurement.request = assigned;
+    }
     match &root.composition {
         PreparedComposition::Facets(topology) => super::facets::OwnedFacetPlan::measure(
             source,
@@ -644,7 +680,7 @@ pub(super) fn measure_plot_root(
             &request,
             round,
             children,
-            root.source.request().automatic_height(),
+            assigned.automatic_height(),
             None,
         )
         .map_err(crate::layout::fit::PlanError::into_error),
@@ -682,6 +718,73 @@ pub(super) fn prepare_plot_root_with_theme<'src>(
     if source.kind() == PlotKind::Table {
         return super::table::prepare(source, theme, prepared_stage);
     }
+    register_plot(source, theme, prepared_stage)?.finish(prepared_stage)
+}
+
+/// Native family results, before text and layout observe the axis domains.
+pub(crate) enum RegisteredRoot<'src> {
+    Plot(Box<PlotScience<'src>>),
+    Canvas(Box<crate::canvas::CanvasRegistration<'src>>),
+    Table(Box<Root<'src>>),
+}
+
+impl<'src> RegisteredRoot<'src> {
+    pub(crate) fn prepare(
+        source: RootSource<'src>,
+        stage: &mut crate::layout::kernel::PreparedStage<'_>,
+    ) -> crate::Result<Self> {
+        match source {
+            RootSource::Plot(plot) if plot.kind() == PlotKind::Table => {
+                super::table::prepare(plot, plot.resolve_theme()?, stage)
+                    .map(Box::new)
+                    .map(Self::Table)
+            }
+            RootSource::Plot(plot) => register_plot(plot, plot.resolve_theme()?, stage)
+                .map(Box::new)
+                .map(Self::Plot),
+            RootSource::Canvas(canvas) => {
+                canvas.register_root(stage).map(Box::new).map(Self::Canvas)
+            }
+        }
+    }
+
+    pub(crate) fn plots_mut(&mut self) -> &mut [PlotRegistration<'src>] {
+        match self {
+            Self::Plot(plot) => &mut plot.plots,
+            Self::Canvas(canvas) => canvas.plots_mut(),
+            Self::Table(_) => &mut [],
+        }
+    }
+
+    pub(crate) fn finish(
+        self,
+        stage: &mut crate::layout::kernel::PreparedStage<'_>,
+    ) -> crate::Result<Root<'src>> {
+        match self {
+            Self::Plot(plot) => plot.finish(stage),
+            Self::Canvas(canvas) => canvas.finish(stage),
+            Self::Table(table) => Ok(*table),
+        }
+    }
+}
+
+pub(crate) struct PlotScience<'src> {
+    source: &'src PlotDescription,
+    theme: ResolvedTheme,
+    text: TextService,
+    composition: PreparedComposition,
+    root_guide: Option<std::sync::Arc<crate::decorations::legend::discrete::PreparedGuide>>,
+    parent_count: usize,
+    insets: super::insets::PreparedInsets,
+    plots: Vec<PlotRegistration<'src>>,
+    claims: Option<crate::canvas::guide_panel::Claims>,
+}
+
+fn register_plot<'src>(
+    source: &'src PlotDescription,
+    theme: ResolvedTheme,
+    prepared_stage: &mut crate::layout::kernel::PreparedStage<'_>,
+) -> crate::Result<PlotScience<'src>> {
     let claims = crate::canvas::guide_panel::Claims::standalone(source)?;
     let text = TextService::default();
     source.validate_configuration(source.kind())?;
@@ -693,29 +796,20 @@ pub(super) fn prepare_plot_root_with_theme<'src>(
         &theme,
         None,
     )?;
-    let mut root = complete_plot_root(source, theme, text, registry, composition, prepared_stage)?;
-    root.floating_guides = claims.install(
-        &mut root.plots,
-        &mut [],
-        Some(&mut root.composition),
-        &mut root.insets,
-    )?;
-    Ok(root)
+    let mut science =
+        register_families(source, theme, text, registry, composition, prepared_stage)?;
+    science.claims = Some(claims);
+    Ok(science)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one preparation tail preserves the original guide, font census and post-font intrinsic producer order"
-)]
-pub(super) fn complete_plot_root<'src>(
+fn register_families<'src>(
     source: &'src PlotDescription,
-    mut theme: ResolvedTheme,
+    theme: ResolvedTheme,
     text: TextService,
     mut registry: crate::orchestrator::registration::PlotRegistryBuilder<'src>,
     mut composition: PreparedComposition,
     prepared_stage: &mut crate::layout::kernel::PreparedStage<'_>,
-) -> Result<Root<'src>, Error> {
-    let request = TextRequestContext::new(&theme, &text);
+) -> Result<PlotScience<'src>, Error> {
     let facet_guide = source
         .has_facets()
         .then(|| {
@@ -763,151 +857,197 @@ pub(super) fn complete_plot_root<'src>(
     let mut plots = registry.finish()?;
     crate::canvas::axis::resolve_standalone_rails(&mut plots)?;
     crate::layout::panel::validate_local_grid_lines(&mut plots)?;
-    let scientific_results = super::science::collect(&plots, &prepared_stage.operation())?;
-    let plot_intrinsics = crate::data::source::collect_source(plots.iter().map(|plot| {
-        Ok((
-            plot.scope.id.clone(),
-            super::root::PlotIntrinsics::for_kind(plot.source.kind()),
-        ))
-    }))?;
-    {
-        let operation = prepared_stage.operation();
-        for (registered, (_, intrinsic)) in plots.iter().zip(&plot_intrinsics) {
-            crate::operation::check()?;
-            let rails = crate::canvas::plot_rail::PlotRailSet::prepare(
-                source.sizing_request(),
-                registered,
-                &plots,
-                &operation,
-            )?;
-            intrinsic.set_rails(rails)?;
-        }
-    }
-    let rails = match &composition {
-        PreparedComposition::Single { plot_id } => {
-            let intrinsic = plot_intrinsics
-                .get(plot_id.slot)
-                .filter(|(id, _)| id == plot_id)
-                .map(|(_, intrinsic)| intrinsic)
-                .ok_or_else(|| Error::Render("prepared plot intrinsic scope missing".into()))?;
-            Some(intrinsic.rail_set().ok_or_else(|| {
-                Error::Render("Plot component rail declarations were not prepared".into())
-            })?)
-        }
-        PreparedComposition::Table(_)
-        | PreparedComposition::Facets(_)
-        | PreparedComposition::Canvas(_) => None,
-    };
-    let mut requirements = crate::layout::foundational_plot_requirements(
-        Some(&plots[..parent_count]),
-        root_guide.as_ref(),
+    Ok(PlotScience {
         source,
-        source.kind(),
-        &request,
-        &crate::layout::ComponentAddress::root(),
-        true,
-        true,
-        true,
-        Some(prepared_stage),
-        rails.map(|rails| (rails, plots.as_slice())),
-    )?;
-    if let PreparedComposition::Facets(topology) = &composition {
-        topology.append_rail_requirements(
+        theme,
+        text,
+        composition,
+        root_guide,
+        parent_count,
+        insets,
+        plots,
+        claims: None,
+    })
+}
+
+impl<'src> PlotScience<'src> {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the font census and intrinsic summaries consume the same registered axes"
+    )]
+    fn finish(
+        self,
+        prepared_stage: &mut crate::layout::kernel::PreparedStage<'_>,
+    ) -> crate::Result<Root<'src>> {
+        let Self {
+            source,
+            mut theme,
+            text,
+            mut composition,
+            root_guide,
+            parent_count,
+            mut insets,
+            mut plots,
+            claims,
+        } = self;
+        let request = TextRequestContext::new(&theme, &text);
+        let scientific_results = super::science::collect(&plots, &prepared_stage.operation())?;
+        let plot_intrinsics = crate::data::source::collect_source(plots.iter().map(|plot| {
+            Ok((
+                plot.scope.id.clone(),
+                super::root::PlotIntrinsics::for_kind(plot.source.kind()),
+            ))
+        }))?;
+        {
+            let operation = prepared_stage.operation();
+            for (registered, (_, intrinsic)) in plots.iter().zip(&plot_intrinsics) {
+                crate::operation::check()?;
+                let rails = crate::canvas::plot_rail::PlotRailSet::prepare(
+                    source.sizing_request(),
+                    registered,
+                    &plots,
+                    &operation,
+                )?;
+                intrinsic.set_rails(rails)?;
+            }
+        }
+        let rails = match &composition {
+            PreparedComposition::Single { plot_id } => {
+                let intrinsic = plot_intrinsics
+                    .get(plot_id.slot)
+                    .filter(|(id, _)| id == plot_id)
+                    .map(|(_, intrinsic)| intrinsic)
+                    .ok_or_else(|| Error::Render("prepared plot intrinsic scope missing".into()))?;
+                Some(intrinsic.rail_set().ok_or_else(|| {
+                    Error::Render("Plot component rail declarations were not prepared".into())
+                })?)
+            }
+            PreparedComposition::Table(_)
+            | PreparedComposition::Facets(_)
+            | PreparedComposition::Canvas(_) => None,
+        };
+        let mut requirements = crate::layout::foundational_plot_requirements(
+            Some(&plots[..parent_count]),
+            root_guide.as_ref(),
+            source,
+            source.kind(),
+            &request,
+            &crate::layout::ComponentAddress::root(),
+            true,
+            true,
+            true,
+            Some(prepared_stage),
+            rails.map(|rails| (rails, plots.as_slice())),
+        )?;
+        if let PreparedComposition::Facets(topology) = &composition {
+            topology.append_rail_requirements(
+                &plots,
+                &plot_intrinsics,
+                &request,
+                &mut requirements,
+                prepared_stage,
+            )?;
+            topology.append_empty_requirements(
+                source,
+                &request,
+                &mut requirements,
+                prepared_stage,
+            )?;
+        }
+        crate::layout::PreparedTextRequirement::append_preference_metrics(
+            &mut requirements,
+            &request,
+            &crate::layout::ComponentAddress::root(),
+            prepared_stage,
+        )?;
+        super::insets::append_text_requirements(
+            &insets,
             &plots,
             &plot_intrinsics,
-            &request,
+            &text,
             &mut requirements,
             prepared_stage,
         )?;
-        topology.append_empty_requirements(source, &request, &mut requirements, prepared_stage)?;
-    }
-    crate::layout::PreparedTextRequirement::append_preference_metrics(
-        &mut requirements,
-        &request,
-        &crate::layout::ComponentAddress::root(),
-        prepared_stage,
-    )?;
-    super::insets::append_text_requirements(
-        &insets,
-        &plots,
-        &plot_intrinsics,
-        &text,
-        &mut requirements,
-        prepared_stage,
-    )?;
-    let census = text.prepare_font_environment_from_requirements(
-        requirements,
-        prepared_stage,
-        "prepared text census",
-    )?;
-    // Scientific preparation and the font census are complete. No
-    // parent width has been allocated when these summaries are retained.
-    crate::layout::interior::InteriorRoute::classify(source.kind()).validate(source)?;
-    for (registered, (_, intrinsic)) in plots.iter().zip(&plot_intrinsics) {
-        let inputs = super::root::PlotIntrinsicInputs {
-            registered,
-            request: TextRequestContext {
-                theme: &registered.appearance,
-                ..request
-            },
-            operation: &prepared_stage.operation(),
-            diagnostic_scope: registered.scope.render_name.as_deref(),
-            y_visible: registered.policy.axis_text.tick_labels[1],
-        };
-        super::root::prepare_plot_rail_intrinsics(intrinsic, &plots, &inputs)?;
-        if registered.axes.coordinate().is_none() {
-            continue;
+        let census = text.prepare_font_environment_from_requirements(
+            requirements,
+            prepared_stage,
+            "prepared text census",
+        )?;
+        // Scientific preparation and the font census are complete. No
+        // parent width has been allocated when these summaries are retained.
+        crate::layout::interior::InteriorRoute::classify(source.kind()).validate(source)?;
+        for (registered, (_, intrinsic)) in plots.iter().zip(&plot_intrinsics) {
+            let inputs = super::root::PlotIntrinsicInputs {
+                registered,
+                request: TextRequestContext {
+                    theme: &registered.appearance,
+                    ..request
+                },
+                operation: &prepared_stage.operation(),
+                diagnostic_scope: registered.scope.render_name.as_deref(),
+                y_visible: registered.policy.axis_text.tick_labels[1],
+            };
+            super::root::prepare_plot_rail_intrinsics(intrinsic, &plots, &inputs)?;
+            if registered.axes.coordinate().is_none() {
+                continue;
+            }
+            super::root::prepare_plot_intrinsics(intrinsic, &inputs)?;
         }
-        super::root::prepare_plot_intrinsics(intrinsic, &inputs)?;
-    }
-    let root_text = crate::decorations::title_block::plan::RootTitleBlockPlan::intrinsic_widths(
-        &request,
-        source.prose(),
-        None,
-    )?;
-    super::insets::prepare_root_text_intrinsics(
-        &mut insets,
-        &plots,
-        &plot_intrinsics,
-        &text,
-        &prepared_stage.operation(),
-    )?;
-    // Resolve the root frame independently of the registered plot's
-    // appearance, which still owns natural preferences and child styles.
-    if let PreparedComposition::Single { plot_id } = &composition {
-        if crate::plots::drawing::borderless_root(&plots[plot_id.slot]) {
-            theme.composition = theme
-                .composition
-                .clone()
-                .root_padding(crate::layout::Insets::zero())?;
+        let root_text =
+            crate::decorations::title_block::plan::RootTitleBlockPlan::intrinsic_widths(
+                &request,
+                source.prose(),
+                None,
+            )?;
+        super::insets::prepare_root_text_intrinsics(
+            &mut insets,
+            &plots,
+            &plot_intrinsics,
+            &text,
+            &prepared_stage.operation(),
+        )?;
+        // Resolve the root frame independently of the registered plot's
+        // appearance, which still owns natural preferences and child styles.
+        if let PreparedComposition::Single { plot_id } = &composition {
+            if crate::plots::drawing::borderless_root(&plots[plot_id.slot]) {
+                theme.composition = theme
+                    .composition
+                    .clone()
+                    .root_padding(crate::layout::Insets::zero())?;
+            }
         }
-    }
-    Ok(Root {
-        source: RootSource::Plot(source),
-        floating_guides: crate::canvas::guide_panel::FloatingGuides::default(),
-        identity: prepared_stage.operation().root_identity(),
-        next_candidate: std::cell::Cell::new(0),
-        operation: prepared_stage.operation(),
-        plots,
-        scientific_results,
-        plot_intrinsics,
-        composition,
-        composition_intrinsics: if source.has_facets() {
-            CompositionIntrinsics::Facets
+        let floating_guides = if let Some(claims) = claims {
+            claims.install(&mut plots, &mut [], Some(&mut composition), &mut insets)?
         } else {
-            CompositionIntrinsics::Single
-        },
-        insets,
-        nested_canvases: Vec::new(),
-        canvas_children: Vec::new(),
-        root_appearance: theme,
-        text,
-        census,
-        root_text,
-        caches: std::cell::RefCell::new(RootLayoutCaches::new(
-            crate::decorations::plan::children::ChildPlans::facets(),
-        )),
-    })
+            crate::canvas::guide_panel::FloatingGuides::default()
+        };
+        Ok(Root {
+            source: RootSource::Plot(source),
+            floating_guides,
+            identity: prepared_stage.operation().root_identity(),
+            next_candidate: std::cell::Cell::new(0),
+            operation: prepared_stage.operation(),
+            plots,
+            scientific_results,
+            plot_intrinsics,
+            composition,
+            composition_intrinsics: if source.has_facets() {
+                CompositionIntrinsics::Facets
+            } else {
+                CompositionIntrinsics::Single
+            },
+            insets,
+            nested_canvases: Vec::new(),
+            canvas_children: Vec::new(),
+            root_appearance: theme,
+            text,
+            census,
+            root_text,
+            caches: std::cell::RefCell::new(RootLayoutCaches::new(
+                crate::decorations::plan::children::ChildPlans::facets(),
+            )),
+        })
+    }
 }
 
 /// Continue a fixture's real, already completed scientific registry at the
@@ -920,14 +1060,15 @@ pub(crate) fn complete_prepared_plot_for_test<'src>(
     composition: PreparedComposition,
     stage: &mut crate::layout::kernel::PreparedStage<'_>,
 ) -> Result<Root<'src>, Error> {
-    complete_plot_root(
+    register_families(
         source,
         appearance,
         TextService::default(),
         registry,
         composition,
         stage,
-    )
+    )?
+    .finish(stage)
 }
 
 /// Keep producer fixtures inside the production prepare/font/measure operation.
@@ -971,14 +1112,15 @@ pub(crate) fn with_prepared_plot_for_test<T>(
                 None,
             )?;
             configure(&mut registry)?;
-            complete_plot_root(
+            register_families(
                 source.description(),
                 theme,
                 text,
                 registry,
                 composition,
                 stage,
-            )
+            )?
+            .finish(stage)
         },
         |prepared, assigned, round| {
             assigned.assigned_size()?.dimensions()?;
@@ -1275,7 +1417,7 @@ fn measure_single_plot(
             axis_label_width: cell.width(),
             // A viewport has no axis-driven height pass. Its selected size
             // must already be the page used for projections and picking.
-            content_height: root.source.request().automatic_height()
+            content_height: measurement.request.automatic_height()
                 && !crate::plots::drawing::axisless(source),
             fill_content_height: false,
             content_preference: None,

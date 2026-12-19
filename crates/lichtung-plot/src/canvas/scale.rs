@@ -473,7 +473,7 @@ where
     Ok(())
 }
 
-fn push_plot_groups(
+pub(crate) fn push_plot_groups(
     combined: &mut Vec<crate::scales::resolve::ResolvedScaleGroup>,
     plot: &crate::builder::PlotDescription,
     occurrence: usize,
@@ -506,12 +506,65 @@ pub(super) fn reconcile_local_scale_groups(
     }
 }
 
+/// Give each native plot a unique scale occurrence across all frames while
+/// preserving every explicit edge through nested canvas levels.
+pub(crate) fn frame_sources(
+    canvas: &Canvas,
+    base: usize,
+    groups: &mut Vec<crate::scales::resolve::ResolvedScaleGroup>,
+    mut visit: impl FnMut(
+        usize,
+        PanelPath,
+        &crate::builder::PlotDescription,
+        &crate::theme::ResolvedTheme,
+    ) -> Result<(), Error>,
+) -> Result<usize, Error> {
+    let nodes = super::collect_canvas_nodes(canvas)?;
+    let topology = RenderScaleTopology::new(&nodes);
+    let mut bases = node_bases(&topology)?;
+    for offset in &mut bases {
+        *offset = offset
+            .checked_add(base)
+            .ok_or_else(|| Error::Data("frame occurrence count overflowed".into()))?;
+    }
+    collect_tree_scale_groups(&topology, &bases, None, groups)?;
+    for (node, start) in nodes.iter().zip(&bases) {
+        let placements = &node.canvas.placements;
+        let (_, appearances) = super::resolve_appearances(
+            node.effective_theme,
+            placements,
+            &node.canvas.guide_text_layouts,
+        )?;
+        for (slot, plot) in placements.plots().enumerate() {
+            if let Some(plot) = plot {
+                visit(
+                    *start + slot,
+                    placements.owner_path_prefixed(&node.prefix_path, slot),
+                    plot,
+                    appearances[slot].as_ref().expect("mounted plot appearance"),
+                )?;
+            }
+        }
+    }
+    Ok(bases.last().expect("root") + nodes.last().expect("root").canvas.placements.len())
+}
+
 fn reconcile_tree_scale_groups<T: ScaleTopology>(
     topology: &T,
     bases: &[usize],
     root_groups: Option<&[ScaleGroup]>,
 ) -> Result<ReconciledScales, Error> {
     let mut combined = Vec::new();
+    collect_tree_scale_groups(topology, bases, root_groups, &mut combined)?;
+    crate::scales::resolve::reconcile_resolved_groups(combined)
+}
+
+fn collect_tree_scale_groups<T: ScaleTopology>(
+    topology: &T,
+    bases: &[usize],
+    root_groups: Option<&[ScaleGroup]>,
+    combined: &mut Vec<crate::scales::resolve::ResolvedScaleGroup>,
+) -> Result<(), Error> {
     let mut stack = Vec::new();
     fit::reserve(&mut stack, topology.len(), "Canvas scale traversal stack")?;
     stack.push((0usize, 0usize, false));
@@ -526,7 +579,7 @@ fn reconcile_tree_scale_groups<T: ScaleTopology>(
             } else {
                 &canvas.scale_groups
             };
-            push_resolved_groups(&mut combined, groups, |member| {
+            push_resolved_groups(combined, groups, |member| {
                 let resolved = resolve_tree_canvas_scale_ref(topology, bases, node, member)?;
                 Ok((resolved.occurrence, resolved.resolved))
             })?;
@@ -543,7 +596,7 @@ fn reconcile_tree_scale_groups<T: ScaleTopology>(
                 .get(node)
                 .and_then(|base| base.checked_add(index))
                 .ok_or_else(|| Error::Render("Canvas scale occurrence id overflowed".into()))?;
-            push_plot_groups(&mut combined, plot, occurrence)?;
+            push_plot_groups(combined, plot, occurrence)?;
         } else if let Some(child) = topology.child(node, index) {
             if stack.len() == stack.capacity() {
                 let additional = stack.capacity().max(1).min(topology.len());
@@ -552,11 +605,7 @@ fn reconcile_tree_scale_groups<T: ScaleTopology>(
             stack.push((child, 0usize, false));
         }
     }
-    if combined.is_empty() {
-        Ok(ReconciledScales::default())
-    } else {
-        crate::scales::resolve::reconcile_resolved_groups(combined)
-    }
+    Ok(())
 }
 
 pub(super) fn validate_edited_scale_groups<'a>(

@@ -271,6 +271,20 @@ fn validate_significance_support(source: &crate::builder::PlotDescription) -> cr
     Ok(())
 }
 
+/// Match temporal observations by original key, using the same row selections
+/// as the subsequent native preparation (including crossed facets).
+pub(crate) fn visit_frame_rows(
+    source: &PlotDescription,
+    mut visit: impl FnMut(&RowSelection, &crate::layout::FacetCell) -> crate::Result<()>,
+) -> crate::Result<()> {
+    for (_, _, rows) in data::partition(source)?.panels {
+        if let Some(key) = rows.original_cell(source) {
+            visit(&rows, &key)?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn prepare_facet_scopes<'src>(
     source: &'src crate::builder::PlotDescription,
     builder: &mut super::registration::PlotRegistryBuilder<'src>,

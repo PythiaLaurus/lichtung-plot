@@ -1435,6 +1435,7 @@ pub(crate) struct CachedCustomElementUnit {
 
 #[derive(Debug, Clone)]
 pub(crate) struct OperationContext {
+    pub(crate) frame: Option<Arc<crate::animation::FrameTraining>>,
     captures_results: bool,
     // Shared by clones independently of accounting and mutable cache contents.
     identity: Arc<()>,
@@ -1531,6 +1532,7 @@ impl OperationContext {
     ) -> Self {
         Self {
             captures_results,
+            frame: None,
             identity: Arc::new(()),
             palette_cache: Arc::default(),
             fonts: Arc::default(),

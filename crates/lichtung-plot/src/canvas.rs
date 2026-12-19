@@ -87,7 +87,7 @@ pub(crate) fn range_context(
 
 pub(crate) mod recipe;
 mod report;
-mod scale;
+pub(crate) mod scale;
 mod sizing;
 mod strip;
 pub(crate) mod style;
@@ -821,6 +821,29 @@ pub(crate) enum PanelIntrinsics {
     Text(text_panel::TextPanelIntrinsics),
     Axis(axis::AxisIntrinsics),
     Element(element_panel::ElementPanelIntrinsics),
+}
+
+pub(crate) struct CanvasRegistration<'src> {
+    canvas: &'src Canvas,
+    nodes: Vec<CanvasNodeMeta<'src>>,
+    level_routes: Vec<guide_panel::LegendRoutes>,
+    claims: guide_panel::Claims,
+    science: CanvasScience<'src>,
+}
+
+impl<'src> CanvasRegistration<'src> {
+    pub(crate) fn plots_mut(
+        &mut self,
+    ) -> &mut [crate::orchestrator::registration::PlotRegistration<'src>] {
+        &mut self.science.plots
+    }
+
+    pub(crate) fn finish(
+        self,
+        stage: &mut crate::layout::kernel::PreparedStage<'_>,
+    ) -> Result<Root<'src>, Error> {
+        self.canvas.finish_root(self, stage)
+    }
 }
 
 struct CanvasScience<'src> {
@@ -6200,6 +6223,7 @@ impl Canvas {
                     )
                 }),
                 &[],
+                resources.frame.as_deref(),
             )?;
             Self::prepare_science(
                 &mut registry.panels[panel_start..],
@@ -6242,20 +6266,8 @@ impl Canvas {
                 .canvas_occurrence
                 .expect("Canvas level");
             let index = panel.scope.canvas_slot.expect("Canvas placement");
-            let local_panel = panel.scope.local_panel_path();
-            let (reconciled_scales, occurrence) = scale_plan.node_scales(level, index)?;
-            panel.scope.scales =
-                crate::orchestrator::registration::EffectiveScaleOverrides::from_reconciled(
-                    reconciled_scales,
-                    occurrence,
-                    &local_panel,
-                    plot,
-                );
-            let shared_cat = panel.scope.scales.primary_categorical_scale_arc().cloned();
-            let shared_order = panel.scope.scales.primary_categorical_order().cloned();
-            if let Some(binding) = panel.categorical.as_mut() {
-                binding.install_shared(shared_cat, shared_order);
-            }
+            let (scales, occurrence) = scale_plan.node_scales(level, index)?;
+            panel.install_scales(resources, scales, occurrence);
             crate::orchestrator::scientific_overlay::prepare_panel_scientific_overlays(
                 panel, resources,
             )?;
@@ -6805,6 +6817,7 @@ impl Canvas {
                     )
                 }),
                 &partitions,
+                operation.frame.as_deref(),
             )?;
             Self::prepare_science(
                 &mut registry.panels[..direct],
@@ -6825,6 +6838,7 @@ impl Canvas {
                 crate::orchestrator::scientific_overlay::unify_plot_temporal_axes(
                     panels,
                     composition,
+                    operation.frame.as_deref(),
                 )?;
             }
             crate::plots::shared_x::prepare_registered(
@@ -6954,14 +6968,17 @@ impl Canvas {
         })
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one preparation pass registers all nested Canvas levels, shared fonts and intrinsics"
-    )]
     pub(crate) fn prepare_root<'src>(
         &'src self,
         stage: &mut crate::layout::kernel::PreparedStage<'_>,
     ) -> Result<Root<'src>, Error> {
+        self.register_root(stage)?.finish(stage)
+    }
+
+    pub(crate) fn register_root<'src>(
+        &'src self,
+        stage: &mut crate::layout::kernel::PreparedStage<'_>,
+    ) -> Result<CanvasRegistration<'src>, Error> {
         if self.placements.slots().next().is_none()
             && !self.placements.has_layout_free_panels()
             && self.placements.has_free_placements()
@@ -6973,13 +6990,39 @@ impl Canvas {
         }
         let nodes = collect_canvas_nodes(self)?;
         let (level_routes, claims) = guide_panel::resolve_legend_routes(&nodes)?;
+        let science = self.prepare_canvas_science(stage, &nodes)?;
+        Ok(CanvasRegistration {
+            canvas: self,
+            nodes,
+            level_routes,
+            claims,
+            science,
+        })
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one preparation pass registers all nested Canvas levels, shared fonts and intrinsics"
+    )]
+    fn finish_root<'src>(
+        &'src self,
+        registration: CanvasRegistration<'src>,
+        stage: &mut crate::layout::kernel::PreparedStage<'_>,
+    ) -> Result<Root<'src>, Error> {
+        let CanvasRegistration {
+            nodes,
+            level_routes,
+            claims,
+            science,
+            ..
+        } = registration;
         let CanvasScience {
             themes,
             bands,
             mut topologies,
             mut plots,
             mut insets,
-        } = self.prepare_canvas_science(stage, &nodes)?;
+        } = science;
         let text = crate::text::TextService::default();
         let operation = stage.operation();
         let scientific_results = crate::orchestrator::science::collect(&plots, &operation)?;
@@ -7199,7 +7242,7 @@ impl Canvas {
             measurement,
             round,
             children,
-            self.root_size.automatic_height(),
+            requested.automatic_height(),
             Some(heights),
             insets,
         )?;

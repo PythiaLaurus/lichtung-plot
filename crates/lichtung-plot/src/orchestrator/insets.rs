@@ -526,6 +526,7 @@ fn prepare_child_registration<'src>(
     crate::orchestrator::scientific_overlay::unify_plot_temporal_axes(
         &mut registry.panels[id.slot..=id.slot],
         &composition,
+        None,
     )?;
     let reconciled = if source.scale_groups_spec().is_empty() {
         crate::scales::resolve::ReconciledScales::default()

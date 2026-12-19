@@ -797,6 +797,73 @@ fn collect_slot_candidates(
     Ok(out)
 }
 
+/// Enumerate active mappings using exactly the same channel descriptors as
+/// explicit Plot and Canvas scale groups. Do not materialize a palette here.
+pub(crate) fn frame_scales(
+    desc: &PlotDescription,
+    theme: &crate::theme::ResolvedTheme,
+) -> Result<Vec<ResolvedPlotScale>> {
+    let mut scales = Vec::new();
+    let root = crate::layout::PanelPath::root();
+    let slots = desc
+        .payload
+        .primary_present
+        .then_some(LayerSlot::Primary)
+        .into_iter()
+        .chain(
+            desc.added_layers_spec()
+                .iter()
+                .filter(|entry| entry.visible())
+                .map(|entry| LayerSlot::Added(entry.slot)),
+        )
+        .chain(
+            desc.payload
+                .bar_point_layer_slots
+                .iter()
+                .copied()
+                .map(LayerSlot::Added),
+        );
+    for slot in slots {
+        for (channel, mut descriptor) in collect_slot_candidates(desc, slot, None, None, None)? {
+            let unit_for = |component| {
+                desc.effective_color_format_for(&root, slot, channel, component)
+                    .and_then(crate::NumericFormat::unit_reference)
+                    .filter(|u| !u.is_empty())
+                    .map(str::to_owned)
+            };
+            match &mut descriptor {
+                ScaleDescriptor::ContinuousColor { scale, unit, .. } => {
+                    *scale = scale.resolved_in(theme.color_scales())?;
+                    if unit.is_none() {
+                        *unit = unit_for(None);
+                    }
+                }
+                ScaleDescriptor::ComponentColorFull { units, .. } => {
+                    for (index, unit) in units.iter_mut().enumerate() {
+                        if unit.is_none() {
+                            *unit = unit_for(Some(index));
+                        }
+                    }
+                }
+                ScaleDescriptor::CategoricalColor { scale, .. } => {
+                    scale.get_or_insert_with(|| {
+                        CategoricalColorScale::from_palette(
+                            theme.color_scales().get_qualitative().clone(),
+                        )
+                    });
+                }
+                _ => {}
+            }
+            scales.push(ResolvedPlotScale {
+                key: (slot, channel, None),
+                scoped_key: (root.clone(), slot, channel, None),
+                descriptor,
+            });
+        }
+    }
+    Ok(scales)
+}
+
 /// Strictly resolve a [`ScaleRef`] against `desc`, normalizing convenience aliases
 /// (`Color`, `Size`, `Width`) to their unique concrete channel and validating
 /// panel path, layer slot existence, active mapping, and component index.
@@ -919,7 +986,7 @@ fn check_optional_unit_compat(a: Option<&str>, b: Option<&str>, ctx: &str) -> Re
     Ok(())
 }
 
-fn check_full_pair_compat(a: &ScaleDescriptor, b: &ScaleDescriptor) -> Result<()> {
+pub(crate) fn check_full_pair_compat(a: &ScaleDescriptor, b: &ScaleDescriptor) -> Result<()> {
     match (a, b) {
         (ScaleDescriptor::Size { scale: sa, .. }, ScaleDescriptor::Size { scale: sb, .. }) => {
             if sa.mode() != sb.mode() {
@@ -1139,18 +1206,18 @@ fn check_domain_pair_compat(a: &ScaleDescriptor, b: &ScaleDescriptor) -> Result<
 }
 
 /// Union-find helper for transitive overlapping scale groups.
-struct DisjointSet {
+pub(crate) struct DisjointSet {
     parent: Vec<usize>,
 }
 
 impl DisjointSet {
-    fn new(n: usize) -> Self {
+    pub(crate) fn new(n: usize) -> Self {
         Self {
             parent: (0..n).collect(),
         }
     }
 
-    fn find(&mut self, mut x: usize) -> usize {
+    pub(crate) fn find(&mut self, mut x: usize) -> usize {
         while self.parent[x] != x {
             self.parent[x] = self.parent[self.parent[x]];
             x = self.parent[x];
@@ -1158,7 +1225,7 @@ impl DisjointSet {
         x
     }
 
-    fn union(&mut self, a: usize, b: usize) {
+    pub(crate) fn union(&mut self, a: usize, b: usize) {
         let ra = self.find(a);
         let rb = self.find(b);
         if ra != rb {

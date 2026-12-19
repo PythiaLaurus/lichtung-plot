@@ -681,7 +681,7 @@ impl RootRequest {
         Ok(())
     }
 
-    fn validate_size(self, size: RootSize) -> Result<(), Error> {
+    pub(crate) fn validate_size(self, size: RootSize) -> Result<(), Error> {
         let (width, height) = size.dimensions()?;
         if matches!(self, Self::MaxWidth(maximum) if width > f64::from(maximum)) {
             return Err(Error::Render(
@@ -707,8 +707,8 @@ impl RootRequest {
     }
 }
 pub(crate) struct MeasuredLayout<Plan> {
-    size: RootSize,
-    plan: Plan,
+    pub(crate) size: RootSize,
+    pub(crate) plan: Plan,
 }
 
 impl<Plan> MeasuredLayout<Plan> {
@@ -842,10 +842,6 @@ pub(crate) fn plan_root_with_options<Plan, FinalPlan, Prepared>(
     )
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "the complete root prepare, feedback, seal and freeze lifecycle stays ordered"
-)]
 pub(crate) fn plan_root_with_shared_builds<Plan, FinalPlan, Prepared>(
     request: RootRequest,
     capture_results: bool,
@@ -866,150 +862,247 @@ pub(crate) fn plan_root_with_shared_builds<Plan, FinalPlan, Prepared>(
     ),
     Error,
 > {
-    use crate::{errors::OperationPhase, operation};
-    request.validate()?;
-    operation::phase(OperationPhase::Prepare)?;
-    let mut assigned = request;
-    let mut resources = crate::font::canonical::OperationContext::with_options_and_legend_builds(
+    let resources = crate::font::canonical::OperationContext::with_options_and_legend_builds(
         capture_results,
         capture_picking,
         builds,
     );
-    let mut reservations = ReservationDriver::new();
-    let mut prepared_stage = PreparedStage {
-        resources: &mut resources,
-        reservations: &mut reservations,
-    };
+    let (mut stages, prepared) = RootStages::prepare(request, resources, prepare)?;
+    let measured = stages.measure(request, |assigned, round| {
+        measure(&prepared, assigned, round)
+    })?;
+    stages.freeze(prepared, measured, finalize)
+}
 
-    let prepared = prepare(&mut prepared_stage)?;
-    operation::phase(OperationPhase::Layout)?;
+/// A root keeps its own resources open across layout negotiation. Only the
+/// accepted plan can consume them and seal the fonts.
+pub(crate) struct RootStages {
+    previous: Option<feedback::RoundState>,
+    rounds: usize,
+    request: RootRequest,
+    resources: crate::font::canonical::OperationContext,
+    reservations: ReservationDriver,
+}
 
-    reservations.phase = ReservationStage::Measured;
-    let mut history = Vec::new();
-    reservations.reserve_additional(
-        ReservationStage::Measured,
-        &mut history,
-        1,
-        "measured root plan",
-    )?;
-    let measured = loop {
-        operation::checkpoint()?;
-        let mut round = FeedbackRound::new(history.last(), history.len())?;
-        round.observe_root_request(request)?;
-        if let Some(size) = assigned.exact_size() {
-            let (width, height) = size.dimensions()?;
-            round.observe_number(width)?;
-            round.observe_number(height)?;
-        } else if let Some(width) = assigned.exact_width() {
-            round.observe_number(width)?;
-        }
-        let result = measure(&prepared, assigned, &mut round)?;
-        assigned.validate_size(result.size)?;
-        request.validate_size(result.size)?;
-        // Automatic width is chosen by initial bottom-up composition exactly once.
-        if assigned.automatic_height() {
-            assigned = RootRequest::width(result.size.dimensions()?.0);
-        } else if assigned.exact_height().is_some() {
-            assigned = RootRequest::ExactSize(result.size);
-        }
-        let state = round.finish();
-        if let Some(error) = state.terminal_error() {
-            return Err(error);
-        }
-        // Measure and validate the current assignment before accepting its plan.
-        // Observation equality would require an unconditional duplicate pass.
-        if state.feedback_unchanged() {
-            if let Some(error) = state.unchanged_error() {
-                return Err(error);
-            }
-            break result;
-        }
-        if state.repeats_history(&history) {
-            use crate::errors::{
-                Diagnostic, DiagnosticKind, ErrorContext, NonConvergenceReason, OperationPhase,
-            };
-            return Err(Error::Render(
-                Diagnostic::new(
-                    DiagnosticKind::NonConvergence {
-                        algorithm: "root layout feedback",
-                        iterations: history.len() + 1,
-                        reason: NonConvergenceReason::Cycle,
-                    },
-                    "layout root feedback cycle detected",
-                )
-                .with_context(ErrorContext::new().with_operation(OperationPhase::Layout)),
-            ));
-        }
-        if history.len() == 7 {
-            use crate::errors::{
-                BudgetResource, Diagnostic, DiagnosticKind, ErrorContext, OperationPhase,
-            };
-            return Err(Error::Render(
-                Diagnostic::new(
-                    DiagnosticKind::BudgetExceeded {
-                        resource: BudgetResource::LayoutRounds,
-                        required: 9,
-                        limit: 8,
-                    },
-                    "layout root feedback exhausted eight rounds",
-                )
-                .with_context(ErrorContext::new().with_operation(OperationPhase::Layout)),
-            ));
-        }
+fn layout_round_limit() -> Error {
+    use crate::errors::{BudgetResource, Diagnostic, DiagnosticKind, ErrorContext, OperationPhase};
+    Error::Render(
+        Diagnostic::new(
+            DiagnosticKind::BudgetExceeded {
+                resource: BudgetResource::LayoutRounds,
+                required: 9,
+                limit: 8,
+            },
+            "layout root feedback exhausted eight rounds",
+        )
+        .with_context(ErrorContext::new().with_operation(OperationPhase::Layout)),
+    )
+}
+
+impl RootStages {
+    pub(crate) fn prepare<T>(
+        request: RootRequest,
+        mut resources: crate::font::canonical::OperationContext,
+        prepare: impl FnOnce(&mut PreparedStage<'_>) -> Result<T, Error>,
+    ) -> Result<(Self, T), Error> {
+        request.validate()?;
+        crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
+        let mut reservations = ReservationDriver::new();
+        let prepared = prepare(&mut PreparedStage {
+            resources: &mut resources,
+            reservations: &mut reservations,
+        })?;
+        Ok((
+            Self {
+                previous: None,
+                rounds: 0,
+                request,
+                resources,
+                reservations,
+            },
+            prepared,
+        ))
+    }
+
+    pub(crate) fn finish_preparation<T>(
+        &mut self,
+        finish: impl FnOnce(&mut PreparedStage<'_>) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        crate::operation::checkpoint()?;
+        finish(&mut PreparedStage {
+            resources: &mut self.resources,
+            reservations: &mut self.reservations,
+        })
+    }
+
+    /// A parent may add constraints to the accepted assignment before
+    /// freezing. Carry over the actual consumed inputs and the round budget.
+    pub(crate) fn parent_feedback(&self) -> Result<FeedbackRound, Error> {
+        FeedbackRound::new(self.previous.as_ref(), self.rounds)
+    }
+
+    pub(crate) fn apply_parent_feedback(&mut self, round: FeedbackRound) {
+        self.previous = Some(round.finish());
+    }
+
+    pub(crate) fn measure<Plan>(
+        &mut self,
+        mut assigned: RootRequest,
+        mut measure: impl FnMut(RootRequest, &mut FeedbackRound) -> Result<MeasuredLayout<Plan>, Error>,
+    ) -> Result<MeasuredLayout<Plan>, Error> {
+        use crate::{errors::OperationPhase, operation};
+        operation::phase(OperationPhase::Layout)?;
+        let request = self.request;
+        let reservations = &mut self.reservations;
+        reservations.phase = ReservationStage::Measured;
+        let mut history = Vec::new();
         reservations.reserve_additional(
             ReservationStage::Measured,
             &mut history,
             1,
-            "root feedback state",
+            "measured root plan",
         )?;
-        history.push(state);
-    };
-    let assigned = measured.size;
+        let measured = loop {
+            operation::checkpoint()?;
+            if self.rounds == 8 {
+                return Err(layout_round_limit());
+            }
+            let mut round =
+                FeedbackRound::new(history.last().or(self.previous.as_ref()), self.rounds)?;
+            self.rounds += 1;
+            round.observe_root_request(request)?;
+            if let Some(size) = assigned.exact_size() {
+                let (width, height) = size.dimensions()?;
+                round.observe_number(width)?;
+                round.observe_number(height)?;
+            } else if let Some(width) = assigned.exact_width() {
+                round.observe_number(width)?;
+            }
+            let result = measure(assigned, &mut round)?;
+            assigned.validate_size(result.size)?;
+            request.validate_size(result.size)?;
+            // Automatic width is chosen by initial bottom-up composition exactly once.
+            if assigned.automatic_height() {
+                assigned = RootRequest::width(result.size.dimensions()?.0);
+            } else if assigned.exact_height().is_some() {
+                assigned = RootRequest::ExactSize(result.size);
+            }
+            let state = round.finish();
+            if let Some(error) = state.terminal_error() {
+                return Err(error);
+            }
+            // Measure and validate the current assignment before accepting its plan.
+            // Observation equality would require an unconditional duplicate pass.
+            if state.feedback_unchanged() {
+                if let Some(error) = state.unchanged_error() {
+                    return Err(error);
+                }
+                self.previous = Some(state);
+                break result;
+            }
+            if state.repeats_history(&history) {
+                use crate::errors::{
+                    Diagnostic, DiagnosticKind, ErrorContext, NonConvergenceReason, OperationPhase,
+                };
+                return Err(Error::Render(
+                    Diagnostic::new(
+                        DiagnosticKind::NonConvergence {
+                            algorithm: "root layout feedback",
+                            iterations: history.len() + 1,
+                            reason: NonConvergenceReason::Cycle,
+                        },
+                        "layout root feedback cycle detected",
+                    )
+                    .with_context(ErrorContext::new().with_operation(OperationPhase::Layout)),
+                ));
+            }
+            if self.rounds == 8 {
+                return Err(layout_round_limit());
+            }
+            reservations.reserve_additional(
+                ReservationStage::Measured,
+                &mut history,
+                1,
+                "root feedback state",
+            )?;
+            history.push(state);
+        };
+        Ok(measured)
+    }
 
-    operation::phase(OperationPhase::Freeze)?;
-    resources
-        .seal_fonts()
-        .map_err(|error| Error::from(error).with_prefix("accepted root font sealing"))?;
-    reservations.phase = ReservationStage::Final;
-    let mut allocation = Vec::new();
-    let mut final_stage = FinalStage {
-        capture_picking,
-        reservations: &mut reservations,
-    };
-    final_stage.reserve_final(&mut allocation, 1, "frozen root plan")?;
-    let plan = finalize(&prepared, assigned, measured.plan, &mut final_stage)?;
-    operation::checkpoint()?;
-    drop(prepared);
-    drop(history);
-    let collector =
+    pub(crate) fn freeze<Prepared, Plan, FinalPlan>(
+        self,
+        prepared: Prepared,
+        measured: MeasuredLayout<Plan>,
+        finalize: impl FnOnce(
+            &Prepared,
+            RootSize,
+            Plan,
+            &mut FinalStage<'_>,
+        ) -> Result<FinalPlan, Error>,
+    ) -> Result<
+        (
+            FrozenRoot<FinalPlan>,
+            Option<crate::elements::picking::PickCollector>,
+            crate::elements::drawn::DrawnCollector,
+        ),
+        Error,
+    > {
+        use crate::{errors::OperationPhase, operation};
+        let Self {
+            request,
+            mut resources,
+            mut reservations,
+            ..
+        } = self;
+        let capture_picking = resources.pick_collector.is_some();
+        let assigned = measured.size;
+
+        operation::phase(OperationPhase::Freeze)?;
         resources
-            .pick_collector
-            .take()
-            .and_then(|arc| match std::sync::Arc::try_unwrap(arc) {
-                Ok(m) => m.into_inner().ok(),
-                Err(shared) => shared.lock().ok().map(|mut g| std::mem::take(&mut *g)),
-            });
-    let drawn = match std::sync::Arc::try_unwrap(resources.drawn_collector) {
-        Ok(m) => m.into_inner().unwrap_or_default(),
-        Err(shared) => shared
-            .lock()
-            .map(|mut g| std::mem::take(&mut *g))
-            .unwrap_or_default(),
-    };
-    drop(resources.palette_cache);
-    drop(resources.numeric_presentations);
-    drop(resources.tick_positions);
-    drop(resources.custom_elements);
-    allocation.push(RootAllocation {
-        request,
-        size: assigned,
-        plan,
-    });
-    let allocation = allocation
-        .into_boxed_slice()
-        .try_into()
-        .unwrap_or_else(|_| unreachable!("one frozen root allocation"));
-    Ok((FrozenRoot { allocation }, collector, drawn))
+            .seal_fonts()
+            .map_err(|error| Error::from(error).with_prefix("accepted root font sealing"))?;
+        reservations.phase = ReservationStage::Final;
+        let mut allocation = Vec::new();
+        let mut final_stage = FinalStage {
+            capture_picking,
+            reservations: &mut reservations,
+        };
+        final_stage.reserve_final(&mut allocation, 1, "frozen root plan")?;
+        let plan = finalize(&prepared, assigned, measured.plan, &mut final_stage)?;
+        operation::checkpoint()?;
+        drop(prepared);
+
+        let collector =
+            resources
+                .pick_collector
+                .take()
+                .and_then(|arc| match std::sync::Arc::try_unwrap(arc) {
+                    Ok(m) => m.into_inner().ok(),
+                    Err(shared) => shared.lock().ok().map(|mut g| std::mem::take(&mut *g)),
+                });
+        let drawn = match std::sync::Arc::try_unwrap(resources.drawn_collector) {
+            Ok(m) => m.into_inner().unwrap_or_default(),
+            Err(shared) => shared
+                .lock()
+                .map(|mut g| std::mem::take(&mut *g))
+                .unwrap_or_default(),
+        };
+        drop(resources.palette_cache);
+        drop(resources.numeric_presentations);
+        drop(resources.tick_positions);
+        drop(resources.custom_elements);
+        allocation.push(RootAllocation {
+            request,
+            size: assigned,
+            plan,
+        });
+        let allocation = allocation
+            .into_boxed_slice()
+            .try_into()
+            .unwrap_or_else(|_| unreachable!("one frozen root allocation"));
+        Ok((FrozenRoot { allocation }, collector, drawn))
+    }
 }
 
 #[cfg(test)]

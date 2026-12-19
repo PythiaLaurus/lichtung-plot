@@ -670,6 +670,7 @@ fn visit_secondary_temporal(
 pub(crate) fn unify_plot_temporal_axes(
     panels: &mut [PlotRegistrationBuild<'_>],
     composition: &crate::orchestrator::root::PreparedComposition,
+    frame: Option<&crate::animation::FrameTraining>,
 ) -> Result<()> {
     let partition = 0..panels.len();
     let partitions = if matches!(
@@ -680,7 +681,7 @@ pub(crate) fn unify_plot_temporal_axes(
     } else {
         &[]
     };
-    unify_temporal_axes(panels, std::iter::empty(), partitions)
+    unify_temporal_axes(panels, std::iter::empty(), partitions, frame)
 }
 
 /// Apply the partition's fixed axes and empty-domain fallback before
@@ -738,6 +739,7 @@ pub(crate) fn unify_temporal_axes<'a>(
     panels: &mut [PlotRegistrationBuild<'_>],
     groups: impl Iterator<Item = (&'a AxisRef, &'a [PlotOccurrenceId], &'a [PlotOccurrenceId])>,
     partitions: &[std::ops::Range<usize>],
+    frame: Option<&crate::animation::FrameTraining>,
 ) -> Result<()> {
     let mut collected = CanvasTemporal::new();
     for panel in panels.iter() {
@@ -772,6 +774,15 @@ pub(crate) fn unify_temporal_axes<'a>(
     }
     for partition in partitions {
         pool_partition(&mut collected, &panels[partition.clone()])?;
+    }
+    if let Some(frame) = frame {
+        for panel in panels.iter() {
+            for (side, axis) in [AxisRef::X, AxisRef::Y].into_iter().enumerate() {
+                if let Some(local) = collected.get_mut(&(panel.scope.id.slot, axis)) {
+                    frame.pool_time(panel, side, local)?;
+                }
+            }
+        }
     }
     for (axis, members, readers) in groups {
         pool_temporal(&mut collected, axis, members, readers)
