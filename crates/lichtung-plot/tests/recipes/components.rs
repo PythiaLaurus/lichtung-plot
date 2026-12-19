@@ -171,7 +171,7 @@ fn a_rail_cannot_also_request_a_floating_position() -> Result<()> {
     std::fs::write(
         &path,
         r#"
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [plot]
 kind="drawing"
 input.blank={}
@@ -196,7 +196,7 @@ fn native_rail() -> Result<Recipe> {
     std::fs::write(
         &path,
         r#"
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [bindings.models]
 [plot]
 kind="drawing"

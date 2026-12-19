@@ -22,7 +22,7 @@ fn run_layout_adopts_only_the_editable_native_base_and_writes_actual_report() {
     let mut recipe = write_recipe(
         folder.path(),
         r#"
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [bindings.obs]
 path="missing.csv"
 [bindings.extra]
@@ -130,7 +130,7 @@ fn run_keeps_the_actual_composition_sampling_default_and_explicit_device_overrid
     let mut recipe = write_recipe(
         folder.path(),
         r#"
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [base]
 asset="base.svg"
 [output]
@@ -167,7 +167,7 @@ image="figure.png"
     let invalid = write_recipe(
         folder.path(),
         r#"
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [base]
 asset="base.svg"
 [[placements]]
@@ -207,7 +207,7 @@ fn run_uses_independent_declared_paths_and_rejects_missing_actions() {
     let mut recipe = write_recipe(
         &original,
         r#"
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [bindings]
 path="data.csv"
 [plot]
@@ -294,7 +294,7 @@ fn layout_stream_uses_the_same_confirmed_prefix_and_respects_file_priority() {
     let mut recipe = write_recipe(
         folder.path(),
         r#"
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [bindings]
 path="data.csv"
 [plot]
@@ -349,7 +349,7 @@ fn pages_report_selects_one_occurrence_and_publication_requires_the_whole_book()
     let mut recipe = write_recipe(
         path,
         r#"
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [bindings]
 first={path="first.csv"}
 second={path="second.csv"}
@@ -432,7 +432,7 @@ fn frame_layout_uses_the_prepared_shared_domains_and_only_their_dependencies() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();
     let input = r#"
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [bindings]
 jan={path="jan.csv"}
 feb={path="feb.csv"}

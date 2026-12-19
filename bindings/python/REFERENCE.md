@@ -1,6 +1,6 @@
 # Python reference
 
-This reference covers `lichtung-plot` 0.6.0. Use a matching wheel for your
+This reference covers the development version of `lichtung-plot` (0.7.0). Use a matching wheel for your
 platform and standard CPython 3.10 or later. Install it in the environment
 that runs your Python code. Start with [your first figure](README.md) or
 browse the [complete examples](examples/).

@@ -138,7 +138,7 @@ lichtung-plot run trend.toml --action layout
 ```
 
 For existing files, use `lichtung-plot composite` to place local SVG/PNG
-overlays. The [recipe schema](specs/recipe-0.6.0.schema.json), shared
+overlays. The [recipe schema](specs/recipe-0.7.0.schema.json), shared
 [adapter and recipe contract](specs/09_DATA_ADAPTERS.md), and command help
 describe the actual supported fields and modes.
 

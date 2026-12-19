@@ -130,7 +130,7 @@ lichtung-plot run trend.toml --action layout
 ```
 
 已有图形可通过 `lichtung-plot composite` 放置本地 SVG／PNG 素材。
-[配方 Schema](specs/recipe-0.6.0.schema.json)、共用的
+[配方 Schema](specs/recipe-0.7.0.schema.json)、共用的
 [适配器及配方合同](specs/09_DATA_ADAPTERS.md)与命令帮助描述实际支持的字段与模式。
 
 ## 文档与开发

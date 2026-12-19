@@ -32,7 +32,9 @@ and [Cisco's FAQ](https://www.openh264.org/faq.html).
 ## Recreate the figure
 
 Save these two files in the same directory. The column names in the recipe
-match the CSV header, including the units.
+match the CSV header, including the units. The example below runs with the
+0.6.0 release. For a build from this development branch, use the checked-in
+`examples/response/response.toml` with its matching recipe version.
 
 **`response.csv`**
 

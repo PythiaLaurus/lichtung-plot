@@ -184,7 +184,7 @@ fn native_mount_keeps_its_binding_and_layout_skips_opaque_draws() -> Result<()> 
     let file = dir.path().join("native.toml");
     std::fs::write(
         &file,
-        r#"recipe_version="0.6.0"
+        r#"recipe_version="0.7.0"
 [bindings.model]
 [canvas]
 rows=1

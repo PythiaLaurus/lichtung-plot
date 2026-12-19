@@ -33,7 +33,7 @@ def test_adopted_recipe_io_error_retains_original_errno_and_actual_path(tmp_path
 
     recipe_path = tmp_path / "input.toml"
     recipe_path.write_text(
-        'recipe_version="0.6.0"\n[bindings.data]\npath="missing.csv"\n'
+        'recipe_version="0.7.0"\n[bindings.data]\npath="missing.csv"\n'
         '[plot]\nkind="line"\ninput.xy={binding="data",x="day",y="mean"}\n',
         encoding="utf-8",
     )
@@ -75,7 +75,7 @@ def test_recipe_adopts_typed_target_and_facet_sequences(tmp_path):
 
     path = tmp_path / "typed.toml"
     path.write_text("""
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [bindings.data]
 [bindings.targets]
 [bindings.marks]
@@ -234,7 +234,7 @@ def test_canvas_recipe_native_content_and_explicit_binding_owner_names(tmp_path)
     plot = lp.line(source, x="day", y="rain")
 
     path = tmp_path / "native.toml"
-    path.write_text('recipe_version="0.6.0"\n[bindings.model]\n'
+    path.write_text('recipe_version="0.7.0"\n[bindings.model]\n'
                     '[canvas]\nrows=1\ncolumns=1\npanels=[{row=0,column=0,native={binding="model"}}]\n')
     recipe = Recipe.read(path)
     built = recipe.build({"model": plot})

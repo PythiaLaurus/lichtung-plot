@@ -122,7 +122,7 @@ fn drawn_placement_selects_the_original_row_and_rejects_a_second_address(
 ) -> lichtung_plot::Result<()> {
     use lichtung_plot::{composition::Placement, CategoryValues};
 
-    let valid = r#"recipe_version = "0.6.0"
+    let valid = r#"recipe_version = "0.7.0"
 [bindings.image]
 [sources.s]
 frozen = { binding = "image" }
@@ -466,7 +466,7 @@ fn wide_temporal_rebind_preserves_exact_instants_and_column_order() -> lichtung_
     use lichtung_plot::data::{DataRole, TimeValues};
     let t0 = 1_800_000_000_000_000_000_i128;
     let wide_instant = r#"
-recipe_version = "0.6.0"
+recipe_version = "0.7.0"
 [bindings.data]
 [plot]
 kind = "scatter"

@@ -3,9 +3,9 @@
 
 [简体中文](../zh-CN/index.html#installation)
 
-This guide covers the Rust and Python APIs for 0.6.0. Rust uses 1.96.0.
+This guide covers the Rust and Python APIs in development for 0.7.0. Rust uses 1.96.0.
 The renderer, [ndarray](#ndarray) adapter, [Polars](#polars) adapter and
-`lichtung-plot-cli` command are separate Rust packages. Install the renderer
+`lichtung-plot-cli` command are separate Rust packages. Install the latest release
 with `cargo add lichtung-plot@0.6.0` or `python -m pip install lichtung-plot==0.6.0`.
 For a local checkout, a neighboring Rust project can use the member path:
 
@@ -20,7 +20,7 @@ a claim of support for PyPy or free-threaded Python. For example, replace this p
 with the compatible wheel you have built or received:
 
 ```sh
-python -m pip install --no-index --no-deps /absolute/path/to/lichtung_plot-0.6.0-cp310-abi3-linux_x86_64.whl
+python -m pip install --no-index --no-deps /absolute/path/to/lichtung_plot-0.7.0-cp310-abi3-linux_x86_64.whl
 ```
 
 The filename above illustrates a local Linux build, not a portable manylinux

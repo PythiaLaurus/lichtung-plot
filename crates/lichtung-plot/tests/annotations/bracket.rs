@@ -340,7 +340,7 @@ fn bracket_recipe_rejects_legacy_aliases_and_wrong_fields() -> Result<()> {
     ] {
         std::fs::write(
             &path,
-            format!("recipe_version=\"0.6.0\"\n[plot]\nkind=\"drawing\"\ninput.blank={{}}\nprimary_present=false\n[[plot.added_layers]]\nslot=0\nelements=[{{ {body} }}]\n"),
+            format!("recipe_version=\"0.7.0\"\n[plot]\nkind=\"drawing\"\ninput.blank={{}}\nprimary_present=false\n[[plot.added_layers]]\nslot=0\nelements=[{{ {body} }}]\n"),
         )?;
         let err = lichtung_plot::recipe::Recipe::read(&path)
             .expect_err("invalid recipe")

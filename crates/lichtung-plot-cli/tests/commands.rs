@@ -395,7 +395,7 @@ fn run_layout_consumes_only_native_base_and_respects_the_report_destination() {
         root,
         "figure.toml",
         r#"
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [bindings.data]
 path="observations.csv"
 [plot]
@@ -457,7 +457,7 @@ fn run_image_retains_declared_encoder_and_actual_input_error_context() {
         root,
         "trend.toml",
         r#"
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [bindings.data]
 path="observations.csv"
 [plot]
@@ -536,7 +536,7 @@ fn concise_time_check_and_run_read_parquet_logical_types() {
     ] {
         let document = format!(
             r#"
-recipe_version = "0.6.0"
+recipe_version = "0.7.0"
 [bindings.data]
 path = "clock.parquet"
 [plot]
@@ -579,7 +579,7 @@ fn temporal_mismatches_report_the_bound_role_and_source_row_without_values() {
             "input.toml",
             format!(
                 r#"
-recipe_version = "0.6.0"
+recipe_version = "0.7.0"
 [bindings.obs]
 {binding}
 [plot]
@@ -715,7 +715,7 @@ fn cli_pixel_data_formats_and_frozen_binding_diagnosis() {
             name,
             format!(
                 r#"
-recipe_version = "0.6.0"
+recipe_version = "0.7.0"
 [bindings.pixels]
 path = "{source}"
 [plot]
@@ -762,7 +762,7 @@ elements = [{{ kind = "pixel_image", mode = "rgba8", pixels = {{ binding = "pixe
         &root,
         "frozen_file.toml",
         r#"
-recipe_version = "0.6.0"
+recipe_version = "0.7.0"
 [bindings.kept]
 path = "src.png"
 [plot]
@@ -785,7 +785,7 @@ fn pictex_recipe_infers_tex_and_composite_checks_device_options() {
         root,
         "plate.toml",
         r#"
-recipe_version = "0.6.0"
+recipe_version = "0.7.0"
 [plot]
 kind = "drawing"
 input.blank = {}

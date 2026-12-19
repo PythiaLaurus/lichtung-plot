@@ -85,7 +85,7 @@ fn named_csv_selection_preserves_exact_integers_and_does_not_fall_back_on_overri
     )?;
     std::fs::write(
         &path,
-        r#"recipe_version="0.6.0"
+        r#"recipe_version="0.7.0"
 [bindings.data]
 path="actual.csv"
 [plot]
@@ -110,7 +110,7 @@ fn display_only_edit_uses_the_fresh_observation_and_ids_from_the_same_binding() 
     let path = dir.path().join("ids.toml");
     std::fs::write(
         &path,
-        r#"recipe_version="0.6.0"
+        r#"recipe_version="0.7.0"
 [bindings.data]
 [plot]
 kind="table"

@@ -83,7 +83,7 @@ fn mixed_documents_adopt_only_the_requested_base_or_placement_dependencies() {
     std::fs::write(
         &path,
         r#"
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [bindings.obs]
 path="missing.csv"
 [bindings.badge]
@@ -138,7 +138,7 @@ fit="contain"
 fn a_drawn_base_depends_only_on_its_own_predecessors() -> lichtung_plot::Result<()> {
     let directory = tempfile::tempdir()?;
     let file = directory.path().join("directed.toml");
-    let declaration = r##"recipe_version="0.6.0"
+    let declaration = r##"recipe_version="0.7.0"
 [base.drawn]
 source="ink"
 selector.name="mark"
@@ -183,7 +183,7 @@ fn cancellation_reaches_composite_sources_and_their_outlines() -> lichtung_plot:
     let file = directory.path().join("outline.toml");
     std::fs::write(
         &file,
-        r#"recipe_version="0.6.0"
+        r#"recipe_version="0.7.0"
 bindings.page={}
 sources.formula.base.frozen={binding="page"}
 [plot]
@@ -220,7 +220,7 @@ elements=[{kind="path",path={text_outline={source="formula",target="title"}}}]
 fn nested_outline_links_are_checked_before_opening_inputs() -> lichtung_plot::Result<()> {
     let directory = tempfile::tempdir()?;
     let file = directory.path().join("nested.toml");
-    let declaration = r#"recipe_version="0.6.0"
+    let declaration = r#"recipe_version="0.7.0"
 [bindings.xy]
 path="missing.csv"
 [canvas]
@@ -312,7 +312,7 @@ fn nested_slot_owner_and_free_panel_recipe_round_trip() -> lichtung_plot::Result
     let plan = dir.path().join("slots.toml");
     std::fs::write(
         &plan,
-        "recipe_version=\"0.6.0\"\n[bindings.b]\n[bindings.a]\n[base]\nfrozen={binding=\"b\"}\n\
+        "recipe_version=\"0.7.0\"\n[bindings.b]\n[bindings.a]\n[base]\nfrozen={binding=\"b\"}\n\
          [[placements]]\nslot=[0,1]\nasset={binding=\"a\"}\n\
          [[placements]]\nslot={role=\"slot\",row=0,column=1,owner=\"results\"}\nasset={binding=\"a\"}\n\
          [[placements]]\nslot={role=\"slot\",row=0,column=1,owner=[{free_panel=0}]}\nasset={binding=\"a\"}\n",
@@ -347,7 +347,7 @@ fn nested_slot_owner_and_free_panel_recipe_round_trip() -> lichtung_plot::Result
     let bad = dir.path().join("bad.toml");
     std::fs::write(
         &bad,
-        "recipe_version=\"0.6.0\"\n[canvas]\nrows=1\ncolumns=2\n\
+        "recipe_version=\"0.7.0\"\n[canvas]\nrows=1\ncolumns=2\n\
          panels=[{row=0,column=1,reserve={min_width=80,min_height=60}},\
          {slot={role=\"slot\",row=0,column=1,owner=\"results\"},text={body=\"No\"}}]\n",
     )?;
@@ -415,7 +415,7 @@ fn connector_placement_refuses_a_second_source_or_target_even_when_disabled(
 ) -> lichtung_plot::Result<()> {
     let dir = tempfile::tempdir()?;
     let file = dir.path().join("link.toml");
-    let declaration = r#"recipe_version="0.6.0"
+    let declaration = r#"recipe_version="0.7.0"
 [[placements]]
 connector={start=[10,20],end={project=[1,2],panel="B"}}
 "#;
@@ -480,7 +480,7 @@ fn local_element_definition_rebuilds_grid_and_placement_without_native_inputs(
     std::fs::write(
         &path,
         r##"
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [definitions.arrow.element]
 kind="group"
 space="local_css_px"
@@ -531,7 +531,7 @@ anchor={local=[20,5]}
     std::fs::write(
         &path,
         r#"
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [bindings.model]
 [canvas]
 rows=1
@@ -648,7 +648,7 @@ fn layer_definition_maps_inputs_for_grid_and_plan() -> lichtung_plot::Result<()>
     std::fs::write(
         &path,
         r#"
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [bindings.a]
 [bindings.b]
 [definitions.track.layer]
@@ -696,7 +696,7 @@ fn plot_component_definitions_keep_rail_and_float_roles_across_connectors(
     std::fs::write(
         &path,
         r##"
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [definitions.dot.element]
 kind="rect"
 box=[0,0,9,8]
@@ -762,7 +762,7 @@ fn fixed_rail_rebinding_preserves_media_type_and_selector() -> lichtung_plot::Re
     std::fs::write(
         &path,
         r#"
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [bindings.media]
 [plot]
 kind="drawing"

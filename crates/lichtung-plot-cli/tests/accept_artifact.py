@@ -87,7 +87,7 @@ def smoke(command: list[str], expected_version: str, env: dict[str, str] | None 
         data.write_text("day,rain\n1,2\n2,4\n3,3\n", encoding="utf-8")
         recipe = sources / "figure.toml"
         recipe.write_text("""
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [bindings.observations]
 path="observations.csv"
 [plot]
@@ -136,7 +136,7 @@ image="figure.svg"
         assert jp2[:12] == b"\0\0\0\x0cjP  \r\n\x87\n" and b"jp2c\xffO" in jp2
         profiles = sources / "profiles.toml"
         profiles.write_text("""
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [bindings.observations]
 path="observations.csv"
 [definitions.profile.plot]

@@ -58,7 +58,7 @@ use codec::{invalid, Codec, TryEncode};
 
 /// Initial stable recipe grammar version. Compatible declaration additions
 /// do not depend on the package's patch version.
-pub const RECIPE_VERSION: &str = "0.6.0";
+pub const RECIPE_VERSION: &str = "0.7.0";
 
 // toml_edit 0.25's RecursionGuard counts only open arrays and inline
 // tables. Section headers, dotted keys and scalar values cost no levels.

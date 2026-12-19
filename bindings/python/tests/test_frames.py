@@ -77,7 +77,7 @@ def test_configured_and_frozen_getters_are_detached_and_preserve_nanoseconds(tmp
 def test_two_occurrences_retain_their_own_projection_callbacks(tmp_path):
     source = tmp_path / "named.toml"
     source.write_text("""
-recipe_version = "0.6.0"
+recipe_version = "0.7.0"
 [bindings]
 model = {}
 other = {}

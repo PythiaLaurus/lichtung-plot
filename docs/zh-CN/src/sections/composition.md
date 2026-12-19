@@ -1011,7 +1011,7 @@ Python 可用 `target.apply_style(full.style())`，也可以直接提取样式�
 `day,rain` 及两行 `1,2`、`3,5`；再在同一目录将下列内容保存为 `trend.toml`：
 
 ```toml
-recipe_version = "0.6.0"
+recipe_version = "0.7.0"
 [bindings.data]
 path = "measurements.csv"
 [plot]
@@ -1041,7 +1041,7 @@ CSV、TSV、JSON、NPY、NPZ 和 Parquet 均由原生核心从本地读取。
 重新构建即可更新路径。
 
 ```toml
-recipe_version = "0.6.0"
+recipe_version = "0.7.0"
 [sources.sheet.canvas]
 rows = 1
 columns = 1

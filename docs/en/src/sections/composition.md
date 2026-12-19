@@ -1177,7 +1177,7 @@ To make a declaration usable without a plotting program, create
 and `3,5`, then save the following as `trend.toml` beside it:
 
 ```toml
-recipe_version = "0.6.0"
+recipe_version = "0.7.0"
 [bindings.data]
 path = "measurements.csv"
 [plot]
@@ -1210,7 +1210,7 @@ This Full recipe draws the outline of the letter B at its position on
 the source page. Change the body in `notes` and rebuild to update the path.
 
 ```toml
-recipe_version = "0.6.0"
+recipe_version = "0.7.0"
 [sources.sheet.canvas]
 rows = 1
 columns = 1

@@ -533,7 +533,7 @@ mod tests {
         let directory = tempfile::tempdir()?;
         let file = directory.path().join("pages.toml");
         let declaration = r#"
-recipe_version="0.6.0"
+recipe_version="0.7.0"
 [bindings]
 absent={path="${UNDEFINED_LICHTUNG_PAGE_DIR}/data.csv"}
 fixed={}

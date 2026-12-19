@@ -436,7 +436,7 @@ def test_reused_page_definition_releases_callbacks_after_its_last_occurrence(tmp
 
     source = tmp_path / "named.toml"
     source.write_text("""
-recipe_version = "0.6.0"
+recipe_version = "0.7.0"
 [bindings]
 model = {}
 second = {}
