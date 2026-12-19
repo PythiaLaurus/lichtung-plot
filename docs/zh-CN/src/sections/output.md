@@ -178,6 +178,10 @@ alpha 边界。留白不会重新露出已裁内容。`transparent=True` 移除�
 纸面，包括固定原生面板内的纸面；`matte=Color(...)` 给最终画面提供不透明底色。
 这些选择均不改原定稿，指定矩形也可以越出原视口。
 
+WebP 和 TIFF 默认保留透明度。用 `transparent=True, matte=Color(255, 250, 230)`
+可将纸面换成米黄色；动画 WebP 的每一帧和多页 TIFF 的每一页都使用同一底色。
+需要 WebP 精确保留颜色时，指定 `lossless=True`。
+
 ### 尺寸与目的地
 
 Plot／Canvas 默认按内容推导尺寸。`width(600)` 指定完整外部 CSS 宽度并推导高度；

@@ -1139,7 +1139,8 @@ Pages([out, evening]).tiff("readings.tif", dpi=300, compression="lzw")
 
 JPEG needs an opaque canvas. If your image has transparent edges, pass
 `matte=Color(255, 255, 255)` with `Color` from `lichtung_plot` to print
-them on white. WebP and TIFF preserve transparency. A lossless WebP takes
+them on white. WebP and TIFF preserve transparency by default. Pass
+`matte` to apply a background to every frame or page. A lossless WebP takes
 no quality setting. TIFF compression changes the file size without changing
 the samples.
 

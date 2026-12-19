@@ -2007,7 +2007,10 @@ A scale or pixel dimension by itself does not supply a physical density.
   sizes. The destination stream need not be seekable. Clear bookmarks
   before saving a book as TIFF.
 
-WebP and TIFF preserve alpha and reject `matte`. The full extensions are
+WebP and TIFF preserve alpha by default. An explicit opaque `matte`
+composites the completed samples before encoding, after any structural
+paper removal. This applies to every animated WebP frame and TIFF page.
+The full extensions are
 `.jpeg`, `.webp` and `.tiff`; `.jpg` and `.tif` are complete alternatives.
 
 ### PiCTeX document fragments

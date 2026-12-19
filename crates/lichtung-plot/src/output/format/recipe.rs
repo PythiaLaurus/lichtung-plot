@@ -151,9 +151,6 @@ fn device_fields(encoding: Encoding, pages: bool) -> Vec<grammar::Field> {
         grammar::optional::<bool>("transparent"),
         grammar::optional::<Option<crate::style::OpaqueColor>>("matte"),
     ];
-    if matches!(encoding, Encoding::Webp(_) | Encoding::Tiff(_)) {
-        fields.retain(|f| f.name != "matte");
-    }
     if matches!(encoding, Encoding::Jpeg(_) | Encoding::Webp(_)) {
         fields.push(grammar::custom(
             "quality",

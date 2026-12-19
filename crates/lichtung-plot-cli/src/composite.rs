@@ -48,7 +48,7 @@ Whole-image options:
   --preserve-text          SVG/SVGZ text instead of outlines
   --emit-element-ids       Identify named drawing groups in SVG/SVGZ
   --compression-level N    SVGZ gzip compression, 0 through 9
-  --matte COLOR            Composite over opaque #RRGGBB; unavailable for TIFF and WebP
+  --matte COLOR            Composite over opaque #RRGGBB
   --tagged                 Request PDF document structure
   --pictex-mode MODE       .tex: pure (default) or color_package; requires xcolor for RGB
   --text MODE              PDF, PS or EPS glyphs: outline (default) or embedded

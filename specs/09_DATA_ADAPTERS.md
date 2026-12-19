@@ -3547,8 +3547,8 @@ and `threshold` from 0 through 1. A threshold and a matte are mutually
 exclusive.
 SGI takes `compression` (`none` or `rle`). JPEG and WebP accept integer
 `quality` from 0 through 100. WebP `lossless=true` conflicts with `quality`.
-TIFF accepts `compression` (`none`, `deflate` or `lzw`). WebP and TIFF do
-not take `matte`. Device names are `jpeg`, `webp` and `tiff`; paths with
+TIFF accepts `compression` (`none`, `deflate` or `lzw`). WebP and TIFF keep
+alpha unless an opaque `matte` is supplied. Device names are `jpeg`, `webp` and `tiff`; paths with
 `.jpg` or `.tif` infer the same devices as `.jpeg` or `.tiff`.
 
 For an image or a collection of pages, `device="pictex"` selects a

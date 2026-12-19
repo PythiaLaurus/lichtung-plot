@@ -58,6 +58,12 @@ macro_rules! options {
                 self.0 = self.0.region(region);
                 self
             }
+            /// Composite the rendered image over an opaque sRGB background.
+            /// Required for JPEG if transparency would otherwise remain.
+            pub fn matte(mut self, color: OpaqueColor) -> Self {
+                self.0 = self.0.matte(color);
+                self
+            }
             /// Remove identifiable structural paper before rendering.
             pub fn transparent(mut self, transparent: bool) -> Self {
                 self.0 = self.0.transparent(transparent);
@@ -103,11 +109,6 @@ impl JpegOptions {
     pub fn quality(mut self, value: u32) -> Result<Self> {
         self.0.encoding = Encoding::Jpeg(quality(value)?);
         Ok(self)
-    }
-    /// Required when transparency remains after rendering.
-    pub fn matte(mut self, color: OpaqueColor) -> Self {
-        self.0 = self.0.matte(color);
-        self
     }
 }
 impl WebpOptions {

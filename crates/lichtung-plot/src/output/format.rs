@@ -572,11 +572,6 @@ impl Format {
         ) {
             return Err(Error::Data("lossless WebP conflicts with quality".into()));
         }
-        if self.matte.is_some() && matches!(self.encoding, Encoding::Tiff(_) | Encoding::Webp(_)) {
-            return Err(Error::Data(
-                "TIFF and WebP preserve alpha and do not accept matte".into(),
-            ));
-        }
         if self.compression.is_some() && self.encoding != Encoding::Png {
             return Err(Error::Data("PNG compression requires Format::png()".into()));
         }

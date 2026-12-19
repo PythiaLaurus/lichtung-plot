@@ -1616,6 +1616,9 @@
                 "lossless": {
                   "$ref": "#/$defs/bool"
                 },
+                "matte": {
+                  "$ref": "#/$defs/Option_OpaqueColor"
+                },
                 "pad": {
                   "$ref": "#/$defs/Padding"
                 },
@@ -1659,6 +1662,9 @@
                 },
                 "height": {
                   "$ref": "#/$defs/u32"
+                },
+                "matte": {
+                  "$ref": "#/$defs/Option_OpaqueColor"
                 },
                 "pad": {
                   "$ref": "#/$defs/Padding"
@@ -15293,6 +15299,9 @@
             "lossless": {
               "$ref": "#/$defs/bool"
             },
+            "matte": {
+              "$ref": "#/$defs/Option_OpaqueColor"
+            },
             "pad": {
               "$ref": "#/$defs/Padding"
             },
@@ -15334,6 +15343,9 @@
             },
             "height": {
               "$ref": "#/$defs/u32"
+            },
+            "matte": {
+              "$ref": "#/$defs/Option_OpaqueColor"
             },
             "pad": {
               "$ref": "#/$defs/Padding"
@@ -16127,6 +16139,9 @@
                 },
                 "lossless": {
                   "$ref": "#/$defs/bool"
+                },
+                "matte": {
+                  "$ref": "#/$defs/Option_OpaqueColor"
                 },
                 "pad": {
                   "$ref": "#/$defs/Padding"
@@ -73417,6 +73432,9 @@
                         "height": {
                           "$ref": "#/$defs/u32"
                         },
+                        "matte": {
+                          "$ref": "#/$defs/Option_OpaqueColor"
+                        },
                         "pad": {
                           "$ref": "#/$defs/Padding"
                         },
@@ -74436,6 +74454,9 @@
                             "lossless": {
                               "$ref": "#/$defs/bool"
                             },
+                            "matte": {
+                              "$ref": "#/$defs/Option_OpaqueColor"
+                            },
                             "pad": {
                               "$ref": "#/$defs/Padding"
                             },
@@ -74479,6 +74500,9 @@
                             },
                             "height": {
                               "$ref": "#/$defs/u32"
+                            },
+                            "matte": {
+                              "$ref": "#/$defs/Option_OpaqueColor"
                             },
                             "pad": {
                               "$ref": "#/$defs/Padding"

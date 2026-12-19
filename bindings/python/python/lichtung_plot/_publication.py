@@ -106,12 +106,13 @@ class _SinglePublication:
         self, path: PathInput, *,
         lossless: bool = False, quality: int | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> Output:
         """Write a static WebP image and return the frozen figure."""
         return self.save_with(
-            path, "webp", lossless=lossless, quality=quality,
+            path, "webp", lossless=lossless, quality=quality, matte=matte,
             dpi=dpi, width=width, height=height, scale=scale, region=region, pad=pad,
             transparent=transparent, cancel=cancel,
         )
@@ -120,12 +121,13 @@ class _SinglePublication:
         self, path: PathInput, *,
         compression: Literal["none", "deflate", "lzw"] | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> Output:
         """Write a single-page TIFF and return the frozen figure."""
         return self.save_with(
-            path, "tiff", compression=compression,
+            path, "tiff", compression=compression, matte=matte,
             dpi=dpi, width=width, height=height, scale=scale, region=region, pad=pad,
             transparent=transparent, cancel=cancel,
         )

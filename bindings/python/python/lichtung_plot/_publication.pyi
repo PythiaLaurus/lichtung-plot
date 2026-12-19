@@ -55,6 +55,7 @@ class _SinglePublication:
         self, path: _Path, *,
         lossless: bool = False, quality: int | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> Output: ...
@@ -62,6 +63,7 @@ class _SinglePublication:
         self, path: _Path, *,
         compression: Literal["none", "deflate", "lzw"] | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> Output: ...
@@ -244,6 +246,7 @@ class _SinglePublication:
         self, path: _Path, format: Literal["webp"], *,
         lossless: bool = False, quality: int | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> Output: ...
@@ -252,6 +255,7 @@ class _SinglePublication:
         self, path: _Path, format: Literal["tiff"], *,
         compression: Literal["none", "deflate", "lzw"] | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> Output: ...
@@ -439,6 +443,7 @@ class _SinglePublication:
         self, format: Literal["webp"], *,
         lossless: bool = False, quality: int | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> bytes: ...
@@ -447,6 +452,7 @@ class _SinglePublication:
         self, format: Literal["tiff"], *,
         compression: Literal["none", "deflate", "lzw"] | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> bytes: ...
@@ -634,6 +640,7 @@ class _SinglePublication:
         self, writer: BinaryWriter, format: Literal["webp"], *,
         lossless: bool = False, quality: int | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> Output: ...
@@ -642,6 +649,7 @@ class _SinglePublication:
         self, writer: BinaryWriter, format: Literal["tiff"], *,
         compression: Literal["none", "deflate", "lzw"] | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> Output: ...

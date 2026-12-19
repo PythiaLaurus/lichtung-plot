@@ -200,6 +200,11 @@ structural paper (including within fixed native panels); `matte=Color(...)`
 uses an opaque final background. These choices do not modify the original
 scene, even when the chosen rectangle extends outside its viewport.
 
+WebP and TIFF keep transparency by default. To replace the paper with
+a cream background, use `transparent=True, matte=Color(255, 250, 230)`.
+The same background applies to every animated WebP frame or TIFF page.
+Use `lossless=True` for exact WebP colors.
+
 ### Dimensions and destinations
 
 Plot/Canvas derive size from content by default. `width(600)` sets exact outer CSS
