@@ -38,6 +38,68 @@ Canvas 排布六幅图，第二次 SVG 发布复用第一次返回的 Output：
 [可选择文字 SVG](gallery/numeric-policies/numeric_formats_text.svg) ·
 [NumericFormat API](https://docs.rs/lichtung-plot/latest/lichtung_plot/struct.NumericFormat.html) · [返回图库](#gallery)
 
+<a id="measurements"></a>
+### 按毫米记录位移，按厘米读图
+
+探头依次读到 3、12 和 18 毫米。为了与以厘米为单位的图纸对照，先声明读数单位为
+mm，再选择 cm 作为显示单位。图上第 1 秒的位移是 1.2 cm，原始列仍可按毫米读回。
+
+```rust
+use lichtung_plot::{output::Format, units::Quantity, NumericValues, Plot};
+
+fn main() -> lichtung_plot::Result<()> {
+    let plot = Plot::line(
+        NumericValues::new("time", [0., 1., 2.]),
+        NumericValues::new("displacement", [3., 12., 18.]),
+    )
+    .x_unit("s")?
+    .y_unit("mm")?
+    .y_limits(0., 20.)
+    .y_target_unit("cm")?;
+    plot.save_with("displacement.svg", Format::svg())?;
+    let step = Quantity::new(12., "mm")?.to("cm")?;
+    assert_eq!(step.value(), 1.2);
+    Ok(())
+}
+```
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.data import DataRole
+from lichtung_plot.units import Quantity, UnitTarget
+
+plot = lp.line(x=[0., 1., 2.], y=[3., 12., 18.]).x_unit("s").y_unit("mm")
+plot.y_limits(0, 20).y_target_unit("cm")
+plot.save_with("displacement.svg", "svg")
+assert plot.data(DataRole.Y).numeric().unit.expression == "mm"
+
+plot.y_target_unit(UnitTarget.automatic(domain="visible"))
+plot.y_limits(Quantity(0, "mm"), Quantity(20, "mm"))
+plot.save_with("automatic.svg", "svg")
+```
+
+第一张图的纵轴窗口是 **0–2 cm**。设置上下限时，生效的单位还是 mm。如果先选 cm
+再填写同样的数字，窗口就是 **0–20 cm**。用 `Quantity` 明写每个端点的单位，两种
+调用顺序就能得到同一个物理窗口。自动选择默认使用完整训练范围，第二张 Python 图
+改用可见范围。`NumericUnit` 只为格式化的数字添加文字，改变坐标值要选科学目标单位。
+
+把不同单位的列画在同一条轴上时，应选定共同目标或启用自动选择。没有单位的列需要
+声明来源单位。即使轴标题写着“位移（cm）”，程序也不会用它解释数据。
+
+#### 怎样读声压级
+
+参考声压是测量定义的一部分。空气测量常用 `dB re 20 µPa`，水下测量常用
+`dB re 1 µPa`。同一个 20 µPa 的均方根声压，用前者表示是 0 dB，用后者表示约为
+26.0206 dB，差值来自 `20 log₁₀(20 / 1)`。仅改变参考值无法推断两种介质之间的
+声能传递。单写 `SPL` 仍需补充参考声压。
+
+| 测量 | 怎样选用明确的约定 |
+| --- | --- |
+| 信号电平 | `dBu_audio` 以 775 mV 有效值为参考，`dBu_field` 以 1 µV/m 为参考，`dBµW` 以 1 µW 为参考 |
+| 燃气计费 | `US_therm` 为 105.4804 MJ，`EC_therm` 为 105.506 MJ |
+| 容量 | `US_cup` 为 236.5882365 mL，营养标签的 `FDA_cup` 为 240 mL，`imperial_cup` 为 284.130625 mL |
+| 像素密度 | `254 ppi` 等于 `100 ppcm`。将像素数换成实际长度还需要像素间距。 |
+
 <a id="axis-reference"></a>
 ### 位置与格式选项
 

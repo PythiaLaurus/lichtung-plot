@@ -42,6 +42,7 @@ Rust 适配器及 [Python](#python)。数据均为合成演示或调用者给定
 <li><a href="#python-alpha">Python alpha 映射</a></li>
 <li><a href="#python-results">Python 独立观测与给定结果</a></li>
 <li><a href="#numeric-policies">数值案例讲解</a></li>
+<li><a href="#measurements">科学单位与声压参考</a></li>
 <li><a href="#axes">坐标轴与数值</a></li>
 <li><a href="#themes">主题与图例</a></li>
 <li><a href="#text">文本与注释</a></li>
