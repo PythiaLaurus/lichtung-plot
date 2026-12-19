@@ -1793,25 +1793,6 @@ are compared in the common representation. Per-frame domains retain each
 figure's own unit selection. Frozen occurrences retain the units of their
 original projections.
 
-### Scientific transitions
-
-`Transition::Cut` is the default. `Transition::Linear { steps }` inserts
-1–65535 intermediate frames between successive configured figures. Each
-outgoing duration is divided among the start and the intermediate frames;
-distribute any remainder one nanosecond at a time to the earliest parts.
-Reject a zero-length part. The last occurrence keeps its full duration.
-Selections and replacements continue to address original occurrences.
-
-Match numeric Scatter or Line positions by bound `source_rows` and check
-original field and series keys. A Line must retain its order along x within
-each series. Express both endpoints in the outgoing axis's effective unit,
-interpolate the scientific positions before projection and
-retain the outgoing figure's presentation until the next occurrence. Reject
-missing IDs, nonfinite positions, changed membership or topology, incompatible
-coordinates and unsupported inputs, including frozen scenes, composites,
-extra layers, mapped styles, bounds and local edits. Intermediate positions
-are transient; querying the source configuration returns the original data.
-
 ### Timed image and video export
 
 `Frames` accepts a `FrameFormat` through `encode`, `write_to` and `save_with`.

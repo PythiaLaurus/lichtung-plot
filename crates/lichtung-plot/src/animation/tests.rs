@@ -7,10 +7,10 @@ use crate::{
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-pub(super) const JAN: Duration = Duration::from_millis(200);
-pub(super) const FEB: Duration = Duration::from_millis(350);
+const JAN: Duration = Duration::from_millis(200);
+const FEB: Duration = Duration::from_millis(350);
 
-pub(super) fn scatter(low: f64) -> Plot<crate::kind::Scatter> {
+fn scatter(low: f64) -> Plot<crate::kind::Scatter> {
     Plot::scatter(
         NumericValues::new("x", [low, low + 1.]),
         NumericValues::new("y", [low, low + 2.]),
@@ -765,20 +765,18 @@ fn distances(values: [f64; 2], unit: &str) -> Result<Plot<crate::kind::Line>> {
     Ok(Plot::line(
         NumericValues::new("time", [1., 2.]),
         NumericValues::new("distance", values).unit(unit)?,
-    )
-    .source_rows(crate::data::SourceRows::new([10, 20])?))
+    ))
 }
 
 #[test]
-fn measured_frames_convert_before_interpolation_and_preserve_configurations() -> Result<()> {
+fn measured_frames_preserve_physical_positions_and_configurations() -> Result<()> {
     use crate::{output::Format, units::UnitTarget};
     let first = distances([10., 20.], "mm")?.y_limits(0., 25.);
     let second = distances([1., 2.], "cm")?.y_limits(0., 2.5);
     for policy in [UnitTarget::fixed("cm")?, UnitTarget::automatic()] {
         let a = first.clone().y_target_unit(&policy)?;
         let b = second.clone().y_target_unit(&policy)?;
-        let frames = Frames::from_figures([(&a, JAN), (&b, FEB)])?
-            .transition(Transition::Linear { steps: 1 });
+        let frames = Frames::from_figures([(&a, JAN), (&b, FEB)])?;
         let _changed = a.y_target_unit("m")?;
         let out = frames.render()?;
         let unit = y_unit(&out[0], &PanelPath::root())?;
@@ -827,19 +825,11 @@ fn measured_frame_auto_uses_the_full_domain_and_per_frame_keeps_individual_units
     let error = conflict.clone().render().unwrap_err();
     assert_eq!(error.diagnostic().unwrap().context().frame(), Some(1));
     assert!(error.to_string().contains("y axis"), "{error}");
-    let separate = conflict
-        .domains(FrameDomains::PerFrame)
-        .transition(Transition::Linear { steps: 1 })
-        .render()?;
-    assert_eq!(y_unit(&separate[2], &panel)?, "m");
+    let separate = conflict.domains(FrameDomains::PerFrame).render()?;
+    assert_eq!(y_unit(&separate[1], &panel)?, "m");
     let seconds = distances([1., 2.], "s")?.y_target_unit(UnitTarget::automatic())?;
     let incompatible = Frames::from_figures([(&small, JAN), (&seconds, FEB)])?;
-    assert!(incompatible.clone().render().is_err());
-    assert!(incompatible
-        .domains(FrameDomains::PerFrame)
-        .transition(Transition::Linear { steps: 1 })
-        .render()
-        .is_err());
+    assert!(incompatible.render().is_err());
     Ok(())
 }
 
@@ -866,7 +856,7 @@ fn measured_frame_targets_cross_canvas_links_by_mount() -> Result<()> {
 }
 
 #[test]
-fn measured_linear_recipe_retrains_from_the_rebound_physical_values() -> Result<()> {
+fn measured_frame_recipe_retrains_from_the_rebound_physical_values() -> Result<()> {
     use crate::{
         recipe::{Bindings, RecipeDocument},
         units::UnitTarget,
@@ -876,12 +866,10 @@ fn measured_linear_recipe_retrains_from_the_rebound_physical_values() -> Result<
             NumericValues::new("time", [1., 2.]),
             NumericValues::new("distance", [1., 2.]),
         )
-        .source_rows(crate::data::SourceRows::new([11, 12])?)
         .y_unit(unit)?
         .y_target_unit(UnitTarget::automatic())
     };
-    let frames = Frames::from_figures([(make("mm")?, JAN), (make("cm")?, FEB)])?
-        .transition(Transition::Linear { steps: 1 });
+    let frames = Frames::from_figures([(make("mm")?, JAN), (make("cm")?, FEB)])?;
     let mut bindings = Bindings::new();
     for (index, distances) in [[1000., 2000.], [100., 200.]].into_iter().enumerate() {
         bindings = bindings
@@ -892,10 +880,6 @@ fn measured_linear_recipe_retrains_from_the_rebound_physical_values() -> Result<
             .bind(
                 format!("frame_{index}_y"),
                 NumericValues::new("distance", distances),
-            )?
-            .bind(
-                format!("frame_{index}_source_rows"),
-                crate::data::SourceRows::new([11, 12])?,
             )?;
     }
     let RecipeDocument::Frames(rebuilt) = frames.get_recipe()?.build_document_with(&bindings)?
@@ -909,7 +893,7 @@ fn measured_linear_recipe_retrains_from_the_rebound_physical_values() -> Result<
         assert_eq!(key.get_plot().unwrap().get_y_unit_declaration(), Some(unit));
     }
     let result = rebuilt.render()?;
-    assert_eq!(result.len(), 3);
+    assert_eq!(result.len(), 2);
     for frame in &result {
         assert_eq!(y_unit(frame, &PanelPath::root())?, "m");
     }

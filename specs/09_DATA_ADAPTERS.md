@@ -3470,16 +3470,13 @@ a detached editable figure. A `TimedOutput` preserves the supplied scene.
 
 The defaults above train compatible domains together, fix the layout across
 configurations and cut directly between occurrences. `domains` and `layout`
-can each be set to `per_frame`. Set `transition = { linear = 2 }` to insert
-two intermediate positions per adjacent configured pair; see the scientific
-transition contract in `02_RENDERING_CONTRACT.md`. Store only the configured
-occurrences and the transition policy. The default is `"cut"`. A frame
+can each be set to `per_frame`. The only transition is `cut`. A frame
 layout request requires an explicit `layout_target.frame` or a call-local
 `LayoutTarget::frame` / `LayoutTarget.frame`. A frozen occurrence cannot
 provide a new layout. Resolve the configurations needed for shared domains
-or fixed layout and for linear transitions. With `cut` and both policies
-set to `per_frame`, resolve only the selected configuration. Mixed configured
-and frozen sequences require both per-frame policies and `cut`. To share domains across configurations, render those
+or fixed layout; when both policies are `per_frame`, resolve only the
+selected configuration. Mixed configured and frozen sequences require both
+per-frame policies. To share domains across configurations, render those
 together before inserting the frozen scenes.
 
 `animation` writes the whole sequence and returns `RunResult::Written`

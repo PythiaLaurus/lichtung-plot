@@ -15,7 +15,7 @@ use super::{
     Bindings, Recipe, RecipeDocument,
 };
 use crate::{
-    animation::{FrameDomains, FrameItem, FrameLayout, Frames, Transition},
+    animation::{FrameDomains, FrameItem, FrameLayout, Frames},
     composition::recipe::{capture_content, content_properties, read_content, SupplyContent},
     operation::{self, OperationOptions},
     output::{ItemSelector, PageSnapshot, PageSource, Pages},
@@ -59,19 +59,7 @@ pub(super) fn frames_schema(ctx: &mut Schema) -> serde_json::Value {
             ("items", items_schema(ctx, true)),
             ("domains", ctx.reference::<FrameDomains>()),
             ("layout", ctx.reference::<FrameLayout>()),
-            (
-                "transition",
-                grammar::one_of([
-                    grammar::literal("cut"),
-                    grammar::object(
-                        [(
-                            "linear",
-                            json!({"type":"integer","minimum":1,"maximum":u16::MAX}),
-                        )],
-                        &["linear"],
-                    ),
-                ]),
-            ),
+            ("transition", grammar::literal("cut")),
         ],
         &["items"],
     )
@@ -125,7 +113,6 @@ struct Timing {
     durations: Vec<Duration>,
     domains: FrameDomains,
     layout: FrameLayout,
-    transition: Transition,
 }
 
 pub(super) struct Blueprint {
@@ -133,19 +120,6 @@ pub(super) struct Blueprint {
     items: Vec<Occurrence>,
     bookmarks: Vec<Bookmark>,
     bookmark_inputs: Inputs,
-}
-
-fn read_transition(item: Option<&Item>) -> Result<Transition> {
-    let transition = match item {
-        None => Transition::Cut,
-        Some(v) if v.as_str() == Some("cut") => Transition::Cut,
-        Some(v) => Transition::Linear {
-            steps: u16::try_from(field::<u32>(table(v, &["linear"])?, "linear", None)?)
-                .map_err(|_| invalid("frames.transition.linear exceeds 65535 steps"))?,
-        },
-    };
-    transition.parts()?;
-    Ok(transition)
 }
 
 impl Blueprint {
@@ -160,9 +134,13 @@ impl Blueprint {
             },
         )?;
         let mut timing = if timed {
-            let transition = read_transition(fields.get("transition"))?;
+            if fields
+                .get("transition")
+                .is_some_and(|v| v.as_str() != Some("cut"))
+            {
+                return Err(invalid("frames.transition must be cut"));
+            }
             Some(Timing {
-                transition,
                 selected: None,
                 durations: Vec::new(),
                 domains: field(fields, "domains", Some(FrameDomains::default()))?,
@@ -282,10 +260,7 @@ impl Blueprint {
         self.bookmarks.clear();
         self.bookmark_inputs = Inputs::default();
         if let Some(timing) = &mut self.timing {
-            if timing.domains == FrameDomains::Shared
-                || timing.layout == FrameLayout::Fixed
-                || timing.transition != Transition::Cut
-            {
+            if timing.domains == FrameDomains::Shared || timing.layout == FrameLayout::Fixed {
                 if self.items.iter().any(|f| !f.source.permits_native_layout()) {
                     return Err(invalid(
                         "mixed configured and frozen frames require per-frame domains and layout",
@@ -308,9 +283,7 @@ impl Blueprint {
             let RecipeDocument::Frames(frames) = self.build(resolver)? else {
                 unreachable!("timed occurrence")
             };
-            let stride = frames.get_transition().parts()? as usize;
-            let rendered = frames.freeze()?;
-            return rendered[index * stride].output().layout_report().cloned();
+            return frames.freeze()?[index].output().layout_report().cloned();
         }
         self.items
             .pop()
@@ -326,10 +299,7 @@ impl Blueprint {
             .map(|page| page.build(resolver))
             .collect::<Result<Vec<_>>>()?;
         if let Some(timing) = self.timing {
-            let mut frames = Frames::new()
-                .domains(timing.domains)
-                .layout(timing.layout)
-                .transition(timing.transition);
+            let mut frames = Frames::new().domains(timing.domains).layout(timing.layout);
             for (snapshot, duration) in snapshots.into_iter().zip(timing.durations) {
                 let item = FrameItem::from_figure(&snapshot, duration)?;
                 frames.append(snapshot.name, item)?;
@@ -404,14 +374,11 @@ impl RecipeDocument {
                 .iter()
                 .enumerate()
                 .try_for_each(|(i, p)| check("pages", i, p)),
-            Self::Frames(frames) => {
-                frames.check_transition()?;
-                frames
-                    .items
-                    .iter()
-                    .enumerate()
-                    .try_for_each(|(i, f)| check("frames", i, &f.item.snapshot_page()?))
-            }
+            Self::Frames(frames) => frames
+                .items
+                .iter()
+                .enumerate()
+                .try_for_each(|(i, f)| check("frames", i, &f.item.snapshot_page()?)),
             Self::Composition(_) => {
                 unreachable!("a collection blueprint produces only pages or frames")
             }
@@ -537,16 +504,7 @@ impl Frames {
         let mut fields = InlineTable::new();
         fields.insert("domains", self.domains.encode());
         fields.insert("layout", self.layout.encode());
-        self.transition.parts()?;
-        let transition = match self.transition {
-            Transition::Cut => "cut".into(),
-            Transition::Linear { steps } => {
-                let mut value = InlineTable::new();
-                value.insert("linear", u32::from(steps).encode());
-                value.into()
-            }
-        };
-        fields.insert("transition", transition);
+        fields.insert("transition", "cut".into());
         let mut items = Array::new();
         for (index, entry) in self.items.iter().enumerate() {
             let mut page = entry.item.snapshot_page()?;
