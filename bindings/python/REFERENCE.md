@@ -1001,6 +1001,32 @@ even if it consists only of digits. A page supplied as a rendered
 rebuilding the recipe. Use `report.bindings()` to find its key.
 A frozen page can be published again but has no editable layout.
 
+### Include PiCTeX pictures in LaTeX
+
+Use a native drawing with black ink on white paper. Load `pictexwd` in
+the LaTeX preamble and include the result with `\input{plates.tex}`.
+Each occurrence keeps its own size. The first picture below is one inch
+wide and the second is two inches wide.
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.output import Pages
+
+def bar(width):
+    mark = lp.Element.rect(8, 16, width - 16, 3).transform("figure_px")
+    return lp.Drawing().size(width, 72).add(mark.fill(lp.Color(0, 0, 0)).stroke(False))
+
+out = bar(96).save_with("bar", "pictex", text="document")
+book = Pages([out, bar(192)])
+book.save_with("plates.tex", "pictex")
+```
+
+For RGB, also load `xcolor` and pass `mode="color_package"` to
+`save_with`, `encode` or `write_to`. The default is `mode="pure"`.
+Labels use the document font; printable ASCII such as `%_#` is escaped
+automatically. Image assets, partial opacity and rotated text fail with
+a page and item diagnostic. Choose PDF for figures that need those marks.
+
 ### Send a preview and keep a print copy
 
 For a small preview, choose a pixel width and a JPEG quality. Keep the

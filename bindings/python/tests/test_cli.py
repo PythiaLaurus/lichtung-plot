@@ -133,3 +133,16 @@ def test_installed_composite_preserves_order_and_flat_sampling(tmp_path):
     invoke("composite", base, "--overlay", photo, "--box", 0, 0, 10, 10,
            "--anchor", "center", "-o", path, succeeds=False)
     assert path.read_bytes() == original
+
+def test_composite_pictex_rejects_visible_assets_before_install(tmp_path):
+    base = tmp_path / "base.svg"
+    base.write_bytes(solid(96, 72, "black"))
+    target = tmp_path / "plate.tex"
+    target.write_bytes(b"previous")
+    args = ("composite", base, "--overlay", base, "--at", 0, 0)
+    result = invoke(*args, "--pictex-mode", "color_package", "--text", "document",
+                    "-o", target, succeeds=False)
+    assert b"PiCTeX page 1: item" in result.stderr and b"image" in result.stderr
+    assert target.read_bytes() == b"previous"
+    result = invoke(*args, "--pictex-mode", "pure", "-o", tmp_path / "bad.svg", succeeds=False)
+    assert b"--pictex-mode requires .tex" in result.stderr

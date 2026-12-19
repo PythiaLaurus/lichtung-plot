@@ -137,6 +137,14 @@ class _SinglePublication:
     ) -> Output: ...
     @overload
     def save_with(
+        self, path: _Path, format: Literal["pictex"], *,
+        mode: Literal["pure", "color_package"] | None = None,
+        text: Literal["document"] | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def save_with(
         self, path: _Path, format: Literal["pict"], *,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -316,6 +324,14 @@ class _SinglePublication:
     ) -> bytes: ...
     @overload
     def encode(
+        self, format: Literal["pictex"], *,
+        mode: Literal["pure", "color_package"] | None = None,
+        text: Literal["document"] | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
         self, format: Literal["pict"], *,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -490,6 +506,14 @@ class _SinglePublication:
         self, writer: BinaryWriter, format: Literal["wmf"], *,
         text: Literal["outline"] | None = None, units_per_inch: int = 1440,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["pictex"], *,
+        mode: Literal["pure", "color_package"] | None = None,
+        text: Literal["document"] | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output: ...

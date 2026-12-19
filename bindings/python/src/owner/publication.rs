@@ -118,6 +118,7 @@ impl<'py> Kwargs<'_, 'py> {
             "lossless",
             "layers",
             "units_per_inch",
+            "mode",
             "bit_depth",
             "encoding",
             "maxval",
@@ -263,6 +264,7 @@ impl<'py> Kwargs<'_, 'py> {
             ("ratio", "jp2"),
             ("layers", "psd"),
             ("units_per_inch", "wmf"),
+            ("mode", "pictex"),
             ("bit_depth", "bmp"),
             ("encoding", "ppm"),
             ("maxval", "ppm"),
@@ -273,6 +275,17 @@ impl<'py> Kwargs<'_, 'py> {
             }
         }
         Ok(())
+    }
+
+    fn pictex_format(&self) -> PyResult<Format> {
+        let mut options = lichtung_plot::output::PictexOptions::default();
+        if let Some(mode) = self.value::<String>("mode")? {
+            options = options.mode(mode.parse().map_err(crate::native_error)?);
+        }
+        if let Some(text) = self.value::<String>("text")? {
+            options = options.text(text.parse().map_err(crate::native_error)?);
+        }
+        Ok(options.into())
     }
 
     fn device_format(&self, name: &str) -> PyResult<Format> {
@@ -365,6 +378,7 @@ impl<'py> Kwargs<'_, 'py> {
             "png" => Ok(Format::png()),
             "ps" => Ok(Format::ps()),
             "eps" => Ok(Format::eps()),
+            "pictex" => self.pictex_format(),
             "pdf" => Ok(Format::pdf()),
             "emf" => Ok(Format::emf()),
             "wmf" => Ok(lichtung_plot::output::WmfOptions::default()
@@ -385,7 +399,7 @@ impl<'py> Kwargs<'_, 'py> {
             self.value::<String>("graphics")?.as_deref(),
             self.number("raster_dpi")?,
         )?;
-        if let Some(mode) = self.value::<String>("text")? {
+        if let Some(mode) = self.value::<String>("text")?.filter(|_| name != "pictex") {
             format = match name {
                 "emf" | "wmf" => {
                     mode.parse::<lichtung_plot::output::MetafileText>()

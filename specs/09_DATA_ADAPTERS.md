@@ -3434,7 +3434,7 @@ semantic references have the corresponding Recipe structure.
 The `pages` action publishes the entire collection in one operation.
 It returns `None` in Python and `RunResult::Written` in Rust.
 `output.pages_options` takes the same options as the corresponding
-single-image encoder, restricted to PDF and TIFF. Each page has its
+single-image encoder, restricted to PDF, PS, TIFF, AVIF and PiCTeX. Each page has its
 own dimensions. Only PDF accepts bookmarks.
 
 `output.image`, `output.pages` and `output.layout` specify independent destinations.
@@ -3465,6 +3465,15 @@ SGI takes `compression` (`none` or `rle`). JPEG and WebP accept integer
 TIFF accepts `compression` (`none`, `deflate` or `lzw`). WebP and TIFF do
 not take `matte`. Device names are `jpeg`, `webp` and `tiff`; paths with
 `.jpg` or `.tif` infer the same devices as `.jpeg` or `.tiff`.
+
+For an image or a collection of pages, `device="pictex"` selects a
+LaTeX fragment in `output.image_options` or `output.pages_options`.
+A `.tex` path infers `pictex`. `mode` is `"pure"` (default)
+or `"color_package"`; `text` is `"document"`. The frame, padding, structural
+paper and matte options apply. Raster sizing, graphics policy, sampling DPI
+and PDF bookmarks are unsupported. Both data adapters forward
+`PictexOptions` through `save_with`, `encode` and `write_to`.
+See `02_RENDERING_CONTRACT.md` for the supported marks and physical units.
 
 PDF accepts `text="outline"` (default) or `text="embedded"` in
 `output.image_options`. The corresponding `composite` flag is `--text`.
@@ -3542,9 +3551,13 @@ Composition accepts exactly one `--at X Y` or
 `--fit` and `--position`. `--image-rendering` selects the actual sampling
 request for an image. Coordinates are CSS pixels relative to the original
 base. `--expand-canvas` enlarges the completed viewport for actual visible
-ink. The destination suffix selects SVG, SVGZ, PDF, PICT, PNG, GIF, JPEG, WebP, TIFF, BMP, PPM, SGI or RGBA.
+ink. The destination suffix selects SVG, SVGZ, PDF, PiCTeX, PICT, PNG, GIF, JPEG, WebP, TIFF, BMP, PPM, SGI or RGBA.
+For `.tex`, `--pictex-mode pure|color_package` and `--text document`
+select PiCTeX options. The flat-file `composite` command imports its base
+and overlays as images. A visible image fails with a page and item error;
+use a native drawing through a Recipe for PiCTeX.
 SVG and SVGZ accept `--preserve-text` and `--emit-element-ids`.
-SVGZ also accepts `--compression-level`. Vector devices accept `--graphics` and
+SVGZ also accepts `--compression-level`. Vector devices other than PiCTeX accept `--graphics` and
 `--raster-dpi`. Use `--matte "#RRGGBB"` to supply an opaque background,
 for example when expanding a canvas for PPM. For raster output, a flat composite uses source dimensions
 unless given one of `--scale`, `--output-width`, `--output-height` or

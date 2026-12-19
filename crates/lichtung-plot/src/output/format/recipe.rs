@@ -65,6 +65,8 @@ choice!(TiffCompression {None=>"none",Deflate=>"deflate",Lzw=>"lzw"});
 choice!(MetafileText {Outline=>"outline"});
 choice!(PrintText {Outline=>"outline",Embedded=>"embedded"});
 choice!(AvifChroma {Yuv444=>"444",Yuv422=>"422",Yuv420=>"420",Yuv400=>"400"});
+choice!(super::PictexMode {Pure=>"pure",ColorPackage=>"color_package"});
+choice!(super::PictexText {Document=>"document"});
 choice!(PdfText {Outline=>"outline",Embedded=>"embedded"});
 choice!(Graphics {Mixed=>"mixed",VectorOnly=>"vector_only"});
 choice!(PpmEncoding {P3=>"p3",P6=>"p6"});
@@ -87,6 +89,8 @@ macro_rules! parse_choice {
 }
 
 parse_choice!(
+    super::PictexMode,
+    super::PictexText,
     AvifChroma,
     MetafileText,
     PrintText,
@@ -167,7 +171,12 @@ fn device_fields(encoding: Encoding, pages: bool) -> Vec<grammar::Field> {
             _ => grammar::custom("compression", false, |_| grammar::literal(false)),
         });
     }
-    if encoding.is_vector() {
+    if matches!(encoding, Encoding::Pictex(..)) {
+        fields.extend([
+            grammar::optional::<super::PictexMode>("mode"),
+            grammar::optional::<super::PictexText>("text"),
+        ]);
+    } else if encoding.is_vector() {
         vector_fields(encoding, &mut fields);
     } else {
         fields.extend_from_slice(SIZING_FIELDS);
@@ -279,16 +288,14 @@ impl Codec for PngSizing {
     }
 }
 
-impl Encode for Format {
-    fn encode(&self) -> Value {
-        let mut fields = InlineTable::new();
-        fields.insert("device", self.name().into());
+impl Format {
+    fn encode_device(&self, fields: &mut InlineTable) {
         match self.encoding {
             Encoding::Jpeg(q) => {
                 fields.insert("quality", i64::from(q).into());
             }
             Encoding::Avif(_) | Encoding::Jp2(_) => {
-                images::encode(&mut fields, self.encoding, self.image_metadata.as_deref());
+                images::encode(fields, self.encoding, self.image_metadata.as_deref());
             }
             Encoding::Webp(webp) => {
                 fields.insert("lossless", webp.lossless.into());
@@ -320,11 +327,23 @@ impl Encode for Format {
                     fields.insert("units_per_inch", i64::from(units).into());
                 }
             }
+            Encoding::Pictex(mode, text) => {
+                fields.insert("mode", mode.encode());
+                fields.insert("text", text.encode());
+            }
             Encoding::Sgi(compression) => {
                 fields.insert("compression", compression.encode());
             }
             _ => {}
         }
+    }
+}
+
+impl Encode for Format {
+    fn encode(&self) -> Value {
+        let mut fields = InlineTable::new();
+        fields.insert("device", self.name().into());
+        self.encode_device(&mut fields);
         if let Some(text) = self.print_text {
             fields.insert("text", text.encode());
         }
@@ -388,6 +407,10 @@ impl Encode for Format {
 
 fn decode_encoding(device: Encoding, fields: &dyn TableLike) -> Result<Encoding> {
     Ok(match device {
+        Encoding::Pictex(mode, text) => Encoding::Pictex(
+            field(fields, "mode", Some(mode))?,
+            field(fields, "text", Some(text))?,
+        ),
         Encoding::Jpeg(q) => {
             Encoding::Jpeg(quality(field(fields, "quality", Some(u32::from(q)))?)?)
         }
@@ -435,7 +458,11 @@ impl Format {
     fn supports_pages(&self) -> bool {
         matches!(
             self.encoding,
-            Encoding::Pdf | Encoding::Ps | Encoding::Tiff(_) | Encoding::Avif(_)
+            Encoding::Pdf
+                | Encoding::Pictex(..)
+                | Encoding::Ps
+                | Encoding::Tiff(_)
+                | Encoding::Avif(_)
         )
     }
 

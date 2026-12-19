@@ -1831,6 +1831,28 @@ A scale or pixel dimension by itself does not supply a physical density.
 WebP and TIFF preserve alpha and reject `matte`. The full extensions are
 `.jpeg`, `.webp` and `.tiff`; `.jpg` and `.tif` are complete alternatives.
 
+### PiCTeX document fragments
+
+`Format::pictex()` (`.tex`, `application/x-tex`) writes one boxed
+`\beginpicture` environment per frozen page in paint order. `Pages` keeps
+occurrence order, repetitions and each physical frame, without separators,
+bookmarks or a document preamble. A 96 CSS px width occupies one inch.
+The receiving LaTeX document loads PiCTeX (for example `pictexwd`).
+
+`PictexOptions::default().text(PictexText::Document)` uses printable ASCII
+as literal text at the frozen baseline and size with the document font.
+Pure mode assumes black ink and white paper. Initial white is supplied by
+paper; white overpaint and other colours require
+`.mode(PictexMode::ColorPackage)` and `xcolor`. Colour changes stay
+inside each placed object, including the reset at shipout.
+
+Solid fills and pen outlines use TeX rules under rectangular clips.
+Axis-aligned edges retain their dimensions; curves and slopes use narrow
+bands. A picture is limited to 100,000 rules and TeX's dimension range.
+Visible unsupported paint (including images, gradients, partial alpha,
+non-normal blending and complex or clipped text) fails with page and
+item context before publication. No TeX process runs in the renderer.
+
 ### BMP, PPM and SGI files
 
 These encoders use the same final samples, paper, region and matte rules

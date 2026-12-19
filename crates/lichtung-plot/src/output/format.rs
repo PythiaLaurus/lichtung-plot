@@ -10,7 +10,10 @@ pub use images::{AvifChroma, AvifCollectionOptions, AvifOptions, Jp2Options};
 mod metafile;
 pub use metafile::{EmfOptions, MetafileText, WmfOptions};
 mod document;
-pub use document::{DocumentMetadata, PdfOptions, PictOptions, PrintOptions, PrintText};
+pub use document::{
+    DocumentMetadata, PdfOptions, PictOptions, PictexMode, PictexOptions, PictexText, PrintOptions,
+    PrintText,
+};
 mod continuous;
 pub(crate) use continuous::Webp;
 pub use continuous::{JpegOptions, TiffCompression, TiffOptions, WebpOptions};
@@ -35,6 +38,7 @@ pub(crate) enum Encoding {
     Gif,
     Rgba,
     Pdf,
+    Pictex(PictexMode, PictexText),
     Emf(MetafileText),
     Wmf(MetafileText, u16),
     Pict,
@@ -116,7 +120,7 @@ impl Format {
             })
     }
 
-    fn devices() -> [Self; 21] {
+    fn devices() -> [Self; 22] {
         [
             Self::svg(),
             Self::svgz(),
@@ -124,6 +128,7 @@ impl Format {
             Self::rgba(),
             Self::png(),
             Self::pdf(),
+            Self::pictex(),
             Self::emf(),
             Self::wmf(),
             Self::pict(),
@@ -143,6 +148,9 @@ impl Format {
     }
 
     fn name(&self) -> &'static str {
+        if matches!(self.encoding, Encoding::Pictex(..)) {
+            return "pictex";
+        }
         &self.suffix()[1..]
     }
 
@@ -293,6 +301,13 @@ impl Format {
         format
     }
 
+    /// Pure PiCTeX with black ink on white paper and document text.
+    pub const fn pictex() -> Self {
+        let mut format = Self::svg();
+        format.encoding = Encoding::Pictex(PictexMode::Pure, PictexText::Document);
+        format
+    }
+
     /// PNG with balanced compression and receiver-dependent default sizing.
     pub const fn png() -> Self {
         let mut format = Self::svg();
@@ -406,6 +421,7 @@ impl Format {
             Encoding::Svgz => &[".svgz", ".svg.gz"],
             Encoding::Rgba => &[".rgba", ".raw"],
             Encoding::Pdf => &[".pdf"],
+            Encoding::Pictex(..) => &[".tex"],
             Encoding::Avif(_) => &[".avif"],
             Encoding::Jp2(_) => &[".jp2"],
             Encoding::Ps => &[".ps"],
@@ -437,6 +453,7 @@ impl Format {
             Encoding::Svg | Encoding::Svgz => "image/svg+xml",
             Encoding::Rgba => "application/octet-stream",
             Encoding::Pdf => "application/pdf",
+            Encoding::Pictex(..) => "application/x-tex",
             Encoding::Avif(_) => "image/avif",
             Encoding::Jp2(_) => "image/jp2",
             Encoding::Ps | Encoding::Eps => "application/postscript",
@@ -524,7 +541,7 @@ impl Format {
             return Err(Error::Data("PNG compression requires Format::png()".into()));
         }
         if let Some(sizing) = self.sizing {
-            if vector {
+            if vector || matches!(self.encoding, Encoding::Pictex(..)) {
                 return Err(Error::Data("sizing requires a raster device".into()));
             }
             if let PngSizing::Dpi(dpi) = sizing {

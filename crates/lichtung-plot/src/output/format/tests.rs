@@ -699,3 +699,19 @@ fn metafiles_sample_deferred_fields_at_the_requested_local_density() -> Result<(
     }
     Ok(())
 }
+
+#[test]
+fn pictex_pages_recipe_uses_device_name_and_tex_inference() -> Result<()> {
+    use crate::output::{PictexMode, PictexOptions};
+    use crate::recipe::codec::{Codec, Encode};
+
+    let item =
+        toml_edit::Item::Value(r#"{mode="color_package", text="document"}"#.parse().unwrap());
+    let inferred = Format::from_path("plates.TEX")?;
+    let expected = Format::from(PictexOptions::default().mode(PictexMode::ColorPackage));
+    assert_eq!(Format::decode_pages(&item, Some(inferred))?, expected);
+    let explicit = toml_edit::Item::Value(expected.encode());
+    assert_eq!(Format::decode_pages(&explicit, None)?, expected);
+    assert_eq!(Format::decode(&explicit, None)?, expected);
+    Ok(())
+}

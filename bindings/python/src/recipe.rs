@@ -450,7 +450,11 @@ impl PyRecipe {
                 } else {
                     inferred = lichtung_plot::output::Format::from_path(&path)
                         .map_err(crate::native_error)?;
-                    inferred.suffix().trim_start_matches('.')
+                    if inferred.suffix() == ".tex" {
+                        "pictex"
+                    } else {
+                        inferred.suffix().trim_start_matches('.')
+                    }
                 };
                 let format = crate::owner::publication::declared_format(device, kwargs)?;
                 if action == RunAction::Pages {

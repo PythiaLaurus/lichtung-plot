@@ -458,3 +458,66 @@ def test_windows_metafiles_use_physical_units_and_outlined_vectors(tmp_path):
         out.encode("emf", units_per_inch=72)
     with pytest.raises(lp.DataError):
         out.encode("wmf", units_per_inch=0)
+
+def test_pictex_single_and_pages_share_physical_rules_and_literal_labels(tmp_path):
+    from lichtung_plot.elements import Path2D
+    from lichtung_plot.output import Pages
+    from lichtung_plot.style import Stroke
+    from lichtung_plot.theme import TextTheme
+
+    ink = lp.Color(0, 0, 0)
+    a = lp.Drawing().size(96, 72)
+    for y, width in [(16, 1), (32, 3)]:
+        path = Path2D([(8, y), (88, y)])
+        a.add(lp.Element.path(path).transform("figure_px").fill(False).stroke(Stroke(ink, width)))
+    style = TextTheme(family="sans-serif", color=ink, font_size=12, weight="normal", line_height=1.2)
+    a.add(lp.Element.text(lp.Text("9%_#", style=style)).at((36, 54), transform="figure_px"))
+    out = a.save_with(tmp_path / "plate", "pictex", text="document")
+    first = (tmp_path / "plate.tex").read_bytes()
+    assert first == out.encode("pictex", mode="pure")
+    assert b"height 0.750000bp" in first and b"height 2.250000bp" in first
+    assert br"9\%\_\#" in first and br"\color" not in first
+    second = lp.Drawing().size(192, 72)
+    book = Pages([out, second, out])
+    stream = io.BytesIO()
+    assert book.write_to(stream, "pictex", mode="pure") is None
+    raw = book.encode("pictex")
+    assert raw == stream.getvalue() == first + second.encode("pictex") + first
+    assert raw.count(br"\beginpicture") == raw.count(br"\endpicture") == 3
+    assert raw.count(b"to 72.000000bp,") == 2 and raw.count(b"to 144.000000bp,") == 1
+    assert book.save_with(tmp_path / "plates.tex", "pictex") is None
+    assert (tmp_path / "plates.tex").read_bytes() == raw
+
+
+def test_pictex_color_retry_and_recipe_inference(tmp_path):
+    from lichtung_plot.output import Pages
+    from lichtung_plot.recipe import Recipe
+
+    a = lp.Drawing().size(96, 72)
+    red = lp.Drawing().size(192, 72).add(
+        lp.Element.rect(4, 5, 16, 12).transform("figure_px").fill(lp.Color(220, 20, 20)).stroke(False)
+    )
+    book = Pages([a, red])
+    stream = io.BytesIO()
+    with pytest.raises(lp.RenderError, match=r"PiCTeX page 2: item .*color_package"):
+        book.write_to(stream, "pictex")
+    assert not stream.getvalue()
+    book.write_to(stream, "pictex", mode="color_package")
+    assert br"\put {{\color[RGB]{220,20,20}\vrule" in stream.getvalue()
+    for owner, action, device in [(book, "pages", None), (red, "image", "pictex")]:
+        path = tmp_path / f"{action}.tex"
+        recipe = owner.get_recipe()
+        recipe.set_output(action=action, output=path, device=device, mode="color_package", text="document")
+        source = tmp_path / f"{action}.toml"
+        recipe.write(source)
+        assert '"pictex"' in source.read_text(encoding="utf-8")
+        Recipe.read(source).run()
+        assert path.read_bytes() == owner.encode("pictex", mode="color_package")
+    with pytest.raises(lp.DataError):
+        red.encode("png", mode="pure")
+    with pytest.raises(lp.DataError):
+        red.encode("pictex", scale=2)
+    with pytest.raises(lp.DataError):
+        red.encode("pictex", text="outline")
+    with pytest.raises(lp.DataError):
+        book.encode("pictex", mode="rgb")

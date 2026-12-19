@@ -13448,6 +13448,37 @@
               "const": false
             },
             "device": {
+              "const": "pictex"
+            },
+            "matte": {
+              "$ref": "#/$defs/Option_OpaqueColor"
+            },
+            "mode": {
+              "$ref": "#/$defs/PictexMode"
+            },
+            "pad": {
+              "$ref": "#/$defs/Padding"
+            },
+            "region": {
+              "$ref": "#/$defs/ExportRegion"
+            },
+            "text": {
+              "$ref": "#/$defs/PictexText"
+            },
+            "transparent": {
+              "$ref": "#/$defs/bool"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "compression": {
+              "const": false
+            },
+            "device": {
               "const": "emf"
             },
             "graphics": {
@@ -27534,6 +27565,17 @@
       "enum": [
         "outline",
         "embedded"
+      ]
+    },
+    "PictexMode": {
+      "enum": [
+        "pure",
+        "color_package"
+      ]
+    },
+    "PictexText": {
+      "enum": [
+        "document"
       ]
     },
     "PlacePoint": {
@@ -70735,6 +70777,37 @@
                     },
                     "text": {
                       "$ref": "#/$defs/PdfText"
+                    },
+                    "transparent": {
+                      "$ref": "#/$defs/bool"
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "compression": {
+                      "const": false
+                    },
+                    "device": {
+                      "const": "pictex"
+                    },
+                    "matte": {
+                      "$ref": "#/$defs/Option_OpaqueColor"
+                    },
+                    "mode": {
+                      "$ref": "#/$defs/PictexMode"
+                    },
+                    "pad": {
+                      "$ref": "#/$defs/Padding"
+                    },
+                    "region": {
+                      "$ref": "#/$defs/ExportRegion"
+                    },
+                    "text": {
+                      "$ref": "#/$defs/PictexText"
                     },
                     "transparent": {
                       "$ref": "#/$defs/bool"

@@ -776,3 +776,48 @@ elements = [{ kind = "frozen", frozen = { binding = "kept" } }]
     );
     failure(&["check", path(&frozen_file_toml)], "in-memory snapshot");
 }
+
+#[test]
+fn pictex_recipe_infers_tex_and_composite_checks_device_options() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let recipe = fixture(
+        root,
+        "plate.toml",
+        r#"
+recipe_version = "0.6.0"
+[plot]
+kind = "drawing"
+input.blank = {}
+[output]
+action = "image"
+image = "plate.tex"
+image_options = {mode="color_package", text="document"}
+"#,
+    );
+    success(&["run", path(&recipe)]);
+    let target = root.join("plate.tex");
+    let tex = std::fs::read_to_string(&target).unwrap();
+    assert!(tex.contains(r"\beginpicture") && tex.contains(r"\endpicture"));
+    let base = fixture(root, "base.svg", image(96, 72, "black"));
+    let args = [
+        "composite",
+        path(&base),
+        "--overlay",
+        path(&base),
+        "--at",
+        "0",
+        "0",
+        "--pictex-mode",
+        "color_package",
+        "--text",
+        "document",
+        "-o",
+        path(&target),
+    ];
+    failure(&args, "PiCTeX page 1: item");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), tex);
+    let mut wrong = args;
+    wrong[8] = "rgb";
+    failure(&wrong, "--pictex-mode");
+}

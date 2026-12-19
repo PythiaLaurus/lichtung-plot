@@ -100,6 +100,9 @@ fn encode(output: &Output, format: &Format, default: PngSizing) -> Result<Arc<[u
         Encoding::Ps | Encoding::Eps => {
             super::postscript::encode(std::slice::from_ref(output), format)
         }
+        Encoding::Pictex(mode, _) => {
+            super::pictex::encode(std::slice::from_ref(output), format, mode)
+        }
         Encoding::Pdf => super::pdf::encode(std::slice::from_ref(output), format, &[]),
         Encoding::Html | Encoding::Svg | Encoding::Svgz => encode_svg(output, format),
         Encoding::Rgba => {
@@ -528,6 +531,8 @@ impl Pages {
                     super::raster::images::collection(&pages, &format)?
                 } else if format.encoding == Encoding::Ps {
                     super::postscript::encode(&pages, &format)?
+                } else if let Encoding::Pictex(mode, _) = format.encoding {
+                    super::pictex::encode(&pages, &format, mode)?
                 } else if let Encoding::Tiff(mode) = format.encoding {
                     super::raster::tiff::encode(
                         pages.iter().zip(self.raster_defaults()),

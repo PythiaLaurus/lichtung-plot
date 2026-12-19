@@ -687,6 +687,7 @@ def guide_panel_contract(guide: GuideHit) -> None:
 
 
 def owner_contract(destination: str) -> None:
+    from lichtung_plot.recipe import Recipe
     plot = scatter(x=[0.0, 1.0], y=[1.0, 2.0])
     assert_type(plot, Scatter)
     assert_type(plot.title("Results").copy(), Scatter)
@@ -1050,6 +1051,19 @@ def owner_contract(destination: str) -> None:
     assert_type(book.encode("pdf", graphics="mixed"), bytes)
     assert_type(book.write_to(BytesIO(), "pdf"), None)
     assert_type(book.pdf(destination), None)
+    assert_type(book.get_recipe().set_output(action="pages", output=destination, device="pictex", mode="pure"), Recipe)
+    plot.get_recipe().set_output(action="image", output=destination, device="pictex", text="outline")  # type: ignore[call-overload]
+    assert_type(plot.encode("pictex", text="document"), bytes)
+    assert_type(output.save_with(destination, "pictex", mode="pure"), Output)
+    assert_type(composite.write_to(BytesIO(), "pictex", mode="color_package"), Output)
+    assert_type(book.save_with(destination, "pictex", text="document"), None)
+    assert_type(book.encode("pictex", mode="color_package"), bytes)
+    assert_type(book.write_to(BytesIO(), "pictex"), None)
+    output.encode("pictex", text="outline")  # type: ignore[call-overload]
+    plot.encode("pictex", mode="rgb")  # type: ignore[call-overload]
+    canvas.encode("pictex", graphics="mixed")  # type: ignore[call-overload]
+    book.write_to(BytesIO(), "pictex", dpi=96)  # type: ignore[call-overload]
+    book.encode("pdf", mode="pure")  # type: ignore[call-overload]
     assert_type(book.tiff(destination, compression="lzw"), None)
     assert_type(output.webp(destination, lossless=True), Output)
     assert_type(composite.jpeg(destination, quality=85), Output)

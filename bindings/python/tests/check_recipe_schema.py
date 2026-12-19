@@ -512,6 +512,16 @@ use="second"
          False, False, False),
         ("boolean-page", NAMED + LINE + '[output]\nlayout_target={page=true}\n',
          False, False, False),
+        ("pictex-image", NAMED + LINE.replace('y="rain"', 'y="rain_mm"') +
+         '[output]\naction="image"\nimage="plot.tex"\nimage_options={device="pictex",mode="color_package",text="document"}\n',
+         True, True, True),
+        ("pictex-pages", NAMED + LINE.replace('[plot]', '[definitions.daily.plot]').replace('y="rain"', 'y="rain_mm"') +
+         '[pages]\nitems=[{use="daily"},{use="daily"}]\n[output]\naction="pages"\npages="plates.tex"\npages_options={device="pictex",mode="pure",text="document"}\n',
+         True, True, True),
+        ("pictex-wrong-text", NAMED + LINE + '[output.image_options]\ndevice="pictex"\ntext="outline"\n',
+         False, False, False),
+        ("pictex-wrong-mode", NAMED + LINE + '[output.image_options]\ndevice="pictex"\nmode="rgb"\n',
+         False, False, False),
         ("lossless-quality", NAMED + LINE + '[output.image_options]\ndevice="webp"\nlossless=true\nquality=80\n',
          False, False, False),
         ("jpeg-quality", NAMED + LINE + '[output.image_options]\ndevice="jpeg"\nquality=101\n',

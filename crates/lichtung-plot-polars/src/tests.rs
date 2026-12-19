@@ -361,3 +361,23 @@ fn pixel_data_components_shared_binding_and_wide_temporal_scatter_line_rebind() 
     let text = std::str::from_utf8(&svg).unwrap();
     assert!(text.contains("Rain rate") && text.contains("Wind speed"));
 }
+
+#[test]
+fn pictex_adapter_forwards_frame_and_ink() -> crate::Result<()> {
+    use crate::output::{ExportRegion, PictexMode, PictexOptions};
+    let plot = crate::PlotAdapter::scatter_points([(0., 0.), (1., 1.)], Ok)?;
+    let options = PictexOptions::default()
+        .region(ExportRegion::rect(crate::layout::Rect::new(
+            -96., -48., 96., 48.,
+        )?))
+        .mode(PictexMode::ColorPackage)
+        .matte(crate::style::OpaqueColor::rgb(20, 30, 40));
+    let bytes = plot.encode(options.clone())?;
+    let mut stream = Vec::new();
+    plot.write_to(&mut stream, options)?;
+    assert_eq!(bytes.as_ref(), stream.as_slice());
+    let tex = std::str::from_utf8(&stream).unwrap();
+    assert!(tex.contains(r"\color[RGB]{20,30,40}"));
+    assert!(tex.contains("width 72.000000bp height 36.000000bp"));
+    Ok(())
+}

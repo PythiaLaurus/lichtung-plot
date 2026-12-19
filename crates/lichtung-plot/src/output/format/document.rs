@@ -168,3 +168,87 @@ impl PrintOptions {
         self.0
     }
 }
+
+/// Ink available in the receiving PiCTeX document.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PictexMode {
+    /// Black document ink on white paper.
+    #[default]
+    Pure,
+    /// Locally scoped RGB ink. Load xcolor in the receiving document.
+    ColorPackage,
+}
+
+/// How PiCTeX typesets labels.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PictexText {
+    /// Literal text using the document font at the original baseline and size.
+    #[default]
+    Document,
+}
+
+/// Settings for one or more PiCTeX environments.
+///
+/// Load PiCTeX (e.g. LaTeX's pictexwd) in the receiving document.
+/// Labels use printable ASCII, the document font and the frozen baseline.
+/// Sloped and curved outlines use narrow TeX rules; orthogonal edges retain
+/// their dimensions. Images, partial opacity and complex text are rejected.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[must_use]
+pub struct PictexOptions {
+    mode: PictexMode,
+    text: PictexText,
+    region: ExportRegion,
+    transparent: bool,
+    matte: Option<OpaqueColor>,
+}
+
+impl PictexOptions {
+    /// Select pure PiCTeX or scoped package colors.
+    pub fn mode(mut self, mode: PictexMode) -> Self {
+        self.mode = mode;
+        self
+    }
+
+    /// Select the text policy.
+    pub fn text(mut self, text: PictexText) -> Self {
+        self.text = text;
+        self
+    }
+
+    /// Select the publication frame.
+    pub fn region(mut self, region: ExportRegion) -> Self {
+        self.region = region;
+        self
+    }
+
+    /// Suppress structural paper.
+    pub fn transparent(mut self, transparent: bool) -> Self {
+        self.transparent = transparent;
+        self
+    }
+
+    /// Place an opaque background under the output.
+    pub fn matte(mut self, matte: OpaqueColor) -> Self {
+        self.matte = Some(matte);
+        self
+    }
+}
+
+impl From<PictexOptions> for Format {
+    fn from(options: PictexOptions) -> Self {
+        Self {
+            encoding: super::Encoding::Pictex(options.mode, options.text),
+            transparent: options.transparent,
+            matte: options.matte,
+            region: options.region,
+            ..Self::pictex()
+        }
+    }
+}
+
+impl From<PictexOptions> for crate::output::Publication<'_> {
+    fn from(options: PictexOptions) -> Self {
+        Self::Format(options.into())
+    }
+}

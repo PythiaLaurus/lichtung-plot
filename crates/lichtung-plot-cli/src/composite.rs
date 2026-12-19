@@ -40,7 +40,7 @@ Image sampling:
   --image-rendering MODE   auto (default), crisp-edges
 
 Whole-image options:
-  -o, --output PATH         Required .svg, .svgz/.svg.gz, .html/.htm, .pdf, .ps, .eps, .pict, .png, .jpg/.jpeg,
+  -o, --output PATH         Required .svg, .svgz/.svg.gz, .html/.htm, .pdf, .tex, .ps, .eps, .pict, .png, .jpg/.jpeg,
                             .webp, .gif, .avif, .jp2, .tif/.tiff, .bmp, .emf, .wmf, .ppm, .psd, .sgi or .rgba/.raw
   --expand-canvas          Expand for actual visible overlay ink
   --preserve-text          SVG/SVGZ text instead of outlines
@@ -48,7 +48,9 @@ Whole-image options:
   --compression-level N    SVGZ gzip compression, 0 through 9
   --matte COLOR            Composite over opaque #RRGGBB before encoding
   --tagged                 Request PDF document structure
+  --pictex-mode MODE       .tex: pure (default) or color_package; requires xcolor for RGB
   --text MODE              PDF, PS or EPS glyphs: outline (default) or embedded
+                            PiCTeX: document (default); visible image assets are unsupported
   --graphics MODE          mixed or vector_only for SVG, SVGZ, PDF, PS, EPS and PICT
   --raster-dpi DPI         Local sampling density for mixed graphics
   --dpi DPI | --scale FACTOR | --output-width PX | --output-height PX
@@ -223,6 +225,7 @@ struct Publication {
     matte: Option<OpaqueColor>,
     tagged: bool,
     text: Option<String>,
+    pictex_mode: Option<lichtung_plot::output::PictexMode>,
     graphics: Option<Graphics>,
     raster_dpi: Option<f64>,
     expand_canvas: bool,
@@ -244,6 +247,7 @@ impl Publication {
                 option,
             )?,
             "--tagged" => flag(&mut self.tagged, option)?,
+            "--pictex-mode" => once(&mut self.pictex_mode, args.value(option)?, option)?,
             "--text" => once(&mut self.text, args.value(option)?, option)?,
             "--graphics" => once(&mut self.graphics, args.value(option)?, option)?,
             "--raster-dpi" => once(&mut self.raster_dpi, args.value(option)?, option)?,
@@ -317,10 +321,10 @@ impl Publication {
         options.into()
     }
 
-    fn device(&self, destination: &std::path::Path) -> Result<Format> {
-        let format = Format::from_path(destination)?;
-        let ppm =
-            self.ppm_encoding.is_some() || self.ppm_maxval.is_some() || self.ppm_transfer.is_some();
+    fn validate_device_options(&self, format: &Format, ppm: bool) -> Result<()> {
+        if self.pictex_mode.is_some() && format.suffix() != ".tex" {
+            return Err(usage("--pictex-mode requires .tex output"));
+        }
         for (present, suffix) in [
             (
                 self.gif_palette.is_some()
@@ -346,6 +350,14 @@ impl Publication {
                 )));
             }
         }
+        Ok(())
+    }
+
+    fn device(&self, destination: &std::path::Path) -> Result<Format> {
+        let format = Format::from_path(destination)?;
+        let ppm =
+            self.ppm_encoding.is_some() || self.ppm_maxval.is_some() || self.ppm_transfer.is_some();
+        self.validate_device_options(&format, ppm)?;
         if let Some(device) = self
             .images
             .format(format.suffix(), self.quality, self.lossless)?
@@ -391,6 +403,11 @@ impl Publication {
                 .compression(self.psd_compression.unwrap_or_default())
                 .into());
         }
+        if let Some(mode) = self.pictex_mode {
+            return Ok(lichtung_plot::output::PictexOptions::default()
+                .mode(mode)
+                .into());
+        }
         if let Some(units) = self.units_per_inch {
             return Ok(lichtung_plot::output::WmfOptions::default()
                 .units_per_inch(units)
@@ -431,6 +448,10 @@ impl Publication {
             format = match format.suffix() {
                 ".emf" | ".wmf" => {
                     text.parse::<lichtung_plot::output::MetafileText>()?;
+                    format
+                }
+                ".tex" => {
+                    text.parse::<lichtung_plot::output::PictexText>()?;
                     format
                 }
                 ".ps" | ".eps" => format.print_text(text.parse()?),

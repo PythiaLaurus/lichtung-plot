@@ -31,7 +31,7 @@ from .data import (GroupDimension, ArrayElementType, DurationUnit, EstimateStatu
     DataRole, DataSelector, DataValueType, AxisValueType, DataScalar, NativeDataValue, MemberAddressKind, ComponentPathKind)
 from .layout import AxisCollectionKind, CollectAxes, ComponentLayout, GridCellState, LabelHideReason, LayoutRole, MarginalRegion, PaintRole, ReadingDirection, TagNesting
 from .composition import ObjectFit, ImageRendering, PositionInput
-from .output import PathVerb, PublicationItem, PublicationPaint, BinaryWriter, FormatName, Graphics, PublicationDevice, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
+from .output import _OtherFormatName, PathVerb, PublicationItem, PublicationPaint, BinaryWriter, FormatName, Graphics, PublicationDevice, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
 from .elements import (
     CellRole,
     ElementAttachment,
@@ -3359,6 +3359,16 @@ class Recipe:
         cancel: CancelToken | None = None,
         layout_target: LayoutTarget | None = None,
     ) -> Output | LayoutReport | None: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["image", "pages"], output: _Path,
+        device: Literal["pictex"] | None = None,
+        mode: Literal["pure", "color_package"] | None = None,
+        text: Literal["document"] | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: Color | OpaqueColor | None = None,
+    ) -> Recipe: ...
+    @overload
     def set_output(
         self, *, action: Literal["image", "pages", "layout"], output: _Path | None = None,
         layout_target: LayoutTarget | None = None,
@@ -3369,7 +3379,7 @@ class Recipe:
         alpha: bool | None = None, icc: bytes | None = None, ratio: float | None = None,
         layers: Literal["merged", "native"] | None = None,
         units_per_inch: int | None = None,
-        device: FormatName | None = None, text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None, tagged: bool | None = None,
+        device: _OtherFormatName | None = None, text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None, tagged: bool | None = None,
         emit_element_ids: bool | None = None, compression_level: int | None = None,
         preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
@@ -8167,6 +8177,14 @@ class Pages:
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> bytes: ...
     @overload
+    def encode(
+        self, format: Literal["pictex"], *,
+        mode: Literal["pure", "color_package"] | None = None,
+        text: Literal["document"] | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
     def encode(self, format: Literal["ps"], *, text: Literal["outline", "embedded"] | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None) -> bytes: ...
     @overload
     def encode(self, format: Literal["pdf"], *, text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None, tagged: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None) -> bytes: ...
@@ -8194,6 +8212,14 @@ class Pages:
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> None: ...
     @overload
+    def save_with(
+        self, path: _Path, format: Literal["pictex"], *,
+        mode: Literal["pure", "color_package"] | None = None,
+        text: Literal["document"] | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
     def save_with(self, path: _Path, format: Literal["ps"], *, text: Literal["outline", "embedded"] | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None) -> None: ...
     @overload
     def save_with(self, path: _Path, format: Literal["pdf"], *, text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None, tagged: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None) -> None: ...
@@ -8219,6 +8245,14 @@ class Pages:
         height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["pictex"], *,
+        mode: Literal["pure", "color_package"] | None = None,
+        text: Literal["document"] | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> None: ...
     @overload
     def write_to(self, writer: BinaryWriter, format: Literal["ps"], *, text: Literal["outline", "embedded"] | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None) -> None: ...
