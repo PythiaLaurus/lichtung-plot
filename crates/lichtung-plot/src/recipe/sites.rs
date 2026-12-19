@@ -17,6 +17,7 @@ fn child(path: &str, field: &str) -> String {
 
 pub(super) fn content(item: &Item, path: &str, visit: &mut Visit<'_>) -> Result<()> {
     operation::check()?;
+    crate::orchestrator::RenderStack::CanvasPlots.check()?;
     visit(path, item)?;
     if item.get("use").is_some() {
         return Ok(());
@@ -59,6 +60,7 @@ fn draw(item: &Item, path: &str, visit: &mut Visit<'_>) -> Result<()> {
 
 fn mount(item: &Item, path: &str, visit: &mut Visit<'_>) -> Result<()> {
     operation::check()?;
+    crate::orchestrator::RenderStack::CanvasPlots.check()?;
     for key in ["draw", "replace"] {
         if let Some(rule) = item.get(key) {
             draw(rule, &child(path, key), visit)?;
@@ -79,8 +81,9 @@ fn mount(item: &Item, path: &str, visit: &mut Visit<'_>) -> Result<()> {
     Ok(())
 }
 
-fn plot_sites(item: &Item, path: &str, visit: &mut Visit<'_>) -> Result<()> {
+pub(super) fn plot_sites(item: &Item, path: &str, visit: &mut Visit<'_>) -> Result<()> {
     operation::check()?;
+    crate::orchestrator::RenderStack::CanvasPlots.check()?;
     if let Some(layers) = item.get("added_layers") {
         for (i, layer) in array_items(layers)?.enumerate() {
             nested_plot(layer, &format!("{path}.added_layers[{i}]"), visit)?;

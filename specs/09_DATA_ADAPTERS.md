@@ -2534,7 +2534,12 @@ determines its type and component row domain. The outer selector is editable
 and runs once per build, before drawing panels. Neither a panel role nor
 an enclosing table default supplies a missing component source.
 References inside the inner namespace remain local; file defaults are
-removed, never read on a panel.
+removed, never read on a panel. When embedding a Full Plot, resolve
+same-document uses against its own library before dropping that library.
+An embedded Plot and its projected appearance cannot require local files
+for tiles, formulas, legend images, rails or floating components. Independent
+draws and regional plots use the enclosing document's file base and
+definitions, including after relocation.
 
 An optional nonempty `draw.region_plots` table supplies independent Plot
 rules alongside a projected host. Each entry is an independent `{plot=...}`

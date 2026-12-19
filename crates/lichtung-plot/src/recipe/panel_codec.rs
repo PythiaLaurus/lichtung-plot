@@ -660,7 +660,11 @@ fn capture_inner(recipe: &Recipe, bind: &InlineTable) -> Result<Value> {
     // Materialize shorthand group defaults before stripping the reader.
     // References above a substituted binding are not adopted dependencies.
     let document = recipe.explicit_document()?;
-    let plot = &document["plot"];
+    // Only the inner Plot crosses into the private namespace. Detach uses
+    // from their library before it is left behind.
+    let registry = super::resolve::Registry::read(document.get("bindings"))?;
+    let expanded = super::definitions::expand(&document, &registry)?;
+    let plot = &expanded.document["plot"];
     check_assets(plot)?;
     let mut bindings = InlineTable::new();
     for info in recipe.bindings() {
@@ -808,13 +812,21 @@ fn read_draw(
 
 // Assets embedded in Plot configuration bypass the binding registry.
 pub(crate) fn check_assets(plot: &Item) -> Result<()> {
+    super::sites::plot_sites(plot, "plot", &mut |path, content| {
+        if content.get("asset").is_some_and(Item::is_str) {
+            return Err(invalid(format!(
+                "{path}.asset: panel recipe cannot depend on a local asset file"
+            )));
+        }
+        Ok(())
+    })?;
     let mut pending = vec![plot];
     while let Some(item) = pending.pop() {
         crate::operation::check()?;
         if let Some(table) = item.as_table_like() {
             if (matches!(
                 table.get("kind").and_then(Item::as_str),
-                Some("image_asset" | "tile")
+                Some("image_asset" | "tile" | "image")
             ) && table.get("asset").is_some_and(Item::is_str))
                 || table
                     .get("formula")
@@ -1251,6 +1263,27 @@ mod tests {
         BooleanValues, NumericValues, Plot,
     };
 
+    fn assert_private_assets_rejected(captured: &Item) {
+        let reject = |key: &str, value: &str| {
+            let mut private = captured.clone();
+            private["recipe"]["plot"][key] = toml_edit::value(value.parse::<Value>().unwrap());
+            DrawBlueprint::read(
+                &private,
+                "root.draw",
+                None,
+                &mut Inputs::default(),
+                PanelDomain::Rows("root.rows"),
+            )
+            .err()
+            .expect("reject file assets before reading Plot configuration")
+            .to_string()
+        };
+        let tile = reject("fill", r#"{kind="tile",asset="local.png"}"#);
+        assert!(tile.contains("local asset file"));
+        let floating = reject("components", r#"[{placement={at=[0,0],asset="icon.svg"}}]"#);
+        assert!(floating.contains("components[0].placement.asset"));
+    }
+
     #[test]
     fn draw_fields_rebind_nullable_scalars_on_an_empty_parent_projection() -> Result<()> {
         let recipe = Plot::scatter(NumericValues::new("x", [0.]), NumericValues::new("y", [1.]))
@@ -1263,30 +1296,13 @@ mod tests {
         let mut ctx = Capture::new();
         let empty =
             InputsBlueprint::capture(&PanelInputs::observations(1), "root.inputs", &mut ctx)?;
-        let mut captured = Item::Value(DrawBlueprint::capture(
+        let captured = Item::Value(DrawBlueprint::capture(
             &draw,
             "root.draw",
             "draw",
             &mut ctx,
         )?);
-        let mut tile = InlineTable::new();
-        tile.insert("kind", "tile".into());
-        tile.insert("asset", "local.png".into());
-        captured["recipe"]["plot"]["fill"] = Item::Value(tile.into());
-        let err = DrawBlueprint::read(
-            &captured,
-            "root.draw",
-            None,
-            &mut Inputs::default(),
-            PanelDomain::Rows("root.rows"),
-        )
-        .err()
-        .expect("reject file assets before reading Plot configuration");
-        assert!(err.to_string().contains("local asset file"));
-        captured["recipe"]["plot"]
-            .as_table_like_mut()
-            .unwrap()
-            .remove("fill");
+        assert_private_assets_rejected(&captured);
         let mut inputs = Inputs::default();
         let parent = InputsBlueprint::read(
             &Item::Value(empty),
