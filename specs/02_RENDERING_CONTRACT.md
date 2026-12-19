@@ -1592,6 +1592,25 @@ through `PublicationJob` before `begin`. `PageInfo` offers the same point
 frame during preflight and page drawing. A device that owns only a
 borrowed current page does not accept a book, including a one-page book.
 
+### BMP, PPM and SGI files
+
+These encoders use the same final samples, paper, region and matte rules
+as `pixels()`. The default is source size. Select a width, height or scale
+to change the sampling. Only BMP can also record an explicit DPI, as
+signed pixels per metre on both axes. PPM and SGI reject explicit DPI.
+
+- BMP selects RGB24 for opaque samples and straight RGBA32 when alpha
+  remains. Forced RGB24 needs an opaque result. Positive-height rows run
+  bottom to top, padded to four bytes. RGBA32 uses a Windows V5 header,
+  BGRA bitfields, sRGB and the images rendering intent.
+- PPM requires opaque RGB. Convert sRGB to BT.709 unless `srgb` is selected,
+  then quantize to `maxval` (default 255) with nearest, ties-to-even rounding.
+  Binary P6 is the default, with two-byte big-endian samples above 255.
+  P3 writes decimal samples on lines of at most 70 characters.
+- SGI stores four straight RGBA8 planes, bottom row first, with a big-endian
+  header. The default is uncompressed. RLE records a start offset and length
+  per scanline and per channel.
+
 ### Owned pixel samples and borrowed targets
 
 `pixels()` reads source-sized, top-down, interleaved straight RGBA8 sRGB

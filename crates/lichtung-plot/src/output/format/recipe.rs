@@ -20,21 +20,19 @@ choice!(PpmTransfer {Bt709=>"bt709",Srgb=>"srgb"});
 choice!(SgiCompression {None=>"none",Rle=>"rle"});
 choice!(PngCompression {None=>"none",Fast=>"fast",Balanced=>"balanced",High=>"high"});
 
-impl std::str::FromStr for Graphics {
-    type Err = crate::Error;
+macro_rules! parse_choice {
+    ($($ty:ty),+ $(,)?) => {$(
+        impl std::str::FromStr for $ty {
+            type Err = crate::Error;
 
-    fn from_str(value: &str) -> Result<Self> {
-        Self::decode(&Item::Value(value.into()), None)
-    }
+            fn from_str(value: &str) -> Result<Self> {
+                Self::decode(&Item::Value(value.into()), None)
+            }
+        }
+    )+};
 }
 
-impl std::str::FromStr for PngCompression {
-    type Err = crate::Error;
-
-    fn from_str(value: &str) -> Result<Self> {
-        Self::decode(&Item::Value(value.into()), None)
-    }
-}
+parse_choice!(Graphics, PngCompression, PpmTransfer, SgiCompression);
 
 const SIZING_FIELDS: &[grammar::Field] = &[
     grammar::custom("sizing", false, |_| grammar::literal("source")),

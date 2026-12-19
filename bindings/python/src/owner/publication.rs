@@ -84,7 +84,7 @@ impl<'py> Kwargs<'_, 'py> {
         ))
     }
 
-    fn device(&self, factory: &Bound<'_, PyAny>) -> PyResult<Device> {
+    fn validate_options(&self) -> PyResult<()> {
         self.validate(&[
             "preserve_text",
             "graphics",
@@ -94,11 +94,19 @@ impl<'py> Kwargs<'_, 'py> {
             "height",
             "scale",
             "compression",
+            "bit_depth",
+            "encoding",
+            "maxval",
+            "transfer",
             "region",
             "pad",
             "transparent",
             "matte",
-        ])?;
+        ])
+    }
+
+    fn device(&self, factory: &Bound<'_, PyAny>) -> PyResult<Device> {
+        self.validate_options()?;
         if let Some(kwargs) = self.0 {
             for (key, value) in kwargs.iter() {
                 let key = key.extract::<String>()?;
@@ -115,31 +123,60 @@ impl<'py> Kwargs<'_, 'py> {
         Device::new(factory)
     }
 
-    fn format(&self, name: &str) -> PyResult<Format> {
-        self.validate(&[
-            "preserve_text",
-            "graphics",
-            "raster_dpi",
-            "dpi",
-            "width",
-            "height",
-            "scale",
-            "compression",
-            "region",
-            "pad",
-            "transparent",
-            "matte",
-        ])?;
-        let mut format = match name {
-            "svg" => Format::svg(),
-            "png" => Format::png(),
-            "pdf" => Format::pdf(),
-            _ => {
-                return Err(crate::data_error(format!(
-                    "unsupported publication format {name:?}"
-                )))
+    fn device_format(&self, name: &str) -> PyResult<Format> {
+        use lichtung_plot::output::{BmpOptions, PpmOptions, SgiOptions};
+
+        for (option, device) in [
+            ("bit_depth", "bmp"),
+            ("encoding", "ppm"),
+            ("maxval", "ppm"),
+            ("transfer", "ppm"),
+        ] {
+            if device != name && self.get(option)?.is_some() {
+                return Err(crate::data_error(format!("{option} requires {device}")));
             }
-        };
+        }
+        match name {
+            "bmp" => match self.number::<u32>("bit_depth")? {
+                None => Ok(Format::bmp()),
+                Some(24) => Ok(BmpOptions::rgb24().into()),
+                Some(32) => Ok(BmpOptions::rgba32().into()),
+                Some(_) => Err(crate::data_error("BMP bit_depth must be 24 or 32")),
+            },
+            "ppm" => {
+                let mut options = match self.value::<String>("encoding")?.as_deref() {
+                    Some("p3") => PpmOptions::p3(),
+                    Some("p6") | None => PpmOptions::p6(),
+                    _ => return Err(crate::data_error("PPM encoding must be 'p3' or 'p6'")),
+                };
+                if let Some(maxval) = self.number("maxval")? {
+                    options = options.maxval(maxval).map_err(crate::native_error)?;
+                }
+                if let Some(transfer) = self.value::<String>("transfer")? {
+                    options = options.transfer(transfer.parse().map_err(crate::native_error)?);
+                }
+                Ok(options.into())
+            }
+            "sgi" => {
+                let mut options = SgiOptions::default();
+                if let Some(compression) = self.value::<String>("compression")? {
+                    options =
+                        options.compression(compression.parse().map_err(crate::native_error)?);
+                }
+                Ok(options.into())
+            }
+            "svg" => Ok(Format::svg()),
+            "png" => Ok(Format::png()),
+            "pdf" => Ok(Format::pdf()),
+            _ => Err(crate::data_error(format!(
+                "unsupported publication format {name:?}"
+            ))),
+        }
+    }
+
+    fn format(&self, name: &str) -> PyResult<Format> {
+        self.validate_options()?;
+        let mut format = self.device_format(name)?;
         format = vector_options(
             format,
             self.value::<String>("graphics")?.as_deref(),
@@ -156,7 +193,10 @@ impl<'py> Kwargs<'_, 'py> {
         )? {
             format = format.sizing(sizing);
         }
-        if let Some(compression) = self.value::<String>("compression")? {
+        if let Some(compression) = self
+            .value::<String>("compression")?
+            .filter(|_| name != "sgi")
+        {
             format = format.compression(parse_compression(&compression)?);
         }
         region::format_frame(

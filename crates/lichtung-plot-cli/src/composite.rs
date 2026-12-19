@@ -7,7 +7,11 @@ use lichtung_plot::{
         ComposeOptions, Composite, ImageAsset, ImageRendering, ObjectFit, ObjectPosition, Placement,
     },
     layout::{Anchor, PlacePoint, Rect},
-    output::{Format, Graphics, PngCompression, PngSizing},
+    output::{
+        BmpOptions, Format, Graphics, PngCompression, PngSizing, PpmOptions, PpmTransfer,
+        SgiCompression, SgiOptions,
+    },
+    style::OpaqueColor,
 };
 
 use super::{
@@ -33,13 +37,19 @@ Image sampling:
   --image-rendering MODE   auto (default), crisp-edges
 
 Whole-image options:
-  -o, --output PATH         Required .svg, .pdf or .png destination
+  -o, --output PATH         Required .svg, .pdf, .png, .bmp, .ppm or .sgi destination
   --expand-canvas          Expand for actual visible overlay ink
   --preserve-text          SVG text instead of outlines
+  --matte COLOR            Composite over opaque #RRGGBB before encoding
   --graphics MODE          mixed or vector_only for SVG and PDF
   --raster-dpi DPI         Local sampling density for mixed graphics
   --dpi DPI | --scale FACTOR | --output-width PX | --output-height PX
-                            Exclusive PNG size options; default is 1x
+                            Choose one raster size (default 1x); DPI for PNG/BMP only
+  --bmp-bit-depth BITS     24 or 32 (default based on transparency)
+  --ppm-encoding MODE      p3 (plain) or p6 (binary, default)
+  --ppm-maxval VALUE       Maximum sample value, 1 to 65535 (default 255)
+  --ppm-transfer MODE      bt709 (default) or srgb
+  --sgi-compression MODE   none (default) or rle
   --png-compression LEVEL  none, fast, balanced (default), high
 ";
 
@@ -159,7 +169,13 @@ struct Publication {
     destination: Option<PathBuf>,
     sizing: Option<PngSizing>,
     compression: Option<PngCompression>,
+    bmp_bit_depth: Option<u32>,
+    ppm_encoding: Option<String>,
+    ppm_maxval: Option<u32>,
+    ppm_transfer: Option<PpmTransfer>,
+    sgi_compression: Option<SgiCompression>,
     preserve_text: bool,
+    matte: Option<OpaqueColor>,
     graphics: Option<Graphics>,
     raster_dpi: Option<f64>,
     expand_canvas: bool,
@@ -171,6 +187,11 @@ impl Publication {
             "-o" | "--output" => once(&mut self.destination, args.path(option)?, option)?,
             "--expand-canvas" => flag(&mut self.expand_canvas, option)?,
             "--preserve-text" => flag(&mut self.preserve_text, option)?,
+            "--matte" => once(
+                &mut self.matte,
+                OpaqueColor::hex(&args.text(option)?)?,
+                option,
+            )?,
             "--graphics" => once(&mut self.graphics, args.value(option)?, option)?,
             "--raster-dpi" => once(&mut self.raster_dpi, args.value(option)?, option)?,
             "--dpi" => once(
@@ -193,17 +214,68 @@ impl Publication {
                 PngSizing::Height(args.value(option)?),
                 option,
             )?,
+            "--bmp-bit-depth" => once(&mut self.bmp_bit_depth, args.value(option)?, option)?,
+            "--ppm-encoding" => once(&mut self.ppm_encoding, args.value(option)?, option)?,
+            "--ppm-maxval" => once(&mut self.ppm_maxval, args.value(option)?, option)?,
+            "--ppm-transfer" => once(&mut self.ppm_transfer, args.value(option)?, option)?,
+            "--sgi-compression" => once(&mut self.sgi_compression, args.value(option)?, option)?,
             "--png-compression" => once(&mut self.compression, args.value(option)?, option)?,
             _ => return Ok(false),
         }
         Ok(true)
     }
 
+    fn device(&self, destination: &std::path::Path) -> Result<Format> {
+        let format = Format::from_path(destination)?;
+        let ppm =
+            self.ppm_encoding.is_some() || self.ppm_maxval.is_some() || self.ppm_transfer.is_some();
+        for (present, suffix) in [
+            (self.bmp_bit_depth.is_some(), ".bmp"),
+            (ppm, ".ppm"),
+            (self.sgi_compression.is_some(), ".sgi"),
+        ] {
+            if present && format.suffix() != suffix {
+                return Err(usage(format!(
+                    "--{} options require {suffix} output",
+                    &suffix[1..]
+                )));
+            }
+        }
+        if let Some(bits) = self.bmp_bit_depth {
+            return match bits {
+                24 => Ok(BmpOptions::rgb24().into()),
+                32 => Ok(BmpOptions::rgba32().into()),
+                _ => Err(usage("--bmp-bit-depth requires 24 or 32")),
+            };
+        }
+        if let Some(compression) = self.sgi_compression {
+            return Ok(SgiOptions::default().compression(compression).into());
+        }
+        if ppm {
+            let mut options = match self.ppm_encoding.as_deref() {
+                Some("p3") => PpmOptions::p3(),
+                Some("p6") | None => PpmOptions::p6(),
+                _ => return Err(usage("--ppm-encoding requires p3 or p6")),
+            };
+            if let Some(maxval) = self.ppm_maxval {
+                options = options.maxval(maxval)?;
+            }
+            return Ok(options
+                .transfer(self.ppm_transfer.unwrap_or_default())
+                .into());
+        }
+        Ok(format)
+    }
+
     fn finish(self) -> Result<(PathBuf, Format, ComposeOptions)> {
         let destination = self
             .destination
+            .as_ref()
             .ok_or_else(|| usage("composite requires -o OUT"))?;
-        let mut format = Format::from_path(&destination)?;
+        let mut format = self.device(destination)?;
+        if let Some(matte) = self.matte {
+            format = format.matte(matte);
+        }
         if let Some(graphics) = self.graphics {
             format = format.graphics(graphics);
         }
@@ -221,7 +293,7 @@ impl Publication {
         }
         format.validate()?;
         Ok((
-            destination,
+            destination.clone(),
             format,
             ComposeOptions {
                 expand_canvas: self.expand_canvas,

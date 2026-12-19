@@ -195,3 +195,29 @@ def test_shaped_numpy_views_infer_size_and_keep_actual_row_order():
     np.testing.assert_array_equal(contiguous, expected)
     with pytest.raises(TypeError):
         comp.pixels_into(np.zeros((2, 2, 4), dtype=np.uint16))
+
+
+def test_raster_files_and_streams_share_the_selected_device(tmp_path):
+    chart = lp.Drawing().size(3, 2)
+    target = tmp_path / "paper"
+    out = chart.save_with(target, "bmp", bit_depth=32)
+    bitmap = target.with_suffix(".bmp").read_bytes()
+    assert bitmap == out.encode("bmp", bit_depth=32)
+    assert bitmap[:2] == b"BM" and int.from_bytes(bitmap[14:18], "little") == 124
+
+    stream = io.BytesIO()
+    out.write_to(stream, "ppm", scale=1, encoding="p3", maxval=1023, transfer="srgb")
+    assert stream.getvalue().split() == [b"P3", b"3", b"2", b"1023"] + [b"1023"] * 18
+    assert out.encode("ppm", scale=1, maxval=1023) == b"P6\n3 2\n1023\n" + b"\x03\xff" * 18
+    assert out.encode("sgi", compression="rle")[:4] == b"\x01\xda\x01\x01"
+    assert out.encode("sgi", compression="none")[:4] == b"\x01\xda\x00\x01"
+
+    with pytest.raises(lp.DataError, match="bit_depth"):
+        out.save_with(target, "bmp", bit_depth=16)
+    assert target.with_suffix(".bmp").read_bytes() == bitmap
+    before = stream.getvalue()
+    with pytest.raises(lp.DataError, match="maxval"):
+        out.write_to(stream, "ppm", maxval=65536)
+    with pytest.raises(lp.DataError, match="encoding"):
+        out.write_to(stream, "png", encoding="p3")
+    assert stream.getvalue() == before

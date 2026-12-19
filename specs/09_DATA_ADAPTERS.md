@@ -3292,8 +3292,8 @@ semantic references have the corresponding Recipe structure.
 
 `output.image` and `output.layout` specify independent destinations.
 `output.image_options` specifies the device and the native publication
-options; a declared SVG, PNG or PDF suffix selects the device if it has not
-been explicitly selected. An output override does not rewrite the
+options; a supported suffix on the declared path selects the device
+when `device` is absent. An output override does not rewrite the
 document or change the declared encoder. Local declared paths keep
 their base directory when the recipe is written elsewhere.
 `set_output` sets the requested action's declaration while preserving
@@ -3302,8 +3302,13 @@ are relative to the caller.
 
 The `svg` and `pdf` devices accept `graphics="mixed"` or
 `graphics="vector_only"`. A positive finite `raster_dpi` selects local
-mixed sampling and conflicts with `vector_only`. Page sizing and
-compression belong to PNG; `preserve_text` belongs to SVG.
+mixed sampling and conflicts with `vector_only`. `preserve_text` belongs to SVG.
+PNG, BMP, PPM and SGI accept at most one of `scale`, `width`, `height`
+or `sizing="source"`. PNG and BMP also accept `dpi` as an alternative
+that records physical density. PNG accepts its own compression presets.
+BMP takes `bit_depth` (24 or 32). PPM takes `encoding` (`p3` or `p6`),
+`transfer` (`bt709` or `srgb`) and `maxval` (1 through 65535).
+SGI takes `compression` (`none` or `rle`).
 
 Region declarations use `region="tight"`, a four-field CSS rectangle,
 a semantic rectangle reference, or a structured region with
@@ -3370,10 +3375,14 @@ Composition accepts exactly one `--at X Y` or
 `--fit` and `--position`. `--image-rendering` selects the actual sampling
 request for an image. Coordinates are CSS pixels relative to the original
 base. `--expand-canvas` enlarges the completed viewport for actual visible
-ink. The destination suffix selects SVG or PNG. SVG accepts
-`--preserve-text`; PNG accepts at most one of `--dpi`, `--scale`,
-`--output-width` or `--output-height` and optional `--png-compression`.
-Without a sampling option, a flat composite uses source-size PNG sampling.
+ink. The destination suffix selects SVG, PDF, PNG, BMP, PPM or SGI.
+SVG accepts `--preserve-text`. SVG and PDF accept `--graphics` and
+`--raster-dpi`. Use `--matte "#RRGGBB"` to supply an opaque background,
+for example when expanding a canvas for PPM. For raster output, a flat composite uses source dimensions
+unless given one of `--scale`, `--output-width`, `--output-height` or
+(PNG and BMP only) `--dpi`. Device-specific options are `--png-compression`,
+`--bmp-bit-depth`, `--ppm-encoding`, `--ppm-transfer`, `--ppm-maxval` and
+`--sgi-compression`. Their values follow the Recipe declarations above.
 Incompatible or unowned options fail explicitly.
 
 All commands report actual failures to stderr with a nonzero exit status.

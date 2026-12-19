@@ -28,7 +28,7 @@ pub(crate) fn png_sizing(
         (None, None, None, Some(scale)) => Some(PngSizing::Scale(scale)),
         _ => {
             return Err(PyValueError::new_err(
-                "PNG dpi, width, height and scale are mutually exclusive",
+                "dpi, width, height and scale are mutually exclusive",
             ))
         }
     })

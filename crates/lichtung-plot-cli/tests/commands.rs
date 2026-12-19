@@ -3,7 +3,7 @@ use std::{ffi::OsString, path::Path};
 use lichtung_plot::{
     composition::{ComposeOptions, Composite, ImageAsset, ImageRendering, ObjectFit, Placement},
     layout::Anchor,
-    output::{Format, PngCompression, PngSizing},
+    output::{Format, PngCompression, PngSizing, PpmOptions, PpmTransfer},
     recipe::{Recipe, RunAction, RunOptions, RunResult},
 };
 use serde_json::Value;
@@ -237,6 +237,7 @@ fn ordered_composite_uses_independent_placement_options_and_native_sampling() {
             .unwrap()
             .as_ref()
     );
+    check_portable_pixmap(root, &arguments[..arguments.len() - 4], &expected);
     let original = std::fs::read(&output).unwrap();
     let missing = root.join("not-present.svg");
     failure(
@@ -256,8 +257,52 @@ fn ordered_composite_uses_independent_placement_options_and_native_sampling() {
     assert_eq!(std::fs::read(&output).unwrap(), original);
 }
 
+fn check_portable_pixmap(root: &Path, placement: &[&str], expected: &Composite) {
+    let ppm = root.join("composite.ppm");
+    let mut portable = placement.to_vec();
+    portable.extend([
+        "--ppm-transfer",
+        "srgb",
+        "--ppm-encoding",
+        "p3",
+        "--ppm-maxval",
+        "1023",
+        "-o",
+        path(&ppm),
+    ]);
+    failure(&portable, "opaque matte");
+    assert!(!ppm.exists());
+    portable.extend(["--matte", "#123456"]);
+    assert!(success(&portable).is_empty());
+    let options = PpmOptions::p3()
+        .matte(lichtung_plot::style::OpaqueColor::rgb(18, 52, 86))
+        .transfer(PpmTransfer::Srgb)
+        .maxval(1023)
+        .unwrap();
+    assert_eq!(
+        std::fs::read(&ppm).unwrap(),
+        expected.encode(options).unwrap().as_ref()
+    );
+}
+
 #[test]
 fn composite_rejects_wrong_option_owners_before_opening_files() {
+    failure(
+        &[
+            "composite",
+            "unread-base.svg",
+            "--overlay",
+            "unread-overlay.png",
+            "--at",
+            "0",
+            "0",
+            "--sgi-compression",
+            "rle",
+            "-o",
+            "unused.bmp",
+        ],
+        "require .sgi",
+    );
     failure(
         &[
             "composite",

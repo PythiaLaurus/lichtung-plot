@@ -60,7 +60,7 @@ PublicationItem: _TypeAlias = (
 )
 
 Graphics: _TypeAlias = _Literal["mixed", "vector_only"]
-FormatName: _TypeAlias = _Literal["svg", "png", "pdf"]
+FormatName: _TypeAlias = _Literal["svg", "png", "pdf", "bmp", "ppm", "sgi"]
 PngCompression: _TypeAlias = _Literal["none", "fast", "balanced", "high"]
 PixelFormat: _TypeAlias = _Literal["rgba8", "rgb8", "premultiplied_rgba8", "premultiplied_bgra8"]
 RowOrder: _TypeAlias = _Literal["top_down", "bottom_up"]

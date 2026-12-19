@@ -999,6 +999,12 @@ def owner_contract(destination: str) -> None:
     assert_type(plot.compose(asset, at=(0., 0.)), Composite)
     assert_type(plot.encode("svg", preserve_text=True), bytes)
     assert_type(output.save_with(destination, "png", width=480), Output)
+    assert_type(canvas.write_to(BytesIO(), "ppm", encoding="p6", maxval=1023, transfer="srgb"), Output)
+    assert_type(plot.encode("sgi", compression="rle"), bytes)
+    assert_type(composite.save_with(destination, "bmp", bit_depth=24), Output)
+    output.encode("ppm", bit_depth=24)  # type: ignore[call-overload]
+    plot.encode("bmp", bit_depth=16)  # type: ignore[call-overload]
+    composite.write_to(BytesIO(), "png", compression="rle")  # type: ignore[call-overload]
     assert_type(output.pdf(destination, graphics="vector_only"), Output)
     assert_type(canvas.svg(destination, graphics="mixed", raster_dpi=192), Output)
     assert_type(composite.encode("pdf", raster_dpi=192), bytes)

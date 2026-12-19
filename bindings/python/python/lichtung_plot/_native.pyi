@@ -3348,7 +3348,9 @@ class Recipe:
         self, *, action: Literal["image", "layout"], output: _Path | None = None,
         device: FormatName | None = None, preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
-        scale: float | None = None, compression: PngCompression | None = None,
+        scale: float | None = None, compression: PngCompression | Literal["rle"] | None = None,
+        bit_depth: Literal[24, 32] | None = None, encoding: Literal["p3", "p6"] | None = None,
+        maxval: int | None = None, transfer: Literal["bt709", "srgb"] | None = None,
         region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, matte: Color | OpaqueColor | None = None,
     ) -> Recipe: ...

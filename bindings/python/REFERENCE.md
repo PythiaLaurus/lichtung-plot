@@ -862,13 +862,37 @@ This also works for `facet_series` and portable `facet_map` draws. Function
 draws cannot supply portable styles. Insets, floating components and routed
 legend placements also limit recipe export.
 
-### Position content on a finished figure
+### Send a figure to a file or a stream
 
 `preflight()` validates a configuration. `render()` freezes one scene. Direct
 SVG and PNG calls on the plot each render again, so publish the same `Output`
 for consistent callback results across formats. Choose one PNG sizing option:
 `dpi`, `width`, `height` or `scale`. The default is 300 DPI. `png_preview`
 uses source dimensions without density metadata.
+
+For example, you can save a PDF for print and send the same figure to
+an image processing program as a portable pixmap:
+
+```python
+from io import BytesIO
+from lichtung_plot import line
+
+out = line(x=[0, 1, 2], y=[1, 4, 2]).render()
+out.pdf("response")
+stream = BytesIO()
+out.write_to(stream, "ppm", width=960, transfer="srgb", maxval=1023)
+assert stream.getvalue().startswith(b"P6\n")
+```
+
+PPM needs an opaque background. It uses BT.709 by default. Select
+`encoding="p3"` for readable decimal samples. For a transparent image,
+`out.save_with("overlay", "bmp", transparent=True)` keeps alpha in a
+32-bit bitmap when needed. `out.encode("sgi", compression="rle")` returns
+the four color and alpha planes in a single SGI file. These three formats
+start at source size. Use `width`, `height` or `scale` to resample.
+BMP also accepts `dpi` to record print density.
+
+### Position content on a finished figure
 
 When adding a `composition.Placement`, distinguish **where it goes** from
 **which axes its content uses**:
