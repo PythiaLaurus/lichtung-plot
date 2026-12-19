@@ -32,6 +32,7 @@ pub use text::PublicationGlyph;
 pub struct PublicationPage(Arc<Page>);
 
 struct Page {
+    accessibility: super::AccessibilityReport,
     size: (f64, f64),
     physical: Option<PhysicalSize>,
     items: Vec<Mark>,
@@ -55,6 +56,17 @@ impl Output {
 }
 
 impl PublicationPage {
+    /// The same frozen semantic tree as `Output::accessibility`.
+    pub fn accessibility(&self) -> &super::AccessibilityReport {
+        &self.0.accessibility
+    }
+
+    /// Index into `accessibility().nodes()` for this zero-based position in
+    /// `items()`. Scopes, decorative paint and out-of-range positions have none.
+    pub fn item_node(&self, index: usize) -> Option<usize> {
+        self.0.items.get(index)?.node
+    }
+
     /// Original logical viewport, independent of device resolution.
     pub fn size_css_px(&self) -> (f64, f64) {
         self.0.size
@@ -207,6 +219,7 @@ pub enum PublicationItem<'a> {
 }
 
 struct Mark {
+    node: Option<usize>,
     layer: Option<Arc<str>>,
     op: Op,
 }

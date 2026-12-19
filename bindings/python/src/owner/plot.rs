@@ -4652,6 +4652,18 @@ owner_api! {
         values::object_model::layer_key_object(py, key)
     }
 
+    fn get_alt_text(&self) -> PyResult<Option<values::PyText>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        read_text!(All, native.as_ref(), get_alt_text)
+    }
+
+    fn alt_text(slf: &Bound<'_, Self>, text: &Bound<'_, PyAny>) -> PyResult<()> {
+        let text = values::text_value(text)?;
+        Self::update(slf, |native| {
+            map_capability!(All, native, plot => plot.alt_text(text))
+        })
+    }
+
     fn get_point_size_label(&self) -> PyResult<Option<values::PyText>> {
         let native = native_snapshot(self.native.as_ref())?;
         read_text!(Scatter, native.as_ref(), get_point_size_label)

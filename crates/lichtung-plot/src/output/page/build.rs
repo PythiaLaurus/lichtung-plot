@@ -17,6 +17,9 @@ use super::{Mark, Op, Page, PublicationFont, PublicationImage, PublicationPage, 
 
 #[derive(Default)]
 pub(super) struct Builder {
+    base: Option<usize>,
+    node: Option<usize>,
+    report: Option<crate::output::AccessibilityReport>,
     pub(super) transparent: bool,
     pub(super) items: Vec<Mark>,
     pub(super) fonts: Vec<PublicationFont>,
@@ -41,6 +44,7 @@ pub(super) fn rect_path(rect: Rect) -> Result<PublicationPath> {
 impl Builder {
     pub(super) fn finish(mut self, output: &Output) -> Result<PublicationPage> {
         self.root_clip = Some(rect_path(output.scene().viewport()?)?);
+        self.base = Some(0);
         self.output(output)?;
         if self.depth != 0 {
             return Err(Error::Render("unbalanced publication page".into()));
@@ -49,6 +53,7 @@ impl Builder {
             size: (output.width(), output.height()),
             physical: output.physical_size(),
             items: self.items,
+            accessibility: output.accessibility().clone(),
             fonts: self.fonts,
             images: self.images,
             description: self.description,
@@ -85,7 +90,12 @@ impl Builder {
         self.items
             .try_reserve(1)
             .map_err(|e| Error::Render(format!("publication marks: {e}").into()))?;
+        let node = match &op {
+            Op::Fill(..) | Op::Stroke(..) | Op::Image(..) | Op::GlyphRun(_) => self.node,
+            _ => None,
+        };
         self.items.push(Mark {
+            node,
             layer: self.layer.clone(),
             op,
         });
@@ -97,6 +107,7 @@ impl Builder {
     }
 
     fn output(&mut self, output: &Output) -> Result<()> {
+        self.report = Some(output.accessibility().clone());
         let Some(plan) = output.scene().composition() else {
             return self.native(output, None, &[], None);
         };
@@ -109,7 +120,13 @@ impl Builder {
         let (inserts, overlays) =
             items.split_at(items.partition_point(|(_, item)| item.cut.is_some()));
         match &plan.base {
-            FrozenBase::Image(base) => self.fixed(base)?,
+            FrozenBase::Image(base) => {
+                self.node = self
+                    .base
+                    .zip(output.accessibility().image_base())
+                    .map(|(a, b)| a + b);
+                self.fixed(base)?;
+            }
             FrozenBase::Native(base) => self.native(
                 base,
                 (plan.original != plan.extent).then_some(plan.original),
@@ -146,11 +163,25 @@ impl Builder {
                 let offset = item.cut.expect("closed paint insertion").offset;
                 let (before, after) =
                     rest.split_at(rest.partition_point(|(start, _)| *start < offset));
-                self.range(before, viewport, fonts.as_deref())?;
+                self.range(
+                    before,
+                    viewport,
+                    fonts.as_deref(),
+                    output.accessibility(),
+                    index,
+                    buffer.len() - rest.len(),
+                )?;
                 self.placement(*placement, item, extent.expect("composition extent"))?;
                 rest = after;
             }
-            self.range(rest, viewport, fonts.as_deref())?;
+            self.range(
+                rest,
+                viewport,
+                fonts.as_deref(),
+                output.accessibility(),
+                index,
+                buffer.len() - rest.len(),
+            )?;
         }
         if inserts.next().is_some() {
             return Err(Error::Render("missing native publication cut".into()));
@@ -169,6 +200,10 @@ impl Builder {
         if self.source_assets {
             self.layer = Some(format!("placement {index}").into());
         }
+        self.node = self
+            .base
+            .zip(self.report.as_ref().and_then(|r| r.placement(index)))
+            .map(|(a, b)| a + b);
         self.fixed(&item.content)?;
         self.layer = previous;
         if clip != extent {
@@ -195,7 +230,10 @@ impl Builder {
                 rect.left(),
                 rect.top(),
             )?))?;
+            let previous = (self.base, self.report.take(), self.node);
+            self.base = self.node;
             self.output(native)?;
+            (self.base, self.report, self.node) = previous;
             self.push(Op::Pop)?;
             if rect != content.frame {
                 self.push(Op::Pop)?;
@@ -236,6 +274,9 @@ impl Builder {
         commands: &[(usize, Command)],
         viewport: Option<Rect>,
         fonts: Option<&FrozenFontRegistry>,
+        report: &crate::output::AccessibilityReport,
+        buffer: usize,
+        first: usize,
     ) -> Result<()> {
         if commands.is_empty() {
             return Ok(());
@@ -247,7 +288,11 @@ impl Builder {
         // Named layers are metadata only. They must not create extra isolation
         // or force polygon-only printers to handle graphics-state commands.
         let mut layers = Vec::new();
-        for (_, cmd) in commands {
+        for (i, (_, cmd)) in commands.iter().enumerate() {
+            self.node = self
+                .base
+                .zip(report.command(buffer, first + i))
+                .map(|(a, b)| a + b);
             crate::operation::check()?;
             match cmd {
                 Command::Layer(name) => {

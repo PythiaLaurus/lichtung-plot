@@ -1,5 +1,6 @@
 //! Publication options.
 
+pub(crate) mod accessibility;
 mod device;
 mod format;
 mod page;
@@ -12,6 +13,10 @@ mod region;
 pub(crate) mod value;
 
 pub use crate::spec::{PngCompression, PngOptions, PngSizing};
+pub use accessibility::{
+    AccessibilityIssue, AccessibilityNode, AccessibilityReport, AccessibilityRole,
+    AccessibilityStatistic, AccessibilitySummary,
+};
 pub use device::{
     DeviceCapabilities, DeviceSession, DeviceTarget, JobInfo, NativeTarget, PageInfo, Publication,
     PublicationDevice, PublicationJob,

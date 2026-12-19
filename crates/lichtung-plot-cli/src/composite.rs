@@ -44,6 +44,7 @@ Whole-image options:
   --emit-element-ids       Identify named drawing groups in SVG/SVGZ
   --compression-level N    SVGZ gzip compression, 0 through 9
   --matte COLOR            Composite over opaque #RRGGBB before encoding
+  --tagged                 Request PDF document structure
   --text MODE              PDF glyphs: outline (default) or embedded
   --graphics MODE          mixed or vector_only for SVG, SVGZ and PDF
   --raster-dpi DPI         Local sampling density for mixed graphics
@@ -193,6 +194,7 @@ struct Publication {
     sgi_compression: Option<SgiCompression>,
     svg: SvgSettings,
     matte: Option<OpaqueColor>,
+    tagged: bool,
     text: Option<PdfText>,
     graphics: Option<Graphics>,
     raster_dpi: Option<f64>,
@@ -214,6 +216,7 @@ impl Publication {
                 OpaqueColor::hex(&args.text(option)?)?,
                 option,
             )?,
+            "--tagged" => flag(&mut self.tagged, option)?,
             "--text" => once(&mut self.text, args.value(option)?, option)?,
             "--graphics" => once(&mut self.graphics, args.value(option)?, option)?,
             "--raster-dpi" => once(&mut self.raster_dpi, args.value(option)?, option)?,
@@ -321,6 +324,9 @@ impl Publication {
         let mut format = self.device(destination)?;
         if let Some(matte) = self.matte {
             format = format.matte(matte);
+        }
+        if self.tagged {
+            format = format.tagged(true);
         }
         if let Some(text) = self.text {
             format = format.text(text);

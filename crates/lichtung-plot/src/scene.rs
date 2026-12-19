@@ -26,6 +26,7 @@ thread_local! {
 
 /// One internal fully rendered SVG scene shared by terminal outputs.
 pub(crate) struct RenderedScene {
+    pub(crate) accessibility: crate::output::AccessibilityReport,
     size: RootSize,
     svg: Arc<[u8]>,
     outline_plan: SvgOutlinePlan,
@@ -50,6 +51,7 @@ impl fmt::Debug for RenderedScene {
                 &self.outline_plan.replacement_count(),
             )
             .field("outlined_svg_cached", &self.outlined_svg.get().is_some())
+            .field("accessibility_nodes", &self.accessibility.nodes().len())
             .field("layout_text_count", &self.layout_texts.len())
             .field("has_layout_report", &self.layout_report.is_some())
             .field("has_fragment_ink", &self.fragment_ink.is_some())
@@ -61,6 +63,14 @@ impl fmt::Debug for RenderedScene {
 
 impl RenderedScene {
     pub(crate) fn new(size: RootSize, output: Option<FinalizedSvgOutput>) -> Result<Self, Error> {
+        Self::planned(size, output, None)
+    }
+
+    pub(crate) fn planned(
+        size: RootSize,
+        output: Option<FinalizedSvgOutput>,
+        plan: Option<&crate::orchestrator::TextReplayPlan>,
+    ) -> Result<Self, Error> {
         #[cfg(test)]
         SCENE_CONSTRUCTION_CALLS.with(|calls| calls.set(calls.get() + 1));
         size.dimensions()?;
@@ -74,6 +84,7 @@ impl RenderedScene {
             ));
         }
         Ok(Self {
+            accessibility: crate::output::AccessibilityReport::freeze(&outline_plan, plan)?,
             size,
             svg: svg.into(),
             samples_fields: outline_plan.samples_fields(),

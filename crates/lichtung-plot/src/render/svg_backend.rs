@@ -3,6 +3,7 @@
 use std::fmt::{self, Write as _};
 use std::ops::Range;
 mod composition;
+pub(crate) mod description;
 mod frame;
 pub(crate) mod ids;
 mod prose;

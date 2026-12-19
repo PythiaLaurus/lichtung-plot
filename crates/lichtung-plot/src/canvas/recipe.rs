@@ -595,6 +595,7 @@ const FIELDS: &[grammar::Field] = &[
     grammar::custom("column_tracks", false, tracks::list),
     grammar::optional::<Option<Theme>>("theme"),
     grammar::optional::<Option<Theme>>("default_theme"),
+    grammar::custom("alt_text", false, crate::Text::recipe_content_schema),
     grammar::optional::<crate::Text>("title"),
     grammar::optional::<crate::Text>("subtitle"),
     grammar::optional::<crate::Text>("caption"),
@@ -693,6 +694,7 @@ pub(crate) fn guide_layouts_schema(ctx: &mut Schema) -> serde_json::Value {
 const LAYOUT_REMOVED: &[&str] = &[
     "legend_content",
     "connectors",
+    "alt_text",
     "title",
     "subtitle",
     "caption",
@@ -1096,6 +1098,11 @@ fn read_configuration(
         "legend_content",
         Some(crate::guides::LegendContent::default()),
     )?;
+    canvas.alt_text = if fields.contains_key("alt_text") {
+        field::<crate::Text>(fields, "alt_text", None)?.require_recipe_content("alt_text")?
+    } else {
+        crate::Text::UNSET
+    };
     canvas.title = field(fields, "title", Some(crate::Text::UNSET))?;
     canvas.subtitle = field(fields, "subtitle", Some(crate::Text::UNSET))?;
     canvas.caption = field(fields, "caption", Some(crate::Text::UNSET))?;
@@ -1671,6 +1678,7 @@ impl Canvas {
             self.legend_content
                 .capture_content(&mut fields, writer.as_deref_mut(), path)?;
             for (key, value) in [
+                ("alt_text", &self.alt_text),
                 ("title", &self.title),
                 ("subtitle", &self.subtitle),
                 ("caption", &self.caption),

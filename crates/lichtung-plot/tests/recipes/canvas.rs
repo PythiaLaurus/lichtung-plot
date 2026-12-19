@@ -1202,3 +1202,53 @@ fn primary_and_point_snapshots_rebind_only_the_selected_declarations() -> lichtu
     }
     Ok(())
 }
+
+#[test]
+fn alt_text_is_full_recipe_content_and_preserves_the_declaration() -> lichtung_plot::Result<()> {
+    use lichtung_plot::Text;
+    let alt = Text::math(r"\frac{x}{y}").alt_text("ratio");
+    let drawing = Plot::drawing().title("Shown").alt_text(alt.clone());
+    let RecipeFigure::Drawing(copy) = drawing.get_recipe()?.build()? else {
+        panic!("drawing")
+    };
+    assert_eq!(copy.get_alt_text(), Some(&alt));
+    assert_eq!(copy.get_title().unwrap().as_str(), "Shown");
+    let canvas = Canvas::grid(1, 1)?
+        .panel(0, 0, drawing)?
+        .alt_text("Composite");
+    let RecipeFigure::Canvas(copy) = canvas.get_recipe()?.build()? else {
+        panic!("canvas")
+    };
+    assert_eq!(copy.get_alt_text().unwrap().as_str(), "Composite");
+    let RecipeFigure::Canvas(layout) = canvas
+        .get_recipe_with_scope(CanvasRecipeScope::Layout)?
+        .build()?
+    else {
+        panic!("layout")
+    };
+    assert!(layout.get_alt_text().is_none());
+    Ok(())
+}
+
+#[test]
+fn overlay_alt_text_round_trips_with_its_own_recipe_source() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{output::AccessibilityRole, Text};
+    let plot = line()
+        .alt_text("Host")
+        .overlay(line().alt_text(Text::math(r"\frac{a}{b}").alt_text("Ratio")))?;
+    let recipe = plot.get_recipe()?;
+    let x = NumericValues::new("day", [0., 1., 2.]);
+    let y = NumericValues::new("value", [3., 4., 2.]);
+    let out = recipe
+        .build_with(&bind_numeric(&recipe, &x, &y)?)?
+        .render()?;
+    assert_eq!(out.accessibility().root().alt_text(), Some("Host"));
+    let overlay = out
+        .accessibility()
+        .nodes()
+        .iter()
+        .find(|n| n.role() == AccessibilityRole::Overlay)
+        .unwrap();
+    assert_eq!(overlay.alt_text(), Some("Ratio"));
+    Ok(())
+}

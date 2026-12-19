@@ -344,6 +344,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::custom("matrix", false, matrix::schema),
     grammar::custom("panel_themes", false, panel_themes::schema),
     grammar::optional::<RootRequest>("size"),
+    grammar::custom("alt_text", false, Text::recipe_content_schema),
     grammar::optional::<Text>("title"),
     grammar::optional::<Text>("subtitle"),
     grammar::optional::<Text>("caption"),
@@ -561,6 +562,11 @@ impl Blueprint {
                 _ => {}
             }
         }
+        let alt_text = if fields.contains_key("alt_text") {
+            field::<Text>(fields, "alt_text", None)?.require_recipe_content("alt_text")?
+        } else {
+            Text::UNSET
+        };
         let mut prose = Vec::new();
         for name in [
             "title",
@@ -735,6 +741,7 @@ impl Blueprint {
         let axis_path = (axis_order == AxisOrder::Transposed).then(|| format!("{path}.axis_order"));
         let configure = Box::new(
             move |description: &mut PlotDescription, resolver: &mut Resolver<'_>| {
+                description.alt_text = alt_text;
                 description.title = title;
                 description.subtitle = subtitle;
                 description.root_size = root_size;
@@ -1658,6 +1665,7 @@ impl PlotDescription {
             );
         }
         for (name, text) in [
+            ("alt_text", &self.alt_text),
             ("title", &self.title),
             ("subtitle", &self.subtitle),
             ("caption", &payload.caption),

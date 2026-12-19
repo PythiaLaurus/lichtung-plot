@@ -200,16 +200,20 @@ fn render_scene_captured(
             RootSource::Canvas(_) => "prepared canvas scene replay",
         },
     )?;
-    let mut scene = crate::scene::RenderedScene::new(frozen.size(), backend.into_output())?
-        .with_layout_texts(frozen.plan().layout_texts.clone())
-        .with_layout_report(
-            frozen
-                .plan()
-                .layout_report
-                .clone()
-                .expect("native accepted layout"),
-        )
-        .with_captured_legends(frozen.plan().captured_legends.clone());
+    let mut scene = crate::scene::RenderedScene::planned(
+        frozen.size(),
+        backend.into_output(),
+        Some(frozen.plan()),
+    )?
+    .with_layout_texts(frozen.plan().layout_texts.clone())
+    .with_layout_report(
+        frozen
+            .plan()
+            .layout_report
+            .clone()
+            .expect("native accepted layout"),
+    )
+    .with_captured_legends(frozen.plan().captured_legends.clone());
     let frozen_fonts = scene.native_frozen_fonts();
     scene = scene.with_drawn_registry(drawn.finish(frozen_fonts.clone()));
     if let Some(col) = collector.as_mut() {
@@ -275,7 +279,7 @@ pub(crate) fn capture_selected(
         &root.floating_guides,
     );
     let texts = crate::text::target::LayoutTexts::new(root.legend_destinations()?);
-    capture_calls(
+    let mut replay = capture_calls(
         plan.size,
         verifier,
         stage,
@@ -321,7 +325,9 @@ pub(crate) fn capture_selected(
             report.label_repels = std::mem::take(&mut drawn.label_repels).into();
             Ok(Some(report))
         },
-    )
+    )?;
+    replay.semantics.declarations(root)?;
+    Ok(replay)
 }
 
 #[expect(

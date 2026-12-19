@@ -1661,6 +1661,7 @@ pub(crate) struct PlotDescription {
     pub(crate) identity: crate::data::InstanceId,
     pub(crate) kind: PlotKind,
     pub(super) root_size: crate::layout::RootRequest,
+    pub(crate) alt_text: crate::Text,
     pub(super) title: crate::Text,
     pub(super) subtitle: crate::Text,
     pub(crate) significance_mark_style: Option<crate::elements::SignificanceMarkStyle>,
@@ -1934,6 +1935,7 @@ impl PlotDescription {
         let src = &self.payload;
         let mut primary = Self::with_input(Arc::clone(&src.input), self.kind, None);
         primary.identity.clone_from(&self.identity);
+        primary.alt_text.clone_from(&self.alt_text);
         primary.significance_mark_style = self.significance_mark_style;
         primary.raw_overlay = self.raw_overlay;
         primary.regression_band = self.regression_band;
@@ -2126,6 +2128,7 @@ impl PlotDescription {
             panel_root: None,
             kind,
             root_size: crate::layout::RootRequest::Natural,
+            alt_text: crate::Text::UNSET,
             title: crate::Text::UNSET,
             subtitle: crate::Text::UNSET,
             significance_mark_style: None,

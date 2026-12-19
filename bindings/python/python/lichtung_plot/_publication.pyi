@@ -1,11 +1,14 @@
 """Device-specific options shared by configured, composed and frozen figures."""
 
-from typing import Literal, overload
+from typing import Iterable, Literal, overload
 from ._native import Color, DocumentMetadata, OpaqueColor, Output, _Path
 from .operation import CancelToken
 from .output import BinaryWriter, Graphics, Padding, PngCompression, PublicationDevice, RegionInput
 
 class _SinglePublication:
+    def _repr_mimebundle_(
+        self, include: Iterable[str] | None = None, exclude: Iterable[str] | None = None,
+    ) -> tuple[dict[str, str | bytes], dict[str, dict[str, object]]]: ...
     def svg(
         self, path: _Path, *, preserve_text: bool = False, emit_element_ids: bool = False,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
@@ -41,7 +44,7 @@ class _SinglePublication:
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> Output: ...
     def pdf(
-        self, path: _Path, *, text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None,
+        self, path: _Path, *, text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None, tagged: bool | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
         region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, matte: OpaqueColor | Color | None = None,
@@ -76,7 +79,7 @@ class _SinglePublication:
     @overload
     def save_with(
         self, path: _Path, format: Literal["pdf"], *,
-        text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None,
+        text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None, tagged: bool | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
@@ -172,7 +175,7 @@ class _SinglePublication:
     @overload
     def encode(
         self, format: Literal["pdf"], *,
-        text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None,
+        text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None, tagged: bool | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
@@ -268,7 +271,7 @@ class _SinglePublication:
     @overload
     def write_to(
         self, writer: BinaryWriter, format: Literal["pdf"], *,
-        text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None,
+        text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None, tagged: bool | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,

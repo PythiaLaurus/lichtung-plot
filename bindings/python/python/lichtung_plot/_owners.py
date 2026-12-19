@@ -820,6 +820,14 @@ class Plot(_Handle):
         self._owner.labels(labels)
         return self
 
+    def get_alt_text(self) -> Text | None:
+        return self._owner.get_alt_text()
+
+    def alt_text(self: _P, text: TextInput) -> _P:
+        """Describe this figure independently of its visible title."""
+        self._owner.alt_text(text)
+        return self
+
     def get_title(self) -> Text | None:
         return self._owner.get_title()
 
@@ -4806,6 +4814,14 @@ class Canvas(_Elements):
     def clear_row_track(self, index: SupportsIndex) -> Canvas:
         """Clear one row track declaration, restoring ordinary allocation."""
         self._owner.clear_row_track(index)
+        return self
+
+    def get_alt_text(self) -> Text | None:
+        return self._owner.get_alt_text()
+
+    def alt_text(self, text: TextInput) -> Canvas:
+        """Describe this figure independently of its visible title."""
+        self._owner.alt_text(text)
         return self
 
     def get_title(self) -> Text | None:

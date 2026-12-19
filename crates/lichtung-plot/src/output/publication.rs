@@ -83,6 +83,8 @@ fn encode(output: &Output, format: &Format, default: PngSizing) -> Result<Arc<[u
                 None,
                 format.local_dpi(),
             )?;
+            let bytes =
+                crate::render::svg_backend::description::describe(bytes, output.accessibility())?;
             if format.encoding == Encoding::Svgz {
                 svgz::encode(&bytes, format.compression_level)
             } else {

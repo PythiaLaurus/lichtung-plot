@@ -130,7 +130,7 @@ pub(crate) fn finish_output(
         .layout_report
         .clone()
         .ok_or_else(|| Error::Render("prepared standalone scene lost its layout report".into()))?;
-    let scene = RenderedScene::new(size, backend.into_output())?
+    let scene = RenderedScene::planned(size, backend.into_output(), Some(plan))?
         .with_layout_texts(plan.layout_texts.clone())
         .with_layout_report(report);
     if let Some(picks) = picks {

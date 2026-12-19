@@ -68,6 +68,12 @@ impl PdfOptions {
         self.0 = self.0.text(text);
         self
     }
+    /// Include the logical document structure and mark the corresponding page content.
+    pub fn tagged(mut self, tagged: bool) -> Self {
+        self.0 = self.0.tagged(tagged);
+        self
+    }
+
     /// Attach properties to this document only.
     pub fn metadata(mut self, metadata: DocumentMetadata) -> Self {
         self.0 = self.0.metadata(metadata);

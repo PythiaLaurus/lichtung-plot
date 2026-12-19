@@ -1627,6 +1627,36 @@ A bookmark does not require embedded fonts or document properties.
 A device must explicitly support bookmarks to receive a book with entries.
 Call `clear_bookmarks()` to publish a copy without the directory.
 
+### Reading order and labelled graphics
+
+A plot, overlay or canvas can carry an authored `alt_text` declaration.
+It has no ink and takes no layout space. `Output::accessibility()` and
+`PublicationPage::accessibility()` expose one frozen `AccessibilityReport`.
+Indices identify occurrences within this report. Starting at `root()`,
+follow `children()` for reading order. Repeated panels or placements have
+separate subtrees. For a table, `cell_headers()` resolves the real row and
+column headers, including spans.
+
+Each `PublicationPage::item_node(i)` associates an actual painted mark
+with its owner, when it has one. Scopes and decorative paint may have none.
+Read `issue()` for known gaps, such as a picture without a description.
+Series can represent many scatter markers with one node. Their summaries
+describe requested statistics and result domains; they do not reconstruct
+individual observations.
+
+For SVG and SVGZ, logical headings and descriptions become escaped
+`title` and `desc` elements with matching ARIA references. These identifiers
+are independent of `emit_element_ids`. An empty report adds no label.
+
+`PdfOptions::tagged(true)` or `Format::pdf().tagged(true)` requests a
+structure tree in reading order. Each page or Form that has marked content
+uses its own `StructParents` key. Within that stream the marked content IDs
+start at zero; the document's parent tree maps them back to structure
+elements. Each table row contains its headers and cells with the applicable
+scope and spans. The same request works with outlined or embedded glyphs.
+Document properties, bookmarks and structure tags can be chosen separately.
+This option alone provides no PDF/UA or PDF/A conformance claim.
+
 ### SVG identifiers, compressed SVG and raw samples
 
 `emit_element_ids` on SVG and SVGZ opts into named drawing groups.

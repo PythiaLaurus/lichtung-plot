@@ -79,6 +79,7 @@ impl CellAt {
 #[derive(Clone, Copy)]
 struct CellOwner {
     at: CellAt,
+    span: [usize; 2],
     pick: Option<u32>,
 }
 
@@ -92,7 +93,11 @@ impl CellOwner {
         operation: &crate::font::canonical::OperationContext,
     ) -> Result<Self> {
         let (Some(collector), Some(cell)) = (&operation.pick_collector, cell) else {
-            return Ok(Self { at, pick: None });
+            return Ok(Self {
+                at,
+                span: cell.map_or([1, 1], |cell| cell.span),
+                pick: None,
+            });
         };
         let role = match at {
             CellAt::Body(..) => CellRole::Body,
@@ -113,7 +118,11 @@ impl CellOwner {
             .lock()
             .map_err(|_| Error::Render("pick collector lock poisoned".into()))?
             .register_cell_owner(panel, hit)?;
-        Ok(Self { at, pick: Some(id) })
+        Ok(Self {
+            at,
+            span: cell.span,
+            pick: Some(id),
+        })
     }
 
     fn paint(
@@ -121,12 +130,28 @@ impl CellOwner {
         backend: &mut dyn Backend,
         draw: impl FnOnce(&mut dyn Backend) -> Result<()>,
     ) -> Result<()> {
-        let Some(id) = self.pick else {
-            return draw(backend);
+        use crate::output::{accessibility::capture::Owner, AccessibilityRole as Role};
+        let (row, column) = self.at.axes();
+        let role = match self.at {
+            CellAt::Body(..) => Role::Cell,
+            CellAt::ColumnHeader(_) => Role::ColumnHeader,
+            CellAt::RowHeader(_) => Role::RowHeader,
+            CellAt::Explanation(_) => Role::Explanation,
         };
-        backend.begin_pick_owner(id);
+        backend.semantic_owner(Some(Owner::Cell {
+            role,
+            row,
+            column,
+            span: self.span,
+        }))?;
+        if let Some(id) = self.pick {
+            backend.begin_pick_owner(id);
+        }
         let result = draw(backend);
-        backend.end_pick_owner();
+        if self.pick.is_some() {
+            backend.end_pick_owner();
+        }
+        backend.semantic_owner(None)?;
         result
     }
 }
@@ -266,6 +291,7 @@ impl Entry {
 /// Materialize display strings once, before font discovery. Keep the
 /// presentation separate from the author's immutable typed inputs.
 pub(crate) struct TableSource {
+    alt: Option<Text>,
     panel: PanelPath,
     pub(crate) theme: ResolvedTheme,
     scope: FitScope,
@@ -355,6 +381,7 @@ impl TableSource {
         let alignments =
             RootAlignments::resolve(&theme, plot.prose_alignments(), parent.unwrap_or_default());
         Ok(Arc::new(Self {
+            alt: plot.alt_text.provided().cloned(),
             panel,
             theme,
             scope,
@@ -863,11 +890,10 @@ impl TableLayout {
             part.observe(round)?;
         }
         for label in &labels {
-            label.owner.at.observe(round)?;
-            round.observe_placement(label.text.placement)?;
-            round.observe_text(&label.text.plan)?;
+            label.observe(round)?;
         }
         Ok(Some(TablePlan {
+            alt: source.alt.clone(),
             panel: source.panel.clone(),
             frame,
             labels,
@@ -905,7 +931,16 @@ struct CellLabel {
     text: PlacedText,
 }
 
+impl CellLabel {
+    fn observe(&self, round: &mut FeedbackRound) -> Result<()> {
+        self.owner.at.observe(round)?;
+        round.observe_placement(self.text.placement)?;
+        round.observe_text(&self.text.plan)
+    }
+}
+
 pub(crate) struct TablePlan {
+    alt: Option<Text>,
     panel: PanelPath,
     pub(crate) frame: Arc<RootFramePlan>,
     labels: Vec<CellLabel>,
@@ -916,6 +951,10 @@ impl TablePlan {
     pub(crate) fn paint(&self, backend: &mut dyn Backend) -> Result<()> {
         let owner = &self.panel;
         with_paint(backend, owner, PaintRole::Body, None, |backend| {
+            use crate::output::accessibility::capture::{description, Owner};
+            backend.semantic_owner(Some(Owner::Table {
+                alt: description(self.alt.as_ref())?,
+            }))?;
             for part in &self.ink {
                 part.paint(backend)?;
             }
@@ -936,7 +975,7 @@ impl TablePlan {
                     draw(backend)?;
                 }
             }
-            Ok(())
+            backend.semantic_owner(None)
         })?;
         with_paint(backend, owner, PaintRole::RootProse, None, |backend| {
             self.frame.root_text.draw_retained(backend)

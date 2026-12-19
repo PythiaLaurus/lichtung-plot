@@ -156,6 +156,19 @@ impl MeasuredScientificDraw {
         backend: &mut dyn Backend,
         gaps: Option<&crate::elements::primary_emit::LineGaps>,
     ) -> Result<()> {
+        use crate::output::accessibility::capture::{description, Owner};
+        let name = match &self.source.payload.series_key {
+            crate::elements::LayerKey::Label(key) => {
+                let reading = key.reading()?;
+                (!reading.missing).then(|| Arc::from(reading.text))
+            }
+            _ => self.primary_context.layer_name.clone(),
+        };
+        backend.semantic_owner(Some(Owner::Overlay {
+            layer: self.primary_context.mount.layer_slot(),
+            name,
+            alt: description(self.source.alt_text.provided())?,
+        }))?;
         if let Some((opacity, blend, isolation)) = self.layer_group {
             backend.begin_composite_group(opacity, blend, isolation)?;
         }
@@ -193,6 +206,7 @@ impl MeasuredScientificDraw {
         if self.layer_group.is_some() {
             backend.end_composite_group()?;
         }
+        backend.semantic_owner(None)?;
         drawn
     }
 }

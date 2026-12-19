@@ -54,6 +54,17 @@ impl PyPublicationPage {
         self.0.description()
     }
 
+    fn accessibility(&self) -> super::accessibility::AccessibilityReport {
+        super::accessibility::AccessibilityReport(self.0.accessibility().clone())
+    }
+
+    fn item_node(
+        &self,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] index: usize,
+    ) -> Option<usize> {
+        self.0.item_node(index)
+    }
+
     /// Balanced operations in final paint order.
     #[getter]
     fn items(&self, py: Python<'_>) -> PyResult<Py<PyTuple>> {

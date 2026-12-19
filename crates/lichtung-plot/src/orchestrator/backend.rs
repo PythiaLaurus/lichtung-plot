@@ -23,6 +23,7 @@ mod paint;
 mod viewport;
 
 pub(crate) struct TextReplayPlan {
+    pub(crate) semantics: crate::output::accessibility::capture::Plan,
     pick_cuts: Vec<paint::ReplayCut>,
     pub(crate) layout_texts: std::sync::Arc<LayoutTexts>,
     calls: Vec<PlannedCall>,
@@ -173,7 +174,7 @@ impl TextReplayPlan {
             PlannedCall::Fixed(content) => backend.draw_fixed_content(content)?,
             PlannedCall::BeginNativeView(view) => backend.begin_native_view(*view)?,
             PlannedCall::Viewport(calls) => Self::replay_calls(calls, backend)?,
-            PlannedCall::Noop => {}
+            PlannedCall::Semantic(_) | PlannedCall::Noop => {}
             PlannedCall::DeferredPlacement => unreachable!("deferred call in frozen plan"),
             PlannedCall::BeginCompositeGroup {
                 opacity,
@@ -235,6 +236,7 @@ impl TextReplayPlan {
     reason = "CanonicalVectorPath is recorded inline during draw planning"
 )]
 enum PlannedCall {
+    Semantic(Option<Box<crate::output::accessibility::capture::Owner>>),
     BeginLayer(String),
     BeginLayerWithRole(String, LayerRole),
     EndLayer,
@@ -293,8 +295,14 @@ impl PlannedCall {
     fn emit_svg<S: crate::render::svg_backend::SvgSink>(
         &self,
         serializer: &mut crate::render::svg_backend::SvgSerializer<S>,
+        semantics: &mut crate::output::accessibility::capture::Plan,
     ) -> Result<(), Error> {
         match self {
+            // These owners only occur inside body batches. Record their
+            // positions even inside a recursively placed native viewport.
+            Self::Semantic(owner) => {
+                semantics.event(serializer.paint_offsets()[3], owner.as_deref())?;
+            }
             Self::BeginLayer(name) => serializer.begin_layer(name)?,
             Self::BeginLayerWithRole(name, role) => {
                 serializer.begin_layer_with_role(name, *role)?;
@@ -326,7 +334,7 @@ impl PlannedCall {
             Self::Viewport(calls) => {
                 for call in calls {
                     crate::operation::check()?;
-                    call.emit_svg(serializer)?;
+                    call.emit_svg(serializer, semantics)?;
                 }
             }
             Self::BeginCompositeGroup {
@@ -570,6 +578,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
             Some(fonts) => fonts,
             None => self.verifier.retain_fonts().map_err(Error::from)?,
         };
+        let mut semantics = crate::output::accessibility::capture::Plan::default();
         let mut pick_cuts = Vec::new();
         let picking = self.final_stage.capture_picking;
         let svg = crate::render::svg_backend::SvgStorage::prepare(
@@ -586,6 +595,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
                     serializer,
                     report.as_ref().map(crate::layout::LayoutReport::viewport),
                     picking.then_some(&mut pick_cuts),
+                    &mut semantics,
                 )?;
                 if let Some(report) = &mut report {
                     report.accept_paint(batches, &self.paint_clips)?;
@@ -606,6 +616,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
         let mut layout_texts = self.layout_texts;
         layout_texts.set_scopes(self.layout_scopes.into());
         Ok(TextReplayPlan {
+            semantics,
             pick_cuts,
             layout_texts: std::sync::Arc::new(layout_texts),
             calls,
@@ -669,6 +680,15 @@ pub(crate) fn capture_calls(
 }
 
 impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
+    fn semantic_owner(
+        &mut self,
+        owner: Option<crate::output::accessibility::capture::Owner>,
+    ) -> Result<(), Error> {
+        self.reserve_call()?;
+        self.calls.push(PlannedCall::Semantic(owner.map(Box::new)));
+        Ok(())
+    }
+
     fn draw_fixed_content(
         &mut self,
         content: &crate::composition::PlacedContent,

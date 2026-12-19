@@ -2386,6 +2386,16 @@ impl PyCanvasOwner {
         Self::update(slf, |canvas| canvas.clear_row_track(index))
     }
 
+    fn get_alt_text(&self) -> PyResult<Option<values::PyText>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(native.get_alt_text().map(Into::into))
+    }
+
+    fn alt_text(slf: &Bound<'_, Self>, text: &Bound<'_, PyAny>) -> PyResult<()> {
+        let text = values::text_value(text)?;
+        Self::update(slf, |canvas| Ok(canvas.alt_text(text)))
+    }
+
     fn get_title(&self) -> PyResult<Option<values::PyText>> {
         Ok(native_snapshot(self.native.as_ref())?
             .get_title()

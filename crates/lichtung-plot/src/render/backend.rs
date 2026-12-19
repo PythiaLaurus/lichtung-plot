@@ -693,6 +693,14 @@ pub trait Backend {
         Ok(())
     }
 
+    /// Open or close a logical owner within one closed paint batch.
+    fn semantic_owner(
+        &mut self,
+        _owner: Option<crate::output::accessibility::capture::Owner>,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
     /// Begin a semantic batch in the actual native capture.
     #[doc(hidden)]
     fn begin_paint_batch(

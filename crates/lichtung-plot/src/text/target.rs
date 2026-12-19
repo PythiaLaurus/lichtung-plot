@@ -398,6 +398,19 @@ impl LayoutTexts {
         self.scopes = scopes;
     }
 
+    /// The accepted placement and the captured command share the same
+    /// immutable payload, including when two labels have identical content.
+    pub(crate) fn placed_slots(
+        &self,
+    ) -> impl Iterator<Item = (&CanonicalPlannedText, &LayoutTextSlot)> {
+        self.entries
+            .iter()
+            .filter_map(|((_, slot), (selected, _))| match selected {
+                SelectedText::Placed(text) => Some((text, slot)),
+                SelectedText::Hidden(_) => None,
+            })
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
     }

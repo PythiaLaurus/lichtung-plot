@@ -321,6 +321,7 @@ pub(super) fn permits(kind: PlotKind, name: &str) -> bool {
                 | "input"
                 | "theme"
                 | "default_theme"
+                | "alt_text"
                 | "title"
                 | "subtitle"
                 | "caption"

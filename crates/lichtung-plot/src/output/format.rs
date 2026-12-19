@@ -47,6 +47,7 @@ pub enum Graphics {
 pub struct Format {
     pub(crate) encoding: Encoding,
     preserve_text: Option<bool>,
+    pub(super) tagged: Option<bool>,
     pub(super) text: Option<PdfText>,
     pub(super) metadata: Option<std::sync::Arc<DocumentMetadata>>,
     pub(super) compression_level: Option<u32>,
@@ -141,6 +142,7 @@ impl Format {
         Self {
             encoding: Encoding::Svg,
             preserve_text: None,
+            tagged: None,
             text: None,
             metadata: None,
             compression_level: None,
@@ -172,6 +174,12 @@ impl Format {
     /// Select outlines (default) or searchable PDF text with embedded fonts.
     pub const fn text(mut self, text: PdfText) -> Self {
         self.text = Some(text);
+        self
+    }
+
+    /// Associate the painted page with its logical document structure.
+    pub const fn tagged(mut self, tagged: bool) -> Self {
+        self.tagged = Some(tagged);
         self
     }
 
@@ -303,6 +311,9 @@ impl Format {
     pub fn validate(&self) -> Result<()> {
         if self.text.is_some() && self.encoding != Encoding::Pdf {
             return Err(Error::Data("text requires PDF".into()));
+        }
+        if self.tagged.is_some() && self.encoding != Encoding::Pdf {
+            return Err(Error::Data("tagged requires PDF".into()));
         }
         if let Some(metadata) = &self.metadata {
             if self.encoding != Encoding::Pdf {

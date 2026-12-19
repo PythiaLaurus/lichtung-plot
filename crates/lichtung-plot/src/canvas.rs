@@ -1670,6 +1670,7 @@ pub struct Canvas {
     legend_composition: LegendComposition,
     legend_content: crate::guides::LegendContent,
     root_size: crate::layout::RootRequest,
+    alt_text: crate::Text,
     title: crate::Text,
     subtitle: crate::Text,
     // Parent defaults apply only to embedded Plot prose, never Canvas root headings.
@@ -2835,6 +2836,7 @@ impl Canvas {
             legend_composition: LegendComposition::Combined,
             legend_content: crate::guides::LegendContent::default(),
             root_size: crate::layout::RootRequest::Natural,
+            alt_text: crate::Text::UNSET,
             title: crate::Text::UNSET,
             subtitle: crate::Text::UNSET,
             panel_title_alignment: None,
@@ -4910,6 +4912,20 @@ impl Canvas {
             width, height, unit,
         )?);
         Ok(self)
+    }
+
+    /// Replace the author’s alternative description without adding visible text.
+    /// The description is read in logical order and does not affect layout.
+    #[must_use]
+    pub fn alt_text(mut self, text: impl Into<crate::Text>) -> Self {
+        self.alt_text = text.into();
+        self
+    }
+
+    /// Borrow the complete author declaration, including an explicit empty description.
+    #[must_use]
+    pub fn get_alt_text(&self) -> Option<&crate::Text> {
+        self.alt_text.provided()
     }
 
     /// Borrow the authored `title` declaration, excluding automatic defaults.
@@ -10541,6 +10557,13 @@ impl<'a> FreePanelBackend<'a> {
 }
 
 impl Backend for FreePanelBackend<'_> {
+    fn semantic_owner(
+        &mut self,
+        owner: Option<crate::output::accessibility::capture::Owner>,
+    ) -> Result<(), Error> {
+        self.inner.semantic_owner(owner)
+    }
+
     fn draw_fixed_content(
         &mut self,
         content: &crate::composition::PlacedContent,

@@ -37,6 +37,7 @@ macro_rules! forward {
         }
     };
 }
+forward!(alt_text(text: impl Into<Text>));
 forward!(title(text: impl Into<Text>));
 forward!(subtitle(text: impl Into<Text>));
 forward!(caption(text: impl Into<Text>));
@@ -888,6 +889,7 @@ impl PlotAdapter<'_, kind::Raincloud> {
 }
 
 impl<K: kind::Marker> PlotAdapter<'_, K> {
+    text_getter!(get_alt_text);
     text_getter!(get_title);
     text_getter!(get_subtitle);
     text_getter!(get_caption);

@@ -8,6 +8,7 @@ mod support;
 
 use support::{fixture_values, tempdir};
 
+mod accessibility;
 mod destinations;
 mod devices;
 mod multiformat;

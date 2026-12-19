@@ -1093,6 +1093,18 @@ impl PyComposite {
         crate::owner::publication::save_with(slf.as_any(), path, format, kwargs)
     }
 
+    /// Return the static image selected by the notebook's MIME filters.
+    #[pyo3(signature=(include=None,exclude=None))]
+    fn _repr_mimebundle_<'py>(
+        slf: &Bound<'py, Self>,
+        include: Option<&Bound<'py, PyAny>>,
+        exclude: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        slf.py()
+            .import("lichtung_plot._display")?
+            .call_method1("mime_bundle", (slf, include, exclude))
+    }
+
     #[pyo3(signature=(format, **kwargs))]
     fn encode<'py>(
         slf: &Bound<'py, Self>,

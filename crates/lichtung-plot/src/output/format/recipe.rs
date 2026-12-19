@@ -90,6 +90,7 @@ fn device_fields(encoding: Encoding) -> Vec<grammar::Field> {
                 fields.push(grammar::optional::<bool>("preserve_text"));
                 fields.push(grammar::optional::<bool>("emit_element_ids"));
             } else {
+                fields.push(grammar::optional::<bool>("tagged"));
                 fields.push(grammar::optional::<PdfText>("text"));
                 fields.push(grammar::optional::<super::DocumentMetadata>("metadata"));
             }
@@ -223,6 +224,9 @@ impl Encode for Format {
         }
         if let Some(text) = self.text {
             fields.insert("text", text.encode());
+        }
+        if let Some(tagged) = self.tagged {
+            fields.insert("tagged", tagged.encode());
         }
         if let Some(metadata) = &self.metadata {
             fields.insert("metadata", metadata.encode());
@@ -407,6 +411,10 @@ impl Codec for Format {
             text: fields
                 .get("text")
                 .map(|item| PdfText::decode(item, None))
+                .transpose()?,
+            tagged: fields
+                .get("tagged")
+                .map(|item| bool::decode(item, None))
                 .transpose()?,
             metadata: fields
                 .get("metadata")

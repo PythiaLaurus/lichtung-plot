@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+from typing import Iterable, TYPE_CHECKING, Literal
 
 from . import _native
 
@@ -16,6 +16,12 @@ if TYPE_CHECKING:
 class _SinglePublication:
     __slots__ = ()
     _owner: _native._PlotOwner | _native._FacetedOwner | _native._CanvasOwner
+
+    def _repr_mimebundle_(
+        self, include: Iterable[str] | None = None, exclude: Iterable[str] | None = None,
+    ) -> tuple[dict[str, str | bytes], dict[str, dict[str, object]]]:
+        from ._display import mime_bundle
+        return mime_bundle(self, include, exclude)
 
     def svg(
         self, path: PathInput, *, preserve_text: bool = False, emit_element_ids: bool = False,
@@ -88,14 +94,14 @@ class _SinglePublication:
         )
 
     def pdf(
-        self, path: PathInput, *, text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None,
+        self, path: PathInput, *, text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None, tagged: bool | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
         region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, matte: OpaqueColor | Color | None = None,
         cancel: CancelToken | None = None,
     ) -> Output:
         """Write a PDF with outlined glyphs and return the frozen figure."""
-        return self.save_with(path, "pdf", text=text, metadata=metadata, graphics=graphics, raster_dpi=raster_dpi,
+        return self.save_with(path, "pdf", text=text, metadata=metadata, tagged=tagged, graphics=graphics, raster_dpi=raster_dpi,
                               region=region, pad=pad, transparent=transparent,
                               matte=matte, cancel=cancel)
 

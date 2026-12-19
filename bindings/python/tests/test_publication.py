@@ -292,3 +292,37 @@ def test_photographic_devices_validate_alpha_and_document_capabilities(tmp_path)
     assert jpg.read_bytes() == out.encode("jpeg", quality=92, matte=white, scale=1)
     out.webp(tmp_path / "stamp", lossless=True, scale=1)
     assert (tmp_path / "stamp.webp").read_bytes() == a.encode("webp", lossless=True)
+
+
+def test_notebook_filters_before_layout_and_uses_one_frozen_figure():
+    from lichtung_plot.output import mime_bundle
+
+    calls = []
+
+    def tick(context):
+        calls.append(context.index)
+        return context.format_builtin()
+
+    plot = lp.line(x=[1, 2, 3], y=[4, 3, 7]).size(480, 320)
+    plot.alt_text("Rain at both stations").x_tick_format(lp.NumericFormat.value_function(tick))
+    plain, meta = plot._repr_mimebundle_(include=["text/plain", "image/png"], exclude=["image/png"])
+    assert set(plain) == {"text/plain"} and not meta and not calls
+    assert plot._repr_mimebundle_(include=["text/html"]) == ({}, {})
+    out = plot.render()
+    expected = calls.copy()
+    assert expected
+    calls.clear()
+    data, meta = plot._repr_mimebundle_()
+    assert calls == expected
+    assert set(data) == {"image/svg+xml", "text/plain"}
+    assert data["image/svg+xml"] == out.encode("svg").decode("utf-8")
+    assert meta["image/svg+xml"]["width"] == 480
+    assert data["text/plain"] == meta["image/svg+xml"]["alt"] == "Rain at both stations"
+    for frozen in (out, badge()):
+        data, meta = mime_bundle(frozen, ["image/png"], png_scale=2)
+        assert data == {"image/png": frozen.encode("png", scale=2)}
+        assert meta["image/png"]["width"] == frozen.width
+        assert frozen._repr_mimebundle_(include=["image/png"])[0] == {
+            "image/png": frozen.encode("png", scale=1)
+        }
+    assert calls == expected

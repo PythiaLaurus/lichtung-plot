@@ -862,6 +862,50 @@ This also works for `facet_series` and portable `facet_map` draws. Function
 draws cannot supply portable styles. Insets, floating components and routed
 legend placements also limit recipe export.
 
+### Describe a figure and inspect reading order
+
+Use `alt_text(str_or_text)` on a plot or canvas to describe what readers should
+notice. `get_alt_text()` returns the author's `Text`, or `None`. For a faceted
+plot, describe the group on the plot. For a separate `Faceted` collection,
+describe its source plots or the enclosing canvas.
+
+```python
+import lichtung_plot as lp
+
+plot = lp.scatter(x=[1, 2, 3], y=[2, 1, 4]).title("Daily rates")
+output = plot.alt_text("Rates dip on day two and peak on day three.").render()
+report = output.accessibility()
+print(report.root.label, report.root.alt_text)
+nodes = report.nodes
+for index in report.root.children:
+    print(nodes[index].role, nodes[index].label)
+```
+
+The read-only `AccessibilityReport` in `lichtung_plot.output` comes from this
+render. Its `nodes` tuple is indexed by occurrence; follow each node's
+`children` indices for reading order. Use `report.cell_headers(index)` for
+the header indices of a table cell. A node's `issue` flags known gaps such
+as an unlabelled image. `omitted_markers` counts scatter markers represented
+in aggregate. With `render_with_results().output`, series summaries give each
+requested result domain's shape, group and statistic, including histogram
+`bin_stat`. Domain sizes can overlap and should not be added as row counts.
+
+`output.publication_page().accessibility()` reads the same report.
+For each index in `page.items`, `page.item_node(index)` returns the owning
+node index or `None` for operations without a semantic owner.
+
+To carry that description into a publication, use the same frozen output:
+
+```python
+output.svg("rates.svg")
+output.pdf("rates.pdf", tagged=True, text="embedded")
+```
+
+In the SVG, a reader can follow the references to the title and description.
+The PDF has a structure tree for reading order and selectable text. You can
+request either feature separately. Review the exported PDF with your target
+reader before making a PDF/UA conformance claim.
+
 ### Send a figure to a file or a stream
 
 `preflight()` validates a configuration. `render()` freezes one scene. Direct

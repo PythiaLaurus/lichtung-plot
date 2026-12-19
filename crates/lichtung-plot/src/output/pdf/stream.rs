@@ -23,6 +23,7 @@ use crate::{
 impl Default for Stream {
     fn default() -> Self {
         Self {
+            tags: super::structure::StreamTags::default(),
             content: Content::new(),
             resources: Inventory::default(),
             initial: Affine2D::identity(),
@@ -32,6 +33,7 @@ impl Default for Stream {
 }
 
 pub(super) struct Stream {
+    pub(super) tags: super::structure::StreamTags,
     pub(super) content: Content,
     pub(super) resources: Inventory,
     // Patterns refer to the initial user space of their enclosing stream.
@@ -297,7 +299,7 @@ impl Stream {
     ) -> Result<()> {
         let [xx, yx, xy, yy, tx, ty] = css_to_pt;
         self.initial = Affine2D::matrix(xx, yx, xy, yy, tx, ty)?;
-        self.items(doc, page.items(), clip)
+        self.items(doc, page.items(), clip, doc.tags.is_some())
     }
 
     fn items<'a>(
@@ -305,10 +307,11 @@ impl Stream {
         doc: &mut Document,
         items: impl Iterator<Item = PublicationItem<'a>>,
         clip: Rect,
+        tagged: bool,
     ) -> Result<()> {
         let mut transform = Affine2D::identity();
         let mut stack = Vec::new();
-        for item in items {
+        for (index, item) in items.enumerate() {
             crate::operation::checkpoint()?;
             match item {
                 PublicationItem::PushTransform(local) => {
@@ -331,10 +334,13 @@ impl Stream {
                         stack.push(Scope::Graphics(transform));
                         self.content.save_state();
                     } else {
-                        let group = Self {
+                        let mut group = Self {
                             to_page: self.to_page,
                             ..Self::default()
                         };
+                        if tagged {
+                            group.tags.form = Some(doc.id()?);
+                        }
                         stack.push(Scope::Group(Box::new(Group {
                             parent: std::mem::replace(self, group),
                             opacity,
@@ -367,7 +373,20 @@ impl Stream {
                         self.content.restore_state();
                     }
                 },
-                item => self.mark(doc, &item, transform, clip)?,
+                item => {
+                    if tagged {
+                        doc.tags.as_mut().expect("page structure").begin(
+                            doc.structure.as_mut().expect("document structure"),
+                            &mut self.tags,
+                            index,
+                            &mut self.content,
+                        )?;
+                    }
+                    self.mark(doc, &item, transform, clip)?;
+                    if tagged {
+                        self.content.end_marked_content();
+                    }
+                }
             }
         }
         if !stack.is_empty() {

@@ -35,7 +35,7 @@ pub(crate) enum Command {
 #[derive(Default)]
 pub(crate) struct Commands {
     counts: [usize; 4],
-    pub(super) buffers: [Vec<(usize, Command)>; 4],
+    pub(in crate::output) buffers: [Vec<(usize, Command)>; 4],
 }
 
 impl Commands {

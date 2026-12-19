@@ -69,7 +69,7 @@ impl Stream {
                     .then(Affine2D::translate(tile.origin.0, tile.origin.1)?)?;
                 cell.to_page = local.then(transform)?.then(self.to_page)?;
                 let bounds = Rect::new(0., 0., tile.size.0, tile.size.1)?;
-                cell.items(doc, tile.items(), bounds)?;
+                cell.items(doc, tile.items(), bounds, false)?;
                 (tile.size, local)
             }
             _ => unreachable!("only repeating paints have a cell"),

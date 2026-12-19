@@ -92,6 +92,7 @@ impl<'py> Kwargs<'_, 'py> {
             "compression_level",
             "text",
             "metadata",
+            "tagged",
             "graphics",
             "raster_dpi",
             "dpi",
@@ -222,6 +223,9 @@ impl<'py> Kwargs<'_, 'py> {
         )?;
         if let Some(mode) = self.value::<String>("text")? {
             format = format.text(mode.parse().map_err(crate::native_error)?);
+        }
+        if let Some(value) = self.value::<bool>("tagged")? {
+            format = format.tagged(value);
         }
         if let Some(meta) = self.get("metadata")? {
             let value = meta.extract::<PyRef<'_, crate::output::document::PyDocumentMetadata>>()?;

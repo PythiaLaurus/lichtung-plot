@@ -551,3 +551,53 @@ fn rgba_is_headerless_straight_and_keeps_raw_suffix() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn semantic_publication_links_the_current_labels_to_real_content() -> Result<()> {
+    use crate::{output::PdfText, Plot};
+    let source = Plot::drawing()
+        .size(280, 160)
+        .title("Heading <α>")
+        .alt_text("A & B");
+    let out = source.render()?;
+    for preserve in [false, true] {
+        let bytes = out.encode(Format::svg().preserve_text(preserve))?;
+        let svg = std::str::from_utf8(&bytes).unwrap();
+        let tree = roxmltree::Document::parse(svg).unwrap();
+        let root = tree.root_element();
+        for (attr, tag, text) in [
+            ("aria-labelledby", "title", "Heading <α>"),
+            ("aria-describedby", "desc", "A & B"),
+        ] {
+            let id = root.attribute(attr).unwrap();
+            let mut matches = tree
+                .descendants()
+                .filter(|node| node.attribute("id") == Some(id));
+            let element = matches.next().unwrap();
+            assert!(element.has_tag_name(tag));
+            assert_eq!(element.text(), Some(text));
+            assert!(matches.next().is_none());
+        }
+    }
+    let plain = out.encode(Format::pdf())?;
+    assert!(!String::from_utf8_lossy(&plain).contains("/StructTreeRoot"));
+    for text in [PdfText::Outline, PdfText::Embedded] {
+        let tagged = out.encode(Format::pdf().tagged(true).text(text))?;
+        let file = String::from_utf8_lossy(&tagged);
+        for entry in [
+            "/StructTreeRoot",
+            "/ParentTree",
+            "/StructParents",
+            "/H1",
+            "/Figure",
+            "/Alt",
+            "/MCID",
+            "BDC",
+            "EMC",
+        ] {
+            assert!(file.contains(entry), "missing {entry}");
+        }
+    }
+    assert!(out.encode(Format::svg().tagged(false)).is_err());
+    Ok(())
+}

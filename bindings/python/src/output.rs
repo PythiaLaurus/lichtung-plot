@@ -1,5 +1,6 @@
 //! Frozen outputs publish through the renderer without retaining Python owners.
 
+mod accessibility;
 pub(crate) mod document;
 pub(crate) mod page;
 pub(crate) mod pixels;
@@ -135,6 +136,10 @@ impl PyOutput {
 
 #[pymethods]
 impl PyOutput {
+    fn accessibility(&self) -> accessibility::AccessibilityReport {
+        accessibility::AccessibilityReport(self.native.accessibility().clone())
+    }
+
     /// Read this frozen page without repeating layout, shaping or formatting.
     fn publication_page(&self, py: Python<'_>) -> PyResult<page::PyPublicationPage> {
         let output = self.native.clone();
@@ -192,6 +197,18 @@ impl PyOutput {
         kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
     ) -> PyResult<PyOutput> {
         crate::owner::publication::save_with(slf.as_any(), path, format, kwargs)
+    }
+
+    /// Return the static image selected by the notebook's MIME filters.
+    #[pyo3(signature=(include=None,exclude=None))]
+    fn _repr_mimebundle_<'py>(
+        slf: &Bound<'py, Self>,
+        include: Option<&Bound<'py, PyAny>>,
+        exclude: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        slf.py()
+            .import("lichtung_plot._display")?
+            .call_method1("mime_bundle", (slf, include, exclude))
     }
 
     #[pyo3(signature=(format, **kwargs))]
@@ -466,6 +483,7 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<document::PyDocumentMetadata>()?;
     module.add_class::<PyPhysicalSize>()?;
     module.add_class::<PyOutput>()?;
+    accessibility::register(module)?;
     page::register(module)?;
     module.add_class::<region::PyExportRegion>()?;
     pixels::register(module)

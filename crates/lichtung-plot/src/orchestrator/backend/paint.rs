@@ -442,9 +442,14 @@ fn batch_geometry(calls: &[PlannedCall], viewport: Rect) -> Result<(InkExtent, V
     Ok((ink, clips))
 }
 
-fn emit_calls(calls: &[PlannedCall], serializer: &mut SvgSerializer<CountBuffer>) -> Result<()> {
+fn emit_calls(
+    calls: &[PlannedCall],
+    serializer: &mut SvgSerializer<CountBuffer>,
+    semantics: &mut crate::output::accessibility::capture::Plan,
+) -> Result<()> {
     for call in calls {
-        call.emit_svg(serializer)?;
+        crate::operation::check()?;
+        call.emit_svg(serializer, semantics)?;
     }
     Ok(())
 }
@@ -459,9 +464,10 @@ pub(super) fn emit(
     serializer: &mut SvgSerializer<CountBuffer>,
     viewport: Option<Rect>,
     mut cuts: Option<&mut Vec<ReplayCut>>,
+    semantics: &mut crate::output::accessibility::capture::Plan,
 ) -> Result<Vec<PaintBatch>> {
     let Some(viewport) = viewport else {
-        emit_calls(calls, serializer)?;
+        emit_calls(calls, serializer, semantics)?;
         return Ok(Vec::new());
     };
     let mut batches = Vec::new();
@@ -475,7 +481,7 @@ pub(super) fn emit(
         }
         let before = serializer.paint_offsets();
         let batch_calls = &calls[capture.start..capture.end];
-        emit_calls(batch_calls, serializer)?;
+        emit_calls(batch_calls, serializer, semantics)?;
         cursor = capture.end;
         if serializer.paint_scope_depth() != 0 {
             return Err(Error::Render(

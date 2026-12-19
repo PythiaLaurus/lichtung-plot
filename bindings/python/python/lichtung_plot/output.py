@@ -13,6 +13,9 @@ from ._native import (
     DocumentMetadata,
     ExportRegion,
     PixelBuffer,
+    AccessibilityReport,
+    AccessibilityNode,
+    AccessibilitySummary,
     PublicationPage,
     PublicationFont,
     PublicationImage,
@@ -33,6 +36,7 @@ from ._native import (
     PublicationImageItem,
     PublicationGlyphRun,
 )
+from ._display import mime_bundle as mime_bundle
 from .layout import Insets as _Insets, Rect as _Rect, RectRef as _RectRef
 
 PathVerb: _TypeAlias = (
@@ -92,6 +96,7 @@ class PublicationDevice(_Protocol):
 
 
 __all__ = [
+    "mime_bundle",
     "DeviceCapabilities", "DeviceWriter", "DeviceTarget", "DeviceSession",
     "JobInfo", "PageInfo", "PointFrame", "PageSnapshot", "Pages", "PdfBookmark", "PublicationDevice", "PublicationJob",
     "DocumentMetadata",
@@ -107,6 +112,9 @@ __all__ = [
     "PathVerb",
     "PublicationItem",
     "PublicationPaint",
+    "AccessibilityReport",
+    "AccessibilityNode",
+    "AccessibilitySummary",
     "PublicationPage",
     "PublicationFont",
     "PublicationImage",

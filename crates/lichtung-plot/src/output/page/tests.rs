@@ -171,13 +171,20 @@ fn composition_interleaves_pixels_and_retained_glyphs_without_formatting_again()
     let mut images = Vec::new();
     let mut glyph = false;
     let mut marker = false;
-    for item in page.items() {
+    for (index, item) in page.items().enumerate() {
+        let node = page
+            .item_node(index)
+            .and_then(|i| page.accessibility().node(i));
         match item {
-            PublicationItem::Image { rect, sampling, .. } => images.push((rect.left(), sampling)),
+            PublicationItem::Image { rect, sampling, .. } => {
+                assert_eq!(node.unwrap().placement(), Some(images.len()));
+                images.push((rect.left(), sampling));
+            }
             PublicationItem::Fill { path, .. }
                 if path.verbs().any(|v| matches!(v, PathVerb::Arc(_))) =>
             {
                 assert_eq!(images.len(), 1);
+                assert_eq!(node.unwrap().omitted_markers(), 2);
                 marker = true;
             }
             PublicationItem::GlyphRun {
@@ -186,6 +193,7 @@ fn composition_interleaves_pixels_and_retained_glyphs_without_formatting_again()
                 glyphs,
                 ..
             } => {
+                assert_eq!(node.unwrap().label(), Some("AΩ"));
                 assert!(page
                     .fonts()
                     .iter()
@@ -468,5 +476,22 @@ fn rotated_frame_and_both_decorations_surround_the_glyphs() -> Result<()> {
         }
     }
     assert_eq!(marks, ["frame", "glyphs", "rule", "rule"]);
+    Ok(())
+}
+
+#[test]
+fn transparent_pages_keep_logical_indices_when_paper_is_omitted() -> Result<()> {
+    let out = Plot::drawing().title("Heading").render()?;
+    let ordinary = out.publication_page()?;
+    let transparent = out.device_page(true)?;
+    let owners = |p: &PublicationPage| {
+        p.items()
+            .enumerate()
+            .filter_map(|(i, _)| p.item_node(i))
+            .collect::<Vec<_>>()
+    };
+    assert!(ordinary.items().len() > transparent.items().len());
+    assert!(!owners(&ordinary).is_empty());
+    assert_eq!(owners(&ordinary), owners(&transparent));
     Ok(())
 }

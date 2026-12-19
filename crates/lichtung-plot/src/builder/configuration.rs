@@ -391,6 +391,20 @@ impl<K: crate::kind::Marker> Plot<K> {
         self
     }
 
+    /// Replace the author’s alternative description without adding visible text.
+    /// The description is read in logical order and does not affect layout.
+    #[must_use]
+    pub fn alt_text(mut self, text: impl Into<crate::Text>) -> Self {
+        self.description.alt_text = text.into();
+        self
+    }
+
+    /// Borrow the complete author declaration, including an explicit empty description.
+    #[must_use]
+    pub fn get_alt_text(&self) -> Option<&crate::Text> {
+        self.description.alt_text.provided()
+    }
+
     /// Set the chart title.
     ///
     /// Plain strings replace content while retaining existing appearance and layout

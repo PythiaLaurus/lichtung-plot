@@ -1829,6 +1829,13 @@ pub(crate) fn build_marker_css(
 }
 
 impl Backend for PrimaryOverrideBackend<'_> {
+    fn semantic_owner(
+        &mut self,
+        owner: Option<crate::output::accessibility::capture::Owner>,
+    ) -> Result<()> {
+        self.inner.semantic_owner(owner)
+    }
+
     fn report_repels(&mut self, labels: &crate::plots::point_labels::PlacedLabels) -> Result<()> {
         labels.report(self.source, self.ctx)
     }

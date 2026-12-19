@@ -3379,6 +3379,10 @@ not take `matte`. Device names are `jpeg`, `webp` and `tiff`; paths with
 
 PDF accepts `text="outline"` (default) or `text="embedded"` in
 `output.image_options`. The corresponding `composite` flag is `--text`.
+Set `tagged=true` in PDF `image_options` or `pages_options` to write
+the logical structure. The `composite` flag is `--tagged`. An authored
+`alt_text` is part of the full plot or canvas declaration. It accepts
+the same content forms as a title and stays separate from file metadata.
 For PDF, `output.image_options.metadata` accepts optional strings `title`,
 `author`, `subject` and `creator`, an array of `keywords` and an optional
 `creation_time` using the existing exact timestamp record. These properties

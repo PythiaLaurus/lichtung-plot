@@ -4,6 +4,8 @@ mod metadata;
 mod outline;
 mod path;
 mod stream;
+mod structure;
+use structure::{PageTags, Structure};
 #[rustfmt::skip]
 mod writer;
 
@@ -32,6 +34,8 @@ struct Document {
     dpi: Option<f64>,
     fonts: Option<embed::Fonts>,
     page_number: usize,
+    structure: Option<Structure>,
+    tags: Option<PageTags>,
     pdf: Pdf,
     next: i32,
     states: HashMap<(u64, BlendMode), Ref>,
@@ -71,10 +75,15 @@ pub(super) fn encode(
         dpi: format.local_dpi(),
         fonts: (format.text == Some(PdfText::Embedded)).then(embed::Fonts::default),
         page_number: 0,
+        structure: None,
+        tags: None,
         next: 3,
         states: HashMap::new(),
     };
     doc.pdf.set_version(1, 7);
+    if format.tagged.unwrap_or(false) {
+        doc.structure = Some(Structure::new(&mut doc.next)?);
+    }
     let outline = (!bookmarks.is_empty()).then(|| doc.id()).transpose()?;
     let metadata = format
         .metadata
@@ -84,6 +93,10 @@ pub(super) fn encode(
     {
         let mut catalog = doc.pdf.catalog(CATALOG);
         catalog.pages(PAGES);
+        if let Some(tree) = &doc.structure {
+            catalog.pair(Name(b"StructTreeRoot"), tree.root);
+            catalog.mark_info().marked(true);
+        }
         if let Some(id) = metadata {
             catalog.metadata(id);
         }
@@ -102,6 +115,9 @@ pub(super) fn encode(
     }
     if let Some(root) = outline {
         doc.outline(root, bookmarks, &pages)?;
+    }
+    if let Some(tree) = doc.structure.take() {
+        tree.write(&mut doc)?;
     }
     if let Some(fonts) = doc.fonts.take() {
         fonts.write(&mut doc)?;
@@ -147,9 +163,16 @@ impl Document {
     }
 
     fn form(&mut self, inner: Stream, bounds: [f64; 4]) -> Result<Ref> {
-        let id = self.id()?;
+        let id = if let Some(id) = inner.tags.form {
+            id
+        } else {
+            self.id()?
+        };
         let stream = inner.content.finish();
         let mut form = self.pdf.form_xobject(id, data(stream.as_slice())?);
+        if let Some(key) = inner.tags.key {
+            form.struct_parents(key);
+        }
         form.insert(Name(b"BBox")).array().items(bounds);
         form.insert(Name(b"Matrix"))
             .array()
@@ -174,7 +197,15 @@ impl Document {
                 "PDF page must be between 3 and 14400 points per side".into(),
             ));
         }
+        let page_id = if self.structure.is_some() {
+            Some(self.id()?)
+        } else {
+            None
+        };
         let mut stream = Stream::default();
+        if page_id.is_some() {
+            stream.content.begin_marked_content(Name(b"Artifact"));
+        }
         if let Some(matte) = format.matte {
             stream.color(self, matte.into(), false)?;
             stream.content.op("re").operands([x, y, width, height]);
@@ -195,12 +226,18 @@ impl Document {
                 stream.content.fill_even_odd().restore_state();
             }
         }
+        if page_id.is_some() {
+            stream.content.end_marked_content();
+        }
         if let Some(clip) = frame.clip_css_px {
             if format.graphics == Some(super::Graphics::VectorOnly) {
                 super::page::validate_vector(output, plan, format.encoding)
                     .map_err(|e| e.with_prefix("PDF"))?;
             }
             let page = output.device_page(format.transparent)?;
+            if let (Some(tree), Some(id)) = (&mut self.structure, page_id) {
+                self.tags = Some(PageTags::prepare(&page, id, tree, &mut self.next)?);
+            }
             stream
                 .content
                 .save_state()
@@ -216,12 +253,29 @@ impl Document {
             stream.paint(self, &page, clip, frame.css_to_pt)?;
             stream.content.restore_state();
         }
-        let id = self.id()?;
+        let id = if let Some(page_id) = page_id {
+            let tags = if let Some(tags) = self.tags.take() {
+                tags
+            } else {
+                PageTags::blank(
+                    page_id,
+                    self.structure.as_mut().expect("tagged document"),
+                    &mut self.next,
+                )?
+            };
+            tags.write(self)?;
+            page_id
+        } else {
+            self.id()?
+        };
         let contents = self.id()?;
         let bytes = stream.content.finish();
         self.pdf.stream(contents, data(bytes.as_slice())?).finish();
         let mut page = self.pdf.page(id);
         page.parent(PAGES).contents(contents);
+        if let Some(key) = stream.tags.key {
+            page.struct_parents(key);
+        }
         for key in [Name(b"MediaBox"), Name(b"CropBox")] {
             page.insert(key).array().items(frame.page_box);
         }

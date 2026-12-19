@@ -3122,6 +3122,9 @@
               },
               "type": "array"
             },
+            "alt_text": {
+              "$ref": "#/$defs/TextContent"
+            },
             "auto_panel_tags": {
               "$ref": "#/$defs/PanelTagSequence"
             },
@@ -13372,6 +13375,9 @@
             },
             "region": {
               "$ref": "#/$defs/ExportRegion"
+            },
+            "tagged": {
+              "$ref": "#/$defs/bool"
             },
             "text": {
               "$ref": "#/$defs/PdfText"
@@ -48373,6 +48379,9 @@
           },
           "type": "array"
         },
+        "alt_text": {
+          "$ref": "#/$defs/TextContent"
+        },
         "aspect": {
           "oneOf": [
             {
@@ -70116,6 +70125,9 @@
                     },
                     "region": {
                       "$ref": "#/$defs/ExportRegion"
+                    },
+                    "tagged": {
+                      "$ref": "#/$defs/bool"
                     },
                     "text": {
                       "$ref": "#/$defs/PdfText"
