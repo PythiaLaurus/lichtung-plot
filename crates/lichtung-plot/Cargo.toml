@@ -38,6 +38,7 @@ base64.workspace = true
 data-url.workspace = true
 svgtypes.workspace = true
 kurbo.workspace = true
+emfsdk.workspace = true
 toml_edit.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true

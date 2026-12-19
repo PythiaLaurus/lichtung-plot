@@ -3366,6 +3366,7 @@ class Recipe:
         exif: bytes | None = None, xmp: str | None = None,
         alpha: bool | None = None, icc: bytes | None = None, ratio: float | None = None,
         layers: Literal["merged", "native"] | None = None,
+        units_per_inch: int | None = None,
         device: FormatName | None = None, text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None, tagged: bool | None = None,
         emit_element_ids: bool | None = None, compression_level: int | None = None,
         preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None,

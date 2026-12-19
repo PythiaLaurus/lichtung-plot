@@ -7,6 +7,8 @@ mod images;
 pub(super) use images::ImageMetadata;
 pub(crate) use images::{Avif, Jp2};
 pub use images::{AvifChroma, AvifCollectionOptions, AvifOptions, Jp2Options};
+mod metafile;
+pub use metafile::{EmfOptions, MetafileText, WmfOptions};
 mod document;
 pub use document::{DocumentMetadata, PdfOptions, PictOptions, PrintOptions, PrintText};
 mod continuous;
@@ -33,6 +35,8 @@ pub(crate) enum Encoding {
     Gif,
     Rgba,
     Pdf,
+    Emf(MetafileText),
+    Wmf(MetafileText, u16),
     Pict,
     Ps,
     Eps,
@@ -80,6 +84,23 @@ pub struct Format {
     pub(crate) matte: Option<OpaqueColor>,
 }
 
+impl Encoding {
+    fn is_vector(self) -> bool {
+        matches!(
+            self,
+            Self::Svg
+                | Self::Svgz
+                | Self::Html
+                | Self::Pdf
+                | Self::Pict
+                | Self::Ps
+                | Self::Eps
+                | Self::Emf(_)
+                | Self::Wmf(..)
+        )
+    }
+}
+
 impl Format {
     /// Infer a currently supported single-image encoder from a filename's
     /// conventional suffix, independently of the actual output destination.
@@ -95,7 +116,7 @@ impl Format {
             })
     }
 
-    fn devices() -> [Self; 19] {
+    fn devices() -> [Self; 21] {
         [
             Self::svg(),
             Self::svgz(),
@@ -103,6 +124,8 @@ impl Format {
             Self::rgba(),
             Self::png(),
             Self::pdf(),
+            Self::emf(),
+            Self::wmf(),
             Self::pict(),
             Self::ps(),
             Self::eps(),
@@ -202,6 +225,20 @@ impl Format {
     pub const fn psd() -> Self {
         let mut format = Self::svg();
         format.encoding = Encoding::Psd(Psd::DEFAULT);
+        format
+    }
+
+    /// Enhanced Metafile on a 0.01 mm virtual device.
+    pub const fn emf() -> Self {
+        let mut format = Self::svg();
+        format.encoding = Encoding::Emf(MetafileText::Outline);
+        format
+    }
+
+    /// Placeable Windows Metafile with 1440 logical units per inch.
+    pub const fn wmf() -> Self {
+        let mut format = Self::svg();
+        format.encoding = Encoding::Wmf(MetafileText::Outline, 1440);
         format
     }
 
@@ -374,6 +411,8 @@ impl Format {
             Encoding::Ps => &[".ps"],
             Encoding::Eps => &[".eps"],
             Encoding::Gif => &[".gif"],
+            Encoding::Emf(_) => &[".emf"],
+            Encoding::Wmf(..) => &[".wmf"],
             Encoding::Pict => &[".pict"],
             Encoding::Png => &[".png"],
             Encoding::Bmp(_) => &[".bmp"],
@@ -402,6 +441,8 @@ impl Format {
             Encoding::Jp2(_) => "image/jp2",
             Encoding::Ps | Encoding::Eps => "application/postscript",
             Encoding::Gif => "image/gif",
+            Encoding::Emf(_) => "image/emf",
+            Encoding::Wmf(..) => "image/wmf",
             Encoding::Pict => "image/x-pict",
             Encoding::Png => "image/png",
             Encoding::Jpeg(_) => "image/jpeg",
@@ -414,12 +455,7 @@ impl Format {
         }
     }
 
-    /// Validate compatibility of the options with the chosen native device.
-    pub fn validate(&self) -> Result<()> {
-        self.validate_images()?;
-        if let Some(gif) = &self.gif {
-            gif.validate(self.matte)?;
-        }
+    fn validate_vector_options(&self, vector: bool) -> Result<()> {
         if self.print_text.is_some() && !matches!(self.encoding, Encoding::Ps | Encoding::Eps) {
             return Err(Error::Data("print_text requires PS or EPS".into()));
         }
@@ -436,12 +472,33 @@ impl Format {
             metadata.validate()?;
         }
         let svg = matches!(self.encoding, Encoding::Svg | Encoding::Svgz);
-        let vector = svg
-            || self.encoding == Encoding::Html
-            || matches!(
-                self.encoding,
-                Encoding::Pdf | Encoding::Pict | Encoding::Ps | Encoding::Eps
-            );
+        if matches!(self.encoding, Encoding::Wmf(_, 0)) {
+            return Err(Error::Data(
+                "WMF units_per_inch must be in 1..=65535".into(),
+            ));
+        }
+        if !vector && (self.graphics.is_some() || self.raster_dpi.is_some()) {
+            return Err(Error::Data(
+                "graphics and raster_dpi require a vector device".into(),
+            ));
+        }
+        if self.emit_element_ids.is_some() && !svg {
+            return Err(Error::Data("emit_element_ids requires SVG or SVGZ".into()));
+        }
+        if self.preserve_text.is_some() && !svg {
+            return Err(Error::Data("preserve_text requires SVG or SVGZ".into()));
+        }
+        Ok(())
+    }
+
+    /// Validate compatibility of the options with the chosen native device.
+    pub fn validate(&self) -> Result<()> {
+        self.validate_images()?;
+        if let Some(gif) = &self.gif {
+            gif.validate(self.matte)?;
+        }
+        let vector = self.encoding.is_vector();
+        self.validate_vector_options(vector)?;
         if let Some(level) = self.compression_level {
             if self.encoding != Encoding::Svgz || level > 9 {
                 return Err(Error::Data(
@@ -465,17 +522,6 @@ impl Format {
         }
         if self.compression.is_some() && self.encoding != Encoding::Png {
             return Err(Error::Data("PNG compression requires Format::png()".into()));
-        }
-        if !vector && (self.graphics.is_some() || self.raster_dpi.is_some()) {
-            return Err(Error::Data(
-                "graphics and raster_dpi require a vector device".into(),
-            ));
-        }
-        if self.emit_element_ids.is_some() && !svg {
-            return Err(Error::Data("emit_element_ids requires SVG or SVGZ".into()));
-        }
-        if self.preserve_text.is_some() && !svg {
-            return Err(Error::Data("preserve_text requires SVG or SVGZ".into()));
         }
         if let Some(sizing) = self.sizing {
             if vector {

@@ -13,8 +13,8 @@ use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{
     continuous::quality, AvifChroma, BmpDepth, Encoding, Format, Gif, GifDither, GifPalette,
-    Graphics, OpaqueColor, PdfText, PngCompression, PngSizing, Ppm, PpmEncoding, PpmTransfer,
-    PrintText, Psd, PsdCompression, PsdLayers, SgiCompression, TiffCompression, Webp,
+    Graphics, MetafileText, OpaqueColor, PdfText, PngCompression, PngSizing, Ppm, PpmEncoding,
+    PpmTransfer, PrintText, Psd, PsdCompression, PsdLayers, SgiCompression, TiffCompression, Webp,
 };
 
 choice!(GifDither {None=>"none", FloydSteinberg=>"floyd_steinberg"});
@@ -62,6 +62,7 @@ impl Codec for GifPalette {
 }
 
 choice!(TiffCompression {None=>"none",Deflate=>"deflate",Lzw=>"lzw"});
+choice!(MetafileText {Outline=>"outline"});
 choice!(PrintText {Outline=>"outline",Embedded=>"embedded"});
 choice!(AvifChroma {Yuv444=>"444",Yuv422=>"422",Yuv420=>"420",Yuv400=>"400"});
 choice!(PdfText {Outline=>"outline",Embedded=>"embedded"});
@@ -87,6 +88,7 @@ macro_rules! parse_choice {
 
 parse_choice!(
     AvifChroma,
+    MetafileText,
     PrintText,
     GifDither,
     GifPalette,
@@ -106,6 +108,30 @@ const SIZING_FIELDS: &[grammar::Field] = &[
     grammar::optional::<u32>("width"),
     grammar::optional::<u32>("height"),
 ];
+fn vector_fields(encoding: Encoding, fields: &mut Vec<grammar::Field>) {
+    fields.push(grammar::optional::<Graphics>("graphics"));
+    fields.push(grammar::optional::<f64>("raster_dpi"));
+    if matches!(encoding, Encoding::Svg | Encoding::Svgz) {
+        fields.push(grammar::optional::<bool>("preserve_text"));
+        fields.push(grammar::optional::<bool>("emit_element_ids"));
+    } else if matches!(encoding, Encoding::Emf(_) | Encoding::Wmf(..)) {
+        fields.push(grammar::optional::<MetafileText>("text"));
+        if matches!(encoding, Encoding::Wmf(..)) {
+            fields.push(grammar::custom(
+                "units_per_inch",
+                false,
+                |_| serde_json::json!({"type":"integer","minimum":1,"maximum":65535}),
+            ));
+        }
+    } else if encoding == Encoding::Pdf {
+        fields.push(grammar::optional::<bool>("tagged"));
+        fields.push(grammar::optional::<PdfText>("text"));
+        fields.push(grammar::optional::<super::DocumentMetadata>("metadata"));
+    } else if matches!(encoding, Encoding::Ps | Encoding::Eps) {
+        fields.push(grammar::optional::<PrintText>("text"));
+    }
+}
+
 // A missing device can be supplied by the destination at execution.
 // Each alternative admits exactly its own fields, including its compression vocabulary.
 fn device_fields(encoding: Encoding, pages: bool) -> Vec<grammar::Field> {
@@ -141,39 +167,15 @@ fn device_fields(encoding: Encoding, pages: bool) -> Vec<grammar::Field> {
             _ => grammar::custom("compression", false, |_| grammar::literal(false)),
         });
     }
-    match encoding {
-        Encoding::Html
-        | Encoding::Svg
-        | Encoding::Svgz
-        | Encoding::Pdf
-        | Encoding::Pict
-        | Encoding::Ps
-        | Encoding::Eps => {
-            fields.push(grammar::optional::<Graphics>("graphics"));
-            fields.push(grammar::optional::<f64>("raster_dpi"));
-            if matches!(encoding, Encoding::Svg | Encoding::Svgz) {
-                fields.push(grammar::optional::<bool>("preserve_text"));
-                fields.push(grammar::optional::<bool>("emit_element_ids"));
-            } else if encoding == Encoding::Pdf {
-                fields.push(grammar::optional::<bool>("tagged"));
-                fields.push(grammar::optional::<PdfText>("text"));
-                fields.push(grammar::optional::<super::DocumentMetadata>("metadata"));
-            } else if matches!(encoding, Encoding::Ps | Encoding::Eps) {
-                fields.push(grammar::optional::<PrintText>("text"));
-            }
-        }
-        _ => {
-            fields.extend_from_slice(SIZING_FIELDS);
-            if matches!(
-                encoding,
-                Encoding::Gif
-                    | Encoding::Rgba
-                    | Encoding::Sgi(_)
-                    | Encoding::Ppm(_)
-                    | Encoding::Jp2(_)
-            ) {
-                fields.retain(|f| f.name != "dpi");
-            }
+    if encoding.is_vector() {
+        vector_fields(encoding, &mut fields);
+    } else {
+        fields.extend_from_slice(SIZING_FIELDS);
+        if matches!(
+            encoding,
+            Encoding::Gif | Encoding::Rgba | Encoding::Sgi(_) | Encoding::Ppm(_) | Encoding::Jp2(_)
+        ) {
+            fields.retain(|f| f.name != "dpi");
         }
     }
     match encoding {
@@ -286,7 +288,7 @@ impl Encode for Format {
                 fields.insert("quality", i64::from(q).into());
             }
             Encoding::Avif(_) | Encoding::Jp2(_) => {
-                images::encode(&mut fields, self.encoding, self.image_metadata.as_deref())
+                images::encode(&mut fields, self.encoding, self.image_metadata.as_deref());
             }
             Encoding::Webp(webp) => {
                 fields.insert("lossless", webp.lossless.into());
@@ -311,6 +313,12 @@ impl Encode for Format {
             Encoding::Psd(psd) => {
                 fields.insert("layers", psd.layers.encode());
                 fields.insert("compression", psd.compression.encode());
+            }
+            Encoding::Emf(text) | Encoding::Wmf(text, _) => {
+                fields.insert("text", text.encode());
+                if let Encoding::Wmf(_, units) = self.encoding {
+                    fields.insert("units_per_inch", i64::from(units).into());
+                }
             }
             Encoding::Sgi(compression) => {
                 fields.insert("compression", compression.encode());
@@ -393,6 +401,12 @@ fn decode_encoding(device: Encoding, fields: &dyn TableLike) -> Result<Encoding>
                 .transpose()?,
         }),
         Encoding::Tiff(mode) => Encoding::Tiff(field(fields, "compression", Some(mode))?),
+        Encoding::Emf(text) => Encoding::Emf(field(fields, "text", Some(text))?),
+        Encoding::Wmf(text, units) => Encoding::Wmf(
+            field(fields, "text", Some(text))?,
+            u16::try_from(field(fields, "units_per_inch", Some(u32::from(units)))?)
+                .map_err(|_| invalid("WMF units_per_inch must be in 1..=65535"))?,
+        ),
         Encoding::Bmp(_) if fields.get("bit_depth").is_some() => {
             Encoding::Bmp(match field::<u32>(fields, "bit_depth", None)? {
                 24 => BmpDepth::Rgb24,
@@ -544,7 +558,7 @@ impl Format {
                 .transpose()?,
             text: fields
                 .get("text")
-                .filter(|_| !matches!(encoding, Encoding::Ps | Encoding::Eps))
+                .filter(|_| encoding == Encoding::Pdf)
                 .map(|item| PdfText::decode(item, None))
                 .transpose()?,
             tagged: fields

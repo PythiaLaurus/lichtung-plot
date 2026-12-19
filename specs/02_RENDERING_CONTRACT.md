@@ -1761,6 +1761,25 @@ selects the irreversible 9/7 transform with a finite target compression
 ratio greater than one. Lossy coding can also change opacity. JP2 uses
 enumerated sRGB unless an ICC profile is supplied. It rejects DPI.
 
+### Windows metafiles
+
+`Format::emf()` writes Enhanced Metafile (`.emf`, `image/emf`) on a
+0.01 mm grid with signed 32-bit coordinates. `Format::wmf()` writes
+placeable WMF (`.wmf`, `image/wmf`). Both map 96 CSS pixels to one inch
+and outline glyphs. EMF can retain Bézier curves and geometric pens.
+WMF expands strokes into filled outlines and approximates curves with
+line segments.
+
+WMF rounds coordinates to signed 16-bit logical units. The frame must
+span 1–32767 units per axis. Lowering `WmfOptions::units_per_inch`
+from 1440 accommodates larger pages at reduced precision. Coordinates
+outside the grid fail publication.
+
+Mixed output uses local bitmaps for images and sampled paint. Background-
+dependent paint includes the underlying marks. Partial alpha over an
+unknown background requires an opaque matte. Local sampling defaults to
+300 DPI. Vector-only output rejects marks requiring bitmaps.
+
 ### QuickDraw pictures
 
 `Format::pict()` writes a standalone PICT v2 file (`.pict`, `image/x-pict`).

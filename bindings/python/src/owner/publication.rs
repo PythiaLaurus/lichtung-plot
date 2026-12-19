@@ -117,6 +117,7 @@ impl<'py> Kwargs<'_, 'py> {
             "quality",
             "lossless",
             "layers",
+            "units_per_inch",
             "bit_depth",
             "encoding",
             "maxval",
@@ -246,11 +247,7 @@ impl<'py> Kwargs<'_, 'py> {
         Ok(options.into())
     }
 
-    fn device_format(&self, name: &str) -> PyResult<Format> {
-        use lichtung_plot::output::{
-            BmpOptions, JpegOptions, PpmOptions, SgiOptions, TiffOptions, WebpOptions,
-        };
-
+    fn validate_device_fields(&self, name: &str) -> PyResult<()> {
         for (option, device) in [
             ("palette", "gif"),
             ("dither", "gif"),
@@ -265,6 +262,7 @@ impl<'py> Kwargs<'_, 'py> {
             ("xmp", "avif"),
             ("ratio", "jp2"),
             ("layers", "psd"),
+            ("units_per_inch", "wmf"),
             ("bit_depth", "bmp"),
             ("encoding", "ppm"),
             ("maxval", "ppm"),
@@ -274,6 +272,15 @@ impl<'py> Kwargs<'_, 'py> {
                 return Err(crate::data_error(format!("{option} requires {device}")));
             }
         }
+        Ok(())
+    }
+
+    fn device_format(&self, name: &str) -> PyResult<Format> {
+        use lichtung_plot::output::{
+            BmpOptions, JpegOptions, PpmOptions, SgiOptions, TiffOptions, WebpOptions,
+        };
+
+        self.validate_device_fields(name)?;
         if matches!(name, "avif" | "jp2") {
             return self.modern_image(name);
         }
@@ -359,6 +366,10 @@ impl<'py> Kwargs<'_, 'py> {
             "ps" => Ok(Format::ps()),
             "eps" => Ok(Format::eps()),
             "pdf" => Ok(Format::pdf()),
+            "emf" => Ok(Format::emf()),
+            "wmf" => Ok(lichtung_plot::output::WmfOptions::default()
+                .units_per_inch(self.number("units_per_inch")?.unwrap_or(1440))
+                .into()),
             "pict" => Ok(Format::pict()),
             _ => Err(crate::data_error(format!(
                 "unsupported publication format {name:?}"
@@ -376,6 +387,11 @@ impl<'py> Kwargs<'_, 'py> {
         )?;
         if let Some(mode) = self.value::<String>("text")? {
             format = match name {
+                "emf" | "wmf" => {
+                    mode.parse::<lichtung_plot::output::MetafileText>()
+                        .map_err(crate::native_error)?;
+                    format
+                }
                 "ps" | "eps" => format.print_text(mode.parse().map_err(crate::native_error)?),
                 _ => format.text(mode.parse().map_err(crate::native_error)?),
             };

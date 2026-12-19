@@ -59,10 +59,41 @@ impl Source for Composite {
     }
 }
 
+fn encode_svg(output: &Output, format: &Format) -> Result<Arc<[u8]>> {
+    let scene = output.scene();
+    let frame = format.region.resolve(scene)?;
+    if format.graphics == Some(super::Graphics::VectorOnly) {
+        super::page::validate_vector(output, frame, format.encoding)
+            .map_err(|e| e.with_prefix("SVG page 1"))?;
+    }
+    let anchors = Anchors::default();
+    let svg = ReplayPolicy {
+        ids: format.emit_element_ids.unwrap_or(false).then_some(&anchors),
+        ..ReplayPolicy::new(!format.retains_text())
+    };
+    let bytes = scene.publication_svg(
+        frame,
+        svg,
+        format.transparent,
+        format.matte,
+        None,
+        format.local_dpi(),
+    )?;
+    let bytes = crate::render::svg_backend::description::describe(bytes, output.accessibility())?;
+    if format.encoding == Encoding::Html {
+        super::html::document(&bytes, output)
+    } else if format.encoding == Encoding::Svgz {
+        svgz::encode(&bytes, format.compression_level)
+    } else {
+        Ok(bytes)
+    }
+}
+
 fn encode(output: &Output, format: &Format, default: PngSizing) -> Result<Arc<[u8]>> {
     operation::phase(OperationPhase::Write)?;
     let scene = output.scene();
     match format.encoding {
+        Encoding::Emf(_) | Encoding::Wmf(..) => super::metafile::encode(output, format),
         Encoding::Pict => {
             super::pict::encode(output, format).map_err(|e| e.with_prefix("PICT page 1"))
         }
@@ -70,35 +101,7 @@ fn encode(output: &Output, format: &Format, default: PngSizing) -> Result<Arc<[u
             super::postscript::encode(std::slice::from_ref(output), format)
         }
         Encoding::Pdf => super::pdf::encode(std::slice::from_ref(output), format, &[]),
-        Encoding::Html | Encoding::Svg | Encoding::Svgz => {
-            let frame = format.region.resolve(scene)?;
-            if format.graphics == Some(super::Graphics::VectorOnly) {
-                super::page::validate_vector(output, frame, format.encoding)
-                    .map_err(|e| e.with_prefix("SVG page 1"))?;
-            }
-            let anchors = Anchors::default();
-            let svg = ReplayPolicy {
-                ids: format.emit_element_ids.unwrap_or(false).then_some(&anchors),
-                ..ReplayPolicy::new(!format.retains_text())
-            };
-            let bytes = scene.publication_svg(
-                frame,
-                svg,
-                format.transparent,
-                format.matte,
-                None,
-                format.local_dpi(),
-            )?;
-            let bytes =
-                crate::render::svg_backend::description::describe(bytes, output.accessibility())?;
-            if format.encoding == Encoding::Html {
-                super::html::document(&bytes, output)
-            } else if format.encoding == Encoding::Svgz {
-                svgz::encode(&bytes, format.compression_level)
-            } else {
-                Ok(bytes)
-            }
-        }
+        Encoding::Html | Encoding::Svg | Encoding::Svgz => encode_svg(output, format),
         Encoding::Rgba => {
             let pixels = scene.pixels(&format.pixel_options(PngSizing::Source), None)?;
             operation::checkpoint()?;

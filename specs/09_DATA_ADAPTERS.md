@@ -3313,6 +3313,23 @@ and `--icc FILE`. AVIF also accepts `--quality`, `--dpi`, `--avif-speed`,
 `--avif-exif FILE` and `--avif-xmp FILE`. Supply binary ICC and Exif
 files and UTF-8 XMP. Use `--jp2-ratio N` for lossy JP2.
 
+For Windows metafiles, use `device="emf"` or `device="wmf"` in
+`output.image_options`, or infer the device from `.emf` or `.wmf`.
+Both accept the vector `graphics` and `raster_dpi` options and only
+`text="outline"` (the default). WMF alone accepts `units_per_inch`
+(integer 1–65535, default 1440; `composite --units-per-inch`).
+This sets the coordinate grid independently of local image sampling.
+
+For example, add these tables to a plot recipe to halve the WMF grid density:
+
+```toml
+[output]
+image = "wide.wmf"
+
+[output.image_options]
+units_per_inch = 720
+```
+
 Use `device="ps"` for PostScript or `device="eps"` for a single
 encapsulated figure in `output.image_options`. The suffixes `.ps` and
 `.eps` also select these devices. Both accept the vector `graphics` and

@@ -54,6 +54,7 @@ base64 = "0.22.1"
 data-url = "0.3.2"
 svgtypes = "0.16.1"
 kurbo = "0.13.1"
+emfsdk = { version = "0.2.0", default-features = false }
 toml_edit = "0.25.21"
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 chrono-tz = "0.10.4"

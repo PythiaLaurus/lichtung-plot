@@ -663,3 +663,39 @@ fn postscript_recipe_selects_the_same_device_and_validates_local_sampling() -> R
     }
     Ok(())
 }
+
+#[test]
+fn metafiles_sample_deferred_fields_at_the_requested_local_density() -> Result<()> {
+    use emfsdk::{emf::EmfRecordData, wmf::WmfRecordData, Metafile};
+    let out = strip()?;
+    for format in [Format::emf(), Format::wmf()] {
+        let err = out
+            .encode(format.clone().graphics(Graphics::VectorOnly))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("detector") && err.contains("pixel field"),
+            "{err}"
+        );
+        let data = out.encode(format.raster_dpi(192.))?;
+        let mut sizes = vec![];
+        match Metafile::from_bytes_strict(&data).unwrap() {
+            Metafile::Emf(file) => {
+                for r in file.records {
+                    if let EmfRecordData::StretchDiBits(d) = r.parse_data().unwrap() {
+                        sizes.push((d.source.width, d.source.height));
+                    }
+                }
+            }
+            Metafile::Wmf(file) => {
+                for r in file.records {
+                    if let WmfRecordData::StretchDib(d) = r.parse_data().unwrap() {
+                        sizes.push((i32::from(d.src_width), i32::from(d.src_height)));
+                    }
+                }
+            }
+        }
+        assert_eq!(sizes, [(192, 96)]);
+    }
+    Ok(())
+}

@@ -1030,6 +1030,20 @@ orientation absent or 1. Use `dpi` to generate Exif density or supply
 your own `exif` separately. `pasp=(4, 3)` records positive horizontal
 and vertical pixel spacings independently of DPI.
 
+### Windows metafiles
+
+```python
+import lichtung_plot as lp
+
+plot = lp.line(x=[1., 2., 3.], y=[4., 8., 5.])
+emf = plot.encode("emf", text="outline")
+plot.save_with("wide.wmf", "wmf", units_per_inch=720)
+```
+
+Both devices draw glyph outlines. For a WMF grid overflow, reduce
+`units_per_inch` (default 1440) or use EMF. A lower value rounds positions
+more coarsely. Use `graphics="vector_only"` to reject local bitmaps.
+
 ### QuickDraw PICT
 
 ```python

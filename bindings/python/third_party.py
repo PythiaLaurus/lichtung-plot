@@ -151,6 +151,21 @@ def generate(project: Path, cargo_about: str) -> dict[str, bytes]:
                 for filename in ("vendor/COPYING", "vendor/PATENTS"):
                     data = archive.extractfile(prefix + filename).read()
                     add(data, f"libwebp-sys 0.9.6 / {filename}", [key])
+        elif key in (("emfsdk", "0.2.0"), ("emfsdk-derive", "0.2.0")):
+            # Both published workspace members omit the repository-root MIT text.
+            revision = "0a815bebf8c0b15a51badf6e3103f5ac45e58f5a"
+            with tarfile.open(cached) as archive:
+                prefix = f"{key[0]}-{key[1]}/"
+                vcs = json.load(archive.extractfile(prefix + ".cargo_vcs_info.json"))
+                manifest = tomllib.loads(archive.extractfile(prefix + "Cargo.toml").read().decode())
+                if (vcs["git"]["sha1"] != revision
+                        or manifest["package"]["license"] != "MIT OR Apache-2.0"):
+                    raise ValueError(f"review upstream license supplement for {key}")
+            upstream = (project / "licenses/upstream/emfsdk-0.2.0-LICENSE-MIT").read_bytes()
+            if digest(upstream) != "7aa2790bf2195e534d12f9af7534f0a0606dad594eb13111f22b97618ab059db":
+                raise ValueError("unverified emfsdk upstream license")
+            add(upstream, f"{key[0]} 0.2.0 / upstream LICENSE-MIT at {revision}", [key])
+            found = True
         elif key == ("flatbuffers", "25.12.19"):
             # Published Rust archive omits Google's repository-root LICENSE.
             # Retain that exact upstream text and every packaged Rust header.

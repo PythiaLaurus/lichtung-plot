@@ -4,6 +4,7 @@ pub(crate) mod accessibility;
 mod device;
 mod format;
 mod html;
+mod metafile;
 mod packbits;
 mod page;
 mod pages;
@@ -27,10 +28,10 @@ pub use device::{
     PublicationDevice, PublicationJob,
 };
 pub use format::{
-    AvifChroma, AvifCollectionOptions, AvifOptions, BmpOptions, DocumentMetadata, Format,
-    GifDither, GifOptions, GifPalette, Graphics, Jp2Options, JpegOptions, PdfOptions, PictOptions,
-    PpmOptions, PpmTransfer, PrintOptions, PrintText, PsdCompression, PsdOptions, SgiCompression,
-    SgiOptions, TiffCompression, TiffOptions, WebpOptions,
+    AvifChroma, AvifCollectionOptions, AvifOptions, BmpOptions, DocumentMetadata, EmfOptions,
+    Format, GifDither, GifOptions, GifPalette, Graphics, Jp2Options, JpegOptions, MetafileText,
+    PdfOptions, PictOptions, PpmOptions, PpmTransfer, PrintOptions, PrintText, PsdCompression,
+    PsdOptions, SgiCompression, SgiOptions, TiffCompression, TiffOptions, WebpOptions, WmfOptions,
 };
 pub(crate) use page::capture::{Command, Commands};
 pub use page::{

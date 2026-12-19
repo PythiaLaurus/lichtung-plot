@@ -40,8 +40,8 @@ Image sampling:
   --image-rendering MODE   auto (default), crisp-edges
 
 Whole-image options:
-  -o, --output PATH         Required .svg, .svgz/.svg.gz, .pdf, .ps, .eps, .pict, .png, .jpg/.jpeg,
-                            .webp, .gif, .avif, .jp2, .tif/.tiff, .bmp, .ppm, .psd, .sgi or .rgba/.raw
+  -o, --output PATH         Required .svg, .svgz/.svg.gz, .html/.htm, .pdf, .ps, .eps, .pict, .png, .jpg/.jpeg,
+                            .webp, .gif, .avif, .jp2, .tif/.tiff, .bmp, .emf, .wmf, .ppm, .psd, .sgi or .rgba/.raw
   --expand-canvas          Expand for actual visible overlay ink
   --preserve-text          SVG/SVGZ text instead of outlines
   --emit-element-ids       Identify named drawing groups in SVG/SVGZ
@@ -75,6 +75,7 @@ Whole-image options:
   --ppm-transfer MODE      bt709 (default) or srgb
   --psd-layers MODE        merged (default) or native
   --psd-compression MODE   none or rle (default)
+  --units-per-inch N       WMF logical units per inch (default 1440)
   --sgi-compression MODE   none (default) or rle
   --png-compression LEVEL  none, fast, balanced (default), high
 ";
@@ -215,6 +216,7 @@ struct Publication {
     ppm_maxval: Option<u32>,
     ppm_transfer: Option<PpmTransfer>,
     sgi_compression: Option<SgiCompression>,
+    units_per_inch: Option<u16>,
     psd_layers: Option<String>,
     psd_compression: Option<PsdCompression>,
     svg: SvgSettings,
@@ -290,11 +292,29 @@ impl Publication {
             "--tiff-compression" => once(&mut self.tiff_compression, args.value(option)?, option)?,
             "--psd-compression" => once(&mut self.psd_compression, args.value(option)?, option)?,
             "--psd-layers" => once(&mut self.psd_layers, args.text(option)?, option)?,
+            "--units-per-inch" => once(&mut self.units_per_inch, args.value(option)?, option)?,
             "--sgi-compression" => once(&mut self.sgi_compression, args.value(option)?, option)?,
             "--png-compression" => once(&mut self.compression, args.value(option)?, option)?,
             _ => return self.images.option(option, args),
         }
         Ok(true)
+    }
+
+    fn gif(&self) -> Format {
+        let mut options = GifOptions::default();
+        if let Some(palette) = &self.gif_palette {
+            options = options.palette(palette.clone());
+        }
+        if let Some(mode) = self.gif_dither {
+            options = options.dither(mode);
+        }
+        if let Some(k) = self.gif_threshold {
+            options = options.threshold(k);
+        }
+        if let Some(comment) = &self.gif_comment {
+            options = options.comment(comment);
+        }
+        options.into()
     }
 
     fn device(&self, destination: &std::path::Path) -> Result<Format> {
@@ -313,6 +333,7 @@ impl Publication {
             (self.bmp_bit_depth.is_some(), ".bmp"),
             (ppm, ".ppm"),
             (self.sgi_compression.is_some(), ".sgi"),
+            (self.units_per_inch.is_some(), ".wmf"),
             (
                 self.psd_layers.is_some() || self.psd_compression.is_some(),
                 ".psd",
@@ -348,20 +369,7 @@ impl Publication {
             return Ok(WebpOptions::default().lossless(true).into());
         }
         if format.suffix() == ".gif" {
-            let mut options = GifOptions::default();
-            if let Some(palette) = &self.gif_palette {
-                options = options.palette(palette.clone());
-            }
-            if let Some(mode) = self.gif_dither {
-                options = options.dither(mode);
-            }
-            if let Some(k) = self.gif_threshold {
-                options = options.threshold(k);
-            }
-            if let Some(comment) = &self.gif_comment {
-                options = options.comment(comment);
-            }
-            return Ok(options.into());
+            return Ok(self.gif());
         }
         if let Some(mode) = self.tiff_compression {
             return Ok(TiffOptions::default().compression(mode).into());
@@ -381,6 +389,11 @@ impl Publication {
             };
             return Ok(options
                 .compression(self.psd_compression.unwrap_or_default())
+                .into());
+        }
+        if let Some(units) = self.units_per_inch {
+            return Ok(lichtung_plot::output::WmfOptions::default()
+                .units_per_inch(units)
                 .into());
         }
         if let Some(compression) = self.sgi_compression {
@@ -416,6 +429,10 @@ impl Publication {
         }
         if let Some(text) = &self.text {
             format = match format.suffix() {
+                ".emf" | ".wmf" => {
+                    text.parse::<lichtung_plot::output::MetafileText>()?;
+                    format
+                }
                 ".ps" | ".eps" => format.print_text(text.parse()?),
                 _ => format.text(text.parse()?),
             };

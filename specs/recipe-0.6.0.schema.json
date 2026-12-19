@@ -13448,6 +13448,79 @@
               "const": false
             },
             "device": {
+              "const": "emf"
+            },
+            "graphics": {
+              "$ref": "#/$defs/Graphics"
+            },
+            "matte": {
+              "$ref": "#/$defs/Option_OpaqueColor"
+            },
+            "pad": {
+              "$ref": "#/$defs/Padding"
+            },
+            "raster_dpi": {
+              "$ref": "#/$defs/f64"
+            },
+            "region": {
+              "$ref": "#/$defs/ExportRegion"
+            },
+            "text": {
+              "$ref": "#/$defs/MetafileText"
+            },
+            "transparent": {
+              "$ref": "#/$defs/bool"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "compression": {
+              "const": false
+            },
+            "device": {
+              "const": "wmf"
+            },
+            "graphics": {
+              "$ref": "#/$defs/Graphics"
+            },
+            "matte": {
+              "$ref": "#/$defs/Option_OpaqueColor"
+            },
+            "pad": {
+              "$ref": "#/$defs/Padding"
+            },
+            "raster_dpi": {
+              "$ref": "#/$defs/f64"
+            },
+            "region": {
+              "$ref": "#/$defs/ExportRegion"
+            },
+            "text": {
+              "$ref": "#/$defs/MetafileText"
+            },
+            "transparent": {
+              "$ref": "#/$defs/bool"
+            },
+            "units_per_inch": {
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "compression": {
+              "const": false
+            },
+            "device": {
               "const": "pict"
             },
             "graphics": {
@@ -21165,6 +21238,11 @@
           ],
           "type": "object"
         }
+      ]
+    },
+    "MetafileText": {
+      "enum": [
+        "outline"
       ]
     },
     "MountedAxes": {

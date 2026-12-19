@@ -439,3 +439,22 @@ def test_photoshop_layers_are_an_explicit_publication_choice(tmp_path):
         out.encode("psd", layers="text")
     with pytest.raises(lp.DataError):
         out.encode("tiff", layers="native")
+
+
+def test_windows_metafiles_use_physical_units_and_outlined_vectors(tmp_path):
+    line = lp.Drawing().size(96, 192).add(
+        lp.Element.rect(2, 3, 24, 32).transform("figure_px").fill(lp.Color(255, 0, 0))
+    )
+    emf = line.encode("emf", graphics="vector_only", text="outline")
+    assert emf[40:44] == b" EMF" and int.from_bytes(emf[32:36], "little") == 2540
+    target = tmp_path / "plate.wmf"
+    out = line.save_with(target, "wmf", units_per_inch=480)
+    raw = target.read_bytes()
+    assert int.from_bytes(raw[14:16], "little") == 480
+    stream = io.BytesIO()
+    out.write_to(stream, "wmf", units_per_inch=480, graphics="vector_only")
+    assert stream.getvalue() == raw
+    with pytest.raises(lp.DataError):
+        out.encode("emf", units_per_inch=72)
+    with pytest.raises(lp.DataError):
+        out.encode("wmf", units_per_inch=0)

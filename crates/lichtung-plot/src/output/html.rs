@@ -19,10 +19,10 @@ pub(super) fn document(svg: &[u8], output: &Output) -> Result<Arc<[u8]>> {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>"#;
-    const BODY: &str = r#"</title>
+    const BODY: &str = r"</title>
 <style>body{margin:0}main>svg{display:block;max-width:100%;height:auto;margin-inline:auto}</style>
 </head><body><main>
-"#;
+";
     const END: &str = "\n</main></body></html>\n";
     let root = output.accessibility().root();
     let label = root

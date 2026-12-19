@@ -108,7 +108,12 @@ fn stroke_ink(
 
     let pen_map = if matches!(
         encoding,
-        Encoding::Pdf | Encoding::Pict | Encoding::Ps | Encoding::Eps
+        Encoding::Emf(_)
+            | Encoding::Wmf(..)
+            | Encoding::Pdf
+            | Encoding::Pict
+            | Encoding::Ps
+            | Encoding::Eps
     ) {
         transform
     } else {
@@ -183,7 +188,12 @@ fn check_image(
         format!("deferred pixel field ({})", image.mime_type())
     } else if matches!(
         encoding,
-        Encoding::Pdf | Encoding::Pict | Encoding::Ps | Encoding::Eps
+        Encoding::Emf(_)
+            | Encoding::Wmf(..)
+            | Encoding::Pdf
+            | Encoding::Pict
+            | Encoding::Ps
+            | Encoding::Eps
     ) && image.mime_type() == "image/svg+xml"
     {
         "rendering of an external SVG asset".to_owned()
