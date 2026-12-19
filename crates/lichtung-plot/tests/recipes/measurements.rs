@@ -432,3 +432,28 @@ input.columns={binding="data",variables={indices=[2,0]}}
     full.build_with(&memory)?;
     Ok(())
 }
+
+#[test]
+fn rebinding_a_wavelength_column_keeps_the_relation_on_its_display_axis() -> Result<()> {
+    let relation = lichtung_plot::units::Equivalency::spectral();
+    let time = N::new("t", [0., 1.]).unit("s")?;
+    let wavelength = N::new("wavelength", [500., 600.]).unit("nm")?;
+    let plot = Plot::line(time.clone(), wavelength).y_target_unit_with("Hz", relation)?;
+    let recipe = round_trip(&plot.get_recipe()?)?;
+    assert_eq!(
+        role(&recipe, "plot.input.xy.y").equivalency(),
+        Some(relation)
+    );
+    assert_eq!(role(&recipe, "plot.input.xy.x").equivalency(), None);
+    let replace = |column: &N| recipe.build_with([("x", &time), ("y", column)]);
+    let microns = N::new("wavelength", [0.5, 0.6]).unit("µm")?;
+    let restored = replace(&microns)?;
+    let RecipeFigure::Line(ref line) = restored else {
+        panic!("line")
+    };
+    line.render()?;
+    assert_eq!(y(restored)?.get_unit(), microns.get_unit());
+    assert!(replace(&N::new("frequency", [5e14, 6e14]).unit("Hz")?).is_err());
+    assert!(replace(&N::new("untyped", [500., 600.])).is_err());
+    Ok(())
+}

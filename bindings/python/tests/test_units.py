@@ -249,7 +249,13 @@ def test_spectral_recipe_preserves_active_and_captured_relations(tmp_path):
     plot.y_ticks([(500., "green"), (600., "orange")]).y_target_unit("Hz", equivalency=relation)
     path = tmp_path / "spectrum.toml"
     plot.recipe(path)
-    rebuilt = Recipe.read(path).build(data)
+    recipe = Recipe.read(path)
+    roles = {r.role: r for b in recipe.bindings() for r in b.requirements}
+    y = roles["plot.input.xy.y"]
+    assert y.source_unit == Unit("nm") and y.observed_unit is None
+    assert y.target_unit == UnitTarget.fixed("Hz") and y.equivalency == relation
+    assert not y.observed_column_units and roles["plot.input.xy.x"].equivalency is None
+    rebuilt = recipe.build(data)
     assert rebuilt.get_y_equivalency() == relation and rebuilt.get_x_equivalency() is None
     assert rebuilt.get_y_target_unit().fixed_unit == Unit("Hz")
     frequencies = (374_740_572_500_000., 749_481_145_000_000.)

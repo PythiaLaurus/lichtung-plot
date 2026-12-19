@@ -9,7 +9,7 @@ use crate::{
     data::{BindingSelector, RawKey},
     layout::AuthoredAxisSpec,
     spec::PlotKind,
-    units::{IntoUnit, Unit, UnitTarget},
+    units::{Equivalency, IntoUnit, Unit, UnitTarget},
     NumericValues, Result,
 };
 
@@ -108,6 +108,7 @@ pub(super) fn column_record(selector: &BindingSelector, unit: Value) -> Value {
 pub(super) struct Measurements {
     source: Option<Unit>,
     target: Option<UnitTarget>,
+    equivalency: Option<Equivalency>,
     observed: Option<Unit>,
     columns: Vec<(BindingSelector, Unit)>,
 }
@@ -181,7 +182,10 @@ impl Measurements {
             actual,
             self.target.as_ref().and_then(UnitTarget::fixed_unit),
         ) {
-            actual.converter_to(target)?;
+            // A replacement has to remain an observation of the captured
+            // physical quantity. Only the separate display conversion may
+            // use the axis's explicit relation.
+            actual.converter_in(target, self.equivalency)?;
         }
         Ok(())
     }
@@ -235,6 +239,11 @@ impl BindingRequirement {
         self.reference.measurements.as_ref()?.target.as_ref()
     }
 
+    /// Relation selected for display on this role's owning axis.
+    pub fn equivalency(&self) -> Option<Equivalency> {
+        self.reference.measurements.as_ref()?.equivalency
+    }
+
     /// Unit observed on a homogeneous input at capture. Without an explicit
     /// source, replacement data must supply compatible metadata.
     pub fn observed_unit(&self) -> Option<&Unit> {
@@ -273,6 +282,7 @@ impl BindingRequirement {
             let policy = Arc::make_mut(measurements.get_or_insert_with(Arc::default));
             policy.source.clone_from(&units.source);
             policy.target.clone_from(&units.target);
+            policy.equivalency = units.equivalency;
         }
         Ok(())
     }

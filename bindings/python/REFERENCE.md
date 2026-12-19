@@ -411,6 +411,30 @@ already set in Hz retain the relation needed to recover their wavelengths,
 including after a full recipe round trip. To convert a column independently,
 pass `equivalency=spectral` to `NumericValues.converted("Hz", ...)`.
 
+Before replacing measured data, inspect the requirements for each role:
+
+```python
+from lichtung_plot import line
+from lichtung_plot.units import Equivalency, Unit
+
+plot = line(x=[500., 600.], y=[1., 2.]).x_unit("nm")
+plot.x_target_unit("Hz", equivalency=Equivalency.spectral())
+recipe = plot.get_recipe()
+roles = {r.role: r for b in recipe.bindings() for r in b.requirements}
+axis = roles["plot.input.xy.x"]
+assert axis.source_unit == Unit("nm")
+assert axis.target_unit.fixed_unit == Unit("Hz")
+assert axis.equivalency == Equivalency.spectral()
+```
+
+Here bare replacement numbers are wavelengths in nanometres. When the
+original column supplies its own unit instead, `observed_unit` records
+that fact and the replacement needs compatible metadata. You can replace
+a column in nm with a column in µm. A column in Hz would change the
+measured quantity. The spectral relation applies only to the display.
+For a group of columns, `observed_column_units` pairs each original
+selector with its measurement unit.
+
 ### Numeric and temporal rulers
 
 Pass `values=` for automatic limits, `window=` for an
