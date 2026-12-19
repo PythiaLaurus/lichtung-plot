@@ -174,10 +174,30 @@ impl Validity {
     }
 }
 
+#[derive(Debug, Clone)]
+enum Measurement {
+    Single(crate::units::Unit),
+    Columns(crate::data::VariableValues),
+}
+
+impl PartialEq for Measurement {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Single(a), Self::Single(b)) => a == b,
+            (Self::Columns(a), Self::Columns(b)) => a
+                .columns()
+                .map(NumericValues::get_unit)
+                .eq(b.columns().map(NumericValues::get_unit)),
+            _ => false,
+        }
+    }
+}
+
 /// Named nullable numeric values stored as immutable native `f64` data.
 #[derive(Debug, Clone)]
 pub struct NumericValues {
     name: Arc<str>,
+    unit: Option<Arc<Measurement>>,
     values: Arc<[f64]>,
     validity: Validity,
     field_key: Option<Arc<(RawKey, Arc<str>)>>,
@@ -185,6 +205,193 @@ pub struct NumericValues {
 }
 
 impl NumericValues {
+    /// Declare the measurement unit without rescaling the original values.
+    /// Use [`Self::converted`] to change an existing representation.
+    pub fn unit(mut self, unit: impl crate::units::IntoUnit) -> crate::Result<Self> {
+        let unit = unit.into_unit()?;
+        if self.variable_units().is_some() {
+            return Err(Error::Data(
+                "cannot replace a collection of column units with one declaration".into(),
+            ));
+        }
+        if let Some(original) = self.get_unit() {
+            if !original.same_representation(&unit) {
+                return Err(Error::Data(
+                    format!(
+                        "{} already measures {}; cannot relabel as {}",
+                        self.name(),
+                        original.expression(),
+                        unit.expression()
+                    )
+                    .into(),
+                ));
+            }
+        }
+        self.unit = Some(Arc::new(Measurement::Single(unit)));
+        Ok(self)
+    }
+
+    /// Borrow the immutable source unit, if supplied.
+    #[must_use]
+    pub fn get_unit(&self) -> Option<&crate::units::Unit> {
+        match self.unit.as_deref()? {
+            Measurement::Single(unit) => Some(unit),
+            Measurement::Columns(_) => None,
+        }
+    }
+
+    pub(crate) fn with_default_unit(&self, unit: &crate::units::Unit) -> Self {
+        let mut copy = self.clone();
+        copy.unit
+            .get_or_insert_with(|| Arc::new(Measurement::Single(unit.clone())));
+        copy
+    }
+
+    /// Record per-field metadata in the selection order of a row-major
+    /// rectangle. Values remain in their original representation until the
+    /// operation resolves a common display target.
+    #[doc(hidden)]
+    pub fn with_column_units(
+        mut self,
+        units: Vec<Option<crate::units::Unit>>,
+    ) -> crate::Result<Self> {
+        let info = self.get_source();
+        let [rows, width] = info.selected_shape() else {
+            return Err(Error::Data(
+                "column units require a rectangular source".into(),
+            ));
+        };
+        if units.len() != *width
+            || rows.checked_mul(*width) != Some(self.len())
+            || info.selected_indices().is_some_and(|v| v.len() != *width)
+            || info.selected_keys().is_some_and(|v| v.len() != *width)
+            || info.selected_names().is_some_and(|v| v.len() != *width)
+            || !self.source.is_identity()
+        {
+            return Err(Error::Data(
+                "column units must match the original selected rectangle".into(),
+            ));
+        }
+        if units.iter().all(Option::is_none) {
+            return Ok(self);
+        }
+        if let Some(Some(first)) = units.first() {
+            if units
+                .iter()
+                .all(|unit| unit.as_ref().is_some_and(|v| v.same_representation(first)))
+            {
+                return self.unit(first.clone());
+            }
+        }
+        if self.unit.is_some() {
+            return Err(Error::Data(
+                "cannot overwrite existing measurement units".into(),
+            ));
+        }
+        let columns = collect_source(units.into_iter().enumerate().map(|(i, unit)| {
+            let index = info.selected_indices().map_or(i, |indices| indices[i]);
+            let name = info
+                .field(i)
+                .map_or_else(|| index.to_string(), |(_, name)| name);
+            let values = collect_source(
+                (0..*rows).map(|row| Ok(self.get(row * width + i).expect("checked rectangle"))),
+            )?;
+            let mut column = Self::nullable(name, values);
+            if let Some(unit) = unit {
+                column = column.unit(unit)?;
+            }
+            Ok(column)
+        }))?;
+        let variables = crate::data::VariableValues::from_columns(
+            crate::recipe::collection::panel_columns(info.clone(), columns)?,
+        );
+        variables.validate()?;
+        self.unit = Some(Arc::new(Measurement::Columns(variables)));
+        Ok(self)
+    }
+
+    pub(crate) fn variable_units(&self) -> Option<&crate::data::VariableValues> {
+        match self.unit.as_deref()? {
+            Measurement::Columns(columns) => Some(columns),
+            Measurement::Single(_) => None,
+        }
+    }
+
+    fn convert_columns(
+        &self,
+        fallback: Option<&crate::units::Unit>,
+        target: &crate::units::Unit,
+        columns: &crate::data::VariableValues,
+    ) -> crate::Result<Self> {
+        let converters = collect_source(columns.columns().map(|column| {
+            let source = column.get_unit().or(fallback).ok_or_else(|| {
+                Error::Data(format!("{} has no source unit", column.name()).into())
+            })?;
+            Ok((source, source.converter_to(target)?))
+        }))?;
+        let values = collect_source(self.values.iter().enumerate().map(|(row, &value)| {
+            if !self.validity.is_valid(row) || !value.is_finite() {
+                return Ok(value);
+            }
+            let i = self.source.slot(row) % converters.len();
+            let (source, convert) = &converters[i];
+            convert.convert(value).map_err(|error| {
+                error.with_prefix(&format!(
+                    "{} slot {row}: {value} {} to {}",
+                    columns.variables()[i].values.name(),
+                    source.expression(),
+                    target.expression()
+                ))
+            })
+        }))?;
+        let mut result = self.clone();
+        result.values = values.into();
+        result.unit = Some(Arc::new(Measurement::Single(target.clone())));
+        Ok(result)
+    }
+
+    /// Convert finite measurements into a new snapshot. Nulls, nonfinite values,
+    /// source selections and field identities keep their original semantics.
+    pub fn converted(&self, target: impl crate::units::IntoUnit) -> crate::Result<Self> {
+        if let Some(columns) = self.variable_units() {
+            return self.convert_columns(None, &target.into_unit()?, columns);
+        }
+        let source = self
+            .get_unit()
+            .ok_or_else(|| Error::Data(format!("{} has no source unit", self.name()).into()))?;
+        self.convert_measurements(source, &target.into_unit()?)
+    }
+
+    pub(crate) fn convert_measurements(
+        &self,
+        source: &crate::units::Unit,
+        target: &crate::units::Unit,
+    ) -> crate::Result<Self> {
+        if let Some(columns) = self.variable_units() {
+            return self.convert_columns(Some(source), target, columns);
+        }
+        let mut result = self.clone();
+        if !source.same_representation(target) {
+            let converter = source.converter_to(target)?;
+            let values = collect_source(self.values.iter().enumerate().map(|(row, &value)| {
+                if !self.validity.is_valid(row) || !value.is_finite() {
+                    return Ok(value);
+                }
+                converter.convert(value).map_err(|error| {
+                    error.with_prefix(&format!(
+                        "{} row {row}: {value} {} to {}",
+                        self.name(),
+                        source.expression(),
+                        target.expression()
+                    ))
+                })
+            }))?;
+            result.values = values.into();
+        }
+        result.unit = Some(Arc::new(Measurement::Single(target.clone())));
+        Ok(result)
+    }
+
     pub(crate) fn with_value_name(mut self, name: &str) -> Self {
         self.name = Arc::from(name);
         self.field_key = None;
@@ -199,6 +406,7 @@ impl NumericValues {
             source: VectorSource::direct(values.len()),
             values: values.into(),
             validity: Validity::All,
+            unit: None,
             field_key: None,
         }
     }
@@ -224,6 +432,7 @@ impl NumericValues {
             ),
             values: values.into(),
             validity,
+            unit: None,
             field_key: None,
         }
     }
@@ -358,6 +567,7 @@ impl NumericValues {
             name: self.name.clone(),
             values: values.into(),
             validity,
+            unit: self.unit.clone(),
             field_key: self.field_key.clone(),
             source: self.source.select(indices)?,
         })
@@ -398,7 +608,8 @@ impl NumericValues {
 
 impl PartialEq for NumericValues {
     fn eq(&self, other: &Self) -> bool {
-        self.name == other.name
+        self.unit == other.unit
+            && self.name == other.name
             && self.field_key == other.field_key
             && self.len() == other.len()
             && self

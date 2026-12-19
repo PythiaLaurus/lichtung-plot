@@ -1,0 +1,205 @@
+use super::*;
+use lichtung_plot::{layout::LayoutNode, units::Quantity, Output, Result};
+
+fn measured_panel(output: &Output) -> Result<&LayoutNode> {
+    fn visit(nodes: &[LayoutNode]) -> Option<&LayoutNode> {
+        nodes.iter().find_map(|node| {
+            if node.y_unit().is_some() {
+                Some(node)
+            } else {
+                visit(node.children())
+            }
+        })
+    }
+    Ok(visit(output.layout_report()?.nodes()).expect("physical panel"))
+}
+
+fn distance(ys: [f64; 2]) -> Plot<lichtung_plot::kind::Line> {
+    Plot::line(
+        NumericValues::new("time", [0., 1.]),
+        NumericValues::new("distance", ys),
+    )
+}
+
+#[test]
+fn coaxes_use_the_same_positions_and_keep_the_original_measurements() -> Result<()> {
+    let a = distance([10., 20.]).x_unit("s")?.y_unit("mm")?;
+    let b = distance([1., 2.]).x_unit("s")?.y_unit("cm")?;
+    let shared = a.clone().y_target_unit("cm")?.overlay(b.clone())?;
+    let reference = b.clone().overlay(b.clone())?;
+    let plot = render_svg(&shared, "unit-positions")?;
+    let expected = render_svg(&reference, "unit-reference")?;
+    assert!(plot.contains("Distance (cm)"));
+    let positions = |doc: &str| {
+        doc.lines()
+            .filter(|line| line.starts_with("<polyline "))
+            .filter_map(|line| {
+                line.split_once("points=\"")?
+                    .1
+                    .split_once('"')
+                    .map(|s| s.0.to_owned())
+            })
+            .collect::<Vec<_>>()
+    };
+    let marks = positions(&plot);
+    assert!(marks.len() >= 2);
+    assert_eq!(marks, positions(&expected));
+    assert_eq!(a.get_y_unit_declaration(), Some("mm"));
+    assert_eq!(shared.get_y_unit_declaration(), Some("mm"));
+    assert!(a.clone().overlay(b).and_then(|p| p.render()).is_err());
+    assert!(a.clone().y_target_unit("s").is_err());
+    assert!(distance([1., 2.]).y_target_unit("cm")?.render().is_err());
+    let bare = distance([10., 20.]).x_unit("s")?;
+    assert!(a.overlay(bare)?.render().is_ok());
+    Ok(())
+}
+
+#[test]
+fn physical_limits_capture_the_reference_at_the_time_of_the_edit() -> Result<()> {
+    let p = distance([1., 15.]).y_unit("mm")?;
+    let first = p.clone().y_limits(0., 20.).y_target_unit("cm")?;
+    let second = p.clone().y_target_unit("cm")?.y_limits(0., 20.);
+    let quantity = p
+        .y_limits(Quantity::new(0., "cm")?, Quantity::new(200., "mm")?)
+        .y_target_unit("cm")?;
+    assert_eq!(
+        first.get_y_physical_limits().unwrap()[1]
+            .1
+            .unwrap()
+            .expression(),
+        "mm"
+    );
+    assert_eq!(
+        second.get_y_physical_limits().unwrap()[1]
+            .1
+            .unwrap()
+            .expression(),
+        "cm"
+    );
+    let frozen = first.render()?;
+    let window = |output: &Output| -> Result<_> {
+        Ok(measured_panel(output)?
+            .y_physical_limits()
+            .expect("captured window")
+            .1
+            .to_bits())
+    };
+    assert_eq!(window(&frozen)?, 2.0_f64.to_bits());
+    assert_eq!(window(&second.render()?)?, 20.0_f64.to_bits());
+    assert_eq!(window(&quantity.render()?)?, 20.0_f64.to_bits());
+    assert_eq!(
+        window(&first.y_target_unit("m")?.render()?)?,
+        0.02_f64.to_bits()
+    );
+    assert_eq!(
+        window(&second.y_target_unit("m")?.render()?)?,
+        0.2_f64.to_bits()
+    );
+    assert_eq!(window(&frozen)?, 2.0_f64.to_bits());
+    assert_eq!(
+        measured_panel(&frozen)?.y_unit().unwrap().expression(),
+        "cm"
+    );
+    Ok(())
+}
+
+#[test]
+fn column_units_are_not_labels_and_follow_source_selections() -> Result<()> {
+    let source =
+        NumericValues::nullable("temperature", [None, Some(32.), Some(-40.), Some(f64::NAN)])
+            .unit("degF")?;
+    let selected = source.select(&[2, 0, 1, 3])?;
+    let converted = selected.converted("degC")?;
+    assert_eq!(converted.source_slot(0), selected.source_slot(0));
+    assert_eq!(converted.get(0), Some(Some(-40.)));
+    assert_eq!(converted.get(1), Some(None));
+    assert_eq!(converted.get(2), Some(Some(0.)));
+    assert!(converted.get(3).flatten().unwrap().is_nan());
+    assert_eq!(source.get(1), Some(Some(32.)));
+    let line = Plot::line(
+        NumericValues::new("time", [0., 1.]),
+        source.select(&[1, 2])?,
+    );
+    assert!(line.clone().y_unit("degC").is_err());
+    let title = line.y_target_unit("degC")?.y_label("Sample temperature");
+    let doc = render_svg(title, "physical-explicit-title")?;
+    assert!(doc.contains("Sample temperature"));
+    assert!(!doc.contains("Sample temperature ("));
+    Ok(())
+}
+
+#[test]
+fn full_recipe_keeps_definitions_and_authored_tick_references() -> Result<()> {
+    use lichtung_plot::{
+        data::DataRole,
+        recipe::{Recipe, RecipeFigure},
+        units::{UnitRegistry, UnitTarget, UnitTargetDomain},
+    };
+    let registry = UnitRegistry::standard()
+        .define("lab_pitch", Quantity::new(0.5, "mm")?)?
+        .define("unused_unit", Quantity::new(1., "g")?)?;
+    let pitch = registry.parse("lab_pitch")?;
+    let x = NumericValues::new("time", [1., 2.]);
+    let y = NumericValues::new("distance", [25., 35.]);
+    let plot = Plot::line(x.clone(), y.clone())
+        .x_unit("s")?
+        .x_target_unit(UnitTarget::automatic().domain(UnitTargetDomain::Visible))?
+        .y_unit(&pitch)?
+        .y_limits(Quantity::new(10., "mm")?, Quantity::new(2., "cm")?)
+        .y_ticks(vec![
+            (22., lichtung_plot::Text::from("first")),
+            (38., lichtung_plot::Text::from("last")),
+        ])
+        .y_target_unit("cm")?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("physical.toml");
+    plot.get_recipe()?.write(&path)?;
+    let text = std::fs::read_to_string(&path)?;
+    assert!(!text.contains("unused_unit"));
+    assert!(text.contains("lab_pitch"));
+    let RecipeFigure::Line(rebuilt) = Recipe::read(&path)?.build_with([("x", &x), ("y", &y)])?
+    else {
+        panic!("line recipe");
+    };
+    assert_eq!(rebuilt.get_y_unit(), Some(&pitch));
+    assert_eq!(rebuilt.get_x_target_unit(), plot.get_x_target_unit());
+    let original = rebuilt.data(DataRole::Y)?;
+    assert_eq!(original.info().unit(), Some(&pitch));
+    assert_eq!(original.numeric()?.get(0), Some(Some(25.)));
+    let frozen = rebuilt.render()?;
+    assert_eq!(measured_panel(&frozen)?.y_physical_limits(), Some((1., 2.)));
+    let retargeted = rebuilt.y_target_unit("mm")?;
+    assert_eq!(
+        measured_panel(&retargeted.render()?)?.y_physical_limits(),
+        Some((10., 20.))
+    );
+    std::fs::write(&path, text.replace("scientific-1:", "unknown-profile:"))?;
+    assert!(Recipe::read(&path).is_err());
+    Ok(())
+}
+
+#[test]
+fn mixed_fields_convert_by_source_slot_after_selection() -> Result<()> {
+    use lichtung_plot::{
+        data::{DataSourceInfo, RawKey},
+        units::Unit,
+    };
+    let origin =
+        DataSourceInfo::direct_fields(vec![2, 2], Some(vec![RawKey::from("a"), RawKey::from("b")]));
+    let columns = NumericValues::nullable("distance", [Some(10.), Some(1.), None, Some(2.)])
+        .with_source(origin)?
+        .with_column_units(vec![Some(Unit::parse("mm")?), Some(Unit::parse("cm")?)])?;
+    let reordered = columns.select(&[3, 1, 0, 2, 3])?.converted("cm")?;
+    assert_eq!(
+        reordered.iter().collect::<Vec<_>>(),
+        [Some(2.), Some(1.), Some(1.), None, Some(2.)]
+    );
+    assert_eq!(reordered.source_slot(4), Some(3));
+    assert_eq!(columns.get(0), Some(Some(10.)));
+    assert!(columns.clone().unit("cm").is_err());
+    let missing = NumericValues::new("partial", [1., 2.])
+        .with_source(DataSourceInfo::direct_fields(vec![1, 2], None))?
+        .with_column_units(vec![Some(Unit::parse("mm")?), None])?;
+    assert!(missing.converted("cm").is_err());
+    Ok(())
+}

@@ -20,6 +20,7 @@ mod layout;
 mod local_axis;
 mod marginal;
 mod matrix;
+pub(crate) mod measurements;
 pub(crate) mod mount;
 mod panel_selection;
 mod panel_themes;

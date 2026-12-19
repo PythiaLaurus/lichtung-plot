@@ -119,6 +119,60 @@ enum IntervalBinding {
 }
 
 impl TickGeneration {
+    pub(crate) fn has_data_positions(&self) -> bool {
+        matches!(
+            self.primary,
+            Primary::Interval {
+                space: TickSpace::Data,
+                ..
+            } | Primary::ExactCount {
+                space: TickSpace::Data,
+                singleton: TickSingleton::Position(_),
+                ..
+            } | Primary::Multiplicative { .. }
+        )
+    }
+
+    pub(crate) fn convert_positions(
+        &mut self,
+        from: &crate::units::Unit,
+        to: &crate::units::Unit,
+    ) -> Result<()> {
+        let points = from.converter_to(to)?;
+        match &mut self.primary {
+            Primary::Interval {
+                step,
+                origin,
+                space: TickSpace::Data,
+                ..
+            } => {
+                let differences = from.difference()?.converter_to(&to.difference()?)?;
+                *step = differences.convert(*step)?;
+                *origin = points.convert(*origin)?;
+                if *step <= 0.0 {
+                    return Err(Error::Data("converted tick step must be positive".into()));
+                }
+            }
+            Primary::ExactCount {
+                space: TickSpace::Data,
+                singleton: TickSingleton::Position(position),
+                ..
+            } => {
+                *position = points.convert(*position)?;
+            }
+            Primary::Multiplicative { anchor, .. } => {
+                if points.convert(0.0)? != 0.0 {
+                    return Err(Error::Data(
+                        "a multiplicative tick lattice cannot change its physical zero".into(),
+                    ));
+                }
+                *anchor = points.convert(*anchor)?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     /// Generate positions from the final domain and actual assigned span.
     /// Clones share the immutable callback; exact ticks suppress it entirely.
     pub fn function<F>(function: F) -> Self

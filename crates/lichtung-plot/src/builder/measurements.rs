@@ -1,0 +1,274 @@
+//! Scientific declarations stay with the actual owning axis. A display target
+//! never changes the meaning of an observation or an already authored window.
+use super::{Plot, PlotDescription, PlotInput};
+use crate::{
+    elements::overlay::{plot_axis_domain_kinds, AxisDomainKind},
+    layout::AuthoredAxisSpec,
+    units::{IntoUnit, IntoUnitTarget, Unit, UnitTarget},
+    Error, NumericValues, Result,
+};
+
+mod prepare;
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct AxisUnits {
+    pub(crate) source: Option<Unit>,
+    pub(crate) target: Option<UnitTarget>,
+    pub(crate) window: [Option<Unit>; 2],
+    pub(crate) ticks: Option<Unit>,
+    pub(crate) breaks: Option<Unit>,
+    pub(crate) generation: Option<Unit>,
+    /// Exists only on the operation's working copy.
+    pub(crate) effective: Option<Unit>,
+}
+
+impl AuthoredAxisSpec {
+    pub(crate) fn units_mut(&mut self) -> &mut AxisUnits {
+        self.units.get_or_insert_with(Box::default)
+    }
+
+    pub(crate) fn effective_unit(&self) -> Option<&Unit> {
+        self.units.as_ref()?.effective.as_ref()
+    }
+
+    pub(crate) fn capture_pending(&mut self, reference: &Unit) {
+        let has_window = self.window.is_some();
+        let has_ticks = self.exact_ticks.is_some();
+        let has_breaks = !self.breaks.is_empty();
+        let has_generation = self.generation.has_data_positions();
+        if has_window || has_ticks || has_breaks || has_generation {
+            let state = self.units_mut();
+            if has_window {
+                for slot in &mut state.window {
+                    slot.get_or_insert_with(|| reference.clone());
+                }
+            }
+            if has_ticks {
+                state.ticks.get_or_insert_with(|| reference.clone());
+            }
+            if has_breaks {
+                state.breaks.get_or_insert_with(|| reference.clone());
+            }
+            if has_generation {
+                state.generation.get_or_insert_with(|| reference.clone());
+            }
+        }
+    }
+}
+
+impl PlotInput {
+    /// Primary measured column in producer order. Derived axes (e.g. density)
+    /// have no observed column and obtain their units from the producer.
+    fn measurements(&self) -> [Option<&NumericValues>; 2] {
+        use PlotInput as P;
+        match self {
+            P::Scatter { x, y }
+            | P::Line { x, y }
+            | P::LinePath { x, y, .. }
+            | P::Trajectory { x, y, .. } => [x.as_numeric(), y.as_numeric()],
+            P::Regression { x, y } | P::Marginal { x, y } => [Some(x), Some(y)],
+            P::Histogram { input } => [input.samples_input(), None],
+            P::Density { values }
+            | P::PointInterval {
+                estimate: values, ..
+            }
+            | P::Forest {
+                estimate: values, ..
+            }
+            | P::Dumbbell { left: values, .. }
+            | P::Beeswarm { value: values, .. }
+            | P::Waterfall { deltas: values, .. }
+            | P::StackedHorizontalBar { value: values, .. } => [Some(values), None],
+            P::Coefficient { input, .. } => [Some(input.values()), None],
+            P::HorizontalBar { input, .. } => [Some(input.values()), None],
+            P::Bar { input, .. } => [None, Some(input.values())],
+            P::Qq { values }
+            | P::StackedBar { value: values, .. }
+            | P::Boxplot { value: values, .. }
+            | P::Violin { value: values, .. }
+            | P::Interaction {
+                estimate: values, ..
+            } => [None, Some(values)],
+            P::Raincloud { input } => [None, input.samples_input().map(|(_, v)| v)],
+            P::Drawing | P::Matrix { .. } | P::Table(_) | P::Heatmap { .. } => [None, None],
+        }
+    }
+}
+
+impl PlotDescription {
+    pub(super) fn measurement(&self, side: usize) -> Option<&NumericValues> {
+        self.payload
+            .axis_order
+            .pair(self.input_ref().measurements())[side]
+    }
+
+    pub(crate) fn source_unit(&self, side: usize) -> Option<&Unit> {
+        self.payload.axes[side]
+            .units
+            .as_deref()
+            .and_then(|u| u.source.as_ref())
+            .or_else(|| self.measurement(side)?.get_unit())
+    }
+
+    fn target_unit(&self, side: usize) -> Option<&UnitTarget> {
+        self.payload.axes[side].units.as_ref()?.target.as_ref()
+    }
+
+    pub(super) fn configuration_unit(&self, side: usize) -> Option<&Unit> {
+        self.target_unit(side)
+            .and_then(UnitTarget::fixed_unit)
+            .or_else(|| self.source_unit(side))
+    }
+
+    pub(super) fn capture_axis_config(&mut self, side: usize) {
+        if let Some(unit) = self.configuration_unit(side).cloned() {
+            self.payload_mut().axes[side].capture_pending(&unit);
+        }
+    }
+
+    pub(crate) fn edit_units(
+        &mut self,
+        side: usize,
+        edit: impl FnOnce(&mut AxisUnits),
+    ) -> Result<()> {
+        let axis = ["x", "y"][side];
+        let kind = self.payload.axis_order.pair(plot_axis_domain_kinds(self))[side];
+        if !matches!(kind, AxisDomainKind::Numeric | AxisDomainKind::Any) {
+            return Err(Error::Data(
+                format!("{axis} unit requires a numeric axis").into(),
+            ));
+        }
+        let before = self.configuration_unit(side).cloned();
+        let spec = &mut self.payload_mut().axes[side];
+        if let Some(unit) = before {
+            spec.capture_pending(&unit);
+        }
+        edit(spec.units_mut());
+        if let (Some(declared), Some(column)) = (
+            self.source_unit(side),
+            self.measurement(side).and_then(NumericValues::get_unit),
+        ) {
+            if !declared.same_representation(column) {
+                return Err(Error::Data(format!("{axis} source unit {} conflicts with column {}; use {axis}_target_unit to convert", declared.expression(), column.expression()).into()));
+            }
+        }
+        if let (Some(source), Some(target)) = (
+            self.source_unit(side),
+            self.target_unit(side).and_then(UnitTarget::fixed_unit),
+        ) {
+            source.converter_to(target)?;
+        }
+        if let Some(column) = self
+            .measurement(side)
+            .and_then(NumericValues::variable_units)
+        {
+            if let Some(declared) = self.source_unit(side) {
+                for field in column.columns() {
+                    if field
+                        .get_unit()
+                        .is_some_and(|unit| !declared.same_representation(unit))
+                    {
+                        return Err(Error::Data(format!("{axis} source conflicts with column {}; use a common target instead", field.name()).into()));
+                    }
+                }
+            }
+        }
+        self.capture_axis_config(side);
+        Ok(())
+    }
+}
+
+macro_rules! measure_axis {
+    ($side:literal, $unit:ident, $target:ident, $get:ident, $get_target:ident, $declaration:ident, $clear:ident, $clear_target:ident, $window:ident) => {
+        /// Declare the source unit of bare measurements on this axis.
+        /// A column with its own unit must already use the same representation.
+        pub fn $unit(mut self, unit: impl IntoUnit) -> Result<Self> {
+            let unit = unit.into_unit()?;
+            self.description
+                .edit_units($side, |u| u.source = Some(unit))?;
+            Ok(self)
+        }
+
+        /// Set the display unit or an automatic policy. Existing physical windows
+        /// retain their reference: 0–20 set in mm displays as 0–2 in cm.
+        /// A subsequent bare window of 0–20 is interpreted in the fixed cm target.
+        pub fn $target(mut self, target: impl IntoUnitTarget) -> Result<Self> {
+            let target = target.into_unit_target()?;
+            self.description
+                .edit_units($side, |u| u.target = Some(target))?;
+            Ok(self)
+        }
+
+        /// Source unit, including a column's own measurement metadata.
+        #[must_use]
+        pub fn $get(&self) -> Option<&Unit> {
+            self.description.source_unit($side)
+        }
+
+        /// Display policy as authored, without training the axis.
+        #[must_use]
+        pub fn $get_target(&self) -> Option<&UnitTarget> {
+            self.description.target_unit($side)
+        }
+
+        /// Original expression of the resolved source declaration.
+        #[must_use]
+        pub fn $declaration(&self) -> Option<&str> {
+            self.$get().map(Unit::expression)
+        }
+
+        /// Remove the explicit source declaration. Column metadata is preserved.
+        pub fn $clear(mut self) -> Result<Self> {
+            self.description.edit_units($side, |u| u.source = None)?;
+            Ok(self)
+        }
+
+        /// Return to inferring the display unit from the participating sources.
+        pub fn $clear_target(mut self) -> Result<Self> {
+            self.description.edit_units($side, |u| u.target = None)?;
+            Ok(self)
+        }
+
+        /// Authored numeric limits and the physical reference of each endpoint.
+        /// An unbound endpoint has no reference until a unit is established.
+        #[must_use]
+        pub fn $window(&self) -> Option<[(f64, Option<&Unit>); 2]> {
+            let spec = &self.description.payload.axes[$side];
+            let window = spec.window?;
+            Some([0, 1].map(|i| {
+                (
+                    [window.lower, window.upper][i],
+                    spec.units
+                        .as_deref()
+                        .and_then(|u| u.window[i].as_ref())
+                        .or_else(|| self.description.configuration_unit($side)),
+                )
+            }))
+        }
+    };
+}
+
+impl<K: crate::kind::Marker> Plot<K> {
+    measure_axis!(
+        0,
+        x_unit,
+        x_target_unit,
+        get_x_unit,
+        get_x_target_unit,
+        get_x_unit_declaration,
+        clear_x_unit,
+        clear_x_target_unit,
+        get_x_physical_limits
+    );
+    measure_axis!(
+        1,
+        y_unit,
+        y_target_unit,
+        get_y_unit,
+        get_y_target_unit,
+        get_y_unit_declaration,
+        clear_y_unit,
+        clear_y_target_unit,
+        get_y_physical_limits
+    );
+}

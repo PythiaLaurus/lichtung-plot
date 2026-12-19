@@ -6,8 +6,9 @@ use toml_edit::{Array, InlineTable, Item, Value};
 use crate::{
     builder::recipe::{axis_bound_schema, decode_axis_value, encode_axis_value},
     canvas::{Canvas, ZoomRegion},
-    coordinates::{AxisRef, AxisWindow, AxisWindow2D},
+    coordinates::{AxisBound, AxisRef, AxisWindow, AxisWindow2D},
     layout::PanelPath,
+    recipe::units::{decode_unit, encode_unit, unit_schema},
     recipe::{
         codec::{array_items, field, invalid, Codec, Encode, TryEncode, Writer},
         schema::{self as grammar, Schema},
@@ -15,15 +16,39 @@ use crate::{
     Result,
 };
 
+fn bound_schema(ctx: &mut Schema) -> serde_json::Value {
+    grammar::any_of([
+        axis_bound_schema(ctx),
+        grammar::object(
+            [
+                ("value", ctx.reference::<f64>()),
+                ("unit", unit_schema(ctx)),
+            ],
+            &["value", "unit"],
+        ),
+    ])
+}
+
 const WINDOW_FIELDS: &[grammar::Field] = &[
-    grammar::custom("x", true, |ctx| grammar::pair(axis_bound_schema(ctx))),
-    grammar::custom("y", true, |ctx| grammar::pair(axis_bound_schema(ctx))),
+    grammar::custom("x", true, |ctx| grammar::pair(bound_schema(ctx))),
+    grammar::custom("y", true, |ctx| grammar::pair(bound_schema(ctx))),
 ];
 
 fn encode_window(window: &AxisWindow) -> Result<Value> {
     let mut values = Array::new();
-    values.push(encode_axis_value(window.lower())?);
-    values.push(encode_axis_value(window.upper())?);
+    for (value, unit) in [window.lower(), window.upper()]
+        .into_iter()
+        .zip(window.units())
+    {
+        if let Some(unit) = unit {
+            let mut fields = InlineTable::new();
+            fields.insert("value", encode_axis_value(value)?);
+            fields.insert("unit", encode_unit(unit)?);
+            values.push(fields);
+        } else {
+            values.push(encode_axis_value(value)?);
+        }
+    }
     Ok(values.into())
 }
 
@@ -34,9 +59,20 @@ fn decode_window(item: &Item) -> Result<AxisWindow> {
     if values.len() != 2 {
         return Err(invalid("axis window requires a two-element array"));
     }
-    let lower = decode_axis_value(&Item::Value(values.get(0).expect("two endpoints").clone()))?;
-    let upper = decode_axis_value(&Item::Value(values.get(1).expect("two endpoints").clone()))?;
-    AxisWindow::from_bounds(lower.into(), upper.into())
+    let bound = |index: usize| -> Result<AxisBound> {
+        let item = item.get(index).expect("two endpoints");
+        if let Some(unit) = item.get("unit") {
+            let fields = crate::recipe::codec::table(item, &["value", "unit"])?;
+            Ok(crate::units::Quantity::new(
+                field::<f64>(fields, "value", None)?,
+                decode_unit(unit)?,
+            )?
+            .into())
+        } else {
+            decode_axis_value(item).map(Into::into)
+        }
+    };
+    AxisWindow::from_bounds(bound(0)?, bound(1)?)
 }
 
 impl Codec for AxisWindow2D {

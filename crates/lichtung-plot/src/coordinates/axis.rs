@@ -82,6 +82,9 @@ impl MajorTicks {
     }
 
     pub(crate) fn apply_to(self, spec: &mut AuthoredAxisSpec) {
+        if let Some(units) = &mut spec.units {
+            units.ticks = None;
+        }
         (spec.exact_ticks, spec.temporal_exact_ticks) = match self.0 {
             ExactTicks::Numeric(ticks) => (Some(ticks), None),
             ExactTicks::Temporal(ticks) => (None, Some(ticks)),

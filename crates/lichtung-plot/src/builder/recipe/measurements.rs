@@ -1,0 +1,122 @@
+//! A physical reference belongs to the authored coordinate. A later change
+//! of target cannot be reconstructed from the numeric coordinate alone.
+use crate::{
+    builder::measurements::AxisUnits,
+    layout::AuthoredAxisSpec,
+    recipe::{
+        codec::invalid,
+        schema::{self as grammar, Schema},
+        units::{decode_target, decode_unit, encode_target, encode_unit, unit_schema},
+    },
+    Result,
+};
+use toml_edit::{InlineTable, Item, TableLike, Value};
+
+const REFERENCES: &[grammar::Field] = &[
+    grammar::custom("lower", false, unit_schema),
+    grammar::custom("upper", false, unit_schema),
+    grammar::custom("ticks", false, unit_schema),
+    grammar::custom("breaks", false, unit_schema),
+    grammar::custom("generation", false, unit_schema),
+];
+
+pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("AxisMeasurementReferences", |ctx| {
+        grammar::record(ctx, REFERENCES)
+    })
+}
+
+pub(super) fn read(fields: &dyn TableLike, spec: &mut AuthoredAxisSpec) -> Result<()> {
+    let read = |table: &dyn TableLike, key: &str| {
+        table
+            .get(key)
+            .map(decode_unit)
+            .transpose()
+            .map_err(|e| e.with_prefix(key))
+    };
+    let mut units = AxisUnits {
+        source: read(fields, "source_unit")?,
+        target: fields
+            .get("target_unit")
+            .map(decode_target)
+            .transpose()
+            .map_err(|e| e.with_prefix("target_unit"))?,
+        ..AxisUnits::default()
+    };
+    if let Some(item) = fields.get("references") {
+        read_references(item, spec, &mut units).map_err(|e| e.with_prefix("references"))?;
+    }
+    if units == AxisUnits::default() {
+        return Ok(());
+    }
+    if spec.temporal_window.is_some()
+        || spec.temporal_exact_ticks.is_some()
+        || spec.time_generation.is_some()
+    {
+        return Err(invalid(
+            "a temporal axis cannot carry a numeric measurement declaration",
+        ));
+    }
+    if let (Some(from), Some(to)) = (
+        &units.source,
+        units
+            .target
+            .as_ref()
+            .and_then(crate::units::UnitTarget::fixed_unit),
+    ) {
+        from.converter_to(to)?;
+    }
+    spec.units = Some(Box::new(units));
+    Ok(())
+}
+
+fn read_references(item: &Item, spec: &AuthoredAxisSpec, units: &mut AxisUnits) -> Result<()> {
+    let refs = grammar::record_fields(item, REFERENCES)?;
+    let read = |key: &str, applicable: bool| {
+        let Some(value) = refs.get(key) else {
+            return Ok(None);
+        };
+        if !applicable {
+            return Err(invalid(format!(
+                "reference {key} has no corresponding numeric setting"
+            )));
+        }
+        decode_unit(value).map(Some).map_err(|e| e.with_prefix(key))
+    };
+    units.window = [
+        read("lower", spec.window.is_some())?,
+        read("upper", spec.window.is_some())?,
+    ];
+    units.ticks = read("ticks", spec.exact_ticks.is_some())?;
+    units.breaks = read("breaks", !spec.breaks.is_empty())?;
+    units.generation = read("generation", spec.generation.has_data_positions())?;
+    Ok(())
+}
+
+pub(super) fn write(spec: &AuthoredAxisSpec, table: &mut InlineTable) -> Result<()> {
+    let Some(units) = spec.units.as_ref() else {
+        return Ok(());
+    };
+    if let Some(unit) = &units.source {
+        table.insert("source_unit", encode_unit(unit)?);
+    }
+    if let Some(policy) = &units.target {
+        table.insert("target_unit", encode_target(policy)?);
+    }
+    let mut references = InlineTable::new();
+    for (key, unit) in [
+        ("lower", &units.window[0]),
+        ("upper", &units.window[1]),
+        ("ticks", &units.ticks),
+        ("breaks", &units.breaks),
+        ("generation", &units.generation),
+    ] {
+        if let Some(unit) = unit {
+            references.insert(key, encode_unit(unit)?);
+        }
+    }
+    if !references.is_empty() {
+        table.insert("references", Value::from(references));
+    }
+    Ok(())
+}

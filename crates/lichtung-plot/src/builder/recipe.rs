@@ -39,6 +39,7 @@ mod insets;
 mod marginal;
 mod matrix;
 mod matrix_numbers;
+mod measurements;
 pub(crate) mod mounted;
 mod opacity;
 pub(crate) mod overrides;
@@ -831,6 +832,15 @@ impl Blueprint {
                         ))
                     })
                     .transpose()?;
+                for (side, key) in ["x", "y"].into_iter().enumerate() {
+                    if description.payload.axes[side].units.is_some() {
+                        description
+                            .edit_units(side, |_| {})
+                            .map_err(|e| e.with_prefix(&format!("axes.{key}")))?;
+                    } else {
+                        description.capture_axis_config(side);
+                    }
+                }
                 if let Some(labels) = labels_at {
                     labels.apply(resolver, |values, options| {
                         description.bind_point_labels(values, options)
@@ -1037,6 +1047,9 @@ const EXACT_TICK_FIELDS: &[grammar::Field] = &[
 ];
 
 const AXIS_FIELDS: &[grammar::Field] = &[
+    grammar::custom("source_unit", false, crate::recipe::units::unit_schema),
+    grammar::custom("target_unit", false, crate::recipe::units::target_schema),
+    grammar::custom("references", false, measurements::schema),
     grammar::custom("window", false, |ctx| grammar::pair(axis_bound_schema(ctx))),
     grammar::custom("ticks", false, |ctx| {
         grammar::array(grammar::record(ctx, EXACT_TICK_FIELDS))
@@ -1475,6 +1488,7 @@ fn read_axes(item: &Item) -> Result<[AuthoredAxisSpec; 2]> {
             "category_labels",
             Some(crate::coordinates::CategoryLabelSelection::all()),
         )?;
+        measurements::read(fields, axis).map_err(|e| e.with_prefix(&format!("axes.{key}")))?;
         axis.validate(key)?;
     }
     Ok(axes)
@@ -1488,6 +1502,7 @@ fn encode_axes(axes: &[AuthoredAxisSpec; 2], mut writer: Writer<'_>) -> Result<V
     let mut fields = InlineTable::new();
     for (axis, key) in axes.iter().zip(["x", "y"]) {
         let mut value = InlineTable::new();
+        measurements::write(axis, &mut value)?;
         if let Some(window) = axis.window {
             value.insert("window", vec![window.lower, window.upper].encode());
         } else if let Some(window) = &axis.temporal_window {

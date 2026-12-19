@@ -2736,6 +2736,35 @@ pub enum CanvasPlacementDeclaration<'a> {
 }
 
 impl Canvas {
+    /// Visit real mounts without rebinding them or changing placement identities.
+    /// Detach only a path on which a scientific value needs a working copy.
+    pub(crate) fn measured_copy(&self) -> crate::Result<Option<Box<Self>>> {
+        let mut result = None;
+        for i in 0..self.placements.len() {
+            if let Some(plot) = self.placements.plot(i) {
+                if let Some(copy) = plot.measured_copy()? {
+                    let canvas = result.get_or_insert_with(|| Box::new(self.clone()));
+                    *Arc::make_mut(&mut canvas.placements)
+                        .plot_mut(i)
+                        .expect("plot mount") = *copy;
+                }
+            } else if let Some(child) = self.placements.canvas(i) {
+                let nested =
+                    stacker::maybe_grow(256 * 1024, 2 * 1024 * 1024, || child.measured_copy())?;
+                if let Some(copy) = nested {
+                    let canvas = result.get_or_insert_with(|| Box::new(self.clone()));
+                    let Some(placement::Payload::Canvas(slot)) =
+                        Arc::make_mut(&mut canvas.placements).payload_mut(i)
+                    else {
+                        unreachable!("canvas mount");
+                    };
+                    *slot = Arc::from(copy);
+                }
+            }
+        }
+        Ok(result)
+    }
+
     /// Actual placement declarations with top-level mount anchors and relative paths.
     #[doc(hidden)]
     pub fn placement_declarations(&self) -> crate::Result<Vec<CanvasPlacementDeclaration<'_>>> {
