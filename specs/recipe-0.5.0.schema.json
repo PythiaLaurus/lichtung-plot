@@ -11161,6 +11161,9 @@
           "element_overrides": {
             "$ref": "#/$defs/MountedElementOverrides"
           },
+          "layer_channels": {
+            "$ref": "#/$defs/MountedLayerChannels"
+          },
           "layer_draw_order": {
             "$ref": "#/$defs/Vec_LayerSlot"
           },
@@ -11193,6 +11196,12 @@
           },
           "removed_layers": {
             "$ref": "#/$defs/Vec_LayerSlot"
+          },
+          "replacements": {
+            "$ref": "#/$defs/MountedReplacements"
+          },
+          "siblings": {
+            "$ref": "#/$defs/MountedSiblings"
           },
           "theme": {
             "$ref": "#/$defs/Option_Theme"
@@ -13019,6 +13028,12 @@
           ],
           "type": "object"
         }
+      ]
+    },
+    "GuideRole": {
+      "enum": [
+        "group",
+        "entry"
       ]
     },
     "GuideSource": {
@@ -19339,6 +19354,9 @@
         "element_overrides": {
           "$ref": "#/$defs/MountedElementOverrides"
         },
+        "layer_channels": {
+          "$ref": "#/$defs/MountedLayerChannels"
+        },
         "layer_draw_order": {
           "$ref": "#/$defs/Vec_LayerSlot"
         },
@@ -19350,6 +19368,12 @@
         },
         "removed_layers": {
           "$ref": "#/$defs/Vec_LayerSlot"
+        },
+        "replacements": {
+          "$ref": "#/$defs/MountedReplacements"
+        },
+        "siblings": {
+          "$ref": "#/$defs/MountedSiblings"
         },
         "theme": {
           "$ref": "#/$defs/Option_Theme"
@@ -20633,110 +20657,1464 @@
       },
       "type": "array"
     },
-    "MountedOverlays": {
+    "MountedLayerChannels": {
+      "allOf": [
+        {
+          "minItems": 1
+        }
+      ],
       "items": {
         "additionalProperties": false,
         "allOf": [
           {
-            "anyOf": [
+            "minProperties": 2
+          }
+        ],
+        "properties": {
+          "layer": {
+            "$ref": "#/$defs/usize"
+          },
+          "line_width": {
+            "oneOf": [
               {
-                "oneOf": [
+                "const": false
+              },
+              {
+                "allOf": [
                   {
                     "required": [
-                      "order"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "before"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "after"
+                      "values"
                     ]
                   }
+                ],
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "fixed": {
+                        "minimum": 0.0,
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "fixed"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "binding": {
+                        "type": "string"
+                      },
+                      "scale": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "domain": {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          },
+                          "range": {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "values": {
+                        "$ref": "#/$defs/DataReference"
+                      }
+                    },
+                    "required": [
+                      "values"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              }
+            ]
+          },
+          "point_color": {
+            "oneOf": [
+              {
+                "const": false
+              },
+              {
+                "$ref": "#/$defs/LayerColorChannel"
+              }
+            ]
+          },
+          "point_size": {
+            "oneOf": [
+              {
+                "const": false
+              },
+              {
+                "allOf": [
+                  {
+                    "required": [
+                      "values"
+                    ]
+                  }
+                ],
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "fixed": {
+                        "minimum": 0.0,
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "fixed"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "binding": {
+                        "type": "string"
+                      },
+                      "scale": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "domain": {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          },
+                          "mode": {
+                            "enum": [
+                              "area",
+                              "radius"
+                            ]
+                          },
+                          "range": {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "values": {
+                        "$ref": "#/$defs/DataReference"
+                      }
+                    },
+                    "required": [
+                      "values"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "layer"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "MountedOverlays": {
+      "items": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "index": {
+                "$ref": "#/$defs/usize"
+              },
+              "secondary_axis": {
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "transform"
+                      ]
+                    },
+                    "properties": {
+                      "kind": {
+                        "const": "independent"
+                      }
+                    }
+                  }
+                ],
+                "properties": {
+                  "breaks": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/$defs/f64"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    },
+                    "type": "array"
+                  },
+                  "exact_ticks": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "label": {
+                          "type": "string"
+                        },
+                        "position": {
+                          "oneOf": [
+                            {
+                              "$ref": "#/$defs/f64"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "date": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "date"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "fold": {
+                                  "$ref": "#/$defs/Option_u32"
+                                },
+                                "offset_seconds": {
+                                  "$ref": "#/$defs/Option_i32"
+                                },
+                                "timestamp": {
+                                  "$ref": "#/$defs/String"
+                                },
+                                "timezone": {
+                                  "anyOf": [
+                                    {
+                                      "$ref": "#/$defs/String"
+                                    },
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "offset_seconds": {
+                                          "$ref": "#/$defs/i32"
+                                        }
+                                      },
+                                      "required": [
+                                        "offset_seconds"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "timestamp"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "duration_ns": {
+                                  "pattern": "^-?[0-9]+$",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "duration_ns"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "position",
+                        "label"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "format": {
+                    "$ref": "#/$defs/NumericFormat"
+                  },
+                  "generation": {
+                    "$ref": "#/$defs/TickGeneration"
+                  },
+                  "kind": {
+                    "enum": [
+                      "converted",
+                      "independent"
+                    ],
+                    "type": "string"
+                  },
+                  "label": {
+                    "$ref": "#/$defs/TextContent"
+                  },
+                  "minor_format": {
+                    "$ref": "#/$defs/NumericFormat"
+                  },
+                  "minor_ticks": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "count": {
+                        "maximum": 20,
+                        "minimum": 2,
+                        "type": "integer"
+                      },
+                      "kind": {
+                        "enum": [
+                          "none",
+                          "automatic",
+                          "subdivisions",
+                          "log_subdivisions",
+                          "positions"
+                        ],
+                        "type": "string"
+                      },
+                      "positions": {
+                        "items": {
+                          "type": "number"
+                        },
+                        "type": "array"
+                      },
+                      "show_labels": {
+                        "type": "boolean"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "result_unit": {
+                    "$ref": "#/$defs/String"
+                  },
+                  "reversed": {
+                    "$ref": "#/$defs/bool"
+                  },
+                  "scale": {
+                    "oneOf": [
+                      {
+                        "enum": [
+                          "linear",
+                          "log10",
+                          "logit"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "base": {
+                            "exclusiveMinimum": 1.0,
+                            "type": "number"
+                          },
+                          "kind": {
+                            "const": "log"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "base"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "base": {
+                            "exclusiveMinimum": 1.0,
+                            "type": "number"
+                          },
+                          "kind": {
+                            "const": "symlog"
+                          },
+                          "linscale": {
+                            "exclusiveMinimum": 0.0,
+                            "type": "number"
+                          },
+                          "linthresh": {
+                            "exclusiveMinimum": 0.0,
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "linthresh"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "asinh"
+                          },
+                          "linear_width": {
+                            "exclusiveMinimum": 0.0,
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "linear_width"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "side": {
+                    "enum": [
+                      "bottom",
+                      "left",
+                      "top",
+                      "right"
+                    ],
+                    "type": "string"
+                  },
+                  "time_generation": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "elapsed_ns": {
+                        "pattern": "^[1-9][0-9]*$",
+                        "type": "string"
+                      },
+                      "format": {
+                        "oneOf": [
+                          {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "context_formats": {
+                                "additionalProperties": {
+                                  "minLength": 0,
+                                  "type": "string"
+                                },
+                                "propertyNames": {
+                                  "enum": [
+                                    "year",
+                                    "month",
+                                    "day",
+                                    "hour",
+                                    "minute",
+                                    "second",
+                                    "subsecond"
+                                  ]
+                                },
+                                "type": "object"
+                              },
+                              "formats": {
+                                "additionalProperties": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "propertyNames": {
+                                  "enum": [
+                                    "year",
+                                    "month",
+                                    "day",
+                                    "hour",
+                                    "minute",
+                                    "second",
+                                    "subsecond"
+                                  ]
+                                },
+                                "type": "object"
+                              },
+                              "kind": {
+                                "const": "concise"
+                              },
+                              "locale": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "show_context": {
+                                "type": "boolean"
+                              },
+                              "zero_formats": {
+                                "additionalProperties": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "propertyNames": {
+                                  "enum": [
+                                    "year",
+                                    "month",
+                                    "day",
+                                    "hour",
+                                    "minute",
+                                    "second",
+                                    "subsecond"
+                                  ]
+                                },
+                                "type": "object"
+                              }
+                            },
+                            "required": [
+                              "kind"
+                            ],
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "kind": {
+                        "enum": [
+                          "automatic",
+                          "calendar",
+                          "elapsed"
+                        ],
+                        "type": "string"
+                      },
+                      "step": {
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "unit": {
+                        "enum": [
+                          "year",
+                          "quarter",
+                          "month",
+                          "week",
+                          "day",
+                          "hour",
+                          "minute",
+                          "second"
+                        ],
+                        "type": "string"
+                      },
+                      "zone": {
+                        "oneOf": [
+                          {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "maximum": 86399,
+                            "minimum": -86399,
+                            "type": "integer"
+                          }
+                        ]
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "transform": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "affine"
+                          },
+                          "offset": {
+                            "type": "number"
+                          },
+                          "scale": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "scale"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "constant": {
+                            "type": "number"
+                          },
+                          "kind": {
+                            "const": "reciprocal"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "constant"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "visible": {
+                    "$ref": "#/$defs/bool"
+                  },
+                  "window": {
+                    "items": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/f64"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "date": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "date"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "fold": {
+                              "$ref": "#/$defs/Option_u32"
+                            },
+                            "offset_seconds": {
+                              "$ref": "#/$defs/Option_i32"
+                            },
+                            "timestamp": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "timezone": {
+                              "anyOf": [
+                                {
+                                  "$ref": "#/$defs/String"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "offset_seconds": {
+                                      "$ref": "#/$defs/i32"
+                                    }
+                                  },
+                                  "required": [
+                                    "offset_seconds"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "timestamp"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "duration_ns": {
+                              "pattern": "^-?[0-9]+$",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "duration_ns"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "side",
+                  "kind"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "secondary_axis",
+              "index"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "anyOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "required": [
+                          "order"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "before"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "after"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "order"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "before"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "after"
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ],
+            "properties": {
+              "after": {
+                "$ref": "#/$defs/LayerSlot"
+              },
+              "before": {
+                "$ref": "#/$defs/LayerSlot"
+              },
+              "clip": {
+                "$ref": "#/$defs/DataClip"
+              },
+              "domain": {
+                "$ref": "#/$defs/DomainUse"
+              },
+              "key": {
+                "$ref": "#/$defs/LayerKey"
+              },
+              "name": {
+                "$ref": "#/$defs/String"
+              },
+              "order": {
+                "enum": [
+                  "above",
+                  "below"
+                ]
+              },
+              "plot": {
+                "$ref": "#/$defs/Plot"
+              },
+              "removed_slots": {
+                "$ref": "#/$defs/Vec_usize"
+              },
+              "slot": {
+                "$ref": "#/$defs/usize"
+              },
+              "source_region": {
+                "$ref": "#/$defs/PanelPath"
+              },
+              "source_view": {
+                "$ref": "#/$defs/FacetCell"
+              },
+              "x_axis": {
+                "$ref": "#/$defs/AxisRef"
+              },
+              "x_axis_bare_side": {
+                "$ref": "#/$defs/bool"
+              },
+              "y_axis": {
+                "$ref": "#/$defs/AxisRef"
+              },
+              "y_axis_bare_side": {
+                "$ref": "#/$defs/bool"
+              }
+            },
+            "required": [
+              "plot"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "type": "array"
+    },
+    "MountedReplacements": {
+      "allOf": [
+        {
+          "minItems": 1
+        }
+      ],
+      "items": {
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "oneOf": [
+              {
+                "required": [
+                  "layer"
                 ]
               },
               {
-                "not": {
-                  "anyOf": [
-                    {
-                      "required": [
-                        "order"
-                      ]
-                    },
-                    {
-                      "required": [
-                        "before"
-                      ]
-                    },
-                    {
-                      "required": [
-                        "after"
-                      ]
-                    }
-                  ]
-                }
+                "required": [
+                  "point_layers"
+                ]
+              },
+              {
+                "required": [
+                  "bar_point_layers"
+                ]
               }
             ]
           }
         ],
         "properties": {
-          "after": {
-            "$ref": "#/$defs/LayerSlot"
-          },
-          "before": {
-            "$ref": "#/$defs/LayerSlot"
-          },
-          "clip": {
-            "$ref": "#/$defs/DataClip"
-          },
-          "domain": {
-            "$ref": "#/$defs/DomainUse"
-          },
-          "key": {
-            "$ref": "#/$defs/LayerKey"
-          },
-          "name": {
-            "$ref": "#/$defs/String"
-          },
-          "order": {
-            "enum": [
-              "above",
-              "below"
+          "bar_point_layers": {
+            "$ref": "#/$defs/BarPointLayerDeclarations",
+            "allOf": [
+              {
+                "maxItems": 1,
+                "minItems": 1
+              }
             ]
           },
-          "plot": {
-            "$ref": "#/$defs/Plot"
+          "layer": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "binding": {
+                    "type": "string"
+                  },
+                  "clip": {
+                    "$ref": "#/$defs/DataClip"
+                  },
+                  "color_offset": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "domain_use": {
+                    "enum": [
+                      "include",
+                      "ignore",
+                      "x_only",
+                      "y_only"
+                    ]
+                  },
+                  "facet_target": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "each"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "cell": {
+                            "$ref": "#/$defs/FacetCell"
+                          },
+                          "kind": {
+                            "const": "facet"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "cell"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "members"
+                          },
+                          "panels": {
+                            "items": {
+                              "$ref": "#/$defs/PanelPath"
+                            },
+                            "minItems": 1,
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "panels"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "from_read_element": {
+                    "type": "boolean"
+                  },
+                  "kind": {
+                    "const": "scientific"
+                  },
+                  "layer_key": {
+                    "$ref": "#/$defs/LayerKey"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "plot": {
+                    "$ref": "#/$defs/Plot"
+                  },
+                  "slot": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "source_filters": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "binding": {
+                          "type": "string"
+                        },
+                        "cell": {
+                          "$ref": "#/$defs/FacetCell"
+                        },
+                        "split": {
+                          "$ref": "#/$defs/VectorReference"
+                        },
+                        "split_col": {
+                          "$ref": "#/$defs/VectorReference"
+                        }
+                      },
+                      "required": [
+                        "cell",
+                        "split"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "source_region": {
+                    "$ref": "#/$defs/PanelPath"
+                  },
+                  "source_view": {
+                    "$ref": "#/$defs/FacetCell"
+                  },
+                  "split": {
+                    "$ref": "#/$defs/DataReference"
+                  },
+                  "split_col": {
+                    "$ref": "#/$defs/DataReference"
+                  },
+                  "visible": {
+                    "type": "boolean"
+                  },
+                  "x_axis": {
+                    "$ref": "#/$defs/AxisRef"
+                  },
+                  "y_axis": {
+                    "$ref": "#/$defs/AxisRef"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "slot",
+                  "plot"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "arc_end": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "arc_is_sweep": {
+                    "type": "boolean"
+                  },
+                  "arc_radius": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "arc_start": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "arc_unit": {
+                    "enum": [
+                      "degree",
+                      "radian"
+                    ]
+                  },
+                  "binding": {
+                    "type": "string"
+                  },
+                  "categorical_color_scale": {
+                    "$ref": "#/$defs/CategoricalColorScale"
+                  },
+                  "clip": {
+                    "$ref": "#/$defs/DataClip"
+                  },
+                  "continuous_color_scale": {
+                    "$ref": "#/$defs/ContinuousColorScale"
+                  },
+                  "domain_use": {
+                    "enum": [
+                      "include",
+                      "ignore",
+                      "x_only",
+                      "y_only"
+                    ]
+                  },
+                  "elements": {
+                    "items": {
+                      "$ref": "#/$defs/Element"
+                    },
+                    "type": "array"
+                  },
+                  "facet_target": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "each"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "cell": {
+                            "$ref": "#/$defs/FacetCell"
+                          },
+                          "kind": {
+                            "const": "facet"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "cell"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "members"
+                          },
+                          "panels": {
+                            "items": {
+                              "$ref": "#/$defs/PanelPath"
+                            },
+                            "minItems": 1,
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "panels"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "from_read_element": {
+                    "type": "boolean"
+                  },
+                  "group": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "hue": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "kind": {
+                    "const": "authored"
+                  },
+                  "layer_key": {
+                    "$ref": "#/$defs/LayerKey"
+                  },
+                  "line_width": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "binding": {
+                        "type": "string"
+                      },
+                      "scale": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "domain": {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          },
+                          "range": {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "values": {
+                        "$ref": "#/$defs/VectorReference"
+                      }
+                    },
+                    "required": [
+                      "values"
+                    ],
+                    "type": "object"
+                  },
+                  "lower": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "point_color": {
+                    "$ref": "#/$defs/LayerColorChannel"
+                  },
+                  "point_size": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "binding": {
+                        "type": "string"
+                      },
+                      "scale": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "domain": {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          },
+                          "mode": {
+                            "enum": [
+                              "area",
+                              "radius"
+                            ]
+                          },
+                          "range": {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "values": {
+                        "$ref": "#/$defs/VectorReference"
+                      }
+                    },
+                    "required": [
+                      "values"
+                    ],
+                    "type": "object"
+                  },
+                  "slot": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "source_filters": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "binding": {
+                          "type": "string"
+                        },
+                        "cell": {
+                          "$ref": "#/$defs/FacetCell"
+                        },
+                        "split": {
+                          "$ref": "#/$defs/VectorReference"
+                        },
+                        "split_col": {
+                          "$ref": "#/$defs/VectorReference"
+                        }
+                      },
+                      "required": [
+                        "cell",
+                        "split"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "source_rows": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "split": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "split_col": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "text": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "transform": {},
+                  "upper": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "visible": {
+                    "type": "boolean"
+                  },
+                  "x": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "x0": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "x0_duration_unit": {
+                    "enum": [
+                      "ns",
+                      "us",
+                      "ms",
+                      "s",
+                      "min",
+                      "h",
+                      "d",
+                      "w"
+                    ]
+                  },
+                  "x0_type": {
+                    "enum": [
+                      "numeric",
+                      "category",
+                      "date",
+                      "instant",
+                      "duration"
+                    ]
+                  },
+                  "x1": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "x1_duration_unit": {
+                    "enum": [
+                      "ns",
+                      "us",
+                      "ms",
+                      "s",
+                      "min",
+                      "h",
+                      "d",
+                      "w"
+                    ]
+                  },
+                  "x1_type": {
+                    "enum": [
+                      "numeric",
+                      "category",
+                      "date",
+                      "instant",
+                      "duration"
+                    ]
+                  },
+                  "x_axis": {
+                    "$ref": "#/$defs/AxisRef"
+                  },
+                  "x_duration_unit": {
+                    "enum": [
+                      "ns",
+                      "us",
+                      "ms",
+                      "s",
+                      "min",
+                      "h",
+                      "d",
+                      "w"
+                    ]
+                  },
+                  "x_type": {
+                    "enum": [
+                      "numeric",
+                      "category",
+                      "date",
+                      "instant",
+                      "duration"
+                    ]
+                  },
+                  "y": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "y0": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "y0_duration_unit": {
+                    "enum": [
+                      "ns",
+                      "us",
+                      "ms",
+                      "s",
+                      "min",
+                      "h",
+                      "d",
+                      "w"
+                    ]
+                  },
+                  "y0_type": {
+                    "enum": [
+                      "numeric",
+                      "category",
+                      "date",
+                      "instant",
+                      "duration"
+                    ]
+                  },
+                  "y1": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "y1_duration_unit": {
+                    "enum": [
+                      "ns",
+                      "us",
+                      "ms",
+                      "s",
+                      "min",
+                      "h",
+                      "d",
+                      "w"
+                    ]
+                  },
+                  "y1_type": {
+                    "enum": [
+                      "numeric",
+                      "category",
+                      "date",
+                      "instant",
+                      "duration"
+                    ]
+                  },
+                  "y_axis": {
+                    "$ref": "#/$defs/AxisRef"
+                  },
+                  "y_duration_unit": {
+                    "enum": [
+                      "ns",
+                      "us",
+                      "ms",
+                      "s",
+                      "min",
+                      "h",
+                      "d",
+                      "w"
+                    ]
+                  },
+                  "y_type": {
+                    "enum": [
+                      "numeric",
+                      "category",
+                      "date",
+                      "instant",
+                      "duration"
+                    ]
+                  }
+                },
+                "required": [
+                  "slot",
+                  "elements"
+                ],
+                "type": "object"
+              }
+            ]
           },
-          "removed_slots": {
-            "$ref": "#/$defs/Vec_usize"
+          "point_layers": {
+            "$ref": "#/$defs/PointLayerDeclarations",
+            "allOf": [
+              {
+                "maxItems": 1,
+                "minItems": 1
+              }
+            ]
           },
-          "slot": {
-            "$ref": "#/$defs/usize"
-          },
-          "source_region": {
-            "$ref": "#/$defs/PanelPath"
-          },
-          "source_view": {
-            "$ref": "#/$defs/FacetCell"
-          },
-          "x_axis": {
-            "$ref": "#/$defs/AxisRef"
-          },
-          "x_axis_bare_side": {
-            "$ref": "#/$defs/bool"
-          },
-          "y_axis": {
-            "$ref": "#/$defs/AxisRef"
-          },
-          "y_axis_bare_side": {
-            "$ref": "#/$defs/bool"
+          "target": {
+            "$ref": "#/$defs/LayerSlot"
           }
         },
         "required": [
-          "plot"
+          "target"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "MountedSiblings": {
+      "allOf": [
+        {
+          "minItems": 1
+        }
+      ],
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "children": {
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/usize"
+                },
+                {
+                  "$ref": "#/$defs/Element"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "layer": {
+            "$ref": "#/$defs/usize"
+          },
+          "path": {
+            "items": {
+              "$ref": "#/$defs/usize"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "layer",
+          "path",
+          "children"
         ],
         "type": "object"
       },
@@ -45503,6 +46881,31 @@
                     "minimum": 0,
                     "type": "integer"
                   },
+                  "source_filters": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "binding": {
+                          "type": "string"
+                        },
+                        "cell": {
+                          "$ref": "#/$defs/FacetCell"
+                        },
+                        "split": {
+                          "$ref": "#/$defs/VectorReference"
+                        },
+                        "split_col": {
+                          "$ref": "#/$defs/VectorReference"
+                        }
+                      },
+                      "required": [
+                        "cell",
+                        "split"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
                   "source_region": {
                     "$ref": "#/$defs/PanelPath"
                   },
@@ -45738,6 +47141,31 @@
                   "slot": {
                     "minimum": 0,
                     "type": "integer"
+                  },
+                  "source_filters": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "binding": {
+                          "type": "string"
+                        },
+                        "cell": {
+                          "$ref": "#/$defs/FacetCell"
+                        },
+                        "split": {
+                          "$ref": "#/$defs/VectorReference"
+                        },
+                        "split_col": {
+                          "$ref": "#/$defs/VectorReference"
+                        }
+                      },
+                      "required": [
+                        "cell",
+                        "split"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
                   },
                   "source_rows": {
                     "$ref": "#/$defs/VectorReference"
@@ -47117,6 +48545,11 @@
                     "required": [
                       "use"
                     ]
+                  },
+                  {
+                    "required": [
+                      "native"
+                    ]
                   }
                 ]
               },
@@ -47226,7 +48659,10 @@
                 ]
               },
               "guide_role": {
-                "$ref": "#/$defs/Role"
+                "$ref": "#/$defs/GuideRole"
+              },
+              "native": {
+                "$ref": "#/$defs/ContentReference"
               },
               "placement": {
                 "additionalProperties": false,
@@ -49082,8 +50518,14 @@
               }
             ],
             "properties": {
+              "channels": {
+                "$ref": "#/$defs/MountedChannels"
+              },
               "element_overrides": {
                 "$ref": "#/$defs/MountedElementOverrides"
+              },
+              "layer_channels": {
+                "$ref": "#/$defs/MountedLayerChannels"
               },
               "layer_draw_order": {
                 "$ref": "#/$defs/Vec_LayerSlot"
@@ -49125,6 +50567,12 @@
               },
               "removed_layers": {
                 "$ref": "#/$defs/Vec_LayerSlot"
+              },
+              "replacements": {
+                "$ref": "#/$defs/MountedReplacements"
+              },
+              "siblings": {
+                "$ref": "#/$defs/MountedSiblings"
               }
             },
             "required": [
@@ -50010,6 +51458,9 @@
                 "element_overrides": {
                   "$ref": "#/$defs/MountedElementOverrides"
                 },
+                "layer_channels": {
+                  "$ref": "#/$defs/MountedLayerChannels"
+                },
                 "layer_draw_order": {
                   "$ref": "#/$defs/Vec_LayerSlot"
                 },
@@ -50021,6 +51472,12 @@
                 },
                 "removed_layers": {
                   "$ref": "#/$defs/Vec_LayerSlot"
+                },
+                "replacements": {
+                  "$ref": "#/$defs/MountedReplacements"
+                },
+                "siblings": {
+                  "$ref": "#/$defs/MountedSiblings"
                 },
                 "theme": {
                   "$ref": "#/$defs/Option_Theme"
@@ -50191,6 +51648,9 @@
                   "element_overrides": {
                     "$ref": "#/$defs/MountedElementOverrides"
                   },
+                  "layer_channels": {
+                    "$ref": "#/$defs/MountedLayerChannels"
+                  },
                   "layer_draw_order": {
                     "$ref": "#/$defs/Vec_LayerSlot"
                   },
@@ -50202,6 +51662,12 @@
                   },
                   "removed_layers": {
                     "$ref": "#/$defs/Vec_LayerSlot"
+                  },
+                  "replacements": {
+                    "$ref": "#/$defs/MountedReplacements"
+                  },
+                  "siblings": {
+                    "$ref": "#/$defs/MountedSiblings"
                   },
                   "theme": {
                     "$ref": "#/$defs/Option_Theme"
@@ -55191,7 +56657,7 @@
                 ]
               },
               "guide_role": {
-                "$ref": "#/$defs/Role"
+                "$ref": "#/$defs/GuideRole"
               },
               "placement": {
                 "$ref": "#/$defs/PlacementStyle"
@@ -59664,7 +61130,7 @@
                 ]
               },
               "guide_role": {
-                "$ref": "#/$defs/Role"
+                "$ref": "#/$defs/GuideRole"
               },
               "placement": {
                 "$ref": "#/$defs/PlacementStyle"
@@ -61751,12 +63217,6 @@
         "hide"
       ]
     },
-    "Role": {
-      "enum": [
-        "group",
-        "entry"
-      ]
-    },
     "RootRequest": {
       "oneOf": [
         {
@@ -63781,6 +65241,31 @@
               ],
               "type": "object"
             },
+            "source_filters": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "binding": {
+                    "type": "string"
+                  },
+                  "cell": {
+                    "$ref": "#/$defs/FacetCell"
+                  },
+                  "split": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "split_col": {
+                    "$ref": "#/$defs/VectorReference"
+                  }
+                },
+                "required": [
+                  "cell",
+                  "split"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
             "source_rows": {
               "$ref": "#/$defs/VectorReference"
             },
@@ -64078,6 +65563,34 @@
             },
             "plot": {
               "$ref": "#/$defs/Plot"
+            },
+            "source_filters": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "binding": {
+                    "type": "string"
+                  },
+                  "cell": {
+                    "$ref": "#/$defs/FacetCell"
+                  },
+                  "split": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "split_col": {
+                    "$ref": "#/$defs/VectorReference"
+                  }
+                },
+                "required": [
+                  "cell",
+                  "split"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "source_view": {
+              "$ref": "#/$defs/FacetCell"
             },
             "visible": {
               "type": "boolean"
