@@ -14,6 +14,34 @@
       "source": "sound_pressure_level"
     }
   },
+  "contexts": {
+    "context:US_international_ohm": "Historical resistance realization.",
+    "context:US_international_volt": "Historical voltage realization.",
+    "context:US_therm": "Heat unit requiring the specified convention or jurisdiction.",
+    "context:angstrom_star": "Measured historical X-ray length; no exact angstrom ratio.",
+    "context:boiler_horsepower": "Power rating requiring a heat convention.",
+    "context:british_thermal_unit": "Heat unit requiring the specified convention or jurisdiction.",
+    "context:fifteen_degree_calorie": "Heat capacity of water at 15 degrees Celsius.",
+    "context:mean_international_ohm": "Historical resistance realization.",
+    "context:mean_international_volt": "Historical voltage realization.",
+    "context:mercury_density_0C": "Fluid density requiring actual reference conditions.",
+    "context:mercury_density_60F": "Fluid density requiring actual reference conditions.",
+    "context:planck_current": "Planck current: sqrt(c^6 / (G k_C)).",
+    "context:planck_length": "Planck length: sqrt(hbar G / c^3).",
+    "context:refrigeration_ton": "Power rating requiring a heat convention.",
+    "context:sidereal_day": "Astronomical period: requires an epoch and a model.",
+    "context:sidereal_month": "Astronomical period: requires an epoch and a model.",
+    "context:sidereal_year": "Astronomical period: requires an epoch and a model.",
+    "context:standard_liter_per_minute": "Gas flow: requires a standard state and gas model.",
+    "context:synodic_month": "Astronomical period: requires an epoch and a model.",
+    "context:therm": "Heat unit requiring the specified convention or jurisdiction.",
+    "context:tropical_month": "Astronomical period: requires an epoch and a model.",
+    "context:tropical_year": "Astronomical period: requires an epoch and a model.",
+    "context:water_density_4C": "Fluid density requiring actual reference conditions.",
+    "context:water_density_60F": "Fluid density requiring actual reference conditions.",
+    "context:x_unit_Cu": "Measured historical X-ray length; no exact angstrom ratio.",
+    "context:x_unit_Mo": "Measured historical X-ray length; no exact angstrom ratio."
+  },
   "definitions": {
     "LMH": {
       "aliases": [],
@@ -37,6 +65,31 @@
       "source": "pint/default_en.txt:522",
       "spellings": [
         "LMH"
+      ],
+      "symbol": null,
+      "symbols": {}
+    },
+    "RKM": {
+      "aliases": [],
+      "basis": "named-convention",
+      "dependencies": [
+        "force_gram",
+        "tex"
+      ],
+      "dimension": {
+        "m": 2,
+        "s": -2
+      },
+      "expression": "gf / tex",
+      "family": "specific_force",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "196133/20",
+      "source": "pint/default_en.txt:732",
+      "spellings": [
+        "RKM"
       ],
       "symbol": null,
       "symbols": {}
@@ -172,6 +225,130 @@
       "symbol": "US_cwt",
       "symbols": {}
     },
+    "US_international_ampere": {
+      "aliases": [
+        "A_US"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "US_international_volt",
+        "US_international_ohm"
+      ],
+      "dimension": {
+        "A": 1
+      },
+      "expression": "US_international_volt / US_international_ohm",
+      "family": "electric_current",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "1",
+      "source": "pint/default_en.txt:415",
+      "spellings": [
+        "US_international_ampere",
+        "A_US"
+      ],
+      "symbol": "A_US",
+      "symbols": {
+        "context:US_international_ohm": -1,
+        "context:US_international_volt": 1
+      }
+    },
+    "US_international_ohm": {
+      "aliases": [
+        "Ω_US",
+        "ohm_US"
+      ],
+      "basis": "conditional",
+      "dependencies": [
+        "ohm"
+      ],
+      "dimension": {
+        "A": -2,
+        "kg": 1,
+        "m": 2,
+        "s": -3
+      },
+      "expression": "1.000495 * ohm",
+      "family": "resistance",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "ohm",
+      "scale": "1",
+      "source": "pint/default_en.txt:455",
+      "spellings": [
+        "US_international_ohm",
+        "Ω_US",
+        "ohm_US"
+      ],
+      "symbol": "Ω_US",
+      "symbols": {
+        "context:US_international_ohm": 1
+      }
+    },
+    "US_international_volt": {
+      "aliases": [
+        "V_US"
+      ],
+      "basis": "conditional",
+      "dependencies": [
+        "volt"
+      ],
+      "dimension": {
+        "A": -1,
+        "kg": 1,
+        "m": 2,
+        "s": -3
+      },
+      "expression": "1.00033 * volt",
+      "family": "electric_potential",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "volt",
+      "scale": "1",
+      "source": "pint/default_en.txt:432",
+      "spellings": [
+        "US_international_volt",
+        "V_US"
+      ],
+      "symbol": "V_US",
+      "symbols": {
+        "context:US_international_volt": 1
+      }
+    },
+    "US_therm": {
+      "aliases": [],
+      "basis": "conditional",
+      "dependencies": [
+        "joule"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": 2,
+        "s": -2
+      },
+      "expression": "1.054804e8 * joule",
+      "family": "energy",
+      "kind": "energy",
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "joule",
+      "scale": "1",
+      "source": "pint/default_en.txt:284",
+      "spellings": [
+        "US_therm"
+      ],
+      "symbol": null,
+      "symbols": {
+        "context:US_therm": 1
+      }
+    },
     "US_ton": {
       "aliases": [],
       "basis": "avoirdupois",
@@ -246,6 +423,33 @@
         "abC"
       ],
       "symbol": "abC",
+      "symbols": {}
+    },
+    "aberdeen": {
+      "aliases": [
+        "Ta"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "jute"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": -1
+      },
+      "expression": "jute",
+      "family": "linear_mass_density",
+      "kind": "linear_mass_density",
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "45359237/1316736000000",
+      "source": "pint/default_en.txt:731",
+      "spellings": [
+        "aberdeen",
+        "Ta"
+      ],
+      "symbol": "Ta",
       "symbols": {}
     },
     "abfarad": {
@@ -364,6 +568,29 @@
         "abmho"
       ],
       "symbol": "abS",
+      "symbols": {}
+    },
+    "absorbance_unit": {
+      "aliases": [
+        "AU"
+      ],
+      "basis": "semantic",
+      "dependencies": [],
+      "dimension": {
+        "absorbance": 1
+      },
+      "expression": "[]",
+      "family": "absorbance",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "1",
+      "source": "pint/default_en.txt:519",
+      "spellings": [
+        "absorbance_unit"
+      ],
+      "symbol": "AU",
       "symbols": {}
     },
     "abvolt": {
@@ -572,6 +799,35 @@
       ],
       "symbol": "Å",
       "symbols": {}
+    },
+    "angstrom_star": {
+      "aliases": [
+        "Å_star"
+      ],
+      "basis": "conditional",
+      "dependencies": [
+        "meter"
+      ],
+      "dimension": {
+        "m": 1
+      },
+      "expression": "1.00001495e-10 m",
+      "family": "length",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "meter",
+      "scale": "1",
+      "source": "pint/constants_en.txt:66",
+      "spellings": [
+        "angstrom_star",
+        "Å_star"
+      ],
+      "symbol": "Å_star",
+      "symbols": {
+        "context:angstrom_star": 1
+      }
     },
     "apothecary_dram": {
       "aliases": [
@@ -866,6 +1122,146 @@
         "pi": 1
       }
     },
+    "atomic_unit_of_electric_field": {
+      "aliases": [
+        "a_u_electric_field"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "hartree",
+        "elementary_charge",
+        "bohr"
+      ],
+      "dimension": {
+        "A": -1,
+        "kg": 1,
+        "m": 1,
+        "s": -3
+      },
+      "expression": "e * k_C / a_0 ** 2",
+      "family": "electric_field",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "hartree / (elementary_charge * bohr)",
+      "scale": "1797510357473635280000000000000000000000000000/801088317",
+      "source": "pint/default_en.txt:437",
+      "spellings": [
+        "atomic_unit_of_electric_field",
+        "a_u_electric_field"
+      ],
+      "symbol": "a_u_electric_field",
+      "symbols": {
+        "CODATA-2022:R_inf": 1,
+        "CODATA-2022:alpha": 1,
+        "CODATA-2022:m_e": 1,
+        "pi": 1
+      }
+    },
+    "atomic_unit_of_electric_field_gradient": {
+      "aliases": [
+        "a_u_efg"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "hartree",
+        "bohr",
+        "elementary_charge"
+      ],
+      "dimension": {
+        "A": -1,
+        "kg": 1,
+        "s": -3
+      },
+      "expression": "E_h / a_0 ** 2 / e",
+      "family": "electric_field_gradient",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "30793145619855988044955328000000000000000000000000000000000000000000000000000000000000000000000/15165906813678393",
+      "source": "pint/default_en.txt:441",
+      "spellings": [
+        "atomic_unit_of_electric_field_gradient",
+        "a_u_efg"
+      ],
+      "symbol": "a_u_efg",
+      "symbols": {
+        "CODATA-2022:R_inf": 1,
+        "CODATA-2022:alpha": 2,
+        "CODATA-2022:m_e": 2,
+        "pi": 2
+      }
+    },
+    "atomic_unit_of_force": {
+      "aliases": [
+        "a_u_force"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "hartree",
+        "bohr"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": 1,
+        "s": -2
+      },
+      "expression": "E_h / a_0",
+      "family": "force",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "359502071494727056",
+      "source": "pint/default_en.txt:266",
+      "spellings": [
+        "atomic_unit_of_force",
+        "a_u_force"
+      ],
+      "symbol": "a_u_force",
+      "symbols": {
+        "CODATA-2022:R_inf": 1,
+        "CODATA-2022:alpha": 1,
+        "CODATA-2022:m_e": 1,
+        "pi": 1
+      }
+    },
+    "atomic_unit_of_intensity": {
+      "aliases": [
+        "a_u_intensity"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "vacuum_permittivity",
+        "speed_of_light",
+        "atomic_unit_of_electric_field"
+      ],
+      "dimension": {
+        "kg": 1,
+        "s": -3
+      },
+      "expression": "0.5 * ε_0 * c * atomic_unit_of_electric_field ** 2",
+      "family": "irradiance",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "923155281492856026201577228131622400000000000000000000000000000000000000000/18931629",
+      "source": "pint/default_en.txt:408",
+      "spellings": [
+        "atomic_unit_of_intensity",
+        "a_u_intensity"
+      ],
+      "symbol": "a_u_intensity",
+      "symbols": {
+        "CODATA-2022:R_inf": 2,
+        "CODATA-2022:alpha": 1,
+        "CODATA-2022:m_e": 2,
+        "pi": 2
+      }
+    },
     "atomic_unit_of_temperature": {
       "aliases": [
         "a_u_temp"
@@ -971,6 +1367,29 @@
       "symbol": null,
       "symbols": {}
     },
+    "bag": {
+      "aliases": [],
+      "basis": "named-convention",
+      "dependencies": [
+        "pound"
+      ],
+      "dimension": {
+        "kg": 1
+      },
+      "expression": "94 * pound",
+      "family": "mass",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "2131884139/50000000",
+      "source": "pint/default_en.txt:652",
+      "spellings": [
+        "bag_94lb"
+      ],
+      "symbol": null,
+      "symbols": {}
+    },
     "bar": {
       "aliases": [],
       "basis": "SP811",
@@ -1030,6 +1449,31 @@
       "symbol": "b",
       "symbols": {}
     },
+    "barrel": {
+      "aliases": [
+        "bbl"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "gallon"
+      ],
+      "dimension": {
+        "m": 3
+      },
+      "expression": "31.5 * gallon",
+      "family": "volume",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "29810117799/250000000000",
+      "source": "pint/default_en.txt:640",
+      "spellings": [
+        "US_barrel_31_5gal"
+      ],
+      "symbol": "bbl",
+      "symbols": {}
+    },
     "barye": {
       "aliases": [
         "Ba",
@@ -1065,6 +1509,41 @@
         "baryd"
       ],
       "symbol": "Ba",
+      "symbols": {}
+    },
+    "baud": {
+      "aliases": [
+        "Bd",
+        "bps"
+      ],
+      "basis": "semantic",
+      "dependencies": [],
+      "dimension": {
+        "s": -1,
+        "symbol": 1
+      },
+      "expression": "bit / second",
+      "family": "symbol_rate",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {
+        "decimal": {
+          "long": [
+            "baud"
+          ],
+          "short": [
+            "Bd"
+          ]
+        }
+      },
+      "scale": "1",
+      "source": "pint/default_en.txt:145",
+      "spellings": [
+        "baud",
+        "Bd"
+      ],
+      "symbol": "Bd",
       "symbols": {}
     },
     "beats_per_minute": {
@@ -1126,6 +1605,31 @@
         "Bq"
       ],
       "symbol": "Bq",
+      "symbols": {}
+    },
+    "beer_barrel": {
+      "aliases": [
+        "beer_bbl"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "gallon"
+      ],
+      "dimension": {
+        "m": 3
+      },
+      "expression": "31 * gallon",
+      "family": "volume",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "14668470663/125000000000",
+      "source": "pint/default_en.txt:642",
+      "spellings": [
+        "US_beer_barrel"
+      ],
+      "symbol": "beer_bbl",
       "symbols": {}
     },
     "biot": {
@@ -1215,6 +1719,34 @@
       "symbol": null,
       "symbols": {}
     },
+    "bits_per_pixel": {
+      "aliases": [
+        "bpp"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "bit",
+        "pixel"
+      ],
+      "dimension": {
+        "information": 1,
+        "pixel": -1
+      },
+      "expression": "bit / pixel",
+      "family": "pixel_depth",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "1",
+      "source": "pint/default_en.txt:723",
+      "spellings": [
+        "bits_per_pixel",
+        "bpp"
+      ],
+      "symbol": "bpp",
+      "symbols": {}
+    },
     "board_foot": {
       "aliases": [
         "FBM",
@@ -1256,6 +1788,47 @@
       "symbol": "FBM",
       "symbols": {}
     },
+    "bohr": {
+      "aliases": [
+        "a_0",
+        "a0",
+        "bohr_radius",
+        "atomic_unit_of_length",
+        "a_u_length"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "dirac_constant",
+        "fine_structure_constant",
+        "electron_mass",
+        "speed_of_light"
+      ],
+      "dimension": {
+        "m": 1
+      },
+      "expression": "hbar / (alpha * m_e * c)",
+      "family": "length",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "18931629/17130997600000000000000000000000000000000000000000",
+      "source": "pint/default_en.txt:165",
+      "spellings": [
+        "bohr",
+        "a_0",
+        "a0",
+        "bohr_radius",
+        "atomic_unit_of_length",
+        "a_u_length"
+      ],
+      "symbol": "a_0",
+      "symbols": {
+        "CODATA-2022:alpha": -1,
+        "CODATA-2022:m_e": -1,
+        "pi": -1
+      }
+    },
     "bohr_magneton": {
       "aliases": [
         "µ_B",
@@ -1290,6 +1863,34 @@
         "pi": -1
       }
     },
+    "boiler_horsepower": {
+      "aliases": [],
+      "basis": "conditional",
+      "dependencies": [
+        "watt"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": 2,
+        "s": -3
+      },
+      "expression": "33475 * Btu / hour",
+      "family": "power",
+      "kind": "power",
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "watt",
+      "scale": "1",
+      "source": "pint/default_en.txt:294",
+      "spellings": [
+        "boiler_horsepower"
+      ],
+      "symbol": null,
+      "symbols": {
+        "context:boiler_horsepower": 1
+      }
+    },
     "boltzmann_constant": {
       "aliases": [
         "k",
@@ -1320,6 +1921,66 @@
         "k_B"
       ],
       "symbol": "k",
+      "symbols": {}
+    },
+    "british_thermal_unit": {
+      "aliases": [
+        "Btu",
+        "BTU",
+        "Btu_iso"
+      ],
+      "basis": "conditional",
+      "dependencies": [
+        "joule"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": 2,
+        "s": -2
+      },
+      "expression": "1055.056 * joule",
+      "family": "energy",
+      "kind": "energy",
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "joule",
+      "scale": "1",
+      "source": "pint/default_en.txt:279",
+      "spellings": [
+        "british_thermal_unit",
+        "Btu",
+        "BTU"
+      ],
+      "symbol": "Btu",
+      "symbols": {
+        "context:british_thermal_unit": 1
+      }
+    },
+    "buckingham": {
+      "aliases": [],
+      "basis": "named-convention",
+      "dependencies": [
+        "debye",
+        "angstrom"
+      ],
+      "dimension": {
+        "A": 1,
+        "m": 2,
+        "s": 1
+      },
+      "expression": "debye * angstrom",
+      "family": "electric_quadrupole_moment",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "1/2997924580000000000000000000000000000000",
+      "source": "pint/default_en.txt:506",
+      "spellings": [
+        "buckingham"
+      ],
+      "symbol": null,
       "symbols": {}
     },
     "bushel": {
@@ -1390,6 +2051,29 @@
         "octet"
       ],
       "symbol": "B",
+      "symbols": {}
+    },
+    "cables_length": {
+      "aliases": [],
+      "basis": "named-convention",
+      "dependencies": [
+        "foot"
+      ],
+      "dimension": {
+        "m": 1
+      },
+      "expression": "720 * foot",
+      "family": "length",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "27432/125",
+      "source": "pint/default_en.txt:580",
+      "spellings": [
+        "cable_720ft"
+      ],
+      "symbol": null,
       "symbols": {}
     },
     "calorie": {
@@ -1494,6 +2178,30 @@
       "symbol": "ct",
       "symbols": {}
     },
+    "century": {
+      "aliases": [
+        "centuries"
+      ],
+      "basis": "semantic",
+      "dependencies": [],
+      "dimension": {
+        "calendar_century": 1
+      },
+      "expression": "100 * year",
+      "family": "calendar_century",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "1",
+      "source": "pint/default_en.txt:189",
+      "spellings": [
+        "century",
+        "centuries"
+      ],
+      "symbol": null,
+      "symbols": {}
+    },
     "chain": {
       "aliases": [
         "ch"
@@ -1518,6 +2226,29 @@
         "ch"
       ],
       "symbol": "ch",
+      "symbols": {}
+    },
+    "cicero": {
+      "aliases": [],
+      "basis": "named-convention",
+      "dependencies": [
+        "didot"
+      ],
+      "dimension": {
+        "m": 1
+      },
+      "expression": "12 * didot",
+      "family": "length",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "3/665",
+      "source": "pint/default_en.txt:712",
+      "spellings": [
+        "cicero_2660"
+      ],
+      "symbol": null,
       "symbols": {}
     },
     "circular_mil": {
@@ -1547,6 +2278,39 @@
       "symbol": "cmil",
       "symbols": {
         "pi": 1
+      }
+    },
+    "classical_electron_radius": {
+      "aliases": [
+        "r_e"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "fine_structure_constant",
+        "dirac_constant",
+        "electron_mass",
+        "speed_of_light"
+      ],
+      "dimension": {
+        "m": 1
+      },
+      "expression": "α * hbar / (m_e * c)",
+      "family": "length",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "18931629/17130997600000000000000000000000000000000000000000",
+      "source": "pint/constants_en.txt:82",
+      "spellings": [
+        "classical_electron_radius",
+        "r_e"
+      ],
+      "symbol": "r_e",
+      "symbols": {
+        "CODATA-2022:alpha": 1,
+        "CODATA-2022:m_e": -1,
+        "pi": -1
       }
     },
     "clausius": {
@@ -1632,6 +2396,159 @@
       "symbol": "G_0",
       "symbols": {}
     },
+    "conventional_ampere_90": {
+      "aliases": [
+        "A_90"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "conventional_josephson_constant",
+        "conventional_von_klitzing_constant",
+        "josephson_constant",
+        "von_klitzing_constant",
+        "ampere"
+      ],
+      "dimension": {
+        "A": 1
+      },
+      "expression": "K_J90 * R_K90 / (K_J * R_K) * ampere",
+      "family": "electric_current",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "100000008887143810491801/100000000000000000000000",
+      "source": "pint/default_en.txt:416",
+      "spellings": [
+        "conventional_ampere_90",
+        "A_90"
+      ],
+      "symbol": "A_90",
+      "symbols": {}
+    },
+    "conventional_coulomb_90": {
+      "aliases": [
+        "C_90"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "conventional_josephson_constant",
+        "conventional_von_klitzing_constant",
+        "josephson_constant",
+        "von_klitzing_constant",
+        "coulomb"
+      ],
+      "dimension": {
+        "A": 1,
+        "s": 1
+      },
+      "expression": "K_J90 * R_K90 / (K_J * R_K) * coulomb",
+      "family": "electric_charge",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "100000008887143810491801/100000000000000000000000",
+      "source": "pint/default_en.txt:424",
+      "spellings": [
+        "conventional_coulomb_90",
+        "C_90"
+      ],
+      "symbol": "C_90",
+      "symbols": {}
+    },
+    "conventional_farad_90": {
+      "aliases": [
+        "F_90"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "conventional_von_klitzing_constant",
+        "von_klitzing_constant",
+        "farad"
+      ],
+      "dimension": {
+        "A": 2,
+        "kg": -1,
+        "m": -2,
+        "s": 4
+      },
+      "expression": "R_K90 / R_K * farad",
+      "family": "capacitance",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "5521725026748260492435541/5521725125000000000000000",
+      "source": "pint/default_en.txt:473",
+      "spellings": [
+        "conventional_farad_90",
+        "F_90"
+      ],
+      "symbol": "F_90",
+      "symbols": {}
+    },
+    "conventional_henry_90": {
+      "aliases": [
+        "H_90"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "von_klitzing_constant",
+        "conventional_von_klitzing_constant",
+        "henry"
+      ],
+      "dimension": {
+        "A": -2,
+        "kg": 1,
+        "m": 2,
+        "s": -2
+      },
+      "expression": "R_K / R_K90 * henry",
+      "family": "inductance",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "5521725125000000000000000/5521725026748260492435541",
+      "source": "pint/default_en.txt:484",
+      "spellings": [
+        "conventional_henry_90",
+        "H_90"
+      ],
+      "symbol": "H_90",
+      "symbols": {}
+    },
+    "conventional_josephson_constant": {
+      "aliases": [
+        "K_J90"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "hertz",
+        "volt"
+      ],
+      "dimension": {
+        "A": 1,
+        "kg": -1,
+        "m": -2,
+        "s": 2
+      },
+      "expression": "4.835979e14 Hz / V",
+      "family": "frequency_per_voltage",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "483597900000000",
+      "source": "pint/constants_en.txt:28",
+      "spellings": [
+        "conventional_josephson_constant",
+        "K_J90"
+      ],
+      "symbol": "K_J90",
+      "symbols": {}
+    },
     "conventional_mercury_density": {
       "aliases": [
         "ρHg"
@@ -1658,6 +2575,99 @@
         "ρHg"
       ],
       "symbol": "ρHg",
+      "symbols": {}
+    },
+    "conventional_ohm_90": {
+      "aliases": [
+        "Ω_90",
+        "ohm_90"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "von_klitzing_constant",
+        "conventional_von_klitzing_constant",
+        "ohm"
+      ],
+      "dimension": {
+        "A": -2,
+        "kg": 1,
+        "m": 2,
+        "s": -3
+      },
+      "expression": "R_K / R_K90 * ohm",
+      "family": "resistance",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "5521725125000000000000000/5521725026748260492435541",
+      "source": "pint/default_en.txt:456",
+      "spellings": [
+        "conventional_ohm_90",
+        "Ω_90",
+        "ohm_90"
+      ],
+      "symbol": "Ω_90",
+      "symbols": {}
+    },
+    "conventional_volt_90": {
+      "aliases": [
+        "V_90"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "conventional_josephson_constant",
+        "josephson_constant",
+        "volt"
+      ],
+      "dimension": {
+        "A": -1,
+        "kg": 1,
+        "m": 2,
+        "s": -3
+      },
+      "expression": "K_J90 / K_J * volt",
+      "family": "electric_potential",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "71207857995393/71207850400000",
+      "source": "pint/default_en.txt:433",
+      "spellings": [
+        "conventional_volt_90",
+        "V_90"
+      ],
+      "symbol": "V_90",
+      "symbols": {}
+    },
+    "conventional_von_klitzing_constant": {
+      "aliases": [
+        "R_K90"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "ohm"
+      ],
+      "dimension": {
+        "A": -2,
+        "kg": 1,
+        "m": 2,
+        "s": -3
+      },
+      "expression": "2.5812807e4 ohm",
+      "family": "resistance",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "25812807/1000",
+      "source": "pint/constants_en.txt:29",
+      "spellings": [
+        "conventional_von_klitzing_constant",
+        "R_K90"
+      ],
+      "symbol": "R_K90",
       "symbols": {}
     },
     "conventional_water_density": {
@@ -1687,6 +2697,65 @@
       ],
       "symbol": "ρH2O",
       "symbols": {}
+    },
+    "conventional_watt_90": {
+      "aliases": [
+        "W_90"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "conventional_josephson_constant",
+        "conventional_von_klitzing_constant",
+        "josephson_constant",
+        "von_klitzing_constant",
+        "watt"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": 2,
+        "s": -3
+      },
+      "expression": "K_J90 ** 2 * R_K90 / (K_J ** 2 * R_K) * watt",
+      "family": "power",
+      "kind": "power",
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "80000015642924386799194873461/80000000000000000000000000000",
+      "source": "pint/default_en.txt:300",
+      "spellings": [
+        "conventional_watt_90",
+        "W_90"
+      ],
+      "symbol": "W_90",
+      "symbols": {}
+    },
+    "cooling_tower_ton": {
+      "aliases": [],
+      "basis": "named-convention",
+      "dependencies": [
+        "refrigeration_ton"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": 2,
+        "s": -3
+      },
+      "expression": "1.25 * refrigeration_ton",
+      "family": "power",
+      "kind": "power",
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "5/4",
+      "source": "pint/default_en.txt:298",
+      "spellings": [
+        "cooling_tower_ton"
+      ],
+      "symbol": null,
+      "symbols": {
+        "context:refrigeration_ton": 1
+      }
     },
     "coulomb": {
       "aliases": [
@@ -1724,6 +2793,41 @@
       ],
       "symbol": "C",
       "symbols": {}
+    },
+    "coulomb_constant": {
+      "aliases": [
+        "k_C"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "fine_structure_constant",
+        "dirac_constant",
+        "speed_of_light",
+        "elementary_charge"
+      ],
+      "dimension": {
+        "A": -2,
+        "kg": 1,
+        "m": 3,
+        "s": -4
+      },
+      "expression": "α * hbar * c / e ** 2",
+      "family": "electrostatic_constant",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "827685773812053625000000000000/213914163877964163",
+      "source": "pint/constants_en.txt:81",
+      "spellings": [
+        "coulomb_constant",
+        "k_C"
+      ],
+      "symbol": "k_C",
+      "symbols": {
+        "CODATA-2022:alpha": 1,
+        "pi": -1
+      }
     },
     "count": {
       "aliases": [],
@@ -2065,6 +3169,45 @@
       "symbol": "d",
       "symbols": {}
     },
+    "debye": {
+      "aliases": [
+        "D"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "coulomb",
+        "meter"
+      ],
+      "dimension": {
+        "A": 1,
+        "m": 1,
+        "s": 1
+      },
+      "expression": "1e-9 / ζ * coulomb * angstrom",
+      "family": "electric_dipole_moment",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {
+        "decimal": {
+          "long": [
+            "debye"
+          ],
+          "short": [
+            "D"
+          ]
+        }
+      },
+      "reviewed_expression": "1e-21 * coulomb * meter / 299792458",
+      "scale": "1/299792458000000000000000000000",
+      "source": "pint/default_en.txt:502",
+      "spellings": [
+        "debye",
+        "D"
+      ],
+      "symbol": "D",
+      "symbols": {}
+    },
     "degree": {
       "aliases": [
         "deg",
@@ -2313,6 +3456,29 @@
       "symbol": "den",
       "symbols": {}
     },
+    "didot": {
+      "aliases": [],
+      "basis": "named-convention",
+      "dependencies": [
+        "meter"
+      ],
+      "dimension": {
+        "m": 1
+      },
+      "expression": "1 / 2660 * m",
+      "family": "length",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "1/2660",
+      "source": "pint/default_en.txt:711",
+      "spellings": [
+        "didot_2660"
+      ],
+      "symbol": null,
+      "symbols": {}
+    },
     "dirac_constant": {
       "aliases": [
         "ħ",
@@ -2348,6 +3514,34 @@
       "symbols": {
         "pi": -1
       }
+    },
+    "dots_per_inch": {
+      "aliases": [],
+      "basis": "semantic",
+      "dependencies": [
+        "printer_dot",
+        "inch"
+      ],
+      "dimension": {
+        "dot": 1,
+        "m": -1
+      },
+      "expression": "printer_dot / inch",
+      "family": "print_density",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "5000/127",
+      "source": "scientific-1",
+      "spellings": [
+        "dots_per_inch",
+        "DPI",
+        "dpi",
+        "printers_dpi"
+      ],
+      "symbol": "DPI",
+      "symbols": {}
     },
     "dram": {
       "aliases": [
@@ -2738,6 +3932,27 @@
       "symbol": "U",
       "symbols": {}
     },
+    "eon": {
+      "aliases": [],
+      "basis": "semantic",
+      "dependencies": [],
+      "dimension": {
+        "calendar_eon": 1
+      },
+      "expression": "1e9 * year",
+      "family": "calendar_eon",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "1",
+      "source": "pint/default_en.txt:191",
+      "spellings": [
+        "eon"
+      ],
+      "symbol": null,
+      "symbols": {}
+    },
     "erg": {
       "aliases": [],
       "basis": "SP811",
@@ -2911,6 +4126,37 @@
       "symbol": "fm",
       "symbols": {}
     },
+    "fifteen_degree_calorie": {
+      "aliases": [
+        "cal_15"
+      ],
+      "basis": "conditional",
+      "dependencies": [
+        "joule"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": 2,
+        "s": -2
+      },
+      "expression": "4.1855 * joule",
+      "family": "energy",
+      "kind": "energy",
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "joule",
+      "scale": "1",
+      "source": "pint/default_en.txt:278",
+      "spellings": [
+        "fifteen_degree_calorie",
+        "cal_15"
+      ],
+      "symbol": "cal_15",
+      "symbols": {
+        "context:fifteen_degree_calorie": 1
+      }
+    },
     "fifth": {
       "aliases": [
         "US_liquid_fifth"
@@ -2936,6 +4182,33 @@
       ],
       "symbol": null,
       "symbols": {}
+    },
+    "fine_structure_constant": {
+      "aliases": [
+        "α",
+        "alpha"
+      ],
+      "basis": "named-convention",
+      "dependencies": [],
+      "dimension": {},
+      "expression": "(2 * ℎ * R_inf / (m_e * c)) ** 0.5",
+      "family": "number",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "7.2973525643e-3",
+      "scale": "1",
+      "source": "pint/constants_en.txt:77",
+      "spellings": [
+        "fine_structure_constant",
+        "α",
+        "alpha"
+      ],
+      "symbol": "α",
+      "symbols": {
+        "CODATA-2022:alpha": 1
+      }
     },
     "first_radiation_constant": {
       "aliases": [
@@ -3094,6 +4367,82 @@
       "symbol": "ftH2O",
       "symbols": {}
     },
+    "foot_H2O_4C": {
+      "aliases": [
+        "ftH2O_4C",
+        "ft_H2O_4C",
+        "feetH2O_4C",
+        "feet_H2O_4C"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "foot",
+        "water_density_4C",
+        "standard_gravity"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": -1,
+        "s": -2
+      },
+      "expression": "foot * water_density_4C * g_0",
+      "family": "pressure",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "74726673/25000000",
+      "source": "pint/default_en.txt:324",
+      "spellings": [
+        "foot_H2O_4C",
+        "ftH2O_4C",
+        "ft_H2O_4C",
+        "feetH2O_4C",
+        "feet_H2O_4C"
+      ],
+      "symbol": "ftH2O_4C",
+      "symbols": {
+        "context:water_density_4C": 1
+      }
+    },
+    "foot_H2O_60F": {
+      "aliases": [
+        "ftH2O_60F",
+        "ft_H2O_60F",
+        "feetH2O_60F",
+        "feet_H2O_60F"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "foot",
+        "water_density_60F",
+        "standard_gravity"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": -1,
+        "s": -2
+      },
+      "expression": "foot * water_density_60F * g_0",
+      "family": "pressure",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "74726673/25000000",
+      "source": "pint/default_en.txt:325",
+      "spellings": [
+        "foot_H2O_60F",
+        "ftH2O_60F",
+        "ft_H2O_60F",
+        "feetH2O_60F",
+        "feet_H2O_60F"
+      ],
+      "symbol": "ftH2O_60F",
+      "symbols": {
+        "context:water_density_60F": 1
+      }
+    },
     "foot_Hg": {
       "aliases": [
         "ftHg",
@@ -3130,6 +4479,120 @@
       "symbol": "ftHg",
       "symbols": {}
     },
+    "foot_Hg_0C": {
+      "aliases": [
+        "ftHg_0C",
+        "ft_Hg_0C",
+        "feetHg_0C",
+        "feet_Hg_0C"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "foot",
+        "mercury_density_0C",
+        "standard_gravity"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": -1,
+        "s": -2
+      },
+      "expression": "foot * mercury_density_0C * g_0",
+      "family": "pressure",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "74726673/25000000",
+      "source": "pint/default_en.txt:335",
+      "spellings": [
+        "foot_Hg_0C",
+        "ftHg_0C",
+        "ft_Hg_0C",
+        "feetHg_0C",
+        "feet_Hg_0C"
+      ],
+      "symbol": "ftHg_0C",
+      "symbols": {
+        "context:mercury_density_0C": 1
+      }
+    },
+    "foot_Hg_32F": {
+      "aliases": [
+        "ftHg_32F",
+        "ft_Hg_32F",
+        "feetHg_32F",
+        "feet_Hg_32F"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "foot",
+        "mercury_density_32F",
+        "standard_gravity"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": -1,
+        "s": -2
+      },
+      "expression": "foot * mercury_density_32F * g_0",
+      "family": "pressure",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "74726673/25000000",
+      "source": "pint/default_en.txt:336",
+      "spellings": [
+        "foot_Hg_32F",
+        "ftHg_32F",
+        "ft_Hg_32F",
+        "feetHg_32F",
+        "feet_Hg_32F"
+      ],
+      "symbol": "ftHg_32F",
+      "symbols": {
+        "context:mercury_density_0C": 1
+      }
+    },
+    "foot_Hg_60F": {
+      "aliases": [
+        "ftHg_60F",
+        "ft_Hg_60F",
+        "feetHg_60F",
+        "feet_Hg_60F"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "foot",
+        "mercury_density_60F",
+        "standard_gravity"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": -1,
+        "s": -2
+      },
+      "expression": "foot * mercury_density_60F * g_0",
+      "family": "pressure",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "74726673/25000000",
+      "source": "pint/default_en.txt:337",
+      "spellings": [
+        "foot_Hg_60F",
+        "ftHg_60F",
+        "ft_Hg_60F",
+        "feetHg_60F",
+        "feet_Hg_60F"
+      ],
+      "symbol": "ftHg_60F",
+      "symbols": {
+        "context:mercury_density_60F": 1
+      }
+    },
     "foot_per_second": {
       "aliases": [
         "fps"
@@ -3156,6 +4619,37 @@
         "fps"
       ],
       "symbol": "fps",
+      "symbols": {}
+    },
+    "foot_pound": {
+      "aliases": [
+        "ft_lb",
+        "footpound"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "foot",
+        "force_pound"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": 2,
+        "s": -2
+      },
+      "expression": "foot * force_pound",
+      "family": "work_or_torque",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "3389544870828501/2500000000000000",
+      "source": "pint/default_en.txt:342",
+      "spellings": [
+        "foot_pound",
+        "ft_lb",
+        "footpound"
+      ],
+      "symbol": "ft_lb",
       "symbols": {}
     },
     "force_gram": {
@@ -3400,6 +4894,35 @@
         "fortnight"
       ],
       "symbol": null,
+      "symbols": {}
+    },
+    "franklin": {
+      "aliases": [
+        "Fr",
+        "statcoulomb",
+        "statC",
+        "esu"
+      ],
+      "basis": "semantic",
+      "dependencies": [],
+      "dimension": {
+        "stat_charge": 1
+      },
+      "expression": "erg ** 0.5 * centimeter ** 0.5",
+      "family": "stat_charge",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "1",
+      "source": "pint/default_en.txt:743",
+      "spellings": [
+        "franklin",
+        "Fr",
+        "statcoulomb",
+        "statC"
+      ],
+      "symbol": "Fr",
       "symbols": {}
     },
     "furlong": {
@@ -3942,6 +5465,29 @@
       "symbol": "Hz",
       "symbols": {}
     },
+    "hogshead": {
+      "aliases": [],
+      "basis": "named-convention",
+      "dependencies": [
+        "gallon"
+      ],
+      "dimension": {
+        "m": 3
+      },
+      "expression": "63 * gallon",
+      "family": "volume",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "29810117799/125000000000",
+      "source": "pint/default_en.txt:643",
+      "spellings": [
+        "US_hogshead_63gal"
+      ],
+      "symbol": null,
+      "symbols": {}
+    },
     "horsepower": {
       "aliases": [
         "hp",
@@ -4028,6 +5574,69 @@
         "short_hundredweight"
       ],
       "symbol": "cwt",
+      "symbols": {}
+    },
+    "impedance_of_free_space": {
+      "aliases": [
+        "Z_0",
+        "characteristic_impedance_of_vacuum"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "fine_structure_constant",
+        "planck_constant",
+        "elementary_charge"
+      ],
+      "dimension": {
+        "A": -2,
+        "kg": 1,
+        "m": 2,
+        "s": -3
+      },
+      "expression": "2 * α * ℎ / e ** 2",
+      "family": "wave_impedance",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "11043450250000000000000/213914163877964163",
+      "source": "pint/constants_en.txt:80",
+      "spellings": [
+        "impedance_of_free_space",
+        "Z_0",
+        "characteristic_impedance_of_vacuum"
+      ],
+      "symbol": "Z_0",
+      "symbols": {
+        "CODATA-2022:alpha": 1
+      }
+    },
+    "imperial_barrel": {
+      "aliases": [
+        "imperial_bbl",
+        "UK_bbl"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "imperial_gallon"
+      ],
+      "dimension": {
+        "m": 3
+      },
+      "expression": "36 * imperial_gallon",
+      "family": "volume",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "4091481/25000000",
+      "source": "pint/default_en.txt:705",
+      "spellings": [
+        "imperial_barrel",
+        "imperial_bbl",
+        "UK_bbl"
+      ],
+      "symbol": "imperial_bbl",
       "symbols": {}
     },
     "imperial_bushel": {
@@ -4396,6 +6005,82 @@
       "symbol": "inH2O",
       "symbols": {}
     },
+    "inch_H2O_4C": {
+      "aliases": [
+        "inH2O_4C",
+        "in_H2O_4C",
+        "inchesH2O_4C",
+        "inches_H2O_4C"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "inch",
+        "water_density_4C",
+        "standard_gravity"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": -1,
+        "s": -2
+      },
+      "expression": "inch * water_density_4C * g_0",
+      "family": "pressure",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "24908891/100000000",
+      "source": "pint/default_en.txt:321",
+      "spellings": [
+        "inch_H2O_4C",
+        "inH2O_4C",
+        "in_H2O_4C",
+        "inchesH2O_4C",
+        "inches_H2O_4C"
+      ],
+      "symbol": "inH2O_4C",
+      "symbols": {
+        "context:water_density_4C": 1
+      }
+    },
+    "inch_H2O_60F": {
+      "aliases": [
+        "inH2O_60F",
+        "in_H2O_60F",
+        "inchesH2O_60F",
+        "inches_H2O_60F"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "inch",
+        "water_density_60F",
+        "standard_gravity"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": -1,
+        "s": -2
+      },
+      "expression": "inch * water_density_60F * g_0",
+      "family": "pressure",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "24908891/100000000",
+      "source": "pint/default_en.txt:322",
+      "spellings": [
+        "inch_H2O_60F",
+        "inH2O_60F",
+        "in_H2O_60F",
+        "inchesH2O_60F",
+        "inches_H2O_60F"
+      ],
+      "symbol": "inH2O_60F",
+      "symbols": {
+        "context:water_density_60F": 1
+      }
+    },
     "inch_Hg": {
       "aliases": [
         "inHg",
@@ -4431,6 +6116,120 @@
       ],
       "symbol": "inHg",
       "symbols": {}
+    },
+    "inch_Hg_0C": {
+      "aliases": [
+        "inHg_0C",
+        "in_Hg_0C",
+        "inchesHg_0C",
+        "inches_Hg_0C"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "inch",
+        "mercury_density_0C",
+        "standard_gravity"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": -1,
+        "s": -2
+      },
+      "expression": "inch * mercury_density_0C * g_0",
+      "family": "pressure",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "24908891/100000000",
+      "source": "pint/default_en.txt:331",
+      "spellings": [
+        "inch_Hg_0C",
+        "inHg_0C",
+        "in_Hg_0C",
+        "inchesHg_0C",
+        "inches_Hg_0C"
+      ],
+      "symbol": "inHg_0C",
+      "symbols": {
+        "context:mercury_density_0C": 1
+      }
+    },
+    "inch_Hg_32F": {
+      "aliases": [
+        "inHg_32F",
+        "in_Hg_32F",
+        "inchesHg_32F",
+        "inches_Hg_32F"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "inch",
+        "mercury_density_32F",
+        "standard_gravity"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": -1,
+        "s": -2
+      },
+      "expression": "inch * mercury_density_32F * g_0",
+      "family": "pressure",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "24908891/100000000",
+      "source": "pint/default_en.txt:332",
+      "spellings": [
+        "inch_Hg_32F",
+        "inHg_32F",
+        "in_Hg_32F",
+        "inchesHg_32F",
+        "inches_Hg_32F"
+      ],
+      "symbol": "inHg_32F",
+      "symbols": {
+        "context:mercury_density_0C": 1
+      }
+    },
+    "inch_Hg_60F": {
+      "aliases": [
+        "inHg_60F",
+        "in_Hg_60F",
+        "inchesHg_60F",
+        "inches_Hg_60F"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "inch",
+        "mercury_density_60F",
+        "standard_gravity"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": -1,
+        "s": -2
+      },
+      "expression": "inch * mercury_density_60F * g_0",
+      "family": "pressure",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "24908891/100000000",
+      "source": "pint/default_en.txt:333",
+      "spellings": [
+        "inch_Hg_60F",
+        "inHg_60F",
+        "in_Hg_60F",
+        "inchesHg_60F",
+        "inches_Hg_60F"
+      ],
+      "symbol": "inHg_60F",
+      "symbols": {
+        "context:mercury_density_60F": 1
+      }
     },
     "international_british_thermal_unit": {
       "aliases": [
@@ -4560,6 +6359,34 @@
         "J"
       ],
       "symbol": "J",
+      "symbols": {}
+    },
+    "jute": {
+      "aliases": [
+        "Tj"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "pound",
+        "yard"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": -1
+      },
+      "expression": "pound / (14400 * yard)",
+      "family": "linear_mass_density",
+      "kind": "linear_mass_density",
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "45359237/1316736000000",
+      "source": "pint/default_en.txt:730",
+      "spellings": [
+        "jute",
+        "Tj"
+      ],
+      "symbol": "Tj",
       "symbols": {}
     },
     "katal": {
@@ -4869,6 +6696,29 @@
         "Ly"
       ],
       "symbol": "Ly",
+      "symbols": {}
+    },
+    "league": {
+      "aliases": [],
+      "basis": "named-convention",
+      "dependencies": [
+        "mile"
+      ],
+      "dimension": {
+        "m": 1
+      },
+      "expression": "3 * mile",
+      "family": "length",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "603504/125",
+      "source": "pint/default_en.txt:581",
+      "spellings": [
+        "league_3mi"
+      ],
+      "symbol": null,
       "symbols": {}
     },
     "leap_year": {
@@ -5185,6 +7035,194 @@
       "symbol": "Mx",
       "symbols": {}
     },
+    "mean_international_ampere": {
+      "aliases": [
+        "A_it"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "mean_international_volt",
+        "mean_international_ohm"
+      ],
+      "dimension": {
+        "A": 1
+      },
+      "expression": "mean_international_volt / mean_international_ohm",
+      "family": "electric_current",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "1",
+      "source": "pint/default_en.txt:414",
+      "spellings": [
+        "mean_international_ampere",
+        "A_it"
+      ],
+      "symbol": "A_it",
+      "symbols": {
+        "context:mean_international_ohm": -1,
+        "context:mean_international_volt": 1
+      }
+    },
+    "mean_international_ohm": {
+      "aliases": [
+        "Ω_it",
+        "ohm_it"
+      ],
+      "basis": "conditional",
+      "dependencies": [
+        "ohm"
+      ],
+      "dimension": {
+        "A": -2,
+        "kg": 1,
+        "m": 2,
+        "s": -3
+      },
+      "expression": "1.00049 * ohm",
+      "family": "resistance",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "ohm",
+      "scale": "1",
+      "source": "pint/default_en.txt:454",
+      "spellings": [
+        "mean_international_ohm",
+        "Ω_it",
+        "ohm_it"
+      ],
+      "symbol": "Ω_it",
+      "symbols": {
+        "context:mean_international_ohm": 1
+      }
+    },
+    "mean_international_volt": {
+      "aliases": [
+        "V_it"
+      ],
+      "basis": "conditional",
+      "dependencies": [
+        "volt"
+      ],
+      "dimension": {
+        "A": -1,
+        "kg": 1,
+        "m": 2,
+        "s": -3
+      },
+      "expression": "1.00034 * volt",
+      "family": "electric_potential",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "volt",
+      "scale": "1",
+      "source": "pint/default_en.txt:431",
+      "spellings": [
+        "mean_international_volt",
+        "V_it"
+      ],
+      "symbol": "V_it",
+      "symbols": {
+        "context:mean_international_volt": 1
+      }
+    },
+    "mercury_density_0C": {
+      "aliases": [
+        "ρHg_0C"
+      ],
+      "basis": "conditional",
+      "dependencies": [
+        "gram",
+        "meter"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": -3
+      },
+      "expression": "13595.1 kg/m^3",
+      "family": "density",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "gram * 1000 / meter ** 3",
+      "scale": "1",
+      "source": "pint/constants_en.txt:71",
+      "spellings": [
+        "mercury_density_0C",
+        "ρHg_0C"
+      ],
+      "symbol": "ρHg_0C",
+      "symbols": {
+        "context:mercury_density_0C": 1
+      }
+    },
+    "mercury_density_32F": {
+      "aliases": [
+        "ρHg_32F"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "mercury_density_0C"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": -3
+      },
+      "expression": "13595.1 kg/m^3",
+      "family": "density",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "mercury_density_0C",
+      "scale": "1",
+      "source": "pint/constants_en.txt:72",
+      "spellings": [
+        "mercury_density_32F",
+        "ρHg_32F"
+      ],
+      "symbol": "ρHg_32F",
+      "symbols": {
+        "context:mercury_density_0C": 1
+      }
+    },
+    "mercury_density_60F": {
+      "aliases": [
+        "ρHg_60F"
+      ],
+      "basis": "conditional",
+      "dependencies": [
+        "gram",
+        "meter"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": -3
+      },
+      "expression": "13556.8 kg/m^3",
+      "family": "density",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "gram * 1000 / meter ** 3",
+      "scale": "1",
+      "source": "pint/constants_en.txt:73",
+      "spellings": [
+        "mercury_density_60F",
+        "ρHg_60F"
+      ],
+      "symbol": "ρHg_60F",
+      "symbols": {
+        "context:mercury_density_60F": 1
+      }
+    },
     "meter": {
       "aliases": [
         "m",
@@ -5263,6 +7301,74 @@
       "symbol": "mH2O",
       "symbols": {}
     },
+    "meter_H2O_4C": {
+      "aliases": [
+        "mH2O_4C",
+        "m_H2O_4C"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "meter",
+        "water_density_4C",
+        "standard_gravity"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": -1,
+        "s": -2
+      },
+      "expression": "meter * water_density_4C * g_0",
+      "family": "pressure",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "196133/20000",
+      "source": "pint/default_en.txt:318",
+      "spellings": [
+        "meter_H2O_4C",
+        "mH2O_4C",
+        "m_H2O_4C"
+      ],
+      "symbol": "mH2O_4C",
+      "symbols": {
+        "context:water_density_4C": 1
+      }
+    },
+    "meter_H2O_60F": {
+      "aliases": [
+        "mH2O_60F",
+        "m_H2O_60F"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "meter",
+        "water_density_60F",
+        "standard_gravity"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": -1,
+        "s": -2
+      },
+      "expression": "meter * water_density_60F * g_0",
+      "family": "pressure",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "196133/20000",
+      "source": "pint/default_en.txt:319",
+      "spellings": [
+        "meter_H2O_60F",
+        "mH2O_60F",
+        "m_H2O_60F"
+      ],
+      "symbol": "mH2O_60F",
+      "symbols": {
+        "context:water_density_60F": 1
+      }
+    },
     "meter_Hg": {
       "aliases": [
         "mHg",
@@ -5304,6 +7410,108 @@
       ],
       "symbol": "mHg",
       "symbols": {}
+    },
+    "meter_Hg_0C": {
+      "aliases": [
+        "mHg_0C",
+        "m_Hg_0C"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "meter",
+        "mercury_density_0C",
+        "standard_gravity"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": -1,
+        "s": -2
+      },
+      "expression": "meter * mercury_density_0C * g_0",
+      "family": "pressure",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "196133/20000",
+      "source": "pint/default_en.txt:327",
+      "spellings": [
+        "meter_Hg_0C",
+        "mHg_0C",
+        "m_Hg_0C"
+      ],
+      "symbol": "mHg_0C",
+      "symbols": {
+        "context:mercury_density_0C": 1
+      }
+    },
+    "meter_Hg_32F": {
+      "aliases": [
+        "mHg_32F",
+        "m_Hg_32F"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "meter",
+        "mercury_density_32F",
+        "standard_gravity"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": -1,
+        "s": -2
+      },
+      "expression": "meter * mercury_density_32F * g_0",
+      "family": "pressure",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "196133/20000",
+      "source": "pint/default_en.txt:328",
+      "spellings": [
+        "meter_Hg_32F",
+        "mHg_32F",
+        "m_Hg_32F"
+      ],
+      "symbol": "mHg_32F",
+      "symbols": {
+        "context:mercury_density_0C": 1
+      }
+    },
+    "meter_Hg_60F": {
+      "aliases": [
+        "mHg_60F",
+        "m_Hg_60F"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "meter",
+        "mercury_density_60F",
+        "standard_gravity"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": -1,
+        "s": -2
+      },
+      "expression": "meter * mercury_density_60F * g_0",
+      "family": "pressure",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "196133/20000",
+      "source": "pint/default_en.txt:329",
+      "spellings": [
+        "meter_Hg_60F",
+        "mHg_60F",
+        "m_Hg_60F"
+      ],
+      "symbol": "mHg_60F",
+      "symbols": {
+        "context:mercury_density_60F": 1
+      }
     },
     "meter_per_second": {
       "aliases": [
@@ -5439,6 +7647,32 @@
       "symbol": "μ",
       "symbols": {}
     },
+    "mil": {
+      "aliases": [],
+      "basis": "named-convention",
+      "dependencies": [
+        "pi",
+        "radian"
+      ],
+      "dimension": {
+        "angle": 1
+      },
+      "expression": "π / 3200 * radian",
+      "family": "angle",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "1/3200",
+      "source": "pint/default_en.txt:138",
+      "spellings": [
+        "mil_6400"
+      ],
+      "symbol": null,
+      "symbols": {
+        "pi": 1
+      }
+    },
     "mile": {
       "aliases": [
         "mi",
@@ -5495,6 +7729,30 @@
         "MPH"
       ],
       "symbol": "mph",
+      "symbols": {}
+    },
+    "millennium": {
+      "aliases": [
+        "millennia"
+      ],
+      "basis": "semantic",
+      "dependencies": [],
+      "dimension": {
+        "calendar_millennium": 1
+      },
+      "expression": "1e3 * year",
+      "family": "calendar_millennium",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "1",
+      "source": "pint/default_en.txt:190",
+      "spellings": [
+        "millennium",
+        "millennia"
+      ],
+      "symbol": null,
       "symbols": {}
     },
     "milliarcsecond": {
@@ -5673,6 +7931,49 @@
         "mol"
       ],
       "symbol": "mol",
+      "symbols": {}
+    },
+    "molecule": {
+      "aliases": [],
+      "basis": "semantic",
+      "dependencies": [],
+      "dimension": {
+        "molecule": 1
+      },
+      "expression": "[molecule]",
+      "family": "molecule",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "1",
+      "source": "scientific-1",
+      "spellings": [
+        "molecule",
+        "molec"
+      ],
+      "symbol": "molec",
+      "symbols": {}
+    },
+    "month": {
+      "aliases": [],
+      "basis": "semantic",
+      "dependencies": [],
+      "dimension": {
+        "calendar_month": 1
+      },
+      "expression": "year / 12",
+      "family": "calendar_month",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "1",
+      "source": "pint/default_en.txt:184",
+      "spellings": [
+        "month"
+      ],
+      "symbol": null,
       "symbols": {}
     },
     "nautical_mile": {
@@ -6097,6 +8398,30 @@
         "pi": -1
       }
     },
+    "particle": {
+      "aliases": [
+        "molec",
+        "molecule"
+      ],
+      "basis": "semantic",
+      "dependencies": [],
+      "dimension": {
+        "particle": 1
+      },
+      "expression": "1 / N_A",
+      "family": "particle",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "1",
+      "source": "pint/default_en.txt:358",
+      "spellings": [
+        "particle"
+      ],
+      "symbol": null,
+      "symbols": {}
+    },
     "pascal": {
       "aliases": [
         "Pa"
@@ -6335,6 +8660,105 @@
       "symbol": "pt",
       "symbols": {}
     },
+    "pixel": {
+      "aliases": [
+        "dot",
+        "pel",
+        "picture_element"
+      ],
+      "basis": "semantic",
+      "dependencies": [],
+      "dimension": {
+        "pixel": 1
+      },
+      "expression": "[printing_unit]",
+      "family": "pixel",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {
+        "decimal": {
+          "long": [
+            "pixel"
+          ],
+          "short": [
+            "px"
+          ]
+        }
+      },
+      "scale": "1",
+      "source": "pint/default_en.txt:720",
+      "spellings": [
+        "pixel",
+        "pel",
+        "picture_element",
+        "px"
+      ],
+      "symbol": null,
+      "symbols": {}
+    },
+    "pixels_per_centimeter": {
+      "aliases": [
+        "PPCM"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "pixel",
+        "meter"
+      ],
+      "dimension": {
+        "m": -1,
+        "pixel": 1
+      },
+      "expression": "pixel / cm",
+      "family": "pixel_density",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "100",
+      "source": "pint/default_en.txt:721",
+      "spellings": [
+        "pixels_per_centimeter",
+        "PPCM",
+        "ppcm"
+      ],
+      "symbol": "PPCM",
+      "symbols": {}
+    },
+    "pixels_per_inch": {
+      "aliases": [
+        "dots_per_inch",
+        "PPI",
+        "ppi",
+        "DPI",
+        "printers_dpi"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "pixel",
+        "inch"
+      ],
+      "dimension": {
+        "m": -1,
+        "pixel": 1
+      },
+      "expression": "pixel / inch",
+      "family": "pixel_density",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "5000/127",
+      "source": "pint/default_en.txt:722",
+      "spellings": [
+        "pixels_per_inch",
+        "PPI",
+        "ppi"
+      ],
+      "symbol": "dots_per_inch",
+      "symbols": {}
+    },
     "planck_constant": {
       "aliases": [
         "ℎ"
@@ -6363,6 +8787,143 @@
       ],
       "symbol": "ℎ",
       "symbols": {}
+    },
+    "planck_current": {
+      "aliases": [],
+      "basis": "conditional",
+      "dependencies": [
+        "ampere"
+      ],
+      "dimension": {
+        "A": 1
+      },
+      "expression": "(c ** 6 / gravitational_constant / k_C) ** 0.5",
+      "family": "electric_current",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "ampere",
+      "scale": "1",
+      "source": "pint/default_en.txt:417",
+      "spellings": [
+        "planck_current"
+      ],
+      "symbol": null,
+      "symbols": {
+        "context:planck_current": 1
+      }
+    },
+    "planck_length": {
+      "aliases": [],
+      "basis": "conditional",
+      "dependencies": [
+        "meter"
+      ],
+      "dimension": {
+        "m": 1
+      },
+      "expression": "(hbar * gravitational_constant / c ** 3) ** 0.5",
+      "family": "length",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "meter",
+      "scale": "1",
+      "source": "pint/default_en.txt:166",
+      "spellings": [
+        "planck_length"
+      ],
+      "symbol": null,
+      "symbols": {
+        "context:planck_length": 1
+      }
+    },
+    "planck_mass": {
+      "aliases": [],
+      "basis": "named-convention",
+      "dependencies": [
+        "dirac_constant",
+        "planck_length",
+        "speed_of_light"
+      ],
+      "dimension": {
+        "kg": 1
+      },
+      "expression": "(hbar * c / gravitational_constant) ** 0.5",
+      "family": "mass",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "dirac_constant / (planck_length * speed_of_light)",
+      "scale": "18931629/17130997600000000000000000000000000000000000000000",
+      "source": "pint/default_en.txt:175",
+      "spellings": [
+        "planck_mass"
+      ],
+      "symbol": null,
+      "symbols": {
+        "context:planck_length": -1,
+        "pi": -1
+      }
+    },
+    "planck_temperature": {
+      "aliases": [],
+      "basis": "named-convention",
+      "dependencies": [
+        "planck_mass",
+        "speed_of_light",
+        "boltzmann_constant"
+      ],
+      "dimension": {
+        "K": 1
+      },
+      "expression": "(hbar * c ** 5 / gravitational_constant / k ** 2) ** 0.5",
+      "family": "temperature",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "planck_mass * speed_of_light ** 2 / boltzmann_constant",
+      "scale": "272115870842319/37826000000000000",
+      "source": "pint/default_en.txt:212",
+      "spellings": [
+        "planck_temperature"
+      ],
+      "symbol": null,
+      "symbols": {
+        "context:planck_length": -1,
+        "pi": -1
+      }
+    },
+    "planck_time": {
+      "aliases": [],
+      "basis": "named-convention",
+      "dependencies": [
+        "planck_length",
+        "speed_of_light"
+      ],
+      "dimension": {
+        "s": 1
+      },
+      "expression": "(hbar * gravitational_constant / c ** 5) ** 0.5",
+      "family": "duration",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "planck_length / speed_of_light",
+      "scale": "1/299792458",
+      "source": "pint/default_en.txt:204",
+      "spellings": [
+        "planck_time"
+      ],
+      "symbol": null,
+      "symbols": {
+        "context:planck_length": 1
+      }
     },
     "point": {
       "aliases": [
@@ -6539,6 +9100,28 @@
       "symbol": null,
       "symbols": {}
     },
+    "printer_dot": {
+      "aliases": [],
+      "basis": "semantic",
+      "dependencies": [],
+      "dimension": {
+        "dot": 1
+      },
+      "expression": "[dot]",
+      "family": "printer_dot",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "1",
+      "source": "scientific-1",
+      "spellings": [
+        "printer_dot",
+        "dot"
+      ],
+      "symbol": "dot",
+      "symbols": {}
+    },
     "proton_mass": {
       "aliases": [
         "m_p"
@@ -6567,6 +9150,36 @@
         "CODATA-2022:m_p": 1
       }
     },
+    "quadrillion_Btu": {
+      "aliases": [
+        "quad"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "british_thermal_unit"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": 2,
+        "s": -2
+      },
+      "expression": "1e15 * Btu",
+      "family": "energy",
+      "kind": "energy",
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "1000000000000000",
+      "source": "pint/default_en.txt:282",
+      "spellings": [
+        "quadrillion_Btu",
+        "quad"
+      ],
+      "symbol": "quad",
+      "symbols": {
+        "context:british_thermal_unit": 1
+      }
+    },
     "quart": {
       "aliases": [
         "qt",
@@ -6593,6 +9206,29 @@
         "US_quart"
       ],
       "symbol": "qt",
+      "symbols": {}
+    },
+    "quarter": {
+      "aliases": [],
+      "basis": "named-convention",
+      "dependencies": [
+        "pound"
+      ],
+      "dimension": {
+        "kg": 1
+      },
+      "expression": "28 * pound",
+      "family": "mass",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "317514659/25000000",
+      "source": "pint/default_en.txt:651",
+      "spellings": [
+        "quarter_28lb"
+      ],
+      "symbol": null,
       "symbols": {}
     },
     "radian": {
@@ -6678,6 +9314,70 @@
       ],
       "symbol": "cm_1",
       "symbols": {}
+    },
+    "refractive_index_unit": {
+      "aliases": [
+        "RIU"
+      ],
+      "basis": "semantic",
+      "dependencies": [],
+      "dimension": {
+        "refractive_index": 1
+      },
+      "expression": "[]",
+      "family": "refractive_index",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {
+        "decimal": {
+          "long": [
+            "refractive_index_unit"
+          ],
+          "short": [
+            "RIU"
+          ]
+        }
+      },
+      "scale": "1",
+      "source": "pint/default_en.txt:515",
+      "spellings": [
+        "refractive_index_unit",
+        "RIU"
+      ],
+      "symbol": "RIU",
+      "symbols": {}
+    },
+    "refrigeration_ton": {
+      "aliases": [
+        "ton_of_refrigeration"
+      ],
+      "basis": "conditional",
+      "dependencies": [
+        "watt"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": 2,
+        "s": -3
+      },
+      "expression": "12e3 * Btu / hour",
+      "family": "power",
+      "kind": "power",
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "watt",
+      "scale": "1",
+      "source": "pint/default_en.txt:297",
+      "spellings": [
+        "refrigeration_ton",
+        "ton_of_refrigeration"
+      ],
+      "symbol": null,
+      "symbols": {
+        "context:refrigeration_ton": 1
+      }
     },
     "rem": {
       "aliases": [],
@@ -7100,6 +9800,110 @@
       "symbol": null,
       "symbols": {}
     },
+    "shot": {
+      "aliases": [
+        "jig",
+        "US_shot"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "tablespoon"
+      ],
+      "dimension": {
+        "m": 3
+      },
+      "expression": "3 * tablespoon",
+      "family": "volume",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "1419529419/32000000000000",
+      "source": "pint/default_en.txt:638",
+      "spellings": [
+        "US_shot_1_5floz"
+      ],
+      "symbol": "jig",
+      "symbols": {}
+    },
+    "sidereal_day": {
+      "aliases": [],
+      "basis": "conditional",
+      "dependencies": [
+        "second"
+      ],
+      "dimension": {
+        "s": 1
+      },
+      "expression": "day / 1.00273790935079524",
+      "family": "duration",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "second",
+      "scale": "1",
+      "source": "pint/default_en.txt:200",
+      "spellings": [
+        "sidereal_day"
+      ],
+      "symbol": null,
+      "symbols": {
+        "context:sidereal_day": 1
+      }
+    },
+    "sidereal_month": {
+      "aliases": [],
+      "basis": "conditional",
+      "dependencies": [
+        "second"
+      ],
+      "dimension": {
+        "s": 1
+      },
+      "expression": "27.32166155 * day",
+      "family": "duration",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "second",
+      "scale": "1",
+      "source": "pint/default_en.txt:201",
+      "spellings": [
+        "sidereal_month"
+      ],
+      "symbol": null,
+      "symbols": {
+        "context:sidereal_month": 1
+      }
+    },
+    "sidereal_year": {
+      "aliases": [],
+      "basis": "conditional",
+      "dependencies": [
+        "second"
+      ],
+      "dimension": {
+        "s": 1
+      },
+      "expression": "365.256363004 * day",
+      "family": "duration",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "second",
+      "scale": "1",
+      "source": "pint/default_en.txt:196",
+      "spellings": [
+        "sidereal_year"
+      ],
+      "symbol": null,
+      "symbols": {
+        "context:sidereal_year": 1
+      }
+    },
     "siemens": {
       "aliases": [
         "S",
@@ -7352,6 +10156,29 @@
       "symbol": "sq_in",
       "symbols": {}
     },
+    "square_league": {
+      "aliases": [],
+      "basis": "named-convention",
+      "dependencies": [
+        "league"
+      ],
+      "dimension": {
+        "m": 2
+      },
+      "expression": "league ** 2",
+      "family": "area",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "364217078016/15625",
+      "source": "pint/default_en.txt:585",
+      "spellings": [
+        "square_league_3mi"
+      ],
+      "symbol": null,
+      "symbols": {}
+    },
     "square_mile": {
       "aliases": [
         "sq_mi"
@@ -7408,6 +10235,29 @@
         "sq_perch"
       ],
       "symbol": "sq_rd",
+      "symbols": {}
+    },
+    "square_survey_league": {
+      "aliases": [],
+      "basis": "named-convention",
+      "dependencies": [
+        "survey_league"
+      ],
+      "dimension": {
+        "m": 2
+      },
+      "expression": "survey_league ** 2",
+      "family": "area",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "361304064000000/15499969",
+      "source": "pint/default_en.txt:609",
+      "spellings": [
+        "square_survey_league_3mi"
+      ],
+      "symbol": null,
       "symbols": {}
     },
     "square_survey_mile": {
@@ -7552,6 +10402,272 @@
         "g_n"
       ],
       "symbol": "g_0",
+      "symbols": {}
+    },
+    "standard_liter_per_minute": {
+      "aliases": [
+        "slpm",
+        "slm"
+      ],
+      "basis": "conditional",
+      "dependencies": [
+        "liter",
+        "minute"
+      ],
+      "dimension": {
+        "m": 3,
+        "s": -1
+      },
+      "expression": "atmosphere * liter / minute",
+      "family": "standard_gas_flow",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "liter / minute",
+      "scale": "1/60000",
+      "source": "pint/default_en.txt:299",
+      "spellings": [
+        "standard_liter_per_minute",
+        "slpm",
+        "slm"
+      ],
+      "symbol": "slpm",
+      "symbols": {
+        "context:standard_liter_per_minute": 1
+      }
+    },
+    "statampere": {
+      "aliases": [
+        "statA"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "franklin",
+        "second"
+      ],
+      "dimension": {
+        "s": -1,
+        "stat_charge": 1
+      },
+      "expression": "franklin / second",
+      "family": "stat_current",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "1",
+      "source": "pint/default_en.txt:745",
+      "spellings": [
+        "statampere",
+        "statA"
+      ],
+      "symbol": "statA",
+      "symbols": {}
+    },
+    "statfarad": {
+      "aliases": [
+        "statF"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "franklin",
+        "statvolt"
+      ],
+      "dimension": {
+        "kg": -1,
+        "m": -2,
+        "s": 2,
+        "stat_charge": 2
+      },
+      "expression": "franklin / statvolt",
+      "family": "stat_capacitance",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "10000000",
+      "source": "pint/default_en.txt:750",
+      "spellings": [
+        "statfarad",
+        "statF"
+      ],
+      "symbol": "statF",
+      "symbols": {}
+    },
+    "stathenry": {
+      "aliases": [
+        "statH"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "statweber",
+        "statampere"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": 2,
+        "stat_charge": -2
+      },
+      "expression": "statweber / statampere",
+      "family": "stat_inductance",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "1/10000000",
+      "source": "pint/default_en.txt:815",
+      "spellings": [
+        "stathenry",
+        "statH"
+      ],
+      "symbol": "statH",
+      "symbols": {}
+    },
+    "statmho": {
+      "aliases": [],
+      "basis": "named-convention",
+      "dependencies": [
+        "statampere",
+        "statvolt"
+      ],
+      "dimension": {
+        "kg": -1,
+        "m": -2,
+        "s": 1,
+        "stat_charge": 2
+      },
+      "expression": "statampere / statvolt",
+      "family": "stat_conductance",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "10000000",
+      "source": "pint/default_en.txt:751",
+      "spellings": [
+        "statmho"
+      ],
+      "symbol": null,
+      "symbols": {}
+    },
+    "statohm": {
+      "aliases": [
+        "statΩ"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "statvolt",
+        "statampere"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": 2,
+        "s": -1,
+        "stat_charge": -2
+      },
+      "expression": "statvolt / statampere",
+      "family": "stat_resistance",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "1/10000000",
+      "source": "pint/default_en.txt:749",
+      "spellings": [
+        "statohm",
+        "statΩ"
+      ],
+      "symbol": "statΩ",
+      "symbols": {}
+    },
+    "stattesla": {
+      "aliases": [
+        "statT"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "statweber",
+        "meter"
+      ],
+      "dimension": {
+        "kg": 1,
+        "s": -1,
+        "stat_charge": -1
+      },
+      "expression": "statweber / centimeter ** 2",
+      "family": "stat_flux_density",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "1/1000",
+      "source": "pint/default_en.txt:814",
+      "spellings": [
+        "stattesla",
+        "statT"
+      ],
+      "symbol": "statT",
+      "symbols": {}
+    },
+    "statvolt": {
+      "aliases": [
+        "statV"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "erg",
+        "franklin"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": 2,
+        "s": -2,
+        "stat_charge": -1
+      },
+      "expression": "erg / franklin",
+      "family": "stat_voltage",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "1/10000000",
+      "source": "pint/default_en.txt:744",
+      "spellings": [
+        "statvolt",
+        "statV"
+      ],
+      "symbol": "statV",
+      "symbols": {}
+    },
+    "statweber": {
+      "aliases": [
+        "statWb"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "statvolt",
+        "second"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": 2,
+        "s": -1,
+        "stat_charge": -1
+      },
+      "expression": "statvolt * second",
+      "family": "stat_flux",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "1/10000000",
+      "source": "pint/default_en.txt:813",
+      "spellings": [
+        "statweber",
+        "statWb"
+      ],
+      "symbol": "statWb",
       "symbols": {}
     },
     "stefan_boltzmann_constant": {
@@ -7815,6 +10931,29 @@
       "symbol": null,
       "symbols": {}
     },
+    "survey_cables_length": {
+      "aliases": [],
+      "basis": "named-convention",
+      "dependencies": [
+        "survey_foot"
+      ],
+      "dimension": {
+        "m": 1
+      },
+      "expression": "720 * survey_foot",
+      "family": "length",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "864000/3937",
+      "source": "pint/default_en.txt:604",
+      "spellings": [
+        "survey_cable_720ft"
+      ],
+      "symbol": null,
+      "symbols": {}
+    },
     "survey_chain": {
       "aliases": [
         "sch"
@@ -7914,6 +11053,29 @@
         "sfur"
       ],
       "symbol": "sfur",
+      "symbols": {}
+    },
+    "survey_league": {
+      "aliases": [],
+      "basis": "named-convention",
+      "dependencies": [
+        "survey_mile"
+      ],
+      "dimension": {
+        "m": 1
+      },
+      "expression": "3 * survey_mile",
+      "family": "length",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "19008000/3937",
+      "source": "pint/default_en.txt:605",
+      "spellings": [
+        "survey_league_3mi"
+      ],
+      "symbol": null,
       "symbols": {}
     },
     "survey_link": {
@@ -8050,6 +11212,57 @@
       ],
       "symbol": "sv",
       "symbols": {}
+    },
+    "symbol": {
+      "aliases": [],
+      "basis": "semantic",
+      "dependencies": [],
+      "dimension": {
+        "symbol": 1
+      },
+      "expression": "[symbol]",
+      "family": "modulation_symbol",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "1",
+      "source": "scientific-1",
+      "spellings": [
+        "symbol",
+        "modulation_symbol"
+      ],
+      "symbol": "modulation_symbol",
+      "symbols": {}
+    },
+    "synodic_month": {
+      "aliases": [
+        "lunar_month"
+      ],
+      "basis": "conditional",
+      "dependencies": [
+        "second"
+      ],
+      "dimension": {
+        "s": 1
+      },
+      "expression": "29.530589 * day",
+      "family": "duration",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "second",
+      "scale": "1",
+      "source": "pint/default_en.txt:203",
+      "spellings": [
+        "synodic_month",
+        "lunar_month"
+      ],
+      "symbol": null,
+      "symbols": {
+        "context:synodic_month": 1
+      }
     },
     "tablespoon": {
       "aliases": [
@@ -8298,6 +11511,38 @@
       "symbol": null,
       "symbols": {}
     },
+    "therm": {
+      "aliases": [
+        "thm",
+        "EC_therm"
+      ],
+      "basis": "conditional",
+      "dependencies": [
+        "joule"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": 2,
+        "s": -2
+      },
+      "expression": "1e5 * Btu",
+      "family": "energy",
+      "kind": "energy",
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "joule",
+      "scale": "1",
+      "source": "pint/default_en.txt:283",
+      "spellings": [
+        "therm",
+        "thm"
+      ],
+      "symbol": "thm",
+      "symbols": {
+        "context:therm": 1
+      }
+    },
     "thermochemical_british_thermal_unit": {
       "aliases": [
         "Btu_th"
@@ -8329,6 +11574,39 @@
       ],
       "symbol": "Btu_th",
       "symbols": {}
+    },
+    "thomson_cross_section": {
+      "aliases": [
+        "σ_e",
+        "sigma_e"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "pi",
+        "classical_electron_radius"
+      ],
+      "dimension": {
+        "m": 2
+      },
+      "expression": "8 / 3 * π * r_e ** 2",
+      "family": "area",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "119468858864547/36683884846400720000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "source": "pint/constants_en.txt:83",
+      "spellings": [
+        "thomson_cross_section",
+        "σ_e",
+        "sigma_e"
+      ],
+      "symbol": "σ_e",
+      "symbols": {
+        "CODATA-2022:alpha": 2,
+        "CODATA-2022:m_e": -2,
+        "pi": -1
+      }
     },
     "thou": {
       "aliases": [
@@ -8495,6 +11773,58 @@
       "symbol": "Td",
       "symbols": {}
     },
+    "tropical_month": {
+      "aliases": [],
+      "basis": "conditional",
+      "dependencies": [
+        "second"
+      ],
+      "dimension": {
+        "s": 1
+      },
+      "expression": "27.321582 * day",
+      "family": "duration",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "second",
+      "scale": "1",
+      "source": "pint/default_en.txt:202",
+      "spellings": [
+        "tropical_month"
+      ],
+      "symbol": null,
+      "symbols": {
+        "context:tropical_month": 1
+      }
+    },
+    "tropical_year": {
+      "aliases": [],
+      "basis": "conditional",
+      "dependencies": [
+        "second"
+      ],
+      "dimension": {
+        "s": 1
+      },
+      "expression": "365.242190402 * day",
+      "family": "duration",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "second",
+      "scale": "1",
+      "source": "pint/default_en.txt:197",
+      "spellings": [
+        "tropical_year"
+      ],
+      "symbol": null,
+      "symbols": {
+        "context:tropical_year": 1
+      }
+    },
     "troy_ounce": {
       "aliases": [
         "toz",
@@ -8614,6 +11944,118 @@
         "CODATA-2022:m_u": 1
       }
     },
+    "unit_pole": {
+      "aliases": [],
+      "basis": "named-convention",
+      "dependencies": [
+        "vacuum_permeability",
+        "biot",
+        "meter"
+      ],
+      "dimension": {
+        "A": -1,
+        "kg": 1,
+        "m": 2,
+        "s": -2
+      },
+      "expression": "µ_0 * biot * centimeter",
+      "family": "magnetic_flux",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "78881787500000000000/4580703784999263461548761",
+      "source": "pint/default_en.txt:478",
+      "spellings": [
+        "unit_pole"
+      ],
+      "symbol": null,
+      "symbols": {
+        "CODATA-2022:alpha": 1
+      }
+    },
+    "vacuum_permeability": {
+      "aliases": [
+        "µ_0",
+        "mu_0",
+        "mu0",
+        "magnetic_constant"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "fine_structure_constant",
+        "planck_constant",
+        "elementary_charge",
+        "speed_of_light"
+      ],
+      "dimension": {
+        "A": -2,
+        "kg": 1,
+        "m": 1,
+        "s": -2
+      },
+      "expression": "2 * α * ℎ / (e ** 2 * c)",
+      "family": "permeability_of_vacuum",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "788817875000000000000/4580703784999263461548761",
+      "source": "pint/constants_en.txt:78",
+      "spellings": [
+        "vacuum_permeability",
+        "µ_0",
+        "mu_0",
+        "mu0",
+        "magnetic_constant"
+      ],
+      "symbol": "µ_0",
+      "symbols": {
+        "CODATA-2022:alpha": 1
+      }
+    },
+    "vacuum_permittivity": {
+      "aliases": [
+        "ε_0",
+        "epsilon_0",
+        "eps_0",
+        "eps0",
+        "electric_constant"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "elementary_charge",
+        "fine_structure_constant",
+        "planck_constant",
+        "speed_of_light"
+      ],
+      "dimension": {
+        "A": 2,
+        "kg": -1,
+        "m": -3,
+        "s": 4
+      },
+      "expression": "e ** 2 / (2 * α * ℎ * c)",
+      "family": "permittivity_of_vacuum",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "213914163877964163/3310743095248214500000000000000",
+      "source": "pint/constants_en.txt:79",
+      "spellings": [
+        "vacuum_permittivity",
+        "ε_0",
+        "epsilon_0",
+        "eps_0",
+        "eps0",
+        "electric_constant"
+      ],
+      "symbol": "ε_0",
+      "symbols": {
+        "CODATA-2022:alpha": -1
+      }
+    },
     "volt": {
       "aliases": [
         "V"
@@ -8720,6 +12162,68 @@
       ],
       "symbol": "R_K",
       "symbols": {}
+    },
+    "water_density_4C": {
+      "aliases": [
+        "ρH2O_4C"
+      ],
+      "basis": "conditional",
+      "dependencies": [
+        "gram",
+        "meter"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": -3
+      },
+      "expression": "999.972 kg/m^3",
+      "family": "density",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "gram * 1000 / meter ** 3",
+      "scale": "1",
+      "source": "pint/constants_en.txt:69",
+      "spellings": [
+        "water_density_4C",
+        "ρH2O_4C"
+      ],
+      "symbol": "ρH2O_4C",
+      "symbols": {
+        "context:water_density_4C": 1
+      }
+    },
+    "water_density_60F": {
+      "aliases": [
+        "ρH2O_60F"
+      ],
+      "basis": "conditional",
+      "dependencies": [
+        "gram",
+        "meter"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": -3
+      },
+      "expression": "999.001 kg/m^3",
+      "family": "density",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "gram * 1000 / meter ** 3",
+      "scale": "1",
+      "source": "pint/constants_en.txt:70",
+      "spellings": [
+        "water_density_60F",
+        "ρH2O_60F"
+      ],
+      "symbol": "ρH2O_60F",
+      "symbols": {
+        "context:water_density_60F": 1
+      }
     },
     "watt": {
       "aliases": [
@@ -8861,6 +12365,64 @@
       "symbol": null,
       "symbols": {}
     },
+    "x_unit_Cu": {
+      "aliases": [
+        "Xu_Cu"
+      ],
+      "basis": "conditional",
+      "dependencies": [
+        "meter"
+      ],
+      "dimension": {
+        "m": 1
+      },
+      "expression": "1.00207697e-13 m",
+      "family": "length",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "meter",
+      "scale": "1",
+      "source": "pint/constants_en.txt:64",
+      "spellings": [
+        "x_unit_Cu",
+        "Xu_Cu"
+      ],
+      "symbol": "Xu_Cu",
+      "symbols": {
+        "context:x_unit_Cu": 1
+      }
+    },
+    "x_unit_Mo": {
+      "aliases": [
+        "Xu_Mo"
+      ],
+      "basis": "conditional",
+      "dependencies": [
+        "meter"
+      ],
+      "dimension": {
+        "m": 1
+      },
+      "expression": "1.00209952e-13 m",
+      "family": "length",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "reviewed_expression": "meter",
+      "scale": "1",
+      "source": "pint/constants_en.txt:65",
+      "spellings": [
+        "x_unit_Mo",
+        "Xu_Mo"
+      ],
+      "symbol": "Xu_Mo",
+      "symbols": {
+        "context:x_unit_Mo": 1
+      }
+    },
     "yard": {
       "aliases": [
         "yd",
@@ -8924,6 +12486,32 @@
         "julian_year"
       ],
       "symbol": "a",
+      "symbols": {}
+    },
+    "zeta": {
+      "aliases": [
+        "ζ"
+      ],
+      "basis": "named-convention",
+      "dependencies": [
+        "speed_of_light",
+        "meter",
+        "second"
+      ],
+      "dimension": {},
+      "expression": "c / (cm/s)",
+      "family": "number",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "29979245800",
+      "source": "pint/constants_en.txt:36",
+      "spellings": [
+        "zeta",
+        "ζ"
+      ],
+      "symbol": "ζ",
       "symbols": {}
     }
   },
@@ -9035,6 +12623,13 @@
       "nominal": "1.0973731568157e7",
       "standard_uncertainty": "0.000012",
       "unit": "rydberg_constant",
+      "use": "cancel_only"
+    },
+    "CODATA-2022:alpha": {
+      "dimension": {},
+      "nominal": "7.2973525643e-3",
+      "standard_uncertainty": "1.1e-12",
+      "unit": "fine_structure_constant",
       "use": "cancel_only"
     },
     "CODATA-2022:m_e": {
@@ -9613,11 +13208,15 @@
     }
   },
   "reserved": [
+    "AU",
+    "Btu_iso",
+    "EC_therm",
     "Gb",
     "R_∞",
     "a",
     "b",
     "bp",
+    "bps",
     "cm_1",
     "cwt",
     "dBu",
@@ -9626,6 +13225,7 @@
     "degree_Kelvin",
     "dr",
     "dram",
+    "esu",
     "force_ton",
     "gravity",
     "hbar",
@@ -9634,7 +13234,6 @@
     "pH",
     "point",
     "pp",
-    "px",
     "ton",
     "ton_force",
     "year",
