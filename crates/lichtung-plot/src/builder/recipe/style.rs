@@ -33,7 +33,6 @@ mod guide_text;
 mod layers;
 pub(crate) use layers::{GuideAppearance, STYLE_GUIDE};
 mod native;
-pub(super) use layers::{GuideAppearance, STYLE_GUIDE};
 pub(super) use native::BracketStyle;
 mod null_rows;
 mod numbers;

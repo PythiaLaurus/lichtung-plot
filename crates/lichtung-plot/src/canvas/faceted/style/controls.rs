@@ -3,7 +3,7 @@ use crate::builder::recipe::mounted::ThemeEdit;
 use std::{collections::HashSet, sync::Arc};
 use toml_edit::{Array, InlineTable, TableLike, Value};
 
-use super::super::{controls::region_mut, Canvas, Controls, FacetCell, Faceted};
+use super::super::{controls::region_mut, Canvas, Controls};
 use crate::{
     builder::{
         recipe::{overrides, style::time},
@@ -321,7 +321,6 @@ pub(in crate::canvas::faceted) fn apply(
     regions: Vec<Region>,
     canvas: &mut Canvas,
     index: usize,
-    key: &FacetCell,
 ) -> Result<()> {
     for region in regions {
         let (plot, owner) = Arc::make_mut(&mut canvas.placements).facet_edit(index);
@@ -336,23 +335,15 @@ pub(in crate::canvas::faceted) fn apply(
         }
         apply_axes(region.axes, child, controls)?;
         if !region.edits.is_empty() {
-            let target = PanelPath::root()
-                .facet(key.try_copy()?)
-                .prefixed(&region.panel);
-            let root = Faceted {
-                canvas: canvas.clone(),
-            };
-            *canvas = crate::recipe::style::with_style_resolver(|resolver| {
-                overrides::apply_mount_edits(
-                    root,
-                    &target,
+            crate::recipe::style::with_style_resolver(|resolver| {
+                super::super::recipe::regions::apply_properties(
+                    plot,
+                    owner,
+                    &region.panel,
                     region.edits,
                     resolver,
-                    Faceted::elements,
-                    |root, r, edit| root.edit_elements([r], [edit]),
                 )
-            })?
-            .canvas;
+            })?;
         }
     }
     Ok(())

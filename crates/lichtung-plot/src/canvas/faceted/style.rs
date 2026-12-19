@@ -245,7 +245,7 @@ impl FacetedStyle {
                     Some(&key),
                 )
                 .map_err(|e| e.with_prefix(&format!("facet {key:?}")))?;
-            controls::apply(regions, canvas, index, &key)?;
+            controls::apply(regions, canvas, index)?;
         }
         if edit_empty {
             let placements = Arc::make_mut(&mut canvas.placements);
@@ -323,7 +323,7 @@ pub(crate) fn capture(canvas: &Canvas, root: bool) -> Result<Value> {
         let plot = canvas.placements.plot(index).expect("occupied facet");
         if let Some(owner) = positions.edits.get(&index) {
             let mut controls = InlineTable::new();
-            super::recipe::regions::capture(owner, plot, false, "faceted", &mut controls)?;
+            super::recipe::regions::capture(owner, plot, None, "faceted", &mut controls)?;
             controls::project(&controls, &mut panel)?;
         }
         panel.insert(

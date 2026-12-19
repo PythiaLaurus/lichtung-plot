@@ -320,7 +320,7 @@ impl Edit {
             }
         }
         overrides::apply_element_overrides(plot, self.overrides)?;
-        controls::apply(self.regions, canvas, index, key)
+        controls::apply(self.regions, canvas, index)
     }
 }
 

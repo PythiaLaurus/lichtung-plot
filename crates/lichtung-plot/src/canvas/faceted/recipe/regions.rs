@@ -156,10 +156,20 @@ fn install(
     }
     let placements = std::sync::Arc::make_mut(&mut root.canvas.placements);
     let (plot, owner) = placements.facet_edit(index);
-    overrides::apply_mount_edits(plot, local, edits.properties, resolver, |child, change| {
-        owner.record_region(local.clone(), child, change)
-    })?;
+    apply_properties(plot, owner, local, edits.properties, resolver)?;
     Ok(root)
+}
+
+pub(in crate::canvas::faceted) fn apply_properties(
+    plot: &mut PlotDescription,
+    owner: &mut PanelEdits,
+    local: &PanelPath,
+    edits: Vec<overrides::PortableOverrideEntry>,
+    resolver: &mut Resolver<'_>,
+) -> Result<()> {
+    overrides::apply_mount_edits(plot, local, edits, resolver, |child, change| {
+        owner.record_region(local.clone(), child, change)
+    })
 }
 
 pub(in crate::canvas::faceted) fn capture(
