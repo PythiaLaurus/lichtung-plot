@@ -1067,6 +1067,10 @@ out.save_with("archive.jp2", "jp2", alpha=False, matte=Color(255, 255, 255))
 smaller = out.encode("jp2", ratio=8.0)
 ```
 
+`width=640` applies only to the preview file. The returned `Output`
+keeps the full scene, so both the collection and JP2 start at source size.
+`Pages.avif()` writes the collection and returns `None`.
+
 `primary` counts from zero and defaults to the first occurrence. Choosing
 a cover keeps the original order. Pages can differ in size and have no
 durations. An invalid index, bookmarks or `primary` on a single figure
@@ -1077,9 +1081,9 @@ Both formats start at source size and keep transparency. Use
 opaque pixels; the example fills any transparent areas with white.
 JP2 saves one image losslessly by default. A finite `ratio` above 1
 requests lossy compression, which can affect opacity too. JP2 rejects
-`quality` and `dpi`.
+`quality` and `dpi`. If you pass `lossless=False`, supply `ratio` too.
 
-AVIF defaults to `quality=75` (0–100), `speed=6` (0–10), full range and
+AVIF defaults to `quality=75` (0–100), `speed=6` (0–10), `full_range=True` and
 `chroma="420"`. Choose `"444"` for fine colored lines, `"422"` for half
 horizontal chroma resolution or `"400"` for monochrome. `lossless=True`
 selects full-range `"444"` and rules out `quality`. AVIF keeps alpha
@@ -1088,7 +1092,8 @@ lossless even with lossy color.
 Pass `icc` as RGB profile bytes describing the existing sRGB colors.
 AVIF also accepts `xmp` as XML text and `exif` as TIFF bytes with
 orientation absent or 1. Use `dpi` to generate Exif density or supply
-your own `exif` separately. `pasp=(4, 3)` records positive horizontal
+your own `exif` separately. Choose only one of `dpi`, `width`, `height`
+and `scale`. `pasp=(4, 3)` records positive horizontal
 and vertical pixel spacings independently of DPI.
 
 ### Windows metafiles
@@ -1103,21 +1108,26 @@ plot.save_with("wide.wmf", "wmf", units_per_inch=720)
 
 Both devices draw glyph outlines. For a WMF grid overflow, reduce
 `units_per_inch` (default 1440) or use EMF. A lower value rounds positions
-more coarsely. Use `graphics="vector_only"` to reject local bitmaps.
+more coarsely. If a local bitmap exceeds 32,767 samples along either axis,
+reduce `raster_dpi` or use EMF. Use `graphics="vector_only"` to reject
+local bitmaps.
 
 ### QuickDraw PICT
 
 ```python
 import lichtung_plot as lp
 
-plot = lp.line(x=[1., 2., 3.], y=[4., 8., 5.])
+plot = lp.line(x=[1., 2., 3.], y=[4., 8., 5.]).point_alpha(fixed=1.0)
 plot.save_with("trace.pict", "pict", graphics="vector_only")
 ```
 
 PICT v2 rounds geometry to an integer CSS-pixel grid and outlines text.
 Each frame dimension must fit in 1–32767 pixels. For plots with images,
 use mixed output, for example `plot.encode("pict", raster_dpi=300)`.
-Changing the sampling density leaves the frame grid unchanged.
+Changing the sampling density leaves the frame grid unchanged. PICT
+does not accept whole-image `dpi`, `width`, `height` or `scale`. If
+translucent marks have no known background, supply an opaque background
+with `matte=lp.Color(255, 255, 255)`.
 
 ### Reduce a figure to a GIF palette
 
@@ -1132,9 +1142,11 @@ curve = lp.line(x=[0, 1, 2, 3], y=[2, 5, 3, 4])
 curve.gif("curve.gif", scale=1, dither="floyd_steinberg", comment="Trial 1")
 ```
 
+GIF uses source size and no dithering by default. It does not store DPI.
 Use `palette="exact"` to fail if the image needs more than 256 entries,
-or supply a list of opaque colors to match an existing palette. Transparent
-pixels need one entry. For partially transparent edges, choose a background
+or supply 1–256 opaque colors to match an existing palette. With
+transparent pixels, reserve one entry for transparency. Choose a finite
+`threshold` from 0 to 1. For partially transparent edges, choose a background
 with `matte=lp.Color(255, 255, 255)` or set `threshold=0.5` to make pixels
 below half opacity transparent and all others opaque. These two choices
 are mutually exclusive. A single figure produces one image with no loop.
@@ -1152,6 +1164,7 @@ Pages([out, b]).ps("papers.ps")
 ```
 
 EPS accepts one figure. PS preserves page order and individual sizes.
+If your book has bookmarks, export PDF or call `clear_bookmarks()` first.
 Both outline text by default. Use `text="embedded"` for Type 3 fonts
 when the font permits printable subsets. Embedding fails if glyphs
 require rasterization.

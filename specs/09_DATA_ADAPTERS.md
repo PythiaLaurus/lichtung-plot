@@ -3290,7 +3290,9 @@ in the document. AVIF `xmp` is UTF-8 XML text.
   `quality`. `pasp=[4, 3]` records horizontal and vertical pixel spacings;
   both must be positive 32-bit unsigned integers. `exif` requires TIFF
   data with orientation absent or 1 and conflicts with `dpi`.
-* For AVIF page collections only, `primary` selects the zero-based cover
+* For AVIF collections, choose `action="pages"` with `output.pages`
+  pointing to an `.avif` file. In `output.pages_options`, `primary`
+  selects the zero-based cover
   occurrence (default 0). It must exist. The collection keeps repetitions,
   page sizes and order without durations. Remove bookmarks before export.
 * JP2 accepts one image. Omitting `ratio` selects lossless coding.
@@ -3324,6 +3326,7 @@ For example, add these tables to a plot recipe to halve the WMF grid density:
 
 ```toml
 [output]
+action = "image"
 image = "wide.wmf"
 
 [output.image_options]
@@ -3335,16 +3338,24 @@ encapsulated figure in `output.image_options`. The suffixes `.ps` and
 `.eps` also select these devices. Both accept the vector `graphics` and
 `raster_dpi` options and `text="outline"` (default) or `text="embedded"`
 (`composite --text`). PDF metadata and tagging are unavailable.
+To publish a book, set `action="pages"`, provide `output.pages` and put
+the PS settings in `output.pages_options`. EPS accepts only one figure.
 
-For example, add these tables to a plot recipe to reject local sampling:
+For example, add these tables to a plot recipe to sample transparent
+marks at 192 DPI while keeping the other marks as vectors:
 
 ```toml
 [output]
+action = "image"
 image = "figure.eps"
 
 [output.image_options]
-graphics = "vector_only"
+graphics = "mixed"
+raster_dpi = 192
 ```
+
+Use `graphics="vector_only"` without `raster_dpi` to reject local
+sampling. Make all marks opaque first, including any point markers.
 
 ### Static web page
 
