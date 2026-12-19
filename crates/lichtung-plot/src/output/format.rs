@@ -15,6 +15,8 @@ mod tests;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Encoding {
     Svg,
+    Svgz,
+    Rgba,
     Pdf,
     Png,
     Bmp(BmpDepth),
@@ -41,6 +43,8 @@ pub struct Format {
     preserve_text: Option<bool>,
     pub(super) text: Option<PdfText>,
     pub(super) metadata: Option<std::sync::Arc<DocumentMetadata>>,
+    pub(super) compression_level: Option<u32>,
+    pub(super) emit_element_ids: Option<bool>,
     pub(super) graphics: Option<Graphics>,
     raster_dpi: Option<f64>,
     sizing: Option<PngSizing>,
@@ -54,13 +58,9 @@ impl Format {
     /// Infer a currently supported single-image encoder from a filename's
     /// conventional suffix, independently of the actual output destination.
     pub fn from_path(path: impl AsRef<std::path::Path>) -> Result<Self> {
-        let extension = path.as_ref().extension().and_then(std::ffi::OsStr::to_str);
-        extension
-            .and_then(|suffix| {
-                Self::devices()
-                    .into_iter()
-                    .find(|f| f.name().eq_ignore_ascii_case(suffix))
-            })
+        Self::devices()
+            .into_iter()
+            .find(|format| super::value::has_suffix(path.as_ref(), format.suffixes()))
             .ok_or_else(|| {
                 Error::Data(
                     "image output requires an explicit device or a supported filename extension"
@@ -69,9 +69,11 @@ impl Format {
             })
     }
 
-    fn devices() -> [Self; 6] {
+    fn devices() -> [Self; 8] {
         [
             Self::svg(),
+            Self::svgz(),
+            Self::rgba(),
             Self::png(),
             Self::pdf(),
             Self::bmp(),
@@ -82,6 +84,26 @@ impl Format {
 
     fn name(&self) -> &'static str {
         &self.suffix()[1..]
+    }
+
+    /// Gzip-compressed SVG with the same drawing policy as [`Self::svg`].
+    pub const fn svgz() -> Self {
+        let mut format = Self::svg();
+        format.encoding = Encoding::Svgz;
+        format
+    }
+
+    /// Headerless, top-down, straight sRGB RGBA8. Defaults to source size.
+    pub const fn rgba() -> Self {
+        let mut format = Self::svg();
+        format.encoding = Encoding::Rgba;
+        format
+    }
+
+    /// Select an SVGZ gzip level from 0 through 9. Omission uses balanced compression.
+    pub const fn compression_level(mut self, level: u32) -> Self {
+        self.compression_level = Some(level);
+        self
     }
 
     /// Source-sized BMP with automatic RGB24 or straight RGBA32 selection.
@@ -112,6 +134,8 @@ impl Format {
             preserve_text: None,
             text: None,
             metadata: None,
+            compression_level: None,
+            emit_element_ids: None,
             graphics: None,
             raster_dpi: None,
             sizing: None,
@@ -145,6 +169,13 @@ impl Format {
     /// Supply author metadata for PDF publication.
     pub fn metadata(mut self, metadata: DocumentMetadata) -> Self {
         self.metadata = Some(std::sync::Arc::new(metadata));
+        self
+    }
+
+    /// Give named SVG declarations stable external anchors and preserve their
+    /// original names in the data-lichtung-name attribute.
+    pub const fn emit_element_ids(mut self, emit: bool) -> Self {
+        self.emit_element_ids = Some(emit);
         self
     }
 
@@ -216,20 +247,35 @@ impl Format {
 
     /// Conventional extension of the selected encoder, including its dot.
     pub const fn suffix(&self) -> &'static str {
+        self.suffixes()[0]
+    }
+
+    pub(super) const fn suffixes(&self) -> &'static [&'static str] {
         match self.encoding {
-            Encoding::Svg => ".svg",
-            Encoding::Pdf => ".pdf",
-            Encoding::Png => ".png",
-            Encoding::Bmp(_) => ".bmp",
-            Encoding::Ppm(_) => ".ppm",
-            Encoding::Sgi(_) => ".sgi",
+            Encoding::Svg => &[".svg"],
+            Encoding::Svgz => &[".svgz", ".svg.gz"],
+            Encoding::Rgba => &[".rgba", ".raw"],
+            Encoding::Pdf => &[".pdf"],
+            Encoding::Png => &[".png"],
+            Encoding::Bmp(_) => &[".bmp"],
+            Encoding::Ppm(_) => &[".ppm"],
+            Encoding::Sgi(_) => &[".sgi"],
+        }
+    }
+
+    /// HTTP Content-Encoding for the complete bytes, if applicable.
+    pub const fn content_encoding(&self) -> Option<&'static str> {
+        match self.encoding {
+            Encoding::Svgz => Some("gzip"),
+            _ => None,
         }
     }
 
     /// Internet media type of the resulting complete byte stream.
     pub const fn mime_type(&self) -> &'static str {
         match self.encoding {
-            Encoding::Svg => "image/svg+xml",
+            Encoding::Svg | Encoding::Svgz => "image/svg+xml",
+            Encoding::Rgba => "application/octet-stream",
             Encoding::Pdf => "application/pdf",
             Encoding::Png => "image/png",
             Encoding::Bmp(_) => "image/bmp",
@@ -249,17 +295,28 @@ impl Format {
             }
             metadata.validate()?;
         }
-        let vector = matches!(self.encoding, Encoding::Svg | Encoding::Pdf);
+        let svg = matches!(self.encoding, Encoding::Svg | Encoding::Svgz);
+        let vector = svg || self.encoding == Encoding::Pdf;
+        if let Some(level) = self.compression_level {
+            if self.encoding != Encoding::Svgz || level > 9 {
+                return Err(Error::Data(
+                    "compression_level requires SVGZ and an integer in 0..=9".into(),
+                ));
+            }
+        }
         if self.compression.is_some() && self.encoding != Encoding::Png {
             return Err(Error::Data("PNG compression requires Format::png()".into()));
         }
         if !vector && (self.graphics.is_some() || self.raster_dpi.is_some()) {
             return Err(Error::Data(
-                "graphics and raster_dpi require SVG or PDF".into(),
+                "graphics and raster_dpi require SVG, SVGZ or PDF".into(),
             ));
         }
-        if self.preserve_text.is_some() && self.encoding != Encoding::Svg {
-            return Err(Error::Data("preserve_text requires Format::svg()".into()));
+        if self.emit_element_ids.is_some() && !svg {
+            return Err(Error::Data("emit_element_ids requires SVG or SVGZ".into()));
+        }
+        if self.preserve_text.is_some() && !svg {
+            return Err(Error::Data("preserve_text requires SVG or SVGZ".into()));
         }
         if let Some(sizing) = self.sizing {
             if vector {
@@ -267,9 +324,10 @@ impl Format {
             }
             if let PngSizing::Dpi(dpi) = sizing {
                 match self.encoding {
-                    Encoding::Sgi(_) | Encoding::Ppm(_) => {
+                    Encoding::Rgba | Encoding::Sgi(_) | Encoding::Ppm(_) => {
                         return Err(Error::Data(
-                            "PPM and SGI cannot store physical DPI; use scale or dimensions".into(),
+                            "RGBA, PPM and SGI cannot store physical DPI; use scale or dimensions"
+                                .into(),
                         ))
                     }
                     Encoding::Bmp(_) => {
@@ -280,23 +338,17 @@ impl Format {
             }
             crate::render::svg_backend::validate_png_sizing(sizing)?;
         }
-        match self.encoding {
-            Encoding::Svg | Encoding::Pdf
-                if self.graphics == Some(Graphics::VectorOnly) && self.raster_dpi.is_some() =>
-            {
-                Err(Error::Data(
+        if let Some(dpi) = self.raster_dpi {
+            if self.graphics == Some(Graphics::VectorOnly) {
+                return Err(Error::Data(
                     "graphics=vector_only conflicts with raster_dpi".into(),
-                ))
+                ));
             }
-            Encoding::Svg | Encoding::Pdf
-                if self
-                    .raster_dpi
-                    .is_some_and(|dpi| !dpi.is_finite() || dpi <= 0.) =>
-            {
-                Err(Error::Data("raster_dpi must be positive and finite".into()))
+            if !dpi.is_finite() || dpi <= 0. {
+                return Err(Error::Data("raster_dpi must be positive and finite".into()));
             }
-            _ => Ok(()),
         }
+        Ok(())
     }
 
     pub(crate) fn retains_text(&self) -> bool {

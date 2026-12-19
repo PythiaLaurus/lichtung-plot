@@ -3300,10 +3300,11 @@ their base directory when the recipe is written elsewhere.
 the other one's settings. API output paths passed at execution time
 are relative to the caller.
 
-The `svg` and `pdf` devices accept `graphics="mixed"` or
+The `svg`, `svgz` and `pdf` devices accept `graphics="mixed"` or
 `graphics="vector_only"`. A positive finite `raster_dpi` selects local
-mixed sampling and conflicts with `vector_only`. `preserve_text` belongs to SVG.
-PNG, BMP, PPM and SGI accept at most one of `scale`, `width`, `height`
+mixed sampling and conflicts with `vector_only`. `preserve_text` and `emit_element_ids`
+belong to SVG and SVGZ. Only SVGZ accepts `compression_level` (0–9).
+PNG, BMP, PPM, SGI and RGBA accept at most one of `scale`, `width`, `height`
 or `sizing="source"`. PNG and BMP also accept `dpi` as an alternative
 that records physical density. PNG accepts its own compression presets.
 BMP takes `bit_depth` (24 or 32). PPM takes `encoding` (`p3` or `p6`),
@@ -3382,8 +3383,9 @@ Composition accepts exactly one `--at X Y` or
 `--fit` and `--position`. `--image-rendering` selects the actual sampling
 request for an image. Coordinates are CSS pixels relative to the original
 base. `--expand-canvas` enlarges the completed viewport for actual visible
-ink. The destination suffix selects SVG, PDF, PNG, BMP, PPM or SGI.
-SVG accepts `--preserve-text`. SVG and PDF accept `--graphics` and
+ink. The destination suffix selects SVG, SVGZ, PDF, PNG, BMP, PPM, SGI or RGBA.
+SVG and SVGZ accept `--preserve-text` and `--emit-element-ids`.
+SVGZ also accepts `--compression-level`. Vector devices accept `--graphics` and
 `--raster-dpi`. Use `--matte "#RRGGBB"` to supply an opaque background,
 for example when expanding a canvas for PPM. For raster output, a flat composite uses source dimensions
 unless given one of `--scale`, `--output-width`, `--output-height` or

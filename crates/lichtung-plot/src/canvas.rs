@@ -10645,6 +10645,13 @@ impl Backend for FreePanelBackend<'_> {
         self.inner.draw_scatter_tagged(points, style, meta)
     }
 
+    fn declaration(
+        &mut self,
+        owner: Option<&std::sync::Arc<crate::render::backend::Declaration>>,
+    ) -> Result<(), Error> {
+        self.inner.declaration(owner)
+    }
+
     fn begin_pick_owner(&mut self, owner: u32) {
         self.inner.begin_pick_owner(owner);
     }

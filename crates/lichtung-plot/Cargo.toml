@@ -28,6 +28,7 @@ unicode-bidi.workspace = true
 unicode-properties.workspace = true
 unicode-script.workspace = true
 unicode-segmentation.workspace = true
+flate2.workspace = true
 png.workspace = true
 resvg.workspace = true
 base64.workspace = true

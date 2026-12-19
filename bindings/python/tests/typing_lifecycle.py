@@ -997,7 +997,11 @@ def owner_contract(destination: str) -> None:
     assert_type(output.compose(Text("single"), at=(0., 0.)), Composite)
     assert_type(output.compose([Placement(TextPanel("Heading", "Body"), slot=(0, 1))]), Composite)
     assert_type(plot.compose(asset, at=(0., 0.)), Composite)
-    assert_type(plot.encode("svg", preserve_text=True), bytes)
+    assert_type(plot.encode("svg", preserve_text=True, emit_element_ids=True), bytes)
+    assert_type(plot.svgz(destination, compression_level=6), Output)
+    assert_type(output.encode("rgba", width=800), bytes)
+    output.encode("rgba", dpi=300)  # type: ignore[call-overload]
+    canvas.encode("svg", compression_level=1)  # type: ignore[call-overload]
     assert_type(output.save_with(destination, "png", width=480), Output)
     assert_type(canvas.write_to(BytesIO(), "ppm", encoding="p6", maxval=1023, transfer="srgb"), Output)
     assert_type(plot.encode("sgi", compression="rle"), bytes)

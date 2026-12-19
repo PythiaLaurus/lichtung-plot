@@ -1558,14 +1558,14 @@ Fixed local assets can contribute raster image elements to canonical SVG.
 They use sealed source resources and the fixed sizing rules in the layout contract.
 ### Vector publication and print sheets
 
-SVG and PDF accept `graphics="mixed"` or `"vector_only"` and a positive
+SVG, SVGZ and PDF accept `graphics="mixed"` or `"vector_only"` and a positive
 finite `raster_dpi`. Strict vector delivery rejects a painted bitmap with
 the page and layer before writing any bytes. Explicit local DPI implies
 mixed graphics and conflicts with strict delivery. For a deferred pixel
 field, sample the frozen field at the final lengths of its two local axes.
 A 96 by 48 CSS pixel field at 192 DPI yields 192 by 96 samples, independent
 of the surrounding paper. Supplied photographs keep their original sample
-dimensions. SVG and PDF default to mixed delivery at 300 DPI. A preview
+dimensions. SVG, SVGZ and PDF default to mixed delivery at 300 DPI. A preview
 retained for layout does not determine the publication resolution. Changing
 the sampling of a deferred field leaves the rest of the drawing unchanged.
 
@@ -1622,6 +1622,27 @@ current logical text, including applicable mathematical descriptions.
 A bookmark does not require embedded fonts or document properties.
 A device must explicitly support bookmarks to receive a book with entries.
 Call `clear_bookmarks()` to publish a copy without the directory.
+
+### SVG identifiers, compressed SVG and raw samples
+
+`emit_element_ids` on SVG and SVGZ opts into named drawing groups.
+Each ID includes a reversible encoding of the panel, layer, declaration
+position and explicit name, scoped for each repeated placement. Read the
+literal authored name from `data-lichtung-name`. Later fragments of a
+split declaration refer to the main group via `data-lichtung-fragment-of`.
+Text labels alone do not create anchors. With this option off, no semantic
+groups are added.
+
+SVGZ wraps the selected SVG bytes in one gzip member with no source filename
+and a zero timestamp. `compression_level` accepts 0 through 9. The usual
+extension is `.svgz`; `.svg.gz` is also complete. For HTTP, use
+`image/svg+xml` with `Content-Encoding: gzip`.
+
+RGBA writes exactly the bytes returned by `pixels()` in its default straight
+RGBA8 representation, with the same region, paper, matte and sampling.
+It has no header, row padding, dimensions or physical density. Record the
+dimensions separately. Source size is the default; a width, height or scale
+can change it. The usual extension is `.rgba`; `.raw` is also complete.
 
 ### PDF document properties
 

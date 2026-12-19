@@ -175,10 +175,21 @@ impl MeasuredScientificDraw {
                 context = &placed;
             }
         }
+        if let Some(name) = &context.layer_name {
+            backend.declaration(Some(&Arc::new(crate::render::backend::Declaration {
+                panel: context.panel_path.clone(),
+                layer: context.mount.layer_slot(),
+                ordinal: None,
+                name: name.clone(),
+            })))?;
+        }
         let mut wrapped =
             PrimaryOverrideBackend::new(backend, &self.source, context).with_line_gaps(gaps);
         let drawn = self.marks.draw(&self.owner, &self.source, &mut wrapped);
         wrapped.finish();
+        if context.layer_name.is_some() {
+            backend.declaration(None)?;
+        }
         if self.layer_group.is_some() {
             backend.end_composite_group()?;
         }

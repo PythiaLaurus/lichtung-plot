@@ -131,7 +131,12 @@ impl SvgOutlineSource {
         policy: ReplayPolicy<'_>,
     ) -> Result<(), Error> {
         let source = self.buffers()[buffer];
-        if buffer >= 2 && (policy.outline || !policy.paper || policy.sampling.is_some()) {
+        if buffer >= 2
+            && (policy.outline
+                || !policy.paper
+                || policy.sampling.is_some()
+                || policy.ids.is_some())
+        {
             apply_replacements(
                 source,
                 if buffer == 2 {

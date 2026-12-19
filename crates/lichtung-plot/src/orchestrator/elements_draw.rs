@@ -85,6 +85,7 @@ pub(crate) enum DrawOp {
         /// `None` while captured during its originating operation prior to sealing.
         fonts: Option<Arc<FrozenFontRegistry>>,
     },
+    Declaration(Option<Arc<crate::render::backend::Declaration>>),
     /// Transient pick-owner scope spliced only during `render_for_picking()`.
     BeginPickOwner(u32),
     /// Closes [`DrawOp::BeginPickOwner`].
@@ -3254,6 +3255,7 @@ fn replay(ops: &[DrawOp], backend: &mut dyn Backend, annotation: Option<usize>) 
                     placed.draw(backend)?;
                 }
             }
+            DrawOp::Declaration(owner) => backend.declaration(owner.as_ref())?,
             DrawOp::BeginPickOwner(owner) => backend.begin_pick_owner(*owner),
             DrawOp::EndPickOwner => backend.end_pick_owner(),
         }
@@ -3707,6 +3709,25 @@ fn splice_pick_owner_spans(
     ops.splice(range_start..range_end, rebuilt);
 }
 
+fn begin_declaration(
+    ops: &mut Vec<DrawOp>,
+    name: Option<&str>,
+    context: Option<ElementScope<'_>>,
+    mount: &ElementMount,
+    ordinal: Option<usize>,
+) {
+    if let (Some(name), Some(context)) = (name, context) {
+        ops.push(DrawOp::Declaration(Some(Arc::new(
+            crate::render::backend::Declaration {
+                panel: context.active_panel.clone(),
+                layer: mount.layer_slot(),
+                ordinal,
+                name: name.into(),
+            },
+        ))));
+    }
+}
+
 fn geometry_kind_for_element(el: &Element) -> Vec<crate::elements::GeometryKind> {
     use crate::elements::GeometryKind as G;
     match &el.kind {
@@ -3757,6 +3778,13 @@ fn emit_authored_layer_captured(
     let layer_start = ops.len();
     let clipped = push_clip(&layer.clip, &base_tf, frame, panel_clip, ops);
     let ancestor_scopes = ops.clone();
+    // Adding a single Element mirrors its name onto the synthetic layer.
+    // There is only one authored anchor in that case.
+    let layer_name = match layer.elements.as_slice() {
+        [element] if element.name == layer.name => None,
+        _ => layer.name.as_deref(),
+    };
+    begin_declaration(ops, layer_name, pick_ref, mount, None);
     let row_mask = path_text::row_mask(layer, layer_scales, facet_cell);
     let mut custom_ordinal = 0_usize;
     let mut drawn_entries = Vec::new();
@@ -3801,6 +3829,9 @@ fn emit_authored_layer_captured(
         scope,
         ops,
     )?;
+    if layer_name.is_some() && pick_ref.is_some() {
+        ops.push(DrawOp::Declaration(None));
+    }
     for _ in 0..clipped {
         ops.push(DrawOp::EndClip);
     }
@@ -4068,6 +4099,13 @@ fn enter_captured_group<'a>(
         ));
     };
     let layout_plan = component_group_plan(el, frame)?;
+    begin_declaration(
+        ops,
+        el.name.as_deref(),
+        pick_ref,
+        &mount,
+        Some(drawn_entries.len()),
+    );
     let group_start = ops.len();
     let opacity = el.opacity.unwrap_or(1.0);
     let blend = el.blend.unwrap_or(BlendMode::Normal);
@@ -4216,7 +4254,11 @@ fn finish_captured_group(
                 frame.capturing_picks,
             )
         },
-    )
+    )?;
+    if frame.el.name.is_some() {
+        ops.push(DrawOp::Declaration(None));
+    }
+    Ok(())
 }
 
 #[expect(
@@ -4514,6 +4556,13 @@ fn emit_leaf_captured(
     let invisible_opacity = el.opacity.is_some_and(|o| o <= 0.0);
     // Unified single-pass O(n) emission for ALL authored elements across ordinary `Output`
     // and `PickFrame` — no fixed row cutoff and no quadratic per-row re-emission.
+    begin_declaration(
+        ops,
+        el.name.as_deref(),
+        pick_ref,
+        &mount,
+        Some(drawn_entries.len()),
+    );
     let start = ops.len();
     let mut recorder = crate::elements::drawn_store::MemberSpanRecorder::default();
     let mut inner_bounds: Option<(usize, usize)> = None;
@@ -4864,6 +4913,9 @@ fn emit_leaf_captured(
                     }
                 }
             }
+        }
+        if el.name.is_some() {
+            ops.push(DrawOp::Declaration(None));
         }
     }
     Ok(())
@@ -7543,7 +7595,7 @@ pub(crate) fn translate_legend_draw_ops(ops: &[DrawOp], dx: f64, dy: f64) -> Res
                 }
                 out.push(DrawOp::Image(next));
             }
-            DrawOp::BeginPickOwner(_) | DrawOp::EndPickOwner => {}
+            DrawOp::Declaration(_) | DrawOp::BeginPickOwner(_) | DrawOp::EndPickOwner => {}
             DrawOp::BeginRectClip(_) | DrawOp::Text { .. } | DrawOp::Frozen(_) => {
                 return Err(Error::Render(
                     "legend build draw ops do not support this recorded operation".into(),

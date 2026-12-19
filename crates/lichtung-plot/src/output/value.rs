@@ -441,7 +441,19 @@ impl Output {
     }
 }
 
-pub(super) fn complete_suffix(path: &Path, expected: &str) -> Result<PathBuf, Error> {
+pub(super) fn has_suffix(path: &Path, suffixes: &[&str]) -> bool {
+    let Some(name) = path.file_name() else {
+        return false;
+    };
+    let encoded = name.as_encoded_bytes();
+    suffixes.iter().any(|suffix| {
+        encoded
+            .get(encoded.len().saturating_sub(suffix.len())..)
+            .is_some_and(|ending| ending.eq_ignore_ascii_case(suffix.as_bytes()))
+    })
+}
+
+pub(super) fn complete_suffix(path: &Path, suffixes: &[&str]) -> Result<PathBuf, Error> {
     if path.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -458,15 +470,11 @@ pub(super) fn complete_suffix(path: &Path, expected: &str) -> Result<PathBuf, Er
             format!("render output path {} has no file name", path.display()),
         )
     })?;
-    let encoded = file_name.as_encoded_bytes();
-    if encoded
-        .get(encoded.len().saturating_sub(expected.len())..)
-        .is_some_and(|ending| ending.eq_ignore_ascii_case(expected.as_bytes()))
-    {
+    if has_suffix(path, suffixes) {
         return Ok(path.to_path_buf());
     }
 
     let mut completed = OsString::from(file_name);
-    completed.push(expected);
+    completed.push(suffixes[0]);
     Ok(path.with_file_name(completed))
 }

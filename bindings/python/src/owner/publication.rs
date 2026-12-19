@@ -87,6 +87,8 @@ impl<'py> Kwargs<'_, 'py> {
     fn validate_options(&self) -> PyResult<()> {
         self.validate(&[
             "preserve_text",
+            "emit_element_ids",
+            "compression_level",
             "text",
             "metadata",
             "graphics",
@@ -168,6 +170,8 @@ impl<'py> Kwargs<'_, 'py> {
                 Ok(options.into())
             }
             "svg" => Ok(Format::svg()),
+            "svgz" => Ok(Format::svgz()),
+            "rgba" => Ok(Format::rgba()),
             "png" => Ok(Format::png()),
             "pdf" => Ok(Format::pdf()),
             _ => Err(crate::data_error(format!(
@@ -190,6 +194,12 @@ impl<'py> Kwargs<'_, 'py> {
         if let Some(meta) = self.get("metadata")? {
             let value = meta.extract::<PyRef<'_, crate::output::document::PyDocumentMetadata>>()?;
             format = format.metadata(value.native.clone());
+        }
+        if let Some(emit) = self.value("emit_element_ids")? {
+            format = format.emit_element_ids(emit);
+        }
+        if let Some(level) = self.number("compression_level")? {
+            format = format.compression_level(level);
         }
         if let Some(value) = self.value::<bool>("preserve_text")? {
             format = format.preserve_text(value);
@@ -290,7 +300,7 @@ impl<'py> Kwargs<'_, 'py> {
     }
 }
 
-pub(crate) fn vector_options(
+fn vector_options(
     mut format: Format,
     graphics: Option<&str>,
     raster_dpi: Option<f64>,

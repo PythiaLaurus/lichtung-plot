@@ -1161,6 +1161,7 @@ pub(crate) fn draw_op_eq(a: &DrawOp, b: &DrawOp) -> bool {
         (DrawOp::EndClip, DrawOp::EndClip)
         | (DrawOp::EndGroup, DrawOp::EndGroup)
         | (DrawOp::EndPickOwner, DrawOp::EndPickOwner) => true,
+        (DrawOp::Declaration(a), DrawOp::Declaration(b)) => a == b,
         (DrawOp::BeginPickOwner(a), DrawOp::BeginPickOwner(b)) => a == b,
         (
             DrawOp::BeginGroup {

@@ -221,3 +221,36 @@ def test_raster_files_and_streams_share_the_selected_device(tmp_path):
     with pytest.raises(lp.DataError, match="encoding"):
         out.write_to(stream, "png", encoding="p3")
     assert stream.getvalue() == before
+
+
+def test_gzip_wraps_the_same_named_groups_and_raw_rows_as_the_frozen_figure(tmp_path):
+    import gzip
+    from xml.etree import ElementTree
+
+    name = 'A "B" <δ> & 水'
+    tile = lp.Drawing().size(80, 48).add(
+        lp.Element.rect(5., 6., 12., 14.).transform("figure_px"), name=name
+    )
+    panel = lp.Canvas.grid(1, 2).panel(0, 0, tile).panel(0, 1, tile)
+    path = tmp_path / "chart.SVG.GZ"
+    out = panel.svgz(path, emit_element_ids=True, compression_level=9)
+    packed = path.read_bytes()
+    assert packed == out.encode("svgz", emit_element_ids=True, compression_level=9)
+    plain = gzip.decompress(packed)
+    assert plain == out.encode("svg", emit_element_ids=True)
+    doc = ElementTree.fromstring(plain)
+    anchors = [node for node in doc.iter() if node.get("data-lichtung-name") == name]
+    assert len(anchors) == len({node.attrib["id"] for node in anchors}) == 2
+    assert all(len(node) for node in anchors)
+    assert b"data-lichtung-name" not in out.encode("svg")
+
+    raw = tmp_path / "scan.raw"
+    chart = badge()
+    chart.save_with(raw, "rgba")
+    assert raw.read_bytes() == bytes(chart.pixels().view)
+    sink = io.BytesIO()
+    with pytest.raises(lp.DataError, match="compression_level"):
+        out.write_to(sink, "svgz", compression_level=10)
+    with pytest.raises(lp.DataError, match="DPI"):
+        out.write_to(sink, "rgba", dpi=72)
+    assert not sink.getvalue()

@@ -6,6 +6,7 @@ use crate::{
     composition::Composite,
     errors::OperationPhase,
     operation::{self, OperationOptions},
+    render::svg_backend::{ids::Anchors, ReplayPolicy},
     Canvas, Output, Plot, Result,
 };
 
@@ -63,20 +64,35 @@ fn encode(output: &Output, format: &Format, default: PngSizing) -> Result<Arc<[u
     let scene = output.scene();
     match format.encoding {
         Encoding::Pdf => super::pdf::encode(std::slice::from_ref(output), format, &[]),
-        Encoding::Svg => {
+        Encoding::Svg | Encoding::Svgz => {
             let frame = format.region.resolve(scene)?;
             if format.graphics == Some(super::Graphics::VectorOnly) {
                 super::page::validate_vector(output, frame, format.encoding)
                     .map_err(|e| e.with_prefix("SVG page 1"))?;
             }
-            scene.publication_svg(
+            let anchors = Anchors::default();
+            let svg = ReplayPolicy {
+                ids: format.emit_element_ids.unwrap_or(false).then_some(&anchors),
+                ..ReplayPolicy::new(!format.retains_text())
+            };
+            let bytes = scene.publication_svg(
                 frame,
-                !format.retains_text(),
+                svg,
                 format.transparent,
                 format.matte,
                 None,
                 format.local_dpi(),
-            )
+            )?;
+            if format.encoding == Encoding::Svgz {
+                svgz::encode(&bytes, format.compression_level)
+            } else {
+                Ok(bytes)
+            }
+        }
+        Encoding::Rgba => {
+            let pixels = scene.pixels(&format.pixel_options(PngSizing::Source), None)?;
+            operation::checkpoint()?;
+            Ok(Arc::from(pixels.as_bytes()))
         }
         Encoding::Bmp(depth) => Ok(super::raster::bmp::encode(
             &scene.pixels(&format.pixel_options(PngSizing::Source), None)?,
@@ -111,23 +127,29 @@ pub(crate) fn save_inner(
     format.validate()?;
     let output = source.frozen()?;
     let bytes = encode(&output, format, source.png_default())?;
-    install(path, format.suffix(), &bytes)?;
+    install(path, format.suffixes(), &bytes)?;
     Ok(output)
 }
 
-fn install(path: impl AsRef<Path>, suffix: &str, bytes: &[u8]) -> Result<()> {
+fn install(path: impl AsRef<Path>, suffixes: &[&str], bytes: &[u8]) -> Result<()> {
     operation::checkpoint()?;
-    let path = operation::external(|| complete_suffix(path.as_ref(), suffix))?;
+    let path = operation::external(|| complete_suffix(path.as_ref(), suffixes))?;
     crate::orchestrator::write_atomic(&path, bytes)
 }
 
 mod stream;
+mod svgz;
 pub use stream::unconfirmed_stream_write;
 pub(super) use stream::with_stream;
 pub(crate) use stream::write_stream;
 
 macro_rules! terminals {
     () => {
+        /// Write a gzip-compressed outlined SVG and return the same frozen figure.
+        pub fn svgz(&self, path: impl AsRef<Path>) -> Result<Output> {
+            self.save_with(path, Format::svgz())
+        }
+
         /// Write an outlined PDF and return the same frozen figure.
         pub fn pdf(&self, path: impl AsRef<Path>) -> Result<Output> {
             self.save_with(path, Format::pdf())
@@ -165,7 +187,7 @@ macro_rules! terminals {
                 Publication::Device(device) => {
                     let output = self.frozen()?;
                     let (bytes, suffix) = device::encoded(device, Job::Single(&output))?;
-                    install(path, &suffix, &bytes)?;
+                    install(path, &[&suffix], &bytes)?;
                     Ok(output)
                 }
             })
@@ -431,7 +453,7 @@ impl Pages {
     ) -> Result<()> {
         operation::run(options, || {
             let (bytes, suffix) = self.document(device.into())?;
-            install(path, &suffix, &bytes)
+            install(path, &[&suffix], &bytes)
         })
     }
 

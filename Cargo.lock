@@ -1181,6 +1181,7 @@ dependencies = [
  "csv",
  "data-url",
  "encoding_rs",
+ "flate2",
  "fontconfig-parser",
  "fontdb",
  "gif",

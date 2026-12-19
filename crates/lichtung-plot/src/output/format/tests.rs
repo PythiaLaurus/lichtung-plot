@@ -412,3 +412,142 @@ fn pdf_document_properties_survive_recipe_encoding_and_reject_fractional_instant
     assert!(stream.is_empty());
     Ok(())
 }
+
+#[test]
+fn svg_anchors_wrap_named_paint_in_each_native_occurrence() -> Result<()> {
+    let name = "a \"<& > 中文";
+    let drawing = Drawing::new().size(128, 64).add(
+        Element::text("label")
+            .at((20., 30.), Transform2D::figure_px())?
+            .name(name)?,
+    )?;
+    let child = drawing.render()?;
+    let panels = crate::Canvas::grid(1, 2)?
+        .panel(0, 0, drawing.clone())?
+        .panel(0, 1, drawing)?
+        .render()?;
+    let out = Drawing::new().size(256, 64).render()?.compose([
+        Placement::at(&child, (0., 0.))?,
+        Placement::at(&child, (128., 0.))?,
+    ])?;
+    for out in [&panels, out.output()] {
+        for preserve in [false, true] {
+            let format = Format::svg().preserve_text(preserve);
+            let default = out.encode(format.clone())?;
+            assert!(!std::str::from_utf8(&default)
+                .unwrap()
+                .contains("data-lichtung-name"));
+            let named = format.clone().emit_element_ids(true);
+            let svg = out.encode(named.clone())?;
+            assert_eq!(svg, out.encode(named)?);
+            let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+            let groups = doc
+                .descendants()
+                .filter(|n| n.attribute("data-lichtung-name") == Some(name))
+                .collect::<Vec<_>>();
+            assert_eq!(groups.len(), 2);
+            assert_ne!(groups[0].attribute("id"), groups[1].attribute("id"));
+            for group in groups {
+                assert!(group.has_tag_name("g"));
+                assert!(group
+                    .descendants()
+                    .any(|node| node.has_tag_name(if preserve { "text" } else { "path" })));
+            }
+            assert_eq!(out.encode(format.emit_element_ids(false))?, default);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn svgz_wraps_the_selected_svg_exactly_once() -> Result<()> {
+    use crate::recipe::codec::{Codec, Encode};
+    use std::io::Read;
+    let out = Drawing::new()
+        .size(128, 64)
+        .add(field(Transform2D::figure_px())?.name("detector")?)?
+        .add(Element::text("caption").at((30., 50.), Transform2D::figure_px())?)?
+        .render()?;
+    assert_eq!(Format::svgz().mime_type(), "image/svg+xml");
+    assert_eq!(Format::svgz().content_encoding(), Some("gzip"));
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("plot.SVG.GZ");
+    out.svgz(&path)?;
+    assert_eq!(Format::from_path(&path)?, Format::svgz());
+    assert_eq!(std::fs::read(&path)?, out.encode(Format::svgz())?.as_ref());
+    out.svgz(directory.path().join("plot.svg"))?;
+    assert!(directory.path().join("plot.svg.svgz").is_file());
+    for (preserve, level) in [(true, 0), (false, 9)] {
+        let policy = |f: Format| {
+            f.preserve_text(preserve)
+                .emit_element_ids(true)
+                .graphics(Graphics::Mixed)
+                .raster_dpi(192.)
+        };
+        let svg = out.encode(policy(Format::svg()))?;
+        let format = policy(Format::svgz()).compression_level(level);
+        assert_eq!(
+            Format::decode(&toml_edit::Item::Value(format.encode()), None)?,
+            format
+        );
+        let mut stream = Vec::new();
+        out.write_to(&mut stream, format.clone())?;
+        assert_eq!(stream, out.encode(format)?.as_ref());
+        let mut gzip = flate2::bufread::GzDecoder::new(stream.as_slice());
+        let header = gzip.header().unwrap();
+        assert_eq!(header.mtime(), 0);
+        assert!(header.filename().is_none());
+        let mut bytes = Vec::new();
+        gzip.read_to_end(&mut bytes)?;
+        assert!(gzip.into_inner().is_empty());
+        assert_eq!(bytes, svg.as_ref());
+    }
+    Ok(())
+}
+
+#[test]
+fn rgba_is_headerless_straight_and_keeps_raw_suffix() -> Result<()> {
+    use crate::output::{PixelOptions, PngSizing};
+    let image=ImageAsset::from_svg_bytes(br#"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect width="1" height="1" fill="red" fill-opacity="0.5"/><rect x="1" width="1" height="1" fill="lime"/><rect y="1" width="2" height="1" fill="blue"/></svg>"#)?;
+    let scene = crate::composition::compose(&image, [])?;
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("pixels.RAW");
+    assert_eq!(Format::from_path(&path)?, Format::rgba());
+    let out = scene.save_with(&path, Format::rgba())?;
+    let raw = std::fs::read(path)?;
+    assert_eq!(
+        raw,
+        [255, 0, 0, 128, 0, 255, 0, 255, 0, 0, 255, 255, 0, 0, 255, 255]
+    );
+    assert_eq!(raw, out.pixels()?.as_bytes());
+    let sizing = PngSizing::Scale(2.);
+    let region = ExportRegion::rect(Rect::new(0., 0., 2., 1.)?);
+    let pixels = out.pixels_with_options(
+        PixelOptions::default()
+            .sizing(sizing)
+            .region(region.clone()),
+    )?;
+    out.save_with(
+        directory.path().join("rows.png"),
+        Format::rgba().sizing(sizing).region(region),
+    )?;
+    assert_eq!(
+        std::fs::read(directory.path().join("rows.png.rgba"))?,
+        pixels.as_bytes()
+    );
+    let mut stream = Vec::new();
+    for invalid in [
+        Format::rgba().sizing(PngSizing::Dpi(96.)),
+        Format::rgba().emit_element_ids(true),
+        Format::svgz().compression_level(10),
+        Format::svg().compression_level(6),
+        Format::svgz().sizing(PngSizing::Source),
+        Format::svgz()
+            .graphics(Graphics::VectorOnly)
+            .raster_dpi(96.),
+    ] {
+        assert!(out.write_to(&mut stream, invalid).is_err());
+        assert!(stream.is_empty());
+    }
+    Ok(())
+}

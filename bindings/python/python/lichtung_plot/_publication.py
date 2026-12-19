@@ -17,6 +17,34 @@ class _SinglePublication:
     __slots__ = ()
     _owner: _native._PlotOwner | _native._FacetedOwner | _native._CanvasOwner
 
+    def svg(
+        self, path: PathInput, *, preserve_text: bool = False, emit_element_ids: bool = False,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output:
+        """Write an SVG and return the frozen figure."""
+        return self.save_with(
+            path, "svg", preserve_text=preserve_text, emit_element_ids=emit_element_ids,
+            graphics=graphics, raster_dpi=raster_dpi, region=region, pad=pad,
+            transparent=transparent, matte=matte, cancel=cancel,
+        )
+
+    def svgz(
+        self, path: PathInput, *, preserve_text: bool = False, emit_element_ids: bool = False,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        compression_level: int | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output:
+        """Write a gzip-compressed SVG and return the frozen figure."""
+        return self.save_with(
+            path, "svgz", preserve_text=preserve_text, emit_element_ids=emit_element_ids,
+            graphics=graphics, raster_dpi=raster_dpi, region=region, pad=pad,
+            compression_level=compression_level,
+            transparent=transparent, matte=matte, cancel=cancel,
+        )
+
     def pdf(
         self, path: PathInput, *, text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,

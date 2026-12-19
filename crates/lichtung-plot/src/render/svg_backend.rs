@@ -4,6 +4,7 @@ use std::fmt::{self, Write as _};
 use std::ops::Range;
 mod composition;
 mod frame;
+pub(crate) mod ids;
 mod prose;
 mod sampling;
 pub(crate) use frame::frame_svg;
@@ -81,7 +82,7 @@ impl SvgBackend {
             fonts,
             replacements: Vec::new(),
             replacement_count: 0,
-            inline_field_count: 0,
+            auxiliary_replacement_count: 0,
             fixed: false,
             document: String::new(),
             expected_document_bytes: None,
@@ -163,6 +164,25 @@ impl<S: SvgSink> SvgSerializer<S> {
         }
     }
 
+    pub(crate) fn declaration(
+        &mut self,
+        owner: Option<&std::sync::Arc<crate::render::backend::Declaration>>,
+    ) -> Result<(), Error> {
+        let offset = self.buf().len();
+        // Suppressed paint has no anchor. Elide both boundaries together.
+        if owner.is_none()
+            && self.replacements.last().is_some_and(|r| {
+                matches!(r.kind, ReplacementKind::Declaration(Some(_)))
+                    && r.range.start == offset
+                    && r.buffer == self.active_replacement_buffer()
+            })
+        {
+            self.replacements.pop();
+            return Ok(());
+        }
+        self.append_replacement(offset, ReplacementKind::Declaration(owner.cloned()))
+    }
+
     fn append_replacement(&mut self, start: usize, kind: ReplacementKind) -> Result<(), Error> {
         let buffer = self.active_replacement_buffer();
         let target = match buffer {
@@ -171,8 +191,11 @@ impl<S: SvgSink> SvgSerializer<S> {
         };
         let end = target.len();
         // Field edits must not renumber existing text or panel IDs.
-        let count = if matches!(kind, ReplacementKind::Field(_)) {
-            &mut self.inline_field_count
+        let count = if matches!(
+            kind,
+            ReplacementKind::Field(_) | ReplacementKind::Declaration(_)
+        ) {
+            &mut self.auxiliary_replacement_count
         } else {
             &mut self.replacement_count
         };
@@ -523,6 +546,7 @@ pub(crate) enum SvgOutlinePlan {
 /// belongs to the original selected base's closed native paint program.
 #[derive(Clone, Copy)]
 pub(crate) struct ReplayPolicy<'a> {
+    pub(crate) ids: Option<&'a ids::Anchors>,
     pub(crate) outline: bool,
     pub(crate) paper: bool,
     pub(crate) unknown_images: bool,
@@ -535,6 +559,7 @@ pub(crate) struct ReplayPolicy<'a> {
 impl ReplayPolicy<'_> {
     pub(crate) const fn new(outline: bool) -> Self {
         Self {
+            ids: None,
             outline,
             paper: true,
             unknown_images: false,
@@ -596,6 +621,7 @@ impl SvgOutlinePlan {
                 ReplacementKind::Fixed { content, .. } => content.validate_preserve_text()?,
                 ReplacementKind::Text(Some(outline)) => prose::validate_selectable(outline)?,
                 ReplacementKind::Text(None)
+                | ReplacementKind::Declaration(_)
                 | ReplacementKind::InlineSurface
                 | ReplacementKind::Field(_) => {}
             }
@@ -620,6 +646,7 @@ impl SvgOutlinePlan {
                     }
                 }
                 ReplacementKind::Text(None)
+                | ReplacementKind::Declaration(_)
                 | ReplacementKind::InlineSurface
                 | ReplacementKind::Field(_) => {}
             }
@@ -751,6 +778,12 @@ impl SvgOutlinePlan {
         size: crate::layout::RootSize,
         policy: ReplayPolicy<'_>,
     ) -> Result<(), Error> {
+        // Each pass and each nested native fragment owns a fresh ID namespace.
+        let anchors = ids::Anchors::default();
+        let policy = ReplayPolicy {
+            ids: policy.ids.map(|_| &anchors),
+            ..policy
+        };
         let source = match self {
             Self::Ready(source) => source,
             Self::Composed(plan) => {
@@ -817,6 +850,7 @@ struct SvgReplacement {
 }
 
 enum ReplacementKind {
+    Declaration(Option<std::sync::Arc<crate::render::backend::Declaration>>),
     Text(Option<PlannedLineOutline>),
     Field(Option<Box<Field>>),
     Fixed {
@@ -1217,6 +1251,7 @@ macro_rules! svg_backend_methods {
 }
 
 svg_backend_methods! {
+    fn declaration(owner: Option<&std::sync::Arc<crate::render::backend::Declaration>>);
     fn begin_native_view(view: crate::composition::NativeViewport);
     fn draw_fixed_content(content: &crate::composition::PlacedContent);
     fn draw_fixed_content_math(content: &crate::composition::PlacedContent);
@@ -1566,7 +1601,7 @@ pub struct SvgSerializer<S: SvgSink> {
     fonts: Option<Arc<FrozenFontRegistry>>,
     replacements: Vec<SvgReplacement>,
     replacement_count: usize,
-    inline_field_count: usize,
+    auxiliary_replacement_count: usize,
     fixed: bool,
     document: String,
     expected_document_bytes: Option<usize>,
@@ -1623,7 +1658,7 @@ impl SvgStorage {
             fonts: None,
             replacements: Vec::new(),
             replacement_count: 0,
-            inline_field_count: 0,
+            auxiliary_replacement_count: 0,
             fixed: true,
             document: String::new(),
             expected_document_bytes: None,
@@ -1654,7 +1689,7 @@ impl SvgStorage {
             &mut replacements,
             count
                 .replacement_count
-                .checked_add(count.inline_field_count)
+                .checked_add(count.auxiliary_replacement_count)
                 .ok_or_else(|| Error::Render("SVG replacement count overflow".into()))?,
             "canonical SVG replacements",
         )?;
@@ -1696,7 +1731,7 @@ impl SvgStorage {
                 fonts: Some(fonts),
                 replacements,
                 replacement_count: 0,
-                inline_field_count: 0,
+                auxiliary_replacement_count: 0,
                 fixed: true,
                 document: document_storage.text,
                 expected_document_bytes: Some(document.len()),
@@ -1751,7 +1786,7 @@ impl SvgBackend {
         self.next_gradient_id = 0;
         self.replacements.clear();
         self.replacement_count = 0;
-        self.inline_field_count = 0;
+        self.auxiliary_replacement_count = 0;
         self.state = SvgCanvasState::Open;
         Ok(())
     }
@@ -1818,7 +1853,8 @@ impl<S: SvgSink> SvgSerializer<S> {
                 crate::orchestrator::elements_draw::DrawOp::Image(image) => {
                     self.draw_inline_image(image)?;
                 }
-                crate::orchestrator::elements_draw::DrawOp::BeginPickOwner(_)
+                crate::orchestrator::elements_draw::DrawOp::Declaration(_)
+                | crate::orchestrator::elements_draw::DrawOp::BeginPickOwner(_)
                 | crate::orchestrator::elements_draw::DrawOp::EndPickOwner => {}
                 _ => {
                     return Err(Error::Render(
@@ -2945,7 +2981,18 @@ fn apply_replacements<S: SvgSink>(
         .iter()
         .filter(|replacement| replacement.buffer == buffer)
         .filter(|replacement| {
-            replacement.range.start < range.end && replacement.range.end > range.start
+            // Zero-width boundaries belong to the side containing their ink.
+            match replacement.kind {
+                ReplacementKind::Declaration(Some(_)) => {
+                    policy.ids.is_some() && range.contains(&replacement.range.start)
+                }
+                ReplacementKind::Declaration(None) => {
+                    policy.ids.is_some()
+                        && replacement.range.start > range.start
+                        && replacement.range.start <= range.end
+                }
+                _ => replacement.range.start < range.end && replacement.range.end > range.start,
+            }
         })
     {
         if replacement.range.start < cursor
@@ -2959,6 +3006,10 @@ fn apply_replacements<S: SvgSink>(
         let _ = outlined.write_str(&source[cursor..replacement.range.start]);
         outlined.check()?;
         match &replacement.kind {
+            ReplacementKind::Declaration(owner) => policy
+                .ids
+                .expect("selected named paint")
+                .emit(outlined, owner.as_deref())?,
             ReplacementKind::Text(Some(outline)) if policy.outline => {
                 let environment = outline
                     .text
@@ -3101,7 +3152,9 @@ fn emit_native_fragment<S: SvgSink>(
         }
         for attr in node.attributes() {
             let value = attr.value();
-            let replacement = if attr.name() == "id" {
+            let replacement = if attr.name() == "data-lichtung-name" {
+                None
+            } else if matches!(attr.name(), "id" | "data-lichtung-fragment-of") {
                 Some(format!("{namespace}{value}"))
             } else if let Some(id) = value
                 .strip_prefix("url(#")

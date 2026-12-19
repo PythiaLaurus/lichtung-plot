@@ -37,12 +37,14 @@ Image sampling:
   --image-rendering MODE   auto (default), crisp-edges
 
 Whole-image options:
-  -o, --output PATH         Required .svg, .pdf, .png, .bmp, .ppm or .sgi destination
+  -o, --output PATH         Required .svg, .svgz/.svg.gz, .pdf, .png, .bmp, .ppm, .sgi or .rgba/.raw
   --expand-canvas          Expand for actual visible overlay ink
-  --preserve-text          SVG text instead of outlines
+  --preserve-text          SVG/SVGZ text instead of outlines
+  --emit-element-ids       Identify named drawing groups in SVG/SVGZ
+  --compression-level N    SVGZ gzip compression, 0 through 9
   --matte COLOR            Composite over opaque #RRGGBB before encoding
   --text MODE              PDF glyphs: outline (default) or embedded
-  --graphics MODE          mixed or vector_only for SVG and PDF
+  --graphics MODE          mixed or vector_only for SVG, SVGZ and PDF
   --raster-dpi DPI         Local sampling density for mixed graphics
   --dpi DPI | --scale FACTOR | --output-width PX | --output-height PX
                             Choose one raster size (default 1x); DPI for PNG/BMP only
@@ -176,6 +178,8 @@ struct Publication {
     ppm_transfer: Option<PpmTransfer>,
     sgi_compression: Option<SgiCompression>,
     preserve_text: bool,
+    emit_element_ids: bool,
+    compression_level: Option<u32>,
     matte: Option<OpaqueColor>,
     text: Option<PdfText>,
     graphics: Option<Graphics>,
@@ -188,6 +192,10 @@ impl Publication {
         match option {
             "-o" | "--output" => once(&mut self.destination, args.path(option)?, option)?,
             "--expand-canvas" => flag(&mut self.expand_canvas, option)?,
+            "--emit-element-ids" => flag(&mut self.emit_element_ids, option)?,
+            "--compression-level" => {
+                once(&mut self.compression_level, args.value(option)?, option)?;
+            }
             "--preserve-text" => flag(&mut self.preserve_text, option)?,
             "--matte" => once(
                 &mut self.matte,
@@ -293,6 +301,12 @@ impl Publication {
         }
         if let Some(compression) = self.compression {
             format = format.compression(compression);
+        }
+        if self.emit_element_ids {
+            format = format.emit_element_ids(true);
+        }
+        if let Some(level) = self.compression_level {
+            format = format.compression_level(level);
         }
         if self.preserve_text {
             format = format.preserve_text(true);

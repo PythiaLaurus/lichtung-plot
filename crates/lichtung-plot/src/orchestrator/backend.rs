@@ -155,6 +155,7 @@ impl TextReplayPlan {
             PlannedCall::ScatterWithPickOwners(scatter, owners) => {
                 backend.draw_canonical_scatter_with_pick_owners(scatter, owners)?;
             }
+            PlannedCall::Declaration(owner) => backend.declaration(owner.as_ref())?,
             PlannedCall::BeginPickOwner(owner) => backend.begin_pick_owner(*owner),
             PlannedCall::EndPickOwner => backend.end_pick_owner(),
             PlannedCall::Line { points, style } => backend.draw_canonical_line(points, style)?,
@@ -246,6 +247,7 @@ enum PlannedCall {
     },
     Scatter(CanonicalScatter),
     ScatterWithPickOwners(CanonicalScatter, Vec<u32>),
+    Declaration(Option<std::sync::Arc<crate::render::backend::Declaration>>),
     BeginPickOwner(u32),
     EndPickOwner,
     Line {
@@ -308,6 +310,7 @@ impl PlannedCall {
             Self::Scatter(scatter) | Self::ScatterWithPickOwners(scatter, _) => {
                 serializer.draw_canonical_scatter(scatter)?;
             }
+            Self::Declaration(owner) => serializer.declaration(owner.as_ref())?,
             Self::BeginPickOwner(_) | Self::EndPickOwner | Self::Noop => {}
             Self::DeferredPlacement => unreachable!("deferred call in frozen plan"),
             Self::Line { points, style } => serializer.draw_canonical_line(points, style)?,
@@ -881,6 +884,15 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
             paint,
             role,
         });
+        Ok(())
+    }
+
+    fn declaration(
+        &mut self,
+        owner: Option<&std::sync::Arc<crate::render::backend::Declaration>>,
+    ) -> Result<(), Error> {
+        self.reserve_call()?;
+        self.calls.push(PlannedCall::Declaration(owner.cloned()));
         Ok(())
     }
 

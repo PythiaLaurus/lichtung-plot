@@ -651,6 +651,7 @@ fn emit_fragment(
                 isolation,
             } => backend.begin_composite_group(*opacity, *blend, *isolation)?,
             DrawOp::EndGroup => backend.end_composite_group()?,
+            DrawOp::Declaration(owner) => backend.declaration(owner.as_ref())?,
             DrawOp::BeginPickOwner(id) => backend.begin_pick_owner(*id),
             DrawOp::EndPickOwner => backend.end_pick_owner(),
             DrawOp::Path(vp) => backend.draw_vector_path(vp)?,
@@ -2954,6 +2955,7 @@ fn clipped_ink_bounds_inner(
             }
             DrawOp::BeginGroup { .. }
             | DrawOp::EndGroup
+            | DrawOp::Declaration(_)
             | DrawOp::BeginPickOwner(_)
             | DrawOp::EndPickOwner
             | DrawOp::Image(_) => {}

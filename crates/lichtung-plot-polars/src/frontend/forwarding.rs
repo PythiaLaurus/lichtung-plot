@@ -1158,6 +1158,11 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         self
     }
 
+    /// Publish a gzip-compressed outlined SVG and return the frozen figure.
+    pub fn svgz(&self, path: impl AsRef<Path>) -> crate::Result<Output> {
+        self.plot.svgz(path)
+    }
+
     /// Render an outlined PDF and return the frozen figure.
     pub fn pdf(&self, path: impl AsRef<Path>) -> crate::Result<Output> {
         self.plot.pdf(path)

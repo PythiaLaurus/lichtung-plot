@@ -512,6 +512,7 @@ impl RenderedScene {
             && policy.exclude.is_empty()
             && !policy.unknown_images
             && (policy.sampling.is_none() || !self.samples_fields)
+            && policy.ids.is_none()
         {
             if policy.outline {
                 if let Some(limit) = policy.parser_limit {
@@ -532,7 +533,7 @@ impl RenderedScene {
     pub(crate) fn publication_svg(
         &self,
         frame: crate::output::RegionPlan,
-        outline: bool,
+        svg: crate::render::svg_backend::ReplayPolicy<'_>,
         transparent: bool,
         matte: Option<crate::style::OpaqueColor>,
         parser_limit: Option<usize>,
@@ -540,14 +541,14 @@ impl RenderedScene {
     ) -> Result<Arc<[u8]>, Error> {
         use crate::render::svg_backend::{frame_svg, ReplayPolicy, SvgSampling};
         let sampling = raster_dpi.map(SvgSampling::new);
-        if !outline {
+        if !svg.outline {
             self.validate_preserve_text()?;
         }
         let bytes = self.svg_variant(ReplayPolicy {
             paper: !transparent,
             parser_limit,
             sampling: sampling.as_ref(),
-            ..ReplayPolicy::new(outline)
+            ..svg
         })?;
         if frame.full_viewport() && matte.is_none() {
             return Ok(bytes);
@@ -650,7 +651,7 @@ impl RenderedScene {
     ) -> Result<PixelBuffer, Error> {
         let outlined = self.publication_svg(
             frame,
-            true,
+            crate::render::svg_backend::ReplayPolicy::new(true),
             options.transparent,
             None,
             Some(MAX_CONVERSION_SCENE_BYTES),

@@ -892,6 +892,27 @@ the four color and alpha planes in a single SGI file. These three formats
 start at source size. Use `width`, `height` or `scale` to resample.
 BMP also accepts `dpi` to record print density.
 
+### Put an SVG in a web page
+
+To identify a layer from a stylesheet or a script, name it when you add it.
+With `emit_element_ids=True`, the SVG group carries that name in
+`data-lichtung-name`. The two copies of a layer in a repeated panel have
+different IDs, so you can target each one individually.
+
+```python
+from lichtung_plot import Drawing, Element
+
+band = Element.rect(8, 12, 80, 24).transform("figure_px")
+figure = Drawing().size(96, 48).add(band, name="reference band")
+out = figure.svg("band", emit_element_ids=True)
+out.svgz("band", emit_element_ids=True, compression_level=6)
+```
+
+Serve `band.svgz` as `image/svg+xml` with `Content-Encoding: gzip`.
+If your program needs an array of pixels, `out.pixels()` provides the
+dimensions and a read-only view. `out.encode("rgba")` gives just the
+top-down RGBA bytes for a consumer that already knows the dimensions.
+
 ### Describe a PDF in a document library
 
 Use `DocumentMetadata` to give the file a searchable title and author.

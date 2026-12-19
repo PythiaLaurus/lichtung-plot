@@ -3348,6 +3348,7 @@ class Recipe:
     def set_output(
         self, *, action: Literal["image", "layout"], output: _Path | None = None,
         device: FormatName | None = None, text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None,
+        emit_element_ids: bool | None = None, compression_level: int | None = None,
         preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | Literal["rle"] | None = None,
@@ -8045,11 +8046,6 @@ class Composite(_SinglePublication):
     @property
     def output(self) -> Output: ...
     def layout_report(self) -> LayoutReport: ...
-    def svg(
-        self, path: _Path, *, preserve_text: bool = False, graphics: Graphics | None = None, raster_dpi: float | None = None,
-        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
-        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
-    ) -> Output: ...
     def png(
         self, path: _Path, *,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
@@ -8192,11 +8188,6 @@ class Output(_SinglePublication):
     ) -> Path2D: ...
     def layout_report(self) -> LayoutReport: ...
     def image_font_substitutions(self) -> list[ImageFontSubstitution]: ...
-    def svg(
-        self, path: _Path, *, preserve_text: bool = False, graphics: Graphics | None = None, raster_dpi: float | None = None,
-        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
-        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
-    ) -> Output: ...
     def png(
         self,
         path: _Path,
@@ -9126,11 +9117,6 @@ class _PlotOwner:
     def layout_report(self, *, cancel: CancelToken | None = None) -> LayoutReport: ...
     def render(self, *, cancel: CancelToken | None = None) -> Output: ...
     def render_with_results(self, *, cancel: CancelToken | None = None) -> RenderWithResults: ...
-    def svg(
-        self, path: _Path, *, preserve_text: bool = False, graphics: Graphics | None = None, raster_dpi: float | None = None,
-        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
-        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
-    ) -> Output: ...
     def png(
         self,
         path: _Path,
@@ -9314,11 +9300,6 @@ class _FacetedOwner:
         cancel: CancelToken | None = None,
     ) -> Recipe: ...
     def apply_style(self, source: Recipe | _Path, *, cancel: CancelToken | None = None) -> None: ...
-    def svg(
-        self, path: _Path, *, preserve_text: bool = False, graphics: Graphics | None = None, raster_dpi: float | None = None,
-        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
-        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
-    ) -> Output: ...
     def png(
         self, path: _Path, *,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
@@ -9599,11 +9580,6 @@ class _CanvasOwner:
     def layout_report(self, *, cancel: CancelToken | None = None) -> LayoutReport: ...
     def render(self, *, cancel: CancelToken | None = None) -> Output: ...
     def render_with_results(self, *, cancel: CancelToken | None = None) -> RenderWithResults: ...
-    def svg(
-        self, path: _Path, *, preserve_text: bool = False, graphics: Graphics | None = None, raster_dpi: float | None = None,
-        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
-        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
-    ) -> Output: ...
     def png(
         self,
         path: _Path,

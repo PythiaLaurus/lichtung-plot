@@ -41,6 +41,7 @@ unicode-bidi = "=0.3.18"
 unicode-properties = "=0.1.3"
 unicode-script = "=0.5.7"
 unicode-segmentation = "=1.12.0"
+flate2 = "1.1.9"
 png = "0.18.1"
 # Native text is already outlined. The SVG image renderer supplies the
 # independent external-resource path, including static embedded photographs.

@@ -1375,15 +1375,6 @@ class Plot(_Handle):
             row_order=row_order, region=region, pad=pad,
             transparent=transparent, matte=matte, cancel=cancel,
         )
-    def svg(
-        self, path: PathInput, *, preserve_text: bool = False, graphics: Graphics | None = None, raster_dpi: float | None = None,
-        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
-        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
-    ) -> Output:
-        return self._owner.svg(
-            path, preserve_text=preserve_text, graphics=graphics, raster_dpi=raster_dpi, region=region, pad=pad,
-            transparent=transparent, matte=matte, cancel=cancel,
-        )
 
     def png(
         self,
@@ -5270,15 +5261,6 @@ class Canvas(_Elements):
             row_order=row_order, region=region, pad=pad,
             transparent=transparent, matte=matte, cancel=cancel,
         )
-    def svg(
-        self, path: PathInput, *, preserve_text: bool = False, graphics: Graphics | None = None, raster_dpi: float | None = None,
-        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
-        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
-    ) -> Output:
-        return self._owner.svg(
-            path, preserve_text=preserve_text, graphics=graphics, raster_dpi=raster_dpi, region=region, pad=pad,
-            transparent=transparent, matte=matte, cancel=cancel,
-        )
 
     def png(
         self,
@@ -5570,15 +5552,6 @@ class Faceted(_Elements, _Guides, _Annotations, _LocalAxes):
             transparent=transparent, matte=matte, cancel=cancel,
         )
 
-    def svg(
-        self, path: PathInput, *, preserve_text: bool = False, graphics: Graphics | None = None, raster_dpi: float | None = None,
-        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
-        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
-    ) -> Output:
-        return self._owner.svg(
-            path, preserve_text=preserve_text, graphics=graphics, raster_dpi=raster_dpi, region=region, pad=pad,
-            transparent=transparent, matte=matte, cancel=cancel,
-        )
 
     def png(
         self, path: PathInput, *,

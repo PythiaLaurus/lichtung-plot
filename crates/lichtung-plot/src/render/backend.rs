@@ -642,6 +642,16 @@ pub trait Backend {
         self.draw_scatter(points, style)
     }
 
+    /// Retain a named declaration boundary without changing default paint.
+    #[doc(hidden)]
+    #[allow(private_interfaces, reason = "internal declaration capture")]
+    fn declaration(
+        &mut self,
+        _owner: Option<&std::sync::Arc<crate::render::backend::Declaration>>,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
     /// Begin a pick-owner metadata scope (active only during `render_for_picking()`).
     #[doc(hidden)]
     fn begin_pick_owner(&mut self, _owner: u32) {}
@@ -1413,4 +1423,14 @@ pub(crate) fn finish_scope<T>(
             error => Err(error),
         },
     }
+}
+
+/// Stable declaration coordinates at the actual drawing site. The ordinal
+/// distinguishes identical local names in different nested groups.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct Declaration {
+    pub panel: crate::layout::PanelPath,
+    pub layer: Option<crate::elements::LayerSlot>,
+    pub ordinal: Option<usize>,
+    pub name: std::sync::Arc<str>,
 }

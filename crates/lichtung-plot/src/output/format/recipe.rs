@@ -65,11 +65,12 @@ fn device_fields(encoding: Encoding) -> Vec<grammar::Field> {
         _ => grammar::custom("compression", false, |_| grammar::literal(false)),
     });
     match encoding {
-        Encoding::Svg | Encoding::Pdf => {
+        Encoding::Svg | Encoding::Svgz | Encoding::Pdf => {
             fields.push(grammar::optional::<Graphics>("graphics"));
             fields.push(grammar::optional::<f64>("raster_dpi"));
-            if encoding == Encoding::Svg {
+            if matches!(encoding, Encoding::Svg | Encoding::Svgz) {
                 fields.push(grammar::optional::<bool>("preserve_text"));
+                fields.push(grammar::optional::<bool>("emit_element_ids"));
             } else {
                 fields.push(grammar::optional::<PdfText>("text"));
                 fields.push(grammar::optional::<super::DocumentMetadata>("metadata"));
@@ -77,12 +78,20 @@ fn device_fields(encoding: Encoding) -> Vec<grammar::Field> {
         }
         _ => {
             fields.extend_from_slice(SIZING_FIELDS);
-            if matches!(encoding, Encoding::Sgi(_) | Encoding::Ppm(_)) {
+            if matches!(
+                encoding,
+                Encoding::Rgba | Encoding::Sgi(_) | Encoding::Ppm(_)
+            ) {
                 fields.retain(|f| f.name != "dpi");
             }
         }
     }
     match encoding {
+        Encoding::Svgz => fields.push(grammar::custom(
+            "compression_level",
+            false,
+            |_| serde_json::json!({"type":"integer","minimum":0,"maximum":9}),
+        )),
         Encoding::Bmp(_) => fields.push(grammar::custom(
             "bit_depth",
             false,
@@ -193,6 +202,12 @@ impl Encode for Format {
         }
         if let Some(dpi) = self.raster_dpi {
             fields.insert("raster_dpi", dpi.into());
+        }
+        if let Some(level) = self.compression_level {
+            fields.insert("compression_level", level.encode());
+        }
+        if let Some(emit) = self.emit_element_ids {
+            fields.insert("emit_element_ids", emit.encode());
         }
         if let Some(preserve) = self.preserve_text {
             fields.insert("preserve_text", preserve.encode());
@@ -311,6 +326,14 @@ impl Codec for Format {
             metadata: fields
                 .get("metadata")
                 .map(|item| super::DocumentMetadata::decode(item, None).map(std::sync::Arc::new))
+                .transpose()?,
+            compression_level: fields
+                .get("compression_level")
+                .map(|item| u32::decode(item, None))
+                .transpose()?,
+            emit_element_ids: fields
+                .get("emit_element_ids")
+                .map(|item| bool::decode(item, None))
                 .transpose()?,
             sizing: sampling,
             compression,

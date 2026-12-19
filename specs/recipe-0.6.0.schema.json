@@ -13186,6 +13186,9 @@
             "device": {
               "const": "svg"
             },
+            "emit_element_ids": {
+              "$ref": "#/$defs/bool"
+            },
             "graphics": {
               "$ref": "#/$defs/Graphics"
             },
@@ -13206,6 +13209,85 @@
             },
             "transparent": {
               "$ref": "#/$defs/bool"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "compression": {
+              "const": false
+            },
+            "compression_level": {
+              "maximum": 9,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "device": {
+              "const": "svgz"
+            },
+            "emit_element_ids": {
+              "$ref": "#/$defs/bool"
+            },
+            "graphics": {
+              "$ref": "#/$defs/Graphics"
+            },
+            "matte": {
+              "$ref": "#/$defs/Option_OpaqueColor"
+            },
+            "pad": {
+              "$ref": "#/$defs/Padding"
+            },
+            "preserve_text": {
+              "$ref": "#/$defs/bool"
+            },
+            "raster_dpi": {
+              "$ref": "#/$defs/f64"
+            },
+            "region": {
+              "$ref": "#/$defs/ExportRegion"
+            },
+            "transparent": {
+              "$ref": "#/$defs/bool"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "compression": {
+              "const": false
+            },
+            "device": {
+              "const": "rgba"
+            },
+            "height": {
+              "$ref": "#/$defs/u32"
+            },
+            "matte": {
+              "$ref": "#/$defs/Option_OpaqueColor"
+            },
+            "pad": {
+              "$ref": "#/$defs/Padding"
+            },
+            "region": {
+              "$ref": "#/$defs/ExportRegion"
+            },
+            "scale": {
+              "$ref": "#/$defs/f64"
+            },
+            "sizing": {
+              "const": "source"
+            },
+            "transparent": {
+              "$ref": "#/$defs/bool"
+            },
+            "width": {
+              "$ref": "#/$defs/u32"
             }
           },
           "required": [],

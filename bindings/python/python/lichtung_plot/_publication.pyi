@@ -6,6 +6,19 @@ from .operation import CancelToken
 from .output import BinaryWriter, Graphics, Padding, PngCompression, PublicationDevice, RegionInput
 
 class _SinglePublication:
+    def svg(
+        self, path: _Path, *, preserve_text: bool = False, emit_element_ids: bool = False,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    def svgz(
+        self, path: _Path, *, preserve_text: bool = False, emit_element_ids: bool = False,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        compression_level: int | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
     def pdf(
         self, path: _Path, *, text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
@@ -18,8 +31,24 @@ class _SinglePublication:
     @overload
     def save_with(
         self, path: _Path, format: Literal["svg"], *,
-        preserve_text: bool | None = None,
+        preserve_text: bool | None = None, emit_element_ids: bool | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["svgz"], *,
+        preserve_text: bool | None = None, emit_element_ids: bool | None = None,
+        compression_level: int | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["rgba"], *,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output: ...
@@ -74,8 +103,24 @@ class _SinglePublication:
     @overload
     def encode(
         self, format: Literal["svg"], *,
-        preserve_text: bool | None = None,
+        preserve_text: bool | None = None, emit_element_ids: bool | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["svgz"], *,
+        preserve_text: bool | None = None, emit_element_ids: bool | None = None,
+        compression_level: int | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["rgba"], *,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> bytes: ...
@@ -130,8 +175,24 @@ class _SinglePublication:
     @overload
     def write_to(
         self, writer: BinaryWriter, format: Literal["svg"], *,
-        preserve_text: bool | None = None,
+        preserve_text: bool | None = None, emit_element_ids: bool | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["svgz"], *,
+        preserve_text: bool | None = None, emit_element_ids: bool | None = None,
+        compression_level: int | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["rgba"], *,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output: ...
