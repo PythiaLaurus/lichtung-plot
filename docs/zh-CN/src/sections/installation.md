@@ -3,11 +3,11 @@
 
 [English](../en/index.html#installation)
 
-本指南描述当前 Rust／Python 0.5.0 开发版本的 API。Rust 使用 1.96.0。
+本指南介绍 0.5.0 的 Rust 和 Python API。Rust 使用 1.96.0。
 绘图核心、[ndarray 适配器](#ndarray)、[Polars 适配器](#polars)
-与 `lichtung-plot-cli` 命令分别打包。已有对应发行版时可用
-`cargo add lichtung-plot` 或 `python -m pip install lichtung-plot`。
-在匹配版本发布之前，相邻 Rust 应用可引用实际成员路径使用开发版：
+与 `lichtung-plot-cli` 命令分别打包。用 `cargo add lichtung-plot@0.5.0`
+或 `python -m pip install lichtung-plot==0.5.0` 安装绘图核心。
+使用本地源码时，相邻 Rust 项目可直接引用成员路径：
 
 ```toml
 [dependencies]
@@ -32,9 +32,9 @@ python -m pip install --no-index --no-deps /absolute/path/to/lichtung_plot-0.5.0
 渲染器和图库都不会安装依赖。
 
 从 0.3.0 起，普通 wheel 同时提供 `lichtung-plot` 命令。
-`uv tool install lichtung-plot` 安装隔离命令；uv 项目可用
-`uv add lichtung-plot` 和 `uv run lichtung-plot --help`。
-Rust 包通过 `cargo install lichtung-plot-cli` 安装同一命令。
+`uv tool install lichtung-plot==0.5.0` 安装隔离命令；uv 项目可用
+`uv add lichtung-plot==0.5.0` 和 `uv run lichtung-plot --help`。
+Rust 包通过 `cargo install lichtung-plot-cli --version 0.5.0 --locked` 安装同一命令。
 本地开发仓库使用 `cargo install --locked --path crates/lichtung-plot-cli`。
 [发行页](https://github.com/PythiaLaurus/lichtung-plot/releases)列出实际匹配的包、
 独立可执行程序、平台验收结果及制品校验值。

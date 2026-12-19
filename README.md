@@ -6,7 +6,7 @@ A standalone scientific renderer for Rust and Python. Build scientific plots fro
 owned immutable values, arrange them in named Canvas panels, and publish a frozen
 scene as outlined SVG, selectable-text SVG, PNG, or pixels.
 
-The development version combines 25 scientific plot families with drawing
+Version 0.5.0 combines 25 scientific plot families with drawing
 and table panels. Arrange them in nested layouts, add labels with native math,
 and reuse the same plotting recipe with new observations.
 
@@ -28,15 +28,15 @@ share the full executable gallery and equivalent code walkthroughs.
 
 ## Install
 
-These examples use the [0.4.1 release](https://github.com/PythiaLaurus/lichtung-plot/releases/tag/v0.4.1).
-Install the matching version from [crates.io](https://crates.io/crates/lichtung-plot/0.4.1)
-or [PyPI](https://pypi.org/project/lichtung-plot/0.4.1/).
+These examples use the [0.5.0 release](https://github.com/PythiaLaurus/lichtung-plot/releases/tag/v0.5.0).
+Install the matching version from [crates.io](https://crates.io/crates/lichtung-plot/0.5.0)
+or [PyPI](https://pypi.org/project/lichtung-plot/0.5.0/).
 The renderer and two adapters are separate Rust packages; a core-only
 dependency needs neither adapter nor the command package.
 
 ```sh
-cargo add lichtung-plot@0.4.1
-python -m pip install lichtung-plot==0.4.1
+cargo add lichtung-plot@0.5.0
+python -m pip install lichtung-plot==0.5.0
 ```
 
 The `lichtung-plot` command is included in the ordinary Python distribution
@@ -44,12 +44,12 @@ starting with 0.3.0. Install it as an isolated uv tool, use it inside a uv
 project, or build the native command from Rust source:
 
 ```sh
-uv tool install lichtung-plot==0.4.1
+uv tool install lichtung-plot==0.5.0
 # Inside a uv project:
-uv add lichtung-plot==0.4.1
+uv add lichtung-plot==0.5.0
 uv run lichtung-plot --help
 # Native Rust installation:
-cargo install lichtung-plot-cli --version 0.4.1 --locked
+cargo install lichtung-plot-cli --version 0.5.0 --locked
 ```
 
 See [releases](https://github.com/PythiaLaurus/lichtung-plot/releases) for exact

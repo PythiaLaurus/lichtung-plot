@@ -3,12 +3,11 @@
 
 [简体中文](../zh-CN/index.html#installation)
 
-This guide describes the current Rust/Python 0.5.0 development API. Rust uses 1.96.0.
+This guide covers the Rust and Python APIs for 0.5.0. Rust uses 1.96.0.
 The renderer, [ndarray](#ndarray) adapter, [Polars](#polars) adapter and
-`lichtung-plot-cli` command are separate Rust packages. For a matching
-published version, use `cargo add lichtung-plot` or
-`python -m pip install lichtung-plot`. Before the matching version is
-published, a neighboring Rust application can use the actual member path:
+`lichtung-plot-cli` command are separate Rust packages. Install the renderer
+with `cargo add lichtung-plot@0.5.0` or `python -m pip install lichtung-plot==0.5.0`.
+For a local checkout, a neighboring Rust project can use the member path:
 
 ```toml
 [dependencies]
@@ -35,10 +34,10 @@ separately in that environment when using them. The current Polars bridge requir
 provider requirements are described in `bindings/python/README.md`;
 neither the renderer nor the gallery installs dependencies.
 
-In 0.3.0 the ordinary wheel includes the `lichtung-plot` command.
-`uv tool install lichtung-plot` provides the isolated command; a uv project
-can use `uv add lichtung-plot` and `uv run lichtung-plot --help`.
-The Rust package installs it with `cargo install lichtung-plot-cli`.
+Since 0.3.0 the ordinary wheel has included the `lichtung-plot` command.
+`uv tool install lichtung-plot==0.5.0` provides the isolated command; a uv project
+can use `uv add lichtung-plot==0.5.0` and `uv run lichtung-plot --help`.
+The Rust package installs it with `cargo install lichtung-plot-cli --version 0.5.0 --locked`.
 For this checkout use `cargo install --locked --path crates/lichtung-plot-cli`.
 The [release page](https://github.com/PythiaLaurus/lichtung-plot/releases)
 lists actual matching packages and independent executables, platform
