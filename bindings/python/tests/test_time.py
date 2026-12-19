@@ -161,3 +161,12 @@ def test_polars_and_parquet_rebind_the_same_fall_back_keys(tmp_path) -> None:
         assert actual == keys
         selected = lookup.build({"x": {actual[0]: [1, 2], actual[1]: [5, 6]}, "y": [3, 4]})
         assert list(selected.data(DataRole.X)) == [5., 6.]
+
+
+def test_zoned_keys_at_calendar_conversion_limits() -> None:
+    seconds = int(np.datetime64("262142-12-31T23:30:00", "s").astype("i8"))
+    instant = Timestamp.from_unix(seconds, 1)
+    fixed = instant.with_zone(TimeZone.fixed_offset(3600))
+    assert (fixed.unix_ns, fixed.offset_seconds, fixed.fold) == (instant.unix_ns, 3600, 0)
+    with pytest.raises(lp.DataError, match="calendar range"):
+        instant.with_zone(TimeZone.iana("Asia/Tokyo"))
