@@ -841,12 +841,14 @@ impl PlacedContent {
         Ok(())
     }
 
-    pub(crate) fn href(&self, outline: bool) -> Result<&str> {
-        let view = self
-            .view
+    pub(crate) fn asset_view(&self) -> Result<&AssetView> {
+        self.view
             .get()
-            .ok_or_else(|| Error::Render("fixed image was not prepared by capture".into()))?;
-        view.href(outline)
+            .ok_or_else(|| Error::Render("fixed image was not prepared by capture".into()))
+    }
+
+    pub(crate) fn href(&self, outline: bool) -> Result<&str> {
+        self.asset_view()?.href(outline)
     }
 
     pub(crate) fn validate_preserve_text(&self) -> Result<()> {

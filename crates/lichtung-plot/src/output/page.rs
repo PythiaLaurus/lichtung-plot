@@ -1,0 +1,247 @@
+//! Device views of one immutable, full-size publication.
+
+mod build;
+pub(crate) mod capture;
+mod paint;
+mod resources;
+#[cfg(test)]
+mod tests;
+mod text;
+
+use std::ops::Range;
+use std::sync::Arc;
+
+use crate::composition::ImageRendering;
+use crate::coordinates::Affine2D;
+use crate::elements::Path2D;
+use crate::layout::{PhysicalSize, Rect};
+use crate::style::{BlendMode, FillRule, Isolation};
+use crate::{Color, Output, Result};
+
+pub use crate::elements::PathCommand as PathVerb;
+pub use paint::{PublicationPaint, PublicationStroke, PublicationTile};
+pub use resources::{PublicationFont, PublicationImage};
+pub use text::PublicationGlyph;
+
+/// An owning snapshot of the final marks and their referenced resources.
+/// Coordinates are top-down CSS pixels with the origin at the top left.
+/// Clip the initial drawing surface to the full page.
+#[derive(Clone)]
+pub struct PublicationPage(Arc<Page>);
+
+struct Page {
+    size: (f64, f64),
+    physical: Option<PhysicalSize>,
+    items: Vec<Mark>,
+    fonts: Vec<PublicationFont>,
+    images: Vec<PublicationImage>,
+    description: String,
+}
+
+impl Output {
+    /// Read the full frozen page without layout, shaping, or format conversion.
+    /// The page can outlive this output and be shared between devices.
+    pub fn publication_page(&self) -> Result<PublicationPage> {
+        build::Builder::default().finish(self)
+    }
+}
+
+impl PublicationPage {
+    /// Original logical viewport, independent of device resolution.
+    pub fn size_css_px(&self) -> (f64, f64) {
+        self.0.size
+    }
+
+    /// Original absolute size request, when present.
+    pub fn physical_size(&self) -> Option<PhysicalSize> {
+        self.0.physical
+    }
+
+    /// Iterate the balanced stream in final paint order. All resources
+    /// referenced by a mark can be read directly from that mark.
+    pub fn items(&self) -> impl ExactSizeIterator<Item = PublicationItem<'_>> + '_ {
+        self.0.items.iter().map(Mark::view)
+    }
+
+    /// Distinct native faces in order of first use.
+    pub fn fonts(&self) -> &[PublicationFont] {
+        &self.0.fonts
+    }
+
+    /// Referenced image resources, including pattern tiles and inline graphics.
+    pub fn images(&self) -> &[PublicationImage] {
+        &self.0.images
+    }
+
+    /// Available native text descriptions in paint order, separated by newlines.
+    /// An unlabelled graphic contributes no invented description.
+    pub fn description(&self) -> &str {
+        &self.0.description
+    }
+}
+
+impl std::fmt::Debug for PublicationPage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PublicationPage")
+            .field("size", &self.0.size)
+            .field("items", &self.0.items.len())
+            .field("fonts", &self.0.fonts.len())
+            .field("images", &self.0.images.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Immutable contours in the current coordinate system.
+#[derive(Debug, Clone)]
+pub struct PublicationPath(Arc<Path2D>);
+
+impl PublicationPath {
+    /// Visit the component commands of all contours without flattening curves.
+    pub fn verbs(&self) -> impl ExactSizeIterator<Item = PathVerb> + '_ {
+        self.0.commands().iter().copied()
+    }
+}
+
+impl From<Path2D> for PublicationPath {
+    fn from(path: Path2D) -> Self {
+        Self(Arc::new(path))
+    }
+}
+
+/// One borrowed operation. Each push scopes subsequent operations until its
+/// matching pop. `layer` is the nearest named native drawing layer, if any.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub enum PublicationItem<'a> {
+    /// Concatenate the local-to-parent transform.
+    PushTransform(Affine2D),
+    /// Intersect the active clip with this filled path.
+    PushClip {
+        /// All contours in current coordinates.
+        path: &'a PublicationPath,
+        /// Winding test for the combined contours.
+        rule: FillRule,
+    },
+    /// Composite the entire group once. Opacity below one and non-normal
+    /// blending imply isolation even in automatic mode.
+    PushGroup {
+        /// Opacity applied once at group exit.
+        opacity: f64,
+        /// How to composite this group against its backdrop.
+        blend: BlendMode,
+        /// Isolation policy for operations inside the group.
+        isolation: Isolation,
+    },
+    /// Restore the state saved by the corresponding push.
+    Pop,
+    /// Fill all contours in one operation. Crisp edges use binary coverage.
+    Fill {
+        /// All contours in current coordinates.
+        path: &'a PublicationPath,
+        /// Resolved ink of this operation.
+        paint: &'a PublicationPaint,
+        /// Winding test for the combined contours.
+        rule: FillRule,
+        /// Use binary edge coverage when true.
+        crisp_edges: bool,
+        /// Nearest native drawing layer name.
+        layer: Option<&'a str>,
+    },
+    /// Apply a single pen. Complementary gap strokes precede the main stroke.
+    Stroke {
+        /// All contours in current coordinates.
+        path: &'a PublicationPath,
+        /// Resolved ink of this operation.
+        paint: &'a PublicationPaint,
+        /// Resolved pen including dash phase.
+        style: &'a PublicationStroke,
+        /// Nearest native drawing layer name.
+        layer: Option<&'a str>,
+    },
+    /// Map the whole image to `rect` without another aspect-ratio adjustment.
+    Image {
+        /// Sealed image resource.
+        image: &'a PublicationImage,
+        /// Destination rectangle in current coordinates.
+        rect: Rect,
+        /// Sampling policy for the image.
+        sampling: ImageRendering,
+        /// Nearest native drawing layer name.
+        layer: Option<&'a str>,
+    },
+    /// Visually ordered glyphs. `span` and clusters are UTF-8 byte positions
+    /// in the selected `source`. A construction part can share source text
+    /// with other parts; it is not independently selectable.
+    GlyphRun {
+        /// Face used for all glyphs in this run.
+        font: &'a PublicationFont,
+        /// Positioned occurrences in visual order.
+        glyphs: &'a [PublicationGlyph],
+        /// Selected source buffer for this run.
+        source: &'a str,
+        /// Logical range in `source` in UTF-8 bytes.
+        span: Range<usize>,
+        /// Em size in CSS pixels.
+        font_size: f64,
+        /// Resolved ink of this operation.
+        paint: Color,
+        /// Resolved bidirectional embedding level.
+        bidi_level: u8,
+        /// Whether these glyphs form part of an assembled symbol.
+        construction_part: bool,
+        /// Nearest native drawing layer name.
+        layer: Option<&'a str>,
+    },
+}
+
+struct Mark {
+    layer: Option<Arc<str>>,
+    op: Op,
+}
+
+enum Op {
+    Transform(Affine2D),
+    Clip(PublicationPath, FillRule),
+    Group(f64, BlendMode, Isolation),
+    Pop,
+    Fill(PublicationPath, PublicationPaint, FillRule, bool),
+    Stroke(PublicationPath, PublicationPaint, PublicationStroke),
+    Image(PublicationImage, Rect, ImageRendering),
+    GlyphRun(Box<text::Run>),
+}
+
+impl Mark {
+    fn view(&self) -> PublicationItem<'_> {
+        let layer = self.layer.as_deref();
+        match &self.op {
+            Op::Transform(matrix) => PublicationItem::PushTransform(*matrix),
+            Op::Clip(path, rule) => PublicationItem::PushClip { path, rule: *rule },
+            Op::Group(opacity, blend, isolation) => PublicationItem::PushGroup {
+                opacity: *opacity,
+                blend: *blend,
+                isolation: *isolation,
+            },
+            Op::Pop => PublicationItem::Pop,
+            Op::Fill(path, paint, rule, crisp) => PublicationItem::Fill {
+                path,
+                paint,
+                rule: *rule,
+                crisp_edges: *crisp,
+                layer,
+            },
+            Op::Stroke(path, paint, style) => PublicationItem::Stroke {
+                path,
+                paint,
+                style,
+                layer,
+            },
+            Op::Image(image, rect, sampling) => PublicationItem::Image {
+                image,
+                rect: *rect,
+                sampling: *sampling,
+                layer,
+            },
+            Op::GlyphRun(run) => run.view(layer),
+        }
+    }
+}

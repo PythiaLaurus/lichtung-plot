@@ -844,7 +844,7 @@ impl PixelData {
                 }
                 let data_uri = encode_rgba8_png_data_uri(w32, h32, &ordered)?;
                 return Ok(crate::render::vector::CanonicalInlineImage {
-                    data_uri,
+                    resource: crate::composition::AssetView::encoded(data_uri),
                     x,
                     y,
                     width: img_w,
@@ -873,7 +873,7 @@ impl PixelData {
         let oh = resolve_css_axis_pixels(img_h, height, true)? as usize;
         let data_uri = field.bake_png_data_uri(ow, oh, img_w, img_h)?;
         Ok(crate::render::vector::CanonicalInlineImage {
-            data_uri,
+            resource: crate::composition::AssetView::encoded(data_uri),
             x,
             y,
             width: img_w,
@@ -934,7 +934,7 @@ impl PixelData {
         let oh = resolve_css_axis_pixels(box_h, height, false)? as usize;
         let data_uri = field.bake_png_data_uri(ow, oh, box_w, box_h)?;
         Ok(crate::render::vector::CanonicalInlineImage {
-            data_uri,
+            resource: crate::composition::AssetView::encoded(data_uri),
             x: box_left,
             y: box_top,
             width: box_w,

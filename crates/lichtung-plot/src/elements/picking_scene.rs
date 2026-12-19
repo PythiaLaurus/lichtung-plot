@@ -790,7 +790,7 @@ impl CompiledPaint {
                 height,
                 origin,
                 transform,
-                image_uri,
+                image_resource,
                 paths,
             } => {
                 let mut fwd = Affine2D::identity();
@@ -812,8 +812,8 @@ impl CompiledPaint {
                     width: *width,
                     height: *height,
                     inv_transform: fwd.inverse(),
-                    image: image_uri.as_ref().map(|uri| PickImageSource::DataUri {
-                        uri: uri.clone(),
+                    image: image_resource.as_ref().map(|uri| PickImageSource::DataUri {
+                        uri: uri.preserved.to_string(),
                         pixelated: false,
                         decoded: Box::new(OnceLock::new()),
                     }),
@@ -2197,7 +2197,9 @@ impl PickSceneBuilder {
         let transform = rotation * kurbo::Affine::translate((rect.x0, rect.y0));
         let [xx, yx, xy, yy, dx, dy] = transform.as_coeffs();
         self.draw_inline_image(&CanonicalInlineImage {
-            data_uri: image.graphic.content.href(true)?.to_owned(),
+            resource: crate::composition::AssetView::encoded(
+                image.graphic.content.href(true)?.to_owned(),
+            ),
             x: 0.,
             y: 0.,
             width: rect.width(),
@@ -3099,7 +3101,7 @@ impl Backend for PickSceneBuilder {
             PickImageSource::Field(Arc::clone(field))
         } else {
             PickImageSource::DataUri {
-                uri: image.data_uri.clone(),
+                uri: image.resource.preserved.to_string(),
                 pixelated: image.pixelated,
                 decoded: Box::new(OnceLock::new()),
             }

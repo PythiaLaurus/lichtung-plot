@@ -7,6 +7,7 @@ mod frame;
 mod prose;
 pub(crate) use frame::frame_svg;
 
+use crate::output::{Command, Commands};
 use crate::theme::{color_from_rgb, Color};
 use crate::Error;
 
@@ -60,6 +61,7 @@ impl SvgBackend {
     ) -> Self {
         Self {
             output: None,
+            commands: Commands::default(),
             size: crate::layout::RootSize::new(width, height),
             width,
             height,
@@ -108,6 +110,20 @@ impl SvgBackend {
 }
 
 impl<S: SvgSink> SvgSerializer<S> {
+    fn record(&mut self, make: impl FnOnce() -> Command) -> Result<(), Error> {
+        let buffer = match self.active_replacement_buffer() {
+            ReplacementBuffer::Grid => 2,
+            ReplacementBuffer::Body => 3,
+        };
+        self.record_in(buffer, make)
+    }
+
+    fn record_in(&mut self, buffer: usize, make: impl FnOnce() -> Command) -> Result<(), Error> {
+        let offset = self.paint_offsets()[buffer];
+        self.commands
+            .record(S::COUNTING, self.fixed, buffer, offset, make)
+    }
+
     pub(crate) fn paint_offsets(&self) -> [usize; 4] {
         [
             self.root_surfaces.len(),
@@ -338,6 +354,7 @@ impl<S: SvgSink> SvgSerializer<S> {
             if let Some(frame) = &text.0.frame {
                 self.draw_vector_path(&frame.vector)?;
             }
+            self.record(|| Command::Text(text.clone()))?;
             if let Some(reading) = &text.0.reading {
                 self.draw_prose(text, reading)
             } else {
@@ -713,6 +730,7 @@ impl SvgOutlinePlan {
 }
 
 pub(crate) struct SvgOutlineSource {
+    pub(crate) commands: Box<Commands>,
     fonts: Option<Arc<FrozenFontRegistry>>,
     root_surfaces: String,
     panel_surfaces: String,
@@ -1472,6 +1490,7 @@ fn map_png_compression(compression: PngCompression) -> png::Compression {
 /// ensuring grid lines always appear behind data marks without constraining
 /// their unique IDs.
 pub struct SvgSerializer<S: SvgSink> {
+    commands: Commands,
     output: Option<FinalizedSvgOutput>,
     size: crate::layout::RootSize,
     width: f64,
@@ -1533,6 +1552,7 @@ impl SvgStorage {
         )?;
         let mut count = SvgSerializer {
             output: None,
+            commands: Commands::default(),
             size,
             width,
             height,
@@ -1593,6 +1613,7 @@ impl SvgStorage {
             WriteBuffer::prepare(document.len(), stage, "canonical SVG document")?;
         Ok(Self {
             writer: SvgSerializer {
+                commands: count.commands.prepare(stage)?,
                 output: None,
                 size,
                 width,
@@ -1668,6 +1689,9 @@ impl SvgBackend {
         }
         self.width = width;
         self.height = height;
+        if !self.fixed {
+            self.commands = Commands::default();
+        }
         self.body.clear();
         self.root_surfaces.clear();
         self.panel_surfaces.clear();
@@ -1692,6 +1716,7 @@ impl<S: SvgSink> SvgSerializer<S> {
         content: &crate::composition::PlacedContent,
     ) -> Result<(), Error> {
         self.ensure_begun("draw_fixed_content")?;
+        self.record(|| Command::Fixed(Box::new(content.clone())))?;
         let index = self.replacement_count;
         let output = self.buf();
         let start = output.len();
@@ -1761,6 +1786,7 @@ impl<S: SvgSink> SvgSerializer<S> {
         isolation: crate::style::Isolation,
     ) -> Result<(), Error> {
         self.ensure_begun("begin_composite_group")?;
+        self.record(|| Command::Group(opacity, blend, isolation))?;
         let isolate = isolation == crate::style::Isolation::Isolate
             || opacity < 1.0
             || blend != crate::style::BlendMode::Normal;
@@ -1794,6 +1820,7 @@ impl<S: SvgSink> SvgSerializer<S> {
         fill_rule: crate::style::FillRule,
     ) -> Result<(), Error> {
         self.ensure_begun("begin_path_clip")?;
+        self.record(|| Command::PathClip(svg_d.to_owned(), fill_rule))?;
         let id = self.next_clip_id;
         self.next_clip_id = self
             .next_clip_id
@@ -1971,17 +1998,17 @@ impl<S: SvgSink> SvgSerializer<S> {
                 height,
                 origin,
                 transform,
-                image_uri,
+                image_resource,
                 paths,
             } => {
                 let id = self.alloc_paint_def()?;
                 let mut child_svg = String::new();
-                if let Some(uri) = image_uri {
+                if let Some(uri) = image_resource {
                     let img_id = format!("__lichtung_tile_{id}");
                     let _ = write!(
                         child_svg,
                         "<image id=\"{img_id}\" x=\"0\" y=\"0\" width=\"{width}\" height=\"{height}\" preserveAspectRatio=\"none\" href=\"{}\"/>",
-                        Self::escape_text(uri)
+                        Self::escape_text(&uri.preserved)
                     );
                 }
                 for child in paths {
@@ -2102,6 +2129,7 @@ impl<S: SvgSink> SvgSerializer<S> {
         self.ensure_begun("draw_vector_path")?;
         let snippet = self.format_vector_path_svg(path)?;
         if !snippet.is_empty() {
+            self.record(|| Command::Path(Box::new(path.clone())))?;
             let _ = write!(self.buf(), "{snippet}");
         }
         Ok(())
@@ -2112,6 +2140,7 @@ impl<S: SvgSink> SvgSerializer<S> {
         image: &super::vector::CanonicalInlineImage,
     ) -> Result<(), Error> {
         self.ensure_begun("draw_inline_image")?;
+        self.record(|| Command::Image(Box::new(image.clone())))?;
         let id = self.alloc_paint_def()?;
         let rendering = if image.pixelated {
             "crisp-edges"
@@ -2128,7 +2157,7 @@ impl<S: SvgSink> SvgSerializer<S> {
                     .push((format!("__lichtung_inline_{id}"), Arc::clone(field)));
             }
         }
-        let href = Self::escape_text(&image.data_uri);
+        let href = Self::escape_text(&image.resource.preserved);
         let buf = self.buf();
         if let Some(mat) = image.transform {
             let [a, b, c, d, tx, ty] = mat.coeffs();
@@ -2156,6 +2185,7 @@ impl<S: SvgSink> SvgSerializer<S> {
         self.ensure_begun("begin_native_view")?;
         let (sx, sy) = view.scale();
         let (x, y) = view.translation();
+        self.record(|| Command::Transform([sx, 0., 0., sy, x, y]))?;
         let _ = writeln!(
             self.buf(),
             "<g transform=\"translate({x} {y}) scale({sx} {sy})\">"
@@ -2165,6 +2195,7 @@ impl<S: SvgSink> SvgSerializer<S> {
 
     pub(crate) fn begin_translate_group(&mut self, dx: f64, dy: f64) -> Result<(), Error> {
         self.ensure_begun("begin_translate_group")?;
+        self.record(|| Command::Transform([1., 0., 0., 1., dx, dy]))?;
         let _ = writeln!(self.buf(), "<g transform=\"translate({dx} {dy})\">");
         self.push_group(GroupState::Layer)?;
         Ok(())
@@ -2190,10 +2221,12 @@ impl<S: SvgSink> SvgSerializer<S> {
                     "svg grid layer must begin at the top level".into(),
                 ));
             }
+            self.record_in(2, || Command::Layer(name.to_owned()))?;
             let escaped = Self::escape_text(name);
             let _ = writeln!(self.grid_buf, "<g id=\"{escaped}\">");
             self.push_group(GroupState::Grid)?;
         } else {
+            self.record(|| Command::Layer(name.to_owned()))?;
             let escaped = Self::escape_text(name);
             let _ = writeln!(self.buf(), "<g id=\"{escaped}\">");
             self.push_group(GroupState::Layer)?;
@@ -2203,6 +2236,7 @@ impl<S: SvgSink> SvgSerializer<S> {
 
     pub(crate) fn end_layer(&mut self) -> Result<(), Error> {
         self.ensure_begun("end_layer")?;
+        self.record(|| Command::End)?;
         match self.group_stack.last() {
             Some(GroupState::Grid) => {
                 let _ = writeln!(self.grid_buf, "</g>");
@@ -2240,6 +2274,7 @@ impl<S: SvgSink> SvgSerializer<S> {
         region: coordinates::CanonicalBox,
     ) -> Result<(), Error> {
         self.ensure_begun("begin_clip")?;
+        self.record(|| Command::Clip(region))?;
         let id = self.next_clip_id;
         self.next_clip_id = self
             .next_clip_id
@@ -2257,6 +2292,7 @@ impl<S: SvgSink> SvgSerializer<S> {
 
     pub(crate) fn end_clip(&mut self) -> Result<(), Error> {
         self.ensure_begun("end_clip")?;
+        self.record(|| Command::End)?;
         match self.group_stack.last() {
             Some(GroupState::Clip) => {
                 let _ = writeln!(self.buf(), "</g>");
@@ -2294,13 +2330,27 @@ impl<S: SvgSink> SvgSerializer<S> {
         role: SurfaceRole,
     ) -> Result<(), Error> {
         self.ensure_begun("draw_surface")?;
-        let paint = SvgPaint(paint).attributes("fill");
-        if role == SurfaceRole::CanvasRoot
+        let full_root = role == SurfaceRole::CanvasRoot
             && bounds.x.units() == 0
             && bounds.y.units() == 0
             && bounds.width.value().to_bits() == self.width.to_bits()
-            && bounds.height.value().to_bits() == self.height.to_bits()
-        {
+            && bounds.height.value().to_bits() == self.height.to_bits();
+        // The root paper covers even the residual fraction outside the
+        // inward layout budget, including in a nested frozen page.
+        let rect = if full_root {
+            let (width, height) = self.size.dimensions()?;
+            crate::layout::Rect::new(0., 0., width, height)?
+        } else {
+            crate::layout::Rect::from_canonical(bounds)?
+        };
+        let surface = || Command::Surface(rect, paint);
+        match role {
+            SurfaceRole::CanvasRoot => self.record_in(0, surface)?,
+            SurfaceRole::PlotPanel => self.record_in(1, surface)?,
+            SurfaceRole::InlinePanel => self.record(surface)?,
+        }
+        let paint = SvgPaint(paint).attributes("fill");
+        if full_root {
             let _ = writeln!(
                 self.root_surfaces,
                 "<rect width=\"100%\" height=\"100%\" {paint}/>"
@@ -2346,6 +2396,7 @@ impl<S: SvgSink> SvgSerializer<S> {
         scatter: &CanonicalScatter,
     ) -> Result<(), Error> {
         self.ensure_begun("draw_scatter")?;
+        self.record(|| Command::Scatter(Box::new(scatter.clone())))?;
         let color = SvgPaint::from(scatter.color).attributes("fill");
         let outline = scatter
             .outline
@@ -2404,6 +2455,7 @@ impl<S: SvgSink> SvgSerializer<S> {
         style: &CanonicalLineStyle,
     ) -> Result<(), Error> {
         self.ensure_begun("draw_line")?;
+        self.record(|| Command::Line(points.to_vec(), Box::new(style.clone())))?;
         let stroke = SvgPaint::from(style.color).attributes("stroke");
         let pts_str = PointTokens(points);
         let buf = self.buf();
@@ -2447,6 +2499,7 @@ impl<S: SvgSink> SvgSerializer<S> {
         style: &CanonicalFillStyle,
     ) -> Result<(), Error> {
         self.ensure_begun("draw_polygon")?;
+        self.record(|| Command::Polygon(points.to_vec(), *style))?;
         let fill = SvgPaint::from(style.color).attributes("fill");
         let stroke = SvgPaint::from(style.stroke).attributes("stroke");
         let sampling = if style.crisp_edges {
@@ -2481,6 +2534,7 @@ impl<S: SvgSink> SvgSerializer<S> {
         gradient: &CanonicalGradientFill,
     ) -> Result<(), Error> {
         self.ensure_begun("draw_linear_gradient")?;
+        self.record(|| Command::Gradient(Box::new(gradient.clone())))?;
         let id = self.next_gradient_id;
         self.next_gradient_id = self
             .next_gradient_id
@@ -2543,6 +2597,7 @@ impl<S: SvgSink> SvgSerializer<S> {
         rounded: coordinates::CanonicalRoundedBox,
     ) -> Result<(), Error> {
         self.ensure_begun("draw_rounded_rect")?;
+        self.record(|| Command::Rounded(rounded))?;
         let fill = SvgPaint::from(rounded.color).attributes("fill");
         let stroke = SvgPaint::from(rounded.stroke).attributes("stroke");
         let buf = self.buf();
@@ -2736,6 +2791,13 @@ impl<S: SvgSink> SvgSerializer<S> {
         bracket: &CanonicalPlannedBracket,
     ) -> Result<(), Error> {
         self.ensure_begun("draw_planned_bracket")?;
+        self.record(|| {
+            Command::Bracket(
+                Box::new(bracket.points),
+                bracket.color,
+                bracket.width.value(),
+            )
+        })?;
         let stroke = SvgPaint::from(bracket.color).attributes("stroke");
         let suffix = match bracket.orientation {
             super::backend::BracketOrientation::Vertical => "",
@@ -2790,6 +2852,7 @@ impl SvgBackend {
             ));
         }
         let outline_plan = SvgOutlinePlan::Ready(SvgOutlineSource {
+            commands: Box::new(std::mem::take(&mut self.commands)),
             fonts: self.fonts.clone(),
             root_surfaces: std::mem::take(&mut self.root_surfaces).text,
             panel_surfaces: std::mem::take(&mut self.panel_surfaces).text,

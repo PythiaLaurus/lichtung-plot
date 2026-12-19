@@ -1,0 +1,353 @@
+use crate::composition::ImageRendering;
+use crate::coordinates::Affine2D;
+use crate::elements::Path2D;
+use crate::layout::Rect;
+use crate::render::backend::POLYGON_MITER_LIMIT;
+use crate::render::coordinates::CanonicalPoint;
+use crate::render::primitives::{CanonicalGradientFill, CanonicalMarkers, CanonicalScatter};
+use crate::render::vector::{
+    compute_gap_dash, parse_svg_dasharray, CanonicalSvgPaint, CanonicalVectorPath,
+};
+use crate::style::{ColorStop, FillRule, LineCap, LineJoin, SpreadMode};
+use crate::{Color, Error, Result};
+
+use super::build::Builder;
+use super::{Mark, Op, PublicationItem, PublicationPath};
+
+/// Final resolved paint. Gradient coordinates are in the current user space
+/// when `user_space` is true, otherwise in the unit object bounding box.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum PublicationPaint {
+    /// Straight-alpha sRGB.
+    Solid(Color),
+    /// Linear gradient from `start` to `end`.
+    Linear {
+        /// Start of the gradient axis.
+        start: (f64, f64),
+        /// End of the gradient axis.
+        end: (f64, f64),
+        /// Use current coordinates instead of bounding-box fractions.
+        user_space: bool,
+        /// Behaviour beyond the first and last stops.
+        spread: SpreadMode,
+        /// Ordered colour and opacity stops.
+        stops: Vec<ColorStop>,
+        /// Optional paint-space affine.
+        transform: Option<Affine2D>,
+    },
+    /// Radial gradient. A missing focus defaults to the centre.
+    Radial {
+        /// Centre of the outer circle.
+        center: (f64, f64),
+        /// Radius of the outer circle.
+        radius: f64,
+        /// Optional focal point.
+        focus: Option<(f64, f64)>,
+        /// Use current coordinates instead of bounding-box fractions.
+        user_space: bool,
+        /// Behaviour beyond the first and last stops.
+        spread: SpreadMode,
+        /// Ordered colour and opacity stops.
+        stops: Vec<ColorStop>,
+        /// Optional paint-space affine.
+        transform: Option<Affine2D>,
+    },
+    /// Square repeating cell, with a horizontal line through its midpoint.
+    /// Compose `transform * translate(origin) * rotate(angle in degrees)`.
+    Hatch {
+        /// Rotation in degrees.
+        angle: f64,
+        /// Cell period in CSS pixels.
+        spacing: f64,
+        /// Line width in CSS pixels.
+        width: f64,
+        /// Stroke colour.
+        color: Color,
+        /// Optional background behind the line.
+        background: Option<Color>,
+        /// Translation of the pattern frame.
+        origin: (f64, f64),
+        /// Optional paint-space affine.
+        transform: Option<Affine2D>,
+    },
+    /// Clip each cell to its size and apply `translate(origin) * transform`.
+    Tile(PublicationTile),
+}
+
+impl PublicationPaint {
+    /// Exact solid colour only. Group opacity, blending and clips are
+    /// independent enclosing operations and still apply.
+    pub fn opaque_srgb8(&self) -> Option<[u8; 3]> {
+        match self {
+            Self::Solid(c) if c.get_alpha().to_bits() == 1.0_f64.to_bits() => {
+                Some([c.red(), c.green(), c.blue()])
+            }
+            _ => None,
+        }
+    }
+}
+
+/// One pattern cell with a local origin at its top left.
+pub struct PublicationTile {
+    /// Cell size and repetition periods in CSS pixels.
+    pub size: (f64, f64),
+    /// Translation in the current user space.
+    pub origin: (f64, f64),
+    /// Optional affine applied before translation.
+    pub transform: Option<Affine2D>,
+    items: Vec<Mark>,
+}
+
+impl PublicationTile {
+    /// Paint the cell in order, using the same resources as the enclosing page.
+    pub fn items(&self) -> impl ExactSizeIterator<Item = PublicationItem<'_>> + '_ {
+        self.items.iter().map(Mark::view)
+    }
+}
+
+impl std::fmt::Debug for PublicationTile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PublicationTile")
+            .field("size", &self.size)
+            .field("items", &self.items.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// A resolved pen in the current user space. All lengths, including dash
+/// lengths originally specified in multiples of the pen width, are CSS px.
+#[derive(Debug, Clone)]
+pub struct PublicationStroke {
+    /// Stroke width.
+    pub width: f64,
+    /// Endpoint cap.
+    pub cap: LineCap,
+    /// Corner join.
+    pub join: LineJoin,
+    /// Maximum miter length as a multiple of width.
+    pub miter_limit: f64,
+    /// Alternating on and off lengths. Empty denotes a continuous line.
+    pub dashes: Vec<f64>,
+    /// Distance into the cycle at the start of each contour.
+    pub dash_offset: f64,
+}
+
+impl PublicationStroke {
+    pub(super) fn solid(width: f64) -> Self {
+        Self {
+            width,
+            cap: LineCap::Butt,
+            join: LineJoin::Miter,
+            miter_limit: POLYGON_MITER_LIMIT,
+            dashes: Vec::new(),
+            dash_offset: 0.,
+        }
+    }
+}
+
+pub(super) fn path_data(d: &str, rule: FillRule) -> Result<PublicationPath> {
+    // The canonical operand is path data, never the surrounding SVG document.
+    Path2D::from_svg_d(d, rule)
+        .map(Into::into)
+        .ok_or_else(|| Error::Render("invalid frozen publication path".into()))
+}
+
+pub(super) fn poly(points: &[CanonicalPoint], closed: bool) -> Result<PublicationPath> {
+    Path2D::from_points(points.iter().map(|p| (p.x.value(), p.y.value())), closed).map(Into::into)
+}
+
+impl Builder {
+    fn paint(&mut self, paint: &CanonicalSvgPaint) -> Result<PublicationPaint> {
+        use CanonicalSvgPaint as P;
+        Ok(match paint {
+            P::Solid(color) => PublicationPaint::Solid(*color),
+            P::Linear {
+                x1,
+                y1,
+                x2,
+                y2,
+                user_space,
+                spread,
+                stops,
+                transform,
+            } => PublicationPaint::Linear {
+                start: (*x1, *y1),
+                end: (*x2, *y2),
+                user_space: *user_space,
+                spread: *spread,
+                stops: stops.clone(),
+                transform: *transform,
+            },
+            P::Radial {
+                cx,
+                cy,
+                r,
+                fx,
+                fy,
+                user_space,
+                spread,
+                stops,
+                transform,
+            } => PublicationPaint::Radial {
+                center: (*cx, *cy),
+                radius: *r,
+                focus: fx.zip(*fy),
+                user_space: *user_space,
+                spread: *spread,
+                stops: stops.clone(),
+                transform: *transform,
+            },
+            P::Hatch {
+                angle,
+                spacing,
+                width,
+                color,
+                background,
+                origin,
+                transform,
+            } => PublicationPaint::Hatch {
+                angle: *angle,
+                spacing: *spacing,
+                width: *width,
+                color: *color,
+                background: *background,
+                origin: *origin,
+                transform: *transform,
+            },
+            P::Tile {
+                width,
+                height,
+                origin,
+                transform,
+                image_resource,
+                paths,
+            } => {
+                let start = self.items.len();
+                if let Some(uri) = image_resource {
+                    let image = self.resource(uri, None)?;
+                    self.push(Op::Image(
+                        image,
+                        Rect::new(0., 0., *width, *height)?,
+                        ImageRendering::Auto,
+                    ))?;
+                }
+                for path in paths {
+                    crate::operation::check()?;
+                    self.vector(path)?;
+                }
+                PublicationPaint::Tile(PublicationTile {
+                    size: (*width, *height),
+                    origin: *origin,
+                    transform: *transform,
+                    items: self.items.split_off(start),
+                })
+            }
+        })
+    }
+
+    pub(super) fn vector(&mut self, vector: &CanonicalVectorPath) -> Result<()> {
+        if vector.svg_d.is_empty() || (vector.fill.is_none() && vector.stroke.is_none()) {
+            return Ok(());
+        }
+        let path = path_data(&vector.svg_d, vector.fill_rule)?;
+        if let Some(paint) = &vector.fill {
+            let paint = self.paint(paint)?;
+            self.push(Op::Fill(path.clone(), paint, vector.fill_rule, false))?;
+        }
+        if let Some(pen) = &vector.stroke {
+            let mut style = PublicationStroke {
+                width: pen.width,
+                cap: pen.cap,
+                join: pen.join,
+                miter_limit: pen.miter_limit,
+                dashes: Vec::new(),
+                dash_offset: pen.dashoffset,
+            };
+            if let Some(arr) = &pen.dasharray {
+                if let Some(gap) = &pen.gap_paint {
+                    let (dashes, dash_offset) =
+                        compute_gap_dash(arr, pen.dashoffset).unwrap_or_default();
+                    let paint = self.paint(gap)?;
+                    self.push(Op::Stroke(
+                        path.clone(),
+                        paint,
+                        PublicationStroke {
+                            cap: LineCap::Butt,
+                            dashes,
+                            dash_offset,
+                            ..style
+                        },
+                    ))?;
+                }
+                style.dashes = parse_svg_dasharray(arr);
+            }
+            let paint = self.paint(&pen.paint)?;
+            self.push(Op::Stroke(path, paint, style))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn shape(
+        &mut self,
+        path: PublicationPath,
+        color: Color,
+        crisp: bool,
+        outline: Option<(Color, f64)>,
+    ) -> Result<()> {
+        self.push(Op::Fill(
+            path.clone(),
+            PublicationPaint::Solid(color),
+            FillRule::NonZero,
+            crisp,
+        ))?;
+        if let Some((stroke, width)) = outline.filter(|(_, w)| *w > 0.) {
+            self.push(Op::Stroke(
+                path,
+                PublicationPaint::Solid(stroke),
+                PublicationStroke::solid(width),
+            ))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn scatter(&mut self, scatter: &CanonicalScatter) -> Result<()> {
+        let outline = scatter.outline.map(|(color, width)| (color, width.value()));
+        match &scatter.markers {
+            CanonicalMarkers::Circles { points, radius } => {
+                for point in points {
+                    let path = Path2D::circle(point.x.value(), point.y.value(), radius.value())?;
+                    self.shape(path.into(), scatter.color, false, outline)?;
+                }
+            }
+            CanonicalMarkers::Triangles(triangles) => {
+                for points in triangles {
+                    self.shape(poly(points, true)?, scatter.color, false, outline)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn gradient(&mut self, gradient: &CanonicalGradientFill) -> Result<()> {
+        let paint = PublicationPaint::Linear {
+            start: (gradient.start.x.value(), gradient.start.y.value()),
+            end: (gradient.end.x.value(), gradient.end.y.value()),
+            user_space: true,
+            spread: SpreadMode::Pad,
+            transform: None,
+            stops: crate::data::source::collect_source(
+                gradient
+                    .stops
+                    .iter()
+                    .map(|stop| ColorStop::new(stop.offset.value(), stop.color)),
+            )?,
+        };
+        self.push(Op::Fill(
+            super::build::rect_path(Rect::from_canonical(gradient.bounds)?)?,
+            paint,
+            FillRule::NonZero,
+            false,
+        ))
+    }
+}

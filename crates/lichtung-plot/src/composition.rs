@@ -25,7 +25,8 @@ pub use placement::{CompositionSource, Placement, ProjectionFrom};
 pub use plan::CompositionPlan;
 
 pub(crate) use asset::{
-    decode_raster_rgba8, png_alpha_ink, png_samples, raster_svg, read_data_uri, PngSamples,
+    decode_raster_rgba8, png_alpha_ink, png_samples, raster_svg, read_data_uri, AssetView,
+    PngSamples,
 };
 pub use asset::{ImageAsset, ImageFontSubstitution};
 pub(crate) use fixed::{

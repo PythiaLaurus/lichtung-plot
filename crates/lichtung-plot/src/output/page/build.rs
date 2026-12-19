@@ -1,0 +1,343 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use super::text::CachedGlyph;
+use crate::composition::{FrozenBase, FrozenPlacement, ImageRendering, PlacedContent};
+use crate::coordinates::Affine2D;
+use crate::elements::Path2D;
+use crate::font::canonical::{FaceIdentity, FrozenFontRegistry};
+use crate::layout::Rect;
+use crate::render::vector::{parse_svg_dasharray, CanonicalInlineImage};
+use crate::style::{FillRule, LineCap, LineJoin};
+use crate::{Error, Output, Result};
+use kurbo::Shape;
+
+use super::capture::Command;
+use super::paint::{path_data, poly, PublicationPaint, PublicationStroke};
+use super::{Mark, Op, Page, PublicationFont, PublicationImage, PublicationPage, PublicationPath};
+
+#[derive(Default)]
+pub(super) struct Builder {
+    pub(super) items: Vec<Mark>,
+    pub(super) fonts: Vec<PublicationFont>,
+    pub(super) images: Vec<PublicationImage>,
+    pub(super) description: String,
+    pub(super) glyphs: HashMap<(FaceIdentity, u16), CachedGlyph>,
+    layer: Option<Arc<str>>,
+    depth: usize,
+    root_clip: Option<PublicationPath>,
+    implicit_clips: usize,
+}
+
+pub(super) fn matrix([a, b, c, d, tx, ty]: [f64; 6]) -> Result<Affine2D> {
+    Affine2D::matrix(a, b, c, d, tx, ty)
+}
+
+pub(super) fn rect_path(rect: Rect) -> Result<PublicationPath> {
+    Ok(Path2D::rect(rect.left(), rect.top(), rect.width(), rect.height())?.into())
+}
+
+impl Builder {
+    pub(super) fn finish(mut self, output: &Output) -> Result<PublicationPage> {
+        self.root_clip = Some(rect_path(output.scene().viewport()?)?);
+        self.output(output)?;
+        if self.depth != 0 {
+            return Err(Error::Render("unbalanced publication page".into()));
+        }
+        Ok(PublicationPage(Arc::new(Page {
+            size: (output.width(), output.height()),
+            physical: output.physical_size(),
+            items: self.items,
+            fonts: self.fonts,
+            images: self.images,
+            description: self.description,
+        })))
+    }
+
+    pub(super) fn push(&mut self, op: Op) -> Result<()> {
+        crate::operation::check()?;
+        match &op {
+            // A device already starts clipped to the page. Elide only an
+            // exact repeat in root coordinates, never an inner mask or a
+            // rectangle under a transform.
+            Op::Clip(path, FillRule::NonZero)
+                if self.depth == self.implicit_clips
+                    && self.root_clip.as_ref().is_some_and(|root| path.0 == root.0) =>
+            {
+                self.depth += 1;
+                self.implicit_clips += 1;
+                return Ok(());
+            }
+            Op::Group(..) | Op::Transform(_) | Op::Clip(..) => self.depth += 1,
+            Op::Pop => {
+                self.depth = self
+                    .depth
+                    .checked_sub(1)
+                    .ok_or_else(|| Error::Render("unmatched publication pop".into()))?;
+                if self.depth < self.implicit_clips {
+                    self.implicit_clips -= 1;
+                    return Ok(());
+                }
+            }
+            _ => {}
+        }
+        self.items
+            .try_reserve(1)
+            .map_err(|e| Error::Render(format!("publication marks: {e}").into()))?;
+        self.items.push(Mark {
+            layer: self.layer.clone(),
+            op,
+        });
+        Ok(())
+    }
+
+    fn clip(&mut self, rect: Rect) -> Result<()> {
+        self.push(Op::Clip(rect_path(rect)?, FillRule::NonZero))
+    }
+
+    fn output(&mut self, output: &Output) -> Result<()> {
+        let Some(plan) = output.scene().composition() else {
+            return self.native(output, None, &[], None);
+        };
+        let (x, y) = plan.origin();
+        let shifted = x != 0. || y != 0.;
+        if shifted {
+            self.push(Op::Transform(Affine2D::translate(x, y)?))?;
+        }
+        let items = plan.ordered_placements()?;
+        let (inserts, overlays) =
+            items.split_at(items.partition_point(|(_, item)| item.cut.is_some()));
+        match &plan.base {
+            FrozenBase::Image(base) => self.fixed(base)?,
+            FrozenBase::Native(base) => self.native(
+                base,
+                (plan.original != plan.extent).then_some(plan.original),
+                inserts,
+                Some(plan.extent),
+            )?,
+        }
+        for (_, item) in overlays {
+            self.placement(item, plan.extent)?;
+        }
+        if shifted {
+            self.push(Op::Pop)?;
+        }
+        Ok(())
+    }
+
+    // Closed cuts originate in the same buffers as the operands. In an
+    // expanded composition only the original ranges inherit the old viewport.
+    fn native(
+        &mut self,
+        output: &Output,
+        viewport: Option<Rect>,
+        inserts: &[(usize, &FrozenPlacement)],
+        extent: Option<Rect>,
+    ) -> Result<()> {
+        let source = output.scene().native_outline_source()?;
+        let fonts = source.fonts();
+        let mut inserts = inserts.iter().peekable();
+        for (index, buffer) in source.commands.buffers.iter().enumerate() {
+            let mut rest = buffer.as_slice();
+            while let Some((_, item)) =
+                inserts.next_if(|(_, p)| p.cut.is_some_and(|cut| cut.buffer == index))
+            {
+                let offset = item.cut.expect("closed paint insertion").offset;
+                let (before, after) =
+                    rest.split_at(rest.partition_point(|(start, _)| *start < offset));
+                self.range(before, viewport, fonts.as_deref())?;
+                self.placement(item, extent.expect("composition extent"))?;
+                rest = after;
+            }
+            self.range(rest, viewport, fonts.as_deref())?;
+        }
+        if inserts.next().is_some() {
+            return Err(Error::Render("missing native publication cut".into()));
+        }
+        Ok(())
+    }
+
+    fn placement(&mut self, item: &FrozenPlacement, extent: Rect) -> Result<()> {
+        let Some(clip) = item.clip() else {
+            return Ok(());
+        };
+        if clip != extent {
+            self.clip(clip)?;
+        }
+        self.fixed(&item.content)?;
+        if clip != extent {
+            self.push(Op::Pop)?;
+        }
+        Ok(())
+    }
+
+    fn fixed(&mut self, content: &PlacedContent) -> Result<()> {
+        if content.is_empty() {
+            return Ok(());
+        }
+        let rect = content.object;
+        self.clip(content.frame)?;
+        if let Some(native) = content.native_output() {
+            if rect != content.frame {
+                self.clip(rect)?;
+            }
+            self.push(Op::Transform(Affine2D::matrix(
+                rect.width() / native.width(),
+                0.,
+                0.,
+                rect.height() / native.height(),
+                rect.left(),
+                rect.top(),
+            )?))?;
+            self.output(native)?;
+            self.push(Op::Pop)?;
+            if rect != content.frame {
+                self.push(Op::Pop)?;
+            }
+        } else {
+            let image = self.resource(content.asset_view()?, None)?;
+            self.push(Op::Image(image, rect, content.rendering))?;
+        }
+        self.push(Op::Pop)
+    }
+
+    fn inline(&mut self, image: &CanonicalInlineImage) -> Result<()> {
+        let resource = self.resource(&image.resource, image.deferred.as_ref())?;
+        let (x, y) = if let Some(transform) = image.transform {
+            self.push(Op::Transform(transform))?;
+            (0., 0.)
+        } else {
+            (image.x, image.y)
+        };
+        let sampling = if image.pixelated {
+            ImageRendering::CrispEdges
+        } else {
+            ImageRendering::Auto
+        };
+        self.push(Op::Image(
+            resource,
+            Rect::new(x, y, image.width, image.height)?,
+            sampling,
+        ))?;
+        if image.transform.is_some() {
+            self.push(Op::Pop)?;
+        }
+        Ok(())
+    }
+
+    fn range(
+        &mut self,
+        commands: &[(usize, Command)],
+        viewport: Option<Rect>,
+        fonts: Option<&FrozenFontRegistry>,
+    ) -> Result<()> {
+        if commands.is_empty() {
+            return Ok(());
+        }
+        if let Some(rect) = viewport {
+            self.clip(rect)?;
+        }
+        let depth = self.depth;
+        // Named layers are metadata only. They must not create extra isolation
+        // or force polygon-only printers to handle graphics-state commands.
+        let mut layers = Vec::new();
+        for (_, cmd) in commands {
+            crate::operation::check()?;
+            match cmd {
+                Command::Layer(name) => {
+                    layers.push((self.depth, self.layer.replace(Arc::from(name.as_str()))));
+                }
+                Command::End if layers.last().is_some_and(|(d, _)| *d == self.depth) => {
+                    self.layer = layers.pop().expect("matching layer").1;
+                }
+                Command::End => self.push(Op::Pop)?,
+                Command::Group(alpha, blend, isolation) => {
+                    self.push(Op::Group(*alpha, *blend, *isolation))?;
+                }
+                Command::Transform(coeffs) => self.push(Op::Transform(matrix(*coeffs)?))?,
+                Command::Clip(rect) => self.clip(Rect::from_canonical(*rect)?)?,
+                Command::PathClip(d, rule) => self.push(Op::Clip(path_data(d, *rule)?, *rule))?,
+                Command::Surface(rect, color) => {
+                    self.shape(rect_path(*rect)?, *color, false, None)?;
+                }
+                Command::Path(path) => self.vector(path)?,
+                Command::Image(image) => self.inline(image)?,
+                Command::Fixed(content) => self.fixed(content)?,
+                Command::Text(text) => self.text(text, fonts)?,
+                Command::Scatter(scatter) => self.scatter(scatter)?,
+                Command::Gradient(gradient) => self.gradient(gradient)?,
+                Command::Line(points, style) => {
+                    let (dashes, dash_offset) = style
+                        .dash()
+                        .map(|(arr, offset)| (parse_svg_dasharray(&arr), offset))
+                        .unwrap_or_default();
+                    self.push(Op::Stroke(
+                        poly(points, false)?,
+                        PublicationPaint::Solid(style.color),
+                        PublicationStroke {
+                            cap: LineCap::Round,
+                            join: LineJoin::Round,
+                            dashes,
+                            dash_offset,
+                            ..PublicationStroke::solid(style.width.value())
+                        },
+                    ))?;
+                }
+                Command::Polygon(points, style) => self.shape(
+                    poly(points, true)?,
+                    style.color,
+                    style.crisp_edges,
+                    Some((style.stroke, style.stroke_width.value())),
+                )?,
+                Command::Rounded(rounded) => {
+                    self.shape(
+                        rounded_path(rounded)?,
+                        rounded.color,
+                        false,
+                        Some((rounded.stroke, rounded.stroke_width.value())),
+                    )?;
+                }
+                Command::Bracket(points, color, width) => {
+                    let [a, b, c, d] = **points;
+                    let mut path = Path2D::new();
+                    for (p, q) in [(a, b), (a, c), (b, d)] {
+                        path = path
+                            .move_to(p.x.value(), p.y.value())?
+                            .line_to(q.x.value(), q.y.value())?;
+                    }
+                    self.push(Op::Stroke(
+                        path.into(),
+                        PublicationPaint::Solid(*color),
+                        PublicationStroke {
+                            cap: LineCap::Round,
+                            ..PublicationStroke::solid(*width)
+                        },
+                    ))?;
+                }
+            }
+        }
+        if depth != self.depth || !layers.is_empty() {
+            return Err(Error::Render("unclosed publication paint range".into()));
+        }
+        if viewport.is_some() {
+            self.push(Op::Pop)?;
+        }
+        Ok(())
+    }
+}
+
+fn rounded_path(
+    rounded: &crate::render::coordinates::CanonicalRoundedBox,
+) -> Result<PublicationPath> {
+    let rect = Rect::from_canonical(rounded.bounds)?;
+    Ok(if rounded.radius.value() == 0. {
+        rect_path(rect)?
+    } else {
+        let shape = kurbo::RoundedRect::from_origin_size(
+            (rect.left(), rect.top()),
+            (rect.width(), rect.height()),
+            rounded.radius.value(),
+        );
+        Path2D::from_bez_checked(&shape.to_path(1e-6), FillRule::NonZero)?.into()
+    })
+}

@@ -6011,7 +6011,7 @@ fn emit_leaf_element(
                     }
                     let local_rect = crate::layout::Rect::new(0.0, 0.0, w, h)?;
                     let (ox, oy) = el.anchor.unwrap_or(Anchor::TopLeft).point(local_rect)?;
-                    let uri = asset.inline_data_uri((w, h))?;
+                    let resource = asset.inline_resource((w, h))?;
                     let (x, y, transform) = if let Some(post) = frame.post_affine {
                         let map = Affine2D::translate(ax - ox, ay - oy)?.then(post)?;
                         (0.0, 0.0, Some(map))
@@ -6019,7 +6019,7 @@ fn emit_leaf_element(
                         (ax - ox, ay - oy, None)
                     };
                     ops.push(DrawOp::Image(CanonicalInlineImage {
-                        data_uri: uri,
+                        resource,
                         x,
                         y,
                         width: w,
@@ -7076,7 +7076,7 @@ pub(crate) fn resolve_paint(
                     height: t.size.1,
                     origin,
                     transform,
-                    image_uri: Some(asset.inline_data_uri(t.size)?),
+                    image_resource: Some(asset.inline_resource(t.size)?),
                     paths: Vec::new(),
                 }),
                 TileSource::Element(tile_el) => {
@@ -7094,7 +7094,7 @@ pub(crate) fn resolve_paint(
                         height: t.size.1,
                         origin,
                         transform,
-                        image_uri: None,
+                        image_resource: None,
                         paths: child_paths,
                     })
                 }

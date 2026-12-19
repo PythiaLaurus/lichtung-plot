@@ -1616,7 +1616,7 @@ fn paint_to_canonical(
                 height: t.size.1,
                 origin: t.origin,
                 transform: t.transform,
-                image_uri: asset.inline_data_uri(t.size).ok(),
+                image_resource: asset.inline_resource(t.size).ok(),
                 paths: Vec::new(),
             },
             crate::style::TileSource::Element(tile_el) => CanonicalSvgPaint::Tile {
@@ -1624,7 +1624,7 @@ fn paint_to_canonical(
                 height: t.size.1,
                 origin: t.origin,
                 transform: t.transform,
-                image_uri: None,
+                image_resource: None,
                 paths: crate::orchestrator::elements_draw::resolve_tile_element_paths(
                     tile_el, t.size,
                 ),
@@ -1763,7 +1763,7 @@ fn apply_paint_alpha(paint: CanonicalSvgPaint, alpha: f64) -> CanonicalSvgPaint 
             height,
             origin,
             transform,
-            image_uri,
+            image_resource,
             mut paths,
         } => {
             for p in &mut paths {
@@ -1786,7 +1786,7 @@ fn apply_paint_alpha(paint: CanonicalSvgPaint, alpha: f64) -> CanonicalSvgPaint 
                 height,
                 origin,
                 transform,
-                image_uri,
+                image_resource,
                 paths,
             }
         }

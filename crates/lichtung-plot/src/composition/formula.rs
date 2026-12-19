@@ -243,6 +243,10 @@ impl PreparedImage {
         Ok((self.view.outline_tree()?, self.frame_scale(), clip))
     }
 
+    pub(crate) fn asset_view(&self) -> &super::AssetView {
+        &self.view
+    }
+
     pub(crate) fn href(&self, outline: bool) -> Result<&str> {
         self.view.href(outline)
     }

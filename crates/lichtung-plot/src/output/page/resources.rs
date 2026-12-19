@@ -1,0 +1,181 @@
+use std::sync::Arc;
+
+use crate::composition::{decode_raster_rgba8, read_data_uri};
+use crate::font::canonical::{FaceIdentity, FrozenFontRegistry};
+use crate::render::pixel_field::FrozenPixelImage;
+use crate::{Error, Result};
+
+/// One used native face. A face identity and glyph outlines do not imply
+/// permission to distribute the original font file.
+#[derive(Clone)]
+pub struct PublicationFont {
+    identity: FaceIdentity,
+    embedding: Option<Arc<Vec<u8>>>,
+    subset: bool,
+}
+
+impl PublicationFont {
+    /// SHA-256 of the actual retained file.
+    pub fn file_digest(&self) -> [u8; 32] {
+        self.identity.sha256
+    }
+
+    /// Face index in that file.
+    pub fn face_index(&self) -> u32 {
+        self.identity.face_index
+    }
+
+    /// Complete file only when all faces declare editable or installable
+    /// outline embedding. The publisher must also respect the font licence.
+    pub fn embedding_bytes(&self) -> Option<&[u8]> {
+        self.embedding.as_deref().map(Vec::as_slice)
+    }
+
+    /// Whether the supplied resource permits embedding a subset of this face.
+    pub fn allows_subsetting(&self) -> bool {
+        self.subset
+    }
+
+    pub(super) fn new(fonts: &FrozenFontRegistry, identity: FaceIdentity) -> Result<Self> {
+        let bytes = fonts
+            .retained_file(identity)
+            .ok_or_else(|| Error::Render("missing publication face".into()))?;
+        let faces = ttf_parser::fonts_in_collection(bytes).unwrap_or(1);
+        let mut subset = false;
+        for i in 0..faces {
+            crate::operation::check()?;
+            let Ok(face) = ttf_parser::Face::parse(bytes, i) else {
+                return Ok(Self::outlines_only(identity));
+            };
+            if !face.is_outline_embedding_allowed()
+                || !matches!(
+                    face.permissions(),
+                    Some(ttf_parser::Permissions::Installable | ttf_parser::Permissions::Editable)
+                )
+            {
+                return Ok(Self::outlines_only(identity));
+            }
+            if i == identity.face_index {
+                subset = face.is_subsetting_allowed();
+            }
+        }
+        Ok(Self {
+            identity,
+            embedding: Some(Arc::clone(bytes)),
+            subset,
+        })
+    }
+
+    fn outlines_only(identity: FaceIdentity) -> Self {
+        Self {
+            identity,
+            embedding: None,
+            subset: false,
+        }
+    }
+}
+
+impl std::fmt::Debug for PublicationFont {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PublicationFont")
+            .field("face", &self.identity)
+            .field("embeddable", &self.embedding.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Sealed image resource. Encoded bytes preserve the original colour metadata.
+/// A deferred pixel field additionally supports direct device-scale sampling.
+#[derive(Clone)]
+pub struct PublicationImage(Arc<Image>);
+
+struct Image {
+    mime: String,
+    bytes: Vec<u8>,
+    field: Option<Arc<FrozenPixelImage>>,
+    viewer_fonts: bool,
+}
+
+impl PublicationImage {
+    /// Media type of the encoded bytes, including `image/svg+xml` for
+    /// externally authored vector graphics.
+    pub fn mime_type(&self) -> &str {
+        &self.0.mime
+    }
+
+    /// Sealed file data. For a deferred field this is its portable rendition.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0.bytes
+    }
+
+    /// The external SVG could only be retained in viewer-font form.
+    pub fn requires_viewer_fonts(&self) -> bool {
+        self.0.viewer_fonts
+    }
+
+    /// Decode a raster resource according to the core colour policy. Returns
+    /// width, height and row-major straight-alpha sRGB bytes.
+    pub fn decode_srgba8(&self) -> Result<(usize, usize, Vec<u8>)> {
+        decode_raster_rgba8(self.0.mime.trim_start_matches("image/"), &self.0.bytes)
+    }
+
+    /// Whether to use `sample_local` for single-stage device sampling.
+    pub fn has_pixel_field(&self) -> bool {
+        self.0.field.is_some()
+    }
+
+    /// For a frozen field, return premultiplied sRGB at an image-local CSS
+    /// point relative to its top left. The footprint is the inverse device
+    /// Jacobian `[dx/dX, dx/dY, dy/dX, dy/dY]`. Ordinary images return `None`.
+    pub fn sample_local(&self, point: (f64, f64), footprint: [f64; 4]) -> Result<Option<[f64; 4]>> {
+        let Some(field) = &self.0.field else {
+            return Ok(None);
+        };
+        if !point.0.is_finite() || !point.1.is_finite() || footprint.iter().any(|f| !f.is_finite())
+        {
+            return Err(Error::Data("non-finite publication image sample".into()));
+        }
+        let [a, b, c, d] = footprint;
+        field.sample_local(point.0, point.1, a, b, c, d).map(Some)
+    }
+}
+
+impl std::fmt::Debug for PublicationImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PublicationImage")
+            .field("mime", &self.mime_type())
+            .field("bytes", &self.as_bytes().len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl super::build::Builder {
+    pub(super) fn resource(
+        &mut self,
+        view: &crate::composition::AssetView,
+        field: Option<&Arc<FrozenPixelImage>>,
+    ) -> Result<PublicationImage> {
+        let (uri, viewer_fonts) = view.publication_resource()?;
+        let (mime, bytes) = read_data_uri(uri)?;
+        if let Some(existing) = self.images.iter().find(|image| {
+            image.0.mime == mime
+                && image.0.viewer_fonts == viewer_fonts
+                && match (&image.0.field, field) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                    _ => false,
+                }
+                && image.0.bytes == bytes
+        }) {
+            return Ok(existing.clone());
+        }
+        let image = PublicationImage(Arc::new(Image {
+            mime,
+            bytes,
+            field: field.cloned(),
+            viewer_fonts,
+        }));
+        self.images.push(image.clone());
+        Ok(image)
+    }
+}

@@ -328,7 +328,7 @@ pub(crate) fn path(
     Ok(points)
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) enum CanonicalMarkers {
     Circles {
         points: Vec<CanonicalPoint>,
@@ -337,7 +337,7 @@ pub(crate) enum CanonicalMarkers {
     Triangles(Vec<[CanonicalPoint; 3]>),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct CanonicalScatter {
     pub(crate) markers: CanonicalMarkers,
     pub(crate) color: Color,
@@ -393,7 +393,7 @@ impl CanonicalScatter {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct CanonicalGradientFill {
     pub(crate) bounds: CanonicalBox,
     pub(crate) start: CanonicalPoint,

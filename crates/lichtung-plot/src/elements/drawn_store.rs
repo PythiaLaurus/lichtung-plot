@@ -1323,7 +1323,7 @@ fn paint_eq(a: &CanonicalSvgPaint, b: &CanonicalSvgPaint) -> bool {
                 height: h1,
                 origin: o1,
                 transform: t1,
-                image_uri: u1,
+                image_resource: u1,
                 paths: p1,
             },
             CanonicalSvgPaint::Tile {
@@ -1331,7 +1331,7 @@ fn paint_eq(a: &CanonicalSvgPaint, b: &CanonicalSvgPaint) -> bool {
                 height: h2,
                 origin: o2,
                 transform: t2,
-                image_uri: u2,
+                image_resource: u2,
                 paths: p2,
             },
         ) => {
@@ -1349,7 +1349,7 @@ fn paint_eq(a: &CanonicalSvgPaint, b: &CanonicalSvgPaint) -> bool {
 }
 
 fn inline_image_eq(a: &CanonicalInlineImage, b: &CanonicalInlineImage) -> bool {
-    a.data_uri == b.data_uri
+    a.resource == b.resource
         && canon_bits(a.x) == canon_bits(b.x)
         && canon_bits(a.y) == canon_bits(b.y)
         && canon_bits(a.width) == canon_bits(b.width)

@@ -2694,6 +2694,12 @@ impl CanonicalFontCore {
 }
 
 impl FrozenFontRegistry {
+    /// Bytes of the sealed file, for permission checks on a face actually used by the page.
+    pub(crate) fn retained_file(&self, identity: FaceIdentity) -> Option<&Arc<Vec<u8>>> {
+        let face = self.faces.iter().find(|face| face.identity == identity)?;
+        Some(&self.files[face.file_ordinal].bytes)
+    }
+
     /// Verify frozen source coverage and pair provenance against this sealed registry
     /// without discovering, opening, probing, or shaping fonts.
     pub(crate) fn validate_admitted_text(

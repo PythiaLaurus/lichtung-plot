@@ -44,13 +44,13 @@ pub(crate) enum CanonicalSvgPaint {
         /// Optional affine applied outside the origin/angle pattern frame.
         transform: Option<Affine2D>,
     },
-    /// Repeating tile pattern carrying either an inline image data URI or child vector paths.
+    /// Repeating tile pattern carrying either a sealed image or child vector paths.
     Tile {
         width: f64,
         height: f64,
         origin: (f64, f64),
         transform: Option<Affine2D>,
-        image_uri: Option<String>,
+        image_resource: Option<std::sync::Arc<crate::composition::AssetView>>,
         paths: Vec<CanonicalVectorPath>,
     },
 }
@@ -111,7 +111,7 @@ pub(crate) struct CanonicalVectorPath {
 /// Inline top-down raster/SVG image placed by an authored `Element::image`.
 #[derive(Debug, Clone)]
 pub(crate) struct CanonicalInlineImage {
-    pub(crate) data_uri: String,
+    pub(crate) resource: std::sync::Arc<crate::composition::AssetView>,
     pub(crate) x: f64,
     pub(crate) y: f64,
     pub(crate) width: f64,

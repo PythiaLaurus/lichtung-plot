@@ -1,6 +1,7 @@
 //! Publication options.
 
 mod format;
+mod page;
 mod pages;
 mod pixels;
 mod publication;
@@ -9,6 +10,11 @@ pub(crate) mod value;
 
 pub use crate::spec::{PngCompression, PngOptions, PngSizing};
 pub use format::Format;
+pub(crate) use page::capture::{Command, Commands};
+pub use page::{
+    PathVerb, PublicationFont, PublicationGlyph, PublicationImage, PublicationItem,
+    PublicationPage, PublicationPaint, PublicationPath, PublicationStroke, PublicationTile,
+};
 pub use pages::{PageSnapshot, PageSource, Pages};
 pub use pixels::{PixelBuffer, PixelFormat, PixelOptions, PixelTarget, RowOrder};
 #[doc(hidden)]

@@ -269,8 +269,8 @@ impl ImageAsset {
         }
     }
 
-    pub(crate) fn inline_data_uri(&self, viewport: (f64, f64)) -> Result<String> {
-        Ok(self.prepare(viewport)?.preserved.as_ref().to_owned())
+    pub(crate) fn inline_resource(&self, viewport: (f64, f64)) -> Result<Arc<AssetView>> {
+        Ok(Arc::new(self.prepare(viewport)?))
     }
 
     pub(super) fn declared_path(&self) -> Option<&Path> {
@@ -420,8 +420,8 @@ impl From<&ImageAsset> for ImageAsset {
 /// An actual source viewport with a retained preserve-text representation and
 /// its format-local outline result. Failure of outlining doesn't affect SVG
 /// publication that preserves the author's text.
-#[derive(Debug, Clone)]
-pub(super) struct AssetView {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AssetView {
     pub preserved: Arc<str>,
     pub outlined: Option<std::result::Result<Arc<str>, crate::errors::Diagnostic>>,
     pub preserve_error: Option<crate::errors::Diagnostic>,
@@ -429,6 +429,25 @@ pub(super) struct AssetView {
 }
 
 impl AssetView {
+    pub(crate) fn encoded(uri: String) -> Arc<Self> {
+        Arc::new(Self {
+            preserved: uri.into(),
+            outlined: None,
+            preserve_error: None,
+            substitutions: Vec::new(),
+        })
+    }
+
+    /// Select the same sealed outline resource as native publication. A
+    /// viewer-dependent fallback must still pass font embedding admission.
+    pub(crate) fn publication_resource(&self) -> Result<(&str, bool)> {
+        match (&self.outlined, &self.preserve_error) {
+            (Some(Ok(uri)), _) => Ok((uri, false)),
+            (_, Some(error)) => Err(Error::Render(error.clone())),
+            (outline, None) => Ok((&self.preserved, outline.is_some())),
+        }
+    }
+
     pub fn href(&self, outline: bool) -> Result<&str> {
         match (outline, &self.outlined) {
             (true, Some(Ok(href))) => Ok(href),
