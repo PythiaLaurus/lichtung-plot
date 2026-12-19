@@ -71,6 +71,7 @@ use crate::{Color, Error, Result, Text};
 
 use super::{path_text, paths};
 
+pub(super) mod channels;
 pub(crate) mod connector;
 pub(crate) mod local;
 
@@ -5940,6 +5941,7 @@ pub(crate) struct PortableSelector {
 }
 
 pub(crate) struct PortableOverrideEntry {
+    channels: Vec<(usize, super::extras::Supply<ElementEdit>)>,
     paths: paths::Fields,
     style_only: bool,
     text_appearance: Option<ProseStyle>,
@@ -6897,24 +6899,25 @@ pub(super) fn capture_mount_edits(
         }
         let sel = selector.encode()?;
         let mut row = InlineTable::new();
-        if ElementEditField::ALL
-            .into_iter()
-            .filter_map(|f| record_field_to_edit(&state.values, f))
-            .any(|e| ops::edit_is_mapped(&e))
-        {
-            return Err(invalid(
-                "element_overrides: a mapped property requires a mounted channel declaration",
-            ));
+        let mut fixed = state.values.clone();
+        let mut producer = state.producer.clone();
+        for channel in channels::mapped(&state.values) {
+            if !matches!(scope, MountScope::Draw) {
+                return Err(invalid(
+                    "element_overrides: mapped channels on keyed insets are not portable",
+                ));
+            }
+            fixed.apply(&ElementEdit::clear(channel.field));
+            producer.retain(|f| *f != channel.field);
         }
-        let props = encode_local_record(&state.values, false, None)?;
-        if state
-            .producer
-            .iter()
-            .any(|f| !props.contains_key(f.as_str()))
-        {
+        let props = encode_local_record(&fixed, false, None)?;
+        if props.is_empty() && producer.is_empty() {
+            continue;
+        }
+        if producer.iter().any(|f| !props.contains_key(f.as_str())) {
             let fields: Array = ElementEditField::ALL
                 .into_iter()
-                .filter(|f| state.producer.contains(f) || props.contains_key(f.as_str()))
+                .filter(|f| producer.contains(f) || props.contains_key(f.as_str()))
                 .map(ElementEditField::as_str)
                 .collect();
             row.insert("fields", fields.into());
@@ -7165,6 +7168,7 @@ fn decode_override(
         ));
     }
     Ok(PortableOverrideEntry {
+        channels: Vec::new(),
         paths,
         style_only,
         text_appearance,
@@ -8509,6 +8513,9 @@ pub(super) fn project_mounted_properties(source: &dyn TableLike) -> Result<Optio
     };
     let mut rows = OverrideRows::default();
     for entry in read_mounted_overrides(item, "plot", &mut Inputs::default())? {
+        if let Some(shape) = &entry.paths.shape {
+            return Err(shape.style_error());
+        }
         rows.push(&entry.selector, &entry.record, true, None)?;
     }
     Ok(rows.finish())
@@ -9491,22 +9498,43 @@ pub(crate) fn apply_mount_edits(
     resolve_paths(&mut entries, resolver)?;
     let original = crate::Plot::<crate::kind::Any>::from_recipe_description(host.clone());
     let mut seen = std::collections::HashSet::new();
-    for (index, entry) in entries.into_iter().enumerate() {
-        let target = mounted_target(path, &entry.selector, |q| original.elements(q))?;
+    for (index, mut entry) in entries.into_iter().enumerate() {
+        let label = entry.channels.first().map_or_else(
+            || format!("element_overrides[{index}]"),
+            |(row, _)| format!("channels[{row}]"),
+        );
+        let target = mounted_target(path, &entry.selector, |q| original.elements(q))
+            .map_err(|e| e.with_prefix(&label))?;
+        let mut channel_rows = Vec::new();
+        for (row, build) in std::mem::take(&mut entry.channels) {
+            let edit = build(resolver).map_err(|e| e.with_prefix(&format!("channels[{row}]")))?;
+            channel_rows.push((edit.field, row));
+            entry.record.apply(&edit);
+        }
         let edits = crate::data::source::collect_source(entry.mounted_edits())?;
         let change = MountEdit::Properties(std::slice::from_ref(&target), &edits);
-        let child = host.inset_child_mut(path, change)?;
+        let child = host
+            .inset_child_mut(path, change)
+            .map_err(|e| e.with_prefix(&label))?;
         for edit in &edits {
             let id = ops::declaration_edit_instance(child, &target, edit.field);
             if !seen.insert((id, target.selection().cloned(), edit.field)) {
+                let source = channel_rows
+                    .iter()
+                    .find(|(field, _)| *field == edit.field)
+                    .map_or_else(
+                        || format!("element_overrides[{index}]"),
+                        |(_, row)| format!("channels[{row}]"),
+                    );
                 return Err(invalid(format!(
-                    "element_overrides[{index}]: duplicate property {}",
+                    "{source}: duplicate property {}",
                     edit.field.as_str()
                 )));
             }
         }
-        record(child, change)?;
-        ops::restore_properties(child, &target, &edits)?;
+        record(child, change)
+            .and_then(|()| ops::restore_properties(child, &target, &edits))
+            .map_err(|e| e.with_prefix(&label))?;
     }
     Ok(())
 }

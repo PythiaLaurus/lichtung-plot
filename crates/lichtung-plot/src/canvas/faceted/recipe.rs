@@ -632,7 +632,7 @@ impl Canvas {
             let mut child = plot.clone();
             if let Some(edits) = positions.edits.get(&index) {
                 edits.strip_region_axes(&mut child)?;
-                regions::capture(edits, plot, false, &path, &mut panel)?;
+                regions::capture(edits, plot, None, &path, &mut panel)?;
             }
             let plot_path = format!("{path}.plot");
             plot.validate_recipe_components(&plot_path)?;

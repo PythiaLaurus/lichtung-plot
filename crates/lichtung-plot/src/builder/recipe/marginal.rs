@@ -131,7 +131,7 @@ pub(super) fn install(
         host.payload_mut().strips[strip.side.slot()] = Some(panel);
         let path = crate::layout::PanelPath::root().marginal(strip.side.region());
         overrides::resolve_mount_edits(host, &path, edits, resolver)
-            .map_err(|e| e.with_prefix(&format!("{}.element_overrides", strip.path)))?;
+            .map_err(|e| e.with_prefix(&strip.path))?;
     }
     Ok(())
 }

@@ -2176,8 +2176,8 @@ the child with `target={kind="each"}`. Ordered `overlays` retain their own
 `removed_layers` selects deleted draw-owned layer slots. `layer_draw_order`
 and `element_overrides` address the live child after mounting. The same
 property rules apply to a facet's `regions`. Structural replacements,
-moving or removing nested elements, mapped occurrence properties, and
-deleted overlays still owning secondary axes fail Full capture.
+moving or removing nested elements, and deleted overlays still owning
+secondary axes fail Full capture.
 
 A mounted override normally owns the keys in `properties`. When it also
 overrides a producer value with inheritance, `fields` names its complete
@@ -2188,6 +2188,16 @@ Omit withdrawn edits when the draw already inherits. Neither a change
 history nor null values are stored. Resolve each field on its actual
 owner, reject duplicate requests, and restore complete blocks before
 their finer directives.
+
+A regional `channels` row addresses a whole declaration by its local
+`selector` and carries its own mapped `point_color`, `point_size`,
+`line_width`, `point_alpha`, `line_alpha` or `fill_alpha` using the native
+channel syntax. Bind observation vectors to the receiving layer's rows;
+a single Alpha retains its one-value binding and broadcast. Keep the
+draw's inputs independent. A property can belong to only one of
+`channels` and `element_overrides` at that address. Member selectors cannot
+own a channel. A later fixed value or inheritance drops the regional
+mapping and its binding.
 
 #### Regional Remounts
 

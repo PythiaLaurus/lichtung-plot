@@ -298,7 +298,7 @@ impl Plan {
         host.payload_mut().matrix_regions = Some(Box::new(regions));
         for (p, panel, entries) in edits {
             overrides::resolve_mount_edits(host, &panel, entries, resolver)
-                .map_err(|e| e.with_prefix(&format!("{p}.element_overrides")))?;
+                .map_err(|e| e.with_prefix(&p))?;
         }
         Ok(())
     }

@@ -422,7 +422,8 @@ pub(super) fn capture(
             edit.insert("removed_overlay_slots", removed.encode());
         }
         if let Some(owner) = positions.edits.get(&index) {
-            regions::capture(owner, plot, member.primary.is_some(), &path, &mut edit)?;
+            let generated = member.primary.is_some().then_some((&mut *ctx, ordinal));
+            regions::capture(owner, plot, generated, &path, &mut edit)?;
             capture_controls(owner, plot, &mut edit, &mut slots)?;
         }
         if !slots.is_empty() {

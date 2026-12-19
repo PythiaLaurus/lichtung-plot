@@ -156,7 +156,7 @@ fn install(
 pub(in crate::canvas::faceted) fn capture(
     owner: &PanelEdits,
     plot: &PlotDescription,
-    generated: bool,
+    mut generated: Option<(&mut crate::recipe::capture::Capture, usize)>,
     parent: &str,
     fields: &mut InlineTable,
 ) -> Result<()> {
@@ -178,8 +178,11 @@ pub(in crate::canvas::faceted) fn capture(
             &path,
             &mut row,
         )?;
-        if let Some(edits) = entry.elements.as_deref().filter(|_| generated) {
-            mounted::capture_elements(child, edits, &path, &mut row)?;
+        if let (Some(edits), Some((ctx, ordinal))) = (entry.elements.as_deref(), generated.as_mut())
+        {
+            ctx.owner(&format!("facet_{ordinal}"), |ctx| {
+                mounted::capture_elements(child, edits, &path, ctx, &mut row)
+            })?;
         }
         if !row.is_empty() {
             row.insert("panel", panel);

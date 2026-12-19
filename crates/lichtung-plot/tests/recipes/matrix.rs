@@ -113,7 +113,7 @@ fn projected_properties_distinguish_producer_values_from_withdrawn_edits() -> Re
     use lichtung_plot::{
         data::{PanelDraw, PanelRole, SourceRows},
         elements::ElementEditField,
-        scales::AlphaEncoding,
+        scales::{AlphaEncoding, SizeScale},
     };
     let vars = vec![N::new("a", [1., 2.]), N::new("b", [3., 4.])];
     let scatter = Plot::scatter(vars[0].clone(), vars[1].clone()).point_alpha(0.5)?;
@@ -133,18 +133,25 @@ fn projected_properties_distinguish_producer_values_from_withdrawn_edits() -> Re
         )?
         .edit_elements(
             [layer],
-            ElementEdit::point_alpha(Some(AlphaEncoding::theme())),
+            [
+                ElementEdit::point_alpha(Some(AlphaEncoding::theme())),
+                ElementEdit::point_size_mapped(N::new("radius", [4., 3.]), SizeScale::default()),
+            ],
         )?;
     // A withdrawn row request must not require the old member on rebuild.
     let vars = vec![N::new("a", [1.]), N::new("b", [3.])];
     let recipe = plot.get_recipe()?;
-    let RecipeFigure::MappedMatrix(plot) = recipe.build_with([("variables", &vars)])? else {
+    let bindings = Bindings::new()
+        .bind("variables", &vars)?
+        .bind("cell_0_point_size", N::new("radius", [6.]))?;
+    let RecipeFigure::MappedMatrix(plot) = recipe.build_with(&bindings)? else {
         panic!()
     };
     let plot = plot.source_rows(SourceRows::new([4])?)?;
     let layer = plot.element_ref(query.clone())?;
     let props = plot.element_properties(&layer)?;
     assert!(props.point_alpha()?.is_none());
+    assert_eq!(props.point_size_mapped()?.unwrap().0.get(0), Some(Some(6.)));
     let other = plot.get_panel(&PanelPath::root().matrix("b", "a"))?;
     assert!(other
         .element_properties(&other.element_ref(LayerSlot::Primary)?)?
@@ -152,7 +159,10 @@ fn projected_properties_distinguish_producer_values_from_withdrawn_edits() -> Re
         .is_some());
     let plot = plot.edit_elements(
         [layer],
-        ElementEdit::point_alpha(Some(AlphaEncoding::fixed(0.75)?)),
+        [
+            ElementEdit::point_alpha(Some(AlphaEncoding::fixed(0.75)?)),
+            ElementEdit::point_size(7.)?,
+        ],
     )?;
     let recipe = plot.get_recipe()?;
     let bindings = Bindings::new()
@@ -161,12 +171,8 @@ fn projected_properties_distinguish_producer_values_from_withdrawn_edits() -> Re
     let RecipeFigure::MappedMatrix(plot) = recipe.build_with(&bindings)? else {
         panic!()
     };
-    assert_eq!(
-        plot.element_properties(&plot.element_ref(query)?)?
-            .point_alpha()?
-            .unwrap()
-            .get_fixed(),
-        Some(0.75)
-    );
+    let props = plot.element_properties(&plot.element_ref(query)?)?;
+    assert_eq!(props.point_alpha()?.unwrap().get_fixed(), Some(0.75));
+    assert_eq!(props.point_size()?, Some(7.));
     Ok(())
 }

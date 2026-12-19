@@ -53,6 +53,7 @@ pub(crate) const FIELDS: &[grammar::Field] = &[
         ctx.named("MountedOverlays", overlay::schema)
     }),
     grammar::optional::<Vec<LayerSlot>>("layer_draw_order"),
+    grammar::custom("channels", false, overrides::channels::schema),
     ELEMENT_OVERRIDES,
 ];
 
@@ -97,12 +98,15 @@ impl Edits {
             ));
         }
         let overlays = overlay::read(fields.get("overlays"), path, fallback, inputs)?;
-        let properties = fields
+        let mut properties = fields
             .get("element_overrides")
             .map(|v| overrides::read_mounted_overrides(v, path, inputs))
             .transpose()?
             .unwrap_or_default();
 
+        if let Some(channels) = fields.get("channels") {
+            overrides::channels::read(channels, path, fallback, inputs, &mut properties)?;
+        }
         Ok(Self {
             theme,
             axes,
@@ -177,7 +181,9 @@ pub(super) fn capture<D>(
         fields,
     )?;
     overlay::capture(panel, path, owner, ctx, fields)?;
-    capture_elements(&panel.child, &panel.edits, path, fields)
+    ctx.owner(owner, |ctx| {
+        capture_elements(&panel.child, &panel.edits, path, ctx, fields)
+    })
 }
 
 pub(crate) fn capture_controls(
@@ -218,6 +224,7 @@ pub(crate) fn capture_elements(
     child: &crate::builder::PlotDescription,
     edits: &crate::builder::mount::MountEdits,
     path: &str,
+    ctx: &mut Capture,
     fields: &mut InlineTable,
 ) -> Result<()> {
     capture_structure(child, edits, fields);
@@ -227,7 +234,7 @@ pub(crate) fn capture_elements(
         fields.insert("element_overrides", value);
     }
 
-    Ok(())
+    ctx.with_nested_plot(|ctx| overrides::channels::capture(child, edits, path, ctx, fields))
 }
 
 pub(super) fn capture_structure(

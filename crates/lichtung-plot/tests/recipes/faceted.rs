@@ -941,10 +941,12 @@ fn joint_controls_follow_the_facet_but_properties_retire_with_the_occurrence() -
     use lichtung_plot::{
         data::PanelInputs,
         layout::{FacetSpec, MarginalRegion::Joint},
+        scales::{AlphaEncoding, AlphaValues},
         CategoryValues as C,
     };
     let x = N::new("x", [1., 2.]);
-    let child = Plot::marginal(x.clone(), x.clone()).joint(Plot::scatter(x.clone(), x.clone()))?;
+    let child = Plot::marginal(x.clone(), x.clone())
+        .joint(Plot::scatter(x.clone(), x.clone()).point_alpha(0.6)?)?;
     let facet = PanelPath::root().facet("A");
     let local = PanelPath::root().marginal(Joint);
     let path = facet.prefixed(&local);
@@ -957,13 +959,24 @@ fn joint_controls_follow_the_facet_but_properties_retire_with_the_occurrence() -
     let query = ElementQuery::root().panel(path);
     let original = root.element_ref(query.clone())?;
     let recipe = root
-        .edit_elements([original.clone()], [ElementEdit::point_size(8.)?])?
+        .edit_elements(
+            [original.clone()],
+            [
+                ElementEdit::point_size(8.)?,
+                ElementEdit::point_alpha(Some(AlphaEncoding::single(AlphaValues::new(
+                    "opacity",
+                    [0.2],
+                )?)?)),
+            ],
+        )?
         .get_recipe()?;
     let mut bindings = Bindings::new();
     for b in recipe.bindings() {
         let role = b.requirements()[0].role();
         bindings = if role == "faceted.map.columns[0].field" {
             bindings.bind(b.name(), C::new("site", ["B", "A"])?)?
+        } else if role.ends_with(".channels[0].point_alpha.values") {
+            bindings.bind(b.name(), N::new("opacity", [0.8]))?
         } else {
             bindings.bind(b.name(), x.clone())?
         };
@@ -972,6 +985,18 @@ fn joint_controls_follow_the_facet_but_properties_retire_with_the_occurrence() -
     assert!(rebuilt.element_info(&original).is_err());
     let layer = rebuilt.element_ref(query)?;
     assert_eq!(rebuilt.element_properties(&layer)?.point_size()?, Some(8.));
+    let alpha = rebuilt.element_properties(&layer)?.point_alpha()?.unwrap();
+    assert_eq!(alpha.get_single().unwrap().get(0), Some(0.8));
+    let other = rebuilt
+        .element_ref(ElementQuery::root().panel(PanelPath::root().facet("B").prefixed(&local)))?;
+    assert_eq!(
+        rebuilt
+            .element_properties(&other)?
+            .point_alpha()?
+            .unwrap()
+            .get_fixed(),
+        Some(0.6)
+    );
     let replaced = rebuilt.replace_panel(&facet, child)?;
     assert!(replaced.element_info(&layer).is_err());
     let child = replaced
