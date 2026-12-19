@@ -3369,7 +3369,9 @@ graphics policy and local raster DPI. It has no action or timing fields.
 
 For `device="psd"`, `image_options.layers` is `merged` (default) or
 `native`, and `compression` is `rle` (default) or `none`. The equivalent
-`composite` flags are `--psd-layers` and `--psd-compression`.
+`composite` flags are `--psd-layers` and `--psd-compression`. Omit sizing
+to preserve the source grid. Setting `dpi` resamples the image and records
+the density. At 300 DPI a 240 × 120 CSS pixel drawing becomes 750 × 375 pixels.
 
 ### Page collections
 

@@ -97,7 +97,25 @@ BSD-3-Clause），绝不跨目录回退。工作空间转换、预乘 alpha 的 
 
 ### 检查读者实际看到的颜色
 
-先按实际类别数或梯度位置取样。在 Rust 中，`let view = CvdSpec::deutan(0.5)?;`
+给五个类别配色，就取五个色样。下面用 Python 模拟色觉缺陷（CVD），
+找出在这种条件下最难区分的一对颜色：
+
+```python
+from lichtung_plot.scales import CvdSpec, QualitativePalette
+
+sample = QualitativePalette.named("tableau10").sample(5)
+view = CvdSpec.deutan(0.5)
+preview = sample.simulate_cvd(view)
+distance, i, j = sample.min_perceptual_distance(cvd=view)
+```
+
+`i` 和 `j` 是从零开始的索引，分别在 `sample.colors` 和 `preview.colors`
+中查看同一对颜色即可。模拟不会改变原色板。也可以换成 `"okabe_ito"` 或
+`"seaborn:colorblind"`，保持类别数相同再比较。要按需生成指定数量的颜色，
+可用 `QualitativePalette.husl(5)` 或 `QualitativePalette.hls(5)`，两者都默认
+使用 `hue=0.0`、`saturation=0.7` 和 `lightness=0.55`。
+
+在 Rust 中检查梯度时，`let view = CvdSpec::deutan(0.5)?;`
 指定观察模式，`let sample = gradient.sample(9)?;` 取得九个固定色样。
 `sample.simulate_cvd(view)?` 保留色样顺序；
 `sample.min_perceptual_distance(Some(view))?` 给出最近一对的 OKLab 色差和

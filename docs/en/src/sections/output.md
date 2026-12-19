@@ -67,10 +67,68 @@ A failed binary stream may contain a confirmed prefix, and a failed
 pixel write after it starts may leave its active pixels indeterminate.
 Keep the Output to retry the same frozen picture with another target.
 
+### A report or a set of separate figures?
+
+Use PDF when readers need to navigate between pages. In Python, a bookmark
+points to a position counted from zero. Here it opens the second copy of Spring:
+
+```python
+from lichtung_plot import line
+from lichtung_plot.output import Pages
+
+a = line(x=[1, 2, 3], y=[8, 11, 14]).title("Spring").render()
+b = line(x=[1, 2, 3], y=[15, 12, 9]).title("Autumn").render()
+book = Pages([a, b, a]).bookmark(2, "Spring revisited")
+book.pdf("seasons.pdf", text="embedded")
+```
+
+PDF outlines labels by default. Bookmarks work in either mode. For searchable,
+copyable labels, use embedded text as above. If a font forbids embedding or a
+glyph sequence cannot be mapped back to Unicode, export fails with the page
+and text identified. Use `a.pdf("spring.pdf")` for a single outlined figure.
+
+For a printer, `a.eps("spring.eps")` produces one figure. PostScript keeps
+each sheet's size. PS and independent images cannot carry bookmarks, so
+create a separate collection to keep the PDF navigation intact.
+In Python, `book.clear_bookmarks()` changes the original collection.
+
+```python
+plates = Pages([a, b, a])
+plates.ps("sheets.ps")
+plates.archive("plates.zip", format="png", scale=1)
+svg_zip = plates.encode("zip", image="svg", preserve_text=True)
+```
+
+Both ZIPs contain three images. Read `items` in `manifest.json` for their
+order and filenames. The file helper takes `format=`; the ZIP encoder takes
+`image=`. Both default to PNG.
+
+### Choose a format for the receiving application
+
+For the web, `a.svgz("spring.svgz", compression_level=6)` compresses SVG with
+gzip (levels 0–9). Serve it as `image/svg+xml` with `Content-Encoding: gzip`.
+For a layer editor, `a.save_with("spring.psd", "psd", layers="native")`
+keeps supported layers as pixels. The default merges them into one layer.
+Omit `dpi` for source dimensions; `dpi=300` also resamples the picture.
+
+For LaTeX, load `pgf` and `graphicx`. With `a.pgf("spring", graphics="vector_only")`,
+insert `\input{spring.pgf}`. Outlines preserve glyph shapes. If the figure
+needs external images, export **one figure with its resources** using
+`a.pgf_bundle("paper.zip", text="document", raster_dpi=192)`. Unpack the
+whole ZIP beside the paper and use `\input{figure.pgf}`. The document fonts
+can change label widths at the saved positions. Mixed mode samples local
+raster content at 300 DPI by default. Omit `raster_dpi` in vector-only mode.
+
+For a PiCTeX manuscript, load `pictexwd`. With black ink on white paper and
+printable ASCII labels, use `out.save_with("plate.tex", "pictex")` and
+`\input{plate.tex}`. For color or white overpainting, also load `xcolor`
+and pass `mode="color_package"`. `Pages` places pictures consecutively
+without inserting page breaks.
+
 ### Publication regions and backgrounds
 
 Use a current-output rectangle, an actual layout reference, or a tight region
-on any publication destination:
+when exporting a figure:
 
 ```python
 from lichtung_plot.layout import Rect, RectRef, Insets, Length
@@ -102,6 +160,7 @@ previously clipped content visible. `transparent=True` removes native
 structural paper (including within fixed native panels); `matte=Color(...)`
 uses an opaque final background. These choices do not modify the original
 scene, even when the chosen rectangle extends outside its viewport.
+
 ### Dimensions and destinations
 
 Plot/Canvas derive size from content by default. `width(600)` sets exact outer CSS
@@ -137,7 +196,7 @@ residue. A chain is not a transaction over all files: each publication is indepe
 Each used text role has its own typed font stack. The default order is Noto Sans,
 Noto Sans CJK SC, DejaVu Sans, Liberation Sans, Arial, sans-serif. A missing visible
 glyph or an empty matching candidate set is an error, not permission to substitute
-an unrelated family. No tool downloads or bundles fonts. An unused replaced role
+an unrelated family. Install the fonts you need before rendering. An unused replaced role
 does not demand its old fonts.
 
 Constructors validate data-independent invariants; preparation checks scientific
@@ -147,6 +206,5 @@ and fit errors propagate; there is no alternate renderer or reduced-content retr
 Deterministic behavior requires matching source, configuration, dependencies and
 font environment. Do not expect cross-revision/OS/font-installation byte equality.
 
-PDF and report generation remain application responsibilities. The
-[gallery](#gallery) links outlined and preserve-text outputs of the same example
+The [gallery](#gallery) links outlined and preserve-text outputs of the same example
 where relevant, without retaining golden hashes or automatic panel coordinates.

@@ -114,8 +114,25 @@ inherit a scientific data-alpha instruction.
 
 ### Inspect the colors readers will see
 
-Sample the actual category count or gradient positions before simulating
-color vision. In Rust, `let view = CvdSpec::deutan(0.5)?;` and
+For five categories, start with five colors. In Python, find the closest
+pair under simulated color vision deficiency (CVD):
+
+```python
+from lichtung_plot.scales import CvdSpec, QualitativePalette
+
+sample = QualitativePalette.named("tableau10").sample(5)
+view = CvdSpec.deutan(0.5)
+preview = sample.simulate_cvd(view)
+distance, i, j = sample.min_perceptual_distance(cvd=view)
+```
+
+`i` and `j` index both `sample.colors` and `preview.colors` from zero.
+The preview leaves the original palette unchanged. Try `"okabe_ito"` or
+`"seaborn:colorblind"` and compare the same number of categories.
+For a custom count, `QualitativePalette.husl(5)` and `QualitativePalette.hls(5)`
+both default to `hue=0.0`, `saturation=0.7` and `lightness=0.55`.
+
+For a gradient in Rust, `let view = CvdSpec::deutan(0.5)?;` and
 `let sample = gradient.sample(9)?;` give you a reusable observer and nine
 fixed colors. `sample.simulate_cvd(view)?` preserves their order.
 `sample.min_perceptual_distance(Some(view))?` identifies the closest pair

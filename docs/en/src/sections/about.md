@@ -4,9 +4,9 @@
 [简体中文](../zh-CN/index.html#about)
 
 `lichtung-plot` is a standalone scientific renderer for owned immutable display
-values. It owns display statistics, validation, text, layout and SVG/PNG
-publication. Applications own scientific analysis and inferential decisions.
-There is no network access, font provisioning, application runtime or PDF backend.
+values. It owns display statistics, validation, text, layout and publication
+of images and multi-page documents. Applications own scientific analysis and inferential decisions.
+There is no network access, font provisioning, or application runtime.
 
 Start with [installation and a first plot](#installation), then learn
 [native data](#data), [family selection](#families), [Python](#python), [numeric presentation](#axes),
@@ -23,7 +23,7 @@ defines exact public signatures, while the workspace's
 [specifications](https://github.com/PythiaLaurus/lichtung-plot/tree/main/specs)
 define architecture and contracts. Python usage also points to the maintained
 binding README and shipped typed declarations, rather than inventing another API
-specification here. Code excerpts come from the owning package's executable
+specification here. Gallery excerpts come from the owning package's executable
 examples, not independent plotting implementations; run the complete linked
 example rather than treating an excerpt as a standalone doctest.
 

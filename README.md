@@ -2,9 +2,10 @@
 
 **[简体中文](README.zh-CN.md)**
 
-A standalone scientific renderer for Rust and Python. Build scientific plots from
-owned immutable values, arrange them in named Canvas panels, and publish a frozen
-scene as outlined SVG, selectable-text SVG, PNG, or pixels.
+Create scientific figures in Rust or Python, arrange them in named panels,
+and publish the same rendering as SVG, PNG or PDF. Combine figures in a
+bookmarked report or prepare them for a LaTeX paper. See the
+[Python examples](bindings/python/REFERENCE.md) for export settings and file formats.
 
 Version 0.5.0 combines 25 scientific plot families with drawing
 and table panels. Arrange them in nested layouts, add labels with native math,

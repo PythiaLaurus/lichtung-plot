@@ -56,9 +56,63 @@ Rust 用 `PixelTarget::rgba8(&mut dst, width, height, stride)?`
 可选有符号 stride。只修改活动像素字节。流失败可能留下已确认的前缀，
 像素写入开始后的失败可能使活动区域结果未定。保留 Output，即可换目标重试同次画面。
 
+### 交付一份报告，还是一组独立图片？
+
+读者需要在多页之间跳转时，可以导出带书签的 PDF。Python 中书签指向从零开始的
+页序号。同一张图可以多次出现，这里的书签会跳到第二次出现的春季图：
+
+```python
+from lichtung_plot import line
+from lichtung_plot.output import Pages
+
+a = line(x=[1, 2, 3], y=[8, 11, 14]).title("Spring").render()
+b = line(x=[1, 2, 3], y=[15, 12, 9]).title("Autumn").render()
+book = Pages([a, b, a]).bookmark(2, "Spring revisited")
+book.pdf("seasons.pdf", text="embedded")
+```
+
+PDF 默认把文字转为轮廓，两种文字模式都能使用书签。要让读者搜索和复制标签，
+可像上例一样嵌入字体。若字体禁止嵌入，或字形序列无法还原为 Unicode，导出会
+报错并指出页和文字。单独导出轮廓版春季图可用 `a.pdf("spring.pdf")`。
+
+印刷时，`a.eps("spring.eps")` 导出单图，PostScript 则保留每页各自的尺寸。
+PS 和独立图片都不接受书签。为保留 PDF 的导航信息，下面另建一组图。
+Python 的 `book.clear_bookmarks()` 会清除原集合中的全部书签。
+
+```python
+plates = Pages([a, b, a])
+plates.ps("sheets.ps")
+plates.archive("plates.zip", format="png", scale=1)
+svg_zip = plates.encode("zip", image="svg", preserve_text=True)
+```
+
+两个 ZIP 各含三张图，按 `manifest.json` 中 `items` 的顺序读取文件名即可。
+`archive` 用 `format=` 指定图片格式，`encode("zip", ...)` 用 `image=`，
+两者都默认导出 PNG。
+
+### 按接收方的用途选择格式
+
+网页用 `a.svgz("spring.svgz", compression_level=6)` 将 SVG 压缩成 gzip，
+压缩级别可选 0–9。服务器应发送 `image/svg+xml` 和 `Content-Encoding: gzip`。
+交给设计师时，`a.save_with("spring.psd", "psd", layers="native")` 将支持的图层
+分别保存为像素层。默认合并成一层。省略 `dpi` 可保留原尺寸，指定 `dpi=300`
+还会按该密度重新采样。
+
+在 LaTeX 中加载 `pgf` 和 `graphicx`，用 `a.pgf("spring", graphics="vector_only")`
+导出后写 `\input{spring.pgf}`。默认轮廓保留字形。若需要外部图片，可用
+`a.pgf_bundle("paper.zip", text="document", raster_dpi=192)` 打包**一张图及其资源**。
+将整个 ZIP 解压到论文所在目录，再写 `\input{figure.pgf}`。此时标签在原位置
+使用论文字体排版，宽度可能变化。混合模式默认以 300 DPI 对局部栅格内容采样；
+纯矢量模式须省略 `raster_dpi`。
+
+使用 PiCTeX 的稿件先加载 `pictexwd`。白纸黑墨、标签只用可打印 ASCII 时，
+用 `out.save_with("plate.tex", "pictex")` 导出，再写 `\input{plate.tex}`。
+彩色或用白色覆盖已有内容时，还需加载 `xcolor` 并传入 `mode="color_package"`。
+用 `Pages` 导出时各图依次排放，图间不会自动分页。
+
 ### 出版区域与背景
 
-各出版终端都可选当前输出的矩形、真实版面引用，或实际紧边：
+导出单图时可选当前输出的矩形、真实版面引用，或实际紧边：
 
 ```python
 from lichtung_plot.layout import Rect, RectRef, Insets, Length
@@ -86,6 +140,7 @@ alpha。可用 `ExportRegion.tight().include(ref)` 保留实际分配框，
 alpha 边界。留白不会重新露出已裁内容。`transparent=True` 移除真正的原生结构
 纸面，包括固定原生面板内的纸面；`matte=Color(...)` 给最终画面提供不透明底色。
 这些选择均不改原定稿，指定矩形也可以越出原视口。
+
 ### 尺寸与目的地
 
 Plot／Canvas 默认按内容推导尺寸。`width(600)` 指定完整外部 CSS 宽度并推导高度；
@@ -113,12 +168,12 @@ SVG 调用追加 `.svg`，PNG 调用追加 `.png`；只有原生最终文件名�
 
 每个使用中的文本角色有独立的类型化字体栈。默认顺序为 Noto Sans、Noto Sans CJK SC、
 DejaVu Sans、Liberation Sans、Arial、sans-serif。缺少可见字形或匹配候选集为空会报错，
-不能据此选择无关字体。工具不会下载或捆绑字体；被替换且未使用的旧角色不会要求旧字体。
+不能据此选择无关字体。请在渲染前安装所需字体；被替换且未使用的旧角色不会要求旧字体。
 
 构造函数验证与数据无关的不变量；准备阶段尽可能在字体工作前检查科学对齐、域及
 适用性。实际几何与文本适配使用选定字体和约束。算术、分配、I/O、字体及适配错误
 向外传播，不会转到另一个绘图器或减少内容重试。确定性依赖相同来源、配置、依赖版本
 和字体环境，不保证跨版本、操作系统或字体安装的字节一致性。
 
-PDF 及报告生成仍由应用负责。[图库](#gallery)会在适用时链接同一示例的轮廓和保留
+[图库](#gallery)会在适用时链接同一示例的轮廓和保留
 文字输出，不维护完整图形的黄金哈希或自动面板坐标。

@@ -566,6 +566,12 @@ formatter again.
 
 ### Swatches
 
+To choose three colors, use `QualitativePalette.named("tableau10").sample(3).colors`.
+Other names are `okabe_ito`, `seaborn:deep`, `seaborn:muted`, `seaborn:pastel`
+and `seaborn:colorblind`. Sampling a fixed palette requires enough entries
+for all categories. `hls(n)` and `husl(n)` both default to `hue=0.0`,
+`saturation=0.7` and `lightness=0.55`.
+
 For a strip of adjacent colors, pass a `QualitativePalette` or an ordered
 sequence of colors. Omit `labels` for a plain strip, or supply one string
 or `Text` per color. The optional `title` accepts `str` or `Text`.
@@ -1021,7 +1027,9 @@ book = Pages([out, bar(192)])
 book.save_with("plates.tex", "pictex")
 ```
 
-For RGB, also load `xcolor` and pass `mode="color_package"` to
+A multi-picture file contains consecutive pictures. Insert any page breaks
+in the calling document. For RGB or white overpainting, load `xcolor`
+and pass `mode="color_package"` to
 `save_with`, `encode` or `write_to`. The default is `mode="pure"`.
 Labels use the document font; printable ASCII such as `%_#` is escaped
 automatically. Image assets, partial opacity and rotated text fail with
@@ -1204,10 +1212,14 @@ Pages([out, b]).ps("papers.ps")
 ```
 
 EPS accepts one figure. PS preserves page order and individual sizes.
-If your book has bookmarks, export PDF or call `clear_bookmarks()` first.
+`book.clear_bookmarks()` removes all bookmarks from the same Python object.
+Save the bookmarked PDF first, or create a separate `Pages` for PS.
 Both outline text by default. Use `text="embedded"` for Type 3 fonts
 when the font permits printable subsets. Embedding fails if glyphs
-require rasterization.
+require rasterization. Mixed graphics sample transparent regions at 300 DPI
+by default. Supply an opaque `matte` when the background behind a translucent
+mark is unknown. Use `graphics="vector_only"` without `raster_dpi` to reject
+local sampling.
 
 ### Share a single offline page
 
@@ -1234,11 +1246,14 @@ art.add(red.transform("figure_px").stroke(False).opacity(0.5), name="Highlight")
 art.save_with("highlight.psd", "psd", layers="native", dpi=300)
 ```
 
+At 300 DPI, the 240 × 120 CSS pixel drawing becomes 750 × 375 pixels.
+Omit `dpi` to keep the original dimensions. Both modes default to
+`compression="rle"` (lossless PackBits).
+
 The layers contain pixels, including rasterized labels. For a flat
 handoff, the default `layers="merged"` preserves transparency in one
 layer. Choose that mode for an imported bitmap or a scene that needs
-filters or a non-normal blend. Both modes use lossless compression;
-`compression="none"` turns it off.
+filters or a non-normal blend. Use `compression="none"` to disable compression.
 
 ### Put an SVG in a web page
 

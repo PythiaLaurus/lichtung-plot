@@ -726,7 +726,11 @@ interior mixtures of two zero-alpha endpoints. HLS `desaturate` and `saturate`
 preserve exact paint alpha.
 
 `QualitativePalette` adds `hls`, `husl`, `named`, and capacity-respecting
-`sample(n)`. `SequentialGradient` and `DivergingGradient` retain optional
+`sample(n)`. The named palettes are `tableau10`, `okabe_ito`, `seaborn:deep`,
+`seaborn:muted`, `seaborn:pastel`, and `seaborn:colorblind`. In Python,
+`hls(n)` and `husl(n)` default to `hue=0.0`, `saturation=0.7`, and `lightness=0.55`.
+
+`SequentialGradient` and `DivergingGradient` retain optional
 working `space`, `hue_direction`, and `gamut` (plus `cyclic` on sequential
 gradients), with `at(t)`, `sample(n)` (inclusive endpoints for non-cyclic;
 half-open for cyclic), `reversed()`, `truncated(lo, hi)` (retaining all interior

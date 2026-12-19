@@ -1625,7 +1625,8 @@ several entries with the same destination. Its Unicode titles use the
 current logical text, including applicable mathematical descriptions.
 A bookmark does not require embedded fonts or document properties.
 A device must explicitly support bookmarks to receive a book with entries.
-Call `clear_bookmarks()` to publish a copy without the directory.
+In Rust, `book.clone().clear_bookmarks()` keeps the original book intact.
+Python's `book.clear_bookmarks()` mutates and returns that book.
 
 ### Reading order and labelled graphics
 
