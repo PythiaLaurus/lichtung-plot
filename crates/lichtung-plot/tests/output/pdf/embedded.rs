@@ -278,3 +278,30 @@ fn reordered_runs_cannot_cross_distinct_paints_during_embedding() -> Result<()> 
         .render()?;
     rejected_second_page(&label("ok", false)?, &out, "paint scopes")
 }
+
+#[test]
+fn rtl_label_keeps_the_sign_and_digits_in_one_selectable_value() -> Result<()> {
+    if !has_dejavu()? {
+        return Ok(());
+    }
+    let theme = Theme::publication()
+        .customize()
+        .font_stack(FontStack::new([FontFamily::named("DejaVu Sans")?])?)?
+        .build()?;
+    let out = Plot::drawing()
+        .size(480, 128)
+        .theme(theme)
+        .add(Element::text("سلام −12.5 kg").at((210., 60.), Transform2D::figure_px())?)?
+        .render()?;
+    for tagged in [false, true] {
+        let pdf = out.encode(embedded().tagged(tagged))?;
+        let body = String::from_utf8_lossy(&pdf);
+        assert_eq!(body.matches("/ActualText ").count(), 2);
+        assert!(body
+            .to_ascii_uppercase()
+            .contains("/ACTUALTEXT <FEFF221200310032002E0035>"));
+        assert_eq!(body.matches("] TJ\n").count(), 2);
+        assert!(!body.contains("3 Tr"));
+    }
+    Ok(())
+}

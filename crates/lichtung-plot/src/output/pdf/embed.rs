@@ -1,6 +1,7 @@
 //! Assign codes as visible glyphs are emitted. Finalize each face only
 //! after all pages and isolated groups have contributed their glyphs.
 mod font;
+mod word;
 
 use super::{
     numbers,
@@ -143,55 +144,23 @@ impl Fonts {
         reserve_source(&mut runs, items.len())?;
         let mut replacement = String::new();
         for item in items {
-            let PublicationItem::GlyphRun {
-                font,
-                glyphs,
-                source,
-                span,
-                font_size,
-                layer,
-                bidi_level,
-                construction_part,
-                ..
-            } = item
-            else {
-                unreachable!()
-            };
-            let context = format!(
-                "PDF text=embedded, layer {}, face {:02x?}#{}, source bytes {}..{}",
-                layer.unwrap_or("<unnamed>"),
-                &font.file_digest()[..6],
-                font.face_index(),
-                span.start,
-                span.end
-            );
-            let run = Run {
-                glyphs,
-                source,
-                span: span.clone(),
-                size: *font_size,
-                rtl: *bidi_level % 2 == 1,
-                assembly: *construction_part,
-            };
-            let clusters = run.clusters().map_err(|e| e.with_prefix(&context))?;
+            let mut current = PreparedRun::new(item)?;
             if items.len() > 1 {
                 replacement
-                    .try_reserve(span.len())
-                    .map_err(|e| Error::Render(format!("{context}: {e}").into()))?;
-                for cluster in &clusters {
+                    .try_reserve(current.run.span.len())
+                    .map_err(|e| Error::Render(format!("{}: {e}", current.context).into()))?;
+                for cluster in &current.clusters {
                     replacement.push_str(&cluster.text);
                 }
             }
-            let mut current = PreparedRun {
-                font,
-                run,
-                clusters,
-                context,
-            };
             if let Some(previous) = runs.last_mut() {
                 current.join_sign(previous)?;
             }
             runs.push(current);
+        }
+        let separate = word::separate_value(&runs);
+        if separate {
+            replacement.clear();
         }
         // A reader can otherwise recompute visual order from the origins
         // and move a number ahead of its label. Mark the contiguous bidi
@@ -203,12 +172,15 @@ impl Fonts {
                 .properties()
                 .actual_text(TextStr(&replacement));
         }
-        for PreparedRun {
-            font,
-            run,
-            clusters,
-            context,
-        } in runs
+        for (
+            index,
+            PreparedRun {
+                font,
+                run,
+                clusters,
+                context,
+            },
+        ) in runs.into_iter().enumerate()
         {
             (|| {
                 if clusters.is_empty() {
@@ -224,7 +196,7 @@ impl Fonts {
                         format!("page {page}: {context}"),
                     )?),
                 };
-                let output = TextOutput {
+                let mut output = TextOutput {
                     used,
                     face: &face,
                     stream,
@@ -232,7 +204,10 @@ impl Fonts {
                     next,
                     mark: replacement.is_empty(),
                 };
-                run.show(output, &clusters)
+                if separate && index < 2 {
+                    return run.show_value(&mut output, &clusters);
+                }
+                run.show(&mut output, &clusters)
             })()
             .map_err(|e: Error| e.with_prefix(&context))?;
         }
@@ -250,7 +225,47 @@ struct PreparedRun<'a> {
     context: String,
 }
 
-impl PreparedRun<'_> {
+impl<'a> PreparedRun<'a> {
+    fn new(item: &'a PublicationItem<'a>) -> Result<Self> {
+        let PublicationItem::GlyphRun {
+            font,
+            glyphs,
+            source,
+            span,
+            font_size,
+            layer,
+            bidi_level,
+            construction_part,
+            ..
+        } = item
+        else {
+            unreachable!()
+        };
+        let context = format!(
+            "PDF text=embedded, layer {}, face {:02x?}#{}, source bytes {}..{}",
+            layer.unwrap_or("<unnamed>"),
+            &font.file_digest()[..6],
+            font.face_index(),
+            span.start,
+            span.end
+        );
+        let run = Run {
+            glyphs,
+            source,
+            span: span.clone(),
+            size: *font_size,
+            rtl: *bidi_level % 2 == 1,
+            assembly: *construction_part,
+        };
+        let clusters = run.clusters().map_err(|e| e.with_prefix(&context))?;
+        Ok(Self {
+            font,
+            run,
+            clusters,
+            context,
+        })
+    }
+
     // A sign resolved into an odd level before an even-level number is
     // physically to its right. Keep that uninterrupted visual sequence
     // inside the replacement span, so readers do not infer a line break
@@ -295,7 +310,7 @@ struct TextOutput<'a, 'b> {
 }
 
 impl<'a> Run<'a> {
-    fn show(&self, output: TextOutput<'_, '_>, clusters: &[Cluster<'_>]) -> Result<()> {
+    fn show(&self, output: &mut TextOutput<'_, '_>, clusters: &[Cluster<'_>]) -> Result<()> {
         let TextOutput {
             used,
             face,
@@ -313,12 +328,12 @@ impl<'a> Run<'a> {
         stream.content.begin_text();
         for segment in clusters.chunk_by(|a, b| a.reverse == b.reverse) {
             let reverse = segment[0].reverse;
-            if reverse && mark {
+            if reverse && *mark {
                 stream.content.begin_marked_content(Name(b"ReversedChars"));
             }
             for cluster in segment {
                 let text = cluster.text.as_ref();
-                let multiple = mark && cluster.glyphs.len() > 1;
+                let multiple = *mark && cluster.glyphs.len() > 1;
                 if multiple {
                     stream
                         .content
@@ -364,7 +379,7 @@ impl<'a> Run<'a> {
                         stream.use_font(id, self.size)?;
                         active = Some(id);
                     }
-                    let matrix = design.then(glyph.transform)?.then(transform)?;
+                    let matrix = design.then(glyph.transform)?.then(*transform)?;
                     stream.content.op("Tm").operands(numbers(matrix.coeffs())?);
                     stream.content.show(Str(&code.to_be_bytes()));
                 }
@@ -372,7 +387,7 @@ impl<'a> Run<'a> {
                     stream.content.end_marked_content();
                 }
             }
-            if reverse && mark {
+            if reverse && *mark {
                 stream.content.end_marked_content();
             }
         }

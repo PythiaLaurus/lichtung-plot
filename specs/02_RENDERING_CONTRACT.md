@@ -1620,6 +1620,8 @@ the text.
 
 Variable TrueType and variable CFF2 faces with complete instance data
 produce static TrueType subsets, including at the default location.
+The retained `fvar` axes must be readable. Variable TrueType needs
+`gvar` for its outlines. CFF2 needs `HVAR` for horizontal advances.
 Font permissions apply to the retained file and selected face before
 conversion. Only a permitted standalone static TrueType face can be
 embedded whole when subsetting is forbidden.
@@ -1630,12 +1632,15 @@ paint scope, publish runs in logical order at their frozen positions.
 Readers apply bidi to visually ordered RTL letters, including those in
 a ligature. Keep signs, numbers, units and scripts in source order. Use
 `ReversedChars` for visual RTL segments and `ActualText` for a continuous
-mixed-direction sequence or a multi-glyph cluster. A substitution need
-not have a one-to-one character map. A cluster without independently
-mapped components owns its text once. A complete OpenType MATH assembly
-retains every visible part and maps once to its original scalar, including
-when the selected display glyph was mirrored. Neither accessibility
-descriptions nor source markup supply extra selectable characters.
+mixed-direction sequence or a multi-glyph cluster. Keep a simple RTL
+label and its signed value in separate selectable spans. A horizontal
+word can use `TJ` adjustments derived from the frozen origins and the
+font widths. A substitution need not have a one-to-one character map.
+A cluster without independently mapped components owns its text once.
+A complete OpenType MATH assembly retains every visible part and maps
+once to its original scalar, including when the selected display glyph
+was mirrored. Neither accessibility descriptions nor source markup
+supply extra selectable characters.
 
 Invalid or incomplete source spans, broken assemblies, reordering across
 incompatible paint scopes, missing or inconsistent variation data,
