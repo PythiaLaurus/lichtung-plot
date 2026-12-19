@@ -51,3 +51,21 @@ def test_calendar_policy_validation() -> None:
         TimeTicks.calendar("minute", nonexistent="later")
     with pytest.raises(TypeError):
         TimeTicks.calendar("day", ambiguous=1)
+
+
+def test_week_anchor_selects_weekday_and_survives_a_recipe(tmp_path) -> None:
+    sunday = date(2024, 1, 7)
+    base = TimeTicks.calendar("week", step=2)
+    ticks = base.with_week_anchor(sunday)
+    assert base.week_anchor is None and ticks.week_anchor == sunday
+    assert TimeTicks.calendar("week", week_anchor=sunday).week_anchor == sunday
+    dates = [date(2024, 1, 1), date(2024, 1, 31)]
+    plot = lp.line(x=dates, y=[0., 1.]).x_limits(*dates).x_tick_generation(ticks)
+    path = tmp_path / "weeks.toml"
+    plot.get_recipe().write(path)
+    rebuilt = Recipe.read(path).build({"x": dates, "y": [0., 1.]})
+    assert rebuilt.get_x_tick_generation().week_anchor == sunday
+    with pytest.raises(lp.DataError, match="week_anchor"):
+        TimeTicks.calendar("day", week_anchor=sunday)
+    with pytest.raises(TypeError):
+        base.with_week_anchor("2024-01-07")

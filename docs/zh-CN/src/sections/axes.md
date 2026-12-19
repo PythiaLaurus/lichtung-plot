@@ -200,6 +200,13 @@ time_generation = { kind = "calendar", unit = "minute", step = 15, zone = "Ameri
 `next_valid` 取当天跳空结束后的首个有效时刻，即使午夜只跳过 15 分钟也能对齐。
 整日不存在时跳过该日，重合的刻度只计一次。要按 UTC 等间隔排列，请用 `elapsed`。
 
+**每周与每两周。** 默认从窗口下界所在周的周一起算。若希望平移窗口后仍在同一组
+隔周周日显示刻度，指定其中一个周日：`TimeTicks.calendar("week", step=2,
+week_anchor=date(2024, 1, 7))`。Rust 写法是
+`TimeTicks::calendar(CalendarUnit::Week).step(2)?.week_anchor(Date::new(2024, 1, 7)?)?`。
+周刻度配方可写 `week_anchor = "2024-01-07"`。刻度从该本地日期向前、向后排列，
+遇到时钟跳变仍按本地日期对齐。
+
 **精确位置。** 使用带类型的日期或瞬间，ndarray 和 Polars 折线图也一样。
 单凭整数不会推断时间轴。投影使用精确整数差。格式器读取 `automatic`、`calendar`、
 `elapsed` 或 `function` 生成的有序刻度，不移动指定位置。例如，回调若返回纽约

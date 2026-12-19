@@ -226,6 +226,14 @@ time on the same date, even if midnight advances by only 15 minutes.
 A skipped date contributes no tick, and coincident ticks count once.
 Use `elapsed` for constant spacing in UTC.
 
+**Weeks and fortnights.** By default the sequence starts on the Monday
+of the week containing the lower bound. To keep alternate Sundays fixed
+when panning, choose one known Sunday: `TimeTicks.calendar("week", step=2,
+week_anchor=date(2024, 1, 7))`. The Rust equivalent is
+`TimeTicks::calendar(CalendarUnit::Week).step(2)?.week_anchor(Date::new(2024, 1, 7)?)?`.
+Set `week_anchor = "2024-01-07"` in a weekly recipe. Ticks extend both
+ways from that local date, including across clock changes.
+
 **Exact positions.** Use typed dates or instants, including on ndarray and
 Polars lines. Integers alone do not select a time axis. Projection uses exact
 integer differences. The formatter reads the ordered ticks from `automatic`,

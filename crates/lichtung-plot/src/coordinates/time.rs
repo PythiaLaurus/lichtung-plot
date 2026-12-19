@@ -386,7 +386,7 @@ pub enum CalendarUnit {
     Quarter,
     /// Calendar months.
     Month,
-    /// Calendar weeks (7 days, Monday aligned).
+    /// Calendar weeks (7 days, Monday aligned unless [`TimeTicks::week_anchor`] is set).
     Week,
     /// Calendar days.
     Day,
@@ -1173,6 +1173,34 @@ impl TimeTicks {
         Ok(self)
     }
 
+    /// Align week ticks to a fixed local date, extending the sequence in both
+    /// directions by `7 * step` days. For example, anchor a fortnightly schedule
+    /// to a particular Sunday. Without an anchor the sequence starts with the
+    /// Monday of the week containing the lower window bound.
+    pub fn week_anchor(mut self, date: Date) -> Result<Self> {
+        let TimeTickKind::Calendar {
+            unit: CalendarUnit::Week,
+            policy,
+            ..
+        } = &mut self.kind
+        else {
+            return Err(Error::Data(
+                "week_anchor requires calendar week ticks".into(),
+            ));
+        };
+        policy.week_anchor = Some(date);
+        Ok(self)
+    }
+
+    /// Explicit weekly alignment date, if any.
+    #[must_use]
+    pub const fn get_week_anchor(&self) -> Option<Date> {
+        match self.kind {
+            TimeTickKind::Calendar { policy, .. } => policy.week_anchor,
+            _ => None,
+        }
+    }
+
     /// Override the display timezone used by both locator and formatter on instant axes.
     pub fn zone(mut self, zone: TimeZone) -> Result<Self> {
         zone.resolve_zone()?;
@@ -1303,6 +1331,10 @@ impl TimeTicks {
                 round.observe_count(*step as usize)?;
                 round.observe_count(policy.ambiguous as usize)?;
                 round.observe_count(policy.nonexistent as usize)?;
+                round.observe_count(usize::from(policy.week_anchor.is_some()))?;
+                if let Some(anchor) = policy.week_anchor {
+                    round.observe_string(&anchor.to_string())?;
+                }
             }
             TimeTickKind::Elapsed(duration) => {
                 round.observe_count(2)?;
@@ -1408,9 +1440,15 @@ impl TimeTicks {
                 "step": { "type": "integer", "minimum": 1, "maximum": u32::MAX },
                 "ambiguous": { "enum": ["both", "earlier", "later", "error"] },
                 "nonexistent": { "enum": ["skip", "next_valid", "error"] },
+                "week_anchor": { "type": "string", "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$" },
                 "elapsed_ns": { "type": "string", "pattern": "^[1-9][0-9]*$" },
                 "zone": zone_schema,
                 "format": TimeFormat::schema()
+            },
+            "dependentSchemas": {
+                "week_anchor": {"required": ["kind", "unit"], "properties": {
+                    "kind": {"const": "calendar"}, "unit": {"const": "week"}
+                }}
             },
             "if": {"anyOf": [{"required": ["ambiguous"]}, {"required": ["nonexistent"]}]},
             "then": {"required": ["kind", "unit"], "properties": {"kind": {"const": "calendar"}}}
@@ -1428,6 +1466,9 @@ impl TimeTicks {
                 table.insert("unit", toml_edit::Value::from(unit.as_str()));
                 if *step != 1 {
                     table.insert("step", toml_edit::Value::from(i64::from(*step)));
+                }
+                if let Some(anchor) = policy.week_anchor {
+                    table.insert("week_anchor", toml_edit::Value::from(anchor.to_string()));
                 }
                 let defaults = CalendarPolicy::for_unit(*unit);
                 if policy.ambiguous != defaults.ambiguous {
@@ -1492,6 +1533,12 @@ impl TimeTicks {
                 .map_err(|_| Error::Data("calendar tick step out of range".into()))?;
             ticks = ticks.step(step)?;
         }
+        if let Some(item) = table.get("week_anchor") {
+            let text = item
+                .as_str()
+                .ok_or_else(|| Error::Data("calendar week_anchor must be a date string".into()))?;
+            ticks = ticks.week_anchor(calendar::parse_week_anchor(text)?)?;
+        }
         if let Some(item) = table.get("ambiguous") {
             let name = item
                 .as_str()
@@ -1522,6 +1569,7 @@ impl TimeTicks {
                     | "format"
                     | "ambiguous"
                     | "nonexistent"
+                    | "week_anchor"
             ) {
                 return Err(Error::Data(
                     format!("unknown time tick generation field {key:?}").into(),
@@ -1533,12 +1581,14 @@ impl TimeTicks {
                 .as_str()
                 .ok_or_else(|| Error::Data("time tick kind must be a string".into()))
         })?;
-        if kind != "calendar"
-            && (table.contains_key("ambiguous") || table.contains_key("nonexistent"))
-        {
-            return Err(Error::Data(
-                "ambiguous and nonexistent apply only to calendar time ticks".into(),
-            ));
+        if kind != "calendar" {
+            for key in ["ambiguous", "nonexistent", "week_anchor"] {
+                if table.contains_key(key) {
+                    return Err(Error::Data(
+                        format!("{key} applies only to calendar time ticks").into(),
+                    ));
+                }
+            }
         }
         let mut ticks = match kind {
             "automatic" => {

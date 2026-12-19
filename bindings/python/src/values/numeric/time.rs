@@ -14,7 +14,9 @@ use pyo3::types::{PyBool, PyDict, PyMapping, PyMappingProxy, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
 use super::{callbacks, cleared, native_error, CallbackRoots};
-use crate::values::data::{axis_value_object, temporal_duration, PyDuration, PyTimeZone};
+use crate::values::data::{
+    axis_value_object, date_object, temporal_date, temporal_duration, PyDuration, PyTimeZone,
+};
 
 fn parse_calendar_unit(unit: &str) -> PyResult<core::coordinates::CalendarUnit> {
     match unit {
@@ -379,12 +381,13 @@ impl PyTimeTicks {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (unit, *, step=1, ambiguous="both", nonexistent=None, zone=None, format=None))]
+    #[pyo3(signature = (unit, *, step=1, ambiguous="both", nonexistent=None, week_anchor=None, zone=None, format=None))]
     fn calendar(
         unit: &str,
         #[pyo3(from_py_with = crate::input::numeric_argument)] step: u32,
         ambiguous: &str,
         nonexistent: Option<&str>,
+        week_anchor: Option<&Bound<'_, PyAny>>,
         zone: Option<PyRef<'_, PyTimeZone>>,
         format: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
@@ -393,6 +396,11 @@ impl PyTimeTicks {
             .step(step)
             .and_then(|ticks| ticks.ambiguous(CalendarAmbiguous::parse(ambiguous)?))
             .map_err(native_error)?;
+        if let Some(anchor) = week_anchor {
+            native = native
+                .week_anchor(temporal_date(anchor)?)
+                .map_err(native_error)?;
+        }
         if let Some(name) = nonexistent {
             native = native
                 .nonexistent(CalendarNonexistent::parse(name).map_err(native_error)?)
@@ -456,6 +464,16 @@ impl PyTimeTicks {
         ))
     }
 
+    fn with_week_anchor(slf: &Bound<'_, Self>, week_anchor: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (native, roots) = slf.try_borrow()?.snapshot(slf.py())?;
+        Ok(Self::from_parts(
+            native
+                .week_anchor(temporal_date(week_anchor)?)
+                .map_err(native_error)?,
+            roots,
+        ))
+    }
+
     fn with_zone(&self, py: Python<'_>, zone: &PyTimeZone) -> PyResult<Self> {
         let (native, roots) = self.snapshot(py)?;
         Ok(Self {
@@ -509,6 +527,14 @@ impl PyTimeTicks {
             .live_native(py)?
             .get_nonexistent()
             .map(CalendarNonexistent::as_str))
+    }
+
+    #[getter]
+    fn week_anchor(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.live_native(py)?
+            .get_week_anchor()
+            .map(|d| date_object(py, d))
+            .transpose()
     }
 
     #[getter]

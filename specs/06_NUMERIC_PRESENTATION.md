@@ -576,6 +576,13 @@ locator; full recipes retain them, style recipes leave them alone.
   once. `error` rejects a missing reading when the transition into valid
   time is in view. These choices never change source timestamp resolution.
 
+Weekly ticks start on the Monday of the opening local week by default.
+An optional `week_anchor` (Rust `Date`, Python `datetime.date`, canonical
+Gregorian date string in recipes) fixes weekday and phase: use every local
+date `anchor + k × 7 × step` days for any signed integer `k`. Clip only after
+resolving the actual instants. Reject `week_anchor` on other locators and
+units. Date axes use the same schedule directly in Gregorian days.
+
 Select one `TimeGranularity` for the set: `Year`, `Month`, `Day`, `Hour`,
 `Minute`, `Second` or `Subsecond` (lowercase keys in Python and recipes).
 The calendar unit sets a minimum precision, with Quarter mapped to Month and

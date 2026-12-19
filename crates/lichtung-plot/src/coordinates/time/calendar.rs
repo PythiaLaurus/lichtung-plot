@@ -91,12 +91,23 @@ impl CalendarNonexistent {
 pub(super) struct CalendarPolicy {
     pub(super) ambiguous: CalendarAmbiguous,
     pub(super) nonexistent: CalendarNonexistent,
+    pub(super) week_anchor: Option<Date>,
 }
 
 impl CalendarPolicy {
+    // The historical default starts the sequence on the Monday of the
+    // opening week. A fixed anchor selects both weekday and phase.
+    fn week_start(self, opening: i64) -> i64 {
+        self.week_anchor.map_or_else(
+            || opening - (opening + 3).rem_euclid(7),
+            Date::days_since_epoch,
+        )
+    }
+
     pub(super) const fn for_unit(unit: CalendarUnit) -> Self {
         Self {
             ambiguous: CalendarAmbiguous::Both,
+            week_anchor: None,
             nonexistent: match unit {
                 CalendarUnit::Hour | CalendarUnit::Minute | CalendarUnit::Second => {
                     CalendarNonexistent::Skip
@@ -159,9 +170,14 @@ impl CalendarPolicy {
         match kind {
             TemporalKind::Date => {
                 let lo = day_number(lo)?;
-                visit_dates(lo, day_number(hi)?, lo, unit, step, |day| {
-                    out.insert(i128::from(day))
-                })?;
+                visit_dates(
+                    lo,
+                    day_number(hi)?,
+                    self.week_start(lo),
+                    unit,
+                    step,
+                    |day| out.insert(i128::from(day)),
+                )?;
             }
             TemporalKind::Instant => {
                 let zone = zone.unwrap_or(&TimeZone::utc()).resolve_zone()?;
@@ -199,8 +215,7 @@ fn visit_dates(
         CalendarUnit::Year => (month(lo)?, month(hi)?, 0, step * 12),
         CalendarUnit::Quarter => (month(lo)?, month(hi)?, 0, step * 3),
         CalendarUnit::Month => (month(lo)?, month(hi)?, 0, step),
-        // Preserve the Monday of the window's opening week as the first week.
-        CalendarUnit::Week => (lo, hi, anchor - (anchor + 3).rem_euclid(7), step * 7),
+        CalendarUnit::Week => (lo, hi, anchor, step * 7),
         CalendarUnit::Day => (lo, hi, 0, step),
         _ => return Err(Error::Data("sub-day calendar unit invalid for date".into())),
     };
@@ -288,7 +303,7 @@ fn visit_instants(
             return visit_dates(
                 lo.div_euclid(DAY),
                 hi.div_euclid(DAY),
-                anchor.div_euclid(DAY),
+                out.policy.week_start(anchor.div_euclid(DAY)),
                 unit,
                 step,
                 |day| resolve(out, zone, day * DAY).map(|_| ()),
@@ -368,4 +383,29 @@ fn resolve(out: &mut Positions, zone: ResolvedZone, seconds: i64) -> Result<Opti
         }
     }
     Ok(None)
+}
+
+// Chrono's date parser has a narrower range than the axis Date type.
+pub(super) fn parse_week_anchor(value: &str) -> Result<Date> {
+    let invalid = || {
+        Error::Data(format!("invalid calendar week_anchor {value:?}; expected YYYY-MM-DD").into())
+    };
+    let mut parts = value.rsplitn(3, '-');
+    let day = parts
+        .next()
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(invalid)?;
+    let month = parts
+        .next()
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(invalid)?;
+    let year = parts
+        .next()
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(invalid)?;
+    let date = Date::new(year, month, day).map_err(|_| invalid())?;
+    if date.to_string() != value {
+        return Err(invalid());
+    }
+    Ok(date)
 }

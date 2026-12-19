@@ -356,3 +356,57 @@ fn calendar_recipe_preserves_choices_and_rejects_unrelated_locators() -> Result<
     }
     Ok(())
 }
+
+#[test]
+fn calendar_week_anchor_pins_weekday_and_multiweek_phase_in_both_directions() -> Result<()> {
+    let day = |d| Date::new(2024, 1, d).unwrap();
+    let raw = |d| i128::from(day(d).days_since_epoch());
+    let dates = |lo, ticks: &TimeTicks| -> Result<Vec<i128>> {
+        let axis = PreparedTemporalAxis::new(
+            TemporalKind::Date,
+            None,
+            Some((raw(lo), raw(31))),
+            None,
+            None,
+        )?;
+        Ok(axis.fixed_positions(Some(ticks))?.unwrap())
+    };
+    let default = TimeTicks::calendar(CalendarUnit::Week).step(2)?;
+    assert_eq!(dates(1, &default)?, [raw(1), raw(15), raw(29)]);
+    assert_eq!(dates(8, &default)?, [raw(8), raw(22)]);
+    let anchored = default.week_anchor(day(21))?;
+    assert_eq!(dates(1, &anchored)?, [raw(7), raw(21)]);
+    assert_eq!(dates(8, &anchored)?, [raw(21)]);
+    assert_eq!(anchored.get_week_anchor(), Some(day(21)));
+    assert_eq!(
+        TimeTicks::from_recipe_value(&toml_edit::Item::Value(anchored.recipe_value()?))?,
+        anchored
+    );
+    let zoned = positions(
+        "America/New_York",
+        "2024-03-03T04:59:00Z",
+        "2024-03-17T04:01:00Z",
+        &TimeTicks::calendar(CalendarUnit::Week)
+            .step(2)?
+            .week_anchor(Date::new(2024, 3, 3)?)?,
+    )?;
+    assert_eq!(
+        zoned,
+        [utc("2024-03-03T05:00:00Z"), utc("2024-03-17T04:00:00Z")]
+    );
+    for invalid in [
+        "kind='calendar', unit='day', week_anchor='2024-01-01'",
+        "kind='calendar', unit='week', week_anchor='2024-02-30'",
+        "kind='calendar', unit='week', week_anchor='2024-1-7'",
+        "kind='automatic', week_anchor='2024-01-01'",
+    ] {
+        let doc = format!("ticks = {{ {invalid} }}")
+            .parse::<toml_edit::DocumentMut>()
+            .unwrap();
+        assert!(
+            TimeTicks::from_recipe_value(&doc["ticks"]).is_err(),
+            "{invalid}"
+        );
+    }
+    Ok(())
+}
