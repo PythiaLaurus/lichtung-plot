@@ -346,3 +346,25 @@ def test_static_gif_requires_an_explicit_decision_for_partial_alpha(tmp_path):
         out.encode("gif", matte=lp.Color(0, 0, 0), **settings)
     with pytest.raises(lp.DataError):
         out.encode("gif", dpi=96)
+
+
+def test_postscript_distinguishes_documents_and_encapsulated_figures(tmp_path):
+    from lichtung_plot.output import Pages
+
+    a = lp.Drawing().size(96, 144).title("A")
+    b = lp.Drawing().size(144, 96).title("B")
+    out = a.eps(tmp_path / "plate", text="embedded")
+    eps = (tmp_path / "plate.eps").read_bytes()
+    assert eps == out.encode("eps", text="embedded")
+    assert b"EPSF" in eps.splitlines()[0]
+    assert b"%%BoundingBox: 0 0 72 108" in eps
+    book = Pages([out, b, out])
+    stream = io.BytesIO()
+    book.write_to(stream, "ps", graphics="vector_only")
+    book.ps(tmp_path / "papers.ps", graphics="vector_only")
+    raw = stream.getvalue()
+    assert raw == (tmp_path / "papers.ps").read_bytes()
+    assert raw.count(b"%%Page: ") == 3
+    with pytest.raises(lp.DataError):
+        book.save_with(tmp_path / "invalid", "eps")
+    assert not (tmp_path / "invalid.eps").exists()

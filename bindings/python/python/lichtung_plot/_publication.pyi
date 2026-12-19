@@ -53,6 +53,20 @@ class _SinglePublication:
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> Output: ...
+    def ps(
+        self, path: _Path, *, text: Literal["outline", "embedded"] | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> Output: ...
+    def eps(
+        self, path: _Path, *, text: Literal["outline", "embedded"] | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> Output: ...
     def pdf(
         self, path: _Path, *, text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None, tagged: bool | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
@@ -89,6 +103,14 @@ class _SinglePublication:
     @overload
     def save_with(
         self, path: _Path, format: Literal["pict"], *,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["ps","eps"], *,
+        text: Literal["outline", "embedded"] | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
@@ -209,6 +231,14 @@ class _SinglePublication:
     ) -> bytes: ...
     @overload
     def encode(
+        self, format: Literal["ps","eps"], *,
+        text: Literal["outline", "embedded"] | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
         self, format: Literal["pdf"], *,
         text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None, tagged: bool | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
@@ -317,6 +347,14 @@ class _SinglePublication:
     @overload
     def write_to(
         self, writer: BinaryWriter, format: Literal["pict"], *,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["ps","eps"], *,
+        text: Literal["outline", "embedded"] | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,

@@ -8,7 +8,7 @@ use lichtung_plot::{
     },
     layout::{Anchor, PlacePoint, Rect},
     output::{
-        BmpOptions, Format, GifDither, GifOptions, GifPalette, Graphics, JpegOptions, PdfText,
+        BmpOptions, Format, GifDither, GifOptions, GifPalette, Graphics, JpegOptions,
         PngCompression, PngSizing, PpmOptions, PpmTransfer, SgiCompression, SgiOptions,
         TiffCompression, TiffOptions, WebpOptions,
     },
@@ -38,7 +38,7 @@ Image sampling:
   --image-rendering MODE   auto (default), crisp-edges
 
 Whole-image options:
-  -o, --output PATH         Required .svg, .svgz/.svg.gz, .pdf, .pict, .png, .jpg/.jpeg,
+  -o, --output PATH         Required .svg, .svgz/.svg.gz, .pdf, .ps, .eps, .pict, .png, .jpg/.jpeg,
                             .webp, .gif, .tif/.tiff, .bmp, .ppm, .sgi or .rgba/.raw
   --expand-canvas          Expand for actual visible overlay ink
   --preserve-text          SVG/SVGZ text instead of outlines
@@ -46,8 +46,8 @@ Whole-image options:
   --compression-level N    SVGZ gzip compression, 0 through 9
   --matte COLOR            Composite over opaque #RRGGBB before encoding
   --tagged                 Request PDF document structure
-  --text MODE              PDF glyphs: outline (default) or embedded
-  --graphics MODE          mixed or vector_only for SVG, SVGZ, PDF and PICT
+  --text MODE              PDF, PS or EPS glyphs: outline (default) or embedded
+  --graphics MODE          mixed or vector_only for SVG, SVGZ, PDF, PS, EPS and PICT
   --raster-dpi DPI         Local sampling density for mixed graphics
   --dpi DPI | --scale FACTOR | --output-width PX | --output-height PX
                             Choose one raster size (default 1x); DPI for PNG, BMP, JPEG, TIFF, WebP
@@ -204,7 +204,7 @@ struct Publication {
     svg: SvgSettings,
     matte: Option<OpaqueColor>,
     tagged: bool,
-    text: Option<PdfText>,
+    text: Option<String>,
     graphics: Option<Graphics>,
     raster_dpi: Option<f64>,
     expand_canvas: bool,
@@ -376,8 +376,11 @@ impl Publication {
         if self.tagged {
             format = format.tagged(true);
         }
-        if let Some(text) = self.text {
-            format = format.text(text);
+        if let Some(text) = &self.text {
+            format = match format.suffix() {
+                ".ps" | ".eps" => format.print_text(text.parse()?),
+                _ => format.text(text.parse()?),
+            };
         }
         if let Some(graphics) = self.graphics {
             format = format.graphics(graphics);

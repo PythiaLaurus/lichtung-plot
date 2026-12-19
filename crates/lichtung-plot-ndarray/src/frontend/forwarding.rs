@@ -1206,6 +1206,34 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         self.plot.gif_with_options(path, options)
     }
 
+    /// Write a PostScript figure with outlined text.
+    pub fn ps(&self, path: impl AsRef<Path>) -> crate::Result<Output> {
+        self.plot.ps(path)
+    }
+
+    /// Write a PostScript figure with explicit print options.
+    pub fn ps_with_options(
+        &self,
+        path: impl AsRef<Path>,
+        options: crate::output::PrintOptions,
+    ) -> crate::Result<Output> {
+        self.plot.ps_with_options(path, options)
+    }
+
+    /// Write a single-page EPS figure with outlined text.
+    pub fn eps(&self, path: impl AsRef<Path>) -> crate::Result<Output> {
+        self.plot.eps(path)
+    }
+
+    /// Write a single-page EPS figure with explicit print options.
+    pub fn eps_with_options(
+        &self,
+        path: impl AsRef<Path>,
+        options: crate::output::PrintOptions,
+    ) -> crate::Result<Output> {
+        self.plot.eps_with_options(path, options)
+    }
+
     /// Render an outlined PDF and return the frozen figure.
     pub fn pdf(&self, path: impl AsRef<Path>) -> crate::Result<Output> {
         self.plot.pdf(path)

@@ -1691,6 +1691,24 @@ boundaries, order and repetitions. A `creation_time` must represent a whole
 second in UTC years 0001 through 9999. Reject unrepresentable properties
 before writing; publication does not alter the frozen scene.
 
+### PostScript and encapsulated figures
+
+`Format::ps()` (`.ps`) and `Format::eps()` (`.eps`) emit Level 3
+PostScript (`application/postscript`). PS sets the page size for each
+sheet in order. EPS writes a single EPSF-3.0 figure without setting the
+printer page size. At 72 points per 96 CSS pixels, the high-resolution
+bounding box retains fractional dimensions; the integer box rounds
+the upper bounds up.
+
+Text defaults to outlines. `PrintText::Embedded` uses Type 3 glyph
+programs and requires printable subset permission. A run requiring
+rasterized glyphs fails in embedded mode.
+
+Mixed output composites affected regions with preceding marks at
+`raster_dpi` (default 300). Partial alpha or blending over an unknown
+background requires an opaque matte. Vector-only output rejects local
+compositing.
+
 ### QuickDraw pictures
 
 `Format::pict()` writes a standalone PICT v2 file (`.pict`, `image/x-pict`).

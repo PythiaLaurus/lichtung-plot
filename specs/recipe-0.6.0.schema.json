@@ -13436,6 +13436,74 @@
         {
           "additionalProperties": false,
           "properties": {
+            "compression": {
+              "const": false
+            },
+            "device": {
+              "const": "ps"
+            },
+            "graphics": {
+              "$ref": "#/$defs/Graphics"
+            },
+            "matte": {
+              "$ref": "#/$defs/Option_OpaqueColor"
+            },
+            "pad": {
+              "$ref": "#/$defs/Padding"
+            },
+            "raster_dpi": {
+              "$ref": "#/$defs/f64"
+            },
+            "region": {
+              "$ref": "#/$defs/ExportRegion"
+            },
+            "text": {
+              "$ref": "#/$defs/PrintText"
+            },
+            "transparent": {
+              "$ref": "#/$defs/bool"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "compression": {
+              "const": false
+            },
+            "device": {
+              "const": "eps"
+            },
+            "graphics": {
+              "$ref": "#/$defs/Graphics"
+            },
+            "matte": {
+              "$ref": "#/$defs/Option_OpaqueColor"
+            },
+            "pad": {
+              "$ref": "#/$defs/Padding"
+            },
+            "raster_dpi": {
+              "$ref": "#/$defs/f64"
+            },
+            "region": {
+              "$ref": "#/$defs/ExportRegion"
+            },
+            "text": {
+              "$ref": "#/$defs/PrintText"
+            },
+            "transparent": {
+              "$ref": "#/$defs/bool"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "comment": {
               "$ref": "#/$defs/String"
             },
@@ -63762,6 +63830,12 @@
         "srgb"
       ]
     },
+    "PrintText": {
+      "enum": [
+        "outline",
+        "embedded"
+      ]
+    },
     "ProseStyle": {
       "additionalProperties": false,
       "properties": {
@@ -70264,6 +70338,40 @@
                     },
                     "text": {
                       "$ref": "#/$defs/PdfText"
+                    },
+                    "transparent": {
+                      "$ref": "#/$defs/bool"
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "compression": {
+                      "const": false
+                    },
+                    "device": {
+                      "const": "ps"
+                    },
+                    "graphics": {
+                      "$ref": "#/$defs/Graphics"
+                    },
+                    "matte": {
+                      "$ref": "#/$defs/Option_OpaqueColor"
+                    },
+                    "pad": {
+                      "$ref": "#/$defs/Padding"
+                    },
+                    "raster_dpi": {
+                      "$ref": "#/$defs/f64"
+                    },
+                    "region": {
+                      "$ref": "#/$defs/ExportRegion"
+                    },
+                    "text": {
+                      "$ref": "#/$defs/PrintText"
                     },
                     "transparent": {
                       "$ref": "#/$defs/bool"

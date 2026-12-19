@@ -15,5 +15,6 @@ mod multiformat;
 mod operation;
 mod paths;
 mod pdf;
+mod postscript;
 mod regions;
 mod text_outline;

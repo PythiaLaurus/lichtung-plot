@@ -350,6 +350,15 @@ impl PyPages {
     }
 
     #[pyo3(signature=(path,**kwargs))]
+    fn ps(
+        slf: &Bound<'_, Self>,
+        path: std::path::PathBuf,
+        kwargs: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<()> {
+        Self::save_with(slf, path, PyString::new(slf.py(), "ps").as_any(), kwargs)
+    }
+
+    #[pyo3(signature=(path,**kwargs))]
     fn pdf(
         slf: &Bound<'_, Self>,
         path: std::path::PathBuf,

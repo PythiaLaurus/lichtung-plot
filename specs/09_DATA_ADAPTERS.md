@@ -3275,6 +3275,22 @@ declarations and their local path bases. Each ordinary use constructs
 its own native owner, while an intentionally shared binding is resolved
 once within one operation.
 
+Use `device="ps"` for PostScript or `device="eps"` for a single
+encapsulated figure in `output.image_options`. The suffixes `.ps` and
+`.eps` also select these devices. Both accept the vector `graphics` and
+`raster_dpi` options and `text="outline"` (default) or `text="embedded"`
+(`composite --text`). PDF metadata and tagging are unavailable.
+
+For example, add these tables to a plot recipe to reject local sampling:
+
+```toml
+[output]
+image = "figure.eps"
+
+[output.image_options]
+graphics = "vector_only"
+```
+
 ### Page collections
 
 `Pages` captures each complete figure at insertion. `Pages.get_recipe()`

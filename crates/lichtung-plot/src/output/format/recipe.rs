@@ -12,8 +12,8 @@ use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{
     continuous::quality, BmpDepth, Encoding, Format, Gif, GifDither, GifPalette, Graphics,
-    OpaqueColor, PdfText, PngCompression, PngSizing, Ppm, PpmEncoding, PpmTransfer, SgiCompression,
-    TiffCompression, Webp,
+    OpaqueColor, PdfText, PngCompression, PngSizing, Ppm, PpmEncoding, PpmTransfer, PrintText,
+    SgiCompression, TiffCompression, Webp,
 };
 
 choice!(GifDither {None=>"none", FloydSteinberg=>"floyd_steinberg"});
@@ -61,6 +61,7 @@ impl Codec for GifPalette {
 }
 
 choice!(TiffCompression {None=>"none",Deflate=>"deflate",Lzw=>"lzw"});
+choice!(PrintText {Outline=>"outline",Embedded=>"embedded"});
 choice!(PdfText {Outline=>"outline",Embedded=>"embedded"});
 choice!(Graphics {Mixed=>"mixed",VectorOnly=>"vector_only"});
 choice!(PpmEncoding {P3=>"p3",P6=>"p6"});
@@ -81,6 +82,7 @@ macro_rules! parse_choice {
 }
 
 parse_choice!(
+    PrintText,
     GifDither,
     GifPalette,
     Graphics,
@@ -130,7 +132,12 @@ fn device_fields(encoding: Encoding) -> Vec<grammar::Field> {
         });
     }
     match encoding {
-        Encoding::Svg | Encoding::Svgz | Encoding::Pdf | Encoding::Pict => {
+        Encoding::Svg
+        | Encoding::Svgz
+        | Encoding::Pdf
+        | Encoding::Pict
+        | Encoding::Ps
+        | Encoding::Eps => {
             fields.push(grammar::optional::<Graphics>("graphics"));
             fields.push(grammar::optional::<f64>("raster_dpi"));
             if matches!(encoding, Encoding::Svg | Encoding::Svgz) {
@@ -140,6 +147,8 @@ fn device_fields(encoding: Encoding) -> Vec<grammar::Field> {
                 fields.push(grammar::optional::<bool>("tagged"));
                 fields.push(grammar::optional::<PdfText>("text"));
                 fields.push(grammar::optional::<super::DocumentMetadata>("metadata"));
+            } else if matches!(encoding, Encoding::Ps | Encoding::Eps) {
+                fields.push(grammar::optional::<PrintText>("text"));
             }
         }
         _ => {
@@ -279,6 +288,9 @@ impl Encode for Format {
             }
             _ => {}
         }
+        if let Some(text) = self.print_text {
+            fields.insert("text", text.encode());
+        }
         if let Some(text) = self.text {
             fields.insert("text", text.encode());
         }
@@ -371,7 +383,10 @@ fn decode_encoding(device: Encoding, fields: &dyn TableLike) -> Result<Encoding>
 
 impl Format {
     fn supports_pages(&self) -> bool {
-        matches!(self.encoding, Encoding::Pdf | Encoding::Tiff(_))
+        matches!(
+            self.encoding,
+            Encoding::Pdf | Encoding::Ps | Encoding::Tiff(_)
+        )
     }
 
     pub(crate) fn validate_pages(&self) -> Result<()> {
@@ -481,8 +496,14 @@ impl Codec for Format {
             },
             encoding,
             preserve_text,
+            print_text: fields
+                .get("text")
+                .filter(|_| matches!(encoding, Encoding::Ps | Encoding::Eps))
+                .map(|item| PrintText::decode(item, None))
+                .transpose()?,
             text: fields
                 .get("text")
+                .filter(|_| !matches!(encoding, Encoding::Ps | Encoding::Eps))
                 .map(|item| PdfText::decode(item, None))
                 .transpose()?,
             tagged: fields

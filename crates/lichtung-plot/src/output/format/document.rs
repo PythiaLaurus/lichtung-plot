@@ -133,3 +133,38 @@ impl PdfOptions {
         self
     }
 }
+
+/// Text representation in PostScript or EPS.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PrintText {
+    /// Paint positioned outlines.
+    #[default]
+    Outline,
+    /// Print through embedded Type 3 font subsets. Requires outline embedding
+    /// and subsetting permission; does not promise Unicode extraction.
+    Embedded,
+}
+
+vector_options!(
+    /// Settings for PostScript and EPS publication. A direct conversion uses PS.
+    PrintOptions, ps
+);
+
+impl PrintOptions {
+    /// Choose outlines or printable embedded fonts.
+    pub fn text(mut self, text: PrintText) -> Self {
+        self.0 = self.0.print_text(text);
+        self
+    }
+
+    /// Select PostScript for memory, stream or file publication.
+    pub fn ps(self) -> Format {
+        self.0
+    }
+
+    /// Select EPS for memory, stream or file publication.
+    pub fn eps(mut self) -> Format {
+        self.0.encoding = super::Encoding::Eps;
+        self.0
+    }
+}

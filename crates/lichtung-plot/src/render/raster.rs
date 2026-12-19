@@ -485,7 +485,7 @@ impl Tile {
     }
 }
 
-fn over(destination: &mut Pixel, source: Pixel) {
+pub(crate) fn over(destination: &mut Pixel, source: Pixel) {
     let remaining = 1.0 - source[3];
     for (destination, source) in destination.iter_mut().zip(source) {
         *destination = source + *destination * remaining;
@@ -499,7 +499,7 @@ fn over(destination: &mut Pixel, source: Pixel) {
     clippy::similar_names,
     reason = "W3C Compositing and Blending Level 1 formulas use spec variable names (cb, cs, ab, as_, l, s)"
 )]
-fn blend_over(destination: &mut Pixel, source: Pixel, mode: usvg::BlendMode) {
+pub(crate) fn blend_over(destination: &mut Pixel, source: Pixel, mode: usvg::BlendMode) {
     let as_ = source[3].clamp(0.0, 1.0);
     if as_ <= 0.0 {
         return;
@@ -1028,6 +1028,10 @@ pub(crate) fn png_sample(png: &PngSamples, x: f64, y: f64, nearest: bool) -> Pix
             png.rgba[y * png.width as usize + x].map(|value| f64::from(value) / 65535.);
         [red * alpha, green * alpha, blue * alpha, alpha]
     };
+    sample_image(x, y, nearest, at)
+}
+
+pub(crate) fn sample_image(x: f64, y: f64, nearest: bool, at: impl Fn(f64, f64) -> Pixel) -> Pixel {
     if nearest {
         return at(x.floor(), y.floor());
     }

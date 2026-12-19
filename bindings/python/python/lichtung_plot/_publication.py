@@ -110,6 +110,30 @@ class _SinglePublication:
             transparent=transparent, cancel=cancel,
         )
 
+    def ps(
+        self, path: PathInput, *, text: Literal["outline", "embedded"] | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> Output:
+        """Write a PostScript figure and return the frozen figure."""
+        return self.save_with(path, "ps", text=text, graphics=graphics, raster_dpi=raster_dpi,
+                              region=region, pad=pad, transparent=transparent,
+                              matte=matte, cancel=cancel)
+
+    def eps(
+        self, path: PathInput, *, text: Literal["outline", "embedded"] | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> Output:
+        """Write an encapsulated PostScript figure and return the frozen figure."""
+        return self.save_with(path, "eps", text=text, graphics=graphics, raster_dpi=raster_dpi,
+                              region=region, pad=pad, transparent=transparent,
+                              matte=matte, cancel=cancel)
+
     def pdf(
         self, path: PathInput, *, text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None, tagged: bool | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,

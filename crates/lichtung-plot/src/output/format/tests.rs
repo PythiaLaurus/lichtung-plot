@@ -622,3 +622,44 @@ fn pict_field_uses_final_local_dpi_and_rejects_strict_output() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn postscript_recipe_selects_the_same_device_and_validates_local_sampling() -> Result<()> {
+    use crate::{
+        output::{PrintOptions, PrintText},
+        recipe::codec::{Codec, Encode},
+    };
+    let opts = PrintOptions::default()
+        .graphics(Graphics::Mixed)
+        .raster_dpi(192.)
+        .text(PrintText::Embedded)
+        .matte(OpaqueColor::rgb(12, 34, 56));
+    for format in [opts.clone().ps(), opts.eps()] {
+        assert_eq!(Format::decode(&format.encode().into(), None)?, format);
+        let ext = format.suffix().to_ascii_uppercase();
+        assert_eq!(
+            Format::from_path(format!("plate{ext}"))?.suffix(),
+            format.suffix()
+        );
+        assert_eq!(format.mime_type(), "application/postscript");
+        let field = strip()?;
+        let bytes = field.encode(format.clone())?;
+        assert!(std::str::from_utf8(&bytes)
+            .unwrap()
+            .contains("/Width 192 /Height 96"));
+        let mut stream = vec![];
+        let error = field
+            .write_to(
+                &mut stream,
+                Format::from_path(format!("plate{ext}"))?.graphics(Graphics::VectorOnly),
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("detector") && error.contains("pixel field"),
+            "{error}"
+        );
+        assert!(stream.is_empty());
+    }
+    Ok(())
+}

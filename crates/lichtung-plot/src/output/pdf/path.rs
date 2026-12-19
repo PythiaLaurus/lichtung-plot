@@ -24,7 +24,7 @@ pub(super) fn mapped_contours(
     let mut curves = path.curves();
     curves.apply_affine(map);
     if let Some(clip) = clip {
-        bound_rectangle(&mut curves, clip);
+        crate::output::page::bound_rectangle(&mut curves, clip);
     }
     let mut start = Point::ZERO;
     let mut current = start;
@@ -55,36 +55,6 @@ pub(super) fn mapped_contours(
         }
     }
     Ok(())
-}
-
-// Some readers lose the *near* edge when computing the width of a
-// rectangle with a very distant far edge. Limit only axis-aligned fill
-// and clip rectangles, leaving one viewport of bleed so no new edge can
-// coincide with a visible edge. Never alter a pen, a curve or a hole.
-#[expect(
-    clippy::float_cmp,
-    reason = "only exactly axis-aligned rectangles may be shortened"
-)]
-fn bound_rectangle(curves: &mut kurbo::BezPath, clip: Rect) {
-    use PathEl::{ClosePath, LineTo, MoveTo};
-    let [MoveTo(a), LineTo(b), LineTo(c), LineTo(d), ClosePath] = curves.elements_mut() else {
-        return;
-    };
-    if !((a.x == b.x && b.y == c.y && c.x == d.x && d.y == a.y)
-        || (a.y == b.y && b.x == c.x && c.y == d.y && d.x == a.x))
-    {
-        return;
-    }
-    let left = clip.left() - clip.width();
-    let top = clip.top() - clip.height();
-    let right = clip.left() + 2. * clip.width();
-    let bottom = clip.top() + 2. * clip.height();
-    for corner in [a, b, c, d] {
-        if corner.is_finite() {
-            corner.x = corner.x.clamp(left, right);
-            corner.y = corner.y.clamp(top, bottom);
-        }
-    }
 }
 
 fn cubic(out: &mut Content, a: Point, b: Point, p: Point) -> Result<()> {

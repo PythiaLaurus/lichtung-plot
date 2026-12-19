@@ -1023,6 +1023,23 @@ with `matte=lp.Color(255, 255, 255)` or set `threshold=0.5` to make pixels
 below half opacity transparent and all others opaque. These two choices
 are mutually exclusive. A single figure produces one image with no loop.
 
+### PostScript and EPS
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.output import Pages
+
+a = lp.Drawing().size(96, 144).title("A")
+b = lp.Drawing().size(144, 96).title("B")
+out = a.eps("plate.eps")
+Pages([out, b]).ps("papers.ps")
+```
+
+EPS accepts one figure. PS preserves page order and individual sizes.
+Both outline text by default. Use `text="embedded"` for Type 3 fonts
+when the font permits printable subsets. Embedding fails if glyphs
+require rasterization.
+
 ### Put an SVG in a web page
 
 To identify a layer from a stylesheet or a script, name it when you add it.

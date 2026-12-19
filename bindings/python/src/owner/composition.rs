@@ -1044,6 +1044,26 @@ impl PyComposite {
     }
 
     #[pyo3(signature=(path, **kwargs))]
+    fn ps(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
+    ) -> PyResult<PyOutput> {
+        let format = pyo3::types::PyString::new(slf.py(), "ps");
+        crate::owner::publication::save_with(slf.as_any(), path, format.as_any(), kwargs)
+    }
+
+    #[pyo3(signature=(path, **kwargs))]
+    fn eps(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
+    ) -> PyResult<PyOutput> {
+        let format = pyo3::types::PyString::new(slf.py(), "eps");
+        crate::owner::publication::save_with(slf.as_any(), path, format.as_any(), kwargs)
+    }
+
+    #[pyo3(signature=(path, **kwargs))]
     fn pdf(
         slf: &Bound<'_, Self>,
         path: &Bound<'_, PyAny>,

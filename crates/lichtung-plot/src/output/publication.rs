@@ -66,6 +66,9 @@ fn encode(output: &Output, format: &Format, default: PngSizing) -> Result<Arc<[u
         Encoding::Pict => {
             super::pict::encode(output, format).map_err(|e| e.with_prefix("PICT page 1"))
         }
+        Encoding::Ps | Encoding::Eps => {
+            super::postscript::encode(std::slice::from_ref(output), format)
+        }
         Encoding::Pdf => super::pdf::encode(std::slice::from_ref(output), format, &[]),
         Encoding::Svg | Encoding::Svgz => {
             let frame = format.region.resolve(scene)?;
@@ -207,6 +210,34 @@ macro_rules! terminals {
         image_terminal!(jpeg, jpeg_with_options, JpegOptions, Output);
         image_terminal!(webp, webp_with_options, WebpOptions, Output);
         image_terminal!(tiff, tiff_with_options, TiffOptions, Output);
+        /// Write a PostScript figure with outlined text.
+        pub fn ps(&self, path: impl AsRef<Path>) -> Result<Output> {
+            self.save_with(path, Format::ps())
+        }
+
+        /// Write a PostScript figure with explicit print options.
+        pub fn ps_with_options(
+            &self,
+            path: impl AsRef<Path>,
+            options: crate::output::PrintOptions,
+        ) -> Result<Output> {
+            self.save_with(path, options.ps())
+        }
+
+        /// Write a single-page EPS figure with outlined text.
+        pub fn eps(&self, path: impl AsRef<Path>) -> Result<Output> {
+            self.save_with(path, Format::eps())
+        }
+
+        /// Write a single-page EPS figure with explicit print options.
+        pub fn eps_with_options(
+            &self,
+            path: impl AsRef<Path>,
+            options: crate::output::PrintOptions,
+        ) -> Result<Output> {
+            self.save_with(path, options.eps())
+        }
+
         /// Write an outlined PDF and return the same frozen figure.
         pub fn pdf(&self, path: impl AsRef<Path>) -> Result<Output> {
             self.save_with(path, Format::pdf())
@@ -410,6 +441,20 @@ impl Composite {
 
 impl Pages {
     image_terminal!(tiff, tiff_with_options, TiffOptions, ());
+    /// Write all occurrences as one PostScript document with outlined text.
+    pub fn ps(&self, path: impl AsRef<Path>) -> Result<()> {
+        self.save_with(path, Format::ps())
+    }
+
+    /// Write all occurrences as one PostScript document with explicit print options.
+    pub fn ps_with_options(
+        &self,
+        path: impl AsRef<Path>,
+        options: crate::output::PrintOptions,
+    ) -> Result<()> {
+        self.save_with(path, options.ps())
+    }
+
     /// Write all occurrences as one outlined PDF document.
     pub fn pdf(&self, path: impl AsRef<Path>) -> Result<()> {
         self.save_with(path, Format::pdf())
@@ -435,7 +480,9 @@ impl Pages {
                 format.validate_pages()?;
                 let pages = self.freeze()?;
                 operation::phase(OperationPhase::Write)?;
-                let bytes = if let Encoding::Tiff(mode) = format.encoding {
+                let bytes = if format.encoding == Encoding::Ps {
+                    super::postscript::encode(&pages, &format)?
+                } else if let Encoding::Tiff(mode) = format.encoding {
                     super::raster::tiff::encode(
                         pages.iter().zip(self.raster_defaults()),
                         &format,

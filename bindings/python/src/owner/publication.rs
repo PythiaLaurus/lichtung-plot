@@ -242,6 +242,8 @@ impl<'py> Kwargs<'_, 'py> {
             "svgz" => Ok(Format::svgz()),
             "rgba" => Ok(Format::rgba()),
             "png" => Ok(Format::png()),
+            "ps" => Ok(Format::ps()),
+            "eps" => Ok(Format::eps()),
             "pdf" => Ok(Format::pdf()),
             "pict" => Ok(Format::pict()),
             _ => Err(crate::data_error(format!(
@@ -259,7 +261,10 @@ impl<'py> Kwargs<'_, 'py> {
             self.number("raster_dpi")?,
         )?;
         if let Some(mode) = self.value::<String>("text")? {
-            format = format.text(mode.parse().map_err(crate::native_error)?);
+            format = match name {
+                "ps" | "eps" => format.print_text(mode.parse().map_err(crate::native_error)?),
+                _ => format.text(mode.parse().map_err(crate::native_error)?),
+            };
         }
         if let Some(value) = self.value::<bool>("tagged")? {
             format = format.tagged(value);

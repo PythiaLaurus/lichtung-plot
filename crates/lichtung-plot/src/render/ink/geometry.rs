@@ -18,6 +18,7 @@ use crossings::roots;
 pub(crate) use crossings::{contains, winding};
 use kurbo::{Affine, BezPath, ParamCurve, ParamCurveExtrema, PathEl, PathSeg, Point, Shape, Vec2};
 
+#[derive(Clone)]
 pub(crate) struct ClipPath {
     pub(crate) path: BezPath,
     pub(crate) rule: FillRule,

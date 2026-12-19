@@ -9,6 +9,7 @@ mod pages;
 mod pdf;
 mod pict;
 mod pixels;
+mod postscript;
 mod publication;
 mod raster;
 mod region;
@@ -25,8 +26,8 @@ pub use device::{
 };
 pub use format::{
     BmpOptions, DocumentMetadata, Format, GifDither, GifOptions, GifPalette, Graphics, JpegOptions,
-    PdfOptions, PictOptions, PpmOptions, PpmTransfer, SgiCompression, SgiOptions, TiffCompression,
-    TiffOptions, WebpOptions,
+    PdfOptions, PictOptions, PpmOptions, PpmTransfer, PrintOptions, PrintText, SgiCompression,
+    SgiOptions, TiffCompression, TiffOptions, WebpOptions,
 };
 pub(crate) use page::capture::{Command, Commands};
 pub use page::{

@@ -4,7 +4,7 @@ use super::{ExportRegion, PdfText, PixelOptions, PngCompression, PngOptions, Png
 use crate::style::OpaqueColor;
 use crate::{Error, Result};
 mod document;
-pub use document::{DocumentMetadata, PdfOptions, PictOptions};
+pub use document::{DocumentMetadata, PdfOptions, PictOptions, PrintOptions, PrintText};
 mod continuous;
 pub(crate) use continuous::Webp;
 pub use continuous::{JpegOptions, TiffCompression, TiffOptions, WebpOptions};
@@ -27,6 +27,8 @@ pub(crate) enum Encoding {
     Rgba,
     Pdf,
     Pict,
+    Ps,
+    Eps,
     Png,
     Jpeg(u8),
     Webp(Webp),
@@ -56,6 +58,7 @@ pub struct Format {
     pub(super) tagged: Option<bool>,
     pub(super) gif: Option<std::sync::Arc<Gif>>,
     pub(super) text: Option<PdfText>,
+    pub(super) print_text: Option<PrintText>,
     pub(super) metadata: Option<std::sync::Arc<DocumentMetadata>>,
     pub(super) compression_level: Option<u32>,
     pub(super) emit_element_ids: Option<bool>,
@@ -83,7 +86,7 @@ impl Format {
             })
     }
 
-    fn devices() -> [Self; 13] {
+    fn devices() -> [Self; 15] {
         [
             Self::svg(),
             Self::svgz(),
@@ -91,6 +94,8 @@ impl Format {
             Self::png(),
             Self::pdf(),
             Self::pict(),
+            Self::ps(),
+            Self::eps(),
             Self::gif(),
             Self::jpeg(),
             Self::webp(),
@@ -117,6 +122,26 @@ impl Format {
         let mut format = Self::svg();
         format.encoding = Encoding::Gif;
         format
+    }
+
+    /// PostScript with outlined glyphs. Also supports page collections.
+    pub const fn ps() -> Self {
+        let mut format = Self::svg();
+        format.encoding = Encoding::Ps;
+        format
+    }
+
+    /// Encapsulated PostScript for a single figure.
+    pub const fn eps() -> Self {
+        let mut format = Self::svg();
+        format.encoding = Encoding::Eps;
+        format
+    }
+
+    /// Select the glyph representation for PostScript and EPS.
+    pub const fn print_text(mut self, text: PrintText) -> Self {
+        self.print_text = Some(text);
+        self
     }
 
     /// Gzip-compressed SVG with the same drawing policy as [`Self::svg`].
@@ -167,6 +192,7 @@ impl Format {
             preserve_text: None,
             tagged: None,
             text: None,
+            print_text: None,
             gif: None,
             metadata: None,
             compression_level: None,
@@ -300,6 +326,8 @@ impl Format {
             Encoding::Svgz => &[".svgz", ".svg.gz"],
             Encoding::Rgba => &[".rgba", ".raw"],
             Encoding::Pdf => &[".pdf"],
+            Encoding::Ps => &[".ps"],
+            Encoding::Eps => &[".eps"],
             Encoding::Gif => &[".gif"],
             Encoding::Pict => &[".pict"],
             Encoding::Png => &[".png"],
@@ -323,6 +351,7 @@ impl Format {
             Encoding::Svg | Encoding::Svgz => "image/svg+xml",
             Encoding::Rgba => "application/octet-stream",
             Encoding::Pdf => "application/pdf",
+            Encoding::Ps | Encoding::Eps => "application/postscript",
             Encoding::Gif => "image/gif",
             Encoding::Pict => "image/x-pict",
             Encoding::Png => "image/png",
@@ -340,6 +369,9 @@ impl Format {
         if let Some(gif) = &self.gif {
             gif.validate(self.matte)?;
         }
+        if self.print_text.is_some() && !matches!(self.encoding, Encoding::Ps | Encoding::Eps) {
+            return Err(Error::Data("print_text requires PS or EPS".into()));
+        }
         if self.text.is_some() && self.encoding != Encoding::Pdf {
             return Err(Error::Data("text requires PDF".into()));
         }
@@ -353,7 +385,11 @@ impl Format {
             metadata.validate()?;
         }
         let svg = matches!(self.encoding, Encoding::Svg | Encoding::Svgz);
-        let vector = svg || matches!(self.encoding, Encoding::Pdf | Encoding::Pict);
+        let vector = svg
+            || matches!(
+                self.encoding,
+                Encoding::Pdf | Encoding::Pict | Encoding::Ps | Encoding::Eps
+            );
         if let Some(level) = self.compression_level {
             if self.encoding != Encoding::Svgz || level > 9 {
                 return Err(Error::Data(
@@ -380,7 +416,7 @@ impl Format {
         }
         if !vector && (self.graphics.is_some() || self.raster_dpi.is_some()) {
             return Err(Error::Data(
-                "graphics and raster_dpi require SVG, SVGZ, PDF or PICT".into(),
+                "graphics and raster_dpi require a vector device".into(),
             ));
         }
         if self.emit_element_ids.is_some() && !svg {
