@@ -1264,6 +1264,8 @@ dependencies = [
  "mp4",
  "npyz",
  "num-bigint 0.4.8",
+ "num-rational",
+ "num-traits",
  "openh264",
  "oxideav-core",
  "oxideav-ffv1",

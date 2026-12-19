@@ -1,0 +1,140 @@
+//! Target resolution operates on physical values before any text formatting.
+use super::{catalog, error, parser, IntoUnit, QuantityKind, Result, Unit, UnitFormat};
+use serde::{Deserialize, Serialize};
+
+/// Which physical domain supplies the automatic scale selection.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnitTargetDomain {
+    /// All training observations.
+    #[default]
+    Training,
+    /// Only the actual visible domain.
+    Visible,
+}
+
+/// A fixed physical target or an explicit automatic prefix policy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum UnitTarget {
+    /// One resolved unit.
+    Fixed(Unit),
+    /// Choose an admissible representation once for the specified domain.
+    Automatic(UnitTargetDomain),
+}
+impl UnitTarget {
+    /// Resolve an explicit target declaration.
+    pub fn fixed(unit: impl IntoUnit) -> Result<Self> {
+        Ok(Self::Fixed(unit.into_unit()?))
+    }
+    /// Use the complete training range by default.
+    pub fn automatic() -> Self {
+        Self::Automatic(UnitTargetDomain::Training)
+    }
+    /// Select the range for an automatic policy. Fixed targets are unchanged.
+    #[must_use]
+    pub fn domain(self, domain: UnitTargetDomain) -> Self {
+        match self {
+            Self::Fixed(_) => self,
+            Self::Automatic(_) => Self::Automatic(domain),
+        }
+    }
+    /// Selected range policy, if automatic.
+    pub fn target_domain(&self) -> Option<UnitTargetDomain> {
+        match self {
+            Self::Fixed(_) => None,
+            Self::Automatic(domain) => Some(*domain),
+        }
+    }
+    /// Explicitly configured unit, if fixed.
+    pub fn fixed_unit(&self) -> Option<&Unit> {
+        match self {
+            Self::Fixed(unit) => Some(unit),
+            Self::Automatic(_) => None,
+        }
+    }
+    /// Choose a real prefix on the first eligible atom. Prefer the smallest
+    /// magnitude at least one, then the largest available sub-unit magnitude.
+    /// Domain endpoints must be expressed in `source`.
+    pub fn resolve(&self, source: &Unit, domain: (f64, f64)) -> Result<Unit> {
+        if let Self::Fixed(unit) = self {
+            if !source.is_compatible(unit) {
+                return Err(error("fixed target is incompatible with source unit"));
+            }
+            return Ok(unit.clone());
+        }
+        let size = [domain.0, domain.1]
+            .into_iter()
+            .filter(|x| x.is_finite())
+            .map(f64::abs)
+            .fold(0., f64::max);
+        if size == 0.
+            || source.kind() == QuantityKind::Temperature
+            || source.0.declaration.kind.is_some()
+        {
+            return Ok(source.clone());
+        }
+        let mut terms = source.0.terms.clone();
+        let Some(index) = terms
+            .iter()
+            .position(|t| t.atom.prefixable && *t.power.numer() != 0)
+        else {
+            return Ok(source.clone());
+        };
+        let registry = source.0.declaration.registry()?;
+        let mut best = None;
+        for symbol in
+            std::iter::once("").chain(catalog::prefixes().filter_map(|(name, symbol, _)| {
+                (name == symbol
+                    && !matches!(name, "c" | "d" | "da" | "h")
+                    && !symbol.ends_with('i'))
+                .then_some(symbol)
+            }))
+        {
+            terms[index].atom.prefix = symbol.into();
+            let spelling = parser::format_terms(&terms, UnitFormat::Unicode)?;
+            let Ok(candidate) = registry.parse(&spelling) else {
+                continue;
+            };
+            if candidate.0.terms[index].atom.base != terms[index].atom.base {
+                continue;
+            }
+            let Ok(convert) = source.converter_to(&candidate) else {
+                continue;
+            };
+            let Ok(magnitude) = convert.convert(size) else {
+                continue;
+            };
+            let score = if magnitude >= 1. {
+                (false, magnitude)
+            } else {
+                (true, -magnitude)
+            };
+            if best.as_ref().is_none_or(|(prior, _)| score < *prior) {
+                best = Some((score, candidate));
+            }
+        }
+        Ok(best.map_or_else(|| source.clone(), |(_, unit)| unit))
+    }
+}
+
+/// Accept a target policy or a unit as a fixed target.
+pub trait IntoUnitTarget {
+    /// Resolve the target declaration.
+    fn into_unit_target(self) -> Result<UnitTarget>;
+}
+impl<T: IntoUnit> IntoUnitTarget for T {
+    fn into_unit_target(self) -> Result<UnitTarget> {
+        UnitTarget::fixed(self)
+    }
+}
+impl IntoUnitTarget for UnitTarget {
+    fn into_unit_target(self) -> Result<UnitTarget> {
+        Ok(self)
+    }
+}
+impl IntoUnitTarget for &UnitTarget {
+    fn into_unit_target(self) -> Result<UnitTarget> {
+        Ok(self.clone())
+    }
+}

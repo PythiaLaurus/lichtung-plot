@@ -1,0 +1,321 @@
+//! Scientific measurement units, local definitions and compiled conversions.
+//!
+//! Expressions use explicit multiplication (`*` or `·`), left-associative
+//! division, grouping, and integer or parenthesized rational powers. Select
+//! [`UnitSyntax::Ucum`] explicitly for the supported exchange codes.
+//! Quantities retain the represented input until a conversion is requested.
+//!
+//! ```
+//! use lichtung_plot::units::{Quantity, UnitRegistry};
+//! let registry = UnitRegistry::standard().define("step", Quantity::new(0.5, "mm")?)?;
+//! let distance = Quantity::new(4., registry.parse("step")?)?;
+//! assert_eq!(distance.to("mm")?.value(), 2.);
+//! # Ok::<(), lichtung_plot::Error>(())
+//! ```
+mod algebra;
+mod catalog;
+mod convert;
+mod math;
+mod parser;
+mod registry;
+mod target;
+#[cfg(test)]
+mod tests;
+
+use crate::{Error, Result};
+use algebra::Form;
+use num_traits::One;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+pub use algebra::{DimensionSignature, QuantityKind, UnitPower};
+pub use convert::{Converter, Equivalency};
+pub use registry::UnitRegistry;
+pub use target::{IntoUnitTarget, UnitTarget, UnitTargetDomain};
+
+fn error(message: impl Into<String>) -> Error {
+    Error::Data(message.into().into())
+}
+
+/// The lexical profile of a unit declaration.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnitSyntax {
+    /// Case-sensitive scientific names, symbols and rational powers.
+    #[default]
+    Scientific,
+    /// Supported case-sensitive UCUM exchange codes only.
+    Ucum,
+}
+
+/// A textual representation of resolved scientific units.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnitFormat {
+    /// Scientific symbols and signed superscripts.
+    #[default]
+    Unicode,
+    /// ASCII scientific expression.
+    Ascii,
+    /// Lossless UCUM code where supported.
+    Ucum,
+    /// Typeset mathematical notation.
+    Latex,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct UnitData {
+    declaration: registry::Declaration,
+    canonical: String,
+    terms: Vec<parser::Term>,
+    form: Form,
+}
+
+/// An immutable scientific declaration with its resolved definition closure.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unit(Arc<UnitData>);
+
+impl Unit {
+    /// Parse a standard scientific expression.
+    pub fn parse(expression: &str) -> Result<Self> {
+        UnitRegistry::standard().parse(expression)
+    }
+    /// Parse a standard expression using an explicit lexical profile.
+    pub fn parse_with(expression: &str, syntax: UnitSyntax) -> Result<Self> {
+        UnitRegistry::standard().parse_with(expression, syntax)
+    }
+    /// Original spelling, including aliases and grouping.
+    pub fn expression(&self) -> &str {
+        &self.0.declaration.expression
+    }
+    /// The syntax used by the original declaration.
+    pub fn syntax(&self) -> UnitSyntax {
+        self.0.declaration.syntax
+    }
+    /// Normalized scientific spelling. Custom definitions and explicit kind
+    /// constraints travel separately in the serialized declaration.
+    pub fn canonical_expression(&self) -> &str {
+        &self.0.canonical
+    }
+    /// Versioned identity of the embedded table and local definition closure.
+    pub fn definition_identity(&self) -> String {
+        self.0.declaration.identity()
+    }
+    /// Resolved physical and auxiliary dimensions.
+    pub fn dimension(&self) -> &DimensionSignature {
+        &self.0.form.dimension
+    }
+    /// Named quantity restriction for a simple measurement.
+    pub fn kind(&self) -> QuantityKind {
+        self.0.form.kind()
+    }
+    /// Explicitly disambiguate a dimensionally matching expression, such
+    /// as `N*m` interpreted as torque. Cannot override a known restriction.
+    pub fn with_kind(mut self, kind: QuantityKind) -> Result<Self> {
+        if kind == self.kind() {
+            return Ok(self);
+        }
+        if !kind.matches(self.dimension())
+            || !self.0.form.kinds.0.is_empty()
+            || matches!(
+                kind,
+                QuantityKind::Temperature | QuantityKind::TemperatureDifference
+            )
+        {
+            return Err(error(format!(
+                "unit {:?} cannot represent {kind:?}",
+                self.expression()
+            )));
+        }
+        let data = Arc::make_mut(&mut self.0);
+        data.declaration.kind = Some(kind);
+        data.form.kinds.add(kind, 1.into())?;
+        Ok(self)
+    }
+    /// Encode the resolved units, refusing a lossy exchange code.
+    pub fn format(&self, format: UnitFormat) -> Result<String> {
+        if format == UnitFormat::Ucum && self.0.declaration.kind.is_some() {
+            return Err(error("explicit quantity kind has no UCUM encoding"));
+        }
+        let text = parser::format_terms(&self.0.terms, format)?;
+        if matches!(format, UnitFormat::Ucum | UnitFormat::Ascii) {
+            let syntax = if format == UnitFormat::Ucum {
+                UnitSyntax::Ucum
+            } else {
+                UnitSyntax::Scientific
+            };
+            let mut parsed = self.0.declaration.registry()?.parse_with(&text, syntax)?;
+            if let Some(kind) = self.0.declaration.kind {
+                parsed = parsed.with_kind(kind)?;
+            }
+            if !self.same_representation(&parsed) {
+                return Err(error("ambiguous unit encoding"));
+            }
+        }
+        Ok(text)
+    }
+    /// Whether values can share a physical quantity without an equivalency.
+    pub fn is_compatible(&self, other: &Self) -> bool {
+        self.dimension() == other.dimension() && self.0.form.kinds == other.0.form.kinds
+    }
+    /// Same physical definition, scale, origin and quantity interpretation.
+    /// Alternate spellings of the same definition are accepted.
+    pub fn same_representation(&self, other: &Self) -> bool {
+        self.0.form == other.0.form && self.0.declaration.same_scope(&other.0.declaration)
+    }
+    /// Compile the transformation once for a sequence of measurements.
+    pub fn converter_to(&self, target: &Self) -> Result<Converter> {
+        Converter::new(self, target, None)
+    }
+    /// Compile an explicitly selected physical equivalency.
+    pub fn converter_to_with(&self, target: &Self, equivalency: Equivalency) -> Result<Converter> {
+        Converter::new(self, target, Some(equivalency))
+    }
+    /// Unit of a difference between readings. Offset temperature points
+    /// lose their offset; linear measurements retain their unit.
+    pub fn difference(&self) -> Result<Self> {
+        if self.kind() != QuantityKind::Temperature {
+            return Ok(self.clone());
+        }
+        let atom = self.0.terms[0].atom.clone().difference()?;
+        self.0.declaration.registry()?.parse(&atom.scientific())
+    }
+    fn compound(&self, other: &Self, op: char) -> Result<Self> {
+        if self.0.declaration.kind.is_some() || other.0.declaration.kind.is_some() {
+            return Err(error(
+                "define a named unit before compounding an explicitly restricted kind",
+            ));
+        }
+        self.0
+            .declaration
+            .registry()?
+            .merged(&other.0.declaration)?
+            .parse(&format!(
+                "({}){op}({})",
+                self.canonical_expression(),
+                other.canonical_expression()
+            ))
+    }
+    /// Form a product of linear units.
+    pub fn mul(&self, other: &Self) -> Result<Self> {
+        self.compound(other, '*')
+    }
+    /// Form a quotient of linear units.
+    pub fn div(&self, other: &Self) -> Result<Self> {
+        self.compound(other, '/')
+    }
+    /// Raise the unit to a checked integral or rational power, e.g. `(1, 2)`.
+    pub fn pow(&self, power: impl Into<UnitPower>) -> Result<Self> {
+        let power = power.into().ratio()?;
+        if power.is_one() {
+            return Ok(self.clone());
+        }
+        if self.0.declaration.kind.is_some() {
+            return Err(error(
+                "define a named unit before exponentiating an explicitly restricted kind",
+            ));
+        }
+        self.0
+            .declaration
+            .registry()?
+            .parse(&format!("({})^({power})", self.canonical_expression()))
+    }
+}
+
+/// Accept an already resolved unit or a scientific expression.
+pub trait IntoUnit {
+    /// Resolve this argument without discarding a captured definition.
+    fn into_unit(self) -> Result<Unit>;
+}
+impl IntoUnit for Unit {
+    fn into_unit(self) -> Result<Unit> {
+        Ok(self)
+    }
+}
+impl IntoUnit for &Unit {
+    fn into_unit(self) -> Result<Unit> {
+        Ok(self.clone())
+    }
+}
+impl IntoUnit for &str {
+    fn into_unit(self) -> Result<Unit> {
+        Unit::parse(self)
+    }
+}
+impl IntoUnit for String {
+    fn into_unit(self) -> Result<Unit> {
+        Unit::parse(&self)
+    }
+}
+impl IntoUnit for &String {
+    fn into_unit(self) -> Result<Unit> {
+        Unit::parse(self)
+    }
+}
+
+/// A finite scalar measurement with captured physical interpretation.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "Scalar", into = "Scalar")]
+pub struct Quantity {
+    value: f64,
+    unit: Unit,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Scalar {
+    bits: String,
+    unit: Unit,
+}
+
+impl From<Quantity> for Scalar {
+    fn from(q: Quantity) -> Self {
+        Self {
+            bits: format!("{:016x}", q.value.to_bits()),
+            unit: q.unit,
+        }
+    }
+}
+impl TryFrom<Scalar> for Quantity {
+    type Error = Error;
+    fn try_from(q: Scalar) -> Result<Self> {
+        let bits = u64::from_str_radix(&q.bits, 16).map_err(|_| error("invalid quantity bits"))?;
+        Self::new(f64::from_bits(bits), q.unit)
+    }
+}
+
+impl Quantity {
+    /// Capture the represented number in the supplied unit.
+    pub fn new(value: f64, unit: impl IntoUnit) -> Result<Self> {
+        if !value.is_finite() {
+            return Err(error("quantity must be finite"));
+        }
+        Ok(Self {
+            value,
+            unit: unit.into_unit()?,
+        })
+    }
+    /// Original represented number.
+    pub fn value(&self) -> f64 {
+        self.value
+    }
+    /// Captured unit.
+    pub fn unit(&self) -> &Unit {
+        &self.unit
+    }
+    /// Express this quantity in a compatible unit.
+    pub fn to(&self, target: impl IntoUnit) -> Result<Self> {
+        let unit = target.into_unit()?;
+        Self::new(self.unit.converter_to(&unit)?.convert(self.value)?, unit)
+    }
+    /// Express this quantity using a selected physical relation.
+    pub fn to_with(&self, target: impl IntoUnit, equivalency: Equivalency) -> Result<Self> {
+        let unit = target.into_unit()?;
+        Self::new(
+            self.unit
+                .converter_to_with(&unit, equivalency)?
+                .convert(self.value)?,
+            unit,
+        )
+    }
+}

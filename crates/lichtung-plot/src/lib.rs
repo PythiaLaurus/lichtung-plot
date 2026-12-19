@@ -128,6 +128,7 @@ pub mod stats;
 pub mod text;
 /// Complete theme components and immutable theme construction.
 pub mod theme;
+pub mod units;
 mod values;
 
 /// Coordinate axes, positions, domains and tick policies.
