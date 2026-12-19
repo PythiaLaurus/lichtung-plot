@@ -87,7 +87,7 @@ pub(super) fn project(source: &dyn TableLike) -> Result<Option<Value>> {
             fields.insert("annotations", notes.into());
         }
     }
-    if let Some(value) = overrides::project_style_overrides_from_source(source)? {
+    if let Some(value) = overrides::project_mounted_properties(source)? {
         fields.insert("element_overrides", value);
     }
     if fields.is_empty() {
@@ -321,7 +321,17 @@ impl Edit {
                 Note::Text(..) => return Err(invalid("incompatible mapped annotation role")),
             }
         }
-        overrides::apply_element_overrides(plot, self.overrides)?;
+        if !self.overrides.is_empty() {
+            crate::recipe::style::with_style_resolver(|resolver| {
+                crate::canvas::faceted::recipe::regions::apply_properties(
+                    plot,
+                    owner,
+                    &crate::layout::PanelPath::root(),
+                    self.overrides,
+                    resolver,
+                )
+            })?;
+        }
         controls::apply(self.regions, canvas, index)
     }
 }

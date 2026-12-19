@@ -6,32 +6,41 @@ use crate::{
 };
 use std::collections::{HashMap, HashSet};
 
-impl<D> MountedPanel<D> {
+impl MountEdits {
+    pub(crate) fn retain_slots(&mut self, keep: impl Fn(LayerSlot) -> bool) {
+        self.properties.retain(|_, record| keep(record.slot));
+        self.inputs.retain(|&slot, _| keep(LayerSlot::Added(slot)));
+        self.structure
+            .retain(|&slot, _| keep(LayerSlot::Added(slot)));
+        self.removed.retain(|&slot| keep(slot));
+        self.unsupported.retain(|(slot, _)| slot.is_some_and(&keep));
+    }
+
     // Only an unchanged projected recipe supplies stable draw declarations.
     // Its observations and membership are resolved anew, never copied.
-    pub(super) fn rebind_declarations(
+    pub(crate) fn rebind_declarations(
         &self,
+        previous: &PlotDescription,
         child: &mut PlotDescription,
         edits: &mut MountEdits,
+        include: impl Fn(usize) -> bool,
     ) -> Result<()> {
         let mut plot = crate::Plot::<crate::kind::Any>::from_recipe_description(child.clone());
-        if !self.edits.removed.is_empty() {
+        if !self.removed.is_empty() {
             let refs = crate::data::source::collect_source(
-                self.edits.removed.iter().map(|s| plot.element_ref(*s)),
+                self.removed.iter().map(|s| plot.element_ref(*s)),
             )?;
             plot = plot.remove_elements(refs)?;
-            edits.removed.clone_from(&self.edits.removed);
+            edits.removed.clone_from(&self.removed);
         }
-        let plan = super::structure::Plan::from_live(&self.child, &self.edits, |slot| {
-            !self.overlays.iter().any(|o| o.slots.contains(&slot))
-        })?;
+        let plan = super::structure::Plan::from_live(previous, self, &include)?;
         plan.remember(plot.description(), edits)?;
         crate::builder::recipe::overrides::structure::rebind(
-            &self.child,
+            previous,
             &mut plot.description,
             plan,
         )?;
-        let current = self.edits.current(&self.child);
+        let current = self.current(previous);
         // Compare membership only after restoring the observation channels.
         let properties = &current.properties;
         let declarations = properties.iter().filter(|(key, _)| key.selection.is_none());
@@ -40,22 +49,14 @@ impl<D> MountedPanel<D> {
             let slot = &record.slot;
             if key.occurrence.is_some()
                 || record.is_empty()
-                || self
-                    .edits
-                    .unsupported
-                    .iter()
-                    .any(|(s, _)| *s == Some(*slot))
-                || matches!(slot, LayerSlot::Added(s) if self.overlays.iter().any(|o| o.slots.contains(s)))
+                || self.unsupported.iter().any(|(s, _)| *s == Some(*slot))
+                || matches!(slot, LayerSlot::Added(s) if !include(*s))
             {
                 continue;
             }
             crate::operation::check()?;
             let Some((target, actions)) = crate::builder::recipe::overrides::rebind_declaration(
-                &self.child,
-                key,
-                &plot,
-                *slot,
-                record,
+                previous, key, &plot, *slot, record,
             )?
             else {
                 continue;
@@ -70,7 +71,9 @@ impl<D> MountedPanel<D> {
         *child = plot.into_description();
         Ok(())
     }
+}
 
+impl<D> MountedPanel<D> {
     pub(super) fn reattach_overlays(
         &self,
         child: &mut PlotDescription,

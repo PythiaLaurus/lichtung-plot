@@ -191,6 +191,7 @@ pub(super) struct PanelEdits {
     // allocates a new slot. Only the exact slots we installed belong here.
     annotation_slots: Vec<usize>,
     root: Controls,
+    elements: Option<Box<crate::builder::mount::MountEdits>>,
     regions: HashMap<PanelPath, controls::RegionEdits>,
 }
 
@@ -213,6 +214,7 @@ impl PanelEdits {
         new: &mut PlotDescription,
         cell: &FacetCell,
     ) -> Result<()> {
+        self.elements = None;
         self.retire_region_elements();
         self.reattach_controls(old, new)?;
         if !self.annotation_slots.is_empty() {

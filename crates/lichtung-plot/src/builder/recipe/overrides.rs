@@ -8531,7 +8531,7 @@ fn override_rows_schema(ctx: &mut Schema, style_only: bool) -> serde_json::Value
 }
 
 /// Inset selectors already carry their child-local names and roles.
-pub(super) fn project_mounted_properties(source: &dyn TableLike) -> Result<Option<Value>> {
+pub(crate) fn project_mounted_properties(source: &dyn TableLike) -> Result<Option<Value>> {
     let Some(item) = source.get("element_overrides") else {
         return Ok(None);
     };

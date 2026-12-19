@@ -112,7 +112,7 @@ pub(in crate::canvas::faceted) fn apply(
     Ok(root)
 }
 
-fn install(
+pub(in crate::canvas::faceted) fn install(
     mut root: Faceted,
     index: usize,
     local: &PanelPath,
@@ -120,10 +120,12 @@ fn install(
     edits: mounted::Edits,
     resolver: &mut Resolver<'_>,
 ) -> Result<Faceted> {
-    region(
-        root.canvas.placements.plot(index).expect("occupied facet"),
-        local,
-    )?;
+    if !local.is_root() {
+        region(
+            root.canvas.placements.plot(index).expect("occupied facet"),
+            local,
+        )?;
+    }
     if let mounted::ThemeEdit::Set(theme) = edits.theme {
         root = root.theme_in(target.clone(), theme.map(std::sync::Arc::unwrap_or_clone))?;
     }
@@ -143,16 +145,20 @@ fn install(
         edits
             .structure
             .install_at(plot, local, resolver, |child, change| {
-                owner.record_region(local.clone(), child, change)
+                owner.record_elements(local.clone(), child, change)
             })?;
     }
     if let Some(order) = edits.order {
         let placements = std::sync::Arc::make_mut(&mut root.canvas.placements);
         let (plot, owner) = placements.facet_edit(index);
-        let slots = region(plot, local)?.inset_slots;
+        let slots = if local.is_root() {
+            PanelPath::root()
+        } else {
+            region(plot, local)?.inset_slots
+        };
         let child = plot.inset_child_mut(&slots, MountEdit::RestoreOrder)?;
         mounted::install_order(child, order)?;
-        owner.record_region(local.clone(), child, MountEdit::RestoreOrder)?;
+        owner.record_elements(local.clone(), child, MountEdit::RestoreOrder)?;
     }
     let placements = std::sync::Arc::make_mut(&mut root.canvas.placements);
     let (plot, owner) = placements.facet_edit(index);
@@ -168,7 +174,7 @@ pub(in crate::canvas::faceted) fn apply_properties(
     resolver: &mut Resolver<'_>,
 ) -> Result<()> {
     overrides::apply_mount_edits(plot, local, edits, resolver, |child, change| {
-        owner.record_region(local.clone(), child, change)
+        owner.record_elements(local.clone(), child, change)
     })
 }
 

@@ -2573,7 +2573,12 @@ Only live `overlay` draws are recorded. The parent controls (`axes`,
 contributions are interleaved, `contribution_slots` lists the first slot
 of each overlay followed by each annotation. Reinstall in slot order,
 remove the individual `removed_overlay_slots` from partially retained draws,
-then apply the actual `layer_draw_order` and portable `element_overrides`.
+then restore the mounted declarations. Root edits use the same
+`removed_layers`, `replacements`, `siblings`, `layer_channels`, `channels`,
+`layer_draw_order` and `element_overrides` as a mounted scientific drawing.
+Only the selected occurrence changes. Rebinding the same projected recipe
+resolves surviving siblings from the new draw and restores whole channels
+before checking membership. A replacement draw retires the old edits.
 For a projected primary, validate `row_slot` against the original slots
 present in the rebound panel and `row_id` against its effective IDs.
 Region selectors stay relative to that child. A missing member is an error.

@@ -95,12 +95,18 @@ pub(super) fn region_mut<'a>(
 }
 
 impl PanelEdits {
-    pub(in crate::canvas) fn record_region(
+    pub(in crate::canvas) fn record_elements(
         &mut self,
         local: PanelPath,
         child: &PlotDescription,
         edit: crate::builder::mount::MountEdit<'_>,
     ) -> Result<()> {
+        if local.is_root() {
+            return self
+                .elements
+                .get_or_insert_with(Default::default)
+                .record(child, &[], edit);
+        }
         super::super::reserve_canvas_range_map(&mut self.regions, 1, "facet regions")?;
         // All layers contributed by the draw, including its own overlays,
         // are pre-existing layers from the facet's point of view.

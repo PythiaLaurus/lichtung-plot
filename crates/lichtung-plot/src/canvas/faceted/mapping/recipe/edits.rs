@@ -10,11 +10,11 @@ use super::{
 use crate::canvas::faceted::recipe::regions;
 use crate::{
     builder::{
-        recipe::{overrides, Blueprint as PlotBlueprint},
+        recipe::{mounted, overrides, Blueprint as PlotBlueprint},
         AddedLayerContent,
     },
     coordinates::{AxisOptions, AxisRef},
-    elements::{GuideSpec, LayerSlot, PlotTextAnnotation},
+    elements::{GuideSpec, PlotTextAnnotation},
     layout::{FacetCell, FacetMapMode, PanelPath},
     Plot, Theme,
 };
@@ -24,47 +24,47 @@ const AXIS: &[grammar::Field] = &[
     grammar::mandatory::<AxisRef>("axis"),
     grammar::custom("options", true, overrides::axis_options_portable_schema),
 ];
-const FIELDS: &[grammar::Field] = &[
-    grammar::mandatory::<FacetCell>("facet"),
-    regions::FIELD,
-    grammar::custom("plot", false, crate::builder::recipe::schema),
-    grammar::custom("replace", false, DrawBlueprint::schema),
-    grammar::custom("overlay", false, |ctx| {
-        grammar::array(DrawBlueprint::schema(ctx))
-    }),
-    grammar::optional::<Vec<usize>>("contribution_slots"),
-    grammar::optional::<Vec<usize>>("removed_overlay_slots"),
-    grammar::optional::<Vec<LayerSlot>>("layer_draw_order"),
-    grammar::custom("element_overrides", false, |ctx| {
-        overrides::element_overrides_schema(ctx, false)
-    }),
-    grammar::optional::<Theme>("theme"),
-    grammar::custom("inherit", false, |_| grammar::literal(true)),
-    grammar::custom("axes", false, |ctx| {
-        grammar::array(grammar::record(ctx, AXIS))
-    }),
-    grammar::custom("annotations", false, |ctx| {
-        grammar::array(grammar::one_of([
-            ctx.reference::<GuideSpec>(),
-            ctx.reference::<PlotTextAnnotation>(),
-        ]))
-    }),
-];
+fn fields() -> Vec<grammar::Field> {
+    let mut fields = vec![
+        grammar::mandatory::<FacetCell>("facet"),
+        regions::FIELD,
+        grammar::custom("plot", false, crate::builder::recipe::schema),
+        grammar::custom("replace", false, DrawBlueprint::schema),
+        grammar::custom("overlay", false, |ctx| {
+            grammar::array(DrawBlueprint::schema(ctx))
+        }),
+        grammar::optional::<Vec<usize>>("contribution_slots"),
+        grammar::optional::<Vec<usize>>("removed_overlay_slots"),
+        grammar::optional::<Theme>("theme"),
+        grammar::custom("inherit", false, |_| grammar::literal(true)),
+        grammar::custom("axes", false, |ctx| {
+            grammar::array(grammar::record(ctx, AXIS))
+        }),
+        grammar::custom("annotations", false, |ctx| {
+            grammar::array(grammar::one_of([
+                ctx.reference::<GuideSpec>(),
+                ctx.reference::<PlotTextAnnotation>(),
+            ]))
+        }),
+    ];
+    fields.extend(
+        mounted::FIELDS
+            .iter()
+            .copied()
+            .filter(|f| !matches!(f.name, "theme" | "local_axis_overrides" | "overlays")),
+    );
+    fields
+}
 
 pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
     grammar::array(grammar::with(
-        grammar::record(ctx, FIELDS),
+        grammar::record(ctx, &fields()),
         serde_json::json!({
             "minProperties":2,
             "dependentRequired":{"removed_overlay_slots":["overlay"]},
             "allOf":[{"not":{"required":["plot","replace"]}},{"not":{"required":["theme","inherit"]}}]
         }),
     ))
-}
-
-enum ThemeEdit {
-    Retain,
-    Set(Option<Box<Theme>>),
 }
 
 enum Annotation {
@@ -78,13 +78,11 @@ pub(super) struct Edit {
     plot: Option<PlotBlueprint>,
     replace: Option<DrawBlueprint>,
     overlay: Vec<DrawBlueprint>,
-    theme: ThemeEdit,
+    elements: mounted::Edits,
     axes: Vec<(AxisRef, AxisOptions)>,
     notes: Vec<Annotation>,
     slots: Option<Vec<usize>>,
     removed: Vec<usize>,
-    order: Option<Vec<LayerSlot>>,
-    overrides: Vec<overrides::PortableOverrideEntry>,
 }
 
 fn read_annotation(v: &Item) -> Result<Annotation> {
@@ -115,12 +113,14 @@ pub(super) fn read(
         return Ok(Vec::new());
     };
     let mut seen = HashSet::new();
+    let declarations = fields();
     let items = array_items(item)?;
     seen.try_reserve(items.len())
         .map_err(|e| invalid(format!("mapped edits: {e}")))?;
     collect_source(items.enumerate().map(|(i, item)| {
         let path = format!("{owner}.map.edits[{i}]");
-        let fields = grammar::record_fields(item, FIELDS).map_err(|e| e.with_prefix(&path))?;
+        let fields =
+            grammar::record_fields(item, &declarations).map_err(|e| e.with_prefix(&path))?;
         let cell: FacetCell = field(fields, "facet", None)?;
         if fields.len() == 1 || !seen.insert(cell.try_copy()?) {
             return Err(invalid(format!(
@@ -159,18 +159,19 @@ pub(super) fn read(
                 "{path}: removed_overlay_slots requires an overlay"
             )));
         }
-        let theme = if let Some(value) = fields.get("inherit") {
+        let mut elements = mounted::Edits::read(fields, &path, fallback, inputs)
+            .map_err(|e| e.with_prefix(&path))?;
+        if matches!(elements.theme, mounted::ThemeEdit::Set(None)) {
+            return Err(invalid(format!("{path}: use inherit=true to clear theme")));
+        }
+        if let Some(value) = fields.get("inherit") {
             if value.as_bool() != Some(true) || fields.contains_key("theme") {
                 return Err(invalid(format!(
                     "{path}: expected inherit=true without theme"
                 )));
             }
-            ThemeEdit::Set(None)
-        } else if let Some(v) = fields.get("theme") {
-            ThemeEdit::Set(Some(Box::new(Theme::decode(v, None)?)))
-        } else {
-            ThemeEdit::Retain
-        };
+            elements.theme = mounted::ThemeEdit::Set(None);
+        }
         let axes = fields
             .get("axes")
             .map(|a| {
@@ -198,17 +199,11 @@ pub(super) fn read(
             plot,
             replace,
             overlay,
-            theme,
+            elements,
             axes,
             notes,
             slots: field(fields, "contribution_slots", Some(None))?,
             removed,
-            order: field(fields, "layer_draw_order", Some(None))?,
-            overrides: fields
-                .get("element_overrides")
-                .map(|v| overrides::read_overrides(v, false, &path, inputs))
-                .transpose()?
-                .unwrap_or_default(),
         })
     }))
 }
@@ -268,9 +263,6 @@ pub(super) fn apply(
                 .map_err(|e| e.with_prefix(&format!("{owner}.map.edits[{i}].replace")))?;
         }
         root = regions::apply(root, index, edit.regions, resolver)?;
-        if let ThemeEdit::Set(theme) = edit.theme {
-            root = root.theme_in(path.clone(), theme.map(|t| *t))?;
-        }
         for (axis, opts) in edit.axes {
             root = root.axis_in(path.clone(), axis, opts)?;
         }
@@ -322,18 +314,15 @@ pub(super) fn apply(
                 removed.contains(&id)
             });
         }
-        let plot = root.mapped_plot_mut(index);
-        if let Some(order) = edit.order {
-            let current = plot.layer_draw_order_spec();
-            let mut missing: HashSet<_> = current.iter().collect();
-            if order.len() != current.len() || !order.iter().all(|s| missing.remove(s)) {
-                return Err(invalid(
-                    "mapped layer_draw_order must contain each active layer once",
-                ));
-            }
-            plot.payload_mut().layer_draw_order = order;
-        }
-        overrides::resolve_element_overrides(plot, edit.overrides, resolver)?;
+        root = regions::install(
+            root,
+            index,
+            &PanelPath::root(),
+            &path,
+            edit.elements,
+            resolver,
+        )
+        .map_err(|e| e.with_prefix(&format!("{owner}.map.edits[{i}] at {path:?}")))?;
     }
     Ok(root)
 }
@@ -390,9 +379,8 @@ pub(super) fn capture(
                     child = owner.snapshot(child)?;
                 }
                 crate::canvas::faceted::strip_layers(&mut child, |slot| {
-                    member.overlays.iter().any(|a| a.slots.contains(&slot))
+                    member.overlay_at(slot).is_some()
                 });
-                child.payload_mut().element_overrides.clear();
                 let role = format!("{path}.plot");
                 edit.insert(
                     "plot",
@@ -424,6 +412,11 @@ pub(super) fn capture(
             let generated = member.primary.is_some().then_some((&mut *ctx, ordinal));
             regions::capture(owner, plot, generated, &path, &mut edit)?;
             capture_controls(owner, plot, &mut edit, &mut slots)?;
+            if let Some(elements) = member.root_edits(owner) {
+                ctx.owner(&format!("facet_{ordinal}"), |ctx| {
+                    mounted::capture_elements(plot, &elements, &path, ctx, &mut edit)
+                })?;
+            }
         }
         if !slots.is_empty() {
             edit.insert("contribution_slots", slots.encode());
@@ -431,9 +424,6 @@ pub(super) fn capture(
                 "layer_draw_order",
                 crate::recipe::codec::array(plot.layer_draw_order_spec()),
             );
-        }
-        if let Some(value) = overrides::capture_element_overrides(plot, None, false)? {
-            edit.insert("element_overrides", value);
         }
         if !edit.is_empty() {
             edit.insert("facet", cell.portable_value()?);

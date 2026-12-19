@@ -824,3 +824,185 @@ fn projected_regional_snapshot_styles_follow_the_receiver_after_rebinding() -> R
     }
     Ok(())
 }
+
+fn mapped_groups(draw: PanelDraw) -> Result<Faceted> {
+    Plot::facet_map(
+        FacetSpec::column(C::new("site", ["A", "B", "A"])?),
+        PanelInputs::new()
+            .numeric(DataRole::X, N::new("x", [1., 2., 3.]))?
+            .numeric(DataRole::Y, N::new("y", [3., 4., 5.]))?,
+        draw,
+    )
+}
+
+#[test]
+fn mapped_root_edits_follow_the_draw_and_original_facet_across_remounts() -> Result<()> {
+    use lichtung_plot::{
+        elements::{Element, LayerOrder, LayerSlot},
+        layout::FacetMapMode,
+    };
+    let scatter = Plot::scatter(N::new("x", [0.]), N::new("y", [0.]))
+        .add(Element::group([
+            Element::text("old"),
+            Element::text("drop"),
+            Element::text("third"),
+        ]))?
+        .add(Element::text("remove layer"))?;
+    let draw = PanelDraw::recipe(&scatter.get_recipe()?)
+        .bind("x", PanelRole::X)?
+        .bind("y", PanelRole::Y)?;
+    let a = PanelPath::root().facet("A");
+    let b = PanelPath::root().facet("B");
+    let layer = |panel: &PanelPath, slot| {
+        ElementQuery::root()
+            .panel(panel.clone())
+            .slot(LayerSlot::Added(slot))
+    };
+    let children = |root: &Faceted, panel: &PanelPath| {
+        let group =
+            root.element_ref(ElementQuery::children(&root.element_ref(layer(panel, 0))?))?;
+        root.elements(ElementQuery::children(&group))
+    };
+    let root = mapped_groups(draw.clone())?.column_order(["B", "A"])?;
+    let refs = children(&root, &a)?;
+    let drop = root.element_ref(layer(&a, 1))?;
+    let root = root
+        .move_elements([refs[2].clone()], LayerOrder::Below)?
+        .remove_elements([refs[1].clone()])?
+        .remove_elements([drop])?
+        .replace_element(&refs[0], Element::text("edited"))?
+        .edit_elements([refs[2].clone()], [ElementEdit::visible(false)])?
+        .apply_style(&mapped_groups(draw.clone())?.get_recipe()?.style()?)?;
+    let check = |root: &Faceted| -> Result<()> {
+        let refs = children(root, &a)?;
+        assert_eq!(refs.len(), 2);
+        assert!(!root.element_info(&refs[0])?.visible());
+        assert_eq!(
+            root.element_properties(&refs[1])?.text()?,
+            Some(Text::new("edited"))
+        );
+        assert!(root.element_ref(layer(&a, 1)).is_err());
+        assert_eq!(children(root, &b)?.len(), 3);
+        assert!(root.element_ref(layer(&b, 1)).is_ok());
+        Ok(())
+    };
+    check(&root)?;
+    assert!(root.get_recipe()?.style()?.bindings().is_empty());
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("edits.toml");
+    root.recipe(&file)?;
+    let bindings = Bindings::new()
+        .bind("facet_columns_0", C::new("site", ["B", "A", "A"])?)?
+        .bind("x", N::new("x", [6., 5., 4.]))?
+        .bind("y", N::new("y", [9., 8., 7.]))?;
+    let fresh = faceted(Recipe::read(file)?.build_with(&bindings)?);
+    check(&fresh)?;
+    assert_eq!(
+        projected_numbers(&fresh.get_panel(&a)?.data(DataRole::Y)?.numeric()?),
+        [8., 7.]
+    );
+    for root in [root, fresh] {
+        let root = root.source_rows(SourceRows::new([10, 20, 30])?)?;
+        check(&root)?;
+        let reset = root.map_facets(draw.clone(), a.clone(), FacetMapMode::Replace)?;
+        assert_eq!(children(&reset, &a)?.len(), 3);
+        assert!(reset.element_ref(layer(&a, 1)).is_ok());
+    }
+    Ok(())
+}
+
+#[test]
+fn mapped_root_channels_restore_before_members_and_retire_with_the_layer() -> Result<()> {
+    use lichtung_plot::{
+        elements::{Element, Layer, LayerSlot},
+        scales::SizeScale,
+    };
+    let x = N::new("x", [0.]);
+    let y = N::new("y", [0.]);
+    let recipe = Plot::scatter(x.clone(), y.clone())
+        .add(Element::text("replace"))?
+        .add(Layer::new([Element::point()]).x(x)?.y(y)?)?
+        .get_recipe()?;
+    let mut draw = PanelDraw::recipe(&recipe);
+    for binding in recipe.bindings() {
+        let role = if binding.requirements()[0].role().rsplit('.').next() == Some("x") {
+            PanelRole::X
+        } else {
+            PanelRole::Y
+        };
+        draw = draw.bind(binding.name(), role)?;
+    }
+    let a = PanelPath::root().facet("A");
+    let root = mapped_groups(draw)?;
+    let query = ElementQuery::root().panel(a);
+    let points = query.clone().slot(LayerSlot::Primary);
+    let added = query.clone().slot(LayerSlot::Added(0));
+    let leaf = |root: &Faceted| {
+        let layer = root.element_ref(query.clone().slot(LayerSlot::Added(1)))?;
+        root.element_ref(ElementQuery::children(&layer))
+    };
+    let point = leaf(&root)?;
+    let before = root.element_ref(points.clone())?;
+    let replace = root.element_ref(added.clone())?;
+    let sizes = |name: &'static str, values: [f64; 2]| {
+        ElementEdit::point_size_mapped(N::new(name, values), SizeScale::default())
+    };
+    let root = root
+        .edit_elements([point.clone()], [sizes("radius", [3., 5.])])?
+        .replace_element(&point, Element::point())?
+        .edit_elements([before.row_slot(2)], [ElementEdit::visible(false)])?
+        .edit_elements([before], [sizes("r", [2., 4.])])?
+        .replace_element(
+            &replace,
+            Layer::new([Element::point()])
+                .x(N::new("u", [4.]))?
+                .y(N::new("v", [5.]))?,
+        )?;
+    let current = root.element_ref(points.clone())?;
+    let root = root.edit_elements([current.row_slot(1)], [ElementEdit::visible(false)])?;
+    let recipe = root.get_recipe()?;
+    let mut bindings = Bindings::new();
+    for b in recipe.bindings() {
+        let role = b.requirements()[0].role();
+        bindings = if role == "faceted.map.columns[0].field" {
+            bindings.bind(b.name(), C::new("site", ["B", "A", "A"])?)?
+        } else if role.contains(".layer_channels[") {
+            bindings.bind(b.name(), N::new("radius", [6., 7.]))?
+        } else if role.contains(".channels[") {
+            bindings.bind(b.name(), N::new("r", [8., 9.]))?
+        } else if role.contains(".replacements[") {
+            bindings.bind(b.name(), N::new("updated", [1., 2., 3., 4.]))?
+        } else {
+            bindings.bind(b.name(), N::new("xy", [7., 8., 9.]))?
+        };
+    }
+    let fresh = faceted(recipe.build_with(&bindings)?);
+    let updated = fresh.source_rows(SourceRows::new([30, 10, 20])?)?;
+    let layer = updated.element_ref(points)?;
+    assert_eq!(
+        updated
+            .element_properties(&layer)?
+            .point_size_mapped()?
+            .unwrap()
+            .0
+            .get(1),
+        Some(Some(9.))
+    );
+    assert!(!updated.element_info(&layer.row_slot(1))?.visible());
+    assert!(updated.element_info(&layer.row_slot(0))?.visible());
+    let sizes = updated
+        .element_properties(&leaf(&updated)?)?
+        .point_size_mapped()?
+        .unwrap();
+    assert_eq!(sizes.0.get(1), Some(Some(7.)));
+    let replaced = updated.element_ref(added.clone())?;
+    assert!(updated.element_info(&replaced.row_slot(3)).is_ok());
+    let removed = updated
+        .remove_elements([replaced])?
+        .source_rows(SourceRows::new([31, 11, 21])?)?;
+    assert!(removed.element_ref(added).is_err());
+    assert!(!binding_roles(&removed.get_recipe()?)
+        .iter()
+        .any(|(_, role)| role.contains(".replacements[")));
+    Ok(())
+}

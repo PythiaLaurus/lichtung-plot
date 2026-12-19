@@ -454,7 +454,12 @@ impl<D> MountedPanel<D> {
                     .clone_from(&previous.child.payload.theme);
             }
             if same_recipe {
-                previous.rebind_declarations(&mut child, &mut edits)?;
+                previous.edits.rebind_declarations(
+                    &previous.child,
+                    &mut child,
+                    &mut edits,
+                    |slot| !previous.overlays.iter().any(|o| o.slots.contains(&slot)),
+                )?;
             }
             overlays = previous.reattach_overlays(&mut child, &mut edits, same_recipe)?;
             axis_edits = previous.axis_edits;

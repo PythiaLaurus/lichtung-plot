@@ -747,7 +747,14 @@ fn mapped_recipe_repartitions_before_original_key_edits_and_totals() -> Result<(
         |root: &Faceted| root.element_ref(ElementQuery::children(&root.element_ref(layer(0))?));
     let guide = root.element_ref(layer(2))?;
     let target = note(&root)?;
+    let scatter = root.element_ref(layer(1))?;
+    let primary = ElementQuery::root()
+        .panel(path.clone())
+        .slot(LayerSlot::Primary);
+    let row = root.element_ref(primary.clone())?.row_id(10);
     let root = root
+        .edit_elements([row], [ElementEdit::visible(false)])?
+        .edit_elements([scatter], [ElementEdit::point_size(7.)?])?
         .edit_elements([target], [ElementEdit::text("rebound")])?
         .remove_elements([guide])?;
     let style = root.get_recipe()?.style()?;
@@ -764,10 +771,23 @@ fn mapped_recipe_repartitions_before_original_key_edits_and_totals() -> Result<(
         rebuilt.element_properties(&note(&rebuilt)?)?.text()?,
         Some(Text::new("rebound"))
     );
+    let selected = rebuilt.element_ref(primary.clone())?.row_id(10);
+    assert!(!rebuilt.element_info(&selected)?.visible());
     // Keep the scatter from the two-layer overlay, never its deleted guide.
     assert!(rebuilt.element_ref(layer(1)).is_ok());
     assert!(rebuilt.element_ref(layer(2)).is_err());
     let updated = rebuilt.clone().source_rows(SourceRows::new([2, 1, 3])?)?;
+    assert!(updated
+        .element_info(&updated.element_ref(primary)?.row_id(1))?
+        .visible());
+    for root in [&rebuilt, &updated] {
+        assert_eq!(
+            root.element_properties(&root.element_ref(layer(1))?)?
+                .point_size()?,
+            Some(7.)
+        );
+        assert!(root.element_ref(layer(2)).is_err());
+    }
     assert_eq!(
         updated
             .elements(ElementQuery::root().panel(path.clone()))?
