@@ -13,6 +13,8 @@ concurrency:
 
 env:
   CARGO_BUILD_JOBS: "3"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
   RUSTUP_TOOLCHAIN: "1.96.0"
   LICHTUNG_PYTHON: python
   LICHTUNG_MATURIN: maturin
@@ -98,7 +100,7 @@ jobs:
           PY
       - name: Verify source and all four Rust archives
         run: |
-          just fmt-check lint deps-check book-check test-font test-cli recipe-schema-check
+          just fmt-check lint deps-check book-check test-font test-cli test-units test-unit-adapters recipe-schema-check
           LICHTUNG_CARGO_ABOUT="$RUNNER_TEMP/tools/cargo-about" just python-notices
           CARGO_TARGET_DIR="$RUNNER_TEMP/cargo-package" just package
           cargo tree --locked --offline -p lichtung-plot -e normal --prefix none > "$RUNNER_TEMP/core-tree.txt"
@@ -226,9 +228,9 @@ jobs:
           PY
           unpacked=("$RUNNER_TEMP"/unpacked/lichtung_plot-*)
           test "${#unpacked[@]}" -eq 1
-      - name: Check native font and output contracts
+      - name: Check native font, output and scientific measurement contracts
         if: matrix.product == 'cli'
-        run: just test-font test-output
+        run: just test-font test-output test-units test-unit-adapters
       - name: Build wheel from independently unpacked source
         if: matrix.product == 'wheel'
         run: |
