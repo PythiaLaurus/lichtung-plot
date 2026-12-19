@@ -145,6 +145,9 @@ fn encode(output: &Output, format: &Format, default: PngSizing) -> Result<Arc<[u
             super::raster::images::avif(&[pixels], format, super::raster::images::Mode::Still)
         }
         Encoding::Jp2(_) => super::raster::images::jp2(output, format),
+        Encoding::Psd(settings) => {
+            super::psd::encode(output, format, settings).map_err(|e| e.with_prefix("PSD page 1"))
+        }
         Encoding::Bmp(depth) => Ok(super::raster::bmp::encode(
             &scene.pixels(&format.pixel_options(PngSizing::Source), None)?,
             depth,

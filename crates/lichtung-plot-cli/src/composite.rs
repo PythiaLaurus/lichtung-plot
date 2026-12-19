@@ -9,8 +9,8 @@ use lichtung_plot::{
     layout::{Anchor, PlacePoint, Rect},
     output::{
         BmpOptions, Format, GifDither, GifOptions, GifPalette, Graphics, JpegOptions,
-        PngCompression, PngSizing, PpmOptions, PpmTransfer, SgiCompression, SgiOptions,
-        TiffCompression, TiffOptions, WebpOptions,
+        PngCompression, PngSizing, PpmOptions, PpmTransfer, PsdCompression, PsdOptions,
+        SgiCompression, SgiOptions, TiffCompression, TiffOptions, WebpOptions,
     },
     style::OpaqueColor,
 };
@@ -41,7 +41,7 @@ Image sampling:
 
 Whole-image options:
   -o, --output PATH         Required .svg, .svgz/.svg.gz, .pdf, .ps, .eps, .pict, .png, .jpg/.jpeg,
-                            .webp, .gif, .avif, .jp2, .tif/.tiff, .bmp, .ppm, .sgi or .rgba/.raw
+                            .webp, .gif, .avif, .jp2, .tif/.tiff, .bmp, .ppm, .psd, .sgi or .rgba/.raw
   --expand-canvas          Expand for actual visible overlay ink
   --preserve-text          SVG/SVGZ text instead of outlines
   --emit-element-ids       Identify named drawing groups in SVG/SVGZ
@@ -73,6 +73,8 @@ Whole-image options:
   --ppm-encoding MODE      p3 (plain) or p6 (binary, default)
   --ppm-maxval VALUE       Maximum sample value, 1 to 65535 (default 255)
   --ppm-transfer MODE      bt709 (default) or srgb
+  --psd-layers MODE        merged (default) or native
+  --psd-compression MODE   none or rle (default)
   --sgi-compression MODE   none (default) or rle
   --png-compression LEVEL  none, fast, balanced (default), high
 ";
@@ -213,6 +215,8 @@ struct Publication {
     ppm_maxval: Option<u32>,
     ppm_transfer: Option<PpmTransfer>,
     sgi_compression: Option<SgiCompression>,
+    psd_layers: Option<String>,
+    psd_compression: Option<PsdCompression>,
     svg: SvgSettings,
     matte: Option<OpaqueColor>,
     tagged: bool,
@@ -284,6 +288,8 @@ impl Publication {
             "--gif-comment" => once(&mut self.gif_comment, args.text(option)?, option)?,
             "--lossless" => flag(&mut self.lossless, option)?,
             "--tiff-compression" => once(&mut self.tiff_compression, args.value(option)?, option)?,
+            "--psd-compression" => once(&mut self.psd_compression, args.value(option)?, option)?,
+            "--psd-layers" => once(&mut self.psd_layers, args.text(option)?, option)?,
             "--sgi-compression" => once(&mut self.sgi_compression, args.value(option)?, option)?,
             "--png-compression" => once(&mut self.compression, args.value(option)?, option)?,
             _ => return self.images.option(option, args),
@@ -307,6 +313,10 @@ impl Publication {
             (self.bmp_bit_depth.is_some(), ".bmp"),
             (ppm, ".ppm"),
             (self.sgi_compression.is_some(), ".sgi"),
+            (
+                self.psd_layers.is_some() || self.psd_compression.is_some(),
+                ".psd",
+            ),
         ] {
             if present && format.suffix() != suffix {
                 return Err(usage(format!(
@@ -362,6 +372,16 @@ impl Publication {
                 32 => Ok(BmpOptions::rgba32().into()),
                 _ => Err(usage("--bmp-bit-depth requires 24 or 32")),
             };
+        }
+        if format.suffix() == ".psd" {
+            let options = match self.psd_layers.as_deref() {
+                None | Some("merged") => PsdOptions::merged(),
+                Some("native") => PsdOptions::native_layers(),
+                _ => return Err(usage("--psd-layers requires merged or native")),
+            };
+            return Ok(options
+                .compression(self.psd_compression.unwrap_or_default())
+                .into());
         }
         if let Some(compression) = self.sgi_compression {
             return Ok(SgiOptions::default().compression(compression).into());

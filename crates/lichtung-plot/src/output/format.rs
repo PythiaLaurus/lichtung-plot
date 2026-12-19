@@ -14,10 +14,10 @@ pub(crate) use continuous::Webp;
 pub use continuous::{JpegOptions, TiffCompression, TiffOptions, WebpOptions};
 mod raster;
 pub(super) use raster::Gif;
-pub(crate) use raster::{BmpDepth, Ppm, PpmEncoding};
+pub(crate) use raster::{BmpDepth, Ppm, PpmEncoding, Psd, PsdLayers};
 pub use raster::{
-    BmpOptions, GifDither, GifOptions, GifPalette, PpmOptions, PpmTransfer, SgiCompression,
-    SgiOptions,
+    BmpOptions, GifDither, GifOptions, GifPalette, PpmOptions, PpmTransfer, PsdCompression,
+    PsdOptions, SgiCompression, SgiOptions,
 };
 mod recipe;
 #[cfg(test)]
@@ -43,6 +43,7 @@ pub(crate) enum Encoding {
     Bmp(BmpDepth),
     Ppm(Ppm),
     Sgi(SgiCompression),
+    Psd(Psd),
 }
 
 /// Representation of graphics in a vector publication.
@@ -94,7 +95,7 @@ impl Format {
             })
     }
 
-    fn devices() -> [Self; 18] {
+    fn devices() -> [Self; 19] {
         [
             Self::svg(),
             Self::svgz(),
@@ -114,6 +115,7 @@ impl Format {
             Self::bmp(),
             Self::ppm(),
             Self::sgi(),
+            Self::psd(),
         ]
     }
 
@@ -194,6 +196,13 @@ impl Format {
     pub const fn compression_level(mut self, level: u32) -> Self {
         self.compression_level = Some(level);
         self
+    }
+
+    /// Source-sized sRGB Photoshop document with a merged layer and PackBits.
+    pub const fn psd() -> Self {
+        let mut format = Self::svg();
+        format.encoding = Encoding::Psd(Psd::DEFAULT);
+        format
     }
 
     /// Source-sized BMP with automatic RGB24 or straight RGBA32 selection.
@@ -369,6 +378,7 @@ impl Format {
             Encoding::Png => &[".png"],
             Encoding::Bmp(_) => &[".bmp"],
             Encoding::Ppm(_) => &[".ppm"],
+            Encoding::Psd(_) => &[".psd"],
             Encoding::Sgi(_) => &[".sgi"],
         }
     }
@@ -399,6 +409,7 @@ impl Format {
             Encoding::Webp(_) => "image/webp",
             Encoding::Bmp(_) => "image/bmp",
             Encoding::Ppm(_) => "image/x-portable-pixmap",
+            Encoding::Psd(_) => "image/vnd.adobe.photoshop",
             Encoding::Sgi(_) => "image/sgi",
         }
     }
@@ -488,6 +499,9 @@ impl Format {
                     }
                     Encoding::Jpeg(_) | Encoding::Webp(_) | Encoding::Tiff(_) => {
                         super::raster::density::rational(dpi)?;
+                    }
+                    Encoding::Psd(_) => {
+                        super::psd::density(dpi)?;
                     }
                     Encoding::Bmp(_) => {
                         super::raster::bmp::density(dpi)?;

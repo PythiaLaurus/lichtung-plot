@@ -1657,6 +1657,19 @@ scope and spans. The same request works with outlined or embedded glyphs.
 Document properties, bookmarks and structure tags can be chosen separately.
 This option alone provides no PDF/UA or PDF/A conformance claim.
 
+### Photoshop pixel layers
+
+`Format::psd()` and `PsdOptions::merged()` deliver a source-sized PSD v1
+with one pixel layer. `PsdOptions::native_layers()` retains independently
+switchable pixel layers and normal groups from the frozen scene. A group
+mask and opacity affect the combined children once. Native delivery
+rejects a flat image alone, filters, unsupported masks and non-normal
+blending. Labels become pixels. Both modes include an sRGB profile,
+straight layer samples, merged transparency and white-matted preview
+RGB. Each edge must be 1 to 30,000 pixels. A requested DPI must fit
+positive 16.16 fixed point. Both uncompressed and PackBits planes are
+lossless; PackBits is the default.
+
 ### SVG identifiers, compressed SVG and raw samples
 
 `emit_element_ids` on SVG and SVGZ opts into named drawing groups.

@@ -14,7 +14,7 @@ use crate::recipe::schema::{self as grammar, Schema};
 use super::{
     continuous::quality, AvifChroma, BmpDepth, Encoding, Format, Gif, GifDither, GifPalette,
     Graphics, OpaqueColor, PdfText, PngCompression, PngSizing, Ppm, PpmEncoding, PpmTransfer,
-    PrintText, SgiCompression, TiffCompression, Webp,
+    PrintText, Psd, PsdCompression, PsdLayers, SgiCompression, TiffCompression, Webp,
 };
 
 choice!(GifDither {None=>"none", FloydSteinberg=>"floyd_steinberg"});
@@ -68,6 +68,8 @@ choice!(PdfText {Outline=>"outline",Embedded=>"embedded"});
 choice!(Graphics {Mixed=>"mixed",VectorOnly=>"vector_only"});
 choice!(PpmEncoding {P3=>"p3",P6=>"p6"});
 choice!(PpmTransfer {Bt709=>"bt709",Srgb=>"srgb"});
+choice!(PsdLayers {Merged=>"merged",Native=>"native"});
+choice!(PsdCompression {None=>"none",Rle=>"rle"});
 choice!(SgiCompression {None=>"none",Rle=>"rle"});
 choice!(PngCompression {None=>"none",Fast=>"fast",Balanced=>"balanced",High=>"high"});
 
@@ -93,7 +95,8 @@ parse_choice!(
     TiffCompression,
     PngCompression,
     PpmTransfer,
-    SgiCompression
+    SgiCompression,
+    PsdCompression
 );
 
 const SIZING_FIELDS: &[grammar::Field] = &[
@@ -133,6 +136,7 @@ fn device_fields(encoding: Encoding, pages: bool) -> Vec<grammar::Field> {
         fields.push(match encoding {
             Encoding::Tiff(_) => grammar::optional::<TiffCompression>("compression"),
             Encoding::Png => grammar::optional::<Option<PngCompression>>("compression"),
+            Encoding::Psd(_) => grammar::optional::<Option<PsdCompression>>("compression"),
             Encoding::Sgi(_) => grammar::optional::<Option<SgiCompression>>("compression"),
             _ => grammar::custom("compression", false, |_| grammar::literal(false)),
         });
@@ -194,6 +198,7 @@ fn device_fields(encoding: Encoding, pages: bool) -> Vec<grammar::Field> {
                 |_| serde_json::json!({"type":"number","minimum":0,"maximum":1}),
             ),
         ]),
+        Encoding::Psd(_) => fields.push(grammar::optional::<PsdLayers>("layers")),
         Encoding::Bmp(_) => fields.push(grammar::custom(
             "bit_depth",
             false,
@@ -303,6 +308,10 @@ impl Encode for Format {
                 fields.insert("maxval", i64::from(ppm.maxval).into());
                 fields.insert("transfer", ppm.transfer.encode());
             }
+            Encoding::Psd(psd) => {
+                fields.insert("layers", psd.layers.encode());
+                fields.insert("compression", psd.compression.encode());
+            }
             Encoding::Sgi(compression) => {
                 fields.insert("compression", compression.encode());
             }
@@ -395,6 +404,11 @@ fn decode_encoding(device: Encoding, fields: &dyn TableLike) -> Result<Encoding>
             encoding: field(fields, "encoding", Some(default.encoding))?,
             transfer: field(fields, "transfer", Some(default.transfer))?,
             maxval: Ppm::checked_maxval(field(fields, "maxval", Some(u32::from(default.maxval)))?)?,
+        }),
+        Encoding::Psd(default) => Encoding::Psd(Psd {
+            layers: field(fields, "layers", Some(default.layers))?,
+            compression: field::<Option<PsdCompression>>(fields, "compression", Some(None))?
+                .unwrap_or(default.compression),
         }),
         Encoding::Sgi(_) => Encoding::Sgi(
             field::<Option<SgiCompression>>(fields, "compression", Some(None))?.unwrap_or_default(),
@@ -497,7 +511,10 @@ impl Format {
             .get("preserve_text")
             .map(|item| bool::decode(item, None))
             .transpose()?;
-        let compression = if matches!(device.encoding, Encoding::Sgi(_) | Encoding::Tiff(_)) {
+        let compression = if matches!(
+            device.encoding,
+            Encoding::Psd(_) | Encoding::Sgi(_) | Encoding::Tiff(_)
+        ) {
             None
         } else {
             field(fields, "compression", Some(None))?

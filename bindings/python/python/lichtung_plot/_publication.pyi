@@ -230,6 +230,17 @@ class _SinglePublication:
     ) -> Output: ...
     @overload
     def save_with(
+        self, path: _Path, format: Literal["psd"], *,
+        layers: Literal["merged", "native"] = "merged", dpi: float | None = None,
+        width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        compression: Literal["none", "rle"] | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+
+    @overload
+    def save_with(
         self, path: _Path, format: Literal["sgi"], *,
         width: int | None = None,
         height: int | None = None, scale: float | None = None,
@@ -382,6 +393,17 @@ class _SinglePublication:
     ) -> bytes: ...
     @overload
     def encode(
+        self, format: Literal["psd"], *,
+        layers: Literal["merged", "native"] = "merged", dpi: float | None = None,
+        width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        compression: Literal["none", "rle"] | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+
+    @overload
+    def encode(
         self, format: Literal["sgi"], *,
         width: int | None = None,
         height: int | None = None, scale: float | None = None,
@@ -529,6 +551,16 @@ class _SinglePublication:
         height: int | None = None, scale: float | None = None,
         encoding: Literal["p3", "p6"] | None = None, maxval: int | None = None,
         transfer: Literal["bt709", "srgb"] | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["psd"], *,
+        layers: Literal["merged", "native"] = "merged", dpi: float | None = None,
+        width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        compression: Literal["none", "rle"] | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output: ...

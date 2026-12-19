@@ -3337,6 +3337,12 @@ is accepted too. The page embeds the outlined SVG for the requested
 region, including its title and description. It accepts the vector
 graphics policy and local raster DPI. It has no action or timing fields.
 
+### Photoshop delivery
+
+For `device="psd"`, `image_options.layers` is `merged` (default) or
+`native`, and `compression` is `rle` (default) or `none`. The equivalent
+`composite` flags are `--psd-layers` and `--psd-compression`.
+
 ### Page collections
 
 `Pages` captures each complete figure at insertion. `Pages.get_recipe()`

@@ -14057,6 +14057,49 @@
           },
           "required": [],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "compression": {
+              "$ref": "#/$defs/Option_PsdCompression"
+            },
+            "device": {
+              "const": "psd"
+            },
+            "dpi": {
+              "$ref": "#/$defs/f64"
+            },
+            "height": {
+              "$ref": "#/$defs/u32"
+            },
+            "layers": {
+              "$ref": "#/$defs/PsdLayers"
+            },
+            "matte": {
+              "$ref": "#/$defs/Option_OpaqueColor"
+            },
+            "pad": {
+              "$ref": "#/$defs/Padding"
+            },
+            "region": {
+              "$ref": "#/$defs/ExportRegion"
+            },
+            "scale": {
+              "$ref": "#/$defs/f64"
+            },
+            "sizing": {
+              "const": "source"
+            },
+            "transparent": {
+              "$ref": "#/$defs/bool"
+            },
+            "width": {
+              "$ref": "#/$defs/u32"
+            }
+          },
+          "required": [],
+          "type": "object"
         }
       ]
     },
@@ -24634,6 +24677,16 @@
         },
         {
           "$ref": "#/$defs/PointOutlineTheme"
+        }
+      ]
+    },
+    "Option_PsdCompression": {
+      "anyOf": [
+        {
+          "const": false
+        },
+        {
+          "$ref": "#/$defs/PsdCompression"
         }
       ]
     },
@@ -64111,6 +64164,18 @@
       },
       "required": [],
       "type": "object"
+    },
+    "PsdCompression": {
+      "enum": [
+        "none",
+        "rle"
+      ]
+    },
+    "PsdLayers": {
+      "enum": [
+        "merged",
+        "native"
+      ]
     },
     "QqLine": {
       "enum": [

@@ -1089,6 +1089,29 @@ the accessible description, and scales down on narrow screens. It has
 no script or interactive controls. Use `out.encode("html")` for bytes or
 `out.write_to(stream, "html")` for a binary stream.
 
+### Hand a figure to a designer
+
+To let someone hide an annotation in a layer editor, keep the original
+drawing and ask for native PSD layers. Here the blue background and the
+red highlight can be switched on and off separately.
+
+```python
+import lichtung_plot as lp
+
+blue = lp.Element.rect(0, 0, 240, 120).fill(lp.Color(40, 80, 150))
+red = lp.Element.rect(40, 20, 90, 80).fill(lp.Color(210, 60, 45))
+art = lp.Drawing().size(240, 120)
+art.add(blue.transform("figure_px").stroke(False), name="Background")
+art.add(red.transform("figure_px").stroke(False).opacity(0.5), name="Highlight")
+art.save_with("highlight.psd", "psd", layers="native", dpi=300)
+```
+
+The layers contain pixels, including rasterized labels. For a flat
+handoff, the default `layers="merged"` preserves transparency in one
+layer. Choose that mode for an imported bitmap or a scene that needs
+filters or a non-normal blend. Both modes use lossless compression;
+`compression="none"` turns it off.
+
 ### Put an SVG in a web page
 
 To identify a layer from a stylesheet or a script, name it when you add it.

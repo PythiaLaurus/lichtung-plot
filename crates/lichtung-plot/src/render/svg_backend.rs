@@ -1322,43 +1322,8 @@ pub(crate) fn rasterize_svg_bytes_with_fields(
     inline_fields: &std::collections::HashMap<String, Arc<super::pixel_field::FrozenPixelImage>>,
 ) -> Result<crate::output::PixelBuffer, Error> {
     crate::scene::validate_png_parser_bytes(svg_data.len())?;
-    if contains_svg_text(svg_data) {
-        return Err(Error::Render(
-            "PNG rasterization requires the finalized path-only SVG scene".into(),
-        ));
-    }
-    crate::operation::checkpoint()?;
-    let scene = super::raster::RasterScene::parse_with_fields(svg_data, inline_fields)?;
-    crate::operation::checkpoint()?;
-    let source_size = scene.size();
-    let (width, height) = plan.source.dimensions()?;
-    // The SVG reader stores lengths in binary32 and converts physical units
-    // there. Check against the canonical viewport at its native precision;
-    // raster rounding itself was already resolved from the original ratio.
-    let compatible = |read: f32, expected: f64| {
-        let read = f64::from(read);
-        (read - expected).abs() <= expected * f64::from(f32::EPSILON) * 4.0
-    };
-    if !compatible(source_size.width(), width) || !compatible(source_size.height(), height) {
-        return Err(Error::Render(
-            "rendered SVG scene dimensions do not match its canonical CSS dimensions".into(),
-        ));
-    }
-    let transform = png_transform(source_size, plan.target_size);
-    let tw = f64::from(plan.target_size.width());
-    let th = f64::from(plan.target_size.height());
-    let sx = if tw.to_bits() == width.to_bits() {
-        1.0
-    } else {
-        tw / width
-    };
-    let sy = if th.to_bits() == height.to_bits() {
-        1.0
-    } else {
-        th / height
-    };
-    let root_css_to_device = crate::coordinates::Affine2D::scale(sx, sy)?;
-
+    let (scene, transform, root_css_to_device) =
+        prepare_raster(svg_data, plan.source, plan.target_size, inline_fields)?;
     let samples = super::raster::render_with_css_transform(
         &scene,
         transform,
@@ -1377,6 +1342,61 @@ pub(crate) fn rasterize_svg_bytes_with_fields(
             _ => None,
         },
     ))
+}
+
+/// Normalize the frozen marks once, retaining the exact field sampling transform
+/// alongside the rasterizer's geometry transform.
+pub(crate) fn prepare_raster(
+    svg_data: &[u8],
+    source: crate::layout::RootSize,
+    size: resvg::tiny_skia::IntSize,
+    inline_fields: &std::collections::HashMap<String, Arc<super::pixel_field::FrozenPixelImage>>,
+) -> Result<
+    (
+        super::raster::RasterScene,
+        resvg::tiny_skia::Transform,
+        crate::coordinates::Affine2D,
+    ),
+    Error,
+> {
+    if contains_svg_text(svg_data) {
+        return Err(Error::Render(
+            "rasterization requires the finalized path-only SVG scene".into(),
+        ));
+    }
+    crate::operation::checkpoint()?;
+    let scene = super::raster::RasterScene::parse_with_fields(svg_data, inline_fields)?;
+    crate::operation::checkpoint()?;
+    let source_size = scene.size();
+    let (width, height) = source.dimensions()?;
+    // The SVG reader stores lengths in binary32 and converts physical units
+    // there. Check against the canonical viewport at its native precision;
+    // raster rounding itself was already resolved from the original ratio.
+    let compatible = |read: f32, expected: f64| {
+        let read = f64::from(read);
+        (read - expected).abs() <= expected * f64::from(f32::EPSILON) * 4.0
+    };
+    if !compatible(source_size.width(), width) || !compatible(source_size.height(), height) {
+        return Err(Error::Render(
+            "rendered SVG scene dimensions do not match its canonical CSS dimensions".into(),
+        ));
+    }
+    let transform = png_transform(source_size, size);
+    let tw = f64::from(size.width());
+    let th = f64::from(size.height());
+    let sx = if tw.to_bits() == width.to_bits() {
+        1.0
+    } else {
+        tw / width
+    };
+    let sy = if th.to_bits() == height.to_bits() {
+        1.0
+    } else {
+        th / height
+    };
+    let root_css_to_device = crate::coordinates::Affine2D::scale(sx, sy)?;
+
+    Ok((scene, transform, root_css_to_device))
 }
 
 fn contains_svg_text(svg_data: &[u8]) -> bool {

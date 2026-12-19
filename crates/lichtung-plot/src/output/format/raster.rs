@@ -285,3 +285,64 @@ impl From<GifOptions> for Format {
         }
     }
 }
+
+/// Lossless storage of PSD pixel and alpha planes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PsdCompression {
+    /// Uncompressed planes.
+    None,
+    /// PackBits, independently for each scanline.
+    #[default]
+    Rle,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PsdLayers {
+    Merged,
+    Native,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Psd {
+    pub compression: PsdCompression,
+    pub layers: PsdLayers,
+}
+
+impl Psd {
+    pub const DEFAULT: Self = Self {
+        compression: PsdCompression::Rle,
+        layers: PsdLayers::Merged,
+    };
+}
+
+impl Default for Psd {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+raster_options!(
+    /// Photoshop v1, sRGB with transparency. Defaults to one merged layer and RLE.
+    PsdOptions, Psd, Psd
+);
+
+impl PsdOptions {
+    /// Store the completed image in one straight RGBA pixel layer.
+    pub fn merged() -> Self {
+        Self::default()
+    }
+
+    /// Retain native paint layers and normal compositing groups as switchable
+    /// pixel layers and folders. Requires a native scene; text is rasterized.
+    pub fn native_layers() -> Self {
+        let mut options = Self::default();
+        options.settings.layers = PsdLayers::Native;
+        options
+    }
+
+    /// Select uncompressed planes or PackBits scanlines.
+    pub fn compression(mut self, compression: PsdCompression) -> Self {
+        self.settings.compression = compression;
+        self
+    }
+}

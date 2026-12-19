@@ -116,6 +116,7 @@ impl<'py> Kwargs<'_, 'py> {
             "ratio",
             "quality",
             "lossless",
+            "layers",
             "bit_depth",
             "encoding",
             "maxval",
@@ -263,6 +264,7 @@ impl<'py> Kwargs<'_, 'py> {
             ("exif", "avif"),
             ("xmp", "avif"),
             ("ratio", "jp2"),
+            ("layers", "psd"),
             ("bit_depth", "bmp"),
             ("encoding", "ppm"),
             ("maxval", "ppm"),
@@ -329,6 +331,18 @@ impl<'py> Kwargs<'_, 'py> {
                 }
                 Ok(options.into())
             }
+            "psd" => {
+                use lichtung_plot::output::PsdOptions;
+                let mut options = match self.value::<String>("layers")?.as_deref() {
+                    None | Some("merged") => PsdOptions::merged(),
+                    Some("native") => PsdOptions::native_layers(),
+                    _ => return Err(crate::data_error("PSD layers must be merged or native")),
+                };
+                if let Some(mode) = self.value::<String>("compression")? {
+                    options = options.compression(mode.parse().map_err(crate::native_error)?);
+                }
+                Ok(options.into())
+            }
             "sgi" => {
                 let mut options = SgiOptions::default();
                 if let Some(compression) = self.value::<String>("compression")? {
@@ -392,7 +406,7 @@ impl<'py> Kwargs<'_, 'py> {
         }
         if let Some(compression) = self
             .value::<String>("compression")?
-            .filter(|_| !matches!(name, "sgi" | "tiff"))
+            .filter(|_| !matches!(name, "sgi" | "tiff" | "psd"))
         {
             format = format.compression(parse_compression(&compression)?);
         }

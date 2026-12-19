@@ -419,3 +419,23 @@ def test_avif_collection_preserves_occurrences_without_video_timing(tmp_path):
     with pytest.raises(lp.DataError):
         a.write_to(stream, "jp2", ratio=1)
     assert not stream.getvalue()
+
+
+def test_photoshop_layers_are_an_explicit_publication_choice(tmp_path):
+    with pytest.raises(lp.DataError, match="flat image"):
+        badge().encode("psd", layers="native")
+    drawing = lp.Drawing().size(96, 64).add(
+        lp.Element.rect(10, 10, 40, 40).transform("figure_px").fill(lp.Color(255, 0, 0))
+    )
+    options = dict(layers="native", compression="none", dpi=144)
+    raw = drawing.encode("psd", **options)
+    target = tmp_path / "art.psd"
+    out = drawing.save_with(target, "psd", **options)
+    stream = io.BytesIO()
+    out.write_to(stream, "psd", **options)
+    assert raw.startswith(b"8BPS") and raw == target.read_bytes() == stream.getvalue()
+    assert out.encode("psd") == out.encode("psd", layers="merged", compression="rle")
+    with pytest.raises(lp.DataError, match="layers"):
+        out.encode("psd", layers="text")
+    with pytest.raises(lp.DataError):
+        out.encode("tiff", layers="native")

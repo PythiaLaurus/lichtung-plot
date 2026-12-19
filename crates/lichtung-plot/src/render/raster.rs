@@ -14,6 +14,8 @@ use crate::output::{PixelFormat, PixelOptions, RowOrder};
 use crate::render::pixel_field::FrozenPixelImage;
 use crate::{Error, Result};
 
+pub(crate) mod layers;
+
 const TILE: u32 = 256;
 const OPACITY_ID: &str = "__lichtung_raster_opacity_";
 
@@ -266,7 +268,7 @@ impl Opacity {
 
 /// Geometry normalization keeps the source's paint identities. usvg's opacity
 /// fields are binary32, so retain the original binary64 operands separately.
-pub(super) struct RasterScene {
+pub(crate) struct RasterScene {
     tree: usvg::Tree,
     opacities: Vec<Opacity>,
     images: std::collections::HashMap<String, RasterImage>,
@@ -1302,7 +1304,23 @@ fn children(
     root_css_to_device: Affine2D,
     tile: &mut Tile,
 ) -> Result<()> {
-    for (index, node) in source.children().iter().enumerate() {
+    paint_nodes(
+        scene,
+        source.children(),
+        transform,
+        root_css_to_device,
+        tile,
+    )
+}
+
+fn paint_nodes(
+    scene: &RasterScene,
+    nodes: &[usvg::Node],
+    transform: skia::Transform,
+    root_css_to_device: Affine2D,
+    tile: &mut Tile,
+) -> Result<()> {
+    for (index, node) in nodes.iter().enumerate() {
         if index % 64 == 0 {
             crate::operation::checkpoint()?;
         }
@@ -1412,7 +1430,7 @@ pub(super) fn render(
 
 /// Tile-local premultiplied binary64 compositing bounds working storage by
 /// the actual tile and isolated-group depth, rather than the entire page.
-pub(super) fn render_with_css_transform(
+pub(crate) fn render_with_css_transform(
     scene: &RasterScene,
     transform: skia::Transform,
     root_css_to_device: Affine2D,
