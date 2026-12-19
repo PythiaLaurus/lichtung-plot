@@ -75,8 +75,40 @@ fn content_sites(item: &Item, path: &str, sites: &mut Vec<UseSite>) -> Result<()
         });
     } else if fields.contains_key("binding_map") {
         return Err(invalid(format!("{path}.binding_map requires use")));
-    } else if let Some(canvas) = fields.get("canvas") {
-        canvas_sites(canvas, &child(path, "canvas"), sites)?;
+    } else if let Some(plot) = fields.get("plot") {
+        plot_sites(plot, &child(path, "plot"), sites)?;
+    } else if let Some(canvas) = fields.get("canvas").or_else(|| fields.get("faceted")) {
+        canvas_sites(
+            canvas,
+            &child(
+                path,
+                if fields.contains_key("canvas") {
+                    "canvas"
+                } else {
+                    "faceted"
+                },
+            ),
+            sites,
+        )?;
+    }
+    Ok(())
+}
+
+fn plot_sites(item: &Item, path: &str, sites: &mut Vec<UseSite>) -> Result<()> {
+    operation::check()?;
+    if let Some(components) = item.get("components") {
+        for (i, component) in array_items(components)?.enumerate() {
+            if let Some(placement) = component.get("placement") {
+                content_sites(
+                    placement,
+                    &format!("{path}.components[{i}].placement"),
+                    sites,
+                )?;
+            }
+        }
+    }
+    if let Some(insets) = item.get("insets") {
+        list_sites(insets, &child(path, "insets"), sites)?;
     }
     Ok(())
 }
@@ -110,8 +142,13 @@ fn document_sites(document: &DocumentMut) -> Result<Vec<UseSite>> {
             }
         }
     }
-    if let Some(canvas) = document.get("canvas") {
-        canvas_sites(canvas, "canvas", &mut sites)?;
+    if let Some(plot) = document.get("plot") {
+        plot_sites(plot, "plot", &mut sites)?;
+    }
+    for key in ["canvas", "faceted"] {
+        if let Some(canvas) = document.get(key) {
+            canvas_sites(canvas, key, &mut sites)?;
+        }
     }
     if let Some(base) = document.get("base") {
         content_sites(base, "base", &mut sites)?;

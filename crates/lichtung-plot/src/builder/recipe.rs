@@ -1589,28 +1589,19 @@ fn encode_axes(axes: &[AuthoredAxisSpec; 2], mut writer: Writer<'_>) -> Result<V
     Ok(fields.into())
 }
 
-impl PlotDescription {
-    fn has_ordinary_floats(&self) -> bool {
-        self.floating_components_spec()
-            .iter()
-            .any(|item| item.placement.get_connector().is_none())
-    }
+fn nested<T>(visit: impl FnOnce() -> Result<T>) -> Result<T> {
+    crate::operation::check()?;
+    stacker::maybe_grow(256 * 1024, 2 * 1024 * 1024, visit)
+}
 
+impl PlotDescription {
     pub(crate) fn validate_recipe_components(&self, path: &str) -> Result<()> {
-        let payload = &self.payload;
-        let kind = if !payload.element_components.is_empty() {
-            "Element"
-        } else if self.has_ordinary_floats() {
-            "floating placement"
-        } else if !payload.fixed_components.is_empty() {
-            "fixed"
-        } else {
-            return Ok(());
-        };
-        Err(Error::Data(
-            format!("{path}: Plot {kind} components cannot be exported in a portable recipe")
-                .into(),
-        ))
+        if !self.payload.fixed_components.is_empty() {
+            return Err(invalid(format!(
+                "{path}: Plot fixed components cannot be exported in a portable recipe"
+            )));
+        }
+        Ok(())
     }
 
     pub(crate) fn capture_recipe(&self, context: &mut Capture, path: &str) -> Result<Value> {
@@ -1659,7 +1650,8 @@ impl PlotDescription {
             path,
             self.floating_components_spec()
                 .iter()
-                .map(|item| &item.placement),
+                .map(|item| &item.placement)
+                .filter(|p| p.get_connector().is_some()),
         )?;
         authored(
             &mut fields,

@@ -1991,9 +1991,9 @@ requires the actual matching anchor and preserves its current value source,
 display content and footprint. Tracks and header values are Full-only.
 The same fields and constraints apply to a Table panel in a Canvas.
 
-### Measured Plot components
+### Plot components
 
-Full `plot.components` orders measured rails and gridlines together. Each rail
+Full `plot.components` orders measured rails, floating placements and gridlines together. Each rail
 requires a physical `side` and accepts a finite nonnegative `gap` in CSS px
 (default zero). Use the same local destinations as Plot annotations:
 `facet` selects one original key, `target = "all"` broadcasts, and a
@@ -2059,8 +2059,19 @@ facet = "B"
 grid_lines = { band = "major", axis = { side = "bottom", options = { window = [0.0, 10.0] } } }
 ```
 
-Floating positions and other payloads are unsupported. Dual-target
-connectors remain in `plot.connectors` and consume no rail index.
+An `element` rail uses the same standalone local declaration as a Canvas
+panel. A `placement` wraps one ordinary `at` or `box` declaration with the
+same content, bindings and projection options as an editable Canvas float.
+Only the enclosing component can select the host facet. A placement
+accepts no `side`, `gap`, reserved `slot` or frozen paint `boundary`.
+Dual-target connectors remain in `plot.connectors` and consume no component
+index. For example, this floating label is painted after the first connector:
+
+```toml
+[[plot.components]]
+after_connectors = 1
+placement = { at = [48, 36], text = { body = { math = "x_0" } } }
+```
 
 Full `after_connectors` counts the connectors preceding this entry in
 `Plot::get_components()` declaration order. It defaults to zero and capture
@@ -2072,7 +2083,8 @@ diagnostics use the original indices within each list.
 
 Style addresses each entry by its ordered slot, original facet
 selection and content role. Both direct capture and projection from Full
-use the corresponding Plot, panel text, Axis, Ticks or Guide Style.
+use the corresponding Plot, panel text, Axis, Ticks, Guide, local Element
+or placement style. Floating coordinates and content stay on the receiver.
 Rulers match by axis or major/minor band; guides retain `guide_role` and
 match the ordered group, entry and symbol roles. A style can change
 visibility or label appearance while retaining the receiver's axis source,

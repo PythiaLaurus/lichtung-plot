@@ -2,8 +2,8 @@
 //! are installed by the native host after its drawings have been acquired.
 
 use super::{
-    array_items, field, grammar, invalid, style, Blueprint, Capture, Codec, Encode, InlineTable,
-    Inputs, Item, PlotDescription, Resolver, Result, Schema, TryEncode, Value,
+    array_items, field, grammar, invalid, nested, style, Blueprint, Capture, Codec, Encode,
+    InlineTable, Inputs, Item, PlotDescription, Resolver, Result, Schema, TryEncode, Value,
 };
 use crate::{
     builder::description::PlotInset,
@@ -63,11 +63,6 @@ struct Attachment {
 pub(super) struct Plan {
     declarations: Vec<Attachment>,
     edits: Vec<edits::Change>,
-}
-
-fn nested<T>(visit: impl FnOnce() -> Result<T>) -> Result<T> {
-    crate::operation::check()?;
-    stacker::maybe_grow(256 * 1024, 2 * 1024 * 1024, visit)
 }
 
 fn declarations<'a, T>(

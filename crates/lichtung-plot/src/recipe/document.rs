@@ -662,6 +662,20 @@ fn rebase_plot_assets(item: &mut Item, base: &Path) -> Result<()> {
     let Some(fields) = item.as_table_like_mut() else {
         return Ok(());
     };
+    if let Some(items) = fields.get_mut("components") {
+        for i in 0..array_count(items)? {
+            crate::operation::check()?;
+            let rail = &mut items[i];
+            if let Some(placement) = rail.get_mut("placement") {
+                rebase_content_assets(placement, base)?;
+            } else if let Some(element) = rail.get_mut("element") {
+                rebase_element_assets(element, base)?;
+            }
+        }
+    }
+    if let Some(insets) = fields.get_mut("insets") {
+        rebase_placement_assets(insets, base)?;
+    }
     if let Some(layers) = fields.get_mut("added_layers") {
         if let Ok(len) = array_count(layers) {
             for index in 0..len {

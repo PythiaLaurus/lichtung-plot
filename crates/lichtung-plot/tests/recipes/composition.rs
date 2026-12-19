@@ -630,3 +630,69 @@ fn local_element_layout_round_trips_nested_flow_and_rejects_programs() -> lichtu
     );
     Ok(())
 }
+
+#[test]
+fn plot_component_definitions_keep_rail_and_float_roles_across_connectors(
+) -> lichtung_plot::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("components.toml");
+    std::fs::write(
+        &path,
+        r##"
+recipe_version="0.5.0"
+[definitions.dot.element]
+kind="rect"
+box=[0,0,9,8]
+fill="#993344"
+[plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+components=[
+  {side="left",gap=7,element={kind="rect",box=[0,0,5,3],fill="#224466"}},
+  {placement={use="dot",at=[100,120]}},
+]
+"##,
+    )?;
+    let RecipeFigure::Drawing(plot) = Recipe::read(path)?.build()? else {
+        panic!()
+    };
+    let plot = plot
+        .add_connector(lichtung_plot::Element::connector(
+            PlacePoint::xy(3., 4.)?,
+            PlacePoint::xy(30., 40.)?,
+        )?)?
+        .component(Placement::at(
+            lichtung_plot::Text::math("d_1"),
+            (100., 40.),
+        )?)?;
+    let full = plot.get_recipe()?;
+    assert!(full.bindings().is_empty());
+    let RecipeFigure::Drawing(other) = full.build()? else {
+        panic!()
+    };
+    let slots = other.get_components();
+    assert_eq!(slots.len(), 4);
+    assert!(slots.get(0).unwrap().get_element().is_some());
+    assert!(slots
+        .get(1)
+        .unwrap()
+        .get_placement()
+        .unwrap()
+        .get_connector()
+        .is_none());
+    assert!(slots
+        .get(2)
+        .unwrap()
+        .get_placement()
+        .unwrap()
+        .get_connector()
+        .is_some());
+    let style = full.style()?;
+    let other = other.apply_style(&style)?;
+    assert_eq!(
+        other.render()?.encode(Format::svg())?,
+        plot.render()?.encode(Format::svg())?
+    );
+    Ok(())
+}

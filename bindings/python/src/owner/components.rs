@@ -222,10 +222,9 @@ impl PlotRoots {
                 ComponentRoots::Text
             } else if view.get_text_panel().is_some() {
                 ComponentRoots::TextPanel
-            } else if view
-                .get_placement()
-                .is_some_and(|p| p.get_connector().is_some())
-            {
+            } else if view.get_element().is_some() {
+                ComponentRoots::Element(vec![])
+            } else if view.get_placement().is_some() {
                 ComponentRoots::Placement(PlacementRoots::new(vec![], vec![], vec![]))
             } else {
                 return Err(PyRuntimeError::new_err(
