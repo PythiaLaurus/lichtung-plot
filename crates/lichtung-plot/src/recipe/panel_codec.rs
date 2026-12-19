@@ -415,7 +415,7 @@ impl DrawBlueprint {
             let path = format!("{path}.plot");
             super::panel::validate_child(plot).map_err(|e| e.with_prefix(&path))?;
             let blueprint = PlotBlueprint::read(plot, &path, fallback, inputs)
-                .map_err(|e| e.with_prefix(&path))?;
+                .map_err(|e| super::codec::at_owner(e, &path))?;
             return Ok(Self(DrawSource::Plot(Box::new(blueprint))));
         }
         let grid = item.get("recipe").is_some_and(super::panel::uses_grid);
@@ -459,7 +459,7 @@ impl DrawBlueprint {
         let fields = group.fields;
         let region_collections =
             read_region_collections(fields, path, fallback.as_deref(), inputs, domain)?;
-        let draw = read_draw(fields, path, inputs).map_err(|e| e.with_prefix(path))?;
+        let draw = read_draw(fields, path, inputs).map_err(|e| super::codec::at_owner(e, path))?;
         draw.requirements(super::panel::Collection::Projected {
             primary: collection.is_some(),
             regions: region_collections

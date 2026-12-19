@@ -96,7 +96,7 @@ pub(super) fn read(
             domain,
         )?;
         let edits = mounted::Edits::read(fields, &path, fallback, inputs)
-            .map_err(|e| e.with_prefix(&path))?;
+            .map_err(|e| crate::recipe::codec::at_owner(e, &path))?;
         result.push(Strip {
             side,
             path,

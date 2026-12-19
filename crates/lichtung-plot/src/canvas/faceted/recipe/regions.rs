@@ -90,8 +90,8 @@ pub(in crate::canvas::faceted) fn read(
                 "{path}: empty or duplicate region edit {local:?}"
             )));
         }
-        let edits =
-            mounted::Edits::read(table, &path, None, inputs).map_err(|e| e.with_prefix(&path))?;
+        let edits = mounted::Edits::read(table, &path, None, inputs)
+            .map_err(|e| crate::recipe::codec::at_owner(e, &path))?;
         Ok(Region { local, edits, path })
     }))
 }

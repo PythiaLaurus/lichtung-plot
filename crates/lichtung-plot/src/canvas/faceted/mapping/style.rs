@@ -137,6 +137,7 @@ impl Draw {
             (None, Some(v)) => (true, v),
             _ => return Err(invalid(format!("{path}: expected one draw role"))),
         };
+        let role = if projected { "recipe" } else { "plot" };
         if projected {
             crate::recipe::panel_codec::check_assets(style).map_err(|e| e.with_prefix(path))?;
         }
@@ -144,9 +145,9 @@ impl Draw {
             return Err(invalid("region_plots requires projected draw"));
         }
         Ok(Self {
-            regions: regions::read(fields.get("region_plots"), style)?,
+            regions: regions::read(fields.get("region_plots"), style, path)?,
             projected,
-            appearance: StyleTemplate::read(style, path)?,
+            appearance: StyleTemplate::read(style, &format!("{path}.{role}"))?,
         })
     }
     fn apply(&self, target: &mut Arc<BoundDraw>, path: &str) -> Result<()> {
@@ -232,9 +233,9 @@ impl super::Mapping {
 }
 
 impl Style {
-    pub(in crate::canvas::faceted) fn read(item: &Item) -> Result<Self> {
+    pub(in crate::canvas::faceted) fn read(item: &Item, path: &str) -> Result<Self> {
         let fields = grammar::record_fields(item, FIELDS)?;
-        let draw = Draw::read(required(fields, "draw")?, "map.draw")?;
+        let draw = Draw::read(required(fields, "draw")?, &format!("{path}.draw"))?;
         let mut margins = Vec::new();
         if let Some(items) = fields.get("margins") {
             for (i, item) in array_items(items)?.enumerate() {
@@ -263,7 +264,7 @@ impl Style {
                     mode,
                     draw: row
                         .get("draw")
-                        .map(|v| Draw::read(v, &format!("map.margins[{i}].draw")))
+                        .map(|v| Draw::read(v, &format!("{path}.margins[{i}].draw")))
                         .transpose()?,
                 });
             }
@@ -272,8 +273,9 @@ impl Style {
         if let Some(items) = fields.get("edits") {
             for (i, item) in array_items(items)?.enumerate() {
                 operation::check()?;
-                let (key, edit) =
-                    Edit::read(item).map_err(|e| e.with_prefix(&format!("map.edits[{i}]")))?;
+                let owner = format!("{path}.edits[{i}]");
+                let (key, edit) = Edit::read(item, &owner)
+                    .map_err(|e| crate::recipe::codec::at_owner(e, &owner))?;
                 if edits.insert(key, edit).is_some() {
                     return Err(invalid("duplicate map.edits facet key"));
                 }
@@ -388,7 +390,7 @@ pub(in crate::canvas::faceted) fn select(
         projected = Item::Value(project(map)?);
         &projected
     };
-    let style = Style::read(map)?;
+    let style = Style::read(map, "faceted.map")?;
     let edit = style.edits.get(key).ok_or_else(|| {
         invalid(format!(
             "faceted.map: no explicit declaration for {key:?}; membership requires bound inputs"

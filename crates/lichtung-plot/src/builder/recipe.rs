@@ -7,7 +7,10 @@ use crate::{
     layout::{AuthoredAxisSpec, RawWindow, RootRequest, RootSize, SizeUnit},
     recipe::{
         capture::Capture,
-        codec::{array, array_items, choice, field, invalid, Codec, Encode, TryEncode, Writer},
+        codec::{
+            array, array_items, choice, field, invalid, optional_at, Codec, Encode, TryEncode,
+            Writer,
+        },
         collection::CategoryRequest,
         declaration::{BindingRequirement, BindingValueType, Group, Inputs},
         figure::plot_kind,
@@ -572,16 +575,8 @@ impl Blueprint {
         }
         let [title, subtitle, caption, x_label, y_label, color_label, raincloud_hue_label]: [Text;
             7] = prose.try_into().expect("seven text roles");
-        let theme = fields
-            .get("theme")
-            .map(|item| Theme::decode(item, None))
-            .transpose()?
-            .map(std::sync::Arc::new);
-        let default_theme = fields
-            .get("default_theme")
-            .map(|item| Theme::decode(item, None))
-            .transpose()?
-            .map(std::sync::Arc::new);
+        let theme = optional_at(fields, path, "theme")?.map(std::sync::Arc::new);
+        let default_theme = optional_at(fields, path, "default_theme")?.map(std::sync::Arc::new);
         if fields.contains_key("panel_themes") && !fields.contains_key("facet") {
             return Err(invalid(format!(
                 "{path}.panel_themes requires a facet declaration"

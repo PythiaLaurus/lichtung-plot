@@ -25,7 +25,7 @@ use crate::{
     operation::{self, OperationOptions},
     recipe::{
         capture::Capture,
-        codec::{array_items, field, invalid, Codec, Encode, TryEncode},
+        codec::{array_items, field, invalid, optional_at, Codec, Encode, TryEncode},
         declaration::Inputs,
         resolve::Resolver,
         schema::{self as grammar, Schema},
@@ -114,7 +114,7 @@ fn read_empty_panels(
         rows.insert(r);
         columns.insert(c);
     }
-    collect_source(array_items(item)?.map(|entry| {
+    collect_source(array_items(item)?.enumerate().map(|(index, entry)| {
         let fields = grammar::record_fields(entry, EMPTY_PANEL)?;
         let cell: FacetCell = field(fields, "facet", None)?;
         if !cell
@@ -126,7 +126,12 @@ fn read_empty_panels(
                 "{path}.empty_panels: expected a unique unoccupied crossing, got {cell:?}"
             )));
         }
-        let theme = field(fields, "theme", Some(None))?;
+        let theme = optional_at::<Option<Theme>>(
+            fields,
+            &format!("{path}.empty_panels[{index}]"),
+            "theme",
+        )?
+        .flatten();
         let notes: Vec<PlotTextAnnotation> = field(fields, "annotations", Some(Vec::new()))?;
         if theme.is_none() && notes.is_empty() {
             return Err(invalid(format!(
@@ -303,8 +308,8 @@ impl Blueprint {
                 Some(LegendComposition::Combined),
             )?,
             size: field(fields, "size", Some(RootRequest::Natural))?,
-            theme: field(fields, "theme", Some(None))?,
-            default_theme: field(fields, "default_theme", Some(None))?,
+            theme: optional_at::<Option<Theme>>(fields, path, "theme")?.flatten(),
+            default_theme: optional_at::<Option<Theme>>(fields, path, "default_theme")?.flatten(),
         })
     }
 

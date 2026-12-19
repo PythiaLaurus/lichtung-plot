@@ -518,7 +518,7 @@ impl CanvasStyle {
         if !is_style(item) {
             return Err(invalid(format!("{path}: expected Canvas style scope")));
         }
-        let theme = style_theme(fields, root)?;
+        let theme = style_theme(fields, path, root)?;
         let configure = read_config(fields)?;
         let mut panels = Vec::new();
         let mut seen = HashSet::new();

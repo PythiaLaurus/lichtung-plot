@@ -87,7 +87,7 @@ fn declarations<'a, T>(
             }
             read(fields, plot, &path)
         })
-        .map_err(|e| e.with_prefix(&path))
+        .map_err(|e| crate::recipe::codec::at_owner(e, &path))
     }))
 }
 
@@ -247,7 +247,7 @@ pub(super) fn read_style(fields: &dyn TableLike, path: &str) -> Result<style::St
             .map(|v| usize::decode(v, None))
             .transpose()?;
         let target = ViewTarget::decode_annotation(fields, "inset")?;
-        let child = style::PlotStyle::read(plot, path, false)?;
+        let child = style::PlotStyle::read(plot, &format!("{path}.plot"), false)?;
         // Native style edits are consumed. Keep the request only when
         // independent copies may need their own transaction.
         let copy = target.as_ref().map(|_| plot.clone());

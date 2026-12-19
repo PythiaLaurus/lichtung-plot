@@ -33,7 +33,7 @@ pub(super) fn project(item: &Item) -> Result<Value> {
     Ok(styles.into())
 }
 
-pub(super) fn read(item: Option<&Item>, host: &Item) -> Result<Requests> {
+pub(super) fn read(item: Option<&Item>, host: &Item, path: &str) -> Result<Requests> {
     let mut result = Vec::new();
     let Some(item) = item else { return Ok(result) };
     let names = match host.get("kind").and_then(Item::as_str) {
@@ -45,7 +45,10 @@ pub(super) fn read(item: Option<&Item>, host: &Item) -> Result<Requests> {
         if !names.contains(&name) {
             return Err(invalid(format!("invalid region_plots.{name}")));
         }
-        result.push((name.to_owned(), StyleTemplate::read(style, name)?));
+        result.push((
+            name.to_owned(),
+            StyleTemplate::read(style, &format!("{path}.region_plots.{name}"))?,
+        ));
     }
     if result.is_empty() {
         return Err(invalid("empty region_plots style"));

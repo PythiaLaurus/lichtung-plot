@@ -85,12 +85,8 @@ impl Edits {
         fallback: Option<&str>,
         inputs: &mut Inputs,
     ) -> Result<Self> {
-        let theme = fields
-            .get("theme")
-            .map(|v| {
-                Option::<Theme>::decode(v, None).map(|t| ThemeEdit::Set(t.map(std::sync::Arc::new)))
-            })
-            .transpose()?
+        let theme = crate::recipe::codec::optional_at::<Option<Theme>>(fields, path, "theme")?
+            .map(|t| ThemeEdit::Set(t.map(std::sync::Arc::new)))
             .unwrap_or(ThemeEdit::Retain);
         let axes = overrides::read_local_axis_overrides(fields)?;
         if axes

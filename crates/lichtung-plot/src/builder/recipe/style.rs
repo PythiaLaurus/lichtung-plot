@@ -712,7 +712,7 @@ impl PlotStyle {
         }
         let kind = plot_kind(&field::<String>(fields, "kind", None)?)?;
         super::admission::validate_family(fields, kind, path)?;
-        let theme = style_theme(fields, root)?;
+        let theme = style_theme(fields, path, root)?;
         let basic = read_basic(fields, kind).map_err(|e| e.with_prefix(path))?;
         let numbers = numbers::read(fields, kind)?;
         let layers = layers::read(fields)?;

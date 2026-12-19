@@ -18,7 +18,8 @@ use crate::{
     recipe::{
         capture::Capture,
         codec::{
-            array, array_items, choice, field, invalid, table, Codec, Encode, TryEncode, Writer,
+            array, array_items, choice, field, invalid, optional_at, table, Codec, Encode,
+            TryEncode, Writer,
         },
         declaration::{BindingRequirement, Inputs},
         resolve::Resolver,
@@ -867,9 +868,12 @@ impl Blueprint {
             _ => return Err(invalid("Canvas recipe requires full or layout scope")),
         };
         let mut canvas = read_grid(fields).map_err(|e| e.with_prefix(path))?;
-        canvas.theme = field::<Option<Theme>>(fields, "theme", Some(None))?.map(Arc::new);
-        canvas.default_theme =
-            field::<Option<Theme>>(fields, "default_theme", Some(None))?.map(Arc::new);
+        canvas.theme = optional_at::<Option<Theme>>(fields, path, "theme")?
+            .flatten()
+            .map(Arc::new);
+        canvas.default_theme = optional_at::<Option<Theme>>(fields, path, "default_theme")?
+            .flatten()
+            .map(Arc::new);
         canvas.root_size = field(fields, "size", Some(crate::layout::RootRequest::Natural))?;
         let bindings = &mut requirements.bindings;
         read_configuration(&mut canvas, fields, path, fallback, bindings, layout)?;
@@ -893,7 +897,7 @@ impl Blueprint {
                     crate::layout::fit::reserve_growth(floating, 1, "Canvas floating panels")?;
                     floating.push(
                         Floating::read(item, &panel_path, floating.len(), fallback, requirements)
-                            .map_err(|e| e.with_prefix(&panel_path))?,
+                            .map_err(|e| crate::recipe::codec::at_owner(e, &panel_path))?,
                     );
                 } else if !canvas.placements.is_grid() {
                     return Err(invalid(format!(

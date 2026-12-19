@@ -132,6 +132,32 @@ pub(crate) fn table_checked(item: &Item, admits: impl Fn(&str) -> bool) -> Resul
     Ok(table)
 }
 
+// Nested readers can return either local errors or an already qualified child path.
+pub(crate) fn at_owner(error: Error, path: &str) -> Error {
+    if error
+        .diagnostic()
+        .and_then(|d| d.message().strip_prefix(path))
+        .is_some_and(|rest| rest.starts_with(['.', ':', '[']))
+    {
+        error
+    } else {
+        error.with_prefix(path)
+    }
+}
+
+pub(crate) fn optional_at<T: Codec>(
+    fields: &dyn TableLike,
+    path: &str,
+    name: &str,
+) -> Result<Option<T>> {
+    fields
+        .get(name)
+        .map(|item| {
+            T::decode(item, None).map_err(|error| error.with_prefix(&format!("{path}.{name}")))
+        })
+        .transpose()
+}
+
 pub(crate) fn field<T: Codec>(table: &dyn TableLike, name: &str, base: Option<T>) -> Result<T> {
     if let Some(value) = table.get(name) {
         T::decode(value, base).map_err(|error| error.with_prefix(name))

@@ -6,7 +6,7 @@ use crate::{
     builder::panel_themes::PanelThemes,
     layout::{PanelPath, PanelStep},
     recipe::{
-        codec::{array_items, field, invalid, table, Encode, TryEncode, Writer},
+        codec::{array_items, field, invalid, optional_at, table, Encode, TryEncode, Writer},
         schema::{self as grammar, Schema},
     },
     Result, Theme,
@@ -37,7 +37,7 @@ pub(super) fn read(fields: &dyn TableLike, path: &str) -> Result<Entries> {
     let Some(item) = fields.get("panel_themes") else {
         return Ok(Vec::new());
     };
-    let items = array_items(item)?;
+    let items = array_items(item).map_err(|e| e.with_prefix(&format!("{path}.panel_themes")))?;
     let mut seen = std::collections::HashSet::new();
     seen.try_reserve(items.len())
         .map_err(|e| invalid(format!("{path}.panel_themes: {e}")))?;
@@ -51,9 +51,13 @@ pub(super) fn read(fields: &dyn TableLike, path: &str) -> Result<Entries> {
             if !seen.insert(panel.clone()) {
                 return Err(invalid("duplicate panel theme target"));
             }
-            Ok((panel, Arc::new(field::<Theme>(entry, "theme", None)?)))
+            Ok((panel, entry))
         };
-        read().map_err(|e| e.with_prefix(&format!("{path}.panel_themes[{index}]")))
+        let owner = format!("{path}.panel_themes[{index}]");
+        let (panel, entry) = read().map_err(|e| e.with_prefix(&owner))?;
+        let theme = optional_at(entry, &owner, "theme")?
+            .ok_or_else(|| invalid(format!("{owner}.theme: missing declaration field")))?;
+        Ok((panel, Arc::new(theme)))
     }))
 }
 

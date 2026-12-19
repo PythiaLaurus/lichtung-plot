@@ -218,7 +218,8 @@ pub(super) fn read(
             if fields.len() == KEYS.len() {
                 return Err(invalid(format!("{path}: missing mounted edits")));
             }
-            mounted::Edits::read(fields, path, fallback, inputs).map_err(|e| e.with_prefix(path))
+            mounted::Edits::read(fields, path, fallback, inputs)
+                .map_err(|e| crate::recipe::codec::at_owner(e, path))
         },
     )?;
     Ok(Some(Plan {

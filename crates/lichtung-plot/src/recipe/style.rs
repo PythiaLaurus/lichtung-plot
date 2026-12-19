@@ -12,7 +12,7 @@ use crate::layout::PanelStep;
 use crate::{operation::OperationOptions, Result, Text, Theme};
 
 use super::{
-    codec::{field, invalid, Codec, TryEncode},
+    codec::{field, invalid, optional_at, Codec, TryEncode},
     Recipe,
 };
 
@@ -56,16 +56,14 @@ pub(crate) fn is_style(item: &Item) -> bool {
 
 pub(crate) fn style_theme(
     fields: &dyn TableLike,
+    path: &str,
     root: bool,
 ) -> Result<Option<std::sync::Arc<Theme>>> {
-    let theme = fields
-        .get("theme")
-        .map(|item| Theme::decode(item, None))
-        .transpose()?;
+    let theme = optional_at(fields, path, "theme")?;
     if root && theme.is_none() {
-        return Err(invalid(
-            "a style root requires its effective complete theme",
-        ));
+        return Err(invalid(format!(
+            "{path}.theme: a style root requires its effective complete theme"
+        )));
     }
     Ok(theme.map(std::sync::Arc::new))
 }

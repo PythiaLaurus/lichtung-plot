@@ -12,7 +12,7 @@ use crate::{
     guides::{CanvasLegendPolicy, LegendComposition},
     operation::{self, OperationOptions},
     recipe::{
-        codec::{array_items, field, invalid, Codec, Encode, TryEncode},
+        codec::{array_items, field, invalid, optional_at, Codec, Encode, TryEncode},
         schema::{self as grammar, Schema},
         style::{copy_fields, effective_theme, is_style, project_existing_style, style_theme},
         StyleSource,
@@ -126,11 +126,14 @@ impl FacetedStyle {
         if !is_style(item) {
             return Err(invalid(format!("{path}: expected Faceted style scope")));
         }
-        let theme = style_theme(fields, root)?;
+        let theme = style_theme(fields, path, root)?;
         let mut seen = HashSet::new();
         let mut panels = Vec::new();
         let mut grid = None;
-        let map = fields.get("map").map(mapped::Style::read).transpose()?;
+        let map = fields
+            .get("map")
+            .map(|map| mapped::Style::read(map, &format!("{path}.map")))
+            .transpose()?;
         if map.is_some() == fields.contains_key("panels") {
             return Err(invalid(
                 "Faceted style requires exactly one of map or panels",
@@ -172,7 +175,7 @@ impl FacetedStyle {
                     columns.insert(c);
                 }
             }
-            for item in array_items(items)? {
+            for (index, item) in array_items(items)?.enumerate() {
                 operation::check()?;
                 let fields = grammar::record_fields(item, EMPTY)?;
                 let key: FacetCell = field(fields, "facet", None)?;
@@ -185,7 +188,12 @@ impl FacetedStyle {
                         "{path}.empty_panels: invalid crossing {key:?}"
                     )));
                 }
-                let theme = field(fields, "theme", Some(None))?;
+                let theme = optional_at::<Option<Theme>>(
+                    fields,
+                    &format!("{path}.empty_panels[{index}]"),
+                    "theme",
+                )?
+                .flatten();
                 let notes: Vec<ProseStyle> = field(fields, "annotations", Some(Vec::new()))?;
                 if theme.is_none() && notes.is_empty() {
                     return Err(invalid("empty crossing style requires a theme or notes"));

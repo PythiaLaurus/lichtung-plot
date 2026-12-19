@@ -160,7 +160,7 @@ pub(super) fn read(
             )));
         }
         let mut elements = mounted::Edits::read(fields, &path, fallback, inputs)
-            .map_err(|e| e.with_prefix(&path))?;
+            .map_err(|e| crate::recipe::codec::at_owner(e, &path))?;
         if matches!(elements.theme, mounted::ThemeEdit::Set(None)) {
             return Err(invalid(format!("{path}: use inherit=true to clear theme")));
         }

@@ -115,7 +115,7 @@ pub(super) struct Edit {
 }
 
 impl Edit {
-    pub(super) fn read(item: &Item) -> Result<(FacetCell, Self)> {
+    pub(super) fn read(item: &Item, path: &str) -> Result<(FacetCell, Self)> {
         let row = grammar::record_fields(item, EDIT)?;
         let key = field(row, "facet", None)?;
         if row.len() == 1 || row.contains_key("plot") && row.contains_key("replace") {
@@ -126,18 +126,18 @@ impl Edit {
             .map(|p| {
                 Ok::<_, crate::Error>((
                     p.clone(),
-                    Box::new(PlotStyle::read(p, "map.edits.plot", false)?),
+                    Box::new(PlotStyle::read(p, &format!("{path}.plot"), false)?),
                 ))
             })
             .transpose()?;
         let replace = row
             .get("replace")
-            .map(|d| Draw::read(d, "map.edits.replace"))
+            .map(|d| Draw::read(d, &format!("{path}.replace")))
             .transpose()?;
         let mut overlays = Vec::new();
         if let Some(items) = row.get("overlay") {
-            for item in array_items(items)? {
-                overlays.push(Draw::read(item, "map.edits.overlay")?);
+            for (i, item) in array_items(items)?.enumerate() {
+                overlays.push(Draw::read(item, &format!("{path}.overlay[{i}]"))?);
             }
         }
         let mut notes = Vec::new();
@@ -164,12 +164,8 @@ impl Edit {
                 notes,
                 axes: controls::axes(row)?,
                 regions: controls::read(row)?,
-                theme: row
-                    .get("theme")
-                    .map(|v| {
-                        Option::<Theme>::decode(v, None).map(|t| ThemeEdit::Set(t.map(Arc::new)))
-                    })
-                    .transpose()?
+                theme: crate::recipe::codec::optional_at::<Option<Theme>>(row, path, "theme")?
+                    .map(|t| ThemeEdit::Set(t.map(Arc::new)))
                     .unwrap_or_default(),
                 overrides: row
                     .get("element_overrides")
