@@ -70,10 +70,10 @@ fn scalar_binding_retains_original_slots_and_validity() -> Result<(), Box<dyn st
 fn wide_order_and_independent_matrix_units_follow_original_keys(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let raw = array![[0., -1., 1., 10.], [1., -1., 2., 20.]];
-    let t = raw.slice(s![.., 0..1]);
+    let time = raw.slice(s![.., 0..1]);
     let a = raw.slice(s![.., 3..4]);
     let b = raw.slice(s![.., 2..3]);
-    let entries: [(usize, &dyn ArraySource); 3] = [(2, &b), (0, &t), (3, &a)];
+    let entries: [(usize, &dyn ArraySource); 3] = [(2, &b), (0, &time), (3, &a)];
     let names = [(0, "time"), (2, "B"), (3, "A")];
     let projection = || ColumnProjection::new((2, 4), &entries)?.with_identities(&names);
     assert!(projection()?.with_units([(1, "s")]).is_err());
@@ -114,6 +114,40 @@ fn wide_order_and_independent_matrix_units_follow_original_keys(
             .expression(),
         "kg"
     );
+    Ok(())
+}
+
+#[cfg(feature = "uom")]
+#[test]
+fn typed_si_snapshot_preserves_storage_bits_masks_and_temperature_kind(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use lichtung_plot_ndarray::binding::uom_values;
+    use uom::si::{
+        f64::{Length, TemperatureInterval, ThermodynamicTemperature},
+        length::millimeter,
+        temperature_interval::kelvin,
+        thermodynamic_temperature::degree_celsius,
+    };
+    let mut input = array![
+        Some(Length::new::<millimeter>(10.)),
+        None,
+        Some(Length::new::<millimeter>(20.))
+    ];
+    let snapshot = uom_values("length", input.slice(s![..;-1]))?;
+    let bits = input[2].unwrap().value.to_bits();
+    input[2] = None;
+    assert_eq!(snapshot.get_unit().unwrap().expression(), "m");
+    assert_eq!(snapshot.get(0).flatten().unwrap().to_bits(), bits);
+    assert_eq!(snapshot.get(1), Some(None));
+    let points = uom_values(
+        "temperature",
+        [ThermodynamicTemperature::new::<degree_celsius>(0.)],
+    )?;
+    let intervals = uom_values("change", [TemperatureInterval::new::<kelvin>(1.)])?;
+    assert_eq!(points.get(0), Some(Some(273.15)));
+    assert_eq!(points.get_unit().unwrap().expression(), "K");
+    assert_eq!(intervals.get_unit().unwrap().expression(), "ΔK");
+    assert!(intervals.converted("°C").is_err());
     Ok(())
 }
 
@@ -163,5 +197,42 @@ fn measured_overlay_and_drawing_accept_bound_inputs() -> Result<(), Box<dyn std:
         .add(layer)?
         .y_target_unit("cm")?
         .render()?;
+    Ok(())
+}
+
+#[cfg(feature = "uom")]
+#[test]
+fn typed_si_storage_units_match_the_native_catalog() -> Result<(), Box<dyn std::error::Error>> {
+    use lichtung_plot_ndarray::binding::uom_values;
+    use uom::si;
+    macro_rules! verify {
+        ($($quantity:ident, $base:path, $symbol:literal;)+) => {$(
+            let value = si::f64::$quantity::new::<$base>(1.);
+            let values = uom_values(stringify!($quantity), [value])?;
+            assert_eq!(values.get(0), Some(Some(1.)));
+            assert_eq!(values.get_unit().unwrap().expression(), $symbol);
+        )+};
+    }
+    verify! {
+        Length, si::length::meter, "m";
+        Time, si::time::second, "s";
+        Mass, si::mass::kilogram, "kg";
+        ElectricCurrent, si::electric_current::ampere, "A";
+        AmountOfSubstance, si::amount_of_substance::mole, "mol";
+        LuminousIntensity, si::luminous_intensity::candela, "cd";
+        ThermodynamicTemperature, si::thermodynamic_temperature::kelvin, "K";
+        TemperatureInterval, si::temperature_interval::kelvin, "ΔK";
+        Area, si::area::square_meter, "m^2";
+        Volume, si::volume::cubic_meter, "m^3";
+        Velocity, si::velocity::meter_per_second, "m/s";
+        Acceleration, si::acceleration::meter_per_second_squared, "m/s^2";
+        Angle, si::angle::radian, "rad";
+        AngularVelocity, si::angular_velocity::radian_per_second, "rad/s";
+        Frequency, si::frequency::hertz, "Hz";
+        Force, si::force::newton, "N";
+        Pressure, si::pressure::pascal, "Pa";
+        Energy, si::energy::joule, "J";
+        Power, si::power::watt, "W";
+    }
     Ok(())
 }

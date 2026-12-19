@@ -91,3 +91,22 @@ in `Line::from_data`.
 The order of the declarations is irrelevant. A mixed-unit y selection exposes
 its original columns through `DataPayload::Variables`. Give it a common target
 such as `.y_target_unit("cm")?`. Column names and labels never supply units.
+
+### Typed SI quantities
+
+The default installation does not depend on uom. To import typed quantities,
+enable the adapter's `uom` feature and use the same version in your application:
+
+```toml
+[dependencies]
+lichtung-plot-ndarray = { version = "0.7.0", features = ["uom"] }
+uom = { version = "=0.38.0", default-features = false, features = ["si", "f64", "std"] }
+```
+
+Call `binding::uom_values("distance", &lengths)?` to snapshot the data.
+It accepts homogeneous iterators, including strided ndarray views and nullable
+entries, from the supported `uom::si::f64` types in uom 0.38.0. The result is
+owned `NumericValues`, usable in either Rust adapter. Lengths retain their
+stored metres even when originally constructed with millimetres. Temperature
+points and intervals use separate source units. See the function documentation
+for the supported quantities.

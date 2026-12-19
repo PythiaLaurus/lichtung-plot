@@ -53,6 +53,8 @@ mod significance;
 mod snapshot;
 mod source;
 mod unit_input;
+#[cfg(feature = "uom")]
+mod uom_input;
 
 pub use error::AdapterError;
 #[doc(hidden)]
