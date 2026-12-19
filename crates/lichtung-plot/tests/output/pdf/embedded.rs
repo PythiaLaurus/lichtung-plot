@@ -180,7 +180,13 @@ fn assembled_math_retains_each_visible_part_and_one_symbol_per_construction() ->
         }
     }
     assert!(parts > 4);
-    out.encode(embedded().tagged(true))?;
+    let tagged = out.encode(embedded().tagged(true))?;
+    assert_eq!(
+        String::from_utf8_lossy(&tagged)
+            .matches("/ActualText ")
+            .count(),
+        2
+    );
     let pdf = out.encode(embedded())?;
     let body = String::from_utf8_lossy(&pdf);
     assert_eq!(body.matches(" Tj\n").count(), count);
