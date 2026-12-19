@@ -9,7 +9,7 @@ use crate::{Error, Result};
 /// permission to distribute the original font file.
 #[derive(Clone)]
 pub struct PublicationFont {
-    identity: FaceIdentity,
+    pub(crate) identity: FaceIdentity,
     embedding: Option<Arc<Vec<u8>>>,
     subset: bool,
 }
@@ -25,6 +25,12 @@ impl PublicationFont {
         self.identity.face_index
     }
 
+    /// Selected `wght` design coordinate, if present. Other axes stay
+    /// at their defaults in the retained file.
+    pub fn weight_axis(&self) -> Option<f32> {
+        self.identity.weight_axis()
+    }
+
     /// Complete file only when all faces declare editable or installable
     /// outline embedding. The publisher must also respect the font licence.
     pub fn embedding_bytes(&self) -> Option<&[u8]> {
@@ -36,7 +42,10 @@ impl PublicationFont {
         self.subset
     }
 
-    pub(super) fn new(fonts: &FrozenFontRegistry, identity: FaceIdentity) -> Result<Self> {
+    pub(in crate::output) fn new(
+        fonts: &FrozenFontRegistry,
+        identity: FaceIdentity,
+    ) -> Result<Self> {
         let bytes = fonts
             .retained_file(identity)
             .ok_or_else(|| Error::Render("missing publication face".into()))?;

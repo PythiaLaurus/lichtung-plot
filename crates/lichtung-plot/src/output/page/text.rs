@@ -213,16 +213,13 @@ impl Builder {
         if geometry.glyphs.is_empty() {
             return Ok(());
         }
-        let font =
-            if let Some(font) = self.fonts.iter().find(|f| {
-                f.file_digest() == run.face.sha256 && f.face_index() == run.face.face_index
-            }) {
-                font.clone()
-            } else {
-                let font = PublicationFont::new(fonts, run.face)?;
-                self.fonts.push(font.clone());
-                font
-            };
+        let font = if let Some(font) = self.fonts.iter().find(|f| f.identity == run.face) {
+            font.clone()
+        } else {
+            let font = PublicationFont::new(fonts, run.face)?;
+            self.fonts.push(font.clone());
+            font
+        };
         let scale = geometry.font_size / f64::from(run.units_per_em);
         let mut glyphs = Vec::new();
         crate::data::source::reserve_source(

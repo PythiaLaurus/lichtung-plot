@@ -1609,9 +1609,21 @@ borrowed current page does not accept a book, including a one-page book.
 `PdfText::Outline` draws each glyph as a path. `PdfText::Embedded` emits
 visible text operators at the frozen glyph positions, with an embedded
 font program and a Unicode map. No auxiliary text layer is added.
-The same face can share a subset across pages. Font permissions apply to
-the exact face, including the selected index in a collection. If subsetting
-is forbidden, a permitted standalone TrueType face can be embedded whole.
+A subset is shared only for the same file digest, collection index and
+frozen variation coordinates. Family, style and weight ranking still
+select the physical face. On a face with a `wght` axis, freeze the
+requested weight (400, 600 or 700) clamped to its range. Other axes use
+their defaults in that file. `PublicationFont::weight_axis()` reports
+the selected coordinate. Shaping, metrics, outlines and PDF use this
+same instance. Publication never discovers a replacement or reshapes
+the text.
+
+Variable TrueType and variable CFF2 faces with complete instance data
+produce static TrueType subsets, including at the default location.
+Font permissions apply to the retained file and selected face before
+conversion. Only a permitted standalone static TrueType face can be
+embedded whole when subsetting is forbidden.
+
 Use the actual UTF-8 shaping buffer, byte span, monotone clusters and
 resolved level of each selected run. Within one line and compatible
 paint scope, publish runs in logical order at their frozen positions.
@@ -1626,10 +1638,12 @@ when the selected display glyph was mirrored. Neither accessibility
 descriptions nor source markup supply extra selectable characters.
 
 Invalid or incomplete source spans, broken assemblies, reordering across
-incompatible paint scopes, unsupported faces (including variable fonts
-and CFF2), and prohibited embedding fail before delivery. The diagnostic
-identifies the page and affected text. No font substitution or fallback
-to outlines is implicit. Reader support for marked content, bidi and
+incompatible paint scopes, missing or inconsistent variation data,
+unsupported outlines and prohibited embedding fail before delivery.
+The diagnostic identifies the page and affected text. No font substitution
+or fallback to outlines is implicit. A tagged document retains semantic
+labels as structure titles where replacing embedded text would repeat a
+label for each marked span. Reader support for marked content, bidi and
 geometry-based word or line breaks varies.
 
 A `Pages` bookmark has a zero-based page index and an authored `Text`.

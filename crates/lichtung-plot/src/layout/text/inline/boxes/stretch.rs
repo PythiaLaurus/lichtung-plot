@@ -118,9 +118,7 @@ impl Symbol {
             mirror.unwrap_or(c),
             rtl && mirror.is_none(),
         )?;
-        if style.native_alphabet.is_some()
-            && !env.inspect_face(face, |f| f.is_bold() || f.weight().to_number() >= 700)?
-        {
+        if style.native_alphabet.is_some() && !env.inspect_face(face, |f| face.is_bold(f))? {
             return Err(Error::Render(
                 format!("mathematical bold operator {ch:?} requires real bold in {face:?}").into(),
             )

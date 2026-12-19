@@ -21,7 +21,7 @@ use std::{
 use subsetter::GlyphRemapper;
 use ttf_parser::{Face, GlyphId};
 
-type Key = ([u8; 32], u32);
+type Key = crate::font::canonical::FaceIdentity;
 
 #[derive(Default)]
 pub(super) struct Fonts(BTreeMap<Key, UsedFace>);
@@ -52,8 +52,12 @@ fn parse(font: &PublicationFont) -> Result<Face<'_>> {
     let bytes = font.embedding_bytes().ok_or_else(|| {
         Error::Render("font embedding permission unavailable for the retained file".into())
     })?;
-    Face::parse(bytes, font.face_index())
-        .map_err(|e| Error::Render(format!("cannot parse retained font: {e}").into()))
+    let mut face = Face::parse(bytes, font.face_index())
+        .map_err(|e| Error::Render(format!("cannot parse retained font: {e}").into()))?;
+    font.identity
+        .apply(&mut face)
+        .map_err(|e| Error::Render(e.to_string().into()))?;
+    Ok(face)
 }
 
 impl UsedFace {
@@ -211,7 +215,7 @@ impl Fonts {
                     return Ok(());
                 }
                 let face = parse(font)?;
-                let key = (font.file_digest(), font.face_index());
+                let key = font.identity;
                 let used = match self.0.entry(key) {
                     Entry::Occupied(entry) => entry.into_mut(),
                     Entry::Vacant(entry) => entry.insert(UsedFace::new(
@@ -254,8 +258,7 @@ impl PreparedRun<'_> {
     fn join_sign(&mut self, previous: &mut Self) -> Result<()> {
         if previous.run.rtl
             && !self.run.rtl
-            && previous.font.file_digest() == self.font.file_digest()
-            && previous.font.face_index() == self.font.face_index()
+            && previous.font.identity == self.font.identity
             && previous.run.size.to_bits() == self.run.size.to_bits()
             && previous
                 .clusters
