@@ -5490,6 +5490,12 @@ declarations are rejected as rail components rather than routed. Each guide rail
 retains its own rail owner path, report allocation and guide hit ownership;
 only floating placement components can move an effective legend on a Plot.
 
+Full Plot recipes distinguish an authored Legend, a group, an entry and a
+standalone symbol even when they produce identical keys. Both Style capture
+and projection require the same attachment role. They preserve the receiving
+labels and image sources. See `09_DATA_ADAPTERS.md` under Measured Plot
+components for the wire format.
+
 Independent `coordinates::Axis`, `Ticks::major(&axis)` and
 `Ticks::minor(&axis)` accept owned and borrowed declarations. Bare
 `Plot::component(item)?` uses the axis's declared physical side with zero gap.
@@ -5539,6 +5545,12 @@ left for Y, declared side for a secondary). Explicit placement may choose
 either parallel edge and a gap; perpendicular edges are errors. Readback
 keeps the original declaration and selected placement. The receiving edge
 does not change the source `AxisRef`, tick slots, text targets or hit values.
+
+Full recipes preserve the selected rail side separately from the axis
+declaration and its source. A rebuild can precede mounting in a Canvas.
+Recipe checks resolve selected rulers in the same host as preparation,
+including sibling facets and borrowed minor ticks. Style retains the
+receiver's mounting geometry, original target and axis source.
 
 A borrowed rail reprojects the supplier's same-attempt mapping and selected
 ticks onto the final host `plot_area`, using the supplier's text roles.
@@ -5707,7 +5719,7 @@ retire when those owners are replaced or collected. Native callback execution
 keeps the existing synchronous context expiry, re-entrancy snapshot isolation
 and original Python exception identity;
 Plot rail Python bindings mirror the independent and borrowed axis rails above
-and add no recipes.
+and use the same Plot recipes.
 
 For Python structural edits, retain Element callbacks by actual Plot
 occurrence and mixed `get_components()` position, including insets and

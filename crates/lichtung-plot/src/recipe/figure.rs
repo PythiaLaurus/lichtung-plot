@@ -269,10 +269,10 @@ pub(crate) fn check_plot_with_axes(
     }
     if !source.legend_content_spec().is_auto()
         || !axes.is_empty()
-        || registry
-            .panels
-            .iter()
-            .any(|panel| !panel.source.grid_lines_spec().is_empty())
+        || registry.panels.iter().any(|panel| {
+            !panel.source.grid_lines_spec().is_empty()
+                || panel.source.borrowed_rulers().next().is_some()
+        })
     {
         // Child guides were prepared by their own owners during registration.
         let parents = &mut registry.panels[..parent_count];
@@ -284,6 +284,7 @@ pub(crate) fn check_plot_with_axes(
             )?;
         }
         let mut plots = registry.finish()?;
+        crate::canvas::axis::resolve_standalone_rails(&mut plots)?;
         crate::layout::panel::validate_local_grid_lines(&mut plots)?;
         for axis in axes {
             let reference = axis.borrowed_ref().expect("borrowed placement axis");

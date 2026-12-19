@@ -1,4 +1,4 @@
-//! Plot components reuse native Plot, axis and panel prose declarations.
+//! Plot components reuse native Plot, ruler, guide and panel prose declarations.
 //! Only the mount belongs to the enclosing Plot.
 use std::sync::Arc;
 
@@ -11,6 +11,7 @@ use crate::{
         panel_selection::PanelTarget,
     },
     canvas::{style::TextPanelStyle, PanelProse},
+    composition::GuideSource,
     coordinates::{
         axis_recipe::{self, Band},
         Axis, AxisSide, GridLines,
@@ -20,10 +21,13 @@ use crate::{
     layout::{ComponentOptions, ComponentSelection, FacetCell, TextPanel},
     recipe::{
         codec::{array_items, field, invalid, Codec, Encode, TryEncode},
+        guide::GuideStyle,
         schema::{self as grammar, Schema},
     },
     Result,
 };
+
+mod guides;
 
 use super::{style, Blueprint, Capture, Inputs, Plot, PlotDescription, Resolver};
 
@@ -50,6 +54,10 @@ const FULL: &[grammar::Field] = &[
     grammar::custom("grid_lines", false, |ctx| grammar::record(ctx, GRID)),
     grammar::custom("plot", false, |ctx| table_schema(super::schema(ctx))),
     grammar::optional::<PanelProse>("text"),
+    grammar::custom("axis", false, axis_recipe::axis_schema),
+    grammar::custom("ticks", false, axis_recipe::ticks_schema),
+    grammar::custom("guide", false, |ctx| guides::schema(ctx, false)),
+    grammar::optional::<guides::Role>("guide_role"),
 ];
 
 const STYLE: &[grammar::Field] = &[
@@ -58,6 +66,10 @@ const STYLE: &[grammar::Field] = &[
     grammar::custom("grid_lines", false, |ctx| grammar::record(ctx, GRID_STYLE)),
     grammar::custom("plot", false, |ctx| table_schema(style::schema(ctx, false))),
     grammar::custom("text", false, crate::canvas::style::text_panel_schema),
+    grammar::custom("axis", false, axis_recipe::axis_style_schema),
+    grammar::custom("ticks", false, axis_recipe::ticks_style_schema),
+    grammar::custom("guide", false, |ctx| guides::schema(ctx, true)),
+    grammar::optional::<guides::Role>("guide_role"),
 ];
 
 fn table_schema(plot: serde_json::Value) -> serde_json::Value {
@@ -79,22 +91,33 @@ pub(super) fn schema(ctx: &mut Schema, visual: bool) -> serde_json::Value {
         )
     };
     grammar::array(grammar::with(
-        grammar::with(shape, grammar::exclusive(&["plot", "text", "grid_lines"])),
+        grammar::with(guides::constrain(shape), grammar::exclusive(KEYS)),
         grammar::at_most_one(&["facet", "target"]),
     ))
 }
 
-enum Content<P, T, G> {
-    Grid(Band, G),
-    Table(P),
-    Text(T),
+const KEYS: &[&str] = &["plot", "text", "grid_lines", "axis", "ticks", "guide"];
+
+enum Content {
+    Grid(Band, Box<axis_recipe::Blueprint>),
+    Ruler(Box<axis_recipe::Blueprint>),
+    Guide(Box<crate::layout::PlotComponent>),
+    Table(Box<Blueprint>),
+    Text(PanelProse),
+}
+
+enum Edit {
+    Grid(Band, bool),
+    Guide(guides::Edit),
+    Table(Box<style::PlotStyle>),
+    Text(TextPanelStyle),
 }
 
 fn entries<T>(
     item: Option<&Item>,
     owner: &str,
     visual: bool,
-    mut parse: impl FnMut(&dyn TableLike, Content<&Item, &Item, &dyn TableLike>, &str) -> Result<T>,
+    mut parse: impl FnMut(&dyn TableLike, &str, &Item, &str) -> Result<T>,
 ) -> Result<Vec<T>> {
     let Some(item) = item else {
         return Ok(Vec::new());
@@ -105,33 +128,23 @@ fn entries<T>(
         let mut read = || {
             crate::operation::check()?;
             let fields = grammar::record_fields(item, if visual { STYLE } else { FULL })?;
-            let content = match (
-                fields.get("plot"),
-                fields.get("text"),
-                fields.get("grid_lines"),
-            ) {
-                (None, None, Some(grid)) => {
-                    if fields.contains_key("side") || fields.contains_key("gap") {
-                        return Err(invalid("grid_lines does not accept side or gap"));
-                    }
-                    let grid =
-                        grammar::record_fields(grid, if visual { GRID_STYLE } else { GRID })?;
-                    Content::Grid(field(grid, "band", None)?, grid)
-                }
-                (Some(plot), None, None) => {
-                    if plot.get("kind").and_then(Item::as_str) != Some("table") {
-                        return Err(invalid("component plot.kind must be table"));
-                    }
-                    Content::Table(plot)
-                }
-                (None, Some(text), None) => Content::Text(text),
-                _ => {
-                    return Err(invalid(
-                        "expected exactly one component plot, text or grid_lines",
-                    ))
-                }
-            };
-            parse(fields, content, &path)
+            let mut payloads = KEYS
+                .iter()
+                .filter_map(|&key| fields.get(key).map(|item| (key, item)));
+            let (key, value) = payloads
+                .next()
+                .filter(|_| payloads.next().is_none())
+                .ok_or_else(|| invalid("expected exactly one Plot component declaration"))?;
+            if key == "grid_lines" && (fields.contains_key("side") || fields.contains_key("gap")) {
+                return Err(invalid("grid_lines does not accept side or gap"));
+            }
+            if key == "plot" && value.get("kind").and_then(Item::as_str) != Some("table") {
+                return Err(invalid("component plot.kind must be table"));
+            }
+            if key != "guide" && fields.contains_key("guide_role") {
+                return Err(invalid("guide_role requires guide"));
+            }
+            parse(fields, key, value, &path)
         };
         read().map_err(|e| e.with_prefix(&path))
     }))
@@ -141,7 +154,7 @@ pub(super) struct Component {
     pub(super) after_connectors: usize,
     path: String,
     selection: ComponentSelection,
-    content: Content<Box<Blueprint>, PanelProse, Box<axis_recipe::Blueprint>>,
+    content: Content,
 }
 
 pub(super) fn read(
@@ -152,7 +165,7 @@ pub(super) fn read(
     connector_count: usize,
 ) -> Result<Vec<Component>> {
     let mut previous = 0;
-    entries(item, path, false, |fields, content, path| {
+    entries(item, path, false, |fields, key, item, path| {
         let after_connectors = field(fields, "after_connectors", Some(0_usize))?;
         if !(previous..=connector_count).contains(&after_connectors) {
             return Err(invalid(format!(
@@ -161,31 +174,44 @@ pub(super) fn read(
         }
         previous = after_connectors;
         let target = ViewTarget::decode_annotation(fields, "component")?;
-        let rail = if matches!(content, Content::Grid(..)) {
+        let rail = if key == "grid_lines" {
             None
         } else {
             let side = AxisSide::parse(&field::<String>(fields, "side", None)?)?;
             Some(ComponentOptions::side(side).gap(field(fields, "gap", Some(0.))?)?)
         };
         let selection = ComponentSelection { rail, target };
-        let content = match content {
-            Content::Grid(band, grid) => Content::Grid(
-                band,
-                Box::new(axis_recipe::Blueprint::read(
-                    "axis",
-                    grid_axis(grid)?,
-                    &format!("{path}.grid_lines.axis"),
-                    fallback,
-                    inputs,
-                )?),
-            ),
-            Content::Table(plot) => Content::Table(Box::new(Blueprint::read(
-                plot,
+        let content = match key {
+            "grid_lines" => {
+                let grid = grammar::record_fields(item, GRID)?;
+                Content::Grid(
+                    field(grid, "band", None)?,
+                    Box::new(axis_recipe::Blueprint::read(
+                        "axis",
+                        grid_axis(grid)?,
+                        &format!("{path}.grid_lines.axis"),
+                        fallback,
+                        inputs,
+                    )?),
+                )
+            }
+            "axis" | "ticks" => Content::Ruler(Box::new(
+                axis_recipe::Blueprint::read(key, item, &format!("{path}.{key}"), fallback, inputs)
+                    .map_err(|e| e.with_prefix(key))?,
+            )),
+            "guide" => {
+                let guide = GuideSource::decode(item, None).map_err(|e| e.with_prefix(key))?;
+                let declaration = guides::declaration(guide, guides::role(fields)?)?;
+                Content::Guide(Box::new(guides::component(declaration)))
+            }
+            "plot" => Content::Table(Box::new(Blueprint::read(
+                item,
                 &format!("{path}.plot"),
                 fallback,
                 inputs,
             )?)),
-            Content::Text(text) => Content::Text(PanelProse::decode(text, None)?),
+            "text" => Content::Text(PanelProse::decode(item, None)?),
+            _ => unreachable!(),
         };
         Ok(Component {
             after_connectors,
@@ -209,6 +235,10 @@ impl Component {
                 Content::Grid(band, source) => {
                     plot.component_with(grid_lines(band, &source.build_axis(resolver)?), selection)
                 }
+                Content::Ruler(source) => {
+                    plot.component_with(source.build_rail(resolver)?, selection)
+                }
+                Content::Guide(guide) => plot.component_with(*guide, selection),
                 Content::Table(source) => {
                     let table = resolver.with_nested_plot(|r| source.build_description(r))?;
                     plot.component_with(
@@ -313,6 +343,11 @@ pub(super) fn capture(
                 row.insert("grid_lines", value);
                 None
             }
+            ComponentOrder::Guide(index) => {
+                let rail = &host.payload.guide_components[index];
+                guides::capture(&rail.source, &mut row, &path, full.as_deref_mut())?;
+                Some((rail.side, rail.gap))
+            }
             ComponentOrder::Table(index) => {
                 let rail = &host.payload.table_components[index];
                 let plot = rail.source.description();
@@ -372,24 +407,30 @@ pub(super) fn project(source: &dyn TableLike, style: &mut InlineTable) -> Result
         source.get("components"),
         "plot",
         false,
-        |fields, content, _| {
+        |fields, key, item, _| {
             let mut row = InlineTable::new();
-            crate::recipe::style::copy_fields(fields, &mut row, &["facet", "target"])?;
-            match content {
-                Content::Grid(band, grid) => {
+            crate::recipe::style::copy_fields(
+                fields,
+                &mut row,
+                &["facet", "target", "guide_role"],
+            )?;
+            let value = match key {
+                "grid_lines" => {
+                    let grid = grammar::record_fields(item, GRID)?;
                     let visible = grid_axis(grid)?
                         .get("options")
                         .and_then(|o| o.get("visible"))
                         .and_then(Item::as_bool)
                         .unwrap_or(true);
-                    row.insert("grid_lines", grid_value(band, "visible", visible.encode()))
+                    grid_value(field(grid, "band", None)?, "visible", visible.encode())
                 }
-                Content::Table(plot) => row.insert("plot", style::project(plot, None, false)?),
-                Content::Text(text) => row.insert(
-                    "text",
-                    TextPanelStyle::capture(&PanelProse::decode(text, None)?)?,
-                ),
+                "plot" => style::project(item, None, false)?,
+                "text" => TextPanelStyle::capture(&PanelProse::decode(item, None)?)?,
+                "axis" | "ticks" => axis_recipe::Style::project(fields)?.expect("ruler").1,
+                "guide" => GuideStyle::project(item).map_err(|e| e.with_prefix(key))?,
+                _ => unreachable!(),
             };
+            row.insert(key, value);
             Ok(Value::from(row))
         },
     )?;
@@ -400,16 +441,32 @@ pub(super) fn project(source: &dyn TableLike, style: &mut InlineTable) -> Result
 }
 
 pub(super) fn read_style(item: Option<&Item>, path: &str) -> Result<style::StyleEdit> {
-    let edits = entries(item, path, true, |fields, content, path| {
+    let edits = entries(item, path, true, |fields, key, item, path| {
         let target = ViewTarget::decode_annotation(fields, "component")?;
-        let edit = match content {
-            Content::Grid(band, grid) => Content::Grid(band, field::<bool>(grid, "visible", None)?),
-            Content::Table(plot) => Content::Table(Box::new(style::PlotStyle::read(
-                plot,
+        let edit = match key {
+            "grid_lines" => {
+                let grid = grammar::record_fields(item, GRID_STYLE)?;
+                Edit::Grid(field(grid, "band", None)?, field(grid, "visible", None)?)
+            }
+            "plot" => Edit::Table(Box::new(style::PlotStyle::read(
+                item,
                 &format!("{path}.plot"),
                 false,
             )?)),
-            Content::Text(text) => Content::Text(TextPanelStyle::read(text)?),
+            "text" => Edit::Text(TextPanelStyle::read(item)?),
+            "axis" | "ticks" => Edit::Guide(guides::Edit::Ruler(Box::new(
+                axis_recipe::Style::read(key, item)?,
+            ))),
+            "guide" => {
+                if item.get("shared").is_some() || item.get("from_panel").is_some() {
+                    return Err(invalid("expected authored Plot guide style"));
+                }
+                Edit::Guide(guides::Edit::Legend(
+                    guides::role(fields)?,
+                    GuideStyle::decode(item, None)?,
+                ))
+            }
+            _ => unreachable!(),
         };
         Ok((target, edit))
     })?;
@@ -426,7 +483,7 @@ pub(super) fn read_style(item: Option<&Item>, path: &str) -> Result<style::Style
         for (i, (target, edit)) in edits.into_iter().enumerate() {
             crate::operation::check()?;
             let apply = || match (slots.next(), edit) {
-                (Some(ComponentOrder::GridLines(index)), Content::Grid(band, visible)) => {
+                (Some(ComponentOrder::GridLines(index)), Edit::Grid(band, visible)) => {
                     let grids = payload.grid_lines.as_mut().expect("grid component");
                     check_target(grids.targets[index].as_ref(), target.as_ref())?;
                     let grid = &mut grids.declarations[index];
@@ -440,12 +497,17 @@ pub(super) fn read_style(item: Option<&Item>, path: &str) -> Result<style::Style
                     *grid = grid_lines(band, &axis);
                     Ok(())
                 }
-                (Some(ComponentOrder::Table(index)), Content::Table(style)) => {
+                (Some(ComponentOrder::Guide(index)), Edit::Guide(style)) => {
+                    let rail = &mut payload.guide_components[index];
+                    check_target(rail.target.as_ref(), target.as_ref())?;
+                    style.apply(rail)
+                }
+                (Some(ComponentOrder::Table(index)), Edit::Table(style)) => {
                     let rail = &mut payload.table_components[index];
                     check_target(rail.target.as_ref(), target.as_ref())?;
                     style.apply(&mut Arc::make_mut(&mut rail.source).description)
                 }
-                (Some(ComponentOrder::Text(index)), Content::Text(style)) => {
+                (Some(ComponentOrder::Text(index)), Edit::Text(style)) => {
                     let rail = &mut payload.text_components[index];
                     check_target(rail.target.as_ref(), target.as_ref())?;
                     let mut text = prose(&rail.source.declaration)?;

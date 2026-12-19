@@ -1604,8 +1604,6 @@ impl PlotDescription {
             "floating placement"
         } else if !payload.fixed_components.is_empty() {
             "fixed"
-        } else if !payload.guide_components.is_empty() {
-            "guide"
         } else {
             return Ok(());
         };

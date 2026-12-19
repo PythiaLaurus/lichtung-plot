@@ -53,6 +53,14 @@ impl BandOptions {
         ))
     }
 
+    fn ticks(self, axis: &Axis) -> Ticks {
+        match self.band {
+            Band::Major => Ticks::major(axis),
+            Band::Minor => Ticks::minor(axis),
+        }
+        .show_labels(self.labels)
+    }
+
     fn wrap(self, axis: Value) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("band", self.band.encode());
@@ -271,16 +279,17 @@ impl Axis {
         Ok(fields.into())
     }
 
+    fn rail(self, band: Option<BandOptions>) -> Result<crate::layout::PlotComponent> {
+        match band {
+            None => self.try_into(),
+            Some(options) => options.ticks(&self).try_into(),
+        }
+    }
+
     fn admit_band(self, band: Option<BandOptions>) -> Result<AxisSource> {
         match band {
             None => self.admit(),
-            Some(options) => {
-                let ticks = match options.band {
-                    Band::Major => Ticks::major(&self),
-                    Band::Minor => Ticks::minor(&self),
-                };
-                ticks.show_labels(options.labels).admit()
-            }
+            Some(options) => options.ticks(&self).admit(),
         }
     }
 }
@@ -449,6 +458,14 @@ impl Blueprint {
         self.build_axis(resolver)?
             .admit_band(band)
             .map_err(|e| e.with_prefix(&path))
+    }
+
+    pub(crate) fn build_rail(
+        self,
+        resolver: &mut Resolver<'_>,
+    ) -> Result<crate::layout::PlotComponent> {
+        let band = self.band;
+        self.build_axis(resolver)?.rail(band)
     }
 
     pub(crate) fn build_axis(self, resolver: &mut Resolver<'_>) -> Result<Axis> {

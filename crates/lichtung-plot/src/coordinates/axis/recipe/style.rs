@@ -161,6 +161,17 @@ impl Style {
     }
 
     pub(crate) fn apply(self, target: &mut AxisSource) -> Result<()> {
+        let band = self.band;
+        *target = self.styled_axis(target)?.admit_band(band)?;
+        Ok(())
+    }
+
+    pub(crate) fn rail(self, target: &AxisSource) -> Result<crate::layout::PlotComponent> {
+        let band = self.band;
+        self.styled_axis(target)?.rail(band)
+    }
+
+    fn styled_axis(self, target: &AxisSource) -> Result<super::Axis> {
         if self.band.map(|b| b.band) != target.band().map(|b| b.band) {
             return Err(invalid("incompatible Axis or major/minor Ticks style role"));
         }
@@ -220,7 +231,6 @@ impl Style {
                 axis = axis.major(MajorTicks::exact(ticks));
             }
         }
-        *target = axis.admit_band(self.band)?;
-        Ok(())
+        Ok(axis)
     }
 }

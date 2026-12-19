@@ -2015,9 +2015,38 @@ text = { body = "Counts" }
 ```
 
 Each rail owns exactly one Canvas-compatible `plot` (Table, including
-a standalone Cell) or `text` (body with optional title). The child retains
-its own declarations, theme slots and binding requirements, such as
+a standalone Cell), `text` (body with optional title), `axis`, `ticks` or
+`guide`. The child retains its own declarations, theme slots and binding
+requirements, such as
 `plot.components[0].plot.input.rows`. A Table cannot host components.
+
+For `axis` and `ticks`, use the independent or borrowed Canvas declaration.
+The outer `side` is the physical rail edge. It must match an independent
+axis's side. A borrowed ruler may use either parallel edge; its inner
+source path and axis reference continue to identify the supplier.
+Rebinding uses the original member paths, such as
+`plot.components[0].ticks.axis.values`.
+
+A `guide` accepts authored `groups` (Legend) or `symbol` (LegendSymbol).
+A single attached LegendGroup uses the same one-group declaration with
+`guide_role = "group"` on the component. A LegendEntry uses
+`guide_role = "entry"` and a single untitled group containing just that
+entry. Omit `guide_role` for a complete Legend or a standalone symbol.
+Shared, routed and native reference guides cannot occupy these rails.
+
+```toml
+recipe_version = "0.5.0"
+[plot]
+kind = "drawing"
+input.blank = {}
+primary_present = false
+
+[[plot.components]]
+side = "right"
+guide_role = "entry"
+guide.groups = [{ entries = [{ label = "Reference", symbol = [{ kind = "line", width = 2 }] }] }]
+```
+
 A grid entry instead owns `grid_lines`, with a required `band` (`major` or
 `minor`) and the same `axis` as a Canvas tick band. It accepts the same
 local destinations as a rail and forbids `side` and `gap`. Independent
@@ -2043,13 +2072,16 @@ diagnostics use the original indices within each list.
 
 Style addresses each entry by its ordered slot, original facet
 selection and content role. Both direct capture and projection from Full
-use child Plot Style or panel text Style for rails. For grids they store
+use the corresponding Plot, panel text, Axis, Ticks or Guide Style.
+Rulers match by axis or major/minor band; guides retain `guide_role` and
+match the ordered group, entry and symbol roles. A style can change
+visibility or label appearance while retaining the receiver's axis source,
+data, tick positions, prose and image bindings. Grid styles store
 `grid_lines = { band = "major", visible = false }` (or the corresponding
 minor band and visibility). The band must match. Only visibility transfers;
 the receiving axis, supplier, tick positions and target remain in place.
-Applying a style preserves the
-receiving side, gap, selection, scientific inputs, table geometry and text
-content. Style excludes `after_connectors` and preserves the receiver's
+Applying a style preserves the receiving side, gap, selection, scientific
+inputs, table geometry and text content. Style excludes `after_connectors` and preserves the receiver's
 connector declarations and order. Missing or incompatible roles fail the
 whole edit.
 
