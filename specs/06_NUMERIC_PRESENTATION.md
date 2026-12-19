@@ -241,7 +241,8 @@ not substitute JavaScript arithmetic for the exact renderer rounding contract.
 
 ### Common Unit And Factor Content
 
-NumericUnit never infers a conversion from its text. PerLabel SI combines the
+The [scientific measurement](10_SCIENTIFIC_UNITS.md) determines the value
+and effective unit before formatting. NumericUnit never infers a conversion from its text. PerLabel SI combines the
 selected symbol and unit after the configured separator (`1 km`); other units
 follow the complete prefix/number/suffix text. Without a unit request, selected
 prefixes remain ordinary per-label affixes. Shared requires equal resolved factors
