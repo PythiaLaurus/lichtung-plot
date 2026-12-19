@@ -28,7 +28,7 @@ pub(crate) mod scientific_overlay;
 pub(crate) mod shared_ticks;
 mod validation;
 
-pub(crate) use artifacts::write_atomic;
+pub(crate) use artifacts::{publication_destination, write_atomic};
 pub(crate) use backend::{capture_calls, validate_text_replay_plan, TextReplayPlan};
 pub(crate) use facets::text_census_labels as facet_text_census_labels;
 pub(crate) use lifecycle::{

@@ -8,7 +8,7 @@ from ._native import (
     WrongType, Ambiguous, InvalidValue, ShapeMismatch, StaleReference,
     ReentrantOperation, NonConvergence, BudgetExceeded, LayoutConflict,
     Unrepresentable, MissingResource, AddressSegment, MemberReference, Unchanged, StreamPrefix,
-    PixelTargetIndeterminate, DevicePartial,
+    SequencePartial, PixelTargetIndeterminate, DevicePartial,
 )
 from .data import DataDomainRef as _DataDomainRef, DataRoleRef as _DataRoleRef
 from .elements import ElementRef as _ElementRef
@@ -165,7 +165,7 @@ DiagnosticDetails: _TypeAlias = _Union[
     StaleReference, ReentrantOperation, NonConvergence, BudgetExceeded,
     LayoutConflict, Unrepresentable, MissingResource, None,
 ]
-OperationEffect: _TypeAlias = _Union[Unchanged, StreamPrefix, PixelTargetIndeterminate, DevicePartial]
+OperationEffect: _TypeAlias = _Union[Unchanged, StreamPrefix, SequencePartial, PixelTargetIndeterminate, DevicePartial]
 
 
 class CancelledError(RuntimeError):
@@ -232,6 +232,7 @@ __all__ = [
     "Unchanged",
     "StreamPrefix",
     "PixelTargetIndeterminate",
+    "SequencePartial",
     "DevicePartial",
     "DiagnosticKind",
     "OperationPhase",

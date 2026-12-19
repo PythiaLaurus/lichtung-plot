@@ -52,6 +52,7 @@ native_record!(PyMemberReference, "MemberReference", domain: Option<Py<PyDataDom
 native_record!(PyUnchanged, "Unchanged",);
 native_record!(PyStreamPrefix, "StreamPrefix", confirmed_bytes: u64, may_have_more: bool);
 native_record!(PyPixelTargetIndeterminate, "PixelTargetIndeterminate",);
+native_record!(PySequencePartial, "SequencePartial", installed: Py<PyTuple>, failed_index: usize, failed_path: std::path::PathBuf);
 native_record!(PyDevicePartial, "DevicePartial", completed_pages: usize, active_page: Option<usize>);
 
 #[pyclass(
@@ -593,6 +594,19 @@ fn effect_object(py: Python<'_>, effect: &OperationEffect) -> PyResult<Py<PyAny>
         OperationEffect::PixelTargetIndeterminate => {
             Py::new(py, PyPixelTargetIndeterminate {})?.into_any()
         }
+        OperationEffect::SequencePartial {
+            installed,
+            failed_index,
+            failed_path,
+        } => Py::new(
+            py,
+            PySequencePartial {
+                installed: PyTuple::new(py, installed.iter())?.unbind(),
+                failed_index: *failed_index,
+                failed_path: failed_path.clone(),
+            },
+        )?
+        .into_any(),
         OperationEffect::DevicePartial {
             completed_pages,
             active_page,
@@ -868,6 +882,7 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyUnchanged>()?;
     module.add_class::<PyStreamPrefix>()?;
     module.add_class::<PyPixelTargetIndeterminate>()?;
+    module.add_class::<PySequencePartial>()?;
     module.add_class::<PyDevicePartial>()?;
     module.add_class::<PyTextSpan>()?;
     module.add_class::<PyErrorContext>()?;

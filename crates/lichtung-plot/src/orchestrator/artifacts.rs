@@ -341,7 +341,7 @@ mod windows_owned {
     }
 }
 
-fn publication_destination(path: &Path) -> Result<PathBuf, Error> {
+pub(crate) fn publication_destination(path: &Path) -> Result<PathBuf, Error> {
     let file_name = path.file_name().ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidInput,

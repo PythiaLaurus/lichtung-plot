@@ -219,7 +219,14 @@ impl PyPages {
         let kwargs = Kwargs(kwargs);
         let options = kwargs.operation()?;
         if let Ok(name) = factory.cast::<PyString>() {
-            let format = kwargs.format(name.to_str()?)?;
+            let name = name.to_str()?;
+            if name == "zip" {
+                let archive = super::delivery::zip(kwargs.0)?;
+                return Self::run(slf, options, move |pages, op| {
+                    action(pages, archive.into(), op)
+                });
+            }
+            let format = kwargs.format(name)?;
             Self::run(slf, options, move |pages, op| {
                 action(pages, format.into(), op)
             })
@@ -347,6 +354,37 @@ impl PyPages {
         let mut guard = slf.try_borrow_mut()?;
         guard.native = Arc::new(guard.native.as_ref().clone().clear_bookmarks());
         Ok(slf.clone())
+    }
+
+    /// Install one ZIP with an ordered manifest and one image per page.
+    #[pyo3(signature=(path, *, format="png", cancel=None, **image_options))]
+    fn archive(
+        slf: &Bound<'_, Self>,
+        path: std::path::PathBuf,
+        format: &str,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+        image_options: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<()> {
+        let archive = super::delivery::archive(format, image_options)?;
+        Self::run(slf, operation::options(cancel), move |pages, op| {
+            pages.save_with_operation(path, archive, op)
+        })
+    }
+
+    /// Preflight all paths, then atomically install each occurrence in order.
+    #[pyo3(signature=(paths, format, **options))]
+    fn write_sequence(
+        slf: &Bound<'_, Self>,
+        paths: &Bound<'_, PyAny>,
+        format: &str,
+        options: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<()> {
+        let operation = Kwargs(options).operation()?;
+        let count = slf.try_borrow()?.native.snapshots().len();
+        let (targets, format) = super::delivery::sequence(paths, count, format, options)?;
+        Self::run(slf, operation, move |pages, op| {
+            pages.write_sequence_with_operation(targets, format, op)
+        })
     }
 
     #[pyo3(signature=(path,**kwargs))]

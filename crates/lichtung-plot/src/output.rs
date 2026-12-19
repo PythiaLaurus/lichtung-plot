@@ -1,6 +1,7 @@
 //! Publication options.
 
 pub(crate) mod accessibility;
+pub(crate) mod delivery;
 mod device;
 mod format;
 mod html;
@@ -24,6 +25,7 @@ pub use accessibility::{
     AccessibilityIssue, AccessibilityNode, AccessibilityReport, AccessibilityRole,
     AccessibilityStatistic, AccessibilitySummary,
 };
+pub use delivery::ArchiveOptions;
 pub use device::{
     DeviceCapabilities, DeviceSession, DeviceTarget, JobInfo, NativeTarget, PageInfo, Publication,
     PublicationDevice, PublicationJob,

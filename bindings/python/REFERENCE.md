@@ -1027,6 +1027,46 @@ Labels use the document font; printable ASCII such as `%_#` is escaped
 automatically. Image assets, partial opacity and rotated text fail with
 a page and item diagnostic. Choose PDF for figures that need those marks.
 
+### Send independent pages as images
+
+Give each occurrence its own destination, including repeated pages.
+Use a ZIP when the recipient needs one file or one binary stream.
+
+```python
+import io
+import lichtung_plot as lp
+from lichtung_plot.output import Pages
+
+a = lp.Drawing().size(96, 72)
+b = lp.Drawing().size(144, 96)
+book = Pages([a, b, a])
+book.write_sequence(["first", "second", "again"], "png", scale=1)
+book.archive("plates", format="png", scale=1)  # plates.zip
+raw = book.encode("zip", image="svg", preserve_text=True)
+book.write_to(io.BytesIO(), "zip", image="svg", preserve_text=True)
+book.save_with("vector.zip", "zip", image="svg", preserve_text=True)
+```
+
+`archive` takes `format=`. For the `"zip"` device, choose the inner
+format with `image=`. Both default to PNG. Pass single-image options
+alongside that selector and use `cancel=` for the whole operation.
+Independent images cannot carry document bookmarks.
+
+Read `manifest.json` version 1 in `items` order, even if the ZIP directory
+lists members in a different order. Each occurrence records its relative
+`name`, `width`, `height`, `unit`, `mime` and `sha256`. Pages have no
+duration. A failed named archive preserves the previous file. A writer
+may have accepted a prefix; inspect `OperationError.effect` for `StreamPrefix`.
+
+`write_sequence` accepts an ordered iterable of paths. `%` is literal.
+Before the first replacement, the renderer checks the count and detects
+aliases after suffix completion and parent resolution. Each replacement
+is atomic. If a later page fails, earlier files remain installed. Inspect
+`lichtung_plot.errors.SequencePartial` on `OperationError.effect`:
+`installed` is the ordered tuple of completed paths, `failed_index` is
+zero-based and `failed_path` includes the suffix. `OperationError.error`
+retains the underlying exception.
+
 ### Send a preview and keep a print copy
 
 For a small preview, choose a pixel width and a JPEG quality. Keep the

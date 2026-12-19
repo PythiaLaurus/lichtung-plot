@@ -89,7 +89,7 @@ fn encode_svg(output: &Output, format: &Format) -> Result<Arc<[u8]>> {
     }
 }
 
-fn encode(output: &Output, format: &Format, default: PngSizing) -> Result<Arc<[u8]>> {
+pub(super) fn encode(output: &Output, format: &Format, default: PngSizing) -> Result<Arc<[u8]>> {
     operation::phase(OperationPhase::Write)?;
     let scene = output.scene();
     match format.encoding {
@@ -215,6 +215,11 @@ macro_rules! image_terminal {
         }
     };
 }
+
+fn collection_required() -> crate::Error {
+    crate::Error::Data("an archive requires a page or frame collection".into())
+}
+
 macro_rules! terminals {
     () => {
         /// Write a gzip-compressed outlined SVG and return the same frozen figure.
@@ -302,6 +307,7 @@ macro_rules! terminals {
             let publication = format.into();
             operation::run(options, || match publication {
                 Publication::Format(format) => save_inner(self, path, &format),
+                Publication::Archive(_) => Err(collection_required()),
                 Publication::Device(device) => {
                     let output = self.frozen()?;
                     let (bytes, suffix) = device::encoded(device, Job::Single(&output))?;
@@ -331,6 +337,7 @@ macro_rules! terminals {
                     format.validate_single()?;
                     encode(&self.frozen()?, &format, self.png_default())
                 }
+                Publication::Archive(_) => Err(collection_required()),
                 Publication::Device(device) => {
                     device::encoded(device, Job::Single(&self.frozen()?)).map(|(bytes, _)| bytes)
                 }
@@ -355,21 +362,20 @@ macro_rules! terminals {
             options: &OperationOptions,
         ) -> Result<Output> {
             let format = format.into();
-            operation::run(options, || {
-                if let Publication::Format(format) = &format {
+            operation::run(options, || match format {
+                Publication::Format(format) => {
                     format.validate_single()?;
+                    let output = self.frozen()?;
+                    let bytes = encode(&output, &format, self.png_default())?;
+                    write_stream(writer, &bytes)?;
+                    Ok(output)
                 }
-                let output = self.frozen()?;
-                match format {
-                    Publication::Format(format) => {
-                        let bytes = encode(&output, &format, self.png_default())?;
-                        write_stream(writer, &bytes)?;
-                    }
-                    Publication::Device(device) => {
-                        device::write(device, Job::Single(&output), writer)?
-                    }
+                Publication::Archive(_) => Err(collection_required()),
+                Publication::Device(device) => {
+                    let output = self.frozen()?;
+                    device::write(device, Job::Single(&output), writer)?;
+                    Ok(output)
                 }
-                Ok(output)
             })
         }
 
@@ -545,6 +551,14 @@ impl Pages {
                 };
                 Ok((bytes, format.suffix().into()))
             }
+            Publication::Archive(options) => {
+                self.check_images()?;
+                options.format.validate_single()?;
+                let outputs = self.freeze()?;
+                let defaults = self.raster_defaults().collect::<Vec<_>>();
+                let bytes = super::delivery::archive(&outputs, None, &options, Some(&defaults))?;
+                Ok((bytes, ".zip".into()))
+            }
             Publication::Device(device) => {
                 device::encoded(device, Job::Document(&self.freeze()?, self.bookmarks()))
             }
@@ -615,7 +629,7 @@ impl Pages {
     pub(crate) fn save_document(&self, path: &Path, device: Publication<'_>) -> Result<()> {
         let aliases = match &device {
             Publication::Format(format) => Some(format.suffixes()),
-            Publication::Device(_) => None,
+            Publication::Archive(_) | Publication::Device(_) => None,
         };
         let (bytes, suffix) = self.document(device)?;
         install(path, aliases.unwrap_or(&[&suffix]), &bytes)

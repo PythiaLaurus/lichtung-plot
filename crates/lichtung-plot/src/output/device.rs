@@ -13,14 +13,12 @@ use super::{
 };
 
 /// A built-in format or a device borrowed for the duration of one call.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "single call argument; keep the common built-in format path allocation-free"
-)]
 #[non_exhaustive]
 pub enum Publication<'a> {
     /// One of the renderer's built-in byte formats.
     Format(Format),
+    /// A ZIP of the images in a page or frame collection.
+    Archive(super::ArchiveOptions),
     /// An application-supplied device.
     Device(&'a mut dyn PublicationDevice),
 }

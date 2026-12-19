@@ -530,6 +530,15 @@ pub enum OperationEffect {
         /// Whether additional bytes might have been written.
         may_have_more: bool,
     },
+    /// A sequence stopped at a particular destination.
+    SequencePartial {
+        /// Successfully installed files in order, with completed suffixes.
+        installed: Vec<std::path::PathBuf>,
+        /// Zero-based occurrence that failed.
+        failed_index: usize,
+        /// Completed destination of the failed occurrence.
+        failed_path: std::path::PathBuf,
+    },
     /// The active pixel region may have been partially written.
     PixelTargetIndeterminate,
     /// A device may have published a subset of pages.
@@ -543,7 +552,7 @@ pub enum OperationEffect {
 
 /// A failure that must also report the actual externally observable effect.
 #[derive(Debug, thiserror::Error)]
-#[error("operation failed during {phase:?}: {cause}")]
+#[error("operation failed during {phase:?}{}: {cause}", effect.sequence_context())]
 pub struct OperationFailure {
     phase: OperationPhase,
     context: ErrorContext,
@@ -551,6 +560,25 @@ pub struct OperationFailure {
     #[source]
     cause: Error,
     cleanup: Option<Error>,
+}
+
+impl OperationEffect {
+    fn sequence_context(&self) -> String {
+        if let OperationEffect::SequencePartial {
+            installed,
+            failed_index,
+            failed_path,
+        } = self
+        {
+            format!(
+                " at item {} ({}), installed {installed:?}",
+                failed_index + 1,
+                failed_path.display()
+            )
+        } else {
+            String::new()
+        }
+    }
 }
 
 impl OperationFailure {

@@ -1,6 +1,7 @@
 //! Dispatch every public publication destination through the same native
 //! receiver snapshot and operation, with host effects accounted for by core.
 
+mod delivery;
 mod device;
 mod pages;
 use device::Device;

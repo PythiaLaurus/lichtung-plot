@@ -1691,6 +1691,49 @@ It has no header, row padding, dimensions or physical density. Record the
 dimensions separately. Source size is the default; a width, height or scale
 can change it. The usual extension is `.rgba`; `.raw` is also complete.
 
+### Independent images and ZIP archives
+
+`Pages.write_sequence` takes one explicit path per occurrence and a single
+image format. Percent signs are literal. Check the count and all destinations
+after suffix completion, resolving parent aliases before installing anything.
+Preserve all accepted filename aliases, including compound suffixes.
+Use single-image validation and each occurrence's original sampling policy.
+PNG, GIF, JPEG, WebP and TIFF default to 300 DPI sampling for ordinary
+figures and source sampling for composites with flat bases. Other raster
+devices default to source sampling. Explicit sizing overrides the default.
+Install each converted image atomically in order. A later failure leaves the
+installed prefix in place. `OperationEffect::SequencePartial` carries those
+completed paths, the zero-based failed index and its completed path. Preserve
+the original cause. Separate files carry no playback timing.
+
+`ArchiveOptions::images(format)` selects the same images for a single ZIP.
+The default is `Format::png()`. `Pages.archive`, `archive_with_options` and
+`save_with` complete `.zip` and replace the destination only after the central
+directory is finished. `encode` owns the whole archive; `write_to` uses the
+same bytes and reports any confirmed stream prefix. A single figure rejects
+archive options. Both independent-image terminals reject document bookmarks.
+
+The archive contains `manifest.json` with integer `version` 1 and an `items`
+array in occurrence order. Read by this array regardless of directory order.
+Each occurrence has:
+
+- `name`: unique relative `images/` member with a one-based decimal number
+  padded to at least six digits and the selected device suffix. No caller
+  path or label contributes to a member name.
+- `width`, `height` and `unit`: dimensions after region and sizing options,
+  in raster pixels (`px`), SVG/SVGZ/HTML CSS pixels (`css_px`), PDF/PS/EPS
+  points (`pt`), TeX big points (`bp`), PICT integer `quickdraw` units,
+  EMF hundredths of a millimetre (`0.01mm`), or placeable WMF logical
+  units (`wmf`, with `units_per_inch`).
+- `mime` and `sha256`: the device media type and lowercase hexadecimal
+  SHA-256 of the exact member bytes after ZIP extraction. SVGZ uses
+  `mime: image/svg+xml` and `content_encoding: gzip`; hash the gzip bytes.
+- For timed images only, `duration_seconds`: a reduced positive rational
+  string such as `"7/20"`, preserving integer nanoseconds. Omit it for pages.
+
+Repeated images retain separate occurrences. The manifest describes delivery;
+it contains no scientific recipe.
+
 ### PDF document properties
 
 A PDF may carry an explicit `DocumentMetadata` value for the document.

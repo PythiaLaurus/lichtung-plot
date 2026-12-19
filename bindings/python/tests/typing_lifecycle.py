@@ -1048,6 +1048,28 @@ def owner_contract(destination: str) -> None:
     assert_type(book.bookmarks()[0].title, Text)
     assert_type(book.bookmarks()[0].logical_title, str)
     assert_type(book.clear_bookmarks(), Pages)
+    from lichtung_plot.errors import OperationError, SequencePartial
+    assert_type(book.archive(destination), None)
+    assert_type(book.archive(destination, format="png", scale=1), None)
+    assert_type(book.archive(destination, format="svg", preserve_text=True), None)
+    assert_type(book.encode("zip", image="png", width=210), bytes)
+    assert_type(book.write_to(BytesIO(), "zip", image="pdf", metadata=meta), None)
+    assert_type(book.save_with(destination, "zip", image="pictex", mode="pure"), None)
+    assert_type(book.write_sequence(iter([destination]), "png", scale=1), None)
+    book.archive(destination, image="svg")  # type: ignore[call-overload]
+    book.archive(destination, format="svg", scale=1)  # type: ignore[call-overload]
+    book.encode("zip", image="zip")  # type: ignore[call-overload]
+    book.write_to(BytesIO(), "zip", preserve_text=True)  # type: ignore[call-overload]
+    book.save_with(destination, "zip", image="png", text="outline")  # type: ignore[call-overload]
+    book.write_sequence([destination], "zip")  # type: ignore[call-overload]
+    try:
+        book.write_sequence([destination], "svg")
+    except OperationError as exc:
+        effect = exc.effect
+        if isinstance(effect, SequencePartial):
+            assert_type(effect.installed, tuple[Path, ...])
+            assert_type(effect.failed_index, int)
+            assert_type(effect.failed_path, Path)
     assert_type(book.encode("pdf", graphics="mixed"), bytes)
     assert_type(book.write_to(BytesIO(), "pdf"), None)
     assert_type(book.pdf(destination), None)
