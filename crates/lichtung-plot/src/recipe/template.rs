@@ -16,6 +16,7 @@ const DOCUMENT_TASKS: &[&str] = &[
     "theme",
     "canvas",
     "faceted",
+    "faceted_style",
     "canvas_layout",
     "canvas_style",
     "composition",
@@ -186,6 +187,11 @@ fn style(text: &mut String, kind: Option<PlotKind>) {
     text.push_str("theme = { preset = \"publication\" }\n");
 }
 
+const SERIES: [(&str, PlotKind); 2] = [
+    ("trend", PlotKind::Line),
+    ("observations", PlotKind::Scatter),
+];
+
 fn document_task(text: &mut String, task: &str) -> Result<()> {
     match task {
         "theme" => text.push_str("\n[theme]\n# Select a preset and override its actual theme fields as needed.\npreset = \"publication\"\n"),
@@ -200,13 +206,19 @@ fn document_task(text: &mut String, task: &str) -> Result<()> {
         "faceted" => {
             binding(text, "data", "");
             text.push_str("\n[faceted]\nlayout = \"column\"\nscales = \"fixed\"\n# Both panels use the same table. Select each plot's fields below.\n");
-            for (key, kind) in [("trend",PlotKind::Line),("observations",PlotKind::Scatter)] {
+            for (key, kind) in SERIES {
                 writeln!(text,"\n[[faceted.panels]]\nfacet = {key:?}").expect("write to String");
                 plot(text,"faceted.panels.plot",kind,input_mode(kind,Some("xy"))?)?;
             }
             output(text);
         }
         "canvas_layout" => text.push_str("\n[canvas]\nscope = \"layout\"\nrows = 1\ncolumns = 2\n# Fill the declared footprints through the Canvas API by name or anchor.\n\n[[canvas.panels]]\nname = \"overview\"\nrow = 0\ncolumn = 0\n\n[[canvas.panels]]\nname = \"detail\"\nrow = 0\ncolumn = 1\n"),
+        "faceted_style" => {
+            text.push_str("\n[faceted]\nscope = \"style\"\ntheme = { preset = \"publication\" }\n# Match each original key and its plot family on the receiving series.\n");
+            for (key, kind) in SERIES {
+                writeln!(text,"\n[[faceted.panels]]\nfacet = {key:?}\n[faceted.panels.plot]\nscope = \"style\"\nkind = {:?}",kind.name()).expect("write to String");
+            }
+        }
         "canvas_style" => style(text,None),
         "composition" | "placement" => {
             if task == "composition" {

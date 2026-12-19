@@ -287,3 +287,39 @@ def test_faceted_edit_reentry_keeps_baseline_and_original_errors(tmp_path):
         faceted.svg(bad_path)
     assert caught.value is path_failure and bad_path.calls == 1
     assert faceted.get_theme() == inner
+
+
+def test_series_style_file_and_projection_keep_receiver_and_reject_late_mismatch(tmp_path):
+    a = PanelPath.root().facet("A")
+    b = PanelPath.root().facet("B")
+    source = lp.facet_series(
+        [("A", line("January")), ("B", scatter().theme(lp.Theme.science()))],
+        layout=FacetLayout.row(),
+    ).default_theme(lp.Theme.nature())
+    path = tmp_path / "series-style.toml"
+    source.recipe(path, scope="style")
+    text = path.read_text()
+    assert all(field not in text for field in ("January", "default_theme", "layout =", "bindings"))
+    for style in (path, Recipe.read(path), source.get_recipe(scope="style"), source.get_recipe().style()):
+        target = lp.facet_series(
+            [("B", scatter()), ("A", line("February").theme(lp.Theme.science()))],
+            layout=FacetLayout.column(),
+        ).default_theme(lp.Theme.publication())
+        assert target.apply_style(style) is target
+        assert target.get_theme() == lp.Theme.nature()
+        assert target.get_default_theme() == lp.Theme.publication()
+        assert target.get_panel(a).get_theme() is None
+        assert target.get_panel(a).get_title() == lp.Text("February")
+        assert target.get_panel(b).get_theme() == lp.Theme.science()
+    selected = Recipe.read(path).style(owner=a)
+    assert line().apply_style(selected).get_theme() == lp.Theme.nature()
+    for key, last in (("B", line()), ("C", scatter())):
+        bad = lp.facet_series(
+            [("A", line().theme(lp.Theme.science())), (key, last)], layout=FacetLayout.row(),
+        )
+        with pytest.raises(lp.DataError):
+            bad.apply_style(path)
+        assert bad.get_panel(a).get_theme() == lp.Theme.science()
+        assert bad.get_theme() is None
+    with pytest.raises(lp.DataError):
+        source.get_recipe(scope="layout")

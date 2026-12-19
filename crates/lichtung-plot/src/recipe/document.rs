@@ -34,7 +34,12 @@ const ROOT_FIELDS: &[grammar::Field] = &[
             crate::canvas::style::schema(ctx, true),
         ])
     }),
-    grammar::custom("faceted", false, crate::canvas::faceted::recipe::schema),
+    grammar::custom("faceted", false, |ctx| {
+        grammar::one_of([
+            crate::canvas::faceted::recipe::schema(ctx),
+            crate::canvas::faceted::style::schema(ctx, true),
+        ])
+    }),
     grammar::custom("bindings", false, binding_schema),
     grammar::custom(
         "definitions",
@@ -85,7 +90,7 @@ pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
                 {"if":{"required":["composition"],"properties":{"composition":{"required":["steps"]}}},"then":{"not":{"required":["placements"]}}},
                 {"if":{"required":["base"],"properties":{"base":{"required":["native"],"properties":{"native":{"const":true}}}}},
                  "then":{"anyOf":[
-                    {"required":["faceted"]},
+                    {"required":["faceted"],"properties":{"faceted":{"properties":{"scope":{"not":{"const":"style"}}}}}},
                     {"required":["plot"],"properties":{"plot":{"properties":{"scope":{"not":{"const":"style"}}}}}},
                     {"required":["canvas"],"properties":{"canvas":{"properties":{"scope":{"not":{"const":"style"}}}}}}
                  ]}}
@@ -541,7 +546,10 @@ impl FigureBlueprint {
             .map(Self::Canvas)
             .map(Some);
         }
-        if let Some(item) = fields.get("faceted") {
+        if let Some(item) = fields
+            .get("faceted")
+            .filter(|item| !super::style::is_style(item))
+        {
             return crate::canvas::faceted::recipe::Blueprint::read(
                 item,
                 "faceted",
@@ -578,6 +586,12 @@ fn figure_requirements(
         .filter(|item| super::style::is_style(item))
     {
         crate::canvas::style::CanvasStyle::read(canvas, "canvas", true)?;
+    }
+    if let Some(item) = fields
+        .get("faceted")
+        .filter(|item| super::style::is_style(item))
+    {
+        crate::canvas::faceted::style::FacetedStyle::read(item, "faceted", true)?;
     }
     let graph = super::graph::SourceGraphBlueprint::read(fields, registry.default.as_deref())?;
     if !fields.contains_key("base")

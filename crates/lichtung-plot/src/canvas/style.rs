@@ -4,6 +4,7 @@ use std::{collections::HashSet, sync::Arc};
 
 use toml_edit::{InlineTable, Item, TableLike, Value};
 
+use crate::canvas::faceted::style as facets;
 use crate::recipe::guide::ContentStyle;
 use crate::{
     builder::recipe::{overrides::local, style::PlotStyle},
@@ -33,7 +34,7 @@ const TEXT_PANEL_STYLE: &[grammar::Field] = &[
 ];
 
 const PANEL_ROLES: &[&str] = &[
-    "plot", "canvas", "text", "asset", "frozen", "axis", "ticks", "guide", "element",
+    "plot", "canvas", "faceted", "text", "asset", "frozen", "axis", "ticks", "guide", "element",
 ];
 
 const ADDRESS_FIELDS: &[grammar::Field] = &[
@@ -45,6 +46,7 @@ const ROLE_FIELDS: &[grammar::Field] = &[
     grammar::custom("plot", false, |ctx| {
         crate::builder::recipe::style::schema(ctx, false)
     }),
+    grammar::custom("faceted", false, |ctx| facets::schema(ctx, false)),
     grammar::custom("canvas", false, |ctx| schema(ctx, false)),
     grammar::custom("text", false, text_panel_schema),
     grammar::custom("axis", false, axis_recipe::axis_style_schema),
@@ -145,6 +147,7 @@ enum PanelAppearance {
     Axis(Box<axis_recipe::Style>),
     Plot(Box<PlotStyle>),
     Canvas(Box<CanvasStyle>),
+    Faceted(Box<facets::FacetedStyle>),
     Text(TextPanelStyle),
     Guide(GuideStyle),
     Element(Box<local::Style>),
@@ -203,6 +206,11 @@ impl PanelAppearance {
                 &format!("{path}.plot"),
                 false,
             )?)),
+            "faceted" => PanelAppearance::Faceted(Box::new(facets::FacetedStyle::read(
+                item,
+                &format!("{path}.faceted"),
+                false,
+            )?)),
             "canvas" => PanelAppearance::Canvas(Box::new(CanvasStyle::read(
                 item,
                 &format!("{path}.canvas"),
@@ -242,6 +250,13 @@ impl PanelStyle {
                 style
                     .apply(plot)
                     .map_err(|e| e.with_prefix(&format!("{:?}.plot", self.address)))?;
+            }
+            (PanelAppearance::Faceted(style), Payload::Canvas(child))
+                if child.placements.facets.is_some() =>
+            {
+                style
+                    .apply(Arc::make_mut(child))
+                    .map_err(|e| e.with_prefix(&format!("{:?}.faceted", self.address)))?;
             }
             (PanelAppearance::Canvas(style), Payload::Canvas(child))
                 if child.placements.facets.is_none() =>
@@ -652,6 +667,11 @@ impl Canvas {
                 FixedAppearance::capture(fixed),
             ),
             Payload::Axis(axis) => axis_recipe::Style::capture(axis)?,
+            Payload::Canvas(child) if child.placements.facets.is_some() => (
+                "faceted",
+                facets::capture(child, false)
+                    .map_err(|e| e.with_prefix(&format!("{path}.faceted")))?,
+            ),
             Payload::Canvas(child) => (
                 "canvas",
                 child
@@ -668,7 +688,7 @@ impl Canvas {
     pub(crate) fn capture_style(&self, root: bool) -> Result<Value> {
         super::recipe::check_descent()?;
         if self.placements.facets.is_some() {
-            return Err(invalid("Faceted style recipes are unsupported"));
+            return Err(invalid("a Faceted series requires its own style role"));
         }
         let mut fields = InlineTable::new();
         fields.insert("scope", "style".into());
@@ -878,6 +898,12 @@ fn project_contents(source: &dyn TableLike, style: &mut InlineTable) -> Result<(
                     "plot",
                     crate::builder::recipe::style::project(plot, None, false)
                         .map_err(|e| e.with_prefix(&format!("panels[{index}].plot")))?,
+                );
+            } else if let Some(child) = source.get("faceted") {
+                style.insert(
+                    "faceted",
+                    facets::project(child, None, false)
+                        .map_err(|e| e.with_prefix(&format!("panels[{index}].faceted")))?,
                 );
             } else if let Some(canvas) = source.get("canvas") {
                 style.insert(

@@ -29,7 +29,7 @@ use crate::{
         declaration::Inputs,
         resolve::Resolver,
         schema::{self as grammar, Schema},
-        Recipe,
+        PlotRecipeScope, Recipe,
     },
     Canvas, Plot, Result, Theme,
 };
@@ -527,7 +527,7 @@ impl Faceted {
 }
 
 impl Canvas {
-    fn capture_empty(
+    pub(super) fn capture_empty(
         &self,
         positions: &super::FacetPositions,
         fields: &mut InlineTable,
@@ -652,32 +652,71 @@ impl Canvas {
 }
 
 impl Faceted {
-    fn capture(&self) -> Result<Recipe> {
+    fn capture(&self, scope: PlotRecipeScope) -> Result<Recipe> {
         let mut context = Capture::new();
-        let value = self.capture_recipe(&mut context)?;
+        let value = match scope {
+            PlotRecipeScope::Full => self.capture_recipe(&mut context)?,
+            PlotRecipeScope::Style => super::style::capture(&self.canvas, true)?,
+        };
         Recipe::from_capture("faceted", value, context)
     }
 
-    /// Capture the full ordered declaration and each plot's input requirements.
+    /// Extract the native declaration and original binding requirements.
     pub fn get_recipe(&self) -> Result<Recipe> {
         self.get_recipe_with_operation(&OperationOptions::default())
     }
-    /// Capture a full recipe under the caller's cancellation options.
+
+    /// Extract the declaration under one cancellable operation.
     pub fn get_recipe_with_operation(&self, options: &OperationOptions) -> Result<Recipe> {
-        operation::run(options, || self.capture())
+        self.get_recipe_with_scope_and_operation(PlotRecipeScope::Full, options)
     }
-    /// Atomically publish the full declaration and return the same recipe.
+
+    /// Capture the requested full or visual declaration.
+    pub fn get_recipe_with_scope(&self, scope: PlotRecipeScope) -> Result<Recipe> {
+        self.get_recipe_with_scope_and_operation(scope, &OperationOptions::default())
+    }
+
+    /// Capture a selected declaration under one cancellable operation.
+    pub fn get_recipe_with_scope_and_operation(
+        &self,
+        scope: PlotRecipeScope,
+        options: &OperationOptions,
+    ) -> Result<Recipe> {
+        operation::run(options, || self.capture(scope))
+    }
+
+    /// Write the declaration and return that same independent Recipe.
     pub fn recipe(&self, path: impl AsRef<Path>) -> Result<Recipe> {
         self.recipe_with_operation(path, &OperationOptions::default())
     }
-    /// Capture and write a full recipe in one cancellable operation.
+
+    /// Extract and write the declaration under one operation.
     pub fn recipe_with_operation(
         &self,
         path: impl AsRef<Path>,
         options: &OperationOptions,
     ) -> Result<Recipe> {
+        self.recipe_with_scope_and_operation(path, PlotRecipeScope::Full, options)
+    }
+
+    /// Write the chosen declaration and return that same independent Recipe.
+    pub fn recipe_with_scope(
+        &self,
+        path: impl AsRef<Path>,
+        scope: PlotRecipeScope,
+    ) -> Result<Recipe> {
+        self.recipe_with_scope_and_operation(path, scope, &OperationOptions::default())
+    }
+
+    /// Extract and atomically write a selected declaration under one operation.
+    pub fn recipe_with_scope_and_operation(
+        &self,
+        path: impl AsRef<Path>,
+        scope: PlotRecipeScope,
+        options: &OperationOptions,
+    ) -> Result<Recipe> {
         operation::run(options, || {
-            let recipe = self.capture()?;
+            let recipe = self.capture(scope)?;
             recipe.write_document(path.as_ref())?;
             Ok(recipe)
         })

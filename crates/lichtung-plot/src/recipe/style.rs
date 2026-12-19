@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 use toml_edit::{InlineTable, Item, TableLike, Value};
 
+use crate::canvas::faceted::style as facets;
+use crate::layout::PanelStep;
 use crate::{operation::OperationOptions, Result, Text, Theme};
 
 use super::{
@@ -156,10 +158,17 @@ impl Recipe {
                 ))
             } else if let Some(canvas) = document.get("canvas") {
                 Ok(("canvas", crate::canvas::style::project(canvas, None, true)?))
-            } else if document.contains_key("faceted") {
-                Err(invalid("Faceted style recipes are unsupported"))
+            } else if let Some(item) = document.get("faceted") {
+                if document.contains_key("base") {
+                    return Err(invalid(
+                        "Faceted composition style requires an independent scientific root",
+                    ));
+                }
+                Ok(("faceted", facets::project(item, None, true)?))
             } else {
-                Err(invalid("recipe has no native Plot or Canvas style root"))
+                Err(invalid(
+                    "recipe has no native Plot, Canvas or Faceted style root",
+                ))
             }
         })?;
         Self::from_capture(root, value, super::capture::Capture::new())
@@ -184,16 +193,29 @@ impl Recipe {
             }
             let registry = super::resolve::Registry::read(self.document.get("bindings"))?;
             let document = self.expanded_document(&registry)?;
+            let selected = |item: &Item, steps: &[PanelStep], parent: Option<&Theme>| {
+                let [PanelStep::Facet(key)] = steps else {
+                    return Err(invalid("Faceted selection requires one original facet key"));
+                };
+                let value = super::boxes::ReadScope::project(|| facets::select(item, key, parent))?;
+                Self::from_capture("plot", value, super::capture::Capture::new())
+            };
+            if let Some(item) = document.get("faceted") {
+                return selected(item, owner.steps(), None);
+            }
             let mut canvas = document
                 .get("canvas")
                 .and_then(Item::as_table_like)
                 .ok_or_else(|| invalid("a selected panel style requires a Canvas declaration"))?;
             let (leaf, mounts) = owner.steps().split_last().expect("non-root owner");
             let mut parent = effective_theme(canvas, None)?;
-            for step in mounts {
+            for (i, step) in mounts.iter().enumerate() {
                 crate::operation::check()?;
                 let panel = style_panel(canvas, step)?;
                 parent = mount_theme(canvas, panel, parent)?;
+                if let Some(item) = panel.get("faceted") {
+                    return selected(item, &owner.steps()[i + 1..], Some(&parent));
+                }
                 canvas = panel
                     .get("canvas")
                     .and_then(Item::as_table_like)
@@ -210,13 +232,15 @@ impl Recipe {
                         "plot",
                         crate::builder::recipe::style::project(plot, Some(&parent), true)?,
                     ))
+                } else if let Some(child) = panel.get("faceted") {
+                    Ok(("faceted", facets::project(child, Some(&parent), true)?))
                 } else if let Some(child) = panel.get("canvas") {
                     Ok((
                         "canvas",
                         crate::canvas::style::project(child, Some(&parent), true)?,
                     ))
                 } else {
-                    Err(invalid(format!("selected panel {owner:?} has no independently declared Plot or Canvas style")))
+                    Err(invalid(format!("selected panel {owner:?} has no independently declared Plot, Canvas or Faceted style")))
                 }
             })?;
             Self::from_capture(kind, value, super::capture::Capture::new())
@@ -235,7 +259,7 @@ impl Recipe {
     }
 
     pub(crate) fn has_style_root(&self) -> bool {
-        ["plot", "canvas"]
+        ["plot", "canvas", "faceted"]
             .iter()
             .filter_map(|root| self.document.get(root))
             .any(is_style)
@@ -275,7 +299,6 @@ fn mount_theme(mut canvas: &dyn TableLike, panel: &Item, mut theme: Theme) -> Re
 }
 
 fn style_panel<'a>(canvas: &'a dyn TableLike, step: &crate::layout::PanelStep) -> Result<&'a Item> {
-    use crate::layout::PanelStep;
     let Some(panels) = canvas.get("panels") else {
         return Err(invalid("Canvas has no declared panel styles"));
     };

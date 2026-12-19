@@ -743,6 +743,14 @@ impl PlotStyle {
     }
 
     pub(crate) fn apply(self, description: &mut PlotDescription) -> Result<()> {
+        self.apply_mounted(description, None)
+    }
+
+    pub(crate) fn apply_mounted(
+        self,
+        description: &mut PlotDescription,
+        cell: Option<&crate::layout::FacetCell>,
+    ) -> Result<()> {
         if self.kind != description.kind() {
             return Err(invalid(format!(
                 "style for {} requires a compatible {} owner, got {}",
@@ -768,7 +776,7 @@ impl PlotStyle {
         }
         super::overrides::apply_element_overrides(description, self.overrides)?;
         (self.insets)(description)?;
-        description.validate_configuration(description.kind())
+        description.validate_mounted_configuration(description.kind(), cell)
     }
 }
 

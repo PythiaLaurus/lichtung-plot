@@ -5580,17 +5580,23 @@ class Faceted(_Elements, _Guides, _Annotations, _LocalAxes):
         )
 
     def get_recipe(
-        self, *, scope: Literal["full"] = "full",
+        self, *, scope: Literal["full", "style"] = "full",
         cancel: CancelToken | None = None,
     ) -> _native.Recipe:
         return self._owner.get_recipe(scope=scope, cancel=cancel)
 
     def recipe(
         self, path: str | PathLike[str] | PathLike[bytes], *,
-        scope: Literal["full"] = "full",
+        scope: Literal["full", "style"] = "full",
         cancel: CancelToken | None = None,
     ) -> _native.Recipe:
         return self._owner.recipe(path, scope=scope, cancel=cancel)
+
+    def apply_style(self, source: _native.Recipe | str | PathLike[str] | PathLike[bytes], *,
+                    cancel: CancelToken | None = None) -> Faceted:
+        """Apply visual requests to the matching original facet keys."""
+        self._owner.apply_style(source, cancel=cancel)
+        return self
 
     def preflight(self, *, cancel: CancelToken | None = None) -> None:
         self._owner.preflight(cancel=cancel)

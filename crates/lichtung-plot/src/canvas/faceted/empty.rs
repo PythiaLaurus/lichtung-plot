@@ -77,21 +77,7 @@ impl Faceted {
         key: FacetCell,
         edit: impl FnOnce(&mut Edit) -> Result<()>,
     ) -> Result<()> {
-        let edits = &mut self.retained_mut().edits;
-        crate::canvas::reserve_canvas_range_map(edits, 1, "empty facet declarations")?;
-        let mut entry = match edits.entry(key) {
-            std::collections::hash_map::Entry::Occupied(entry) => entry,
-            std::collections::hash_map::Entry::Vacant(entry) => entry.insert_entry(Edit {
-                placement: InstanceId::new(),
-                theme: None,
-                notes: Vec::new(),
-            }),
-        };
-        edit(entry.get_mut())?;
-        if entry.get().theme.is_none() && entry.get().notes.is_empty() {
-            entry.remove();
-        }
-        Ok(())
+        self.retained_mut().edit(key, edit)
     }
 
     // Each and all scientific edits intentionally bypass this extension.
@@ -139,6 +125,30 @@ impl Faceted {
         occupied.sort_unstable();
         occupied.dedup();
         Ok((occupied, empty))
+    }
+}
+
+impl Retained {
+    pub(super) fn edit(
+        &mut self,
+        key: FacetCell,
+        edit: impl FnOnce(&mut Edit) -> Result<()>,
+    ) -> Result<()> {
+        let edits = &mut self.edits;
+        crate::canvas::reserve_canvas_range_map(edits, 1, "empty facet declarations")?;
+        let mut entry = match edits.entry(key) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry,
+            std::collections::hash_map::Entry::Vacant(entry) => entry.insert_entry(Edit {
+                placement: InstanceId::new(),
+                theme: None,
+                notes: Vec::new(),
+            }),
+        };
+        edit(entry.get_mut())?;
+        if entry.get().theme.is_none() && entry.get().notes.is_empty() {
+            entry.remove();
+        }
+        Ok(())
     }
 }
 

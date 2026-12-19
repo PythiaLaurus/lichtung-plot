@@ -1850,20 +1850,62 @@ impl PyFacetedOwner {
         Ok(PyRenderWithResults::with_roots(native, out_roots))
     }
 
+    #[pyo3(signature=(source,*,cancel=None))]
+    fn apply_style(
+        slf: &Bound<'_, Self>,
+        source: &Bound<'_, PyAny>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<()> {
+        let (expected, pins) = slf.try_borrow()?.snapshot(slf.py())?;
+        let source = crate::recipe::StyleArgument::parse(source)?;
+        let snapshot = Arc::clone(&expected);
+        let prepared = callbacks::with_operation(
+            slf.py(),
+            pins,
+            Some((
+                slf.as_ptr() as usize,
+                core::errors::ErrorContext::new().with_panel(PanelPath::root()),
+            )),
+            operation::options(cancel),
+            move |options| {
+                snapshot
+                    .as_ref()
+                    .clone()
+                    .apply_style_with_operation(source.source(), options)
+            },
+        )?;
+        let mut callbacks = Vec::new();
+        let mut retired = Vec::new();
+        let mut owner = slf.try_borrow_mut()?;
+        if !Arc::ptr_eq(&owner.current_native()?, &expected) {
+            return Err(PyRuntimeError::new_err(
+                "Faceted changed during style preparation; the stale edit was not committed",
+            ));
+        }
+        let views = |path: &PanelPath| {
+            expected
+                .mounted_guides(path)
+                .zip(prepared.mounted_guides(path))
+        };
+        for (key, panel) in &mut owner.panels {
+            panel
+                .roots
+                .retire_styled_guides(key, &views, &mut retired, &mut callbacks);
+        }
+        owner.native = Some(Arc::new(prepared));
+        Ok(())
+    }
+
     #[pyo3(signature = (*, scope = "full", cancel = None))]
     fn get_recipe(
         slf: &Bound<'_, Self>,
         scope: &str,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<crate::recipe::PyRecipe> {
-        if scope != "full" {
-            return Err(PyValueError::new_err(
-                "Faceted recipes support only scope='full'",
-            ));
-        }
+        let scope = crate::recipe::plot_scope(scope)?;
         let declaration =
             Self::with_snapshot(slf, operation::options(cancel), |native, options| {
-                native.get_recipe_with_operation(options)
+                native.get_recipe_with_scope_and_operation(scope, options)
             })?;
         crate::recipe::PyRecipe::extracted(slf.py(), declaration)
     }
@@ -1875,11 +1917,7 @@ impl PyFacetedOwner {
         scope: &str,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<crate::recipe::PyRecipe> {
-        if scope != "full" {
-            return Err(PyValueError::new_err(
-                "Faceted recipes support only scope='full'",
-            ));
-        }
+        let scope = crate::recipe::plot_scope(scope)?;
         let (native, pins) = slf.try_borrow()?.snapshot(slf.py())?;
         let path = path.extract::<std::path::PathBuf>()?;
         let operations = operation::options(cancel);
@@ -1891,7 +1929,7 @@ impl PyFacetedOwner {
                 core::errors::ErrorContext::new().with_panel(PanelPath::root()),
             )),
             operations,
-            move |options| native.recipe_with_operation(path, options),
+            move |options| native.recipe_with_scope_and_operation(path, scope, options),
         )?;
         crate::recipe::PyRecipe::extracted(slf.py(), declaration)
     }

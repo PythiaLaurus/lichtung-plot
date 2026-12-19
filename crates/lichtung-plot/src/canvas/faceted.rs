@@ -8,6 +8,7 @@ mod mapping;
 pub use mapping::FacetMapMode;
 mod order;
 pub(crate) mod recipe;
+pub(crate) mod style;
 
 use std::{collections::HashMap, num::NonZeroUsize, path::Path, sync::Arc};
 

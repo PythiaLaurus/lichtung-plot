@@ -238,6 +238,13 @@ at=[0,0]
             Ok(Plot::scatter(s.x()?, s.y()?))
         })?;
     let page = Canvas::mosaic([["study"]])?.panel_named("study", &opaque)?;
+    assert!(opaque
+        .get_recipe_with_scope(lichtung_plot::recipe::PlotRecipeScope::Style)
+        .is_err());
+    assert!(page
+        .get_recipe_with_scope(CanvasRecipeScope::Style)
+        .is_err());
+    assert!(mapped()?.get_recipe()?.style().is_err());
     let err = page.get_recipe().unwrap_err().to_string();
     assert!(err.contains("canvas.panels[0].faceted.map.draw"), "{err}");
     assert!(again.build_with([("model", &opaque)]).is_err());
@@ -334,4 +341,168 @@ fn replaced_mapped_draw_releases_its_last_nested_mount_on_a_small_stack() -> Res
         })?
         .join()
         .unwrap()
+}
+
+#[test]
+fn series_style_matches_original_keys_and_resolves_selected_theme_through_canvas() -> Result<()> {
+    use lichtung_plot::recipe::PlotRecipeScope;
+    let line = Plot::line(N::new("x", [1., 2.]), N::new("y", [1., 2.]))
+        .default_theme(Theme::chi())
+        .title("January");
+    let marked = line.clone().theme(Theme::science());
+    let source = Plot::facet_series([("A", &line), ("B", &marked)], FacetLayout::row())?
+        .default_theme(Theme::nature());
+    let receiver = Plot::line(N::new("x", [1., 2.]), N::new("y", [15., 22.]))
+        .theme(Theme::nature())
+        .default_theme(Theme::science())
+        .title("February");
+    let target = Plot::facet_series([("B", &receiver), ("A", &receiver)], FacetLayout::column())?
+        .default_theme(Theme::chi())
+        .facet_scales(FacetScales::Free)?;
+    let a = PanelPath::root().facet("A");
+    let b = PanelPath::root().facet("B");
+    for style in [
+        source.get_recipe_with_scope(PlotRecipeScope::Style)?,
+        source.get_recipe()?.style()?,
+    ] {
+        assert!(style.bindings().is_empty() && style.build().is_err());
+        let result = target.clone().apply_style(&style)?;
+        assert_eq!(result.get_theme(), Some(&Theme::nature()));
+        assert_eq!(result.get_default_theme(), Some(&Theme::chi()));
+        assert_eq!(result.get_panel(&b)?.get_theme(), Some(&Theme::science()));
+        let child = result.get_panel(&a)?;
+        assert_eq!(child.get_theme(), None);
+        assert_eq!(child.get_default_theme(), Some(&Theme::science()));
+        assert_eq!(child.get_title(), Some(&Text::new("February")));
+        assert_eq!(
+            projected_numbers(&child.data(DataRole::Y)?.numeric()?),
+            [15., 22.]
+        );
+        assert_eq!(
+            receiver
+                .clone()
+                .apply_style(&style.style_in(&a)?)?
+                .get_theme(),
+            Some(&Theme::nature())
+        );
+        assert!(style.style_in((0, 0)).is_err());
+    }
+    let page = |root: Faceted| {
+        Canvas::mosaic([["outer"]])?.panel_named(
+            "outer",
+            Canvas::mosaic([["study"]])?
+                .theme(Theme::publication())
+                .panel_named("study", root)?,
+        )
+    };
+    let original = page(source)?.theme(Theme::science());
+    let branch = PanelPath::from("outer").panel_named("study");
+    let leaf = branch.clone().facet("A");
+    for recipe in [
+        original.get_recipe()?,
+        original.get_recipe_with_scope(CanvasRecipeScope::Style)?,
+    ] {
+        let selected = target.clone().apply_style(&recipe.style_in(&branch)?)?;
+        assert_eq!(selected.get_theme(), Some(&Theme::publication()));
+        assert_eq!(selected.get_panel(&a)?.get_theme(), None);
+        assert_eq!(
+            receiver
+                .clone()
+                .apply_style(&recipe.style_in(&leaf)?)?
+                .get_theme(),
+            Some(&Theme::publication())
+        );
+        let changed = page(target.clone().theme(Theme::chi()))?.apply_style(&recipe.style()?)?;
+        assert_eq!(changed.get_panel(&leaf)?.get_theme(), None);
+        assert_eq!(
+            receiver
+                .clone()
+                .apply_style(&changed.get_recipe()?.style_in(&leaf)?)?
+                .get_theme(),
+            Some(&Theme::publication())
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn faceted_template_and_slot_style_require_matching_roles_and_inherit_the_slot_owner() -> Result<()>
+{
+    use lichtung_plot::layout::{PanelPlacement, ReservedSlot};
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("style.toml");
+    let template = Recipe::template("faceted_style")?;
+    std::fs::write(&file, &template)?;
+    let line = Plot::line(N::new("x", [1., 2.]), N::new("y", [2., 4.]));
+    let points = Plot::scatter(N::new("x", [1., 2.]), N::new("y", [2., 4.]));
+    let panels: [(&str, &dyn FacetPlotSource); 2] = [("observations", &points), ("trend", &line)];
+    let root = Plot::facet_series(panels, FacetLayout::row())?;
+    root.clone().apply_style(&file)?;
+    for invalid in [
+        template.replace("observations", "trend"),
+        template.replace("theme =", "default_theme ="),
+    ] {
+        std::fs::write(&file, invalid)?;
+        assert!(Recipe::read(&file).is_err());
+    }
+    let page = |root: Faceted| {
+        let holder = Canvas::grid(1, 1)?.theme(Theme::nature()).reserve(
+            0,
+            0,
+            ReservedSlot::at_least(500., 400.)?,
+        )?;
+        Canvas::mosaic([["region"]])?
+            .theme(Theme::chi())
+            .panel_named("region", holder)?
+            .panel_placement(PanelPlacement::named(
+                "series",
+                Placement::in_slot(root, 0, 0)?.slot_owner("region")?,
+            )?)
+    };
+    let source = page(root.clone().default_theme(Theme::science()))?;
+    let leaf = source.free_panels()[0].path().clone().facet("trend");
+    let target = page(root.theme(Theme::publication()))?;
+    for style in [
+        source.get_recipe()?.style()?,
+        source.get_recipe_with_scope(CanvasRecipeScope::Style)?,
+    ] {
+        let styled = target.clone().apply_style(&style)?;
+        let selected = styled.get_recipe()?.style_in(&leaf)?;
+        assert_eq!(
+            line.clone().apply_style(&selected)?.get_theme(),
+            Some(&Theme::nature())
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn sparse_style_keeps_parent_guide_ownership_and_requires_the_empty_crossing() -> Result<()> {
+    use lichtung_plot::{layout::FacetEmpty, recipe::PlotRecipeScope};
+    let plot = Plot::line(N::new("x", [1., 2.]), N::new("y", [1., 2.]));
+    let root = Plot::facet_series([(("N", 1), &plot), (("S", 2), &plot)], FacetLayout::grid())?;
+    let key = PanelPath::root().facet(("S", 2));
+    let hole = PanelPath::root().facet(("N", 2));
+    let source = root
+        .clone()
+        .facet_empty(FacetEmpty::Keep)?
+        .theme_in(hole, Theme::nature())?
+        .guide(GuideSpec::horizontal(1.).width(4.)?.facet(("S", 2)));
+    let target = root.guide(GuideSpec::horizontal(2.).facet(("S", 2)));
+    for style in [
+        source.get_recipe()?.style()?,
+        source.get_recipe_with_scope(PlotRecipeScope::Style)?,
+    ] {
+        assert!(target.clone().apply_style(&style).is_err());
+        let applied = target
+            .clone()
+            .facet_empty(FacetEmpty::Keep)?
+            .apply_style(&style)?;
+        assert!(applied.clone().facet_empty(FacetEmpty::Drop).is_err());
+        let replaced = applied.replace_panel(&key, &plot)?;
+        let layers = replaced.elements(ElementQuery::root().panel(key.clone()))?;
+        let guide = replaced.element_ref(ElementQuery::children(&layers[1]))?;
+        assert_eq!(replaced.element_properties(&guide)?.line_width()?, Some(4.));
+    }
+    Ok(())
 }

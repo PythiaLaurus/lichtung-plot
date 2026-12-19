@@ -2,6 +2,7 @@
 
 use toml_edit::{InlineTable, Item, TableLike, Value};
 
+use crate::canvas::faceted::style as facets;
 use crate::{
     builder::recipe::{overrides::local, style::PlotStyle},
     canvas::style::{CanvasStyle, TextPanelStyle},
@@ -35,6 +36,7 @@ pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
         let mut fields=CONTENT.iter().map(|&name|{
             let shape=match name{
                 "plot"=>crate::builder::recipe::style::schema(ctx,false),
+                "faceted"=>facets::schema(ctx,false),
                 "canvas"=>crate::canvas::style::schema(ctx,false),
                 "guide"=>ctx.reference::<GuideStyle>(),
                 "text"=>crate::canvas::style::text_panel_schema(ctx),
@@ -57,7 +59,8 @@ pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
 }
 
 pub(crate) const CONTENT: &[&str] = &[
-    "plot", "canvas", "text", "asset", "frozen", "native", "axis", "ticks", "guide", "element",
+    "plot", "canvas", "faceted", "text", "asset", "frozen", "native", "axis", "ticks", "guide",
+    "element",
 ];
 
 pub(crate) struct FixedAppearance {
@@ -100,6 +103,7 @@ enum SourceAppearance {
     Axis(Box<axis_recipe::Style>),
     Plot(PlotStyle),
     Canvas(Box<CanvasStyle>),
+    Faceted(Box<facets::FacetedStyle>),
     Text(TextPanelStyle),
     Guide(GuideStyle),
     Element(Box<local::Style>),
@@ -121,6 +125,9 @@ impl SourceAppearance {
         }
         match kind {
             "plot" => PlotStyle::read(item, &format!("{path}.plot"), false).map(Self::Plot),
+            "faceted" => facets::FacetedStyle::read(item, &format!("{path}.faceted"), false)
+                .map(Box::new)
+                .map(Self::Faceted),
             "canvas" => CanvasStyle::read(item, &format!("{path}.canvas"), false)
                 .map(Box::new)
                 .map(Self::Canvas),
@@ -154,7 +161,7 @@ impl SourceAppearance {
             ),
             Source::Plot(plot) => ("plot", plot.capture_style(false)?),
             Source::Canvas(canvas) => ("canvas", canvas.capture_style(false)?),
-            Source::Faceted(_) => return Err(invalid("Faceted placement styles are unsupported")),
+            Source::Faceted(root) => ("faceted", facets::capture(&root.canvas, false)?),
             Source::Text(text) => ("text", TextPanelStyle::capture(text)?),
             Source::Fixed(source) => (
                 if source.is_frozen() {
@@ -184,6 +191,7 @@ impl SourceAppearance {
     fn apply(self, source: &mut super::CompositionSource) -> Result<()> {
         match (self, &mut source.0) {
             (Self::Plot(style), Source::Plot(plot)) => style.apply(plot)?,
+            (Self::Faceted(style), Source::Faceted(root)) => style.apply(&mut root.canvas)?,
             (Self::Canvas(style), Source::Canvas(canvas)) => style.apply(canvas)?,
             (Self::Axis(style), Source::Axis(axis)) => style.apply(axis)?,
             (Self::Guide(style), Source::Guide(super::GuideSource::Legend(legend))) => {
@@ -283,6 +291,8 @@ pub(crate) fn project_placement(item: &Item) -> Result<Value> {
             "plot",
             crate::builder::recipe::style::project(plot, None, false)?,
         );
+    } else if let Some(child) = source.get("faceted") {
+        style.insert("faceted", facets::project(child, None, false)?);
     } else if let Some(canvas) = source.get("canvas") {
         style.insert(
             "canvas",

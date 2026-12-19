@@ -1249,6 +1249,8 @@ def faceted_contract(line: Line, scatter: Scatter) -> None:
     assert_type(panel, Plot)
     assert_type(faceted.replace_panel(path, panel), Faceted)
     assert_type(faceted.get_recipe(), Recipe)
+    assert_type(faceted.get_recipe(scope="style"), Recipe)
+    assert_type(faceted.apply_style(faceted.recipe("style.toml", scope="style")), Faceted)
     assert_type(faceted.recipe("faceted.toml"), Recipe)
     assert_type(
         faceted.get_recipe().build({}),

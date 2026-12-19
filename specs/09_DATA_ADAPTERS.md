@@ -2264,7 +2264,28 @@ roles and dimensions start at the actual owner, for example
 `placements[0].faceted.map.inputs.fields[0].values` with the mapped row
 domain `placements[0].faceted.rows`. Independent mounts have independent
 inputs unless the author shares a binding. A Canvas Layout retains the
-external footprint as a refillable slot. Faceted itself has Full scope only.
+external footprint as a refillable slot. Faceted has no Layout scope.
+
+An independent series also accepts `PlotRecipeScope::Style` through
+`get_recipe_with_scope` and `recipe_with_scope` (Python `scope="style"`).
+The `[faceted]` style root requires `scope="style"` and its effective
+`theme`. Each entry in the nonempty `panels` list pairs an original
+`facet` with a child Plot style. Canvas panels and floating placements use
+the same `faceted` role with an optional explicit child theme. Projecting
+a Full recipe with `style()` needs no data. Selecting a series or ending
+a path with `PanelPath::facet` in `style_in` makes the selected owner a
+style root, resolving its theme through the actual parent chain.
+
+`apply_style` requires the same occupied keys and compatible Plot roles;
+acquisition order, physical positions, track policy and input values may
+differ. It transfers legend policy and composition, explicit child themes
+(including clearing them), and Plot appearance. Optional `empty_panels`
+pairs retained crossing keys with explicit themes. Target text, data,
+layout, scale sharing, edit ownership and construction defaults survive.
+Dynamic mapped draws, regional control edits and source annotations on
+empty crossings cannot be projected as independent series styles.
+Extraction never calls a draw factory. A composition plan with a Faceted
+base has no whole-plan style.
 
 `layout` is `"row"`, `"column"`, `"grid"` or `{wrap=N}` with the original
 positive native column request. `scales` defaults to `"fixed"` and also
@@ -3205,7 +3226,8 @@ template's required scientific selections are marked for completion,
 and independently supplied geometry groups retain separate bindings.
 `template_tasks()` and `template_modes(task)` report the actual available
 tasks and modes, including standalone Theme, Canvas, fillable Canvas
-layout, `faceted` (Line and Scatter sharing a named table), visual styles,
+layout, `faceted` (Line and Scatter sharing a named table), `faceted_style`
+(the same keyed roles without inputs), other visual styles,
 compositions and placements. A template is text;
 reading it still uses a real local file, and checking it requires the
 marked selections and adopted sources to be supplied.
