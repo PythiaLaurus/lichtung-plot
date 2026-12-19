@@ -28,8 +28,8 @@ python -m pip install --no-index --no-deps /absolute/path/to/lichtung_plot-0.6.0
 这条命令安装本地产物，不从 PyPI 获取包。原生 Python list／tuple 无需数据提供库；
 使用 NumPy、pandas 或 eager Polars 时，再在同一环境中单独安装相应的可选依赖。
 当前 Polars 桥要求 `polars==1.41.2` 和 `polars-runtime-32==1.41.2`，不要求 PyArrow。
-构建配方与提供库要求见 `bindings/python/README.md`；
-渲染器和图库都不会安装依赖。
+第一张图的示例见 `bindings/python/README.md`。选取数据列和处理缺失值的方法见
+`bindings/python/REFERENCE.md`。
 
 从 0.3.0 起，普通 wheel 同时提供 `lichtung-plot` 命令。
 `uv tool install lichtung-plot==0.5.0` 安装隔离命令；uv 项目可用

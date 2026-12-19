@@ -1,96 +1,72 @@
 # lichtung-plot
 
-A standalone, strongly typed scientific renderer for owned immutable display
-values. Combine 25 scientific plot families with drawing and table panels,
-facets, nested canvases, measured math and local images. Complete
-editable Recipe declarations adopt named memory or local file inputs.
+Draw scientific figures in Rust. Compare measurements over time, show how a
+distribution changes, or put a calibration curve and its residuals side by
+side. Choose from 25 plot families and arrange plots, tables and annotations
+on one canvas.
 
-It has no dependency on another `lichtung-*` crate. Callers supply native values
-and precomputed inferential annotations; the renderer does not run application
-analysis, access the network or provision assets.
+[![A calibration plot alongside the distribution of its residuals](https://raw.githubusercontent.com/PythiaLaurus/lichtung-plot/main/docs/readme-images/calibration.svg)](https://github.com/PythiaLaurus/lichtung-plot/blob/main/crates/lichtung-plot/examples/17_calibration.rs)
 
-## First Plot
+**How well does the calibration hold?** Read the relationship on the left
+and the spread of errors on the right. Select any figure on this page to open
+its runnable Rust example. The examples use synthetic data.
 
-```rust,no_run
-use lichtung_plot::{NumericValues, Plot};
+## From measurements to a file
 
-Plot::scatter(
-    NumericValues::new("x", [1.0, 2.0, 3.0]),
-    NumericValues::new("y", [1.5, 2.5, 2.0]),
-)
-.svg("scatter")?; // Publishes scatter.svg.
-# Ok::<(), Box<dyn std::error::Error>>(())
-```
-
-The public API is documented on [docs.rs](https://docs.rs/lichtung-plot).
-Specialized values are organized by function: for example
-`coordinates::AxisTick`, `scales::AlphaEncoding`, `theme::TextTheme` and
-`output::PngOptions`. Both adapters use the same native relative paths.
-[English](https://github.com/PythiaLaurus/lichtung-plot/tree/main/docs/en/src) and
-[Chinese](https://github.com/PythiaLaurus/lichtung-plot/tree/main/docs/zh-CN/src) user guides and
-[architectural specifications](https://github.com/PythiaLaurus/lichtung-plot/tree/main/specs)
-are maintained at the workspace root, not copied into this package.
-
-## Output And Fonts
-
-`Plot` and `Canvas` derive dimensions from their content by default. Explicit
-`width`, `max_width` and `size` requests control the canonical figure dimensions.
-Terminal methods borrow the configuration and return an opaque frozen `Output`;
-each call renders anew. Output clones share one scene and remain usable after
-publication failure; further SVG or PNG publication
-uses that same scene without repeating scientific preparation, font discovery or
-layout. SVG methods append `.svg` and PNG methods append `.png` unless the final
-filename already has the matching suffix.
-
-`output::Format` selects outlined SVG, preserve-text SVG or PNG for
-`save_with`, `encode` and `write_to`. The same frozen scene supports native
-region references and tight bounds, pixel buffers and borrowed pixel storage.
-`composition::ImageAsset` and `Placement` place local SVG/PNG content or
-native frozen pictures without repeating the base preparation.
-
-The renderer resolves installed system fonts and never downloads or embeds font
-files. Its default ordered font stack is:
-
-```text
-Noto Sans, Noto Sans CJK SC, DejaVu Sans, Liberation Sans, Arial, sans-serif
-```
-
-Outlined SVG and PNG do not require those fonts at viewing time. Preserve-text SVG
-keeps selectable text and depends on the viewer's installed fonts. Generation
-requires installed fonts covering the requested text in either case.
-
-
-## Recipes
-
-`get_recipe` extracts the actual input requirements and editable
-configuration; `recipe(path)` writes that same declaration to TOML.
-The core can build or check a Recipe using named memory inputs or local
-CSV, TSV, JSON, NPY, NPZ and Parquet files. Full, style and fillable-layout
-scopes support reuse of a figure, its appearance or its grid.
-`BindingRequirement` reports the actual original selections and related
-shapes. See the shared
-[recipe contract](https://github.com/PythiaLaurus/lichtung-plot/blob/main/specs/09_DATA_ADAPTERS.md)
-for the common format and examples.
-
-The separately distributable `lichtung-plot-cli` package exposes the
-same native Recipe, font, composition and publication operations as the
-`lichtung-plot` command. The core has no dependency on that package.
-
-## Examples And Development
-
-The package includes runnable examples and self-contained default test fixtures.
-For example, from the workspace root or this package directory:
+With Rust 1.96 or later, add the renderer to your project:
 
 ```sh
-cargo run --locked --offline -p lichtung-plot --example 01_quick_start
+cargo add lichtung-plot
 ```
 
-Examples run without arguments and write to the working directory. An optional
-directory after `--` redirects output and is created if needed. This example
-writes `quick_start.svg`. The
-workspace pins Rust 1.96.0 and maintains the shared lockfile. Root `Justfile`
-recipes validate the whole workspace; use `-p lichtung-plot` for focused Cargo
-commands. Complete Unicode conformance checks are opt-in and require explicit
-external sources; they are not part of default test execution.
+```rust
+use lichtung_plot::{NumericValues, Plot};
 
-Licensed under MIT OR Apache-2.0; both license texts are included in this package.
+fn main() -> lichtung_plot::Result<()> {
+    let response = Plot::line(
+        NumericValues::new("Time (h)", [0., 1., 2., 4., 8., 12.]),
+        NumericValues::new("Response (%)", [0., 24., 51., 74., 54., 31.]),
+    )
+    .title("Response after a single dose");
+
+    let figure = response.svg("response.svg")?;
+    figure.pdf("response.pdf")?;
+    figure.png_preview("response.png")?;
+    Ok(())
+}
+```
+
+Open `response.svg` in a browser. The first export returns an `Output` that
+keeps the finished layout, so the PDF and preview use the same positions and
+lettering. Use `encode` for bytes or `write_to` for a writer.
+
+## Which view tells the story?
+
+| How fast does the response change? | What does an average hide? |
+| --- | --- |
+| [![Three time courses with shaded envelopes](https://raw.githubusercontent.com/PythiaLaurus/lichtung-plot/main/docs/readme-images/time-response.svg)](https://github.com/PythiaLaurus/lichtung-plot/blob/main/crates/lichtung-plot/examples/16_time_response.rs) | [![Raincloud plot with a density, summary and individual points for each group](https://raw.githubusercontent.com/PythiaLaurus/lichtung-plot/main/docs/readme-images/distributions.svg)](https://github.com/PythiaLaurus/lichtung-plot/blob/main/crates/lichtung-plot/examples/13_distributions.rs) |
+| Compare curves and the bounds you supply. | Read the shape and the individual samples together. |
+
+Run the calibration example from a checkout with
+`cargo run -p lichtung-plot --example 17_calibration`. It writes to the current
+directory. Append `-- figures` to put the results in a separate directory.
+
+## Choose your inputs and output
+
+- **Array views or tables:** use the [ndarray](https://crates.io/crates/lichtung-plot-ndarray)
+  or [Polars](https://crates.io/crates/lichtung-plot-polars) adapter to select
+  columns directly. The core works independently of both.
+- **Repeated analyses:** save the plot configuration with `recipe(path)`.
+  Rebuild it with fresh observations in memory or from CSV, TSV, JSON, NPY,
+  NPZ or Parquet files. The [command-line tool](https://crates.io/crates/lichtung-plot-cli)
+  can run the same recipe.
+- **Labels and fonts:** install fonts that cover your text on the rendering
+  machine. Default SVG uses outlines. Choose `svg_preserve_text` for selectable
+  labels when readers have the fonts. The renderer never downloads fonts or data.
+
+[API reference](https://docs.rs/lichtung-plot) ·
+[Examples](https://github.com/PythiaLaurus/lichtung-plot/tree/main/crates/lichtung-plot/examples) ·
+[English guide](https://github.com/PythiaLaurus/lichtung-plot/tree/main/docs/en/src/sections) ·
+[中文指南](https://github.com/PythiaLaurus/lichtung-plot/tree/main/docs/zh-CN/src/sections)
+
+Licensed under MIT OR Apache-2.0.

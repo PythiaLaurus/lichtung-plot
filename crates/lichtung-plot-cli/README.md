@@ -1,41 +1,92 @@
 # lichtung-plot-cli
 
-The command-line interface to the native `lichtung-plot` scientific renderer.
-It uses the same Recipe reader, font discovery, scientific preparation, composition
-and publication APIs as the Rust library and Python bindings.
+Turn a CSV file into a scientific figure from the command line. Save the
+column choices, labels and output settings in a short TOML recipe. When the
+next batch arrives, replace the data and run the same command.
 
-Use the matching published package or install this checkout with
-`cargo install --locked --path crates/lichtung-plot-cli`. Independently
-distributed platform archives contain the executable, licenses and notices;
-extract the archive and run the executable directly.
+[![A response curve rising to 74 percent at four hours and then falling](https://raw.githubusercontent.com/PythiaLaurus/lichtung-plot/main/docs/readme-images/response.svg)](https://github.com/PythiaLaurus/lichtung-plot/blob/main/crates/lichtung-plot-cli/examples/response/response.toml)
 
-```sh
-cargo install lichtung-plot-cli
-lichtung-plot fonts list
-lichtung-plot template line --input-mode xy -o trend.toml
-# Fill in the local input file and the marked selections.
-lichtung-plot check trend.toml
-lichtung-plot run trend.toml --action image -o trend.svg
-lichtung-plot run trend.toml --action layout
+**When does the response peak?** Recreate this figure from ten synthetic
+measurements with the [recipe and CSV](https://github.com/PythiaLaurus/lichtung-plot/tree/main/crates/lichtung-plot-cli/examples/response)
+below.
+
+## Install the command
+
+Pick one route:
+
+- Download a [standalone archive](https://github.com/PythiaLaurus/lichtung-plot/releases)
+  for your platform, extract it and run `lichtung-plot`.
+- Build with Rust: `cargo install lichtung-plot-cli --locked`.
+- Install an isolated command with `uv tool install lichtung-plot`. If you
+  already installed the Python package with pip or `uv add`, the command is
+  available in that environment.
+
+## Recreate the figure
+
+Save these two files in the same directory. The column names in the recipe
+match the CSV header, including the units.
+
+**`response.csv`**
+
+```csv
+Time (h),Response (%)
+0,0
+1,24
+2,51
+3,68
+4,74
+6,69
+8,54
+12,31
+18,14
+24,6
 ```
 
-Compose existing local SVG and PNG files without a plotting recipe:
+**`response.toml`**
 
-```sh
-lichtung-plot composite trend.svg \
-  --overlay photo.png --box 40 20 180 120 --fit cover \
-  --overlay label.svg --at 48 28 -o assembled.png
+```toml
+recipe_version = "0.6.0"
+
+[bindings.data]
+path = "response.csv"
+
+[plot]
+kind = "line"
+title = "Response after a single dose"
+input.xy = { binding = "data", x = "Time (h)", y = "Response (%)" }
+
+[output]
+action = "image"
+image = "response.svg"
 ```
 
-Coordinates and overlay sizes are in CSS pixels. The default PNG sampling for
-a flat-file composite is 1×; specify `--dpi`, `--scale`, `--output-width` or
-`--output-height` to change it. `lichtung-plot --help` and each command's help
-describe the current options. `template --help` lists actual tasks and modes.
+From that directory, run:
 
-The ordinary Python package also installs the same command. See the shared
-[repository documentation](https://github.com/PythiaLaurus/lichtung-plot/tree/main/docs)
-and [specifications](https://github.com/PythiaLaurus/lichtung-plot/tree/main/specs)
-for native declaration, layout, output and font contracts.
+```sh
+lichtung-plot check response.toml
+lichtung-plot run response.toml
+```
+
+Open `response.svg` in your browser. For a print version, change `image` in
+the recipe to `"response.pdf"` and run it again.
+
+## Go further
+
+- **Start another chart:** `lichtung-plot template line --input-mode xy -o trend.toml`
+  creates an editable starting point. Run `lichtung-plot template --help` to
+  see the other plot types.
+- **Check a label:** `lichtung-plot fonts list` shows installed fonts.
+- **Inspect the layout:** `lichtung-plot run response.toml --action layout`
+  prints a JSON report with the positions of the chart elements.
+- **Combine existing files:** place an image on the chart using CSS pixels:
+
+```sh
+lichtung-plot composite response.svg \
+  --overlay photo.png --box 40 20 180 120 --fit cover -o assembled.png
+```
+
+For a larger composite PNG, add `--output-width 1600`. Use
+`lichtung-plot composite --help` for sizing and placement options.
 
 ## Inline LaTeX from Rust
 
@@ -61,8 +112,6 @@ fn caption() -> Result<Text, LocalLatexError> {
 em scales to 16 CSS pixels here. The transparent graphic, baseline and advance
 travel together, so rendering and replay need no tools. See the
 [producer contract](https://github.com/PythiaLaurus/lichtung-plot/blob/main/specs/05_LAYOUT_SYSTEM.md#local-latex-producer)
-for sizing and supported inputs. To exercise the integration with your local
-tools from the workspace root, run
-`cargo test --locked --offline -p lichtung-plot-cli --test local_latex -- --ignored`.
+for sizing and supported inputs.
 
 Licensed under MIT OR Apache-2.0.

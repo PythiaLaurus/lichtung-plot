@@ -1,0 +1,13 @@
+recipe_version = "0.6.0"
+
+[bindings.data]
+path = "response.csv"
+
+[plot]
+kind = "line"
+title = "Response after a single dose"
+input.xy = { binding = "data", x = "Time (h)", y = "Response (%)" }
+
+[output]
+action = "image"
+image = "response.svg"

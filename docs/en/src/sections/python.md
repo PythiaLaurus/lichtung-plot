@@ -3,22 +3,16 @@
 
 [简体中文](../zh-CN/index.html#python)
 
-The implemented `lichtung_plot` package exposes all [25 families](#families) through
-snake-case constructors and exact classes such as `Scatter`, `Line` and `Bar`.
-Methods follow each family's capabilities; Matrix does not acquire arbitrary
-numeric axes, and Bar does not acquire Line's layer legend. Install it on ordinary
-CPython 3.10 or newer; see [installation](#installation).
+Start with a list of measurements, a NumPy array or a table. Choose a plot
+from the [25 families](#families), add labels and export it. The same code
+works for a quick preview and a figure you want to keep. See
+[installation](#installation) for CPython 3.10 or newer.
 
-This is a usage guide, not another method matrix. For exact overloads and immutable
-value fields, inspect the installed `lichtung_plot/__init__.py`,
-`lichtung_plot/_owners.py` and `lichtung_plot/_native.pyi`, or the corresponding
-files under `bindings/python/python/lichtung_plot/`. The maintained
-`bindings/python/README.md` explains input and lifecycle rules. Native scientific
-and rendering semantics remain in `specs/02_RENDERING_CONTRACT.md`, and Rust
-adapter behavior is defined in `specs/09_DATA_ADAPTERS.md`. Python-specific call
-forms are defined by the shipped declarations above.
+For examples of naming panels, formatting axes and moving legends, see
+`bindings/python/REFERENCE.md`. Your editor can show the options available
+for each plot type as you work.
 
-### Select variables without inventing a data language
+### Select variables
 
 The four routes are native Python lists/tuples, NumPy arrays (including
 MaskedArray), pandas DataFrame/Series and eager Polars DataFrame/Series. Providers

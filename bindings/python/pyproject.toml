@@ -9,7 +9,7 @@ backend-path = ["."]
 [project]
 name = "lichtung-plot"
 dynamic = ["version"]
-description = "Native scientific plots with reusable Python configuration owners"
+description = "Create scientific plots, arrange multi-panel figures and export SVG, PDF and PNG from Python"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT OR Apache-2.0"
@@ -36,6 +36,7 @@ python-source = "python"
 module-name = "lichtung_plot._native"
 include = [
     { path = "_build_backend.py", format = "sdist" },
+    { path = "REFERENCE.md", format = "sdist" },
     { path = "tests/**/*.py", format = "sdist" },
     { path = "tests/*.ini", format = "sdist" },
     { path = "examples/*.py", format = "sdist" },

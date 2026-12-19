@@ -3,20 +3,14 @@
 
 [English](../en/index.html#python)
 
-已实现的 `lichtung_plot` 通过 snake_case 构造函数及 `Scatter`、`Line`、`Bar` 等精确类
-提供[全部 25 个图族](#families)。方法按图族能力开放：Matrix 不会因此获得任意数值轴，
-Bar 也不会获得 Line 的图层图例。在普通 CPython 3.10 或更新版本中安装，
-详见[安装](#installation)。
+从一组测量值、一个 NumPy 数组或一张数据表开始。在[25 个图族](#families)中
+选择合适的图形，加上标签，再导出图片。同一段代码既能生成预览，也能输出定稿。
+使用 CPython 3.10 或更新版本，详见[安装](#installation)。
 
-这里解释用法，不另列一份方法矩阵。精确重载及不可变值字段请查已安装的
-`lichtung_plot/__init__.py`、`lichtung_plot/_owners.py` 和 `lichtung_plot/_native.pyi`，
-或仓库中 `bindings/python/python/lichtung_plot/` 下的对应文件。
-持续维护的 `bindings/python/README.md` 解释输入与生命周期。
-原生科学与渲染语义以 `specs/02_RENDERING_CONTRACT.md` 为准，
-Rust 适配器行为由 `specs/09_DATA_ADAPTERS.md` 定义。
-Python 特有调用形式以上述随包交付的类型声明为准。
+面板命名、坐标轴格式和图例摆放的示例见 `bindings/python/REFERENCE.md`。
+编辑器会根据当前图形的类型提示可用选项。
 
-### 选择变量，不另造数据语言
+### 选择变量
 
 四条输入路线是原生 Python list／tuple、NumPy 数组（含 MaskedArray）、
 pandas DataFrame／Series 和 eager Polars DataFrame／Series。提供库为可选依赖，

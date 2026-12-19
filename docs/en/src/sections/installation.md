@@ -30,9 +30,8 @@ compiler; source builds require Rust 1.96 and the documented build tools.
 This installs a local artifact, not a package fetched from PyPI. Native Python
 lists/tuples need no data provider. Install optional NumPy, pandas or eager Polars
 separately in that environment when using them. The current Polars bridge requires
-`polars==1.41.2` and `polars-runtime-32==1.41.2`, not PyArrow. Build recipes and
-provider requirements are described in `bindings/python/README.md`;
-neither the renderer nor the gallery installs dependencies.
+`polars==1.41.2` and `polars-runtime-32==1.41.2`, not PyArrow. See `bindings/python/README.md` for a first figure and
+`bindings/python/REFERENCE.md` for selecting columns and handling missing values.
 
 Since 0.3.0 the ordinary wheel has included the `lichtung-plot` command.
 `uv tool install lichtung-plot==0.5.0` provides the isolated command; a uv project

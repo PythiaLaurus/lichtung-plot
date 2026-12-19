@@ -1,0 +1,888 @@
+# Python reference
+
+Start with [your first figure](README.md) or browse the [complete examples](examples/).
+Use the topics below to find a particular task.
+
+- [Select columns and preserve row identity](#select-columns-and-preserve-row-identity)
+- [Add observations and supplied comparisons](#add-observations-and-supplied-comparisons)
+- [Map opacity to data](#map-opacity-to-data)
+- [Arrange and align panels](#arrange-and-align-panels)
+- [Attach components to a plot](#attach-components-to-a-plot)
+- [Independent axes](#independent-axes)
+- [Format numbers and dates](#format-numbers-and-dates)
+- [Move a legend into the grid](#move-a-legend-into-the-grid)
+- [Independent legend panels](#independent-legend-panels)
+- [Edit automatic legends](#edit-automatic-legends)
+- [Read guide hits](#read-guide-hits)
+- [Customize themes and measure text](#customize-themes-and-measure-text)
+- [Reuse recipes and rendered figures](#reuse-recipes-and-rendered-figures)
+
+## Select columns and preserve row identity
+
+Pass a table as the first argument and each variable by keyword. You can mix
+column selectors and direct vectors in a single call:
+
+```python
+from lichtung_plot import col, cols, scatter
+
+plot = scatter(frame, x=col["Time"], y=cols["Control", "Treated"])
+plot.x_label("Time (hours)")
+```
+
+`frame` can be a pandas or eager Polars DataFrame; a two-dimensional NumPy source
+uses positional columns, for example `col[0]` and `cols[1, 2]`. `col[...]` selects
+one variable; `cols[...]` selects a nonempty ordered collection, even with one
+column. Positional selectors admit negative indices and signed-step slices, but
+never clip out-of-range bounds. pandas keys are exact complete hashable labels,
+not expressions or stringified identities. Bare lists/tuples always mean data.
+
+Scatter preserves actual `x` for multiple y variables. Use
+`scatter(frame, y=cols["Control", "Treated"], by_row_position=True)` to request row x,
+or `scatter(frame, by_row_position=True, numeric_only=True)` for explicit numeric
+discovery. These modes do not infer x or source IDs from a DataFrame index.
+
+`line_path(x=..., y=...)` connects a single path in input order, retaining
+repeated x coordinates. For independent paths supply the actual `group=`
+variable. Ordinary `line` keeps its increasing-x and unique-x-per-series
+rules. Use `show_markers(False)` to hide the existing path or line markers.
+
+### If a column fails to bind
+
+Numeric coordinates admit supported primitive numeric data and nulls, not bools.
+Categorical `hue` accepts strings/nulls at construction or through `.hue(...)`.
+NumPy strided/reversed views and MaskedArray inputs retain logical order and
+validity; a true NumPy mask means missing. pandas nullable columns retain their
+available null/NaN distinction. Dates, timezone-aware datetimes and durations
+bind as exact temporal coordinates from native Python values and NumPy, pandas or
+Polars data; naive datetimes, including NumPy `datetime64`, are rejected rather
+than assigned a zone. Decimal/nested observations and NumPy object arrays require
+an explicit upstream projection. pandas object columns are admitted only as
+string/null categories. Unbound columns are not materialized
+merely because they belong to a source.
+
+Each binding takes a snapshot. Changing the table leaves existing x and y
+values untouched, but a later `.hue(col["group"])` or `.source_rows(...)`
+looks up the current column in the retained main table. A Series passed on
+its own gives no access to its parent table. See `examples/four_inputs.py`.
+
+Use explicit axis titles for pandas variables. `Labels(aliases=...)` expects
+an ordered sequence of pairs addressing raw identities, independent of pandas
+lookup labels. `labels.copy_with(aliases=None)` clears the aliases.
+
+### Supply computed geometry
+
+For already computed histograms, supply `bin_lower`, `bin_upper`,
+`bin_height` and `bin_stat` (count, probability or density). KDE and rug
+are independent optional components: use `kde_x/kde_y` and
+`rug_x/rug_baseline/rug_top` with their own `kde_data` and `rug_data`
+if selecting fields. Without an auxiliary source, those components require
+direct values. `get_geometry()` reads owned original components; use
+`value_dimension` and `height_dimension` to override scientific names
+independently of display labels.
+
+For rectangular heatmaps, `y_labels` accepts literal labels or a bound
+categorical column. `highlight_cells` accepts a flat cell-aligned Boolean
+variable or a matching rectangle; true adds a highlight outline and keeps the
+underlying value visible.
+
+`annotations(False)` on a heatmap hides cell values while retaining their
+format and the color guide. See `examples/scientific_composition.py`.
+
+## Add observations and supplied comparisons
+
+Use `point_layer(...)` to overlay independent observations. Each call adds
+a layer. Supply its own table or direct values; `data=None` means direct
+values only. On a line, supply x and y, with optional labels, radius, color,
+alpha and legend text. On bars, use category and value, optionally a positioned
+series, color and radius. Bar points inherit omitted paint and radius from the
+theme and have no separate legend or alpha option.
+
+For reference lines, `guide_horizontal`, `guide_vertical` and `guide_segment`
+accept color, width and pattern overrides. They leave data limits intact.
+
+### Label individual points
+
+Scatter `labels_at(values, *, layout=None, color=None, alpha=None, syntax=None,
+repel=None)` accepts a column selector or a list/tuple of strings, Text and
+missing entries. Only an explicit syntax parses strings. On Line, use
+`point_layer(..., labels_at=col["equation"], label_syntax="math")` or the
+original `labels=` for literal categories. Read `DataRole.LABELS` on the owning
+layer; mixed sequences return `lichtung_plot.data.TextValues`.
+
+For collision avoidance pass `text.LabelRepel` as `repel=` on Scatter or
+`label_repel=` on a Line point layer. Set `seed` for repeatable placement.
+`leader=None` inherits `theme.annotations.label_leader`. Inspect
+`out.layout_report().label_repels` for each label's row, offset, leader,
+reason for hiding and conflicting rectangles.
+
+When rebuilding a recipe, check `recipe.bindings()`. Direct label vectors
+usually appear as `labels_at` or `points_labels_at`. A `category` requirement
+accepts strings or a selected field. For `text_values` use `TextValues` or a
+list or tuple containing `Text`. Use `None` for gaps. Strings in that vector
+are literal.
+
+### Place comparisons outside the data window
+
+Applicable families expose `significance_attached` and `significance_pairwise`.
+They consume caller-supplied p-values,
+literal marks or explicitly mapped categories; the renderer performs no tests or
+p-value adjustments. Omit `data` to use the retained main source, give an
+independent result table positionally or with `data=`, or use `data=None` for
+direct values only. Use `facet="site A"` or `facet=(row, column)` for one actual
+panel, `split=...` for per-result facet keys, or `split_row=..., split_column=...`
+for per-result grid keys. These scope forms are mutually exclusive.
+Explicit `target_value`/`left_value`/`right_value`, `mark` and `facet`
+select native scalar broadcasting;
+ordinary length-one variables stay vectors. Targets and facets use raw levels,
+not display aliases.
+
+```python
+from lichtung_plot.elements import SignificanceLayout
+
+brackets = SignificanceLayout(
+    placement="outside", order="span_ascending", hide_ns=True,
+)
+plot.significance_layout(brackets)
+```
+
+This reserves a band on the increasing value edge. `hide_ns=True` hides
+supplied `ns` marks while preserving the records. `step_px` and
+`tick_height_px` override theme spacing. Use `plot.significance_layout(None)`
+to reset. Each layout node's `significance` records retain the original
+`source_index`, level, line and tips. See `examples/supplied_results.py`.
+
+## Map opacity to data
+
+Use finite coefficients from 0 to 1. Missing values and Booleans are invalid.
+
+| Meaning | Example |
+| --- | --- |
+| Constant paint | `plot.point_alpha(fixed=0.5)` |
+| One value per row | `plot.point_alpha(values)` |
+| One value for the whole layer | `plot.point_alpha(single=col["quality"])` |
+| Clear the override | `plot.point_alpha(None)` |
+
+A length-one vector does not broadcast. For wide data, `data.Wide.cells(values)`
+addresses expanded cells and `Wide.columns()` uses the generated column keys.
+Use `scales.Alpha.keyed`, `.columns` or `.bins` for independent keys or bounds.
+Specify fields by raw name or `col[original_key]` for a bound pandas key.
+
+Pick one mapping with `linear`, `log10`, `threshold`, `continuous` or
+`categories`. Reuse the result of `get_point_alpha()` or the corresponding
+line or fill getter. Mapped values retain the inputs and evaluated mapping;
+`get_keyed()` and `get_bins()` expose supplied keys and bounds.
+See `examples/alpha_mappings.py`.
+
+For a standalone alpha legend, construct a validated `AlphaMapping` with
+`linear(domain, range)`, `log10(domain, range)`, `categorical(entries)`,
+`threshold(boundaries, alphas)` or `continuous(domain, evaluated_or_mapper, *,
+samples=())`. The continuous table form uses exact evaluated pairs without
+interpolation; the callable form eagerly evaluates each sorted distinct domain
+or sample coordinate once and retains no mapper. Pass the mapping to
+`LegendGroup.alpha(mapping, symbol, *, component=None, title=None, examples=None,
+format=None)`; multi-part symbols require a zero-based flattened `component`,
+and numeric formatting requires continuous samples or nonempty threshold
+boundaries. Ordered sequence inputs reject strings, unordered containers and
+iterators, and preserve raw category keys such as `True`, `1` and `"1"`.
+
+## Arrange and align panels
+
+Plot and Canvas configuration methods change the object and return it for
+chaining. Use `.copy()` before making a variation. Inserting a plot or child
+canvas captures its configuration at that point. Finish editing the child
+before insertion or replace the panel to pick up later changes.
+
+### Name a panel or reserve a slot
+
+```python
+from lichtung_plot import Canvas, line
+
+chart = line(x=[0, 1, 2], y=[2, 4, 3])
+page = Canvas.grid(1, 2).panel(0, 0, chart, name="trend")
+page.reserve(0, 1, min_width=140, min_height=80, name="notes")
+page.panel("notes", title="Sampling", body="One reading per hour.")
+page.panel("trend", chart.copy().title("Response"), overwrite=True)
+```
+
+Use `name=` when placing by numeric grid coordinates, reserving a grid slot
+or placing freely. Omit `name=` when addressing a slot by name or `PanelPath`.
+You can also name an existing anchor with `page.name_panel(0, 0, "trend")`.
+Coordinates start at zero. Set `row_span` and `column_span` at the anchor.
+Overwriting intersecting panels removes each entire panel, including cells
+outside the new span.
+
+### Choose what should line up
+
+For two vertically stacked plots, `page.align("x", ["upper", "lower"])`
+lines up their plotting areas. `page.range_group("x", ["upper", "lower"])`
+shares limits. These settings are independent.
+
+| Desired result | Setting |
+| --- | --- |
+| Align the space allocated to siblings, including text or nested canvases | `align(..., box="allocated")` |
+| Align one physical edge or the center | `edges="start"`, `"end"` or `"center"`; default `"both"` |
+| Align first horizontal text baselines | `align("y", panels, box="allocated", edges="baseline")` |
+| Share limits while preserving individual transforms, directions and ticks | `range_group(..., mode="domain")` |
+| Share major and minor positions and formatting | `range_group(..., mode="ticks")` |
+
+Alignment needs at least two distinct direct siblings. Start means left or
+top even on reversed axes. Every baseline target must have a real baseline.
+Inspect `alignments()` or remove one axis's groups with `clear_alignment("x")`.
+
+Range groups also accept complete paths into nested canvases and compatible
+secondary `AxisRef` values. Select each occurrence once by its anchor.
+Explicit windows must agree. Shared ticks use the tightest plotting span and
+require compatible scales, breaks, directions, units and time zones. Use
+`clear_range_group("x")` before removing a required panel.
+
+### Size tracks and facets
+
+Use `column_track(index, size)` or `row_track(index, size)` with
+`layout.TrackSize.natural()`, `.fixed(px)`, `.weight(w)` or `.minmax(lo, hi)`.
+For `.aspect(opposite_index, width_per_height)`, a column gets the referenced
+row's height times the ratio; a row gets the column's width divided by it.
+Gaps and gutters are excluded. `clear_column_track` and `clear_row_track`
+restore ordinary allocation.
+
+`Canvas.split(x_cuts=..., y_cuts=...)` uses ordered CSS-pixel numbers or
+`layout.PositionComponent` values. Cuts must stay in bounds and strictly
+increasing. Inspect `get_x_cuts()` and `get_y_cuts()` for fractions and
+offsets. Split canvases support Style recipes only.
+
+For facets, `facet_space` accepts `"equal"`, `"by_x_span"`, `"by_y_span"`
+or `"by_both"`. `facet_empty("keep")` preserves unobserved grid crossings;
+`"drop"` omits them. `facet_shrink(True)` trains positions on computed
+geometry; `False` uses raw samples. Pass a Python `bool`.
+`get_facet_shrink()` returns `None` until explicitly set.
+
+### Position and reorder free panels
+
+`Canvas.free()` has no grid. Grid and split canvases can also hold free
+panels. Choose one placement form:
+
+- `page.panel(chart, rect=(left, top, width, height))` uses **fractions**.
+  Use `layout.LayoutRect.pixels(...)` for a fixed rectangle.
+- `page.panel(chart, at=(x, y))` or `page.panel(chart, box=(x, y, w, h))`
+  uses **CSS pixels**. These forms also accept a `PlacePoint` or a
+  `RectRef`/`BoxTarget`, respectively.
+- `page.panel(placement)` takes a complete `composition.Placement`.
+
+`free_panels()` lists panels in paint order. A `rect` of `None` indicates a
+placement. Use `get_rect` and `set_rect` for authored rectangles, and
+`out.layout_report().rect(RectRef.panel(path))` for the measured result.
+
+`move_free_panels(targets, before=...)` preserves relative order. Alternatives
+are `after=`, `to="above"` and `to="below"`. Choose direct siblings and an
+anchor outside the selection. `replace_free_panel(path, item)` preserves the
+name and path but invalidates old element references. `remove_free_panels(targets)`
+retires those paths.
+
+## Attach components to a plot
+
+Use `plot.component(item, side="right", gap=8)` to reserve space beside a
+plot. The gap is in CSS pixels. Pass `Text("Note")` for prose: a bare string
+here names an image file. Other choices include a `TextPanel`, an `Element`,
+a table or detached cell, a legend group, an image or a frozen output.
+
+For a floating component use `at=` or `box=` in place of `side` and `gap`.
+A complete `Placement` already supplies its position. Reserved slots belong
+to Canvas. Inspect `plot.get_components()` in declaration order. Reattaching
+a returned view keeps its target and placement options unless overridden.
+
+On faceted plots, `facet="all"` selects the literal key `"all"`;
+`target="all"` broadcasts. Use `FacetCell.single(("N", "all"))` for a
+single tuple-valued key. A `PanelPath`, sequence of paths or `PanelSelection`
+can target occupied panels. Untargeted grid lines cover all occupied panels.
+
+For a responsive group, use `Element.group(children).layout(layout.BadgeLayout())`
+on a Canvas or as a plot component. Put a label directly in the group to
+allow wrapping. Group the label with an icon to keep their relative positions
+fixed. A custom `layout.ComponentLayout` supplies `intrinsic(ctx)` and
+`measure(ctx, constraints)`; use the context only during that call.
+Responsive groups may directly contain responsive groups. An ordinary group
+cannot wrap a responsive descendant.
+
+## Independent axes
+
+Place a ruler in a Canvas without a data plot. Choose `Axis.bottom`, `top`,
+`left` or `right`. Use `values=` for category bands or automatic limits.
+
+### Category bands
+
+Pass a string column directly, including a nullable list or tuple, a NumPy
+string vector or a supported pandas or Polars Series. `CategoryValues` holds
+literal strings. Use `RawKeyValues` for typed keys, including numbers that
+should form bands rather than a continuous scale.
+
+```python
+from lichtung_plot import Canvas, Text
+from lichtung_plot.coordinates import Axis, CategoryLabelSelection
+from lichtung_plot.data import RawKeyValues
+from lichtung_plot.formatting import Labels
+
+groups = RawKeyValues("group", [1, None, True, "1", 1])
+axis = Axis.left(
+    values=groups, category_order=("1", True, 1),
+    category_label=[(True, "Flag"), (1, Text.math("x^2"))],
+    category_labels=CategoryLabelSelection(every=2),
+    labels=Labels(aliases=[("1", "Control")]),
+)
+out = Canvas.grid(1, 1).panel(0, 0, axis).render()
+```
+
+`category_label` takes ordered pairs so Python never merges `True` and `1`
+as dictionary keys. `get_category_label(key)` returns just the authored
+override. It wins over `Canvas.labels()`, which supersedes the axis's
+`labels`. Distinct keys need distinct display text, even for skipped labels.
+
+`get_values()` keeps the source rows, including repeats and nulls.
+`get_category_keys()` returns the distinct keys in first-seen order or
+the complete `category_order` you supplied. Reversal and label selection
+leave these tick indices intact. Selection accepts the same `every`, `offset`
+and `endpoints` options as `plot.x_category_labels()`.
+
+### Numeric and temporal rulers
+
+Pass `values=` for automatic limits, `window=` for an
+increasing pair of endpoints, or both to override the limits while keeping
+the observations.
+
+```python
+from lichtung_plot.coordinates import Axis
+from lichtung_plot.data import Timestamp, TimeValues
+
+start = 1_800_000_000_000_000_000
+times = TimeValues.unix_ns("arrival", [start, None, start + 1, start + 11])
+clock = Axis.top(values=times)
+assert clock.get_options().window is None
+
+first_ns = (Timestamp.from_unix_ns(start), Timestamp.from_unix_ns(start + 1))
+detail = Axis.bottom(values=times, window=first_ns)
+original = detail.get_values()
+assert isinstance(original, TimeValues) and tuple(original) == tuple(times)
+```
+
+`values` accepts one quantitative column: a native vector, a list or tuple,
+a one-dimensional NumPy array or a pandas or Polars Series. Nulls stay in the
+snapshot but do not set limits. `get_values()` returns the original
+`NumericValues`, `DateValues`, `TimeValues` or `DurationValues`, or `None`
+for a window alone. Even two observations use automatic limits when passed
+as `values`.
+
+For a numeric window with exact labels:
+
+```python
+from lichtung_plot import Canvas, Text
+from lichtung_plot.coordinates import Axis, AxisRef
+from lichtung_plot.layout import PanelPath, RectRef
+from lichtung_plot.text import TextTarget
+
+ruler = Axis.bottom(
+    window=(0, 10), major=[(0, "0"), (2, Text.math("2")), (10, "10")],
+    title="Time (s)",
+)
+options = ruler.get_options()
+out = Canvas.grid(1, 2).panel(0, 0, ruler, column_span=2).name_panel(0, 0, "time").render()
+anchor = PanelPath.root().panel("time")
+frame = out.layout_report().rect(RectRef.panel(anchor))
+second = out.text_metrics(TextTarget.tick_label(AxisRef.x(), 1), panel=anchor)
+```
+
+`get_options()` reads the immutable declaration. `exact_ticks` retains the
+original positions and `Text` labels; it is `None` when using `generation`.
+Omit `major` for automatic ticks. For numbers, pass a `TickGeneration` and use the
+`axis_in` keywords for `scale`, `reversed`, `breaks`, `format`, `minor`,
+`minor_format`, `title`, `visible` and `result_unit`. The effective minor
+formatter is available through `options.minor_ticks.get_format()`.
+
+Use `datetime.date` for dates, an aware `datetime` or `Timestamp` for
+instants, and `timedelta` or `Duration` for elapsed time. The `window` and
+`exact_ticks` properties return `date`, `Timestamp` or `Duration`, respectively.
+Use `major=TimeTicks(...)` for time ticks, or pair typed positions with
+`str` or `Text` labels. Numeric scales, breaks, formatters, minor ticks
+and result units do not apply.
+
+```python
+from datetime import date
+from lichtung_plot import Canvas
+from lichtung_plot.coordinates import Axis, TimeTicks
+from lichtung_plot.formatting import TimeFormat
+
+days = (date(2024, 2, 28), date(2024, 3, 2))
+daily = TimeTicks.calendar("day", format=TimeFormat.concise())
+ruler = Axis.top(window=days, major=daily, title="Sampling dates")
+out = Canvas.grid(1, 1).panel(0, 0, ruler).render()
+```
+
+`options.generation` returns the declared `TimeTicks` or `TickGeneration`
+(automatic by default). A `TimeTicks.function` locator receives the exact
+domain and the placement's `canvas_cell` and `span_pixels`. Instants use
+the common zone of the observations (or the endpoints for a window alone),
+falling back to UTC unless you override it with `zone=`.
+
+### Show just the marks or borrow another panel's axis
+
+Control the ruler presentation without changing its declaration. Each method
+returns a new `Axis`; the original stays unchanged:
+
+```python
+from lichtung_plot import Canvas
+from lichtung_plot.coordinates import Axis, Ticks
+
+bare = Axis.bottom(window=(0, 10), title="Time")
+marks = bare.show_labels(False).show_ticks(True).show_title(False)
+assert bare.labels_visible and marks.ticks_visible and not marks.labels_visible
+
+# Standalone major/minor bands keep their own label visibility and the original axis.
+band = Ticks.major(bare).show_labels(False)
+assert not band.labels_visible and not band.is_minor
+assert band.get_axis().get_options().window == bare.get_options().window
+page = Canvas.grid(1, 2).panel(0, 0, marks).panel(0, 1, band)
+```
+
+`Ticks.major(axis)` works with all axis kinds. `Ticks.minor(axis)` requires
+a numeric axis with minor ticks enabled. Independent axes and bands use their
+declared side when attached with `plot.component(...)`.
+
+Use `Axis.from_panel("trend", "x")` to follow a placed plot's x axis, or
+pass `AxisRef.secondary("right", 0)` for its first right secondary axis.
+A single name resolves within the declaring canvas. Use a complete `PanelPath`
+to reach a nested source. `get_source()` returns the path and axis reference.
+When composing onto frozen output, the first base supplies the axis.
+
+For grid lines use `plot.component(GridLines.major(axis))` from
+`lichtung_plot.coordinates`. Category lines follow every band even if labels
+are sparse. Minor lines require enabled numeric minor ticks. Grid lines take
+neither `side` nor `gap`. Inspect them with `plot.get_grid_lines()`.
+
+## Format numbers and dates
+
+`numeric_format(format, target=...)` changes one display role. Major and
+minor tick labels, guide labels, heatmap cells, estimates and totals can use
+different formats. A unit suffix leaves the data unchanged.
+`NumericFormat.value_function` formats individual values; `.set_function`
+sees the set together. Keep any data you need from a callback before it
+returns, since its context expires then.
+
+Exact ticks take precedence over generation. `get_x_tick_generation()` and
+`get_y_tick_generation()` still return the underlying policy, which you can
+reuse on another plot. See `examples/complete_numeric.py`.
+
+`TimeFormat.concise()` shares common date and zone information in an axis
+note. Set `show_context=False` to keep the necessary fields on the ticks.
+The default is invariant; a supported BCP 47 locale selects bundled ICU data.
+
+```python
+from datetime import date
+from lichtung_plot import line
+from lichtung_plot.coordinates import TimeTicks
+from lichtung_plot.formatting import TimeFormat
+
+days = [date(2024, 2, 28), date(2024, 2, 29), date(2024, 3, 1)]
+fmt = TimeFormat.concise(locale="fr", context_formats={"day": "Année %Y"})
+plot = line(x=days, y=[2., 3., 1.]).x_tick_generation(TimeTicks.calendar("day", format=fmt))
+output = plot.render()
+```
+
+`formats`, `zero_formats` and `context_formats` override ordinary ticks,
+boundary ticks and the note respectively. Each accepts a mapping from
+`TimeGranularity` (`year`, `month`, `day`, `hour`, `minute`, `second` or
+`subsecond`) to strftime patterns and reads back as an immutable mapping.
+Quarter and week steps use month and day formatting. `TimeTicks.elapsed`
+and `TimeTicks.function` accept the same format. A plain pattern string is
+shorthand for `TimeFormat.pattern(...)`; explicit tick labels are verbatim.
+
+## Move a legend into the grid
+
+Use `Legend.from_panel` to move a Plot's whole legend to another panel.
+The Plot keeps its theme, data and number formatting.
+
+```python
+from lichtung_plot import Canvas, heatmap
+from lichtung_plot.guides import Legend
+
+page = Canvas.grid(1, 2).size(800, 400).panel(0, 0, heatmap(grid=[[10, 17]]))
+page.name_panel(0, 0, "profile").panel(0, 1, Legend.from_panel("profile"))
+page.name_panel(0, 1, "key")
+local = page.render()
+
+page.legend_policy("shared").panel("key", Legend.shared(), overwrite=True)
+shared = page.render()
+```
+
+A zero-based `(row, column)` or `PanelPath` also selects the source.
+The default `"per_plot"` policy uses `from_panel`; `"shared"` uses only
+`shared()`. Other requests stay dormant, including both under `"hidden"`.
+Place each legend once. Replacing a source updates the next render;
+replacing a route restores the usual placement. Previously rendered
+outputs keep their original legends.
+
+On an editable Canvas the legend **moves**. Choose one destination per
+legend. A free destination can use `at=` for natural size or `box=` for
+reflow. A reserved slot works with `Placement(..., slot=RectRef.slot(...))`.
+Replacing a grid source at the same anchor updates the next render. Remove a
+dependent route before replacing its free source. Removing the destination
+restores automatic placement.
+
+On frozen `Output`, composing a legend **copies** it. Repeated composition
+adds copies. A flat image has no automatic legend to borrow.
+
+## Independent legend panels
+
+Use a `LegendGroup` for a colorbar or literal keys in a Canvas grid. It needs
+no data plot and stays independent of any shared legend.
+
+### Colorbars
+
+For a colorbar, give the scale its own domain or pass `domain=` to
+`LegendGroup.colorbar`; an automatic scale without data validates and applies
+the supplied domain without changing the original scale. An existing scale
+domain may be omitted or passed equal (checked without re-running callbacks),
+while a conflicting domain raises `DataError` directly. Values increase upwards
+by default (`"vertical"`) or to the right (`"horizontal"`).
+
+```python
+from lichtung_plot import Canvas, NumericFormat, Text
+from lichtung_plot.guides import LegendGroup
+from lichtung_plot.layout import PanelPath
+from lichtung_plot.scales import ColorDomain, ContinuousColorScale
+from lichtung_plot.text import TextTarget
+
+scale = ContinuousColorScale.diverging(0, domain=ColorDomain(-2, 6))
+bar = LegendGroup.colorbar(
+    scale, title=Text("Temperature change"), orientation="horizontal",
+    format=NumericFormat(suffix=" °C"),
+)
+out = Canvas.grid(1, 1).panel(0, 0, bar).name_panel(0, 0, "change").render()
+anchor = PanelPath.root().panel("change")
+center = out.text_metrics(TextTarget.guide_number(0, 1), panel=anchor)
+```
+
+`format=None` uses the native numeric defaults. A set formatter sees the
+complete tick set for each placement, with `context.owner.canvas_cell`
+identifying its anchor. Query an optional explanation with
+`TextTarget.guide_explanation(0)`. Frozen output queries do not call the
+formatter again.
+
+### Swatches
+
+For a strip of adjacent colors, pass a `QualitativePalette` or an ordered
+sequence of colors. Omit `labels` for a plain strip, or supply one string
+or `Text` per color. The optional `title` accepts `str` or `Text`.
+`cell_size` fixes the square side in CSS pixels.
+
+```python
+from lichtung_plot import Canvas, Color, Text
+from lichtung_plot.guides import LegendGroup
+from lichtung_plot.scales import QualitativePalette
+
+preview = LegendGroup.swatches(QualitativePalette.hls(5))
+strip = LegendGroup.swatches(
+    ["#3B6FB6", Color(208, 128, 66, alpha=0.8)],
+    labels=["A", Text.math("B_2")], title="Palette", orientation="vertical",
+    cell_size=32,
+)
+frame = Canvas.grid(1, 2).panel(0, 0, preview).panel(0, 1, strip).render_for_picking()
+```
+
+The default order runs left to right; vertical strips run top to bottom.
+For a visible tile, `hit.guide.index` is its original zero-based position
+and `hit.guide.color` is the supplied RGBA. Transparent tiles keep their
+positions but yield no hit.
+
+### Custom keys
+
+`LegendSymbol.combine` draws parts from back to front:
+
+```python
+from lichtung_plot import Canvas, Color, Text
+from lichtung_plot.guides import LegendEntry, LegendGroup, LegendSymbol
+from lichtung_plot.layout import PanelPath
+from lichtung_plot.style import LinePattern, PointShape
+from lichtung_plot.text import TextTarget
+
+orange = Color(208, 128, 66, alpha=0.8)
+treatment_key = LegendSymbol.combine([
+    LegendSymbol.line(orange, width=2, pattern=LinePattern.short_dash()),
+    LegendSymbol.point(orange, shape=PointShape.triangle_up(), radius=4, outline=None),
+])
+keys = LegendGroup.entries([
+    LegendEntry("Control", LegendSymbol.fill(Color.hex("#3B6FB6"))),
+    LegendEntry(Text("Treatment"), treatment_key),
+], title="Sample")
+page = Canvas.grid(2, 1).panel(0, 0, keys, row_span=2).name_panel(0, 0, "key")
+out = page.render()
+anchor = PanelPath.root().panel("key")
+treatment = out.text_metrics(TextTarget.guide_entry(0, 1), panel=anchor)
+```
+
+Omit the first color or pass `None` to use the Canvas theme. A point
+inherits its marker outline; `fill()` inherits the bar outline, while
+`fill(color)` alone is a plain swatch. Set `outline=None` to disable a
+stroke, or supply `lichtung_plot.theme.PointOutlineTheme` for a point and
+`lichtung_plot.theme.OutlineTheme` for a fill. Point radius is a positive
+integer in CSS pixels. Lines accept native dash patterns without gap paint.
+
+For a custom drawing, `LegendSymbol.build(callback)` calls a no-argument
+function returning an `Element`. A single `LegendEntry` or bare `LegendSymbol`
+can also occupy a panel directly.
+
+### Combine legend groups
+
+Use `Legend.groups([...])` to stack independent `LegendGroup` sections in
+one panel in declaration order. Each section keeps its own orientation,
+title, labels and callbacks; shared callback objects and equal colorbar
+domains are still prepared separately for each section.
+
+```python
+from lichtung_plot import Canvas, Color, Text
+from lichtung_plot.guides import Legend, LegendGroup
+from lichtung_plot.scales import ColorDomain, ContinuousColorScale
+
+colors = LegendGroup.swatches(
+    ["#3B6FB6", Color(208, 128, 66, alpha=0.8)],
+    labels=["A", "B"], title=Text("Palette"),
+)
+scale = ContinuousColorScale.diverging(0, domain=ColorDomain(-2, 6))
+bar = LegendGroup.colorbar(scale, title="Change", orientation="horizontal")
+page = Canvas.grid(1, 1).panel(0, 0, Legend.groups([colors, bar]))
+out = page.render()
+```
+
+`legend.source` returns the tuple of groups, the source selector for a
+borrowed legend or `"shared"`.
+
+## Edit automatic legends
+
+Each `plot.legend_content(...)` call replaces the previous plan. Call it
+without arguments to restore automatic generation. `canvas.legend_content`
+applies only to the shared legend. Inspect either with `get_legend_content()`.
+
+- Use `prepend=` or `append=` for independent `LegendGroup` sections.
+- Use `edit=` for ordered changes to the original automatic legend.
+  `LegendAnchor.before(ref)` and `.after(ref)` identify gaps in that original
+  order. `LegendEdit` can insert, remove, move (`move_to`), update a label
+  or symbol, or replace an item.
+- Use `replace=` alone to specify the complete order. Mix authored groups
+  with `LegendRef` selections. Use lists or tuples for multiple items;
+  generators and sets do not supply an indexable sequence.
+
+For a plot with a temperature colorbar, keep the bar and follow it with
+the `keys` group above by matching the raw field and domain:
+
+```python
+from lichtung_plot.guides import LegendRef
+
+temperature = LegendRef.group("colorbar", field="temp", domain=(1.0, 9.0))
+plot.legend_content(replace=[temperature, keys])
+```
+
+A reference needs the plot's automatic legend. It cannot resolve inside
+a standalone legend or a prepended or appended group. Choose `"entries"`,
+`"swatches"`, `"colorbar"` or `"alpha"`. Use either `field` or ordered
+`fields`. Narrow a match with `.entry(value)`, `.entry_pair(pairs)`,
+`.alpha_sample(raw)` or `.alpha_interval(lo, hi)`.
+
+For example, `LegendRef.group("alpha", field="score", target="fill",
+unit="bin", domain=(0.0, 10.0))` addresses a continuous fill scale.
+A domain is a finite ordered tuple; equal endpoints are allowed for colorbars
+only. Omit `domain` for an alpha interval.
+
+## Read guide hits
+
+For each hit from `frame.hit_test(x, y)`, read `guide = hit.guide`. It is
+`None` for an element hit. Otherwise `hit.panel` identifies the destination
+panel, including for a moved legend. The read-only `guide.section` and
+`guide.index` are zero-based positions in the complete guide and its section.
+Use `guide.kind` to select the applicable fields:
+
+| `guide.kind` | Fields |
+| --- | --- |
+| `"swatch"` | `color` is the original RGBA `Color`. |
+| `"symbol"` | `part` is the zero-based position in the flattened key, including transparent parts. `color` is the fill or line RGBA and `outline` is the outline RGBA or `None`. |
+| `"custom"` | `part` is the zero-based position in the flattened key; `color` and `outline` are `None`. |
+| `"colorbar_tick"` | `value` is the original float, before scaling or label formatting. |
+| `"colorbar_bin"` | `lower` and `upper` are the original boundaries, `closed` identifies the included endpoints, and `color` is the bin's RGBA `Color` before compositing. |
+| `"axis_tick"` | `section` is `None`. Read `axis`, `is_minor`, `index`, `value`, `numeric_operand` or `category_key`. |
+
+For a bin, `closed` is `"left"`, `"right"`, `"both"` or `"neither"`,
+describing which endpoints belong to the bin.
+
+## Customize themes and measure text
+
+`with Theme.context(theme): ...` sets the default for new figures in that
+Python context. Each new figure captures it before calling user input converters.
+A new asyncio task inherits the context at task creation. `asyncio.to_thread`
+propagates the context when its coroutine runs. For a thread pool, use
+`copy_context().run` from `contextvars` when you need explicit propagation.
+Plot, Canvas and Faceted expose separate `theme` and `default_theme` slots
+with matching getters; either can be cleared using `None`. A child without an
+explicit theme inherits its parent's effective theme before considering its
+own default. Copying and publishing use the already captured configuration.
+
+Theme values are immutable. Derive a leaf with `copy_with` and replace it
+in each parent. Omitted fields keep their values; `None` clears an optional
+field. For example, to add a legend frame and heatmap cell outlines:
+
+```python
+from lichtung_plot import Color, Theme
+from lichtung_plot.layout import RelativeSpacing
+from lichtung_plot.theme import LegendFrameTheme, OutlineTheme
+
+base = Theme.publication()
+frame = LegendFrameTheme(
+    fill=Color(255, 255, 255, alpha=0.8),
+    outline=OutlineTheme(color=Color(200, 200, 200), width=1.0),
+    radius=RelativeSpacing.ratio(2, 11),
+)
+outline = OutlineTheme(color=Color(255, 255, 255), width=0.5)
+cells = base.marks.cells.copy_with(cell_outline=outline, missing_row_outline=outline)
+theme = base.copy_with(
+    legend=base.legend.copy_with(frame=frame),
+    marks=base.marks.copy_with(cells=cells),
+)
+```
+
+### Edit a formula or locate a run
+
+Plain strings treat dollar signs literally. Use `Text.math` for a formula
+body or `Text.from_markup` for explicitly marked prose.
+
+```python
+from lichtung_plot import Text
+from lichtung_plot.text import TextRun
+
+rate = Text.from_markup("Rate $a$", syntax="mathtext", alt="old rate")
+updated = rate.replace_run([1], TextRun.math("b", alt="new variable"))
+assert updated.source == "Rate b" and updated.alt is None
+assert rate.markup_source == ("mathtext", "Rate $a$")
+water = Text.runs(["H", TextRun.subscript("2"), "O"])
+```
+
+Paths index declaration children from zero. `get_markup_span(path)` and
+`get_character_span(path, byte)` locate original UTF-8 byte ranges; a changed
+run invalidates the enclosing markup and its positions. A local paint edit
+preserves descriptions, while a change in meaning clears dependent descriptions.
+Use `run.copy_with(font_size=12)` for fixed CSS pixels or `relative_size=1.2`
+for a multiple of the parent size. `run.style` exposes only explicit overrides.
+
+### Check a label before placing it
+
+Use `Text.measure(*, style=None, bounds=None, cancel=None)` to measure standalone
+text, including mixed prose and formulas. The base `TextTheme` defaults to
+`Theme.publication().typography.composition.body`
+(the TextPanel body), even with explicit bounds. The text's own style replaces
+the base. Each supplied maximum intersects the corresponding `TextLayout`
+limit. Without a width limit only mandatory breaks start new lines.
+
+```python
+from lichtung_plot import Text
+from lichtung_plot.text import TextBounds, TextRun
+
+note = Text.runs(["Peak: ", TextRun.plain("42", relative_size=1.2), "\nControl"])
+metrics = note.measure(bounds=TextBounds(max_lines=2))
+assert metrics.line_count == 2
+assert metrics.first_baseline == metrics.lines[0].baseline
+```
+
+For a label with a fraction under a radical, select an installed math family
+on the formula run. This example uses DejaVu Math TeX Gyre. The fraction adds
+height to the label while the surrounding words stay on one baseline.
+
+```python
+from lichtung_plot import Text
+from lichtung_plot.text import TextRun
+
+rms = TextRun.math(r"\sqrt{\frac{a^2+b^2}{2}}", math_family="DejaVu Math TeX Gyre")
+label = Text.runs(["RMS: ", rms])
+line, = label.measure().lines
+print(line.advance, line.baseline, line.ink_bounds.height)
+```
+
+`math_family` defaults to the surrounding font stack. A font can cover
+ordinary letters yet lack the parts needed for a tall radical. If measurement
+reports a missing construction, choose a suitable installed math font and
+measure the revised label.
+
+For a long formula, `Text.math(r"a+\allowbreak b+c")` offers a break after
+the first plus. To allow breaks after either plus, use
+`Text.math("a+b+c", math_breaks="binary")`. Both `Text.math` and `TextRun.math`
+accept `"explicit"` (the default), `"relations"`, `"binary"` and
+`"relations_and_binary"`. The last three add outer operator boundaries to
+the explicit ones. Use `copy_with(math_breaks="relations")` to change the
+policy without rewriting the formula. A width limit lets the paragraph
+choose among these breaks; `wrapping="no_soft_wrap"` disables them.
+
+### Find text after rendering
+
+`out.text_metrics(target, panel=path)` measures the placed occurrence.
+Use the complete `PanelPath` for nested panels. `page_ink_bounds` precedes
+clipping; `visible_bounds` encloses surviving ink. A line's `page_baseline`
+gives two `(x, y)` endpoints in CSS pixels from the output's top left.
+
+| `TextTarget` | Which index to use |
+| --- | --- |
+| `column_header(i)`, `row_header(i)` | Starting track of the header. |
+| `facet_strip(i)` | 0 for a single or combined strip; row 0 and column 1 for split strips. |
+| `panel_annotation(i)` | Declaration order, including hidden notes. |
+| `tick_label(axis, i)`, `minor_tick_label(axis, i)` | Original position, before thinning. Major and minor indices are separate. |
+| `guide_entry(section, entry)` | Position after merging keys. Query shared Canvas legends at the root. |
+| `element(ref)` | Select a row with `ref.row_id(id)` or `ref.row_slot(index)`. |
+
+## Reuse recipes and rendered figures
+
+### Replace data or keep only the layout
+
+```python
+from lichtung_plot import Canvas, line
+from lichtung_plot.recipe import Recipe
+
+trend = line(x=[0., 5., 20.], y=[1., 2., 3.]).title("Response")
+recipe = trend.recipe("trend.toml")
+later = Recipe.read("trend.toml").build(
+    {"x": [0., 5., 20.], "y": [1.2, 2.3, 3.1]}
+)
+later.svg("later")
+later.apply_style(trend.get_recipe(scope="style"))
+page = Canvas.grid(1, 1).panel(0, 0, later, name="trend")
+layout = page.get_recipe(scope="layout")
+filled = layout.build().panel("trend", later)
+out = filled.render()
+data = out.encode("png", width=960)
+```
+
+Recipes retain original selections, native configuration and named input
+requirements without serializing observation rows. `Recipe.read`,
+`Recipe.template`, `check` and `run` use the native grammar. Local CSV/TSV,
+JSON, NPY/NPZ and Parquet readers require no optional provider. Explicit memory
+inputs replace the corresponding default file source.
+
+To apply appearance alone, use `target.apply_style(Recipe.read(path).style())`.
+This also works for `facet_series` and portable `facet_map` draws. Function
+draws cannot supply portable styles. Insets, floating components and routed
+legend placements also limit recipe export.
+
+### Position content on a finished figure
+
+`preflight()` validates a configuration. `render()` freezes one scene. Direct
+SVG and PNG calls on the plot each render again, so publish the same `Output`
+for consistent callback results across formats. Choose one PNG sizing option:
+`dpi`, `width`, `height` or `scale`. The default is 300 DPI. `png_preview`
+uses source dimensions without density metadata.
+
+When adding a `composition.Placement`, distinguish **where it goes** from
+**which axes its content uses**:
+
+- `layout.PlacePoint.axes(rect.x(0.5), 20)` combines a rectangle coordinate
+  with a fixed CSS-pixel coordinate. Apply `.offset(dx, dy)` after positioning.
+- `PlacePoint.project((x, y), panel=path)` places the target on the frozen
+  base's scientific axes. Choose a secondary axis with, for example,
+  `x_axis=AxisRef.secondary("top", 0)`. Use typed dates, aware instants or
+  durations. For Boolean, numeric or tuple category keys use
+  `DataCoordinate.key(...)`; for positioned series use `key_series` or
+  `category_series`.
+- For content that needs a scientific projection, use
+  `Placement(..., projection_from=path)` to borrow from the first base or
+  `projection_from=(output, path)` to borrow from another frozen figure.
+  The placement's `x_axis` and `y_axis` select the content axes independently
+  of the projected target. Fixed images and text do not take a projection.
