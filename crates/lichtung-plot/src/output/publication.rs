@@ -1,16 +1,12 @@
 //! The common single-image publication lifecycle.
 
-use std::{
-    io::{self, Write},
-    path::Path,
-    sync::Arc,
-};
+use std::{io::Write, path::Path, sync::Arc};
 
 use crate::{
     composition::Composite,
-    errors::{ErrorContext, OperationEffect, OperationFailure, OperationPhase},
+    errors::OperationPhase,
     operation::{self, OperationOptions},
-    Canvas, Error, Output, Plot, Result,
+    Canvas, Output, Plot, Result,
 };
 
 use super::{
@@ -102,83 +98,9 @@ pub(crate) fn save_inner(
     Ok(output)
 }
 
-/// A host write failed after it might have had an external side effect.
-/// Ordinary Rust `Write` failures guarantee no bytes on the failed call.
-#[derive(Debug, thiserror::Error)]
-#[error(transparent)]
-struct UnconfirmedWrite(io::Error);
-
-/// Mark an I/O error from a foreign writer whose failed call may already have
-/// written bytes. Bindings use this for native host exceptions, not ordinary
-/// conforming Rust `Write` implementations.
-#[doc(hidden)]
-pub fn unconfirmed_stream_write(cause: io::Error) -> io::Error {
-    io::Error::other(UnconfirmedWrite(cause))
-}
-
-fn stream_failure(cause: Error, confirmed: usize, uncertain: bool) -> Error {
-    if confirmed == 0 && !uncertain {
-        return cause;
-    }
-    Error::Operation(Box::new(OperationFailure::new(
-        OperationPhase::Write,
-        ErrorContext::new().with_operation(OperationPhase::Write),
-        OperationEffect::StreamPrefix {
-            confirmed_bytes: u64::try_from(confirmed).expect("addressable stream length"),
-            may_have_more: uncertain,
-        },
-        cause,
-    )))
-}
-
-pub(crate) fn write_stream(writer: &mut dyn Write, bytes: &[u8]) -> Result<()> {
-    const CHUNK_BYTES: usize = 64 * 1024;
-    let mut confirmed = 0;
-    while confirmed < bytes.len() {
-        operation::checkpoint().map_err(|error| stream_failure(error, confirmed, false))?;
-        let remaining = &bytes[confirmed..];
-        let chunk = &remaining[..remaining.len().min(CHUNK_BYTES)];
-        match operation::external(|| writer.write(chunk)) {
-            Ok(0) => {
-                return Err(stream_failure(
-                    io::Error::from(io::ErrorKind::WriteZero).into(),
-                    confirmed,
-                    false,
-                ))
-            }
-            Ok(count) if count <= chunk.len() => confirmed += count,
-            Ok(_) => {
-                return Err(stream_failure(
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "writer reported more bytes than supplied",
-                    )
-                    .into(),
-                    confirmed,
-                    true,
-                ))
-            }
-            Err(error)
-                if error
-                    .get_ref()
-                    .is_some_and(<dyn std::error::Error + Send + Sync>::is::<UnconfirmedWrite>) =>
-            {
-                let cause = error
-                    .into_inner()
-                    .expect("checked host I/O cause")
-                    .downcast::<UnconfirmedWrite>()
-                    .expect("checked host write failure");
-                return Err(stream_failure(cause.0.into(), confirmed, true));
-            }
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-            Err(error) => return Err(stream_failure(error.into(), confirmed, false)),
-        }
-    }
-    // The complete stream is committed. Do not ask the host to flush, seek,
-    // truncate or repeat the write, and do not turn a completed write into
-    // cancellation at a final checkpoint.
-    Ok(())
-}
+mod stream;
+pub use stream::unconfirmed_stream_write;
+pub(crate) use stream::write_stream;
 
 macro_rules! terminals {
     () => {
