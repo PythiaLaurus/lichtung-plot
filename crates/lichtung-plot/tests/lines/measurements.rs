@@ -203,3 +203,77 @@ fn mixed_fields_convert_by_source_slot_after_selection() -> Result<()> {
     assert!(missing.converted("cm").is_err());
     Ok(())
 }
+
+#[test]
+fn canvas_domain_is_shared_in_physical_coordinates_and_ticks_use_one_target() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::AxisRef,
+        layout::{PanelPath, RectRef},
+        scales::RangeShare,
+        units::UnitTarget,
+        Canvas,
+    };
+    let page = |a, b, mode| {
+        Canvas::grid(1, 2)?
+            .panel(0, 0, a)?
+            .name_panel(0, 0, "left")?
+            .panel(0, 1, b)?
+            .name_panel(0, 1, "right")?
+            .size(960, 440)
+            .range_group_with(AxisRef::Y, mode, ["left", "right"])
+    };
+    let a = distance([10., 20.]).y_unit("mm")?;
+    let b = distance([1., 4.]).y_unit("cm")?;
+    let position = |a, b, left_y, right_y| -> Result<()> {
+        let frame = page(a, b, RangeShare::Domain)?.render_for_picking()?;
+        let fraction = |key: &str, value| -> Result<f64> {
+            let rect = frame
+                .output()
+                .layout_report()?
+                .rect(&RectRef::plot_area(key))?;
+            let (_, y) = frame
+                .project_in(&PanelPath::from(key), (0.5, value))?
+                .expect("in range");
+            Ok((y - rect.top()) / rect.height())
+        };
+        let left = fraction("left", left_y)?;
+        let right = fraction("right", right_y)?;
+        assert!((left - right).abs() < 1e-7, "{left} vs {right}");
+        Ok(())
+    };
+    position(a.clone(), b.clone(), 20., 2.)?;
+    position(
+        a.clone().y_limits(0., 50.),
+        b.clone().y_limits(0., 5.),
+        20.,
+        2.,
+    )?;
+    assert!(page(
+        a.clone().y_limits(0., 50.),
+        b.clone().y_limits(0., 50.),
+        RangeShare::Domain
+    )?
+    .render()
+    .is_err());
+    assert!(page(
+        a.clone(),
+        distance([1., 2.]).y_unit("s")?,
+        RangeShare::Domain
+    )?
+    .render()
+    .is_err());
+    assert!(page(a.clone(), b, RangeShare::Ticks)?.render().is_err());
+    let shared = page(
+        a.y_target_unit(UnitTarget::automatic())?,
+        distance([1., 3.])
+            .y_unit("km")?
+            .y_target_unit(UnitTarget::automatic())?,
+        RangeShare::Ticks,
+    )?
+    .render()?;
+    assert_eq!(
+        measured_panel(&shared)?.y_unit().unwrap().expression(),
+        "km"
+    );
+    Ok(())
+}

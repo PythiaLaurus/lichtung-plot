@@ -1,6 +1,7 @@
 //! Scientific domains of registered Canvas occurrences. Explicit windows precede family preparation;
 //! fully automatic groups combine the scale-aware seeds it produces.
 
+use super::measurements;
 use super::{
     row_facets::FacetCells, Canvas, CanvasAnchor, PlotOccurrenceId, ReconciledCanvasRanges,
 };
@@ -513,7 +514,8 @@ pub(super) fn declare_group<'src>(
         )?;
     }
     let mut explicit_owner = None;
-    for id in &members {
+    let mut reference = None;
+    for (member_index, id) in members.iter().enumerate() {
         crate::operation::check()?;
         let panel = &mut panels[id.slot];
         validate_range_owner(panel.source)?;
@@ -527,7 +529,13 @@ pub(super) fn declare_group<'src>(
                     local,
                     ..Default::default()
                 });
-                window.declare_primary(panel, side, &mut explicit_owner)?;
+                let unit = panel.source.payload.axes[side].effective_unit();
+                if member_index == 0 {
+                    reference = unit.cloned();
+                }
+                let forest = side == 0 && panel.source.kind() == crate::plots::PlotKind::Forest;
+                measurements::validate(unit, reference.as_ref(), share, forest)?;
+                window.declare_primary(panel, side, &mut explicit_owner, reference.as_ref())?;
             }
             AxisRef::Secondary { index, .. } => {
                 let sec = effective_secondary(panel, &axis, *index)?;
@@ -550,7 +558,13 @@ pub(super) fn declare_group<'src>(
                 panel.canvas_axes[side]
                     .as_mut()
                     .expect("declared member")
-                    .window = Some(crate::layout::RawWindow::from_pair(range));
+                    .window = Some(crate::layout::RawWindow::from_pair(
+                    measurements::translate(
+                        range,
+                        reference.as_ref(),
+                        panel.source.payload.axes[side].effective_unit(),
+                    )?,
+                ));
             }
         }
     }
@@ -772,6 +786,9 @@ pub(super) fn reconcile_ranges(
                     explicit: group.explicit,
                     automatic: seed.map(DisplayExtent::pair),
                 };
+                let physical = panels[donor].source.payload.axes[side]
+                    .effective_unit()
+                    .cloned();
                 // Readers cannot request automatic expansion. Their assigned
                 // extent still follows every consumed round of donor feedback.
                 install_primary(
@@ -781,6 +798,7 @@ pub(super) fn reconcile_ranges(
                     &window,
                     true,
                     ["zoom x-axis", "zoom y-axis"][side],
+                    physical.as_ref(),
                 )?;
                 fit::reserve_growth(
                     &mut resolved.inherited[side],
@@ -868,19 +886,24 @@ impl NumericWindow {
         panel: &PlotRegistrationBuild<'_>,
         side: usize,
         owner: &mut Option<PanelPath>,
+        reference: Option<&crate::units::Unit>,
     ) -> Result<()> {
         let source = panel.source;
-        let mut declare = |raw: crate::layout::RawWindow, path: PanelPath| {
-            self.configure(raw.pair(), ["x", "y"][side])
+        let mut declare =
+            |raw: crate::layout::RawWindow, path: PanelPath, unit: Option<&crate::units::Unit>| {
+                self.configure(
+                    measurements::translate(raw.pair(), unit, reference)?,
+                    ["x", "y"][side],
+                )
                 .map_err(|error| {
                     if let Some(previous) = &owner {
                         return error.with_prefix(&format!("{previous:?} and {path:?}"));
                     }
                     error
                 })?;
-            owner.get_or_insert(path);
-            Ok::<_, Error>(())
-        };
+                owner.get_or_insert(path);
+                Ok::<_, Error>(())
+            };
         let member = panel.canvas_axes[side].as_ref().expect("declared member");
         let spec = member.local.as_deref().map_or(
             [source.x_axis_spec(), source.y_axis_spec()][side],
@@ -888,7 +911,7 @@ impl NumericWindow {
         );
         if let Some(raw) = spec.window {
             if !crate::elements::overlay::plot_axis_domain_kinds(source)[side].is_categorical() {
-                declare(raw, panel.scope.panel_path())?;
+                declare(raw, panel.scope.panel_path(), spec.effective_unit())?;
             }
         }
         for child in source
@@ -909,6 +932,7 @@ impl NumericWindow {
                         .scope
                         .panel_path()
                         .marginal(child.binding.strip.region()),
+                    axis.effective_unit(),
                 )?;
             }
         }
@@ -946,6 +970,7 @@ fn reconcile_primary(
     let owner = &panels[members[0].slot];
     let first = owner.axes.as_ref().expect("prepared axes");
     let reference = &first.sources()[side];
+    let physical = owner.source.payload.axes[side].effective_unit().cloned();
     let temporal = reference.temporal.is_some();
     let exponent = side == 0 && first.logarithmic();
     let mut configured = group.explicit.is_some();
@@ -1004,7 +1029,11 @@ fn reconcile_primary(
         mixed_space |= exponent != (side == 0 && axes.logarithmic());
         if !configured {
             if let Some(seed) = axes.sources()[side].base_seed {
-                window.include(seed.pair());
+                window.include(measurements::translate(
+                    seed.pair(),
+                    spec.effective_unit(),
+                    physical.as_ref(),
+                )?);
             }
         }
     }
@@ -1022,7 +1051,15 @@ fn reconcile_primary(
     if share == RangeShare::Ticks {
         share_primary_ticks(panels, group, members, side, ticks)?;
     }
-    install_primary(panels, members, side, &window, configured, name)
+    install_primary(
+        panels,
+        members,
+        side,
+        &window,
+        configured,
+        name,
+        physical.as_ref(),
+    )
 }
 
 fn share_primary_ticks(
@@ -1065,12 +1102,18 @@ fn install_primary(
     window: &NumericWindow,
     configured: bool,
     name: &str,
+    physical: Option<&crate::units::Unit>,
 ) -> Result<()> {
     for id in members {
         crate::operation::check()?;
         let panel = &mut panels[id.slot];
         let axes = panel.axes.as_mut().expect("prepared axes");
-        if let Some(mut range) = window.explicit.or(window.automatic) {
+        if let Some(range) = window.explicit.or(window.automatic) {
+            let mut range = measurements::translate(
+                range,
+                physical,
+                panel.source.payload.axes[side].effective_unit(),
+            )?;
             let base = axes.axis(panel.source, side);
             if side == 0 && axes.logarithmic() {
                 if window.explicit.is_some() {
