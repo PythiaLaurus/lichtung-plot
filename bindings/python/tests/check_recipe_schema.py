@@ -505,7 +505,7 @@ use="second"
          True, False, False),
         ("definition-source-conflict", '[theme]\n[definitions.a]\nuse="b"\nasset="asset.svg"\n',
          False, False, False),
-        ("mixed-pdf", NAMED + LINE + '[output]\naction="image"\nimage="result.pdf"\nimage_options={graphics="mixed",raster_dpi=192}\n',
+        ("mixed-pdf", NAMED + LINE.replace('y="rain"', 'y="rain_mm"') + '[output]\naction="image"\nimage="result.pdf"\nimage_options={graphics="mixed",raster_dpi=192}\n',
          True, True, True),
         ("strict-dpi-conflict", NAMED + LINE + '[output.image_options]\ndevice="pdf"\ngraphics="vector_only"\nraster_dpi=192\n',
          False, False, False),
