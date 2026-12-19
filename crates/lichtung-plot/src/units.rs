@@ -15,6 +15,7 @@
 mod algebra;
 mod catalog;
 mod convert;
+mod elapsed;
 mod math;
 mod parser;
 mod registry;
