@@ -4,10 +4,11 @@ use std::{cell::Cell, io::Write};
 
 use crate::{
     errors::{ErrorContext, OperationEffect, OperationFailure, OperationPhase},
+    layout::{PhysicalSize, Rect, RootSize},
     operation, Error, Output, Result,
 };
 
-use super::{Format, PngOptions, PublicationItem, PublicationPage};
+use super::{Format, PngOptions, PointFrame, PublicationItem, PublicationPage, RegionPlan};
 
 /// A built-in format or a device borrowed for the duration of one call.
 #[expect(
@@ -89,6 +90,14 @@ impl PublicationJob<'_> {
     pub fn pages(&self) -> impl ExactSizeIterator<Item = &PublicationPage> {
         self.pages.iter()
     }
+
+    /// Inspect the same occurrence geometry as `begin_page` before writing.
+    pub fn page_info(&self) -> impl ExactSizeIterator<Item = PageInfo> + '_ {
+        self.pages
+            .iter()
+            .enumerate()
+            .map(|(index, page)| PageInfo::new(index, page))
+    }
 }
 
 /// Whole-job information available before the first page begins.
@@ -109,9 +118,38 @@ impl JobInfo {
 pub struct PageInfo {
     index: usize,
     size: (f64, f64),
+    physical: Option<PhysicalSize>,
 }
 
 impl PageInfo {
+    fn new(index: usize, page: &PublicationPage) -> Self {
+        Self {
+            index,
+            size: page.size_css_px(),
+            physical: page.physical_size(),
+        }
+    }
+
+    /// Resolve the full sheet, root transform and content clip for a print
+    /// device. Check the target's numeric and paper limits in `PublicationDevice::check`.
+    pub fn point_frame(&self) -> Result<PointFrame> {
+        let (width, height) = self.size;
+        let viewport = Rect::new(0., 0., width, height)?;
+        let size = match self.physical {
+            Some(request) => {
+                RootSize::with_unit(request.width(), request.height(), request.unit())?
+            }
+            None => RootSize::css(width, height),
+        };
+        RegionPlan {
+            selected: viewport,
+            viewport,
+            size,
+            padding: [0.; 4],
+        }
+        .point_frame()
+    }
+
     /// Zero-based position in the job, including repeats.
     pub const fn index(&self) -> usize {
         self.index
@@ -429,10 +467,7 @@ struct Progress {
 impl Progress {
     fn draw(&mut self, session: &mut dyn DeviceSession, pages: &[PublicationPage]) -> Result<()> {
         for (index, page) in pages.iter().enumerate() {
-            let info = PageInfo {
-                index,
-                size: page.size_css_px(),
-            };
+            let info = PageInfo::new(index, page);
             operation::phase(OperationPhase::Begin)?;
             self.active = Some(index);
             operation::external(|| session.begin_page(&info))?;

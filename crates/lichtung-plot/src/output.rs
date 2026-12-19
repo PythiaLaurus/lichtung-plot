@@ -26,4 +26,4 @@ pub use pixels::{PixelBuffer, PixelFormat, PixelOptions, PixelTarget, RowOrder};
 pub use publication::unconfirmed_stream_write;
 pub(crate) use publication::{save_inner, write_stream};
 pub(crate) use region::RegionPlan;
-pub use region::{ExportRegion, RegionTarget};
+pub use region::{ExportRegion, PointFrame, RegionTarget};

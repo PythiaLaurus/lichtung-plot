@@ -1,7 +1,6 @@
-use lichtung_plot::output::PathVerb;
 use lichtung_plot::output::{
     DeviceCapabilities, DeviceSession, DeviceTarget, JobInfo, PageInfo, Pages, PublicationDevice,
-    PublicationItem, PublicationJob,
+    PublicationItem,
 };
 use lichtung_plot::style::FillRule;
 use lichtung_plot::{
@@ -11,99 +10,31 @@ use lichtung_plot::{
     Color, Element, Plot,
 };
 use lichtung_plot::{Error, Result};
-use std::{
-    cell::Cell,
-    io::{self, Write},
-};
+use std::io::{self, Write};
 
-#[derive(Default)]
-struct MaskPrinter {
-    checked: Cell<usize>,
-}
-struct Sheets<'a>(&'a mut dyn Write);
+#[path = "../../examples/mask_printer/printer.rs"]
+mod printer;
+use printer::MaskPrinter;
 
-fn unsupported() -> Error {
-    Error::Render("MaskPrinter requires an opaque black or white polygon".into())
-}
-
-impl PublicationDevice for MaskPrinter {
-    fn capabilities(&self) -> DeviceCapabilities {
-        DeviceCapabilities::byte_pages(".ps", "application/postscript")
-            .polygon_fills([[0, 0, 0], [255, 255, 255]])
-    }
-
-    fn check(&self, job: &PublicationJob<'_>) -> Result<()> {
-        self.checked.set(self.checked.get() + 1);
-        for (i, page) in job.pages().enumerate() {
-            if page.size_css_px().0 > 192.0 {
-                return Err(Error::Render(
-                    format!("page {} exceeds 2 inches", i + 1).into(),
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    fn begin<'a>(
-        &'a mut self,
-        target: DeviceTarget<'a>,
-        _: &JobInfo,
-    ) -> Result<Box<dyn DeviceSession + 'a>> {
-        let writer = target.into_writer()?;
-        writer.write_all(b"%!PS\n")?;
-        Ok(Box::new(Sheets(writer)))
-    }
-}
-
-impl DeviceSession for Sheets<'_> {
-    fn begin_page(&mut self, page: &PageInfo) -> Result<()> {
-        let (width, height) = page.size_css_px();
-        let (w_pt, h_pt) = (width * 0.75, height * 0.75);
-        writeln!(self.0, "<< /PageSize [{w_pt} {h_pt}] >> setpagedevice")?;
-        writeln!(self.0, "gsave 0 {h_pt} translate .75 -.75 scale")?;
-        Ok(())
-    }
-
-    fn draw_items(&mut self, items: &[PublicationItem<'_>]) -> Result<()> {
-        for item in items {
-            let PublicationItem::Fill {
-                path, paint, rule, ..
-            } = item
-            else {
-                return Err(unsupported());
-            };
-            let gray = match paint.opaque_srgb8() {
-                Some([0, 0, 0]) => 0,
-                Some([255, 255, 255]) => 1,
-                _ => return Err(unsupported()),
-            };
-            writeln!(self.0, "{gray} setgray newpath")?;
-            for verb in path.verbs() {
-                match verb {
-                    PathVerb::MoveTo(x, y) => writeln!(self.0, "{x} {y} moveto")?,
-                    PathVerb::LineTo(x, y) => writeln!(self.0, "{x} {y} lineto")?,
-                    PathVerb::Close => writeln!(self.0, "closepath")?,
-                    _ => return Err(unsupported()),
-                }
-            }
-            match rule {
-                FillRule::NonZero => writeln!(self.0, "fill")?,
-                FillRule::EvenOdd => writeln!(self.0, "eofill")?,
-                _ => return Err(unsupported()),
-            }
-        }
-        Ok(())
-    }
-
-    fn end_page(&mut self) -> Result<()> {
-        self.0.write_all(b"grestore showpage\n")?;
-        Ok(())
-    }
-
-    fn finish(&mut self) -> Result<()> {
-        self.0.write_all(b"%%EOF\n")?;
-        Ok(())
-    }
+#[test]
+fn a4_mask_uses_exact_points_and_the_original_css_clip() -> Result<()> {
+    let out = Plot::drawing()
+        .size_with_unit(210., 297., lichtung_plot::layout::SizeUnit::Millimeter)?
+        .render()?;
+    let w: f64 = 210. * 360. / 127.;
+    // A4 rounded via CSS would incorrectly pass this one-ULP narrower limit.
+    let mut stream = Vec::new();
+    assert!(out
+        .write_to(&mut stream, &mut MaskPrinter::new(w.next_down()))
+        .is_err());
+    assert!(stream.is_empty());
+    let bytes = out.encode(&mut MaskPrinter::new(w))?;
+    let ps = std::str::from_utf8(&bytes).unwrap();
+    let h = 297. * 360. / 127.;
+    assert!(ps.contains(&format!("<< /PageSize [{w} {h}] >> setpagedevice")));
+    assert!(ps.contains(&format!("[0.75 0 0 -0.75 0 {h}] concat")));
+    assert!(ps.contains(&format!("0 0 {} {} rectclip", out.width(), out.height())));
+    Ok(())
 }
 
 fn masks() -> Result<Pages> {
@@ -129,7 +60,7 @@ fn masks() -> Result<Pages> {
 #[test]
 fn polygon_device_preflights_every_page_and_delivers_one_document() -> Result<()> {
     let mut stream = Vec::new();
-    let mut printer = MaskPrinter::default();
+    let mut printer = MaskPrinter::new(144.);
     let book = masks()?;
     let outputs = book.render()?;
     let [a, b] = outputs.as_slice() else {
@@ -192,7 +123,7 @@ fn polygon_device_preflights_every_page_and_delivers_one_document() -> Result<()
 #[test]
 fn short_writer_stops_in_second_page_header_and_the_device_can_retry() -> Result<()> {
     let book = masks()?;
-    let mut printer = MaskPrinter::default();
+    let mut printer = MaskPrinter::new(144.);
     let full = book.encode(&mut printer)?;
     let boundary = std::str::from_utf8(&full)
         .unwrap()

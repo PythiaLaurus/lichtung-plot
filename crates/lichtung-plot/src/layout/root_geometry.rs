@@ -312,6 +312,19 @@ impl RootSize {
         }
     }
 
+    /// Convert the exact lengths (including any padding) before rounding
+    /// either dimension to binary64. The CSS viewport is already rounded.
+    pub(crate) fn point_dimensions(self) -> Result<(f64, f64)> {
+        let (css, points) = SizeUnit::Point.css_ratio();
+        let convert = |mut length: ExactLength| {
+            length.numerator *= points;
+            length.denominator *= css;
+            length.rounded()
+        };
+        let [width, height] = self.exact_lengths()?;
+        Ok((convert(width)?, convert(height)?))
+    }
+
     pub(crate) fn raster_dimensions(self, sizing: PngSizing) -> Result<(u32, u32)> {
         let [x, y] = self.exact_lengths()?;
         match sizing {

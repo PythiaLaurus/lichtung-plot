@@ -261,8 +261,103 @@ pub(crate) struct RegionPlan {
     pub(crate) viewport: Rect,
 }
 
+/// A physical sheet in PostScript points (72 per inch).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PointFrame {
+    /// Lower-left and upper-right coordinates `[0, 0, width, height]` in points.
+    pub page_box: [f64; 4],
+    /// PostScript `[a, b, c, d, tx, ty]` mapping the original top-down CSS
+    /// coordinates to the sheet's bottom-up point coordinates.
+    pub css_to_pt: [f64; 6],
+    /// Clip in original CSS coordinates, applied after installing the matrix.
+    /// Paint any sheet background first. `None` means no content is visible.
+    pub clip_css_px: Option<Rect>,
+}
+
 impl RegionPlan {
+    pub(crate) fn point_frame(self) -> Result<PointFrame> {
+        let (width, height) = self.size.point_dimensions()?;
+        let [left, _, top, _] = self.padding;
+        let scale = 72. / 96.;
+        let tx = (left - self.selected.left()) * scale;
+        let ty = (self.selected.top() - top).mul_add(scale, height);
+        Ok(PointFrame {
+            page_box: [0., 0., width, height],
+            css_to_pt: [scale, 0., 0., -scale, tx, ty],
+            clip_css_px: self.selected.intersection(self.viewport),
+        })
+    }
+
     pub(crate) fn full_viewport(self) -> bool {
         self.selected == self.viewport && self.padding.iter().all(|&value| value == 0.)
+    }
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::float_cmp,
+    reason = "print geometry must match the exact binary64 results"
+)]
+mod tests {
+    use super::*;
+    use crate::{layout::SizeUnit, Plot};
+
+    #[test]
+    fn point_frame_preserves_physical_lengths_through_padding() -> Result<()> {
+        let a4 = Plot::drawing()
+            .size_with_unit(210., 297., SizeUnit::Millimeter)?
+            .render()?;
+        let padded = ExportRegion::full().pad(Insets::all(Length::px(4.)?));
+        let sheet = padded.resolve(a4.scene())?.point_frame()?;
+        assert_eq!(
+            sheet.page_box,
+            [
+                0.,
+                0.,
+                (210. * 360. + 6. * 127.) / 127.,
+                (297. * 360. + 6. * 127.) / 127.
+            ]
+        );
+        let out = Plot::drawing()
+            .size_with_unit(769., 144., SizeUnit::Point)?
+            .render()?;
+        let plan = padded.resolve(out.scene())?;
+        let frame = plan.point_frame()?;
+        assert_eq!(frame.page_box, [0., 0., 775., 150.]);
+        assert_eq!(frame.css_to_pt, [0.75, 0., 0., -0.75, 3., 147.]);
+        assert_eq!(frame.clip_css_px, Some(out.scene().viewport()?));
+        assert_eq!(
+            plan.size.raster_dimensions(PngSizing::Dpi(180.))?,
+            (1938, 375)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn point_frame_clips_before_padding_and_retains_off_page_space() -> Result<()> {
+        let out = Plot::drawing().size(96, 96).render()?;
+        let rect = Rect::new(10., 20., 40., 20.)?;
+        let pad = Insets::zero()
+            .left(Length::px(2.)?)
+            .right(Length::px(3.)?)
+            .top(Length::px(1.)?)
+            .bottom(Length::px(4.)?);
+        let plan = ExportRegion::rect(rect).pad(pad).resolve(out.scene())?;
+        let frame = plan.point_frame()?;
+        assert_eq!(frame.page_box, [0., 0., 33.75, 18.75]);
+        assert_eq!(frame.css_to_pt, [0.75, 0., 0., -0.75, -6., 33.]);
+        assert_eq!(frame.clip_css_px, Some(rect));
+        assert_eq!(plan.size.raster_dimensions(PngSizing::Scale(2.))?, (90, 50));
+        let crop = |x| {
+            ExportRegion::rect(Rect::new(x, 88., 40., 20.)?)
+                .resolve(out.scene())?
+                .point_frame()
+        };
+        let partial = crop(-10.)?;
+        assert_eq!(partial.page_box, [0., 0., 30., 15.]);
+        assert_eq!(partial.css_to_pt, [0.75, 0., 0., -0.75, 7.5, 81.]);
+        assert_eq!(partial.clip_css_px, Some(Rect::new(0., 88., 30., 8.)?));
+        assert_eq!(crop(96.)?.clip_css_px, None);
+        Ok(())
     }
 }
