@@ -1861,8 +1861,19 @@ image archives have their own owners and manifest.
 The 512-byte file prefix precedes the QuickDraw frame. One coordinate unit
 is one CSS pixel, with a positive 16-bit frame size up to 32767 per side.
 Lines, filled regions and outlined text use QuickDraw's integer grid.
-Mixed mode records local images with `DirectBitsRect`, splitting wide
-rows into tiles. The default local sampling density is 300 DPI.
+A positive pen narrower than one unit along both transformed axes expands
+to one unit on the larger axis. Intersect clips before recording the marks.
+Record each shape as disjoint `FillRect` rectangles in the foreground
+colour so holes and clipped outlines survive Apple ImageIO playback.
+Strict vector output contains no bitmap records.
+
+Mixed mode samples local paint at `raster_dpi` (default 300 DPI). Average
+opaque image samples by area on the destination grid before clipping and
+tiling. `DirectBitsRect` records copy at 1:1 with up to 4095 columns each.
+For tiles starting to the right of x=0 and reaching the frame bottom,
+encode the last row as solid colour runs with `FillRect` to keep ImageIO
+from stopping playback.
+
 When paint depends on its background, the device samples the affected
 region with the underlying drawing. Supply an opaque `matte` when that
 region would otherwise remain translucent. Strict vector publication

@@ -1,4 +1,4 @@
-use super::{Bounds, ExportRegion, Format, Graphics, Picture, PngSizing, Rect, Result};
+use super::{Bounds, ExportRegion, Format, Graphics, Picture, PngSizing, Rect, Region, Result};
 use crate::{
     composition::{read_data_uri, ImageAsset, Placement},
     coordinates::Transform2D,
@@ -51,6 +51,8 @@ fn direct(data: &[u8]) -> (usize, Vec<u8>) {
     assert_eq!(word(data, 18), if w == 1 { 1 } else { 4 });
     assert_eq!(rect(data, 32), [16, 32, 3, 8]);
     assert_eq!(rect(data, 52), rect(data, 8));
+    let [top, left, bottom, right] = rect(data, 60);
+    assert_eq!(rect(data, 8), [0, 0, bottom - top, right - left]);
     let mut rgb = vec![];
     let mut i = 70;
     for _ in 0..h {
@@ -77,40 +79,107 @@ fn direct(data: &[u8]) -> (usize, Vec<u8>) {
     (i.next_multiple_of(2), rgb)
 }
 
+// Replay only records whose colour and extent ImageIO honours. No clip
+// or scale correction here: each payload must already fit its destination.
+fn replay(data: &[u8], vector_only: bool) -> Vec<Option<[u8; 3]>> {
+    let frame = rect(data, 514);
+    header(data, frame);
+    assert_eq!(word(data, 552), 1);
+    assert_eq!(word(data, 554), 10);
+    assert_eq!(rect(data, 556), frame);
+    let [_, _, height, width] = frame.map(usize::from);
+    let mut pixels = vec![None; height * width];
+    let mut color = None;
+    let mut i = 564;
+    loop {
+        let (bounds, samples) = match word(data, i) {
+            0x1a => {
+                color = Some(std::array::from_fn(|k| {
+                    let channel = word(data, i + 2 + k * 2);
+                    assert_eq!(channel % 257, 0);
+                    u8::try_from(channel / 257).unwrap()
+                }));
+                i += 8;
+                continue;
+            }
+            0x34 => {
+                let bounds = rect(data, i + 2);
+                i += 10;
+                (bounds, None)
+            }
+            0x9a if !vector_only => {
+                let bounds = rect(data, i + 60);
+                assert!(bounds[1] == 0 || bounds[2] < frame[2]);
+                let (n, rgb) = direct(&data[i..]);
+                i += n;
+                (bounds, Some(rgb))
+            }
+            255 => break,
+            op => panic!("unexpected opcode {op:#x} at {i}"),
+        };
+        let [t, l, b, r] = bounds.map(usize::from);
+        assert!(t < b && l < r && b <= height && r <= width);
+        for y in t..b {
+            for x in l..r {
+                pixels[y * width + x] = Some(if let Some(rgb) = &samples {
+                    let start = ((y - t) * (r - l) + x - l) * 3;
+                    rgb[start..start + 3].try_into().unwrap()
+                } else {
+                    color.unwrap()
+                });
+            }
+        }
+    }
+    assert_eq!(i + 2, data.len());
+    pixels
+}
+
 #[test]
 fn pict_pixmaps_round_trip_raw_short_long_and_tiled_rows() -> Result<()> {
-    for width in [1_u16, 2, 3, 4, 62, 63, 64, 84, 251, 4095, 4096] {
+    for width in [1_u16, 2, 3, 4, 62, 63, 64, 84, 251, 4095, 4096, 8193] {
         let frame = [0, 0, 3, width];
         let mut pic = Picture::new(frame);
         let w = usize::from(width);
         let rgba = (0..3 * w)
             .flat_map(|i| [i.to_le_bytes()[0], i.to_le_bytes()[1], 27, 255])
             .collect::<Vec<u8>>();
-        pic.bitmap(frame, w, 3, &rgba)?;
+        pic.bitmap(frame, &Region::rect(frame), w, 3, &rgba)?;
         let data = pic.finish();
-        header(&data, frame);
-        let mut i = 564;
-        let mut start = 0;
-        while word(&data, i) != 255 {
-            let [top, left, bottom, right] = rect(&data, i + 60);
-            assert_eq!([top, left, bottom], [0, start, 3]);
-            let (n, rgb) = direct(&data[i..]);
-            let expected = rgba
-                .chunks_exact(4 * w)
-                .flat_map(|row| {
-                    row[usize::from(left) * 4..usize::from(right) * 4]
-                        .chunks_exact(4)
-                        .flat_map(|p| &p[..3])
-                })
-                .copied()
-                .collect::<Vec<_>>();
-            assert_eq!(rgb, expected);
-            start = right;
-            i += n;
+        assert_eq!(word(&data, 564), 0x9a);
+        for (actual, expected) in replay(&data, false).iter().zip(rgba.chunks_exact(4)) {
+            assert_eq!(actual.unwrap(), expected[..3]);
         }
-        assert_eq!(start, width);
-        assert_eq!(i + 2, data.len());
     }
+    Ok(())
+}
+
+#[test]
+fn pict_clipped_pixmap_keeps_sampling_origin_and_bottom_row() -> Result<()> {
+    use crate::style::FillRule;
+    use kurbo::Shape;
+    let frame = [0, 0, 4, 6];
+    let mut pic = Picture::new(frame);
+    let mut ring = kurbo::Rect::new(2., 1., 5., 4.).to_path(0.1);
+    ring.extend(kurbo::Rect::new(3., 2., 4., 3.).path_elements(0.1));
+    let mask = Region::rect(frame).shape(&ring, FillRule::EvenOdd)?;
+    let rgba = (0..6)
+        .flat_map(|y| (0..6).flat_map(move |x| [3 * x, 2 * y, 78, 255]))
+        .collect::<Vec<_>>();
+    // The first destination column is clipped. Each remaining pixel
+    // averages a 1.5 by 2 footprint relative to the original image.
+    pic.bitmap([1, 1, 4, 5], &mask, 6, 6, &rgba)?;
+    pic.color([255, 0, 0]);
+    pic.rect([0, 0, 1, 1]);
+    let mut expected = vec![None; 24];
+    expected[0] = Some([255, 0, 0]);
+    for (y, green) in [1, 5, 9].into_iter().enumerate() {
+        for (x, red) in [5, 10, 14].into_iter().enumerate() {
+            if (x, y) != (1, 1) {
+                expected[(y + 1) * 6 + x + 2] = Some([red, green, 78]);
+            }
+        }
+    }
+    assert_eq!(replay(&pic.finish(), false), expected);
     Ok(())
 }
 
@@ -130,6 +199,11 @@ fn pict_vector_records_keep_geometry_glyphs_and_color() -> Result<()> {
                 .transform(px.clone())
                 .stroke(Stroke::new(Color::rgb(0, 0, 255), 1.)?),
         )?
+        .add(
+            Element::path(Path2D::new().move_to(10., 18.)?.line_to(21., 18.)?)
+                .transform(px.clone())
+                .stroke(Stroke::new(Color::rgb(0, 100, 0), 0.8)?),
+        )?
         .add(Element::text("O").at((65., 35.), px)?)?
         .render()?;
     let data = out.encode(
@@ -138,44 +212,16 @@ fn pict_vector_records_keep_geometry_glyphs_and_color() -> Result<()> {
             .graphics(Graphics::VectorOnly),
     )?;
     header(&data, [0, 0, 60, 120]);
-    let mut i = 552;
-    let mut color = [0; 3];
-    let mut marks = vec![];
-    loop {
-        let op = word(&data, i);
-        i += 2;
-        match op {
-            1 => i += word(&data, i),
-            7 => i += 4,
-            8 => i += 2,
-            0x1a => {
-                color = std::array::from_fn(|k| word(&data, i + 2 * k));
-                i += 6;
-            }
-            0x20 | 0x31 => {
-                marks.push((op, color, rect(&data, i)));
-                i += 8;
-            }
-            0x81 => {
-                marks.push((op, color, rect(&data, i + 2)));
-                i += word(&data, i);
-            }
-            255 => break,
-            _ => panic!("unexpected op {op:x}"),
-        }
-    }
-    assert_eq!(i, data.len());
-    assert!(
-        marks.contains(&(0x31, [65535, 0, 0], [2, 2, 8, 8])),
-        "{marks:?}"
-    );
-    assert!(
-        marks.contains(&(0x20, [0, 0, 65535], [15, 10, 15, 20])),
-        "{marks:?}"
-    );
-    assert!(marks
-        .iter()
-        .any(|(op, _, bounds)| *op == 0x81 && bounds[1] > 40));
+    let pixels = replay(&data, true);
+    let count = |rgb| pixels.iter().filter(|p| **p == Some(rgb)).count();
+    assert_eq!(count([255, 0, 0]), 36);
+    assert_eq!(pixels[4 * 120 + 4], Some([255, 0, 0]));
+    assert_eq!(count([0, 0, 255]), 11);
+    assert_eq!(pixels[15 * 120 + 15], Some([0, 0, 255]));
+    assert_eq!(count([0, 100, 0]), 11);
+    assert!(pixels
+        .chunks_exact(120)
+        .any(|row| row[40..].iter().any(Option::is_some)));
     Ok(())
 }
 
@@ -258,36 +304,14 @@ fn pict_clip_preserves_holes_and_frame_translation() -> Result<()> {
         .region(ExportRegion::rect(Rect::new(1., 2., 18., 17.)?));
     let data = out.encode(format.clone())?;
     header(&data, [0, 0, 17, 18]);
-    let pos = data.windows(2).position(|w| w == [0, 0x81]).unwrap();
-    assert_eq!(rect(&data, pos + 4), [1, 1, 11, 11]);
-    // Apply the row transitions independently of the encoder.
-    let mut cursor = pos + 12;
-    let mut changes = std::collections::BTreeSet::new();
-    let mut area = 0;
-    let mut prev = 0;
-    loop {
-        let y = word(&data, cursor);
-        cursor += 2;
-        if y == 32767 {
-            break;
-        }
-        let endpoints = changes.iter().copied().collect::<Vec<usize>>();
-        for span in endpoints.chunks_exact(2) {
-            area += (y - prev) * (span[1] - span[0]);
-        }
-        prev = y;
-        while word(&data, cursor) != 32767 {
-            let x = word(&data, cursor);
-            if !changes.insert(x) {
-                changes.remove(&x);
-            }
-            cursor += 2;
-        }
-        cursor += 2;
+    for (i, pixel) in replay(&data, true).iter().enumerate() {
+        let (x, y) = (i % 18, i / 18);
+        let inside = |range: std::ops::Range<usize>| range.contains(&x) && range.contains(&y);
+        assert_eq!(
+            *pixel,
+            (inside(1..11) && !inside(3..9)).then_some([5, 10, 20])
+        );
     }
-    assert!(changes.is_empty());
-    assert_eq!(area, 64);
-    assert_eq!(cursor, pos + 2 + word(&data, pos + 2));
     let temp = tempfile::tempdir().unwrap();
     out.save_with(temp.path().join("ring"), format)?;
     assert_eq!(
@@ -349,7 +373,7 @@ fn pict_translucent_ink_is_composited_over_the_actual_underlay() -> Result<()> {
         .windows(6)
         .position(|w| w == [0, 154, 0, 0, 0, 255])
         .unwrap();
-    assert_eq!(rect(&data, start + 8), [0, 0, 12, 16]);
+    assert_eq!(rect(&data, start + 8), [0, 0, 6, 8]);
     assert_eq!(rect(&data, start + 60), [4, 5, 10, 13]);
     let (_, rgb) = direct(&data[start..]);
     for pixel in rgb.chunks_exact(3) {

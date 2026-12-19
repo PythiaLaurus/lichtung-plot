@@ -1,14 +1,13 @@
-//! QuickDraw regions are ordered horizontal spans. Intersect clip paths in
-//! this representation and emit the symmetric difference at each change of
-//! scanline. Compound glyphs and strokes retain their winding and holes.
-use super::{failure, Bounds, Picture};
+//! Intersect clip paths, glyphs and strokes as ordered horizontal spans.
+//! Both vector and image records consume the same disjoint rectangles.
+use super::{failure, Bounds};
 use crate::{operation, style::FillRule, Result};
 use kurbo::{BezPath, PathEl, Point, Shape};
 
 #[derive(Clone, Debug)]
 pub(super) struct Region {
     pub bounds: Bounds,
-    // Rectangles need no inversion points.
+    // A rectangle needs no per-row spans.
     rows: Vec<Vec<u16>>,
 }
 
@@ -30,7 +29,7 @@ impl Region {
     pub(super) fn empty(&self) -> bool {
         self.bounds[0] >= self.bounds[2] || self.bounds[1] >= self.bounds[3]
     }
-    pub(super) fn rectangular(&self) -> bool {
+    fn rectangular(&self) -> bool {
         self.rows.is_empty()
     }
     fn row(&self, y: u16) -> &[u16] {
@@ -125,11 +124,11 @@ impl Region {
         Ok(Self { bounds, rows })
     }
 
-    // A large fill can be split into exact, disjoint QuickDraw rectangles.
-    // A clip, in contrast, must be installed as a single region.
-    fn large_region(&self, file: &mut Picture, clip: bool) -> Result<()> {
-        if clip {
-            return Err(failure("complex clip exceeds QuickDraw region capacity"));
+    // ImageIO paints a complex QuickDraw region as its bounding box and
+    // ignores nontrivial clips. Coalesce equal rows without filling holes.
+    pub(super) fn rectangles(&self, mut emit: impl FnMut(Bounds) -> Result<()>) -> Result<()> {
+        if self.rectangular() {
+            return emit(self.bounds);
         }
         let [mut y, _, end, _] = self.bounds;
         while y < end {
@@ -140,60 +139,10 @@ impl Region {
                 bottom += 1;
             }
             for span in row.chunks_exact(2) {
-                file.rect([y, span[0], bottom, span[1]]);
+                emit([y, span[0], bottom, span[1]])?;
             }
             y = bottom;
         }
-        Ok(())
-    }
-
-    pub(super) fn emit(&self, file: &mut Picture, clip: bool) -> Result<()> {
-        if self.rectangular() {
-            if clip {
-                file.clip(self.bounds);
-            } else {
-                file.rect(self.bounds);
-            }
-            return Ok(());
-        }
-        let mut changes = Vec::new();
-        let mut last: &[u16] = &[];
-        let [top, _, bottom, _] = self.bounds;
-        // 0x7fff is reserved as both end-of-line and end-of-region.
-        if bottom == 32767 || self.bounds[3] == 32767 {
-            return self.large_region(file, clip);
-        }
-        for y in top..=bottom {
-            let row = if y == bottom { &[][..] } else { self.row(y) };
-            if row != last {
-                changes.push(y);
-                let mut a = last.iter().peekable();
-                let mut b = row.iter().peekable();
-                while let (Some(x), Some(z)) = (a.peek(), b.peek()) {
-                    match x.cmp(z) {
-                        std::cmp::Ordering::Less => changes.push(*a.next().unwrap()),
-                        std::cmp::Ordering::Greater => changes.push(*b.next().unwrap()),
-                        std::cmp::Ordering::Equal => {
-                            a.next();
-                            b.next();
-                        }
-                    }
-                }
-                changes.extend(a);
-                changes.extend(b);
-                changes.push(32767);
-                if changes.len() > 16377 {
-                    return self.large_region(file, clip);
-                }
-                last = row;
-            }
-        }
-        changes.push(32767);
-        let size = i16::try_from(10 + 2 * changes.len())
-            .map_err(|_| failure("QuickDraw region exceeds 32767 bytes"))?;
-        file.words(&[if clip { 1 } else { 0x81 }, size.cast_unsigned()]);
-        file.words(&self.bounds);
-        file.words(&changes);
         Ok(())
     }
 }

@@ -603,15 +603,19 @@ fn semantic_publication_links_the_current_labels_to_real_content() -> Result<()>
 }
 
 #[test]
-fn pict_field_uses_final_local_dpi_and_rejects_strict_output() -> Result<()> {
+fn pict_field_fits_the_destination_grid_and_rejects_strict_output() -> Result<()> {
     let out = strip()?;
     let data = out.encode(Format::pict().raster_dpi(192.))?;
     let start = data
         .windows(6)
         .position(|w| w == [0, 154, 0, 0, 0, 255])
         .unwrap();
-    assert_eq!(&data[start + 8..start + 16], &[0, 0, 0, 0, 0, 96, 0, 192]);
+    assert_eq!(&data[start + 8..start + 16], &[0, 0, 0, 0, 0, 48, 0, 96]);
     assert_eq!(&data[start + 60..start + 68], &[0, 0, 0, 0, 0, 48, 0, 96]);
+    // With 192 DPI the alternating detector samples average in pairs.
+    // Changing the sampling phase must still affect the final grid.
+    let other = out.encode(Format::pict().raster_dpi(144.))?;
+    assert_ne!(&data[start + 70..], &other[start + 70..]);
     let error = out
         .encode(Format::pict().graphics(Graphics::VectorOnly))
         .unwrap_err()

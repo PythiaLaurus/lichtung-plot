@@ -16,7 +16,7 @@ use crate::{
     style::{BlendMode, FillRule},
     Color, Error, Output, Result,
 };
-use kurbo::{Affine, BezPath, PathEl, Shape};
+use kurbo::{Affine, BezPath, Shape};
 use records::Picture;
 use region::{grid, Region};
 use std::sync::Arc;
@@ -165,25 +165,19 @@ impl Painter<'_> {
             _ if st.hidden || st.clip.empty() => {}
             Item::Fill {
                 path, paint, rule, ..
-            } => self.paint(&(map * path.curves()), rule, paint, false)?,
+            } => self.paint(&(map * path.curves()), rule, paint)?,
             Item::Stroke {
                 path, style, paint, ..
-            } => {
-                let path = path.curves();
-                let line = style.dashes.is_empty()
-                    && matches!(path.elements(), [PathEl::MoveTo(_), PathEl::LineTo(_)]);
-                self.paint(
-                    &(map * outline(&path, style)?),
-                    FillRule::NonZero,
-                    paint,
-                    line,
-                )?;
-            }
+            } => self.paint(
+                &(map * outline(&path.curves(), style, map)?),
+                FillRule::NonZero,
+                paint,
+            )?,
             Item::GlyphRun { glyphs, paint, .. } => {
                 for glyph in glyphs {
                     let shape =
                         map * Affine::new(glyph.transform.coeffs()) * glyph.outline.curves();
-                    self.paint(&shape, FillRule::NonZero, &Paint::Solid(paint), false)?;
+                    self.paint(&shape, FillRule::NonZero, &Paint::Solid(paint))?;
                 }
             }
             Item::Image { image, rect, .. } => {
@@ -212,9 +206,8 @@ impl Painter<'_> {
                         return Ok(());
                     }
                     if rgba.chunks_exact(4).all(|p| p[3] == 255) {
-                        mask.emit(self.file, true)?;
                         let dst = [bounds.y0, bounds.x0, bounds.y1, bounds.x1].map(grid);
-                        self.file.bitmap(dst, width, height, &rgba)?;
+                        self.file.bitmap(dst, &mask, width, height, &rgba)?;
                         return Ok(());
                     }
                 }
@@ -224,7 +217,7 @@ impl Painter<'_> {
         Ok(())
     }
 
-    fn paint(&mut self, path: &BezPath, rule: FillRule, paint: &Paint, line: bool) -> Result<()> {
+    fn paint(&mut self, path: &BezPath, rule: FillRule, paint: &Paint) -> Result<()> {
         if matches!(paint, Paint::Solid(c) if c.get_alpha() <= 0.) {
             return Ok(());
         }
@@ -234,17 +227,10 @@ impl Painter<'_> {
         }
         if let Some(rgb) = paint.opaque_srgb8().filter(|_| !self.state.composite) {
             self.file.color(rgb);
-            // Clips were intersected geometrically. Restore the page clip
-            // after any preceding DirectBitsRect with its own local mask.
-            self.file.clip(self.state.clip.bounds);
-            let [t, l, b, r] = shape.bounds;
-            if line && shape.rectangular() && (b - t == 1 || r - l == 1) {
-                // QuickDraw includes both endpoints of a one-pixel line.
-                self.file.words(&[7, 1, 1, 8, 8, 0x20, t, l, b - 1, r - 1]);
+            shape.rectangles(|rect| {
+                self.file.rect(rect);
                 Ok(())
-            } else {
-                shape.emit(self.file, false)
-            }
+            })
         } else {
             self.local(&shape)
         }
@@ -275,9 +261,9 @@ impl Painter<'_> {
                 "QuickDraw cannot composite on an unknown background; supply matte or choose PNG",
             ));
         }
-        shape.emit(self.file, true)?;
         self.file.bitmap(
             shape.bounds,
+            shape,
             pixels.width() as usize,
             pixels.height() as usize,
             &rgba,
@@ -285,16 +271,18 @@ impl Painter<'_> {
     }
 }
 
-fn outline(path: &BezPath, style: &PublicationStroke) -> Result<BezPath> {
-    let expand = |run: &BezPath| {
-        stroke_outline(
-            run.iter(),
-            style.width,
-            style.cap,
-            style.join,
-            style.miter_limit,
-        )
+fn outline(path: &BezPath, style: &PublicationStroke, map: Affine) -> Result<BezPath> {
+    // An integer-centred hairline can miss every pixel centre. Give a
+    // positive subpixel pen one grid unit along its larger transformed axis.
+    let [a, b, c, d, _, _] = map.as_coeffs();
+    let scale = a.hypot(b).max(c.hypot(d));
+    let width = if style.width > 0. && scale > 0. {
+        style.width.max(scale.recip())
+    } else {
+        style.width
     };
+    let expand =
+        |run: &BezPath| stroke_outline(run.iter(), width, style.cap, style.join, style.miter_limit);
     if style.dashes.is_empty() {
         return Ok(expand(path));
     }
