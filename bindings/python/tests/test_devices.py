@@ -1,5 +1,6 @@
 """Exercise the borrowed writer, device session and native page snapshots."""
 import io
+import traceback
 import weakref
 import gc
 
@@ -127,7 +128,8 @@ def test_device_second_page_errors_keep_cause_phase_and_progress(tmp_path):
         pages.draw_to(printer)
     assert failure.value.phase is OperationPhase.WRITE
     assert failure.value.__cause__ is printer.error
-    assert failure.value.error.__traceback__ is not None
+    for error, method in [(printer.error, Printer.draw_items), (printer.cleanup_error, Printer.abort)]:
+        assert any(frame.f_code is method.__code__ for frame, _ in traceback.walk_tb(error.__traceback__))
     assert isinstance(failure.value.effect, DevicePartial)
     assert failure.value.effect.completed_pages == 1
     assert failure.value.effect.active_page == 1

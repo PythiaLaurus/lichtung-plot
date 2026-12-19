@@ -509,20 +509,18 @@ fn error_object(py: Python<'_>, error: Error) -> PyResult<PyErr> {
                 native: failure.context().clone(),
             };
             let (cause, cleanup) = failure.into_causes();
-            let cause = error_object(py, cause)?;
-            let cleanup =
-                cleanup.map(|error| error_object(py, error).unwrap_or_else(|error| error));
+            // On older CPython the traceback is separate from the exception
+            // value. Transfer both when nesting either error in OperationError.
+            let cause = error_object(py, cause)?.into_value(py);
+            let cleanup = cleanup.map(|error| {
+                error_object(py, error)
+                    .unwrap_or_else(|error| error)
+                    .into_value(py)
+            });
             Ok(PyErr::from_value(
                 PyModule::import(py, MODULE)?
                     .getattr("OperationError")?
-                    .call1((
-                        message,
-                        phase,
-                        effect,
-                        context,
-                        cause.value(py),
-                        cleanup.as_ref().map(|error| error.value(py)),
-                    ))?,
+                    .call1((message, phase, effect, context, cause, cleanup))?,
             ))
         }
         _ => diagnostic_error(py, error.to_string().into(), false),
