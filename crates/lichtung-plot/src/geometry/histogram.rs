@@ -142,6 +142,20 @@ pub struct HistogramGeometry {
 }
 
 impl HistogramGeometry {
+    pub(crate) fn replace_bins(
+        &mut self,
+        lower: NumericValues,
+        upper: NumericValues,
+        height: NumericValues,
+    ) {
+        self.bins = HistogramBinsData {
+            lower,
+            upper,
+            height,
+            stat: self.bins.stat,
+        };
+    }
+
     pub(crate) fn authored_value_dimension(&self) -> Option<&str> {
         self.value_dimension.as_deref()
     }

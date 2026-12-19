@@ -77,6 +77,7 @@ pub(crate) struct PreparedViolin {
     pub(crate) support_range: (f64, f64),
     grid: Vec<f64>,
     densities: Vec<ViolinDensity>,
+    measure: Option<Box<super::distribution_units::Measure>>,
 }
 
 impl PreparedViolin {
@@ -364,7 +365,8 @@ pub(crate) fn prepare(
     } else {
         "raincloud"
     };
-    let (sample, categories, hue_levels) =
+    let measure = super::distribution_units::Measure::new(chart, 1)?;
+    let (mut sample, categories, hue_levels) =
         crate::plots::distribution_sample::prepare_scoped(chart, data, family, facet)?;
     let point_count = sample
         .groups
@@ -446,6 +448,25 @@ pub(crate) fn prepare(
         })
     }))?;
     complete_density_grid(&extent_groups, &mut grid, &mut densities)?;
+    if let Some(units) = measure.as_deref() {
+        for density in &mut densities {
+            let stat = &mut density.summary;
+            super::distribution_units::summary(
+                &units.position,
+                &mut stat.median,
+                [
+                    (&mut stat.q1, &mut stat.q3),
+                    (&mut stat.lo_whisker, &mut stat.hi_whisker),
+                    (&mut stat.lo_fence, &mut stat.hi_fence),
+                ],
+            )?;
+            units.densities(&mut density.densities)?;
+            density.maximum = interior_peak(&density.densities);
+            density.bandwidth = units.width.convert(density.bandwidth)?;
+        }
+        units.grid(&mut grid)?;
+        sample.convert_observations(&units.position)?;
+    }
     if chart.kind() == crate::plots::PlotKind::Raincloud {
         let density_count = grid
             .len()
@@ -460,7 +481,8 @@ pub(crate) fn prepare(
     Ok((
         PreparedViolin {
             sample,
-            support_range,
+            support_range: (grid[0], grid[grid.len() - 1]),
+            measure,
             grid,
             densities,
         },

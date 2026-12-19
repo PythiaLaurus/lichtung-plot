@@ -35,9 +35,16 @@ impl super::PreparedBoxplot {
             chart,
             owner,
             &input,
+            self.unit.as_ref(),
             self.stats.iter().flat_map(|stat| &stat.fliers),
         )?;
-        BoxSummary::from_result(owner, groups, fields, members, Some(outliers))
+        BoxSummary::from_result(
+            owner,
+            groups,
+            fields.measured(self.unit.as_ref())?,
+            members,
+            Some(outliers),
+        )
     }
 }
 

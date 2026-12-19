@@ -67,7 +67,7 @@ impl PlotInput {
             | P::LinePath { x, y, .. }
             | P::Trajectory { x, y, .. } => [x.as_numeric(), y.as_numeric()],
             P::Regression { x, y } | P::Marginal { x, y } => [Some(x), Some(y)],
-            P::Histogram { input } => [input.samples_input(), None],
+            P::Histogram { input } => [Some(input.measurement()), None],
             P::Density { values }
             | P::PointInterval {
                 estimate: values, ..
@@ -89,13 +89,29 @@ impl PlotInput {
             | P::Interaction {
                 estimate: values, ..
             } => [None, Some(values)],
-            P::Raincloud { input } => [None, input.samples_input().map(|(_, v)| v)],
+            P::Raincloud { input } => [None, Some(input.measurement())],
             P::Drawing | P::Matrix { .. } | P::Table(_) | P::Heatmap { .. } => [None, None],
         }
     }
 }
 
 impl PlotDescription {
+    fn distribution_height_side(&self) -> Option<usize> {
+        matches!(
+            self.input_ref(),
+            PlotInput::Histogram { .. } | PlotInput::Density { .. }
+        )
+        .then(|| self.payload.axis_order.pair([0, 1])[1])
+    }
+
+    fn distribution_axis_unit(&self, side: usize) -> Result<Option<Unit>> {
+        if self.distribution_height_side() != Some(side) {
+            return Ok(None);
+        }
+        let position = 1 - side;
+        self.distribution_height_unit(self.configuration_unit(position))
+    }
+
     pub(super) fn measurement(&self, side: usize) -> Option<&NumericValues> {
         self.payload
             .axis_order
@@ -108,6 +124,16 @@ impl PlotDescription {
             .as_deref()
             .and_then(|u| u.source.as_ref())
             .or_else(|| self.measurement(side)?.get_unit())
+            .or_else(|| {
+                if self.distribution_height_side() == Some(side) {
+                    self.histogram_geometry_input()?
+                        .get_bins()
+                        .bin_height()
+                        .get_unit()
+                } else {
+                    None
+                }
+            })
     }
 
     fn target_unit(&self, side: usize) -> Option<&UnitTarget> {
@@ -121,7 +147,15 @@ impl PlotDescription {
     }
 
     pub(super) fn capture_axis_config(&mut self, side: usize) {
-        if let Some(unit) = self.configuration_unit(side).cloned() {
+        // The default density reference follows its position target, even
+        // when supplied heights retained a different original inverse unit.
+        let reference = self
+            .target_unit(side)
+            .and_then(UnitTarget::fixed_unit)
+            .cloned()
+            .or_else(|| self.distribution_axis_unit(side).ok().flatten())
+            .or_else(|| self.source_unit(side).cloned());
+        if let Some(unit) = reference {
             self.payload_mut().axes[side].capture_pending(&unit);
         }
     }
@@ -139,14 +173,23 @@ impl PlotDescription {
             ));
         }
         let before = self.configuration_unit(side).cloned();
+        if self.distribution_height_side() == Some(1 - side) {
+            self.capture_axis_config(1 - side);
+        }
         let spec = &mut self.payload_mut().axes[side];
         if let Some(unit) = before {
             spec.capture_pending(&unit);
         }
         edit(spec.units_mut());
+        let column = if self.distribution_height_side() == Some(side) {
+            self.histogram_geometry_input()
+                .map(|g| g.get_bins().bin_height())
+        } else {
+            self.measurement(side)
+        };
         if let (Some(declared), Some(column)) = (
             self.source_unit(side),
-            self.measurement(side).and_then(NumericValues::get_unit),
+            column.and_then(NumericValues::get_unit),
         ) {
             if !declared.same_representation(column) {
                 return Err(Error::Data(format!("{axis} source unit {} conflicts with column {}; use {axis}_target_unit to convert", declared.expression(), column.expression()).into()));
@@ -174,6 +217,9 @@ impl PlotDescription {
             }
         }
         self.capture_axis_config(side);
+        if self.distribution_height_side() == Some(1 - side) {
+            self.capture_axis_config(1 - side);
+        }
         Ok(())
     }
 }
