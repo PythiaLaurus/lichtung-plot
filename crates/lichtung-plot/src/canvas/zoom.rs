@@ -355,25 +355,31 @@ impl Canvas {
             .map(Plot::from_recipe_description)
     }
 
-    /// Locate the legend declaration that owns a mounted callback, including
-    /// templates for temporarily unoccupied insets. No layout is required.
+    /// Borrow both guide declarations at a callback ownership path, including
+    /// inset templates. A Canvas itself has no Plot component list.
     #[doc(hidden)]
     #[must_use]
-    pub fn mounted_legend_content(
+    pub fn mounted_guides(
         &self,
         path: &PanelPath,
-    ) -> Option<&crate::guides::LegendContent> {
+    ) -> Option<(
+        &crate::guides::LegendContent,
+        Option<crate::layout::PlotComponents<'_>>,
+    )> {
         use super::placement::Payload;
         let mut canvas = self;
         for (i, step) in path.steps().iter().enumerate() {
             let slot = canvas.placements.resolve_step(step).ok()?;
             match canvas.placements.payload(slot)? {
                 Payload::Canvas(child) => canvas = child,
-                Payload::Plot(plot) => return plot.mounted_legend_content(&path.steps()[i + 1..]),
+                Payload::Plot(plot) => {
+                    let plot = plot.mounted_plot(&path.steps()[i + 1..])?;
+                    return Some((plot.legend_content_spec(), Some(plot.component_views())));
+                }
                 _ => return None,
             }
         }
-        Some(canvas.get_legend_content())
+        Some((canvas.get_legend_content(), None))
     }
 
     /// Resolve the actual mount of a plot or table for callback ownership.

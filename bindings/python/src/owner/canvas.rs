@@ -1572,14 +1572,14 @@ impl PyCanvasOwner {
                 Some(prepared.get_legend_content()),
             );
             let mut plots = Vec::new();
-            let canvases = owner
+            let callbacks = owner
                 .roots
-                .retire_styled_legends(&expected, &prepared, &mut plots);
+                .retire_styled_guides(&expected, &prepared, &mut plots);
             (
                 owner.native.replace(Arc::new(prepared)),
                 legend,
                 plots,
-                canvases,
+                callbacks,
             )
         };
         drop(retired);

@@ -99,10 +99,7 @@ impl PlotDescription {
 
     // A declaration path can name the template itself (an inset without
     // a parent facet) or a materialized occurrence with local edits.
-    pub(crate) fn mounted_legend_content(
-        &self,
-        steps: &[PanelStep],
-    ) -> Option<&crate::guides::LegendContent> {
+    pub(crate) fn mounted_plot(&self, steps: &[PanelStep]) -> Option<&Self> {
         let mut plot = self;
         let mut parent = None;
         for step in steps {
@@ -126,7 +123,7 @@ impl PlotDescription {
                 _ => return None,
             }
         }
-        parent.is_none().then(|| plot.legend_content_spec())
+        parent.is_none().then_some(plot)
     }
 
     pub(super) fn region_mount(&self, path: &PanelPath) -> Result<Option<(&Self, &InstanceId)>> {

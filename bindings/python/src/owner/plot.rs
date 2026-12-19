@@ -3957,7 +3957,7 @@ owner_api! {
 
     fn get_legend_content(&self, py: Python<'_>) -> PyResult<values::PyLegendContent> {
         let native = native_snapshot(self.native.as_ref())?;
-        let content = native.legend_content(&core::layout::PanelPath::root()).ok_or_else(|| {
+        let content = native.mounted_guides(&core::layout::PanelPath::root()).map(|(content,_)| content).ok_or_else(|| {
             PyTypeError::new_err("this exact plot family does not support legend content")
         })?.clone();
         let roots = self.roots.root.legend_content.clone_roots(py)?;
@@ -5748,9 +5748,14 @@ owner_api! {
             if !Arc::ptr_eq(&current,&expected){
                 return Err(PyRuntimeError::new_err("plot changed during style preparation; the stale edit was not committed"));
             }
-            let retired_roots = owner.roots.take_style_replaced(&expected, &prepared);
+            let mut retired_roots = owner.roots.take_style_replaced(&expected, &prepared);
             let mut legend = Vec::new();
-            owner.roots.retire_styled_legends(&core::layout::PanelPath::root(), &|path| expected.legend_content(path) != prepared.legend_content(path), &mut legend);
+            owner.roots.retire_styled_guides(
+                &core::layout::PanelPath::root(),
+                &|path| expected.mounted_guides(path).zip(prepared.mounted_guides(path)),
+                &mut legend,
+                &mut retired_roots,
+            );
             (owner.native.replace(Arc::new(prepared)), retired_roots, legend)
         };
         drop(retired);

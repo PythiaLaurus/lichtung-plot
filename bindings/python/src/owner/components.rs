@@ -25,6 +25,8 @@ use super::{
 use crate::callbacks::{self, CallbackHolder, ElementCallbacks};
 use crate::values::object_model::snapshot_to_py_with_roots;
 
+mod style;
+
 pub(super) trait Owner {
     fn info(&self, reference: &ElementRef) -> lichtung_plot::Result<ElementInfo>;
     fn roots(&self, panel: &PanelPath) -> lichtung_plot::Result<Vec<ElementRef>>;

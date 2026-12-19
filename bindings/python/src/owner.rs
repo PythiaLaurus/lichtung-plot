@@ -85,6 +85,11 @@ pub(crate) use faceted::PyFacetedOwner;
 pub(crate) use plot::PyPlotOwner;
 pub(crate) use policy::category_labels;
 
+type MountedGuides<'a> = (
+    &'a lichtung_plot::guides::LegendContent,
+    lichtung_plot::layout::PlotComponents<'a>,
+);
+
 impl NativePlot {
     fn numeric_format(
         &self,
@@ -93,11 +98,11 @@ impl NativePlot {
         all_families!(call_configs, self, config => config.native.get_numeric_format(target))
     }
 
-    fn legend_content(&self, path: &PanelPath) -> Option<&lichtung_plot::guides::LegendContent> {
+    fn mounted_guides(&self, path: &PanelPath) -> Option<MountedGuides<'_>> {
         macro_rules! content {
             ([$($kind:ident),+]) => {
                 match self {
-                    $(NativePlot::$kind(config) => config.native.mounted_legend_content(path),)+
+                    $(NativePlot::$kind(config) => config.native.mounted_guides(path),)+
                     NativePlot::Table(_) => None,
                 }
             };
@@ -857,18 +862,29 @@ impl PlotRoots {
         Ok(())
     }
 
-    // Style can omit a legend at any level. Compare only declarations with
-    // live pins and retain retired holders until the owner borrow ends.
-    fn retire_styled_legends(
+    // Resolve each live scope once per snapshot. Keep retired holders alive
+    // until the Python owner borrow ends, including on reentrant finalization.
+    fn retire_styled_guides<'a>(
         &mut self,
         prefix: &PanelPath,
-        changed: &impl Fn(&PanelPath) -> bool,
-        retired: &mut Vec<crate::values::LegendContentRoots>,
+        views: &impl Fn(&PanelPath) -> Option<(MountedGuides<'a>, MountedGuides<'a>)>,
+        legends: &mut Vec<crate::values::LegendContentRoots>,
+        callbacks: &mut Vec<CallbackRoots>,
     ) {
         let mut visit = |scope: &mut PlotScopeRoots, path: &dyn Fn() -> PanelPath| {
-            let roots = &mut scope.legend_content;
-            if roots.iter().any(|pins| !pins.is_empty()) && changed(&path()) {
-                retired.push(std::mem::take(roots));
+            let legend = scope.legend_content.iter().any(|pins| !pins.is_empty());
+            let rails = scope.has_rail_callbacks();
+            if !legend && !rails {
+                return;
+            }
+            let Some(((old_content, old_rails), (new_content, new_rails))) = views(&path()) else {
+                return;
+            };
+            if legend && old_content != new_content {
+                legends.push(std::mem::take(&mut scope.legend_content));
+            }
+            if rails {
+                scope.retire_rails(old_rails, new_rails, callbacks);
             }
         };
         visit(&mut self.root, &|| prefix.clone());

@@ -509,6 +509,8 @@ def test_recipe_legend_readback_keeps_native_slots_and_retires_replaced_formatte
     # detached snapshot owns an independent pin until it too is discarded.
     def host(section):
         child = scatter(x=[1, 2], y=[3, 4]).legend_content(append=section)
+        # The same callback is pinned by both stores on every occurrence.
+        child.component(section, side="right")
         plot = scatter(x=[1, 2], y=[3, 4]).facet_column(["a", "b"])
         plot.inset(child, target="all", rect=(.2, .2, .5, .5))
         return Canvas.grid(1, 1).panel(0, 0, plot)

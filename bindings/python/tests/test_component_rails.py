@@ -1025,3 +1025,59 @@ def test_component_target_conversion_reentry_is_atomic_and_preserves_errors():
         plot.component(Element.text("outer"), side="top", target=targets("failed", fail=True))
     assert caught.value is failure
     assert plot.get_title() == Text("failed") and not plot.get_components()
+
+
+@pytest.mark.parametrize("mount", ["plot", "canvas", "inset", "facets"])
+def test_rail_style_retires_only_replaced_callbacks_at_each_mount(mount):
+    from lichtung_plot import Drawing
+    from lichtung_plot.coordinates import MinorTicks
+
+    def wrap(plot):
+        if mount == "canvas":
+            return Canvas.grid(1, 1).panel(0, 0, Canvas.grid(1, 1).panel(0, 0, plot))
+        if mount == "facets":
+            return chart().facet_row(["A", "B"]).inset(plot, rect=(0.1, 0.1, 0.8, 0.8), target="all")
+        if mount == "inset":
+            return chart().inset(plot, rect=(0.1, 0.1, 0.8, 0.8))
+        return plot
+
+    def group(fmt):
+        return LegendGroup.alpha(
+            AlphaMapping.linear((0., 1.), (0., 1.)), LegendSymbol.fill(Color(12, 34, 56)),
+            format=fmt,
+        )
+
+    def rails(axis, fmt):
+        return (Drawing().component(Ticks.major(axis))
+                .component(Legend.groups([group(fmt)]), side="right"))
+
+    def locate(_):
+        return [0., 1.]
+
+    def major(ctx):
+        return ctx.format_builtin()
+
+    def minor(ctx):
+        return ctx.format_builtin()
+
+    def alpha(ctx):
+        return ctx.format_builtin()
+
+    refs = [weakref.ref(f) for f in (locate, major, minor, alpha)]
+    ticks = MinorTicks.positions([0.5])
+    target = wrap(rails(Axis.bottom(
+        window=(0., 1.), major=TickGeneration.function(locate), minor_ticks=ticks,
+        format=NumericFormat.value_function(major), minor_format=NumericFormat.value_function(minor),
+    ), NumericFormat.set_function(alpha)))
+    del locate, major, minor, alpha
+    style = wrap(rails(Axis.bottom(window=(1., 3.), format=NumericFormat()), None)).get_recipe().style()
+    copied = target.copy()
+    target.apply_style(style)
+    gc.collect()
+    assert all(ref() is not None for ref in refs)
+    del copied
+    gc.collect()
+    assert [ref() is not None for ref in refs] == [True, False, True, False]
+    del target
+    gc.collect()
+    assert all(ref() is None for ref in refs)
