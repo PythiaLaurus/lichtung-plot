@@ -128,9 +128,8 @@ fn syntax_and_definition_identity_are_not_inferred_from_the_spelling() {
         "[ft_i]",
         "kcm",
         "kkg",
-        "m^999999999",
+        "m^9999999999",
         "m^(1/0)",
-        "m^(1/33)",
         "m**",
         "()",
         "1//s",
@@ -140,7 +139,7 @@ fn syntax_and_definition_identity_are_not_inferred_from_the_spelling() {
     ] {
         assert!(Unit::parse(bad).is_err(), "{bad}");
     }
-    assert!(Unit::parse(&"(".repeat(40)).is_err());
+
     assert!(unit("V/√Hz").format(UnitFormat::Ucum).is_err());
 }
 
@@ -196,6 +195,8 @@ fn automatic_targets_rebuild_legal_units_with_the_actual_exponent() {
         ("kg", 0.003, "g"),
         ("m/s", 2000., "km/s"),
         ("mm", 0., "mm"),
+        ("Da", 3000., "Da"),
+        ("mmHg", 1e6, "mmHg"),
         ("°C", 0.001, "°C"),
     ] {
         let result = UnitTarget::automatic().resolve(&unit(a), (-x, x)).unwrap();
@@ -311,4 +312,174 @@ fn unit_algebra_round_trips_signed_powers_and_preserves_exact_cancellation() {
         3.162_277_660_168_379_5
     );
     assert_eq!(convert(1., "sqrt(cm)*sqrt(cm)", "mm"), 10.);
+}
+
+#[test]
+fn deep_groups_retain_powers_without_recursing_and_cancellation_is_preserved() {
+    let open = "(".repeat(20_000);
+    let close = ")".repeat(20_000);
+    let deep = format!("{open}m/s{close}²");
+    assert!(unit(&deep).same_representation(&unit("m²/s²")));
+    assert!(Unit::parse(&format!("{deep})")).is_err());
+    assert!(Unit::parse(&format!("({deep}")).is_err());
+    let mut long = "m/m*".repeat(1024);
+    long.push('s');
+    assert!(unit(&long).same_representation(&unit("s")));
+    assert_eq!(unit("m^(1/33)").dimension().exponent("m"), (1, 33));
+    assert_eq!(unit("m^1000000").dimension().exponent("m"), (1_000_000, 1));
+    assert!(Unit::parse("(m^2147483647)^2").is_err());
+    let token = crate::operation::CancelToken::new();
+    let options = crate::operation::OperationOptions::default().cancellation(token.clone());
+    let result = crate::operation::run(&options, || {
+        token.cancel();
+        Unit::parse(&deep)
+    });
+    assert!(matches!(result, Err(Error::Cancelled)));
+}
+
+#[test]
+fn reviewed_names_are_exhaustive_and_safe_to_emit() {
+    let table: serde_json::Value = serde_json::from_str(include_str!("definitions.json")).unwrap();
+    for row in table["definitions"].as_object().unwrap().values() {
+        for key in ["spellings", "delta_spellings"] {
+            let Some(names) = row[key].as_array() else {
+                continue;
+            };
+            let base = unit(names[0].as_str().unwrap());
+            for spelling in names {
+                let u = unit(spelling.as_str().unwrap());
+                assert!(u.same_representation(&base), "{spelling}");
+                assert_eq!(u.family(), row["family"].as_str());
+                assert!(
+                    unit(u.canonical_expression()).same_representation(&u),
+                    "{spelling}"
+                );
+                u.format(UnitFormat::Ascii)
+                    .unwrap_or_else(|e| panic!("{spelling}: {e}"));
+            }
+        }
+    }
+    for name in table["reserved"].as_array().unwrap() {
+        assert!(Unit::parse(name.as_str().unwrap()).is_err(), "{name}");
+    }
+    for token in [
+        "degK",
+        "°K",
+        "delta_°C",
+        "ΔmK",
+        "kft",
+        "kminute",
+        "muK",
+        "mcg",
+        "hbar",
+        "pH",
+        "Kibitmeter",
+        "milliHz",
+        "kmeter",
+        "kmHg",
+        "kbyte",
+        "gal",
+        "gallon",
+    ] {
+        assert!(Unit::parse(token).is_err(), "{token}");
+    }
+    for name in [
+        "degC",
+        "degF",
+        "ΔK",
+        "delta_K",
+        "ΔdegC",
+        "delta_degF",
+        "mmHg",
+        "cmH2O",
+        "kibibyte",
+        "KiB",
+        "picohenry",
+        "hectobar",
+        "fm",
+        "femtometer",
+        "milliarcsecond",
+    ] {
+        let u = unit(name);
+        assert!(
+            unit(u.canonical_expression()).same_representation(&u),
+            "{name}"
+        );
+    }
+    let difference = unit("mK").difference().unwrap();
+    assert_eq!(difference.kind(), QuantityKind::TemperatureDifference);
+    let decoded: Unit = serde_json::from_str(&serde_json::to_string(&difference).unwrap()).unwrap();
+    assert!(decoded.same_representation(&difference));
+    assert_eq!(convert(1., "mmHg", "Pa"), 133.322_387_415);
+    assert!(!unit("mmHg").same_representation(&unit("torr")));
+}
+
+#[test]
+fn measured_constants_cancel_by_identity_only() {
+    for (name, identity) in [
+        ("m_e", "m_e"),
+        ("m_p", "m_p"),
+        ("m_n", "m_n"),
+        ("Da", "m_u"),
+        ("newtonian_constant_of_gravitation", "G"),
+        ("R_inf", "R_inf"),
+    ] {
+        let u = unit(name);
+        let (id, record, power) = u.measurements().next().unwrap();
+        assert_eq!(id, format!("CODATA-2022:{identity}"));
+        assert_eq!(power, (1, 1));
+        assert!(!record.nominal().is_empty() && !record.standard_uncertainty().is_empty());
+        assert!(u.div(&u).unwrap().measurements().next().is_none());
+    }
+    assert!(unit("Da").converter_to(&unit("kg")).is_err());
+    assert!(unit("m_e").converter_to(&unit("m_p")).is_err());
+    assert_eq!(convert(1., "hartree", "rydberg"), 2.);
+    assert!(!unit("strain").is_compatible(&unit("1")));
+    assert!(!unit("svedberg").is_compatible(&unit("s")));
+    assert!(unit("enzyme_unit").is_compatible(&unit("kat")));
+}
+
+#[test]
+fn every_admitted_prefix_product_round_trips_and_preserves_its_exact_scale() {
+    use num_rational::BigRational;
+    use num_traits::One;
+    let table: serde_json::Value = serde_json::from_str(include_str!("definitions.json")).unwrap();
+    for row in table["definitions"].as_object().unwrap().values() {
+        for (family, forms) in row["prefix_forms"].as_object().unwrap() {
+            let base = unit(row["spellings"][0].as_str().unwrap());
+            for (prefix, entry) in table["prefixes"].as_object().unwrap() {
+                if !(entry["family"] == *family
+                    || family == "column" && matches!(prefix.as_str(), "milli" | "centi"))
+                {
+                    continue;
+                }
+                let factor: BigRational = entry["scale"].as_str().unwrap().parse().unwrap();
+                let mut expected = base.0.form.clone();
+                expected
+                    .scale
+                    .multiply(&algebra::Scale::rational(factor), algebra::Power::one())
+                    .unwrap();
+                for style in ["short", "long"] {
+                    for part in entry[style].as_array().unwrap() {
+                        for tail in forms[style].as_array().unwrap() {
+                            let name =
+                                format!("{}{}", part.as_str().unwrap(), tail.as_str().unwrap());
+                            if table["prefix_exceptions"].get(&name).is_some() {
+                                continue;
+                            }
+                            let parsed = unit(&name);
+                            assert_eq!(parsed.0.form, expected, "{name}");
+                            assert!(
+                                parsed.same_representation(&unit(parsed.canonical_expression())),
+                                "{name}"
+                            );
+                            parsed
+                                .format(UnitFormat::Ascii)
+                                .unwrap_or_else(|e| panic!("{name}: {e}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

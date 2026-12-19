@@ -7,15 +7,21 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub(super) type Power = Ratio<i64>;
-pub(super) const MAX_ROOT: i64 = 32;
-const MAX_BITS: u64 = 65_536;
+// A binary64 spans 2098 binary places, from the least subnormal to the
+// high bit of MAX. The numerical kernel allows an expanded power to use
+// one complete span per significand bit, plus its rounding bit. This is a
+// per-power precision contract: neither input length nor previous operations
+// consume it. Multiplication and cancellation of represented operands are free.
+pub(super) const SPAN: u64 = (f64::MAX_EXP - f64::MIN_EXP) as u64 + f64::MANTISSA_DIGITS as u64;
+pub(super) const POWER_BITS: u64 = SPAN * (f64::MANTISSA_DIGITS as u64 + 1);
 
-// Every operation consumes two already checked powers; even the unreduced
-// numerator and denominator fit i64 before normalization.
+// Both components round-trip through the signed i32 public power syntax.
+// Symmetric range permits division to negate an exponent; two such fractions
+// can be multiplied or added without overflowing i64 before normalization.
 pub(super) fn checked(power: Power) -> Result<Power> {
-    if power.numer().unsigned_abs() > 4096 || *power.denom() > MAX_ROOT {
+    if power.numer().unsigned_abs() > i32::MAX as u64 || *power.denom() > i64::from(i32::MAX) {
         return Err(error(
-            "unit power exceeds the supported numerator or root degree",
+            "unit exponent exceeds the signed 32-bit representation",
         ));
     }
     Ok(power)
@@ -72,6 +78,44 @@ pub enum QuantityKind {
     Power,
     /// Apparent power.
     ApparentPower,
+    /// Angular momentum or action.
+    Action,
+    /// Enzyme catalytic activity.
+    CatalyticActivity,
+    /// Entropy.
+    Entropy,
+    /// Ionizing radiation exposure.
+    Exposure,
+    /// Heart beat rate.
+    HeartRate,
+    /// Mass per unit length.
+    LinearMassDensity,
+    /// Luminance.
+    Luminance,
+    /// Magnetic dipole moment.
+    MagneticMoment,
+    /// Magnetomotive force.
+    MagnetomotiveForce,
+    /// Volumetric flux through a membrane.
+    MembraneFlux,
+    /// Entropy per amount of substance.
+    MolarEntropy,
+    /// Permeability of a porous medium.
+    Permeability,
+    /// Radiant energy per area.
+    RadiantExposure,
+    /// Electric field normalized by number density.
+    ReducedElectricField,
+    /// Sedimentation coefficient.
+    SedimentationCoefficient,
+    /// Length per unit mass.
+    SpecificLength,
+    /// Relative deformation.
+    Strain,
+    /// Volume per unit time.
+    VolumeFlowRate,
+    /// Spatial frequency in inverse length.
+    Wavenumber,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -108,14 +152,14 @@ impl DimensionSignature {
     }
 }
 
-// Value = radicand^(1/degree) * pi^pi * m_u^mass. A single positive
+// Value = radicand^(1/degree) * pi^pi times unevaluated factors. A single positive
 // radicand permits exact cross-cancellation before any numerical evaluation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Scale {
     pub radicand: Q,
     pub degree: i64,
     pub pi: Power,
-    pub mass: Power,
+    pub symbols: Powers<String>,
 }
 
 impl Default for Scale {
@@ -128,11 +172,12 @@ fn bounded_pow(q: &Q, exponent: i64) -> Result<Q> {
     if q.is_one() {
         return Ok(Q::one());
     }
-    if q.numer()
-        .bits()
-        .max(q.denom().bits())
-        .saturating_mul(exponent.unsigned_abs())
-        > MAX_BITS
+    if exponent.unsigned_abs() > 1
+        && q.numer()
+            .bits()
+            .max(q.denom().bits())
+            .saturating_mul(exponent.unsigned_abs())
+            > POWER_BITS
     {
         return Err(error(
             "unit scale power exceeds the integer arithmetic budget",
@@ -147,33 +192,48 @@ impl Scale {
             radicand,
             degree: 1,
             pi: Power::zero(),
-            mass: Power::zero(),
+            symbols: Powers::default(),
         }
     }
 
     pub fn as_rational(&self) -> Option<&Q> {
-        (self.degree == 1 && self.pi.is_zero() && self.mass.is_zero()).then_some(&self.radicand)
+        (self.degree == 1 && self.pi.is_zero() && self.symbols.0.is_empty())
+            .then_some(&self.radicand)
     }
 
     pub fn multiply(&mut self, other: &Self, power: Power) -> Result<()> {
-        self.pi = checked(self.pi + other.pi * power)?;
-        self.mass = checked(self.mass + other.mass * power)?;
+        self.pi = checked(self.pi + checked(other.pi * power)?)?;
+        for (identity, &p) in &other.symbols.0 {
+            self.symbols.add(identity.clone(), checked(p * power)?)?;
+        }
         if other.radicand.is_one() || power.is_zero() {
             return Ok(());
         }
-        let exponent = power / other.degree;
+        let exponent = checked(power / other.degree)?;
         let ratio = Power::new(self.degree, *exponent.denom());
         let degree = self.degree * ratio.denom();
-        if degree > MAX_ROOT * MAX_ROOT {
-            return Err(error("combined root degree exceeds arithmetic budget"));
+        if degree > i64::from(i32::MAX) {
+            return Err(error(
+                "combined root degree exceeds signed 32-bit representation",
+            ));
         }
         let mut q = bounded_pow(&self.radicand, *ratio.denom())?
             * bounded_pow(&other.radicand, ratio.numer() * exponent.numer())?;
-        if q.numer().bits().max(q.denom().bits()) > MAX_BITS {
-            return Err(error("unit scale exceeds arithmetic budget"));
-        }
-        let mut degree = degree;
-        for prime in [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31] {
+        let mut degree = if q.is_one() { 1 } else { degree };
+        let mut prime = 2_i64;
+        let mut remaining = degree;
+        while remaining > 1 {
+            crate::operation::check()?;
+            if prime * prime > remaining {
+                prime = remaining;
+            }
+            if remaining % prime != 0 {
+                prime += 1;
+                continue;
+            }
+            while remaining % prime == 0 {
+                remaining /= prime;
+            }
             while degree % prime == 0 {
                 let n = u32::try_from(prime).expect("small positive prime");
                 let a = q.numer().nth_root(n);
@@ -184,9 +244,7 @@ impl Scale {
                 q = Q::new_raw(a, b);
                 degree /= prime;
             }
-        }
-        if degree > MAX_ROOT {
-            return Err(error("combined root degree exceeds 32"));
+            prime += 1;
         }
         self.radicand = q;
         self.degree = degree;
@@ -240,11 +298,11 @@ impl Form {
             ));
         }
         for (key, &p) in &other.dimension.0 .0 {
-            self.dimension.0.add(key.clone(), p * power)?;
+            self.dimension.0.add(key.clone(), checked(p * power)?)?;
         }
         for (&key, &p) in &other.kinds.0 {
             if key != QuantityKind::Temperature {
-                self.kinds.add(key, p * power)?;
+                self.kinds.add(key, checked(p * power)?)?;
             }
         }
         self.scale.multiply(&other.scale, power)
@@ -253,15 +311,7 @@ impl Form {
 
 impl QuantityKind {
     pub(super) fn matches(self, dimension: &DimensionSignature) -> bool {
-        let bases: &[(&str, i64)] = match self {
-            Self::Temperature | Self::TemperatureDifference => &[("K", 1)],
-            Self::Frequency | Self::Activity => &[("s", -1)],
-            Self::Energy | Self::Torque => &[("kg", 1), ("m", 2), ("s", -2)],
-            Self::Power | Self::ApparentPower => &[("kg", 1), ("m", 2), ("s", -3)],
-            Self::AbsorbedDose | Self::EquivalentDose => &[("m", 2), ("s", -2)],
-            Self::Ordinary => return false,
-        };
-        dimension.iter().eq(bases.iter().map(|&(k, p)| (k, (p, 1))))
+        super::catalog::matches_kind(self, dimension)
     }
 }
 

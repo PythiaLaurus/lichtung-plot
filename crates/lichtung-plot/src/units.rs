@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 pub use algebra::{DimensionSignature, QuantityKind, UnitPower};
+pub use catalog::Measurement;
 pub use convert::{Converter, Equivalency};
 pub use registry::UnitRegistry;
 pub use target::{IntoUnitTarget, UnitTarget, UnitTargetDomain};
@@ -105,6 +106,35 @@ impl Unit {
     pub fn dimension(&self) -> &DimensionSignature {
         &self.0.form.dimension
     }
+    /// Reviewed family of a single built-in atom, independent of its prefix.
+    /// Compound expressions have no inferred family.
+    pub fn family(&self) -> Option<&str> {
+        match self.0.terms.as_slice() {
+            [term] if term.power.is_one() && !term.atom.custom => term.atom.family(),
+            _ => None,
+        }
+    }
+    /// All unevaluated measurement or convention identities and their powers.
+    /// An identity can cancel only against an exact match.
+    pub fn symbolic_factors(&self) -> impl Iterator<Item = (&str, (i64, i64))> + '_ {
+        self.0
+            .form
+            .scale
+            .symbols
+            .0
+            .iter()
+            .map(|(id, &p)| (id.as_str(), p.into()))
+    }
+    /// Uncancelled CODATA identities, metadata and exact rational exponents.
+    pub fn measurements(&self) -> impl Iterator<Item = (&str, &Measurement, (i64, i64))> + '_ {
+        self.0
+            .form
+            .scale
+            .symbols
+            .0
+            .iter()
+            .filter_map(|(id, &p)| Some((id.as_str(), catalog::measurement(id)?, p.into())))
+    }
     /// Named quantity restriction for a simple measurement.
     pub fn kind(&self) -> QuantityKind {
         self.0.form.kind()
@@ -114,6 +144,9 @@ impl Unit {
     pub fn with_kind(mut self, kind: QuantityKind) -> Result<Self> {
         if kind == self.kind() {
             return Ok(self);
+        }
+        if kind == QuantityKind::TemperatureDifference && self.kind() == QuantityKind::Temperature {
+            return self.difference();
         }
         if !kind.matches(self.dimension())
             || !self.0.form.kinds.0.is_empty()
@@ -177,11 +210,27 @@ impl Unit {
         if self.kind() != QuantityKind::Temperature {
             return Ok(self.clone());
         }
-        let atom = self.0.terms[0].atom.clone().difference()?;
-        self.0.declaration.registry()?.parse(&atom.scientific())
+        let mut atom = self.0.terms[0].atom.clone();
+        atom.delta = true;
+        if let Some(delta) = atom.delta_name() {
+            return Self::parse(delta);
+        }
+        // Prefixed kelvins have no admitted delta token. Keep the original
+        // expression with an explicit difference role in the declaration.
+        let mut result = self.clone();
+        let data = Arc::make_mut(&mut result.0);
+        data.declaration.kind = Some(QuantityKind::TemperatureDifference);
+        data.form.kinds.0.clear();
+        Ok(result)
+    }
+    fn restricted(&self) -> bool {
+        self.0
+            .declaration
+            .kind
+            .is_some_and(|k| k != QuantityKind::TemperatureDifference)
     }
     fn compound(&self, other: &Self, op: char) -> Result<Self> {
-        if self.0.declaration.kind.is_some() || other.0.declaration.kind.is_some() {
+        if self.restricted() || other.restricted() {
             return Err(error(
                 "define a named unit before compounding an explicitly restricted kind",
             ));
@@ -210,7 +259,7 @@ impl Unit {
         if power.is_one() {
             return Ok(self.clone());
         }
-        if self.0.declaration.kind.is_some() {
+        if self.restricted() {
             return Err(error(
                 "define a named unit before exponentiating an explicitly restricted kind",
             ));

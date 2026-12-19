@@ -113,10 +113,11 @@ impl Converter {
         };
         scale.multiply(&a.scale, if reciprocal { (-1).into() } else { 1.into() })?;
         scale = scale.quotient(&b.scale)?;
-        if !scale.mass.is_zero() {
-            return Err(error(
-                "conversion needs an explicit nominal atomic mass convention",
-            ));
+        if !scale.symbols.0.is_empty() {
+            return Err(error(format!(
+                "uncancelled symbolic factors {:?} have no approved numerical evaluation",
+                scale.symbols.0.keys()
+            )));
         }
         let offset = if a.offset == b.offset {
             Q::zero()
@@ -184,6 +185,7 @@ impl Converter {
     /// Convert a finite binary64 measurement, rounding only the final result.
     pub fn convert(&self, value: f64) -> Result<f64> {
         let apply = || {
+            crate::operation::check()?;
             if !value.is_finite() {
                 return Err(error("unit conversion requires a finite input"));
             }
@@ -197,8 +199,8 @@ impl Converter {
             self.evaluate(Q::from_float(value).expect("finite measurement"))
         };
         apply().map_err(|e| {
-            error(format!(
-                "{value} {} to {}: {e}",
+            e.with_prefix(&format!(
+                "{value} {} to {}",
                 self.source().expression(),
                 self.target().expression()
             ))

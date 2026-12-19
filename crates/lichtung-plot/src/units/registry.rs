@@ -88,7 +88,7 @@ impl UnitRegistry {
     /// Resolve a declaration with exactly the selected syntax.
     pub fn parse_with(&self, expression: &str, syntax: UnitSyntax) -> Result<Unit> {
         let (terms, form) = parser::parse(self, expression, syntax)
-            .map_err(|e| error(format!("unit {expression:?}: {e}")))?;
+            .map_err(|e| e.with_prefix(&format!("unit {expression:?}")))?;
         let mut used = BTreeSet::new();
         for term in &terms {
             if term.atom.custom {
@@ -104,7 +104,7 @@ impl UnitRegistry {
         let scope = self.snapshot(Some(&used));
         let canonical = parser::format_terms(&terms, UnitFormat::Unicode)?;
         let declaration = Declaration {
-            expression: expression.into(),
+            expression: crate::data::source::copy_source_string(expression)?,
             syntax,
             kind: None,
             scope,
@@ -133,8 +133,12 @@ impl UnitRegistry {
         let Quantity { value, unit } = quantity;
         let mut registry = self.merged(&unit.0.declaration)?;
         let definition = Definition {
-            name: name.into(),
-            aliases: aliases.iter().map(|s| (*s).into()).collect(),
+            name: crate::data::source::copy_source_string(name)?,
+            aliases: crate::data::source::collect_source(
+                aliases
+                    .iter()
+                    .map(|s| crate::data::source::copy_source_string(s)),
+            )?,
             prefixes,
             magnitude_bits: value.to_bits(),
             expression: unit.canonical_expression().into(),
@@ -166,13 +170,10 @@ impl UnitRegistry {
     }
 
     fn insert(&mut self, definition: Definition) -> Result<()> {
-        if self.0.len() >= 128 || definition.aliases.len() > 16 {
-            return Err(error("unit definition or alias limit exceeded"));
-        }
         let mut spellings = BTreeSet::new();
         for name in std::iter::once(&definition.name).chain(&definition.aliases) {
-            if name.len() > 64
-                || !name.starts_with(|c: char| c.is_ascii_alphabetic())
+            crate::operation::check()?;
+            if !name.starts_with(|c: char| c.is_ascii_alphabetic())
                 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
                 || name.starts_with("delta_")
                 || matches!(
@@ -183,7 +184,10 @@ impl UnitRegistry {
                 return Err(error(format!("invalid or reserved unit name {name:?}")));
             }
             let mut check = |s: String| -> Result<()> {
-                if self.atom(&s, UnitSyntax::Scientific).is_ok() || !spellings.insert(s.clone()) {
+                if catalog::blocked(&s)
+                    || self.atom(&s, UnitSyntax::Scientific).is_ok()
+                    || !spellings.insert(s.clone())
+                {
                     return Err(error(format!("ambiguous unit name {s:?}")));
                 }
                 Ok(())
@@ -231,7 +235,9 @@ impl UnitRegistry {
             .iter()
             .map(|d| d.name.clone())
             .collect();
-        Arc::make_mut(&mut self.0).push(Entry {
+        let entries = Arc::make_mut(&mut self.0);
+        crate::data::source::reserve_source(entries, 1)?;
+        entries.push(Entry {
             definition,
             atom,
             dependencies,

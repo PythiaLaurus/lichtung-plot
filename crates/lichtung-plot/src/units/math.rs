@@ -1,7 +1,7 @@
 //! Directed bounds for positive algebraic factors and pi. Each endpoint
 //! remains rational until the existing binary64 nearest-even conversion.
 use super::{
-    algebra::{Power, Scale},
+    algebra::{Power, Scale, POWER_BITS, SPAN},
     error, Result,
 };
 use crate::numeric::binary::signed_ratio;
@@ -20,7 +20,11 @@ pub(super) fn rounded(q: &Q) -> Result<f64> {
 }
 
 pub(super) fn certify(mut enclose: impl FnMut(usize) -> Result<Bounds>) -> Result<f64> {
-    for bits in [96, 192, 384, 768, 1536, 3072] {
+    // Double from a guard-word above the target significand through the
+    // full binary64 span plus a second span for affine cancellation.
+    let mut bits = (f64::MANTISSA_DIGITS as usize).next_power_of_two() * 2;
+    while bits as u64 <= 2 * SPAN {
+        crate::operation::check()?;
         let (lo, hi) = enclose(bits)?;
         if lo == hi {
             return rounded(&lo);
@@ -30,6 +34,7 @@ pub(super) fn certify(mut enclose: impl FnMut(usize) -> Result<Bounds>) -> Resul
                 return Ok(a);
             }
         }
+        bits *= 2;
     }
     Err(error(
         "unit conversion cannot certify a finite representable result within the precision budget",
@@ -77,15 +82,19 @@ fn root(q: &Q, n: i64, bits: usize) -> Result<Bounds> {
     let degree = usize::try_from(n).map_err(|_| error("invalid root degree"))?;
     let shift =
         bits + usize::try_from(q.denom().bits()).map_err(|_| error("oversized radicand"))? / degree;
-    let floor = ((q.numer() << (shift * degree)) / q.denom())
-        .nth_root(u32::try_from(n).expect("checked root"));
+    let expanded = shift
+        .checked_mul(degree)
+        .filter(|&n| n as u64 <= POWER_BITS)
+        .ok_or_else(|| error("root precision exceeds the expanded power representation"))?;
+    let floor =
+        ((q.numer() << expanded) / q.denom()).nth_root(u32::try_from(n).expect("checked root"));
     let unit = BigInt::one() << shift;
     Ok((Q::new(floor.clone(), unit.clone()), Q::new(floor + 1, unit)))
 }
 
 fn power((low, high): Bounds, exponent: Power, bits: usize) -> Result<Bounds> {
     let p = i32::try_from(*exponent.numer()).expect("checked exponent");
-    if p.unsigned_abs() as usize * (bits + 16) > 131_072 {
+    if u64::from(p.unsigned_abs()) * (bits as u64 + 16) > POWER_BITS {
         return Err(error("symbolic power exceeds precision budget"));
     }
     let (a, b) = if p < 0 { (high, low) } else { (low, high) };
@@ -97,10 +106,8 @@ fn power((low, high): Bounds, exponent: Power, bits: usize) -> Result<Bounds> {
 
 impl Scale {
     pub fn bounds(&self, bits: usize) -> Result<Bounds> {
-        if !self.mass.is_zero() {
-            return Err(error(
-                "uncancelled measured atomic mass requires a nominal-value convention",
-            ));
+        if !self.symbols.0.is_empty() {
+            return Err(error("uncancelled symbolic unit factors"));
         }
         let (mut low, mut high) = root(&self.radicand, self.degree, bits)?;
         if !self.pi.is_zero() {

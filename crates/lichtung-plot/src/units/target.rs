@@ -1,5 +1,5 @@
 //! Target resolution operates on physical values before any text formatting.
-use super::{catalog, error, parser, IntoUnit, QuantityKind, Result, Unit, UnitFormat};
+use super::{error, parser, IntoUnit, QuantityKind, Result, Unit, UnitFormat};
 use serde::{Deserialize, Serialize};
 
 /// Which physical domain supplies the automatic scale selection.
@@ -71,32 +71,71 @@ impl UnitTarget {
         if size == 0.
             || source.kind() == QuantityKind::Temperature
             || source.0.declaration.kind.is_some()
+            || source.symbolic_factors().next().is_some()
+            || source.0.terms.iter().any(|t| t.atom.custom)
         {
             return Ok(source.clone());
         }
         let mut terms = source.0.terms.clone();
-        let Some(index) = terms
-            .iter()
-            .position(|t| t.atom.prefixable && *t.power.numer() != 0)
-        else {
+        let Some(index) = terms.iter().position(|t| {
+            t.atom.prefixable
+                && *t.power.numer() != 0
+                && matches!(
+                    t.atom.base.as_str(),
+                    "m" | "g"
+                        | "s"
+                        | "A"
+                        | "cd"
+                        | "mol"
+                        | "rad"
+                        | "sr"
+                        | "Hz"
+                        | "N"
+                        | "Pa"
+                        | "J"
+                        | "W"
+                        | "C"
+                        | "V"
+                        | "F"
+                        | "Ω"
+                        | "S"
+                        | "Wb"
+                        | "T"
+                        | "H"
+                        | "lm"
+                        | "lx"
+                        | "Bq"
+                        | "Gy"
+                        | "Sv"
+                        | "kat"
+                        | "L"
+                        | "eV"
+                        | "Wh"
+                        | "VA"
+                        | "bit"
+                        | "B"
+                )
+        }) else {
             return Ok(source.clone());
         };
         let registry = source.0.declaration.registry()?;
         let mut best = None;
-        for symbol in
-            std::iter::once("").chain(catalog::prefixes().filter_map(|(name, symbol, _)| {
-                (name == symbol
-                    && !matches!(name, "c" | "d" | "da" | "h")
-                    && !symbol.ends_with('i'))
-                .then_some(symbol)
-            }))
-        {
+        // Automatic choices are separate from parsing: only decimal
+        // engineering steps on the listed scientific atoms. Each candidate
+        // still has to resolve to the requested atom under the same profile.
+        for symbol in [
+            "q", "r", "y", "z", "a", "f", "p", "n", "µ", "m", "", "k", "M", "G", "T", "P", "E",
+            "Z", "Y", "R", "Q",
+        ] {
+            crate::operation::check()?;
             terms[index].atom.prefix = symbol.into();
             let spelling = parser::format_terms(&terms, UnitFormat::Unicode)?;
             let Ok(candidate) = registry.parse(&spelling) else {
                 continue;
             };
-            if candidate.0.terms[index].atom.base != terms[index].atom.base {
+            if candidate.0.terms.get(index).is_none_or(|term| {
+                term.atom.base != terms[index].atom.base || term.atom.prefix != symbol
+            }) {
                 continue;
             }
             let Ok(convert) = source.converter_to(&candidate) else {
@@ -114,6 +153,7 @@ impl UnitTarget {
                 best = Some((score, candidate));
             }
         }
+        crate::operation::check()?;
         Ok(best.map_or_else(|| source.clone(), |(_, unit)| unit))
     }
 }
