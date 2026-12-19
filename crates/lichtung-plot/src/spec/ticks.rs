@@ -137,8 +137,9 @@ impl TickGeneration {
         &mut self,
         from: &crate::units::Unit,
         to: &crate::units::Unit,
+        relation: Option<crate::units::Equivalency>,
     ) -> Result<()> {
-        let points = from.converter_to(to)?;
+        let points = from.converter_in(to, relation)?;
         match &mut self.primary {
             Primary::Interval {
                 step,
@@ -146,7 +147,12 @@ impl TickGeneration {
                 space: TickSpace::Data,
                 ..
             } => {
-                let differences = from.difference()?.converter_to(&to.difference()?)?;
+                if !points.is_affine() {
+                    return Err(Error::Data("a nonlinear conversion cannot preserve a constant tick interval; set ticks in target units".into()));
+                }
+                let differences = from
+                    .difference()?
+                    .converter_in(&to.difference()?, relation)?;
                 *step = differences.convert(*step)?;
                 *origin = points.convert(*origin)?;
                 if *step <= 0.0 {
