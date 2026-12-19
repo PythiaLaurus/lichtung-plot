@@ -267,7 +267,8 @@ pub(crate) fn check_plot_with_axes(
             )?;
         }
     }
-    if !axes.is_empty()
+    if !source.legend_content_spec().is_auto()
+        || !axes.is_empty()
         || registry
             .panels
             .iter()

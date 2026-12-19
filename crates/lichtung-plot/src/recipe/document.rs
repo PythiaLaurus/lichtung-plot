@@ -685,40 +685,12 @@ fn rebase_plot_assets(item: &mut Item, base: &Path) -> Result<()> {
     Ok(())
 }
 
-fn rebase_guide_assets(item: &mut Item, base: &Path) -> Result<()> {
-    for name in ["groups", "entries", "symbol"] {
-        if let Some(items) = item
-            .as_table_like_mut()
-            .and_then(|fields| fields.get_mut(name))
-        {
-            for index in 0..array_count(items)? {
-                crate::operation::check()?;
-                let entry = &mut items[index];
-                if name == "symbol" {
-                    if let Some(asset) = entry
-                        .as_table_like_mut()
-                        .and_then(|fields| fields.get_mut("asset"))
-                    {
-                        rebase_asset_string(asset, base)?;
-                    }
-                } else {
-                    rebase_guide_assets(entry, base)?;
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
 fn rebase_content_assets(item: &mut Item, base: &Path) -> Result<()> {
     let fields = item
         .as_table_like_mut()
         .ok_or_else(|| invalid("expected a content declaration"))?;
     if let Some(asset) = fields.get_mut("asset") {
         rebase_asset_string(asset, base)?;
-    }
-    if let Some(guide) = fields.get_mut("guide") {
-        rebase_guide_assets(guide, base)?;
     }
     if let Some(element) = fields.get_mut("element") {
         rebase_element_assets(element, base)?;
@@ -754,10 +726,10 @@ fn rebase_panel_assets(item: &mut Item, base: &Path) -> Result<()> {
     Ok(())
 }
 
-// Recipes have already been validated. Visit run trees in the authored
-// document (including unused definitions), without expanding use sites,
-// interpreting strings, or treating names in binding dictionaries as runs.
-fn rebase_formula_assets(item: &mut Item, base: &Path, in_runs: bool) -> Result<()> {
+// Visit inline graphics in the validated declarations, including unused
+// definitions. Legend symbols occur in both standalone guides and nested
+// content edits. Only a symbol part of kind "image" owns an asset path.
+fn rebase_graphic_assets(item: &mut Item, base: &Path, in_runs: bool) -> Result<()> {
     crate::operation::check()?;
     if let Some(fields) = item.as_table_like_mut() {
         if in_runs {
@@ -767,20 +739,32 @@ fn rebase_formula_assets(item: &mut Item, base: &Path, in_runs: bool) -> Result<
             }
         }
         for (key, child) in fields.iter_mut() {
-            let runs = in_runs
-                || (key.get() == "runs" && (child.is_array() || child.is_array_of_tables()));
-            rebase_formula_assets(child, base, runs)?;
+            let list = child.is_array() || child.is_array_of_tables();
+            if key.get() == "symbol" && list {
+                for index in 0..array_count(child)? {
+                    crate::operation::check()?;
+                    let part = &mut child[index];
+                    if part.get("kind").and_then(Item::as_str) == Some("image") {
+                        if let Some(asset) = part.get_mut("asset") {
+                            rebase_asset_string(asset, base)?;
+                        }
+                    }
+                }
+                continue;
+            }
+            let runs = in_runs || (key.get() == "runs" && list);
+            rebase_graphic_assets(child, base, runs)?;
         }
     } else if item.is_array() || item.is_array_of_tables() {
         for index in 0..array_count(item)? {
-            rebase_formula_assets(&mut item[index], base, in_runs)?;
+            rebase_graphic_assets(&mut item[index], base, in_runs)?;
         }
     }
     Ok(())
 }
 
 fn rebase_document_assets(document: &mut DocumentMut, base: &Path) -> Result<()> {
-    rebase_formula_assets(document.as_item_mut(), base, false)?;
+    rebase_graphic_assets(document.as_item_mut(), base, false)?;
     if let Some(output) = document.get_mut("output") {
         super::run::rebase_output(output, base)?;
     }
