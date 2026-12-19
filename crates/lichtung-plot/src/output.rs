@@ -17,7 +17,8 @@ pub use device::{
     PublicationDevice, PublicationJob,
 };
 pub use format::{
-    BmpOptions, Format, Graphics, PpmOptions, PpmTransfer, SgiCompression, SgiOptions,
+    BmpOptions, DocumentMetadata, Format, Graphics, PdfOptions, PpmOptions, PpmTransfer,
+    SgiCompression, SgiOptions,
 };
 pub(crate) use page::capture::{Command, Commands};
 pub use page::{

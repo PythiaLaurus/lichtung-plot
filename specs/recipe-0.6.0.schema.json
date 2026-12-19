@@ -7613,6 +7613,65 @@
       "required": [],
       "type": "object"
     },
+    "DocumentMetadata": {
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "$ref": "#/$defs/String"
+        },
+        "creation_time": {
+          "additionalProperties": false,
+          "properties": {
+            "fold": {
+              "$ref": "#/$defs/Option_u32"
+            },
+            "offset_seconds": {
+              "$ref": "#/$defs/Option_i32"
+            },
+            "timestamp": {
+              "$ref": "#/$defs/String"
+            },
+            "timezone": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/String"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "offset_seconds": {
+                      "$ref": "#/$defs/i32"
+                    }
+                  },
+                  "required": [
+                    "offset_seconds"
+                  ],
+                  "type": "object"
+                }
+              ]
+            }
+          },
+          "required": [
+            "timestamp"
+          ],
+          "type": "object"
+        },
+        "creator": {
+          "$ref": "#/$defs/String"
+        },
+        "keywords": {
+          "$ref": "#/$defs/Vec_String"
+        },
+        "subject": {
+          "$ref": "#/$defs/String"
+        },
+        "title": {
+          "$ref": "#/$defs/String"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
     "DomainUse": {
       "enum": [
         "include",
@@ -13206,6 +13265,9 @@
             },
             "matte": {
               "$ref": "#/$defs/Option_OpaqueColor"
+            },
+            "metadata": {
+              "$ref": "#/$defs/DocumentMetadata"
             },
             "pad": {
               "$ref": "#/$defs/Padding"

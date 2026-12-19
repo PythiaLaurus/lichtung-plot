@@ -1,0 +1,108 @@
+//! Explicit, call-local document properties.
+use super::{ExportRegion, Format, Graphics, OpaqueColor};
+use crate::{data::Timestamp, Error, Result};
+
+/// Author-supplied description of one document. Unset properties stay absent.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DocumentMetadata {
+    /// Document title, independent of the plotted title.
+    pub title: Option<String>,
+    /// Author or organization.
+    pub author: Option<String>,
+    /// Description of the document's subject.
+    pub subject: Option<String>,
+    /// Keywords in the supplied order.
+    pub keywords: Vec<String>,
+    /// Application or workflow that created the document.
+    pub creator: Option<String>,
+    /// Exact creation instant. PDF stores whole seconds in UTC.
+    pub creation_time: Option<Timestamp>,
+}
+
+impl DocumentMetadata {
+    pub(in crate::output) fn validate(&self) -> Result<()> {
+        use chrono::{DateTime, Datelike, Utc};
+        if let Some(time) = &self.creation_time {
+            if time.nanos() != 0
+                || !DateTime::<Utc>::from_timestamp(time.seconds(), 0)
+                    .is_some_and(|date| (1..=9999).contains(&date.year()))
+            {
+                return Err(Error::Data(
+                    "PDF creation_time requires whole seconds and UTC year 0001 through 9999"
+                        .into(),
+                ));
+            }
+        }
+        for (key, value) in [
+            ("title", &self.title),
+            ("author", &self.author),
+            ("subject", &self.subject),
+            ("creator", &self.creator),
+        ]
+        .into_iter()
+        .filter_map(|(key, v)| v.as_ref().map(|text| (key, text)))
+        .chain(self.keywords.iter().map(|text| ("keywords", text)))
+        {
+            if value.chars().any(|c| !matches!(c, '\t'|'\n'|'\r'|' '..='\u{d7ff}'|'\u{e000}'..='\u{fffd}'|'\u{10000}'..='\u{10ffff}')) {
+                return Err(Error::Data(format!("PDF metadata {key} contains a character unavailable in XML").into()));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// PDF settings for a single figure or a complete document.
+#[must_use]
+#[derive(Clone, Debug, PartialEq)]
+pub struct PdfOptions(Format);
+
+impl Default for PdfOptions {
+    fn default() -> Self {
+        Self(Format::pdf())
+    }
+}
+
+impl PdfOptions {
+    /// Attach properties to this document only.
+    pub fn metadata(mut self, metadata: DocumentMetadata) -> Self {
+        self.0 = self.0.metadata(metadata);
+        self
+    }
+    /// Select mixed or strictly vector output.
+    pub fn graphics(mut self, graphics: Graphics) -> Self {
+        self.0 = self.0.graphics(graphics);
+        self
+    }
+    /// Select the resolution of locally sampled graphics.
+    pub fn raster_dpi(mut self, dpi: f64) -> Self {
+        self.0 = self.0.raster_dpi(dpi);
+        self
+    }
+    /// Select the publication frame.
+    pub fn region(mut self, region: ExportRegion) -> Self {
+        self.0 = self.0.region(region);
+        self
+    }
+    /// Suppress structural paper.
+    pub fn transparent(mut self, transparent: bool) -> Self {
+        self.0 = self.0.transparent(transparent);
+        self
+    }
+    /// Place an opaque background under the output.
+    pub fn matte(mut self, matte: OpaqueColor) -> Self {
+        self.0 = self.0.matte(matte);
+        self
+    }
+}
+
+impl From<PdfOptions> for Format {
+    fn from(options: PdfOptions) -> Self {
+        options.0
+    }
+}
+
+impl From<PdfOptions> for crate::output::Publication<'_> {
+    fn from(options: PdfOptions) -> Self {
+        Self::Format(options.0)
+    }
+}

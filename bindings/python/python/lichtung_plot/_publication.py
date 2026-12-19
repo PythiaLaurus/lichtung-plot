@@ -8,12 +8,26 @@ from . import _native
 
 if TYPE_CHECKING:
     from ._owners import PathInput
-    from .output import BinaryWriter, FormatName, PublicationDevice
+    from ._native import Color, DocumentMetadata, OpaqueColor, Output
+    from .operation import CancelToken
+    from .output import BinaryWriter, FormatName, Graphics, Padding, PublicationDevice, RegionInput
 
 
 class _SinglePublication:
     __slots__ = ()
     _owner: _native._PlotOwner | _native._FacetedOwner | _native._CanvasOwner
+
+    def pdf(
+        self, path: PathInput, *, metadata: DocumentMetadata | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> Output:
+        """Write a PDF with outlined glyphs and return the frozen figure."""
+        return self.save_with(path, "pdf", metadata=metadata, graphics=graphics, raster_dpi=raster_dpi,
+                              region=region, pad=pad, transparent=transparent,
+                              matte=matte, cancel=cancel)
 
     def save_with(
         self, path: PathInput, format: FormatName | PublicationDevice, **options: object,

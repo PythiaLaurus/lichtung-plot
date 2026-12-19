@@ -3310,6 +3310,11 @@ BMP takes `bit_depth` (24 or 32). PPM takes `encoding` (`p3` or `p6`),
 `transfer` (`bt709` or `srgb`) and `maxval` (1 through 65535).
 SGI takes `compression` (`none` or `rle`).
 
+For PDF, `output.image_options.metadata` accepts optional strings `title`,
+`author`, `subject` and `creator`, an array of `keywords` and an optional
+`creation_time` using the existing exact timestamp record. These properties
+belong to the output declaration. Layout requests do not publish them.
+
 Region declarations use `region="tight"`, a four-field CSS rectangle,
 a semantic rectangle reference, or a structured region with
 `kind="full"`, `"rect"` (and `target`), or `"tight"`. Tight regions may

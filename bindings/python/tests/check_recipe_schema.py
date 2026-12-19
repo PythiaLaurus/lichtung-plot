@@ -511,6 +511,8 @@ use="second"
          False, False, False),
         ("wrong-bmp-depth", NAMED + LINE + '[output.image_options]\ndevice="bmp"\nbit_depth=16\n',
          False, False, False),
+        ("pdf-properties", NAMED + LINE.replace('y="rain"', 'y="rain_mm"') + '[output]\naction="image"\nimage="result.pdf"\n[output.image_options.metadata]\ntitle="温度"\nkeywords=["first, second", "third"]\ncreation_time={timestamp="2026-01-02T03:04:05Z"}\n',
+         True, True, True),
         ("mixed-pdf", NAMED + LINE.replace('y="rain"', 'y="rain_mm"') + '[output]\naction="image"\nimage="result.pdf"\nimage_options={graphics="mixed",raster_dpi=192}\n',
          True, True, True),
         ("strict-dpi-conflict", NAMED + LINE + '[output.image_options]\ndevice="pdf"\ngraphics="vector_only"\nraster_dpi=192\n',

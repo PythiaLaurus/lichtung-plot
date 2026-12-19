@@ -892,6 +892,29 @@ the four color and alpha planes in a single SGI file. These three formats
 start at source size. Use `width`, `height` or `scale` to resample.
 BMP also accepts `dpi` to record print density.
 
+### Describe a PDF in a document library
+
+Use `DocumentMetadata` to give the file a searchable title and author.
+The label printed on the figure can stay short. A single figure and an
+entire book accept the same properties:
+
+```python
+from lichtung_plot import line
+from lichtung_plot.output import DocumentMetadata, Pages
+
+spring = line(x=[1, 2, 3], y=[8, 11, 14]).title("Spring")
+autumn = line(x=[1, 2, 3], y=[15, 12, 9]).title("Autumn")
+details = DocumentMetadata(
+    title="River temperature by season (°C)",
+    author="Field team",
+    keywords=["river", "temperature"],
+)
+Pages([spring, autumn]).pdf("seasons", metadata=details)
+```
+
+The file has no creation date unless you supply `creation_time` as a
+`lichtung_plot.data.Timestamp` with whole-second precision.
+
 ### Position content on a finished figure
 
 When adding a `composition.Placement`, distinguish **where it goes** from

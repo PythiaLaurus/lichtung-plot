@@ -382,3 +382,33 @@ fn vector_only_checks_interpolated_values_even_when_the_preview_is_clear() -> Re
     assert_eq!(stream, b"prior");
     Ok(())
 }
+
+#[test]
+fn pdf_document_properties_survive_recipe_encoding_and_reject_fractional_instants() -> Result<()> {
+    use crate::{
+        data::Timestamp,
+        output::{DocumentMetadata, PdfOptions},
+        recipe::codec::{Codec, Encode},
+    };
+    let time = Timestamp::from_unix(1_700_000_000, 0)?;
+    let mut meta = DocumentMetadata {
+        title: Some("月 • α".into()),
+        keywords: vec!["a,b".into(), "c".into()],
+        creation_time: Some(time),
+        ..DocumentMetadata::default()
+    };
+    let format = Format::from(PdfOptions::default().metadata(meta.clone()));
+    assert_eq!(Format::decode(&format.encode().into(), None)?, format);
+    let out = Drawing::new().size(32, 32).render()?;
+    let pdf = out.encode(format)?;
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains("/CreationDate (D:20231114221320Z)"));
+    assert!(text.contains("月 • α"));
+    meta.creation_time = Some(Timestamp::from_unix(1, 1)?);
+    let mut stream = Vec::new();
+    assert!(out
+        .write_to(&mut stream, Format::pdf().metadata(meta))
+        .is_err());
+    assert!(stream.is_empty());
+    Ok(())
+}

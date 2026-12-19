@@ -155,7 +155,7 @@ pub(crate) fn instant_schema(ctx: &mut Schema) -> serde_json::Value {
     grammar::record(ctx, INSTANT_FIELDS)
 }
 
-fn decode_instant(item: &Item) -> Result<RawKey> {
+pub(crate) fn decode_instant(item: &Item) -> Result<Timestamp> {
     let fields = grammar::record_fields(item, INSTANT_FIELDS)?;
     let text: String = field(fields, "timestamp", None)?;
     let parsed = DateTime::parse_from_rfc3339(&text)
@@ -190,7 +190,6 @@ fn decode_instant(item: &Item) -> Result<RawKey> {
         offset,
         fold,
     )
-    .map(RawKey::Instant)
 }
 
 choice!(IntervalClosed {Left=>"left",Right=>"right",Both=>"both",Neither=>"neither"});
@@ -290,7 +289,7 @@ impl Codec for RawKey {
             return UnavailableKey::new("recipe key is still required").map(Self::Unavailable);
         }
         if fields.contains_key("timestamp") {
-            return decode_instant(item);
+            return decode_instant(item).map(RawKey::Instant);
         }
         let fields = grammar::record_fields(item, RAW_TAG_FIELDS)?;
         if fields.len() != 1 {

@@ -22,7 +22,7 @@ from lichtung_plot.guides import (
     LegendRef, LegendSymbol,
 )
 from lichtung_plot.operation import CancelToken
-from lichtung_plot.output import Pages, PathVerb, PixelBuffer, PublicationItem, PublicationPage
+from lichtung_plot.output import DocumentMetadata, Pages, PathVerb, PixelBuffer, PublicationItem, PublicationPage
 from lichtung_plot.scales import AlphaMapping, ColorDomain, ContinuousColorScale, ScaleChannel, ScaleRef
 from lichtung_plot.plots import Bar, Heatmap, HeatmapNullRowAnnotation, Line, Raincloud, Scatter, Table, Waterfall, WaterfallLabels
 from lichtung_plot.style import ArrowStyle, Paint, Stroke
@@ -1009,7 +1009,10 @@ def owner_contract(destination: str) -> None:
     assert_type(canvas.svg(destination, graphics="mixed", raster_dpi=192), Output)
     assert_type(composite.encode("pdf", raster_dpi=192), bytes)
     book = Pages([plot, output, composite, canvas])
-    assert_type(book.encode("pdf", graphics="mixed"), bytes)
+    meta = DocumentMetadata(title="Run 12", keywords=["rain", "soil"], creation_time=Timestamp.from_unix(1))
+    assert_type(book.encode("pdf", graphics="mixed", metadata=meta), bytes)
+    assert_type(plot.pdf(destination, metadata=meta), Output)
+    output.encode("svg", metadata=meta)  # type: ignore[call-overload]
     assert_type(book.write_to(BytesIO(), "pdf"), None)
     assert_type(book.pdf(destination), None)
     book.encode("png")  # type: ignore[call-overload]

@@ -1346,17 +1346,6 @@ class Plot(_Handle):
         """Freeze the figure and retain its scientific values from the same preparation."""
         return self._owner.render_with_results(cancel=cancel)
 
-    def pdf(
-        self, path: PathInput, *, graphics: Graphics | None = None, raster_dpi: float | None = None,
-        region: RegionInput = None, pad: Padding = None,
-        transparent: bool = False, matte: OpaqueColor | Color | None = None,
-        cancel: CancelToken | None = None,
-    ) -> Output:
-        """Write a PDF with outlined glyphs and return the frozen figure."""
-        return self.save_with(path, "pdf", graphics=graphics, raster_dpi=raster_dpi,
-                              region=region, pad=pad, transparent=transparent,
-                              matte=matte, cancel=cancel)
-
     def draw_to(self, device: PublicationDevice, *, cancel: CancelToken | None = None) -> Output:
         return _native._draw_to(self._owner, device, cancel=cancel)
 
@@ -5252,17 +5241,6 @@ class Canvas(_Elements):
         """Freeze the figure and retain its scientific values from the same preparation."""
         return self._owner.render_with_results(cancel=cancel)
 
-    def pdf(
-        self, path: PathInput, *, graphics: Graphics | None = None, raster_dpi: float | None = None,
-        region: RegionInput = None, pad: Padding = None,
-        transparent: bool = False, matte: OpaqueColor | Color | None = None,
-        cancel: CancelToken | None = None,
-    ) -> Output:
-        """Write a PDF with outlined glyphs and return the frozen figure."""
-        return self.save_with(path, "pdf", graphics=graphics, raster_dpi=raster_dpi,
-                              region=region, pad=pad, transparent=transparent,
-                              matte=matte, cancel=cancel)
-
     def draw_to(self, device: PublicationDevice, *, cancel: CancelToken | None = None) -> Output:
         return _native._draw_to(self._owner, device, cancel=cancel)
 
@@ -5561,17 +5539,6 @@ class Faceted(_Elements, _Guides, _Annotations, _LocalAxes):
         self, *, cancel: CancelToken | None = None,
     ) -> RenderWithResults:
         return self._owner.render_with_results(cancel=cancel)
-
-    def pdf(
-        self, path: PathInput, *, graphics: Graphics | None = None, raster_dpi: float | None = None,
-        region: RegionInput = None, pad: Padding = None,
-        transparent: bool = False, matte: OpaqueColor | Color | None = None,
-        cancel: CancelToken | None = None,
-    ) -> Output:
-        """Write a PDF with outlined glyphs and return the frozen figure."""
-        return self.save_with(path, "pdf", graphics=graphics, raster_dpi=raster_dpi,
-                              region=region, pad=pad, transparent=transparent,
-                              matte=matte, cancel=cancel)
 
     def draw_to(self, device: PublicationDevice, *, cancel: CancelToken | None = None) -> Output:
         return _native._draw_to(self._owner, device, cancel=cancel)

@@ -1,5 +1,6 @@
 //! Recipe encoding of the actual publication device and its native options.
 
+mod document;
 use toml_edit::{InlineTable, Item, TableLike, Value};
 
 use crate::{
@@ -62,6 +63,8 @@ fn device_fields(encoding: Encoding) -> Vec<grammar::Field> {
             fields.push(grammar::optional::<f64>("raster_dpi"));
             if encoding == Encoding::Svg {
                 fields.push(grammar::optional::<bool>("preserve_text"));
+            } else {
+                fields.push(grammar::optional::<super::DocumentMetadata>("metadata"));
             }
         }
         _ => {
@@ -170,6 +173,9 @@ impl Encode for Format {
                 fields.insert("compression", compression.encode());
             }
             _ => {}
+        }
+        if let Some(metadata) = &self.metadata {
+            fields.insert("metadata", metadata.encode());
         }
         if let Some(graphics) = self.graphics {
             fields.insert("graphics", graphics.encode());
@@ -287,6 +293,10 @@ impl Codec for Format {
         let format = Self {
             encoding,
             preserve_text,
+            metadata: fields
+                .get("metadata")
+                .map(|item| super::DocumentMetadata::decode(item, None).map(std::sync::Arc::new))
+                .transpose()?,
             sizing: sampling,
             compression,
             region,

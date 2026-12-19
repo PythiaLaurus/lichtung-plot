@@ -1,5 +1,6 @@
 //! Frozen outputs publish through the renderer without retaining Python owners.
 
+pub(crate) mod document;
 pub(crate) mod page;
 pub(crate) mod pixels;
 pub(crate) mod region;
@@ -447,6 +448,7 @@ impl PyOutput {
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<document::PyDocumentMetadata>()?;
     module.add_class::<PyPhysicalSize>()?;
     module.add_class::<PyOutput>()?;
     page::register(module)?;

@@ -133,6 +133,15 @@ macro_rules! terminals {
             self.save_with(path, Format::pdf())
         }
 
+        /// Publish a PDF with explicit document and graphics options.
+        pub fn pdf_with_options(
+            &self,
+            path: impl AsRef<Path>,
+            options: super::PdfOptions,
+        ) -> Result<Output> {
+            self.save_with(path, options)
+        }
+
         /// Publish one complete image atomically, according to the selected
         /// device. The returned Output is the complete immutable scene.
         pub fn save_with<'device>(
@@ -324,6 +333,15 @@ impl Pages {
     /// Write all occurrences as one outlined PDF document.
     pub fn pdf(&self, path: impl AsRef<Path>) -> Result<()> {
         self.save_with(path, Format::pdf())
+    }
+
+    /// Publish a PDF with explicit document and graphics options.
+    pub fn pdf_with_options(
+        &self,
+        path: impl AsRef<Path>,
+        options: super::PdfOptions,
+    ) -> Result<()> {
+        self.save_with(path, options)
     }
 
     fn document(&self, publication: Publication<'_>) -> Result<(Arc<[u8]>, String)> {

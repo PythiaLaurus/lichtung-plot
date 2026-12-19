@@ -8,7 +8,8 @@ import pytest
 import lichtung_plot as lp
 from lichtung_plot.elements import Path2D
 from lichtung_plot.errors import DevicePartial, OperationError, OperationPhase, StreamPrefix
-from lichtung_plot.output import DeviceCapabilities, Pages
+from lichtung_plot.output import DeviceCapabilities, DocumentMetadata, Pages
+from lichtung_plot.data import Timestamp
 
 
 def drawing(width):
@@ -287,3 +288,29 @@ def test_point_frame_is_shared_by_pdf_and_application_devices(tmp_path):
     with pytest.raises(lp.DataError):
         book.write_to(sink, "png")
     assert sink.getvalue() == data
+
+
+def test_document_properties_are_call_local_and_preserve_keyword_boundaries(tmp_path):
+    page = lp.Drawing().size(96, 96)
+    words = ["soil, water", "air & light"]
+    time = Timestamp.from_unix(-1)
+    meta = DocumentMetadata(title="温度 🌡", keywords=words, creation_time=time)
+    words.clear()
+    assert meta.keywords == ("soil, water", "air & light")
+    assert meta.creation_time == time
+    out = page.pdf(tmp_path / "paper", metadata=meta)
+    pdf = (tmp_path / "paper.pdf").read_bytes()
+    assert pdf == out.encode("pdf", metadata=meta)
+    assert b"/CreationDate (D:19691231235959Z)" in pdf
+    assert b"<rdf:li>soil, water</rdf:li><rdf:li>air &amp; light</rdf:li>" in pdf
+    assert b"/CreationDate" not in out.encode("pdf")
+    sink = io.BytesIO()
+    book = Pages([out, page])
+    fine = DocumentMetadata(creation_time=Timestamp.from_unix(0, 1))
+    with pytest.raises(lp.DataError, match="creation_time"):
+        book.write_to(sink, "pdf", metadata=fine)
+    with pytest.raises(lp.DataError, match="metadata"):
+        page.write_to(sink, "png", metadata=meta)
+    assert not sink.getvalue()
+    book.write_to(sink, "pdf", metadata=meta)
+    assert sink.getvalue() == book.encode("pdf", metadata=meta)

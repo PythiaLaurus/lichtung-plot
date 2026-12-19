@@ -3,6 +3,8 @@
 use super::{ExportRegion, PixelOptions, PngCompression, PngOptions, PngSizing};
 use crate::style::OpaqueColor;
 use crate::{Error, Result};
+mod document;
+pub use document::{DocumentMetadata, PdfOptions};
 mod raster;
 pub(crate) use raster::{BmpDepth, Ppm, PpmEncoding};
 pub use raster::{BmpOptions, PpmOptions, PpmTransfer, SgiCompression, SgiOptions};
@@ -37,6 +39,7 @@ pub enum Graphics {
 pub struct Format {
     pub(crate) encoding: Encoding,
     preserve_text: Option<bool>,
+    pub(super) metadata: Option<std::sync::Arc<DocumentMetadata>>,
     pub(super) graphics: Option<Graphics>,
     raster_dpi: Option<f64>,
     sizing: Option<PngSizing>,
@@ -106,6 +109,7 @@ impl Format {
         Self {
             encoding: Encoding::Svg,
             preserve_text: None,
+            metadata: None,
             graphics: None,
             raster_dpi: None,
             sizing: None,
@@ -128,6 +132,12 @@ impl Format {
         let mut format = Self::svg();
         format.encoding = Encoding::Png;
         format
+    }
+
+    /// Supply author metadata for PDF publication.
+    pub fn metadata(mut self, metadata: DocumentMetadata) -> Self {
+        self.metadata = Some(std::sync::Arc::new(metadata));
+        self
     }
 
     /// Select actual retained text instead of frozen glyph outlines in SVG.
@@ -222,6 +232,12 @@ impl Format {
 
     /// Validate compatibility of the options with the chosen native device.
     pub fn validate(&self) -> Result<()> {
+        if let Some(metadata) = &self.metadata {
+            if self.encoding != Encoding::Pdf {
+                return Err(Error::Data("metadata requires PDF".into()));
+            }
+            metadata.validate()?;
+        }
         let vector = matches!(self.encoding, Encoding::Svg | Encoding::Pdf);
         if self.compression.is_some() && self.encoding != Encoding::Png {
             return Err(Error::Data("PNG compression requires Format::png()".into()));

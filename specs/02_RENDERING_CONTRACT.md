@@ -1600,6 +1600,19 @@ through `PublicationJob` before `begin`. `PageInfo` offers the same point
 frame during preflight and page drawing. A device that owns only a
 borrowed current page does not accept a book, including a one-page book.
 
+### PDF document properties
+
+A PDF may carry an explicit `DocumentMetadata` value for the document.
+A plot title, user account or current clock never fills in missing fields.
+The PDF 1.7 information dictionary uses PDF text strings, with UTF-16BE
+and a byte-order mark for non-ASCII text. The matching UTF-8 XMP packet
+stores title, author, subject, creator and creation time when supplied.
+For keywords, the human-readable list in `Keywords` uses comma-space
+separators. The individual entries in `dc:subject` preserve the original
+boundaries, order and repetitions. A `creation_time` must represent a whole
+second in UTC years 0001 through 9999. Reject unrepresentable properties
+before writing; publication does not alter the frozen scene.
+
 ### BMP, PPM and SGI files
 
 These encoders use the same final samples, paper, region and matte rules

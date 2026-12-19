@@ -1,4 +1,5 @@
 //! A direct PDF device. Geometry never passes through an f32 `Rect`.
+mod metadata;
 mod path;
 mod stream;
 #[rustfmt::skip]
@@ -53,7 +54,18 @@ pub(super) fn encode(outputs: &[Output], format: &Format) -> Result<Arc<[u8]>> {
         states: HashMap::new(),
     };
     doc.pdf.set_version(1, 7);
-    doc.pdf.catalog(CATALOG).pages(PAGES);
+    let metadata = format
+        .metadata
+        .as_deref()
+        .map(|metadata| doc.metadata(metadata))
+        .transpose()?;
+    {
+        let mut catalog = doc.pdf.catalog(CATALOG);
+        catalog.pages(PAGES);
+        if let Some(id) = metadata {
+            catalog.metadata(id);
+        }
+    }
     let mut pages = Vec::with_capacity(outputs.len());
     for (index, output) in outputs.iter().enumerate() {
         operation::checkpoint()?;

@@ -1148,6 +1148,15 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         self.plot.pdf(path)
     }
 
+    /// Publish a PDF with explicit document and graphics options.
+    pub fn pdf_with_options(
+        &self,
+        path: impl AsRef<Path>,
+        options: crate::output::PdfOptions,
+    ) -> crate::Result<Output> {
+        self.plot.pdf_with_options(path, options)
+    }
+
     /// Render and publish SVG, returning the native reusable Output.
     pub fn svg(&self, path: impl AsRef<Path>) -> crate::Result<Output> {
         self.plot.svg(path)
