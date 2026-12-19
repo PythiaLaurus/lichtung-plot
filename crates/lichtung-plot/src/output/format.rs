@@ -136,9 +136,8 @@ impl Format {
         self
     }
 
-    /// Select SVG or PDF graphics policy. Explicit mixed publication samples deferred
-    /// fields at 300 DPI unless overridden. Omitting both graphics options keeps
-    /// the original embedded previews for SVG. PDF defaults to 300 DPI.
+    /// Select the graphics policy. Mixed publication is the default and samples
+    /// deferred fields at 300 DPI unless overridden.
     pub const fn graphics(mut self, graphics: Graphics) -> Self {
         self.graphics = Some(graphics);
         self
@@ -153,8 +152,7 @@ impl Format {
     }
 
     pub(super) fn local_dpi(&self) -> Option<f64> {
-        self.raster_dpi
-            .or_else(|| (self.graphics == Some(Graphics::Mixed)).then_some(300.))
+        (self.graphics != Some(Graphics::VectorOnly)).then_some(self.raster_dpi.unwrap_or(300.))
     }
 
     /// Explicit raster sampling, independent of the receiver's default.

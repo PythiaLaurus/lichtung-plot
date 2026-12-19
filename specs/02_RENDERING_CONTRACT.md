@@ -1557,9 +1557,9 @@ mixed graphics and conflicts with strict delivery. For a deferred pixel
 field, sample the frozen field at the final lengths of its two local axes.
 A 96 by 48 CSS pixel field at 192 DPI yields 192 by 96 samples, independent
 of the surrounding paper. Supplied photographs keep their original sample
-dimensions. Explicit mixed delivery uses 300 DPI by default. SVG with both
-options omitted retains the frozen preview. PDF uses mixed delivery at
-300 DPI by default.
+dimensions. SVG and PDF default to mixed delivery at 300 DPI. A preview
+retained for layout does not determine the publication resolution. Changing
+the sampling of a deferred field leaves the rest of the drawing unchanged.
 
 The PDF device consumes the native paint sequence, with outlined glyphs
 and an independent graphics state for each isolated group. It keeps axial

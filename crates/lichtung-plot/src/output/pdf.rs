@@ -48,8 +48,7 @@ pub(super) fn encode(outputs: &[Output], format: &Format) -> Result<Arc<[u8]>> {
     let total = count(outputs.len())?;
     let mut doc = Document {
         pdf: Pdf::new(),
-        dpi: (format.graphics != Some(super::Graphics::VectorOnly))
-            .then_some(format.local_dpi().unwrap_or(300.)),
+        dpi: format.local_dpi(),
         next: 3,
         states: HashMap::new(),
     };

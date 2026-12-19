@@ -89,13 +89,12 @@ fn mixed_samples_the_field_not_its_preview_and_leaves_every_other_token_alone() 
         .render()?;
     for preserve in [false, true] {
         let svg = Format::svg().preserve_text(preserve);
-        let old = out.encode(svg.clone())?;
-        let initial = pngs(&old);
-        assert_eq!(dims(&initial[0]), (96, 1));
+        let default = out.encode(svg.clone())?;
+        let initial = pngs(&default);
+        assert_eq!(dims(&initial[0]), (300, 150));
         assert_eq!(initial[1], bytes);
         let mixed = svg.clone().graphics(Graphics::Mixed);
-        let default = out.encode(mixed.clone())?;
-        assert_eq!(dims(&pngs(&default)[0]), (300, 150));
+        assert_eq!(out.encode(mixed.clone())?, default);
         let format = mixed.raster_dpi(192.);
         let result = out.encode(format.clone())?;
         let payloads = pngs(&result);
@@ -106,8 +105,8 @@ fn mixed_samples_the_field_not_its_preview_and_leaves_every_other_token_alone() 
             let v = if i % 2 == 0 { 0 } else { 255 };
             assert_eq!(pixel, [v, v, v, 255]);
         }
-        assert_eq!(outside_png(&old), outside_png(&result));
-        assert_eq!(outside_png(&old).contains("<text"), preserve);
+        assert_eq!(outside_png(&default), outside_png(&result));
+        assert_eq!(outside_png(&default).contains("<text"), preserve);
         assert_eq!(result, out.encode(svg.clone().raster_dpi(192.))?);
         let mut writer = Vec::new();
         out.write_to(&mut writer, format.clone())?;
@@ -116,7 +115,7 @@ fn mixed_samples_the_field_not_its_preview_and_leaves_every_other_token_alone() 
         let path = temp.path().join("layer.svg");
         out.save_with(&path, format)?;
         assert_eq!(std::fs::read(path).unwrap(), writer);
-        assert_eq!(out.encode(svg)?, old);
+        assert_eq!(out.encode(svg)?, default);
     }
     Ok(())
 }
@@ -129,6 +128,11 @@ fn nested_placements_sample_each_final_size_and_rotations_keep_local_axes() -> R
         Placement::at(&out, (0., 0.))?.size(96., 48.),
         Placement::boxed(&out, Rect::new(110., 0., 144., 24.)?)?.fit(ObjectFit::Fill),
     ])?;
+    let default = composed.encode(Format::svg())?;
+    assert_eq!(
+        pngs(&default).iter().map(|p| dims(p)).collect::<Vec<_>>(),
+        [(300, 150), (450, 75)]
+    );
     let format = Format::svg().raster_dpi(192.);
     let bytes = composed.encode(format.clone())?;
     let sizes = pngs(&bytes).iter().map(|p| dims(p)).collect::<Vec<_>>();
@@ -269,7 +273,7 @@ fn invalid_or_excessive_sampling_fails_only_the_request() -> Result<()> {
     let mut writer = Vec::new();
     assert!(out.write_to(&mut writer, high.clone()).is_err());
     assert!(writer.is_empty());
-    assert_eq!(dims(&pngs(&out.encode(Format::svg())?)[0]), (96, 1));
+    assert_eq!(dims(&pngs(&out.encode(Format::svg())?)[0]), (300, 150));
     let vector = Drawing::new()
         .size(120, 96)
         .add(Element::text("vector").at((40., 50.), Transform2D::figure_px())?)?
@@ -345,7 +349,10 @@ fn vector_only_checks_interpolated_values_even_when_the_preview_is_clear() -> Re
         let (_, _, rgba) = decode_raster_rgba8("png", &images[0])?;
         Ok(rgba.chunks_exact(4).any(|p| p[3] != 0))
     };
-    assert!(!painted(Format::svg())?);
+    let page = out.publication_page()?;
+    let (_, _, preview) = decode_raster_rgba8("png", page.images()[0].as_bytes())?;
+    assert!(preview.chunks_exact(4).all(|pixel| pixel[3] == 0));
+    assert!(painted(Format::svg())?);
     assert!(painted(Format::svg().raster_dpi(288.))?);
     let mut stream = b"prior".to_vec();
     for format in [Format::svg(), Format::pdf()] {

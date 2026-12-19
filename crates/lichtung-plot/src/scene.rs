@@ -29,6 +29,7 @@ pub(crate) struct RenderedScene {
     size: RootSize,
     svg: Arc<[u8]>,
     outline_plan: SvgOutlinePlan,
+    samples_fields: bool,
     outlined_svg: OnceLock<Arc<[u8]>>,
     layout_texts: Arc<LayoutTexts>,
     layout_report: Option<crate::layout::LayoutReport>,
@@ -43,6 +44,7 @@ impl fmt::Debug for RenderedScene {
             .debug_struct("RenderedScene")
             .field("size", &self.size)
             .field("svg_bytes", &self.svg.len())
+            .field("samples_fields", &self.samples_fields)
             .field(
                 "outline_replacements",
                 &self.outline_plan.replacement_count(),
@@ -74,6 +76,7 @@ impl RenderedScene {
         Ok(Self {
             size,
             svg: svg.into(),
+            samples_fields: outline_plan.samples_fields(),
             outline_plan,
             outlined_svg: OnceLock::new(),
             layout_texts: Arc::default(),
@@ -497,6 +500,10 @@ impl RenderedScene {
             .map(crate::layout::LayoutReport::root_paper)
     }
 
+    pub(crate) fn samples_fields(&self) -> bool {
+        self.samples_fields
+    }
+
     pub(crate) fn svg_variant(
         &self,
         policy: crate::render::svg_backend::ReplayPolicy<'_>,
@@ -504,7 +511,7 @@ impl RenderedScene {
         if policy.paper
             && policy.exclude.is_empty()
             && !policy.unknown_images
-            && policy.sampling.is_none()
+            && (policy.sampling.is_none() || !self.samples_fields)
         {
             if policy.outline {
                 if let Some(limit) = policy.parser_limit {

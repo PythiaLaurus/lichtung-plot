@@ -559,6 +559,33 @@ impl ReplayPolicy<'_> {
 }
 
 impl SvgOutlinePlan {
+    // Child outputs are already frozen. Propagate their flags once so that
+    // default publication can keep using cached SVG for field-free scenes.
+    pub(crate) fn samples_fields(&self) -> bool {
+        let child = |output: &crate::Output| output.scene().samples_fields();
+        match self {
+            Self::Ready(source) => source.replacements.iter().any(|r| match &r.kind {
+                ReplacementKind::Field(Some(_)) => true,
+                ReplacementKind::Fixed { content, .. } => {
+                    content.native_output().is_some_and(child)
+                }
+                _ => false,
+            }),
+            Self::Composed(plan) => {
+                let base = match &plan.base {
+                    crate::composition::FrozenBase::Native(output) => child(output),
+                    crate::composition::FrozenBase::Image(image) => {
+                        image.native_output().is_some_and(child)
+                    }
+                };
+                base || plan
+                    .placements
+                    .iter()
+                    .any(|item| item.content.native_output().is_some_and(child))
+            }
+        }
+    }
+
     pub(crate) fn validate_preserve_text(&self) -> Result<(), Error> {
         let source = match self {
             Self::Ready(source) => source,
