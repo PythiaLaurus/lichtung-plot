@@ -98,6 +98,8 @@ impl<'py> Kwargs<'_, 'py> {
             "height",
             "scale",
             "compression",
+            "quality",
+            "lossless",
             "bit_depth",
             "encoding",
             "maxval",
@@ -128,9 +130,12 @@ impl<'py> Kwargs<'_, 'py> {
     }
 
     fn device_format(&self, name: &str) -> PyResult<Format> {
-        use lichtung_plot::output::{BmpOptions, PpmOptions, SgiOptions};
+        use lichtung_plot::output::{
+            BmpOptions, JpegOptions, PpmOptions, SgiOptions, TiffOptions, WebpOptions,
+        };
 
         for (option, device) in [
+            ("lossless", "webp"),
             ("bit_depth", "bmp"),
             ("encoding", "ppm"),
             ("maxval", "ppm"),
@@ -140,7 +145,33 @@ impl<'py> Kwargs<'_, 'py> {
                 return Err(crate::data_error(format!("{option} requires {device}")));
             }
         }
+        let quality = self.number("quality")?;
+        if quality.is_some() && !matches!(name, "jpeg" | "webp") {
+            return Err(crate::data_error("quality requires JPEG or WebP"));
+        }
         match name {
+            "jpeg" => {
+                let mut options = JpegOptions::default();
+                if let Some(q) = quality {
+                    options = options.quality(q).map_err(crate::native_error)?;
+                }
+                Ok(options.into())
+            }
+            "webp" => {
+                let mut options =
+                    WebpOptions::default().lossless(self.value("lossless")?.unwrap_or(false));
+                if let Some(q) = quality {
+                    options = options.quality(q).map_err(crate::native_error)?;
+                }
+                Ok(options.into())
+            }
+            "tiff" => {
+                let mut options = TiffOptions::default();
+                if let Some(mode) = self.value::<String>("compression")? {
+                    options = options.compression(mode.parse().map_err(crate::native_error)?);
+                }
+                Ok(options.into())
+            }
             "bmp" => match self.number::<u32>("bit_depth")? {
                 None => Ok(Format::bmp()),
                 Some(24) => Ok(BmpOptions::rgb24().into()),
@@ -214,7 +245,7 @@ impl<'py> Kwargs<'_, 'py> {
         }
         if let Some(compression) = self
             .value::<String>("compression")?
-            .filter(|_| name != "sgi")
+            .filter(|_| !matches!(name, "sgi" | "tiff"))
         {
             format = format.compression(parse_compression(&compression)?);
         }

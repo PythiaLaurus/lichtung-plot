@@ -73,7 +73,7 @@ impl PageSource for Output {
 
 impl PageSource for Composite {
     fn snapshot_page(&self) -> Result<PageSnapshot> {
-        self.output().snapshot_page()
+        Ok(PageSnapshot(Arc::new(self.clone())))
     }
 }
 
@@ -176,6 +176,10 @@ impl Pages {
     /// Prepare all pages under the same cancellation scope.
     pub fn render_with_operation(&self, options: &OperationOptions) -> Result<Vec<Output>> {
         operation::run(options, || self.freeze())
+    }
+
+    pub(super) fn raster_defaults(&self) -> impl Iterator<Item = super::PngSizing> + '_ {
+        self.pages.iter().map(|page| page.0.png_default())
     }
 
     pub(super) fn freeze(&self) -> Result<Vec<Output>> {

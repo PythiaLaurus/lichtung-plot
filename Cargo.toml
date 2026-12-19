@@ -43,6 +43,9 @@ unicode-script = "=0.5.7"
 unicode-segmentation = "=1.12.0"
 flate2 = "1.1.9"
 png = "0.18.1"
+jpeg-encoder = "0.7.1"
+tiff = { version = "0.11.3", default-features = false, features = ["deflate", "lzw"] }
+webp = { version = "0.3.1", default-features = false }
 # Native text is already outlined. The SVG image renderer supplies the
 # independent external-resource path, including static embedded photographs.
 resvg = { version = "0.47.0", default-features = false, features = ["raster-images", "text"] }

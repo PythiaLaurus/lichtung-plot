@@ -3351,7 +3351,8 @@ class Recipe:
         emit_element_ids: bool | None = None, compression_level: int | None = None,
         preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
-        scale: float | None = None, compression: PngCompression | Literal["rle"] | None = None,
+        scale: float | None = None, compression: PngCompression | Literal["rle", "deflate", "lzw"] | None = None,
+        lossless: bool | None = None, quality: int | None = None,
         bit_depth: Literal[24, 32] | None = None, encoding: Literal["p3", "p6"] | None = None,
         maxval: int | None = None, transfer: Literal["bt709", "srgb"] | None = None,
         region: RegionInput = None, pad: Padding = None,
@@ -7982,19 +7983,50 @@ class Pages:
     def bookmarks(self) -> tuple[PdfBookmark, ...]: ...
     def clear_bookmarks(self) -> Pages: ...
     def __new__(cls, pages: Iterable[_Plot | _Canvas | _Faceted | Output | Composite], /) -> Pages: ...
+    def tiff(
+        self, path: _Path, *,
+        compression: Literal["none", "deflate", "lzw"] | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
     def pdf(self, path: _Path, *, text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None) -> None: ...
     @overload
     def encode(self, format: PublicationDevice, *, cancel: CancelToken | None = None) -> bytes: ...
     @overload
     def encode(self, format: Literal["pdf"], *, text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None) -> bytes: ...
     @overload
+    def encode(
+        self, format: Literal["tiff"], *,
+        compression: Literal["none", "deflate", "lzw"] | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
     def save_with(self, path: _Path, format: PublicationDevice, *, cancel: CancelToken | None = None) -> None: ...
     @overload
     def save_with(self, path: _Path, format: Literal["pdf"], *, text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None) -> None: ...
     @overload
+    def save_with(
+        self, path: _Path, format: Literal["tiff"], *,
+        compression: Literal["none", "deflate", "lzw"] | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
     def write_to(self, writer: BinaryWriter, format: PublicationDevice, *, cancel: CancelToken | None = None) -> None: ...
     @overload
     def write_to(self, writer: BinaryWriter, format: Literal["pdf"], *, text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["tiff"], *,
+        compression: Literal["none", "deflate", "lzw"] | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
     def draw_to(self, device: PublicationDevice, *, cancel: CancelToken | None = None) -> None: ...
 
 @final

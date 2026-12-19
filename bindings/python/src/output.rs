@@ -154,6 +154,36 @@ impl PyOutput {
         crate::owner::publication::save_with(slf.as_any(), path, format.as_any(), kwargs)
     }
 
+    #[pyo3(signature=(path, **kwargs))]
+    fn jpeg(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
+    ) -> PyResult<PyOutput> {
+        let format = pyo3::types::PyString::new(slf.py(), "jpeg");
+        crate::owner::publication::save_with(slf.as_any(), path, format.as_any(), kwargs)
+    }
+
+    #[pyo3(signature=(path, **kwargs))]
+    fn webp(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
+    ) -> PyResult<PyOutput> {
+        let format = pyo3::types::PyString::new(slf.py(), "webp");
+        crate::owner::publication::save_with(slf.as_any(), path, format.as_any(), kwargs)
+    }
+
+    #[pyo3(signature=(path, **kwargs))]
+    fn tiff(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
+    ) -> PyResult<PyOutput> {
+        let format = pyo3::types::PyString::new(slf.py(), "tiff");
+        crate::owner::publication::save_with(slf.as_any(), path, format.as_any(), kwargs)
+    }
+
     #[pyo3(signature=(path, format, **kwargs))]
     fn save_with(
         slf: &Bound<'_, Self>,

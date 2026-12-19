@@ -8,8 +8,8 @@ use lichtung_plot::{
     },
     layout::{Anchor, PlacePoint, Rect},
     output::{
-        BmpOptions, Format, Graphics, PdfText, PngCompression, PngSizing, PpmOptions, PpmTransfer,
-        SgiCompression, SgiOptions,
+        BmpOptions, Format, Graphics, JpegOptions, PdfText, PngCompression, PngSizing, PpmOptions,
+        PpmTransfer, SgiCompression, SgiOptions, TiffCompression, TiffOptions, WebpOptions,
     },
     style::OpaqueColor,
 };
@@ -37,7 +37,8 @@ Image sampling:
   --image-rendering MODE   auto (default), crisp-edges
 
 Whole-image options:
-  -o, --output PATH         Required .svg, .svgz/.svg.gz, .pdf, .png, .bmp, .ppm, .sgi or .rgba/.raw
+  -o, --output PATH         Required .svg, .svgz/.svg.gz, .pdf, .png, .jpg/.jpeg,
+                            .webp, .tif/.tiff, .bmp, .ppm, .sgi or .rgba/.raw
   --expand-canvas          Expand for actual visible overlay ink
   --preserve-text          SVG/SVGZ text instead of outlines
   --emit-element-ids       Identify named drawing groups in SVG/SVGZ
@@ -47,7 +48,10 @@ Whole-image options:
   --graphics MODE          mixed or vector_only for SVG, SVGZ and PDF
   --raster-dpi DPI         Local sampling density for mixed graphics
   --dpi DPI | --scale FACTOR | --output-width PX | --output-height PX
-                            Choose one raster size (default 1x); DPI for PNG/BMP only
+                            Choose one raster size (default 1x); DPI for PNG, BMP, JPEG, TIFF, WebP
+  --quality N              JPEG (75) or lossy WebP (80); integer 0 to 100
+  --lossless               Lossless WebP, incompatible with --quality
+  --tiff-compression MODE   none, deflate (default) or lzw
   --bmp-bit-depth BITS     24 or 32 (default based on transparency)
   --ppm-encoding MODE      p3 (plain) or p6 (binary, default)
   --ppm-maxval VALUE       Maximum sample value, 1 to 65535 (default 255)
@@ -168,18 +172,26 @@ impl Overlay {
 }
 
 #[derive(Default)]
+struct SvgSettings {
+    preserve_text: bool,
+    emit_element_ids: bool,
+    compression_level: Option<u32>,
+}
+
+#[derive(Default)]
 struct Publication {
     destination: Option<PathBuf>,
     sizing: Option<PngSizing>,
+    quality: Option<u32>,
+    lossless: bool,
+    tiff_compression: Option<TiffCompression>,
     compression: Option<PngCompression>,
     bmp_bit_depth: Option<u32>,
     ppm_encoding: Option<String>,
     ppm_maxval: Option<u32>,
     ppm_transfer: Option<PpmTransfer>,
     sgi_compression: Option<SgiCompression>,
-    preserve_text: bool,
-    emit_element_ids: bool,
-    compression_level: Option<u32>,
+    svg: SvgSettings,
     matte: Option<OpaqueColor>,
     text: Option<PdfText>,
     graphics: Option<Graphics>,
@@ -192,11 +204,11 @@ impl Publication {
         match option {
             "-o" | "--output" => once(&mut self.destination, args.path(option)?, option)?,
             "--expand-canvas" => flag(&mut self.expand_canvas, option)?,
-            "--emit-element-ids" => flag(&mut self.emit_element_ids, option)?,
+            "--emit-element-ids" => flag(&mut self.svg.emit_element_ids, option)?,
             "--compression-level" => {
-                once(&mut self.compression_level, args.value(option)?, option)?;
+                once(&mut self.svg.compression_level, args.value(option)?, option)?;
             }
-            "--preserve-text" => flag(&mut self.preserve_text, option)?,
+            "--preserve-text" => flag(&mut self.svg.preserve_text, option)?,
             "--matte" => once(
                 &mut self.matte,
                 OpaqueColor::hex(&args.text(option)?)?,
@@ -229,6 +241,9 @@ impl Publication {
             "--ppm-encoding" => once(&mut self.ppm_encoding, args.value(option)?, option)?,
             "--ppm-maxval" => once(&mut self.ppm_maxval, args.value(option)?, option)?,
             "--ppm-transfer" => once(&mut self.ppm_transfer, args.value(option)?, option)?,
+            "--quality" => once(&mut self.quality, args.value(option)?, option)?,
+            "--lossless" => flag(&mut self.lossless, option)?,
+            "--tiff-compression" => once(&mut self.tiff_compression, args.value(option)?, option)?,
             "--sgi-compression" => once(&mut self.sgi_compression, args.value(option)?, option)?,
             "--png-compression" => once(&mut self.compression, args.value(option)?, option)?,
             _ => return Ok(false),
@@ -241,6 +256,7 @@ impl Publication {
         let ppm =
             self.ppm_encoding.is_some() || self.ppm_maxval.is_some() || self.ppm_transfer.is_some();
         for (present, suffix) in [
+            (self.tiff_compression.is_some(), ".tiff"),
             (self.bmp_bit_depth.is_some(), ".bmp"),
             (ppm, ".ppm"),
             (self.sgi_compression.is_some(), ".sgi"),
@@ -251,6 +267,25 @@ impl Publication {
                     &suffix[1..]
                 )));
             }
+        }
+        if self.lossless && format.suffix() != ".webp" {
+            return Err(usage("--lossless requires WebP output"));
+        }
+        if let Some(q) = self.quality {
+            return match format.suffix() {
+                ".jpeg" => Ok(JpegOptions::default().quality(q)?.into()),
+                ".webp" => Ok(WebpOptions::default()
+                    .lossless(self.lossless)
+                    .quality(q)?
+                    .into()),
+                _ => Err(usage("--quality requires JPEG or WebP output")),
+            };
+        }
+        if self.lossless {
+            return Ok(WebpOptions::default().lossless(true).into());
+        }
+        if let Some(mode) = self.tiff_compression {
+            return Ok(TiffOptions::default().compression(mode).into());
         }
         if let Some(bits) = self.bmp_bit_depth {
             return match bits {
@@ -302,13 +337,13 @@ impl Publication {
         if let Some(compression) = self.compression {
             format = format.compression(compression);
         }
-        if self.emit_element_ids {
+        if self.svg.emit_element_ids {
             format = format.emit_element_ids(true);
         }
-        if let Some(level) = self.compression_level {
+        if let Some(level) = self.svg.compression_level {
             format = format.compression_level(level);
         }
-        if self.preserve_text {
+        if self.svg.preserve_text {
             format = format.preserve_text(true);
         }
         format.validate()?;

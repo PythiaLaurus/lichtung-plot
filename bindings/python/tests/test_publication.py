@@ -254,3 +254,41 @@ def test_gzip_wraps_the_same_named_groups_and_raw_rows_as_the_frozen_figure(tmp_
     with pytest.raises(lp.DataError, match="DPI"):
         out.write_to(sink, "rgba", dpi=72)
     assert not sink.getvalue()
+
+
+def test_photographic_devices_validate_alpha_and_document_capabilities(tmp_path):
+    from lichtung_plot.output import Pages
+
+    a = badge()
+    b = lp.Drawing().size(6, 4).render()
+    stream = io.BytesIO()
+    with pytest.raises(lp.RenderError, match="matte"):
+        a.write_to(stream, "jpeg")
+    with pytest.raises(lp.DataError, match="quality"):
+        a.write_to(stream, "webp", lossless=True, quality=80)
+    with pytest.raises(lp.DataError, match="quality"):
+        a.write_to(stream, "jpeg", quality=101)
+    with pytest.raises(lp.DataError, match="lossless"):
+        a.write_to(stream, "jpeg", lossless=False)
+    book = Pages([a, b, a]).bookmark(2, "Repeat")
+    path = tmp_path / "layers.TIF"
+    path.write_bytes(b"old")
+    with pytest.raises(lp.DataError, match="bookmarks"):
+        book.tiff(path)
+    assert path.read_bytes() == b"old"
+    with pytest.raises(lp.DataError, match="bookmarks"):
+        book.write_to(stream, "tiff")
+    assert stream.getvalue() == b""
+
+    book.clear_bookmarks().tiff(path, compression="lzw")
+    book.write_to(stream, "tiff", compression="lzw")
+    assert path.read_bytes() == stream.getvalue() == book.encode("tiff", compression="lzw")
+    jpg = tmp_path / "stamp.JPG"
+    white = lp.Color(255, 255, 255)
+    out = a.jpeg(jpg, quality=92, matte=white)
+    # The flat Composite defaults to its source size; a returned Output
+    # follows the native print default unless given an explicit scale.
+    assert jpg.read_bytes() == a.encode("jpeg", quality=92, matte=white)
+    assert jpg.read_bytes() == out.encode("jpeg", quality=92, matte=white, scale=1)
+    out.webp(tmp_path / "stamp", lossless=True, scale=1)
+    assert (tmp_path / "stamp.webp").read_bytes() == a.encode("webp", lossless=True)

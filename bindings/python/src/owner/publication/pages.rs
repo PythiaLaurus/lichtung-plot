@@ -197,6 +197,15 @@ impl PyPages {
         Self::save_with(slf, path, PyString::new(slf.py(), "pdf").as_any(), kwargs)
     }
 
+    #[pyo3(signature=(path,**kwargs))]
+    fn tiff(
+        slf: &Bound<'_, Self>,
+        path: std::path::PathBuf,
+        kwargs: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<()> {
+        Self::save_with(slf, path, PyString::new(slf.py(), "tiff").as_any(), kwargs)
+    }
+
     #[pyo3(signature=(format,**kwargs))]
     fn encode<'py>(
         slf: &Bound<'py, Self>,

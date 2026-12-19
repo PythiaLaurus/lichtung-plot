@@ -1163,6 +1163,48 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         self.plot.svgz(path)
     }
 
+    /// Publish JPEG and return the frozen scene.
+    pub fn jpeg(&self, path: impl AsRef<Path>) -> crate::Result<Output> {
+        self.plot.jpeg(path)
+    }
+
+    /// Publish JPEG with explicit device options.
+    pub fn jpeg_with_options(
+        &self,
+        path: impl AsRef<Path>,
+        options: crate::output::JpegOptions,
+    ) -> crate::Result<Output> {
+        self.plot.jpeg_with_options(path, options)
+    }
+
+    /// Publish WebP and return the frozen scene.
+    pub fn webp(&self, path: impl AsRef<Path>) -> crate::Result<Output> {
+        self.plot.webp(path)
+    }
+
+    /// Publish WebP with explicit device options.
+    pub fn webp_with_options(
+        &self,
+        path: impl AsRef<Path>,
+        options: crate::output::WebpOptions,
+    ) -> crate::Result<Output> {
+        self.plot.webp_with_options(path, options)
+    }
+
+    /// Publish TIFF and return the frozen scene.
+    pub fn tiff(&self, path: impl AsRef<Path>) -> crate::Result<Output> {
+        self.plot.tiff(path)
+    }
+
+    /// Publish TIFF with explicit device options.
+    pub fn tiff_with_options(
+        &self,
+        path: impl AsRef<Path>,
+        options: crate::output::TiffOptions,
+    ) -> crate::Result<Output> {
+        self.plot.tiff_with_options(path, options)
+    }
+
     /// Render an outlined PDF and return the frozen figure.
     pub fn pdf(&self, path: impl AsRef<Path>) -> crate::Result<Output> {
         self.plot.pdf(path)

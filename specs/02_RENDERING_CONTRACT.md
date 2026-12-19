@@ -1657,6 +1657,30 @@ boundaries, order and repetitions. A `creation_time` must represent a whole
 second in UTC years 0001 through 9999. Reject unrepresentable properties
 before writing; publication does not alter the frozen scene.
 
+### JPEG, static WebP and TIFF
+
+These devices share PNG's sizing rules. Native figures default to 300 DPI;
+a flat composite defaults to its original dimensions. Each occurrence in
+a TIFF uses its own page geometry. Specifying DPI records physical density:
+JPEG uses JFIF for integer densities through 65535, otherwise Exif; WebP
+uses Exif; TIFF records both resolution tags and the inch unit in each IFD.
+A scale or pixel dimension by itself does not supply a physical density.
+
+* JPEG accepts `quality` from 0 through 100, default 75. It requires opaque
+  final samples. Use an explicit opaque `matte` when transparency remains.
+  The encoder accepts both 0 and 1 for the lowest quality setting.
+* Static WebP preserves alpha and uses quality 80 by default. `lossless`
+  retains exact RGBA samples and excludes `quality`. Each dimension is at
+  most 16383 pixels, including after region expansion and scaling.
+* TIFF stores straight RGBA8, explicitly marking unassociated alpha
+  (`ExtraSamples=2`). Choose `none`, `deflate` (default) or `lzw`.
+  Multiple pages share a document and retain order, repeats and independent
+  sizes. The destination stream need not be seekable. Clear bookmarks
+  before saving a book as TIFF.
+
+WebP and TIFF preserve alpha and reject `matte`. The full extensions are
+`.jpeg`, `.webp` and `.tiff`; `.jpg` and `.tif` are complete alternatives.
+
 ### BMP, PPM and SGI files
 
 These encoders use the same final samples, paper, region and matte rules

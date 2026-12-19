@@ -5,6 +5,9 @@ use crate::style::OpaqueColor;
 use crate::{Error, Result};
 mod document;
 pub use document::{DocumentMetadata, PdfOptions};
+mod continuous;
+pub(crate) use continuous::Webp;
+pub use continuous::{JpegOptions, TiffCompression, TiffOptions, WebpOptions};
 mod raster;
 pub(crate) use raster::{BmpDepth, Ppm, PpmEncoding};
 pub use raster::{BmpOptions, PpmOptions, PpmTransfer, SgiCompression, SgiOptions};
@@ -19,6 +22,9 @@ pub(crate) enum Encoding {
     Rgba,
     Pdf,
     Png,
+    Jpeg(u8),
+    Webp(Webp),
+    Tiff(TiffCompression),
     Bmp(BmpDepth),
     Ppm(Ppm),
     Sgi(SgiCompression),
@@ -69,13 +75,16 @@ impl Format {
             })
     }
 
-    fn devices() -> [Self; 8] {
+    fn devices() -> [Self; 11] {
         [
             Self::svg(),
             Self::svgz(),
             Self::rgba(),
             Self::png(),
             Self::pdf(),
+            Self::jpeg(),
+            Self::webp(),
+            Self::tiff(),
             Self::bmp(),
             Self::ppm(),
             Self::sgi(),
@@ -252,6 +261,9 @@ impl Format {
 
     pub(super) const fn suffixes(&self) -> &'static [&'static str] {
         match self.encoding {
+            Encoding::Jpeg(_) => &[".jpeg", ".jpg"],
+            Encoding::Webp(_) => &[".webp"],
+            Encoding::Tiff(_) => &[".tiff", ".tif"],
             Encoding::Svg => &[".svg"],
             Encoding::Svgz => &[".svgz", ".svg.gz"],
             Encoding::Rgba => &[".rgba", ".raw"],
@@ -278,6 +290,9 @@ impl Format {
             Encoding::Rgba => "application/octet-stream",
             Encoding::Pdf => "application/pdf",
             Encoding::Png => "image/png",
+            Encoding::Jpeg(_) => "image/jpeg",
+            Encoding::Tiff(_) => "image/tiff",
+            Encoding::Webp(_) => "image/webp",
             Encoding::Bmp(_) => "image/bmp",
             Encoding::Ppm(_) => "image/x-portable-pixmap",
             Encoding::Sgi(_) => "image/sgi",
@@ -304,6 +319,20 @@ impl Format {
                 ));
             }
         }
+        if matches!(
+            self.encoding,
+            Encoding::Webp(Webp {
+                lossless: true,
+                quality: Some(_)
+            })
+        ) {
+            return Err(Error::Data("lossless WebP conflicts with quality".into()));
+        }
+        if self.matte.is_some() && matches!(self.encoding, Encoding::Tiff(_) | Encoding::Webp(_)) {
+            return Err(Error::Data(
+                "TIFF and WebP preserve alpha and do not accept matte".into(),
+            ));
+        }
         if self.compression.is_some() && self.encoding != Encoding::Png {
             return Err(Error::Data("PNG compression requires Format::png()".into()));
         }
@@ -329,6 +358,9 @@ impl Format {
                             "RGBA, PPM and SGI cannot store physical DPI; use scale or dimensions"
                                 .into(),
                         ))
+                    }
+                    Encoding::Jpeg(_) | Encoding::Webp(_) | Encoding::Tiff(_) => {
+                        super::raster::density::rational(dpi)?;
                     }
                     Encoding::Bmp(_) => {
                         super::raster::bmp::density(dpi)?;

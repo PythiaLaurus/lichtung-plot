@@ -94,6 +94,30 @@ fn encode(output: &Output, format: &Format, default: PngSizing) -> Result<Arc<[u
             operation::checkpoint()?;
             Ok(Arc::from(pixels.as_bytes()))
         }
+        Encoding::Jpeg(quality) => {
+            let options = format
+                .pixel_options(default)
+                .pixel_format(super::PixelFormat::Rgb8);
+            Ok(super::raster::jpeg::encode(
+                &scene.pixels_checked(&options, None, |w, h| {
+                    super::raster::jpeg::dimensions(w, h).map(|_| ())
+                })?,
+                quality,
+            )?
+            .into())
+        }
+        Encoding::Webp(options) => Ok(super::raster::webp::encode(
+            &scene.pixels_checked(
+                &format.pixel_options(default),
+                None,
+                super::raster::webp::dimensions,
+            )?,
+            options,
+        )?
+        .into()),
+        Encoding::Tiff(mode) => {
+            Ok(super::raster::tiff::encode([(output, default)], format, mode)?.into())
+        }
         Encoding::Bmp(depth) => Ok(super::raster::bmp::encode(
             &scene.pixels(&format.pixel_options(PngSizing::Source), None)?,
             depth,
@@ -143,6 +167,18 @@ pub use stream::unconfirmed_stream_write;
 pub(super) use stream::with_stream;
 pub(crate) use stream::write_stream;
 
+macro_rules! image_terminal {
+    ($name:ident,$with:ident,$options:ident,$out:ty) => {
+        #[doc=concat!("Publish with the default `",stringify!($name),"` settings.")]
+        pub fn $name(&self, path: impl AsRef<Path>) -> Result<$out> {
+            self.save_with(path, Format::$name())
+        }
+        #[doc=concat!("Publish with explicit `",stringify!($options),"`.")]
+        pub fn $with(&self, path: impl AsRef<Path>, options: super::$options) -> Result<$out> {
+            self.save_with(path, options)
+        }
+    };
+}
 macro_rules! terminals {
     () => {
         /// Write a gzip-compressed outlined SVG and return the same frozen figure.
@@ -150,6 +186,9 @@ macro_rules! terminals {
             self.save_with(path, Format::svgz())
         }
 
+        image_terminal!(jpeg, jpeg_with_options, JpegOptions, Output);
+        image_terminal!(webp, webp_with_options, WebpOptions, Output);
+        image_terminal!(tiff, tiff_with_options, TiffOptions, Output);
         /// Write an outlined PDF and return the same frozen figure.
         pub fn pdf(&self, path: impl AsRef<Path>) -> Result<Output> {
             self.save_with(path, Format::pdf())
@@ -352,6 +391,7 @@ impl Composite {
 }
 
 impl Pages {
+    image_terminal!(tiff, tiff_with_options, TiffOptions, ());
     /// Write all occurrences as one outlined PDF document.
     pub fn pdf(&self, path: impl AsRef<Path>) -> Result<()> {
         self.save_with(path, Format::pdf())
@@ -375,17 +415,24 @@ impl Pages {
                         format!("{} device does not support bookmarks", format.suffix()).into(),
                     ));
                 }
-                if format.encoding != Encoding::Pdf {
+                if !matches!(format.encoding, Encoding::Pdf | Encoding::Tiff(_)) {
                     return Err(crate::Error::Data(
                         "format does not support a page collection".into(),
                     ));
                 }
                 let pages = self.freeze()?;
                 operation::phase(OperationPhase::Write)?;
-                Ok((
-                    super::pdf::encode(&pages, &format, self.bookmarks())?,
-                    format.suffix().into(),
-                ))
+                let bytes = if let Encoding::Tiff(mode) = format.encoding {
+                    super::raster::tiff::encode(
+                        pages.iter().zip(self.raster_defaults()),
+                        &format,
+                        mode,
+                    )?
+                    .into()
+                } else {
+                    super::pdf::encode(&pages, &format, self.bookmarks())?
+                };
+                Ok((bytes, format.suffix().into()))
             }
             Publication::Device(device) => {
                 device::encoded(device, Job::Document(&self.freeze()?, self.bookmarks()))
@@ -451,10 +498,16 @@ impl Pages {
         device: impl Into<Publication<'device>>,
         options: &OperationOptions,
     ) -> Result<()> {
-        operation::run(options, || {
-            let (bytes, suffix) = self.document(device.into())?;
-            install(path, &[&suffix], &bytes)
-        })
+        operation::run(options, || self.save_document(path.as_ref(), device.into()))
+    }
+
+    pub(crate) fn save_document(&self, path: &Path, device: Publication<'_>) -> Result<()> {
+        let aliases = match &device {
+            Publication::Format(format) => Some(format.suffixes()),
+            Publication::Device(_) => None,
+        };
+        let (bytes, suffix) = self.document(device)?;
+        install(path, aliases.unwrap_or(&[&suffix]), &bytes)
     }
 
     /// Draw on a host device that can advance pages.

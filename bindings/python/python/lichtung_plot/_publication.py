@@ -45,6 +45,48 @@ class _SinglePublication:
             transparent=transparent, matte=matte, cancel=cancel,
         )
 
+    def jpeg(
+        self, path: PathInput, *,
+        quality: int | None = None, matte: OpaqueColor | Color | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> Output:
+        """Write a JPEG with an opaque background and return the frozen figure."""
+        return self.save_with(
+            path, "jpeg", quality=quality, matte=matte,
+            dpi=dpi, width=width, height=height, scale=scale, region=region, pad=pad,
+            transparent=transparent, cancel=cancel,
+        )
+
+    def webp(
+        self, path: PathInput, *,
+        lossless: bool = False, quality: int | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> Output:
+        """Write a static WebP image and return the frozen figure."""
+        return self.save_with(
+            path, "webp", lossless=lossless, quality=quality,
+            dpi=dpi, width=width, height=height, scale=scale, region=region, pad=pad,
+            transparent=transparent, cancel=cancel,
+        )
+
+    def tiff(
+        self, path: PathInput, *,
+        compression: Literal["none", "deflate", "lzw"] | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> Output:
+        """Write a single-page TIFF and return the frozen figure."""
+        return self.save_with(
+            path, "tiff", compression=compression,
+            dpi=dpi, width=width, height=height, scale=scale, region=region, pad=pad,
+            transparent=transparent, cancel=cancel,
+        )
+
     def pdf(
         self, path: PathInput, *, text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,

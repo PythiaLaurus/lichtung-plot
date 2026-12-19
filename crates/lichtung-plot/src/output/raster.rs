@@ -3,8 +3,12 @@ use super::PixelBuffer;
 use crate::{operation, Error, Result};
 
 pub(super) mod bmp;
+pub(super) mod density;
+pub(super) mod jpeg;
 pub(super) mod ppm;
 pub(super) mod sgi;
+pub(super) mod tiff;
+pub(super) mod webp;
 
 fn buffer(capacity: usize) -> Result<Vec<u8>> {
     operation::checkpoint()?;
@@ -17,3 +21,6 @@ fn buffer(capacity: usize) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod continuous_tests;

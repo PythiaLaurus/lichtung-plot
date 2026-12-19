@@ -19,6 +19,27 @@ class _SinglePublication:
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output: ...
+    def jpeg(
+        self, path: _Path, *,
+        quality: int | None = None, matte: OpaqueColor | Color | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    def webp(
+        self, path: _Path, *,
+        lossless: bool = False, quality: int | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    def tiff(
+        self, path: _Path, *,
+        compression: Literal["none", "deflate", "lzw"] | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> Output: ...
     def pdf(
         self, path: _Path, *, text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
@@ -68,6 +89,30 @@ class _SinglePublication:
         compression: PngCompression | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["jpeg"], *,
+        quality: int | None = None, matte: OpaqueColor | Color | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["webp"], *,
+        lossless: bool = False, quality: int | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["tiff"], *,
+        compression: Literal["none", "deflate", "lzw"] | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
     ) -> Output: ...
     @overload
     def save_with(
@@ -143,6 +188,30 @@ class _SinglePublication:
     ) -> bytes: ...
     @overload
     def encode(
+        self, format: Literal["jpeg"], *,
+        quality: int | None = None, matte: OpaqueColor | Color | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["webp"], *,
+        lossless: bool = False, quality: int | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["tiff"], *,
+        compression: Literal["none", "deflate", "lzw"] | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
         self, format: Literal["bmp"], *,
         dpi: float | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None,
@@ -212,6 +281,30 @@ class _SinglePublication:
         compression: PngCompression | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["jpeg"], *,
+        quality: int | None = None, matte: OpaqueColor | Color | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["webp"], *,
+        lossless: bool = False, quality: int | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["tiff"], *,
+        compression: Literal["none", "deflate", "lzw"] | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
     ) -> Output: ...
     @overload
     def write_to(

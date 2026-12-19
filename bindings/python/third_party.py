@@ -96,7 +96,7 @@ def generate(project: Path, cargo_about: str) -> dict[str, bytes]:
                 parent_names = (part.lower() for part in path.relative_to(root).parts[:-1])
                 if not path.is_file() or not (
                     lower.startswith(("license", "licence", "copying", "copyright", "notice"))
-                    or lower in ("authors", "authors.md", "authors.txt")
+                    or lower in ("authors", "authors.md", "authors.txt", "patents")
                     or any(part.startswith(("licenses", "licences")) for part in parent_names)
                 ):
                     continue
@@ -107,7 +107,23 @@ def generate(project: Path, cargo_about: str) -> dict[str, bytes]:
                     raise ValueError(f"unverified registry notice: {key}/{relative}")
                 add(data, f"{key[0]} {key[1]} / {relative}", [key])
                 found = True
-        if key == ("flatbuffers", "25.12.19"):
+        if key == ("libwebp-sys", "0.9.6"):
+            # The binding has a manifest MIT grant but no separate wrapper
+            # LICENSE at this revision. Retain the published authorship and
+            # grant alongside the C library's COPYING and PATENTS.
+            with tarfile.open(cached) as archive:
+                prefix = f"{key[0]}-{key[1]}/"
+                vcs = json.load(archive.extractfile(prefix + ".cargo_vcs_info.json"))
+                if vcs["git"]["sha1"] != "4007a323c1dcc4ad11d70ddadffc51ecfa1dbb5e":
+                    raise ValueError("review libwebp-sys wrapper attribution")
+                manifest = archive.extractfile(prefix + "Cargo.toml.orig").read()
+                if tomllib.loads(manifest.decode())["package"]["license"] != "MIT":
+                    raise ValueError("review libwebp-sys license")
+                add(manifest, "libwebp-sys 0.9.6 / original wrapper manifest", [key])
+                for filename in ("vendor/COPYING", "vendor/PATENTS"):
+                    data = archive.extractfile(prefix + filename).read()
+                    add(data, f"libwebp-sys 0.9.6 / {filename}", [key])
+        elif key == ("flatbuffers", "25.12.19"):
             # Published Rust archive omits Google's repository-root LICENSE.
             # Retain that exact upstream text and every packaged Rust header.
             vcs = json.loads((root / ".cargo_vcs_info.json").read_text())
@@ -205,6 +221,9 @@ def generate(project: Path, cargo_about: str) -> dict[str, bytes]:
         "npyz retains the two original copyright notices in its packaged README.",
         "See RUST-LIBRARY-LICENSE.html for Rust's complete standard-library notices.",
         "No Python providers, system fonts or system dynamic libraries are bundled.",
+        "",
+        "JPEG: this software is based in part on the work of the Independent JPEG Group.",
+        "WebP: the bundled C codec's BSD terms and patent grant accompany the binding notices.",
         "",
         "DEPENDENCIES",
         f"External crates: {len(packages)}",

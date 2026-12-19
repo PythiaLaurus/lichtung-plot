@@ -11,10 +11,11 @@ use crate::{
 use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{
-    BmpDepth, Encoding, Format, Graphics, PdfText, PngCompression, PngSizing, Ppm, PpmEncoding,
-    PpmTransfer, SgiCompression,
+    continuous::quality, BmpDepth, Encoding, Format, Graphics, PdfText, PngCompression, PngSizing,
+    Ppm, PpmEncoding, PpmTransfer, SgiCompression, TiffCompression, Webp,
 };
 
+choice!(TiffCompression {None=>"none",Deflate=>"deflate",Lzw=>"lzw"});
 choice!(PdfText {Outline=>"outline",Embedded=>"embedded"});
 choice!(Graphics {Mixed=>"mixed",VectorOnly=>"vector_only"});
 choice!(PpmEncoding {P3=>"p3",P6=>"p6"});
@@ -37,6 +38,7 @@ macro_rules! parse_choice {
 parse_choice!(
     Graphics,
     PdfText,
+    TiffCompression,
     PngCompression,
     PpmTransfer,
     SgiCompression
@@ -59,11 +61,27 @@ fn device_fields(encoding: Encoding) -> Vec<grammar::Field> {
         grammar::optional::<bool>("transparent"),
         grammar::optional::<Option<crate::style::OpaqueColor>>("matte"),
     ];
-    fields.push(match encoding {
-        Encoding::Png => grammar::optional::<Option<PngCompression>>("compression"),
-        Encoding::Sgi(_) => grammar::optional::<Option<SgiCompression>>("compression"),
-        _ => grammar::custom("compression", false, |_| grammar::literal(false)),
-    });
+    if matches!(encoding, Encoding::Webp(_) | Encoding::Tiff(_)) {
+        fields.retain(|f| f.name != "matte");
+    }
+    if matches!(encoding, Encoding::Jpeg(_) | Encoding::Webp(_)) {
+        fields.push(grammar::custom(
+            "quality",
+            false,
+            |_| serde_json::json!({"type":"integer","minimum":0,"maximum":100}),
+        ));
+    }
+    if matches!(encoding, Encoding::Webp(_)) {
+        fields.push(grammar::optional::<bool>("lossless"));
+    }
+    if !matches!(encoding, Encoding::Jpeg(_) | Encoding::Webp(_)) {
+        fields.push(match encoding {
+            Encoding::Tiff(_) => grammar::optional::<TiffCompression>("compression"),
+            Encoding::Png => grammar::optional::<Option<PngCompression>>("compression"),
+            Encoding::Sgi(_) => grammar::optional::<Option<SgiCompression>>("compression"),
+            _ => grammar::custom("compression", false, |_| grammar::literal(false)),
+        });
+    }
     match encoding {
         Encoding::Svg | Encoding::Svgz | Encoding::Pdf => {
             fields.push(grammar::optional::<Graphics>("graphics"));
@@ -175,6 +193,18 @@ impl Encode for Format {
         let mut fields = InlineTable::new();
         fields.insert("device", self.name().into());
         match self.encoding {
+            Encoding::Jpeg(q) => {
+                fields.insert("quality", i64::from(q).into());
+            }
+            Encoding::Webp(webp) => {
+                fields.insert("lossless", webp.lossless.into());
+                if let Some(q) = webp.quality {
+                    fields.insert("quality", i64::from(q).into());
+                }
+            }
+            Encoding::Tiff(mode) => {
+                fields.insert("compression", mode.encode());
+            }
             Encoding::Bmp(BmpDepth::Rgb24) => {
                 fields.insert("bit_depth", 24.into());
             }
@@ -236,6 +266,38 @@ impl Encode for Format {
     }
 }
 
+fn decode_encoding(device: Encoding, fields: &dyn TableLike) -> Result<Encoding> {
+    Ok(match device {
+        Encoding::Jpeg(q) => {
+            Encoding::Jpeg(quality(field(fields, "quality", Some(u32::from(q)))?)?)
+        }
+        Encoding::Webp(default) => Encoding::Webp(Webp {
+            lossless: field(fields, "lossless", Some(default.lossless))?,
+            quality: fields
+                .get("quality")
+                .map(|v| quality(u32::decode(v, None)?))
+                .transpose()?,
+        }),
+        Encoding::Tiff(mode) => Encoding::Tiff(field(fields, "compression", Some(mode))?),
+        Encoding::Bmp(_) if fields.get("bit_depth").is_some() => {
+            Encoding::Bmp(match field::<u32>(fields, "bit_depth", None)? {
+                24 => BmpDepth::Rgb24,
+                32 => BmpDepth::Rgba32,
+                _ => return Err(invalid("BMP bit_depth must be 24 or 32")),
+            })
+        }
+        Encoding::Ppm(default) => Encoding::Ppm(Ppm {
+            encoding: field(fields, "encoding", Some(default.encoding))?,
+            transfer: field(fields, "transfer", Some(default.transfer))?,
+            maxval: Ppm::checked_maxval(field(fields, "maxval", Some(u32::from(default.maxval)))?)?,
+        }),
+        Encoding::Sgi(_) => Encoding::Sgi(
+            field::<Option<SgiCompression>>(fields, "compression", Some(None))?.unwrap_or_default(),
+        ),
+        encoding => encoding,
+    })
+}
+
 impl Codec for Format {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         let devices = grammar::any_of(Self::devices().map(|format| {
@@ -247,6 +309,7 @@ impl Codec for Format {
         let constraints = serde_json::json!({
             "allOf":[
                 grammar::at_most_one(&names),
+                {"not":{"required":["quality","lossless"],"properties":{"lossless":{"const":true}}}},
                 {"not":{"required":["graphics","raster_dpi"],"properties":{"graphics":{"const":"vector_only"}}}},
                 {"properties":{"raster_dpi":{"exclusiveMinimum":0}}},
                 {"not":{"required":["pad","region"],"properties":{"region":{"type":"object","required":["pad"]}}}},
@@ -280,34 +343,12 @@ impl Codec for Format {
             .get("preserve_text")
             .map(|item| bool::decode(item, None))
             .transpose()?;
-        let compression = if matches!(device.encoding, Encoding::Sgi(_)) {
+        let compression = if matches!(device.encoding, Encoding::Sgi(_) | Encoding::Tiff(_)) {
             None
         } else {
             field(fields, "compression", Some(None))?
         };
-        let encoding = match device.encoding {
-            Encoding::Bmp(_) if fields.get("bit_depth").is_some() => {
-                Encoding::Bmp(match field::<u32>(fields, "bit_depth", None)? {
-                    24 => BmpDepth::Rgb24,
-                    32 => BmpDepth::Rgba32,
-                    _ => return Err(invalid("BMP bit_depth must be 24 or 32")),
-                })
-            }
-            Encoding::Ppm(default) => Encoding::Ppm(Ppm {
-                encoding: field(fields, "encoding", Some(default.encoding))?,
-                transfer: field(fields, "transfer", Some(default.transfer))?,
-                maxval: Ppm::checked_maxval(field(
-                    fields,
-                    "maxval",
-                    Some(u32::from(default.maxval)),
-                )?)?,
-            }),
-            Encoding::Sgi(_) => Encoding::Sgi(
-                field::<Option<SgiCompression>>(fields, "compression", Some(None))?
-                    .unwrap_or_default(),
-            ),
-            encoding => encoding,
-        };
+        let encoding = decode_encoding(device.encoding, fields)?;
         let mut region = field::<crate::output::ExportRegion>(
             fields,
             "region",

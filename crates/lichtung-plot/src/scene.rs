@@ -629,6 +629,16 @@ impl RenderedScene {
         options: &PixelOptions,
         expected: Option<(u32, u32)>,
     ) -> Result<PixelBuffer, Error> {
+        self.pixels_checked(options, expected, |_, _| Ok(()))
+    }
+
+    /// Check the actual cropped, scaled dimensions before allocating the raster.
+    pub(crate) fn pixels_checked(
+        &self,
+        options: &PixelOptions,
+        expected: Option<(u32, u32)>,
+        validate: impl FnOnce(u32, u32) -> Result<(), Error>,
+    ) -> Result<PixelBuffer, Error> {
         use crate::render::svg_backend::PngTargetPlan;
         let frame = options.region.resolve(self)?;
         let target = match (options.sizing, expected) {
@@ -640,6 +650,8 @@ impl RenderedScene {
                 "pixel target dimensions do not match the requested aspect ratio or sizing".into(),
             ));
         }
+        let (width, height) = target.dimensions();
+        validate(width, height)?;
         self.sample_pixels(frame, target, options)
     }
 

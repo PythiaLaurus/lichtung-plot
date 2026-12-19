@@ -892,6 +892,29 @@ the four color and alpha planes in a single SGI file. These three formats
 start at source size. Use `width`, `height` or `scale` to resample.
 BMP also accepts `dpi` to record print density.
 
+### Send a preview and keep a print copy
+
+For a small preview, choose a pixel width and a JPEG quality. Keep the
+full figure for a higher-resolution TIFF, or publish a lossless WebP when
+fine lines and transparency matter on the web.
+
+```python
+from lichtung_plot import line
+from lichtung_plot.output import Pages
+
+morning = line(x=[6, 8, 10], y=[9, 12, 16]).title("Morning")
+evening = line(x=[18, 20, 22], y=[17, 14, 12]).title("Evening")
+out = morning.jpeg("preview.jpg", width=640, quality=85)
+out.webp("morning", lossless=True, transparent=True, width=960)
+Pages([out, evening]).tiff("readings.tif", dpi=300, compression="lzw")
+```
+
+JPEG needs an opaque canvas. If your image has transparent edges, pass
+`matte=Color(255, 255, 255)` with `Color` from `lichtung_plot` to print
+them on white. WebP and TIFF preserve transparency. A lossless WebP takes
+no quality setting. TIFF compression changes the file size without changing
+the samples.
+
 ### Put an SVG in a web page
 
 To identify a layer from a stylesheet or a script, name it when you add it.
