@@ -29,7 +29,7 @@ impl PreparedBars {
                 bar.start = baseline;
                 bar.nonzero = bar.end.partial_cmp(&baseline) != Some(std::cmp::Ordering::Equal);
             }
-            self.value_range = super::value_range(&self.bars, true)?;
+            self.value_range = super::value_range(&self.bars)?;
             return Ok(());
         }
         self.value_range = map.convert_interval(self.value_range)?;

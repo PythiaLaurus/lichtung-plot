@@ -386,14 +386,10 @@ pub(crate) struct PreparedBars {
 }
 
 impl PreparedBars {
-    fn new(
-        bars: Vec<PreparedBar>,
-        sample_range: Option<(f64, f64)>,
-        explicit_training: bool,
-    ) -> crate::Result<Self> {
+    fn new(bars: Vec<PreparedBar>, sample_range: Option<(f64, f64)>) -> crate::Result<Self> {
         Ok(Self {
             series: Vec::new(),
-            value_range: value_range(&bars, explicit_training)?,
+            value_range: value_range(&bars)?,
             sample_range,
             bars,
             points: Vec::new(),
@@ -1206,7 +1202,7 @@ fn prepare_core(
             )
         }
     }?;
-    let mut prepared = PreparedBars::new(bars, sample_range, data.facet_shrink().is_some())?;
+    let mut prepared = PreparedBars::new(bars, sample_range)?;
     apply_category_order(
         &mut prepared,
         &mut categories,
@@ -1426,7 +1422,7 @@ fn apply_precomputed_bounds(
         bar.interval = Some((lower[row], upper[row]));
     }
 
-    prepared.value_range = value_range(&prepared.bars, data.facet_shrink().is_some())?;
+    prepared.value_range = value_range(&prepared.bars)?;
     Ok(())
 }
 
@@ -2517,7 +2513,7 @@ fn sample_range(
     }
 }
 
-fn value_range(bars: &[PreparedBar], explicit_training: bool) -> Result<(f64, f64), Error> {
+fn value_range(bars: &[PreparedBar]) -> Result<(f64, f64), Error> {
     let mut range = (f64::INFINITY, f64::NEG_INFINITY);
     for bar in bars {
         let (low, high) = bar.interval.unwrap_or((bar.end, bar.end));
@@ -2529,14 +2525,10 @@ fn value_range(bars: &[PreparedBar], explicit_training: bool) -> Result<(f64, f6
                 "bar: derived statistics or geometry are not finite".into(),
             ));
         }
-        // A percentile interval need not contain its mean. Only the
-        // undeclared legacy policy lets it stand in for the bar end.
-        if explicit_training {
-            range = (range.0.min(bar.end), range.1.max(bar.end));
-        }
+        // A percentile interval need not contain the sample mean.
         range = (
-            range.0.min(bar.start).min(low),
-            range.1.max(bar.start).max(high),
+            range.0.min(bar.start).min(bar.end).min(low),
+            range.1.max(bar.start).max(bar.end).max(high),
         );
     }
     Ok(range)

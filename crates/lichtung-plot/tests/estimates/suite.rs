@@ -5,6 +5,7 @@ mod support;
 
 use support::render_svg;
 
+mod bar_range;
 mod estimate_status;
 mod measurements;
 mod point_interval;
