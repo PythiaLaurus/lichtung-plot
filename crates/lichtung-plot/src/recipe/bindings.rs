@@ -1294,6 +1294,9 @@ impl crate::data::BindingSlice {
         let width = isize::try_from(width)
             .map_err(|_| invalid("column axis exceeds signed index range"))?;
         let negative = self.step().is_negative();
+        // The exclusive boundary moves from just past the last column to
+        // just before the first when traversing in reverse.
+        let bounds = if negative { -1..=width - 1 } else { 0..=width };
         let endpoint = |value: Option<isize>, default| -> Result<isize> {
             let Some(value) = value else {
                 return Ok(default);
@@ -1304,7 +1307,7 @@ impl crate::data::BindingSlice {
                 Some(value)
             };
             resolved
-                .filter(|&value| value >= 0 && value <= width && (!negative || value < width))
+                .filter(|value| bounds.contains(value))
                 .ok_or_else(|| invalid("slice endpoint is outside the logical column axis"))
         };
         let start = endpoint(self.start(), if negative { width - 1 } else { 0 })?;

@@ -1299,8 +1299,11 @@ precedence over inherited IDs. Sampling units are actual categorical inputs
 on that same observation domain.
 
 The selection grammar distinguishes original keys, signed logical indices,
-ordered collections, slices, all columns, and numeric-only discovery. Named
-members of a structured object have no implied table axis. Dynamic discovery
+ordered collections, slices, all columns, and numeric-only discovery. Resolve
+authored slice bounds against the current width without clipping. For a
+reverse slice the exclusive stop may resolve to the boundary before column
+zero; an explicit negative stop remains relative to the new width on replay.
+Named members of a structured object have no implied table axis. Dynamic discovery
 requires a real logical column axis and actual logical numeric types. Direct
 vectors preserve their declared semantic names separately from binding names.
 Automatic binding groups use actual logical-source and capture evidence.

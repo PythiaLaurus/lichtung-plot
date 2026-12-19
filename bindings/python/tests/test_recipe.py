@@ -127,6 +127,33 @@ def test_generated_column_selector_keeps_exact_integer_supply_and_new_named_keys
         recipe.build({"data": named, "line_alpha": selectors.assign(target=[1., 2.])})
 
 
+def test_reverse_slice_replays_explicit_stop_against_each_width(tmp_path):
+    import numpy as np
+    import lichtung_plot as lp
+    from lichtung_plot.data import DataRole
+
+    data = np.array([[1., 2., 3.], [4., 5., 6.]])
+    plot = lp.scatter(data, by_row_position=True, y=lp.cols[2:-4:-1])
+    assert list(plot.data(DataRole.Y)) == [3., 2., 1., 6., 5., 4.]
+    path = tmp_path / "reverse.toml"
+    plot.recipe(path)
+    recipe = Recipe.read(path)
+    replay = recipe.build({"data": data}).data(DataRole.Y)
+    assert list(replay) == list(plot.data(DataRole.Y))
+    assert replay.info.selector.slice == slice(2, -4, -1)
+
+    # With four columns, -4 stops before column zero, unlike an omitted stop.
+    wider = np.column_stack((data, [7., 8.]))
+    assert list(recipe.build({"data": wider}).data(DataRole.Y)) == [3., 2., 6., 5.]
+    omitted = lp.scatter(data, by_row_position=True, y=lp.cols[2::-1]).get_recipe()
+    assert list(omitted.build({"data": wider}).data(DataRole.Y)) == list(replay)
+    # A stop beyond the reverse sentinel must still fail, without clipping.
+    stride = lp.scatter(wider, by_row_position=True, y=lp.cols[:-5:-2]).get_recipe()
+    assert list(stride.build({"data": wider}).data(DataRole.Y)) == [7., 2., 8., 5.]
+    with pytest.raises(DataError, match="slice endpoint"):
+        stride.build({"data": data})
+
+
 def test_recipe_tuple_key_vectors_do_not_become_rectangles():
     import pandas as pd
     import lichtung_plot as lp
