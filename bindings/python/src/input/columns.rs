@@ -695,7 +695,8 @@ pub(super) fn try_temporal_axis_scoped(
 
     // 2D NumPy tables never carry timezone-aware temporal columns; avoid calling
     // `Source::resolve` (and user `__index__` hooks) before numeric preparation.
-    if let Some(source @ (Source::Polars { .. } | Source::Pandas(_))) = source {
+    if let Some(source @ (Source::Polars { .. } | Source::Pandas(_) | Source::External(_))) = source
+    {
         if let Some(selected) = source.resolve(value)? {
             if selected.collection {
                 return Ok(None);
@@ -713,6 +714,12 @@ pub(super) fn try_temporal_axis_scoped(
         }
     }
 
+    if super::arrow::is_vector(value)? {
+        return match super::arrow::temporal_vector(value, role)? {
+            Some(axis) => finish(axis),
+            None => Ok(None),
+        };
+    }
     if super::instance(value, "polars", "Series")? {
         if let Some(axis) = try_polars_temporal_series(value, role)? {
             return finish(axis);
@@ -904,6 +911,11 @@ pub(super) fn temporal_selected_scoped(
                 None
             }
         }
+        Source::External(table) => super::arrow::temporal(
+            &table.object,
+            selected.indices[0],
+            &table.names[selected.indices[0]],
+        )?,
         Source::Numpy { .. } => None,
     };
     let Some(axis) = extracted else {

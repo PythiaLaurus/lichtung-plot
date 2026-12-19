@@ -613,6 +613,17 @@ pub(super) fn column(
     let fallback = RawKey::from(index);
     let label = key.unwrap_or(&fallback);
     let captured = match source {
+        Source::External(table) => {
+            if let Some(axis) = super::arrow::temporal(&table.object, index, &table.names[index])? {
+                return temporal_column(index, key, axis, &table.dtype(index)?);
+            }
+            let values = table.column(index)?;
+            (
+                scratch_values(&values, false),
+                table.dtype(index)?.str()?.extract()?,
+                None,
+            )
+        }
         Source::Pandas(table) => pandas_column(py, &table.selected_series(index)?, label)?,
         Source::Polars { .. } => {
             polars_column(py, source.polars_series_object(index)?.bind(py), label)?
@@ -674,6 +685,21 @@ pub(super) fn vector(value: &Bound<'_, PyAny>) -> PyResult<TableColumn> {
         let view = value.call_method1("reshape", ((value.len()?, 1),))?;
         return column(py, &Source::new(&view)?, 0, None);
     }
+    if super::arrow::is_vector(value)? {
+        if let Some(axis) = super::arrow::temporal_vector(value, "value")? {
+            return temporal_column(0, None, axis, &value.getattr("type")?);
+        }
+        let values = super::arrow::vector(value)?;
+        return typed_column(
+            0,
+            None,
+            (
+                scratch_values(&values, false),
+                value.getattr("type")?.str()?.extract()?,
+                None,
+            ),
+        );
+    }
     let name = value.getattr("name")?;
     let key = if name.is_none() {
         RawKey::from(0usize)
@@ -721,4 +747,33 @@ pub(crate) fn columns(
         config: super::binding::defaults(config, &roots, aliases),
         roots,
     })
+}
+
+fn temporal_column(
+    index: usize,
+    key: Option<&RawKey>,
+    axis: lichtung_plot::data::AxisValues,
+    dtype: &Bound<'_, PyAny>,
+) -> PyResult<TableColumn> {
+    use lichtung_plot::data::AxisValues;
+    let values = match axis {
+        AxisValues::Instant(times) => times
+            .iter()
+            .map(|v| v.cloned().map_or(CellValue::Missing, CellValue::Instant))
+            .collect(),
+        AxisValues::Duration(times) => times
+            .iter()
+            .map(|v| v.map_or(CellValue::Missing, CellValue::Duration))
+            .collect(),
+        _ => return Err(PyTypeError::new_err("unsupported temporal field")),
+    };
+    typed_column(
+        index,
+        key,
+        (
+            values,
+            dtype.str()?.extract()?,
+            Some(dtype.getattr("unit")?.extract()?),
+        ),
+    )
 }
