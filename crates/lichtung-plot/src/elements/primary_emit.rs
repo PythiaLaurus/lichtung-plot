@@ -1467,20 +1467,8 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     fx,
                     fill.as_ref(),
                     stroke.as_ref(),
-                    |p| {
-                        Ok(paint_to_canonical(
-                            p,
-                            &self.ctx.projection,
-                            self.ctx.root_size,
-                        ))
-                    },
-                    |s| {
-                        Ok(stroke_to_canonical(
-                            s,
-                            &self.ctx.projection,
-                            self.ctx.root_size,
-                        ))
-                    },
+                    |p| paint_to_canonical(p, &self.ctx.projection, self.ctx.root_size),
+                    |s| stroke_to_canonical(s, &self.ctx.projection, self.ctx.root_size),
                 )?
                 else {
                     continue;
@@ -1554,10 +1542,10 @@ fn paint_to_canonical(
     paint: &Paint,
     proj: &Projection,
     root_size: (f64, f64),
-) -> CanonicalSvgPaint {
+) -> Result<CanonicalSvgPaint> {
     let frame =
         crate::coordinates::space::FrameContext::from_projection(proj, root_size.0, root_size.1);
-    match paint {
+    Ok(match paint {
         Paint::Solid(c) => CanonicalSvgPaint::Solid(*c),
         Paint::Linear(g) => {
             let (p1, p2, user_space) = match &g.space {
@@ -1613,42 +1601,24 @@ fn paint_to_canonical(
             origin: h.origin,
             transform: None,
         },
-        Paint::Tile(t) => match &t.source {
-            crate::style::TileSource::Image(asset) => CanonicalSvgPaint::Tile {
-                width: t.size.0,
-                height: t.size.1,
-                origin: t.origin,
-                transform: t.transform,
-                image_resource: asset.inline_resource(t.size).ok(),
-                paths: Vec::new(),
-            },
-            crate::style::TileSource::Element(tile_el) => CanonicalSvgPaint::Tile {
-                width: t.size.0,
-                height: t.size.1,
-                origin: t.origin,
-                transform: t.transform,
-                image_resource: None,
-                paths: crate::orchestrator::elements_draw::resolve_tile_element_paths(
-                    tile_el, t.size,
-                ),
-            },
-        },
-    }
+        Paint::Tile(t) => return crate::orchestrator::elements_draw::resolve_tile(t, None, None),
+    })
 }
 
 fn stroke_to_canonical(
     stroke: &Stroke,
     proj: &Projection,
     root_size: (f64, f64),
-) -> CanonicalSvgStroke {
-    let paint = paint_to_canonical(stroke.get_paint(), proj, root_size);
+) -> Result<CanonicalSvgStroke> {
+    let paint = paint_to_canonical(stroke.get_paint(), proj, root_size)?;
     let (dasharray, dashoffset) =
         crate::render::vector::FrozenDashes::resolve(stroke.get_pattern(), stroke.get_width());
     let gap_paint = stroke
         .get_pattern()
         .get_gap_paint()
-        .map(|p| paint_to_canonical(p, proj, root_size));
-    CanonicalSvgStroke {
+        .map(|p| paint_to_canonical(p, proj, root_size))
+        .transpose()?;
+    Ok(CanonicalSvgStroke {
         paint,
         width: stroke.get_width(),
         dasharray,
@@ -1657,7 +1627,7 @@ fn stroke_to_canonical(
         cap: stroke.get_cap(),
         join: stroke.get_join(),
         miter_limit: stroke.get_miter_limit(),
-    }
+    })
 }
 
 fn line_style_to_canonical(
@@ -1665,12 +1635,13 @@ fn line_style_to_canonical(
     width: f64,
     pattern: &LinePattern,
     ctx: &PrimaryRenderContext,
-) -> CanonicalSvgStroke {
+) -> Result<CanonicalSvgStroke> {
     let (dasharray, dashoffset) = crate::render::vector::FrozenDashes::resolve(pattern, width);
     let gap_paint = pattern
         .get_gap_paint()
-        .map(|p| paint_to_canonical(p, &ctx.projection, ctx.root_size));
-    CanonicalSvgStroke {
+        .map(|p| paint_to_canonical(p, &ctx.projection, ctx.root_size))
+        .transpose()?;
+    Ok(CanonicalSvgStroke {
         paint: CanonicalSvgPaint::Solid(color),
         width,
         dasharray,
@@ -1679,7 +1650,7 @@ fn line_style_to_canonical(
         cap: LineCap::Round,
         join: LineJoin::Round,
         miter_limit: 4.0,
-    }
+    })
 }
 
 fn apply_paint_alpha(paint: CanonicalSvgPaint, alpha: f64) -> CanonicalSvgPaint {
@@ -2169,10 +2140,13 @@ impl Backend for PrimaryOverrideBackend<'_> {
                     r.line_width.unwrap_or(width),
                     r.line_pattern.as_ref().unwrap_or(pattern),
                     self.ctx,
-                );
+                )?;
                 if let StyleOverride::Set(s) = &r.stroke {
-                    st.paint =
-                        paint_to_canonical(s.get_paint(), &self.ctx.projection, self.ctx.root_size);
+                    st.paint = paint_to_canonical(
+                        s.get_paint(),
+                        &self.ctx.projection,
+                        self.ctx.root_size,
+                    )?;
                     st.cap = s.get_cap();
                     st.join = s.get_join();
                     st.miter_limit = s.get_miter_limit();
@@ -2272,7 +2246,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
                 canonical.width.value(),
                 &canonical.pattern,
                 self.ctx,
-            );
+            )?;
             if gap {
                 return self.emit_vector_with_wrappers(
                     path,
@@ -2313,7 +2287,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
                         f64::from(style.width),
                         &style.pattern,
                         self.ctx,
-                    )),
+                    )?),
                 };
                 self.record_drawn_op(DrawOp::Path(vp));
             }
@@ -2346,7 +2320,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
                         p,
                         &self.ctx.projection,
                         self.ctx.root_size,
-                    )),
+                    )?),
                     StyleOverride::Inherited => (style.color.get_alpha() > 0.0)
                         .then_some(CanonicalSvgPaint::Solid(style.color)),
                 };
@@ -2358,7 +2332,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
                         pat,
                         &self.ctx.projection,
                         self.ctx.root_size,
-                    ));
+                    )?);
                 }
                 if let Some(sp) = r.hatch_spacing {
                     if let Some(CanonicalSvgPaint::Hatch { spacing, .. }) = fill_opt.as_mut() {
@@ -2375,7 +2349,8 @@ impl Backend for PrimaryOverrideBackend<'_> {
                 let mut stroke_opt = match &r.outline {
                     StyleOverride::Disabled => None,
                     StyleOverride::Set(st) => (!st.is_invisible())
-                        .then(|| stroke_to_canonical(st, &self.ctx.projection, self.ctx.root_size)),
+                        .then(|| stroke_to_canonical(st, &self.ctx.projection, self.ctx.root_size))
+                        .transpose()?,
                     StyleOverride::Inherited => {
                         (style.stroke_width > 0.0).then_some(CanonicalSvgStroke {
                             paint: CanonicalSvgPaint::Solid(style.stroke),
@@ -2547,7 +2522,8 @@ impl Backend for PrimaryOverrideBackend<'_> {
                 let mut stroke_opt = match &r.point_outline {
                     StyleOverride::Disabled => None,
                     StyleOverride::Set(st) => (!st.is_invisible())
-                        .then(|| stroke_to_canonical(st, &self.ctx.projection, self.ctx.root_size)),
+                        .then(|| stroke_to_canonical(st, &self.ctx.projection, self.ctx.root_size))
+                        .transpose()?,
                     StyleOverride::Inherited => style.outline.as_ref().and_then(|o| {
                         let w = o
                             .width_for_radius(radius_f.round().max(1.0) as u32)

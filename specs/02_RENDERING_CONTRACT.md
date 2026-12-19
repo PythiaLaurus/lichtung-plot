@@ -1213,6 +1213,14 @@ contents. Do not repeat material preparation per label or dash. Edits
 that leave the pattern inherited retain its gap paint and bind its
 lengths and phase at the final width before reserving either pass.
 
+Freeze an element tile as ordered local vector paths with their fills,
+strokes and dash gaps. The cell supplies its own clip. Skip hidden branches.
+If a visible child requires content the path list cannot represent (including
+live text, embedded images or child clip scopes), fail rendering before
+publication, even when other paths have already been collected. This applies
+to nested paints and scientific marks as well as authored elements. A caller
+may supply positioned text outlines as paths or use an image tile directly.
+
 For an object gradient use the tight unstroked bounds of **all** contours
 in the original serialized operation, including removed legs, Bézier
 extrema and fully reserved contours. Exclude caps, joins, stroke width,

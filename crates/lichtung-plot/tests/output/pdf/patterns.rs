@@ -184,11 +184,104 @@ fn svg_image_sampling_includes_each_cell_transform_and_placement_once() -> Resul
 }
 
 #[test]
-fn empty_frozen_tile_is_diagnosed_instead_of_losing_the_paint() -> Result<()> {
-    let tile = Paint::tile_element(Element::text("tile"), (16., 16.))?;
-    let error = page(block(tile)?)?.encode(Format::pdf()).unwrap_err();
+fn unsupported_visible_tile_children_fail_before_publication() -> Result<()> {
+    let rect = Element::rect(0., 0., 8., 8.)?;
+    let text = Element::text("tile");
+    let image = ImageAsset::from_svg_bytes(br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="4"><rect width="4" height="4" fill="red"/></svg>"#)?;
+    for (child, reason) in [
+        (text.clone(), "text"),
+        (
+            Element::group([rect.clone(), Element::group([text])]),
+            "text",
+        ),
+        (
+            Element::group([rect.clone(), Element::image_asset(image)]),
+            "image",
+        ),
+        (
+            rect.clone()
+                .clip(DataClip::path(Path2D::rect(1., 1., 2., 2.)?)?),
+            "clip",
+        ),
+        (
+            Element::group([rect.clone()]).opacity(0.5)?,
+            "group opacity",
+        ),
+        (
+            rect.clone()
+                .path_effects([lichtung_plot::style::PathEffect::shadow(RED, (1., 1.))?]),
+            "effects",
+        ),
+        (Element::group([rect, Element::line()]), "geometry"),
+    ] {
+        let tile = Paint::tile_element(child, (16., 16.))?;
+        let error = page(block(tile)?).expect_err("incomplete tile").to_string();
+        assert!(
+            error.contains("tile_element") && error.contains(reason),
+            "{error}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn positioned_lettering_can_be_frozen_as_vector_geometry() -> Result<()> {
+    let glyph = lichtung_plot::Text::new("A").outline()?;
+    let letter = Element::path(glyph)
+        .offset(2., 20.)?
+        .fill_paint(RED)
+        .no_stroke();
+    let pdf = page(block(Paint::tile_element(letter, (32., 24.))?)?)?.encode(strict())?;
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains("/PatternType 1") && text.contains("1 0 0 rg"));
+    assert!(!text.contains("/Image"));
+    Ok(())
+}
+
+#[test]
+fn tile_skips_hidden_branches_and_paints_point_outline_and_gap() -> Result<()> {
+    let pen = Stroke::new(RED, 2.)?.pattern(LinePattern::dashes([3., 2.], 0.)?.gap_paint(BLUE));
+    let point = Element::point_at(8., 8.)?.no_fill().point_outline(pen);
+    let cell = Element::group([
+        Element::group([Element::text("hidden")]).visible(false),
+        point,
+    ]);
+    let pdf = page(block(Paint::tile_element(cell, (16., 16.))?)?)?.encode(strict())?;
+    let text = String::from_utf8_lossy(&pdf);
     assert!(
-        error.to_string().contains("no frozen paths or image"),
+        text.contains("[3 2] 0 d") && text.contains("[2 3] 2 d"),
+        "{text}"
+    );
+    Ok(())
+}
+
+#[test]
+fn primary_dash_gap_propagates_nested_tile_failure() -> Result<()> {
+    use lichtung_plot::{
+        elements::{ElementEdit, ElementQuery, ElementRole, LayerSlot},
+        NumericValues,
+    };
+    let plot = Plot::line_path(
+        NumericValues::new("x", [0., 1.]),
+        NumericValues::new("y", [0., 1.]),
+    )
+    .show_markers(false);
+    let root = plot.element_ref(LayerSlot::Primary)?;
+    let road = plot.element_ref(ElementQuery::children(&root).role(ElementRole::Line))?;
+    let inner = Paint::tile_element(Element::text("tile"), (16., 16.))?;
+    let cell = Element::group([
+        Element::rect(0., 0., 4., 4.)?,
+        Element::rect(4., 4., 8., 8.)?.fill_paint(inner),
+    ]);
+    let gap = Paint::tile_element(cell, (16., 16.))?;
+    let pen = Stroke::new(RED, 4.)?.pattern(LinePattern::dashes([8., 8.], 0.)?.gap_paint(gap));
+    let plot = plot.edit_elements([road], [ElementEdit::stroke(pen)])?;
+    let error = plot
+        .render()
+        .expect_err("incomplete primary gap")
+        .to_string();
+    assert!(
+        error.contains("tile_element") && error.contains("text"),
         "{error}"
     );
     Ok(())

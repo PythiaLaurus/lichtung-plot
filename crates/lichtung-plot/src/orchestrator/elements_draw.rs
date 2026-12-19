@@ -7000,10 +7000,6 @@ pub(crate) fn resolve_stroke(
     })
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "resolves solid, coordinate and object gradients, hatch and tile paints under the outer framing affine"
-)]
 pub(crate) fn resolve_paint(
     paint: &Paint,
     _tf: &Transform2D,
@@ -7083,67 +7079,49 @@ pub(crate) fn resolve_paint(
             origin: h.origin,
             transform: post,
         }),
-        Paint::Tile(t) => {
-            let (origin, transform) = if let Some(affine) = post {
-                let mut fwd = t.transform.unwrap_or_else(Affine2D::identity);
-                if let Ok(translate) = Affine2D::translate(t.origin.0, t.origin.1) {
-                    fwd = fwd.then(translate)?;
-                }
-                ((0.0, 0.0), Some(fwd.then(affine)?))
-            } else {
-                (t.origin, t.transform)
-            };
-            match &t.source {
-                TileSource::Image(asset) => Ok(CanonicalSvgPaint::Tile {
-                    width: t.size.0,
-                    height: t.size.1,
-                    origin,
-                    transform,
-                    image_resource: Some(asset.inline_resource(t.size)?),
-                    paths: Vec::new(),
-                }),
-                TileSource::Element(tile_el) => {
-                    let tile_frame = FrameContext::local_only(t.size.0, t.size.1);
-                    let mut child_paths = Vec::new();
-                    collect_tile_paths(
-                        tile_el,
-                        &tile_frame,
-                        &Transform2D::local(),
-                        theme,
-                        &mut child_paths,
-                    )?;
-                    Ok(CanonicalSvgPaint::Tile {
-                        width: t.size.0,
-                        height: t.size.1,
-                        origin,
-                        transform,
-                        image_resource: None,
-                        paths: child_paths,
-                    })
-                }
-            }
-        }
+        Paint::Tile(t) => resolve_tile(t, post, Some(theme)),
     }
 }
 
-/// Resolve vector child paths for a `Paint::Tile(TileSource::Element)` used on primary marks.
-pub(crate) fn resolve_tile_element_paths(
-    tile_el: &Element,
-    size: (f64, f64),
-) -> Vec<CanonicalVectorPath> {
-    let Ok(theme) = crate::Theme::publication().resolve() else {
-        return Vec::new();
+/// Primary marks have no enclosing authored theme or post-transform.
+pub(crate) fn resolve_tile(
+    tile: &crate::style::TilePaint,
+    post: Option<Affine2D>,
+    theme: Option<&ResolvedTheme>,
+) -> Result<CanonicalSvgPaint> {
+    let (origin, transform) = if let Some(affine) = post {
+        let fwd = tile
+            .transform
+            .unwrap_or_else(Affine2D::identity)
+            .then(Affine2D::translate(tile.origin.0, tile.origin.1)?)?;
+        ((0.0, 0.0), Some(fwd.then(affine)?))
+    } else {
+        (tile.origin, tile.transform)
     };
-    let tile_frame = FrameContext::local_only(size.0, size.1);
-    let mut out = Vec::new();
-    let _ = collect_tile_paths(
-        tile_el,
-        &tile_frame,
-        &Transform2D::local(),
-        &theme,
-        &mut out,
-    );
-    out
+    let mut paths = Vec::new();
+    let image_resource = match &tile.source {
+        TileSource::Image(asset) => Some(asset.inline_resource(tile.size)?),
+        TileSource::Element(element) => {
+            let fallback;
+            let theme = if let Some(theme) = theme {
+                theme
+            } else {
+                fallback = crate::Theme::publication().resolve()?;
+                &fallback
+            };
+            let frame = FrameContext::local_only(tile.size.0, tile.size.1);
+            collect_tile_paths(element, &frame, &Transform2D::local(), theme, &mut paths)?;
+            None
+        }
+    };
+    Ok(CanonicalSvgPaint::Tile {
+        width: tile.size.0,
+        height: tile.size.1,
+        origin,
+        transform,
+        image_resource,
+        paths,
+    })
 }
 
 fn collect_tile_paths(
@@ -7157,11 +7135,50 @@ fn collect_tile_paths(
         if el.visible == Some(false) || el.opacity == Some(0.) {
             return Ok(None);
         }
+        // The cell owns one clip and an ordered list of paths. Flattening
+        // child scopes into that list would change their painted coverage.
+        if matches!(el.clip, Some(DataClip::Path { .. })) || el.viewport.is_some() {
+            return Err(Error::Data(
+                "tile_element cannot freeze child clips or viewports".into(),
+            ));
+        }
+        if el.arrow.is_some() || !matches!(el.path_effects.as_slice(), [] | [PathEffect::Normal]) {
+            return Err(Error::Data(
+                "tile_element cannot freeze arrows or path effects".into(),
+            ));
+        }
+        if el.blend.is_some_and(|mode| mode != BlendMode::Normal)
+            || (el.get_elements().is_some() && el.opacity.is_some_and(|alpha| alpha < 1.))
+        {
+            return Err(Error::Data(
+                "tile_element cannot freeze blend modes or group opacity".into(),
+            ));
+        }
         let transform = el.transform.as_ref().unwrap_or(parent);
+        if transform.uses_data_x() || transform.uses_data_y() || el.at.is_some() {
+            return Err(Error::Data(
+                "tile_element requires local coordinates".into(),
+            ));
+        }
         if el.get_elements().is_some() {
+            if el.offset.is_some() || el.component_layout.is_some() {
+                return Err(Error::Data(
+                    "tile_element requires a local transform for group placement".into(),
+                ));
+            }
             return Ok(Some(transform));
         }
-        collect_tile_leaf(el, tile_frame, transform, theme, out)?;
+        let shifted = el
+            .offset
+            .map(|_| terminal_offset(el, transform.clone()))
+            .transpose()?;
+        collect_tile_leaf(
+            el,
+            tile_frame,
+            shifted.as_ref().unwrap_or(transform),
+            theme,
+            out,
+        )?;
         Ok(None)
     })
 }
@@ -7207,7 +7224,14 @@ fn collect_tile_leaf(
         let def_st = default_stroke
             .then(|| Stroke::new(Color::rgb(40, 40, 40), 1.0))
             .transpose()?;
-        let mut st = resolve_style_stroke(&el.stroke, def_st.as_ref(), eff_tf, tile_frame, theme)?;
+        let outline = if matches!(el.kind, ElementKind::Point { .. })
+            && !matches!(el.point_outline, StyleOverride::Inherited)
+        {
+            &el.point_outline
+        } else {
+            &el.stroke
+        };
+        let mut st = resolve_style_stroke(outline, def_st.as_ref(), eff_tf, tile_frame, theme)?;
         if let Some(ref mut s) = st {
             apply_opacity(&mut s.paint);
             if let Some(ref mut gp) = s.gap_paint {
@@ -7271,26 +7295,8 @@ fn collect_tile_leaf(
                 if let Some((cx, cy)) = eff_tf.resolve_css((px, py), tile_frame) {
                     let marker = build_marker_path_css(&shape, cx, cy, r, false, el.rotation)?;
                     let closed = marker.has_closed_contour();
-                    let mut f = match &el.fill {
-                        StyleOverride::Set(p) => Some(resolve_paint(p, eff_tf, tile_frame, theme)?),
-                        StyleOverride::Inherited if closed => {
-                            Some(CanonicalSvgPaint::Solid(Color::rgb(40, 40, 40)))
-                        }
-                        _ => None,
-                    };
-                    if let Some(ref mut fp) = f {
-                        apply_opacity(fp);
-                    }
-                    let mut st = resolve_style_stroke(&el.stroke, None, eff_tf, tile_frame, theme)?;
-                    if let Some(ref mut s) = st {
-                        apply_opacity(&mut s.paint);
-                    }
-                    out.push(CanonicalVectorPath {
-                        fill_rule: el.fill_rule.unwrap_or_else(|| marker.get_fill_rule()),
-                        contour: marker.into(),
-                        fill: f,
-                        stroke: st,
-                    });
+                    let rule = el.fill_rule.unwrap_or_else(|| marker.get_fill_rule());
+                    push_mapped(marker, closed, false, rule, out)?;
                 }
             }
         }
@@ -7345,7 +7351,10 @@ fn collect_tile_leaf(
             }
         }
         ElementKind::Curve { .. } => {
-            for slot in 0..record::count(el, None).unwrap_or(0) {
+            let count = record::count(el, None).ok_or_else(|| {
+                Error::Data("tile_element requires explicit curve endpoints".into())
+            })?;
+            for slot in 0..count {
                 crate::operation::check()?;
                 if let Some(path) = record::source(el, None, tile_frame, eff_tf, slot, None)? {
                     let mapped = if record::in_css(el) {
@@ -7382,7 +7391,22 @@ fn collect_tile_leaf(
                 push_path(&path, true, false, FillRule::NonZero, out)?;
             }
         }
-        _ => {}
+        ElementKind::Text { .. } | ElementKind::PathText { .. } => {
+            return Err(Error::Data(
+                "tile_element cannot freeze text; supply a positioned outline path".into(),
+            ));
+        }
+        ElementKind::ImageAsset { .. } | ElementKind::PixelImage { .. } => {
+            return Err(Error::Data(
+                "tile_element cannot freeze an embedded image; use tile_image for an image cell"
+                    .into(),
+            ));
+        }
+        _ => {
+            return Err(Error::Data(
+                "tile_element requires explicit local vector geometry".into(),
+            ))
+        }
     }
     Ok(())
 }

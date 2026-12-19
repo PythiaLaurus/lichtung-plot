@@ -685,7 +685,7 @@ impl Eq for HatchPaint {}
 pub enum TileSource {
     /// Fixed local image asset.
     Image(ImageAsset),
-    /// Native vector element rendered into each tile cell.
+    /// Local vector geometry, subject to the limits of [`Paint::tile_element`].
     Element(Box<Element>),
 }
 
@@ -841,7 +841,15 @@ impl Paint {
         }))
     }
 
-    /// Repeating tile pattern from a native [`Element`].
+    /// Repeating tile pattern from local vector geometry.
+    ///
+    /// Cells support paths, rectangles, polygons, explicit points, lines,
+    /// segments, arcs, curves, ribbons and groups of these shapes. Use local
+    /// transforms for group placement. The cell clips the resulting paths.
+    /// Rendering fails if a visible child needs unsupported content such as
+    /// live text, images, child clips, group compositing, arrows or effects.
+    /// For lettering, position a [`crate::Text::outline`] path in the cell.
+    /// For an image cell, use [`Self::tile_image`].
     pub fn tile_element(element: Element, size: (f64, f64)) -> Result<Self> {
         let size = check_tile_size(size)?;
         Ok(Self::Tile(TilePaint {
