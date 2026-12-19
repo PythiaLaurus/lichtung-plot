@@ -122,7 +122,8 @@ fn file_recipe(path: &std::path::Path, source: &str, plot: &str) -> Recipe {
 
 #[test]
 fn fortran_columns_and_parquet_record_ids_keep_their_logical_values() {
-    use arrow_array::{Float64Array, RecordBatch, UInt64Array};
+    use arrow_array::{Date32Array, Float64Array, RecordBatch, UInt64Array};
+    use lichtung_plot::data::AxisValues;
     use npyz::WriterBuilder;
     use std::{fs::File, sync::Arc};
 
@@ -161,6 +162,10 @@ fn fortran_columns_and_parquet_record_ids_keep_their_logical_values() {
             Arc::new(Float64Array::from(vec![20., 23.])) as arrow_array::ArrayRef,
         ),
         (
+            "calendar",
+            Arc::new(Date32Array::from(vec![i32::MIN, i32::MAX])) as arrow_array::ArrayRef,
+        ),
+        (
             "id",
             Arc::new(UInt64Array::from(vec![1_u64 << 53, (1_u64 << 53) + 1]))
                 as arrow_array::ArrayRef,
@@ -187,6 +192,23 @@ fn fortran_columns_and_parquet_record_ids_keep_their_logical_values() {
     assert_eq!(
         x.source_rows().unwrap().as_slice(),
         &[1_usize << 53, (1_usize << 53) + 1]
+    );
+    let calendar = file_recipe(
+        &recipe_path,
+        r#"path="rain.parquet""#,
+        r#"input.xy={x="calendar",x_type="date",y="reading"}"#,
+    );
+    let RecipeFigure::Line(plot) = calendar.build().unwrap() else {
+        panic!("Line")
+    };
+    let AxisValues::Date(days) = plot.data(DataRole::X).unwrap().axis().unwrap() else {
+        panic!("date column")
+    };
+    assert_eq!(
+        days.iter()
+            .map(|d| d.unwrap().days_since_epoch())
+            .collect::<Vec<_>>(),
+        [i64::from(i32::MIN), i64::from(i32::MAX)]
     );
 }
 

@@ -1408,9 +1408,11 @@ array rank, dtype, logical coordinate order and declared byte order; NPZ
 members remain independently shaped and are selected by their real member
 keys. NumPy day and week datetime arrays represent whole calendar dates
 relative to 1970-01-01, with `NaT` missing. No timezone is inferred from
-sub-day datetime arrays. Parquet supplies actual schema, nullable primitive values, dictionary
-identities and exact supported temporal values; only adopted fields are
-decoded. Local sources are resolved when used, with explicit format taking
+sub-day datetime arrays. Parquet supplies actual schema, nullable primitive
+values, dictionary identities and exact supported temporal values; only
+adopted fields are decoded. For a zoned timestamp, derive the offset and
+fold from the exact instant in its declared zone, as for Polars. A timestamp
+without a zone retains its local wall-clock fields. Local sources are resolved when used, with explicit format taking
 precedence over suffix selection. The renderer has no network reader.
 
 Recipe `date` keys and the date part of `local_timestamp` keys use the

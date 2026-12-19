@@ -137,3 +137,27 @@ def test_numpy_calendar_days_keep_selection_mask_and_exact_recipe_values(tmp_pat
     assert list(recipe.build({"x": weeks, "y": y}).data(DataRole.X).axis().get_date()) == [
         dt.date(1970, 1, 1) + dt.timedelta(weeks=2 * n) for n in range(-1, 3)
     ]
+
+
+def test_polars_and_parquet_rebind_the_same_fall_back_keys(tmp_path) -> None:
+    from lichtung_plot.data import DataRole
+
+    zone = "America/New_York"
+    ns = [1_730_611_800_000_000_001, 1_730_615_400_000_000_002]
+    frame = pl.DataFrame({"t": pl.Series(ns, dtype=pl.Datetime("ns", zone)), "y": [1., 2.]})
+    plot = lp.scatter(frame, x="t", y="y")
+    recipe = plot.get_recipe()
+    memory = recipe.build({"data": frame})
+    path = tmp_path / "fold.parquet"
+    frame.write_parquet(path, compression="uncompressed")
+    file = recipe.set_binding_source("data", path).build()
+    keys = tuple(plot.data(DataRole.X).axis().get_instant())
+    assert [(k.unix_ns, k.zone.get_iana(), k.offset_seconds, k.fold) for k in keys] == [
+        (ns[0], zone, -14400, 0), (ns[1], zone, -18000, 1),
+    ]
+    lookup = lp.line(x=[1, 2], y=[3, 4]).get_recipe().set_selector("plot.input.xy.x", key=keys[1])
+    for rebuilt in (memory, file):
+        actual = tuple(rebuilt.data(DataRole.X).axis().get_instant())
+        assert actual == keys
+        selected = lookup.build({"x": {actual[0]: [1, 2], actual[1]: [5, 6]}, "y": [3, 4]})
+        assert list(selected.data(DataRole.X)) == [5., 6.]
