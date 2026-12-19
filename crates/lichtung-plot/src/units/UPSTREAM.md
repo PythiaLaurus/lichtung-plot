@@ -119,3 +119,19 @@ The supporting references for the additional groups are:
   and [NPL Good Practice Guide 133, pp. 17–18](https://eprintspublications.npl.co.uk/6121/1/mgpg133.pdf).
   The underlying pressure and averaging conditions stay fixed when the
   reference changes. Sound exposure uses a different physical quantity.
+
+## Named conventions
+
+- For natural gas, `US_therm` is 105480400 J and `EC_therm` is 105506000 J.
+  See [NIST SP 811, Appendix B, note 24](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication811e2008.pdf).
+  An unqualified `therm` still needs its convention.
+- `FDA_cup`, `FDA_tablespoon`, `FDA_teaspoon` and `FDA_fluid_ounce` use
+  240, 15, 5 and 30 mL respectively. `FDA_ounce` is 28 g. These definitions
+  apply to [US nutrition labels, 21 CFR 101.9(b)(5)(viii)](https://www.law.cornell.edu/cfr/text/21/101.9).
+  US customary and imperial volumes retain their own names and values.
+- [ITU-R V.574-5, §§6.6–6.7](https://www.itu.int/dms_pubrec/itu-r/rec/v/R-REC-V.574-5-201508-I!!PDF-E.pdf)
+  uses `dBu` for both a voltage level and a field strength level.
+  Specify `dBu_audio` (775 mV RMS) or `dBu_field` (1 µV/m). `dBµV` uses
+  1 µV RMS, and `dBµW` denotes power relative to 1 µW. The voltage reference
+  is the stated 0.775 V convention. A voltage alone cannot determine power
+  without a relation to the load.
