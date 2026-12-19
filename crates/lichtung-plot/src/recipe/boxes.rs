@@ -180,6 +180,7 @@ impl Input {
 enum Graphic {
     Formula(TextRun, Input),
     Image(ImagePart, ImageSource),
+    Tile(ImageAsset, PathBuf),
 }
 
 enum ImageSource {
@@ -211,6 +212,13 @@ impl Formulas {
                             .map_err(|e| req.context(e))?,
                     };
                     run.supply_formula(value)?;
+                }
+                Graphic::Tile(slot, path) => {
+                    slot.supply_tile(
+                        resolver
+                            .asset_path(&path)
+                            .map_err(|e| e.with_prefix(&leaf.path))?,
+                    )?;
                 }
                 Graphic::Image(part, source) => {
                     let input = match source {
@@ -354,6 +362,30 @@ pub(super) fn decode(item: &Item) -> Result<TextRun> {
             return Err(invalid("conflicting graphic roles"));
         };
         Ok(run.clone())
+    })
+}
+
+pub(crate) fn tile(item: &Item) -> Result<ImageAsset> {
+    let path = PathBuf::from(
+        item.as_str()
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| invalid("tile image requires a local path"))?,
+    );
+    READING.with_borrow_mut(|scope| {
+        let Some(Reading::Full(pending)) = scope else {
+            // A projection can re-encode the declaration, without opening it.
+            return Ok(ImageAsset::pending_tile(path));
+        };
+        let leaf = pending
+            .entry(std::ptr::from_ref(item))
+            .or_insert_with(|| Leaf {
+                graphic: Graphic::Tile(ImageAsset::pending_tile(path.clone()), path),
+                path: String::new(),
+            });
+        let Graphic::Tile(slot, _) = &leaf.graphic else {
+            return Err(invalid("conflicting graphic roles"));
+        };
+        Ok(slot.clone())
     })
 }
 

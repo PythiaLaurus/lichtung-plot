@@ -8,7 +8,7 @@ mod resources;
 mod svg;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::{Error, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -89,6 +89,9 @@ enum Asset {
         metadata: png::PngMetadata,
     },
     Svg(SvgAsset),
+    // Only a recipe blueprint may hold an unresolved tile. The same slot
+    // travels with every clone made while decoding its enclosing paint.
+    Tile(OnceLock<ImageAsset>),
 }
 
 /// Intrinsic dimensions and aspect ratio are independent: a viewBox is not a
@@ -118,15 +121,36 @@ impl Intrinsics {
 }
 
 impl ImageAsset {
+    pub(crate) fn pending_tile(path: PathBuf) -> Self {
+        Self(Arc::new(Asset::Tile(OnceLock::new())), Some(Arc::new(path)))
+    }
+    pub(crate) fn supply_tile(&self, asset: Self) -> Result<()> {
+        let Asset::Tile(slot) = self.0.as_ref() else {
+            return Err(Error::Data("expected a recipe tile".into()));
+        };
+        slot.set(asset)
+            .map_err(|_| Error::Data("duplicate tile asset".into()))
+    }
+    fn sealed(&self) -> &Self {
+        if let Asset::Tile(slot) = self.0.as_ref() {
+            return slot.get().unwrap_or(self);
+        }
+        self
+    }
+    fn tile_asset(slot: &OnceLock<Self>) -> Result<&Self> {
+        slot.get()
+            .ok_or_else(|| Error::Data("unresolved recipe tile image".into()))
+    }
+
     /// Original local filesystem path when loaded via `from_path`, if any.
     #[must_use]
     pub(crate) fn source_path(&self) -> Option<&Path> {
-        self.1.as_deref().map(PathBuf::as_path)
+        self.sealed().1.as_deref().map(PathBuf::as_path)
     }
 
     #[must_use]
     pub(crate) fn is_raster(&self) -> bool {
-        matches!(*self.0, Asset::Png { .. })
+        matches!(*self.sealed().0, Asset::Png { .. })
     }
 
     /// Capture an already colored, immutable sRGB pixel buffer as an image.
@@ -235,10 +259,11 @@ impl ImageAsset {
     }
 
     pub(crate) fn same_asset(&self, other: &Self) -> bool {
-        if Arc::ptr_eq(&self.0, &other.0) {
+        let (a, b) = (self.sealed(), other.sealed());
+        if Arc::ptr_eq(&a.0, &b.0) {
             return true;
         }
-        match (&*self.0, &*other.0) {
+        match (&*a.0, &*b.0) {
             (Asset::Png { bytes: a, .. }, Asset::Png { bytes: b, .. }) => a.as_ref() == b.as_ref(),
             _ => false,
         }
@@ -249,7 +274,7 @@ impl ImageAsset {
     }
 
     pub(super) fn declared_path(&self) -> Option<&Path> {
-        self.1.as_deref().map(PathBuf::as_path)
+        self.sealed().1.as_deref().map(PathBuf::as_path)
     }
 
     /// Intrinsic CSS width, if specified by this source.
@@ -281,6 +306,13 @@ impl ImageAsset {
                 Intrinsics::sized(f64::from(metadata.size.0), f64::from(metadata.size.1))
             }
             Asset::Svg(svg) => svg.intrinsics(),
+            Asset::Tile(slot) => slot.get().map_or(
+                Intrinsics {
+                    size: [None, None],
+                    ratio: None,
+                },
+                Self::intrinsics,
+            ),
         }
     }
 
@@ -293,6 +325,7 @@ impl ImageAsset {
                 substitutions: Vec::new(),
             }),
             Asset::Svg(svg) => svg.prepare(viewport),
+            Asset::Tile(slot) => Self::tile_asset(slot)?.prepare(viewport),
         }
     }
 
@@ -321,6 +354,9 @@ impl ImageAsset {
                     support,
                 ),
             },
+            Asset::Tile(slot) => {
+                Self::tile_asset(slot)?.projected_ink(source, placement, clip, view, masks)
+            }
             Asset::Svg(_) => {
                 let (_, bytes) = read_data_uri(view.href(true)?)?;
                 let svg = std::str::from_utf8(&bytes)
@@ -331,7 +367,7 @@ impl ImageAsset {
     }
 
     pub(super) fn known_empty(&self) -> bool {
-        matches!(&*self.0, Asset::Png { metadata, .. } if metadata.coverage == png::Coverage::Empty)
+        matches!(&*self.sealed().0, Asset::Png { metadata, .. } if metadata.coverage == png::Coverage::Empty)
     }
 
     pub(super) fn exact_ink(
@@ -354,6 +390,9 @@ impl ImageAsset {
                     super::ink::png_ink(&png::decode(bytes, false)?, object, clip, rendering)
                 }
             },
+            Asset::Tile(slot) => {
+                Self::tile_asset(slot)?.exact_ink(viewport, object, clip, rendering, view)
+            }
             Asset::Svg(asset) => {
                 let source = Rect::new(0., 0., viewport.0, viewport.1)?;
                 let local_clip = super::ink::map_rect(clip, object, source)?;

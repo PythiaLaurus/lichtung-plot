@@ -810,7 +810,9 @@ impl Canvas {
     ) -> Result<Self> {
         operation::run(options, || {
             source.into().with_recipe(|recipe| {
-                CanvasStyle::read(recipe.style_root("canvas")?, "canvas", true)?.apply(&mut self)
+                recipe
+                    .read_style("canvas", CanvasStyle::read)?
+                    .apply(&mut self)
             })?;
             self.check_recipe_science()?;
             operation::checkpoint()?;

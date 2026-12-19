@@ -329,3 +329,65 @@ fn local_element_groups_preserve_inputs_and_edits_but_style_only_the_receivers_r
     }
     Ok(())
 }
+
+#[test]
+fn tile_paths_belong_to_the_recipe_and_load_only_when_adopted() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("page.toml");
+    fs::write(
+        &path,
+        r#"
+recipe_version="0.5.0"
+[canvas]
+rows=1
+columns=1
+panels=[{row=0,column=0,element={kind="rect",box=[0,0,35,20],fill={kind="tile",size=[10,6],asset="pattern.svg"}}}]
+[[placements]]
+at=[10,10]
+element={kind="rect",box=[0,0,35,20],fill={kind="tile",size=[10,6],element={kind="image_asset",asset="other.svg",width=10,height=6}}}
+"#,
+    )?;
+    let full = Recipe::read(&path)?;
+    let style = full.style()?;
+    let moved = tempfile::tempdir()?;
+    let copy = moved.path().join("page.toml");
+    full.write(&copy)?;
+    style.write(moved.path().join("style.toml"))?;
+    let moved_full = Recipe::read(&copy)?;
+    assert!(moved_full.build().is_err());
+    fs::write(dir.path().join("pattern.svg"), SVG)?;
+    let RecipeFigure::Canvas(canvas) = moved_full.build()? else {
+        panic!()
+    };
+    let expected = canvas
+        .render()?
+        .encode(lichtung_plot::output::Format::svg())?;
+    assert!(moved_full.placements().is_err());
+    fs::write(dir.path().join("other.svg"), SVG)?;
+    let items = moved_full.placements()?;
+    assert_eq!(items.len(), 1);
+    let composed = canvas
+        .render()?
+        .compose(items.clone())?
+        .encode(lichtung_plot::output::Format::svg())?;
+    assert_ne!(composed, expected);
+    let styled = canvas
+        .apply_style(&style)?
+        .apply_style(moved.path().join("style.toml"))?;
+    fs::remove_file(dir.path().join("pattern.svg"))?;
+    fs::remove_file(dir.path().join("other.svg"))?;
+    assert_eq!(
+        styled
+            .render()?
+            .encode(lichtung_plot::output::Format::svg())?,
+        expected
+    );
+    assert_eq!(
+        styled
+            .render()?
+            .compose(items)?
+            .encode(lichtung_plot::output::Format::svg())?,
+        composed
+    );
+    Ok(())
+}

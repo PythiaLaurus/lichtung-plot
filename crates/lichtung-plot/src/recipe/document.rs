@@ -625,56 +625,6 @@ fn rebase_asset_string(asset: &mut Item, base: &Path) -> Result<()> {
     Ok(())
 }
 
-fn rebase_paint_assets(item: &mut Item, base: &Path) -> Result<()> {
-    let Some(fields) = item.as_table_like_mut() else {
-        return Ok(());
-    };
-    if fields.get("kind").and_then(Item::as_str) == Some("tile_image") {
-        if let Some(asset) = fields.get_mut("asset") {
-            rebase_asset_string(asset, base)?;
-        }
-    }
-    if let Some(el) = fields.get_mut("element") {
-        rebase_element_assets(el, base)?;
-    }
-    if let Some(paint) = fields.get_mut("paint") {
-        rebase_paint_assets(paint, base)?;
-    }
-    Ok(())
-}
-
-fn rebase_element_assets(item: &mut Item, base: &Path) -> Result<()> {
-    let Some(fields) = item.as_table_like_mut() else {
-        return Ok(());
-    };
-    if let Some(layer) = fields.get_mut("layer") {
-        rebase_layer_assets(layer, base)?;
-    }
-    if fields.get("kind").and_then(Item::as_str) == Some("image_asset") {
-        if let Some(asset) = fields.get_mut("asset") {
-            rebase_asset_string(asset, base)?;
-        }
-    }
-    for paint_key in ["fill", "stroke", "point_outline"] {
-        if let Some(paint) = fields.get_mut(paint_key) {
-            rebase_paint_assets(paint, base)?;
-        }
-    }
-    if let Some(symbol) = fields.get_mut("symbol") {
-        rebase_element_assets(symbol, base)?;
-    }
-    if let Some(children) = fields.get_mut("children") {
-        if let Ok(len) = array_count(children) {
-            for index in 0..len {
-                if let Some(child) = children.get_mut(index) {
-                    rebase_element_assets(child, base)?;
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
 fn rebase_plot_assets(item: &mut Item, base: &Path) -> Result<()> {
     let Some(fields) = item.as_table_like_mut() else {
         return Ok(());
@@ -696,29 +646,6 @@ fn rebase_plot_assets(item: &mut Item, base: &Path) -> Result<()> {
     if let Some(insets) = fields.get_mut("insets") {
         rebase_placement_assets(insets, base)?;
     }
-    if let Some(layers) = fields.get_mut("added_layers") {
-        if let Ok(len) = array_count(layers) {
-            for index in 0..len {
-                rebase_layer_assets(&mut layers[index], base)?;
-            }
-        }
-    }
-    Ok(())
-}
-
-fn rebase_layer_assets(item: &mut Item, base: &Path) -> Result<()> {
-    let Some(layer) = item.as_table_like_mut() else {
-        return Ok(());
-    };
-    if let Some(elements) = layer.get_mut("elements") {
-        for index in 0..array_count(elements)? {
-            crate::operation::check()?;
-            rebase_element_assets(&mut elements[index], base)?;
-        }
-    }
-    if let Some(sub_plot) = layer.get_mut("plot") {
-        rebase_plot_assets(sub_plot, base)?;
-    }
     Ok(())
 }
 
@@ -728,12 +655,6 @@ fn rebase_content_assets(item: &mut Item, base: &Path) -> Result<()> {
         .ok_or_else(|| invalid("expected a content declaration"))?;
     if let Some(asset) = fields.get_mut("asset") {
         rebase_asset_string(asset, base)?;
-    }
-    if let Some(element) = fields.get_mut("element") {
-        rebase_element_assets(element, base)?;
-    }
-    if let Some(layer) = fields.get_mut("layer") {
-        rebase_layer_assets(layer, base)?;
     }
     if let Some(plot) = fields.get_mut("plot") {
         rebase_plot_assets(plot, base)?;
@@ -772,6 +693,16 @@ fn rebase_panel_assets(item: &mut Item, base: &Path) -> Result<()> {
 fn rebase_graphic_assets(item: &mut Item, base: &Path, in_runs: bool) -> Result<()> {
     crate::operation::check()?;
     if let Some(fields) = item.as_table_like_mut() {
+        // Image and tile declarations also occur in sparse edits, text
+        // frames and styles, independently of any panel/placement path.
+        if matches!(
+            fields.get("kind").and_then(Item::as_str),
+            Some("tile" | "image_asset")
+        ) {
+            if let Some(asset) = fields.get_mut("asset") {
+                rebase_asset_string(asset, base)?;
+            }
+        }
         if in_runs {
             if let Some(asset) = fields
                 .get_mut("formula")
@@ -783,6 +714,14 @@ fn rebase_graphic_assets(item: &mut Item, base: &Path, in_runs: bool) -> Result<
             }
         }
         for (key, child) in fields.iter_mut() {
+            // Both maps contain arbitrary user keys, including "kind" and "asset".
+            if matches!(key.get(), "binding_map" | "key_map")
+                && child
+                    .as_table_like()
+                    .is_some_and(|map| map.iter().all(|(_, v)| v.is_str()))
+            {
+                continue;
+            }
             let list = child.is_array() || child.is_array_of_tables();
             if key.get() == "symbol" && list {
                 for index in 0..array_count(child)? {

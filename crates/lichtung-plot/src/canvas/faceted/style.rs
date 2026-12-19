@@ -377,7 +377,8 @@ impl Faceted {
     ) -> Result<Self> {
         operation::run(options, || {
             source.into().with_recipe(|recipe| {
-                FacetedStyle::read(recipe.style_root("faceted")?, "faceted", true)?
+                recipe
+                    .read_style("faceted", FacetedStyle::read)?
                     .apply(&mut self.canvas)
             })?;
             self.canvas.check_recipe_science()?;

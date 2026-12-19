@@ -833,7 +833,7 @@ pub(crate) fn apply_plot_recipe<K: Marker>(
     target: &mut crate::Plot<K>,
     recipe: &Recipe,
 ) -> Result<()> {
-    let style = PlotStyle::read(recipe.style_root("plot")?, "plot", true)?;
+    let style = recipe.read_style("plot", PlotStyle::read)?;
     let mut candidate = target.description.clone();
     style.apply(&mut candidate)?;
     crate::recipe::figure::check_plot(&candidate)?;

@@ -171,7 +171,7 @@ impl Recipe {
                 ))
             }
         })?;
-        Self::from_capture(root, value, super::capture::Capture::new())
+        self.projected_style(root, value)
     }
 
     /// Project a native panel's style with its effective inherited theme.
@@ -198,7 +198,7 @@ impl Recipe {
                     return Err(invalid("Faceted selection requires one original facet key"));
                 };
                 let value = super::boxes::ReadScope::project(|| facets::select(item, key, parent))?;
-                Self::from_capture("plot", value, super::capture::Capture::new())
+                self.projected_style("plot", value)
             };
             if let Some(item) = document.get("faceted") {
                 return selected(item, owner.steps(), None);
@@ -243,8 +243,31 @@ impl Recipe {
                     Err(invalid(format!("selected panel {owner:?} has no independently declared Plot, Canvas or Faceted style")))
                 }
             })?;
-            Self::from_capture(kind, value, super::capture::Capture::new())
+            self.projected_style(kind, value)
         })
+    }
+
+    fn projected_style(&self, root: &str, value: Value) -> Result<Self> {
+        let mut style = Self::from_capture(root, value, super::capture::Capture::new())?;
+        style.base.clone_from(&self.base);
+        Ok(style)
+    }
+
+    pub(crate) fn read_style<T>(
+        &self,
+        root: &str,
+        read: impl FnOnce(&Item, &str, bool) -> Result<T>,
+    ) -> Result<T> {
+        let item = self.style_root(root)?;
+        let scope = super::boxes::ReadScope::begin();
+        let style = read(item, root, true)?;
+        let registry = super::resolve::Registry::default();
+        let inputs = super::Bindings::new();
+        let mut resolver = super::resolve::Resolver::new(&registry, &inputs, &self.base)?;
+        scope
+            .finish(item, root, &mut Vec::new())?
+            .resolve(&mut resolver)?;
+        Ok(style)
     }
 
     pub(crate) fn style_root(&self, root: &str) -> Result<&Item> {

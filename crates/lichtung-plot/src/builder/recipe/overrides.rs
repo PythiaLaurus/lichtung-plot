@@ -848,9 +848,7 @@ pub(crate) fn decode_paint(item: &Item) -> Result<Paint> {
             let mut p = if let Some(el_item) = t.get("element") {
                 Paint::tile_element(decode_static_element(el_item)?, size)?
             } else {
-                let raw = str_field(t, "asset")?;
-                let asset = crate::composition::ImageAsset::from_path(std::path::Path::new(raw))
-                    .map_err(|e| invalid(format!("tile asset {raw:?}: {e}")))?;
+                let asset = crate::recipe::boxes::tile(t.get("asset").expect("tile asset"))?;
                 Paint::tile_image(asset, size)?
             };
             if let Paint::Tile(ref mut tp) = p {
@@ -2990,28 +2988,9 @@ fn unwrap_static_element(pending: PendingElement) -> Result<Element> {
             template.kind = ElementKind::Group { children: kids };
             Ok(*template)
         }
-        PendingElement::ImageAsset {
-            mut template,
-            source,
-            width,
-            height,
-            rendering,
-        } => match source {
-            PendingAssetSource::Path(path) => {
-                let asset = crate::composition::ImageAsset::from_path(&path)
-                    .map_err(|e| invalid(format!("image_asset {}: {e}", path.display())))?;
-                template.kind = ElementKind::ImageAsset {
-                    asset,
-                    width,
-                    height,
-                    rendering,
-                };
-                Ok(*template)
-            }
-            PendingAssetSource::Bound(_) => Err(invalid(
-                "data-bound image_asset element cannot appear inside a decorative tile paint",
-            )),
-        },
+        PendingElement::ImageAsset { .. } => {
+            Err(invalid("a decorative tile requires static images"))
+        }
         PendingElement::Markers(_) => Err(invalid(
             "data-bound markers element cannot appear inside a decorative tile paint",
         )),
@@ -3416,29 +3395,33 @@ fn read_element_template(
             let asset_item = t
                 .get("asset")
                 .ok_or_else(|| invalid("image_asset missing asset"))?;
-            let source = if let Some(raw) = asset_item.as_str() {
-                PendingAssetSource::Path(std::path::PathBuf::from(raw))
-            } else {
-                if !allow_data_bindings {
-                    return Err(invalid(
-                        "data-bound image_asset element cannot appear inside a decorative tile paint",
-                    ));
-                }
-                let req = BindingRequirement::content_role(
-                    asset_item,
-                    format!("{path}.asset"),
-                    BindingValueType::Asset,
-                    fallback,
-                )?;
-                requirements.bindings.push(req.clone());
-                PendingAssetSource::Bound(Box::new(req))
-            };
             let width = t.get("width").map(|v| num(v, "width")).transpose()?;
             let height = t.get("height").map(|v| num(v, "height")).transpose()?;
             let rendering = image_rendering(t)?;
-            pending_image_asset = Some((source, width, height, rendering));
             let mut placeholder = Element::point();
             placeholder.range_effect = Some(crate::elements::GuideRangeEffect::Exclude);
+            if allow_data_bindings {
+                let source = if let Some(raw) = asset_item.as_str() {
+                    PendingAssetSource::Path(std::path::PathBuf::from(raw))
+                } else {
+                    let req = BindingRequirement::content_role(
+                        asset_item,
+                        format!("{path}.asset"),
+                        BindingValueType::Asset,
+                        fallback,
+                    )?;
+                    requirements.bindings.push(req.clone());
+                    PendingAssetSource::Bound(Box::new(req))
+                };
+                pending_image_asset = Some((source, width, height, rendering));
+            } else {
+                placeholder.kind = ElementKind::ImageAsset {
+                    asset: crate::recipe::boxes::tile(asset_item)?,
+                    width,
+                    height,
+                    rendering,
+                };
+            }
             placeholder
         }
         "rect" if t.contains_key("box") => local::rectangle(t)?,
