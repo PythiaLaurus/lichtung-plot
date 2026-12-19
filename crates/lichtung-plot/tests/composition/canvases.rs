@@ -1332,9 +1332,14 @@ fn plot_component_text_rails_keep_labels_and_width_feedback() -> lichtung_plot::
     let rails = component_rails(report);
     assert_eq!(rails.len(), 2);
     let svg = output.encode(Format::svg().preserve_text(true))?;
-    let svg = String::from_utf8_lossy(&svg);
-    assert_eq!(svg.matches("Side marker").count(), 1);
-    assert_eq!(svg.matches("Panel title").count(), 1);
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+    for label in ["Side marker", "Panel title"] {
+        let count = doc
+            .descendants()
+            .filter(|n| n.has_tag_name("text") && n.text() == Some(label))
+            .count();
+        assert_eq!(count, 1, "{label}");
+    }
     for (rail, target) in [
         (rails[0], TextTarget::text_panel_body()),
         (rails[1], TextTarget::text_panel_title()),
