@@ -406,3 +406,32 @@ fn keyed_opacity_style_retains_target_selector_members_and_order() -> lichtung_p
     assert!((first - 0.84).abs() < 1e-12 && (second - 0.36).abs() < 1e-12);
     Ok(())
 }
+
+#[test]
+fn scientific_style_keeps_guide_positions_and_marker_prototypes() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{elements::Path2D, style::Paint, Element, Layer};
+    let page = |position: f64, width: f32, color: Color| -> lichtung_plot::Result<Canvas> {
+        let symbol = Element::path(Path2D::circle(0., 0., position)?).fill(Paint::solid(color));
+        let markers = Element::markers(
+            NumericValues::new("x", [1., position, 9.]),
+            NumericValues::new("y", [2., 4., 8.]),
+            symbol,
+        )?;
+        let guide = Element::guide(GuideSpec::horizontal(position).width(width)?);
+        let bracket = Element::bracket((1., position), (9., position))?
+            .bracket_depth_px(f64::from(width) * 3.)?
+            .bracket_text(format!("{position}"))?;
+        Canvas::grid(1, 1)?.panel(0, 0, Layer::new([markers, guide, bracket]))
+    };
+    let red = Color::rgb(195, 25, 11);
+    let source = page(3., 2.5, red)?;
+    let expected = page(6., 2.5, red)?.encode(Format::svg())?;
+    for style in [
+        source.get_recipe_with_scope(CanvasRecipeScope::Style)?,
+        source.get_recipe()?.style()?,
+    ] {
+        let applied = page(6., 1., Color::rgb(0, 0, 0))?.apply_style(&style)?;
+        assert_eq!(applied.encode(Format::svg())?, expected);
+    }
+    Ok(())
+}

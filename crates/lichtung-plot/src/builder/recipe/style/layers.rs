@@ -17,7 +17,7 @@ use crate::recipe::schema::{self as grammar, Schema};
 use super::super::point_labels;
 use super::{null_rows, PlotDescription, ProseStyle, StyleEdit};
 
-const STYLE_GUIDE: &[grammar::Field] = &[
+pub(in crate::builder::recipe) const STYLE_GUIDE: &[grammar::Field] = &[
     grammar::custom("kind", true, |_| {
         grammar::choices(&[
             "horizontal",
@@ -112,7 +112,7 @@ fn guide_kind(guide: &GuideSpec) -> &'static str {
     }
 }
 
-struct GuideAppearance {
+pub(in crate::builder::recipe) struct GuideAppearance {
     kind: String,
     color: Option<Color>,
     width: Option<f32>,
@@ -121,7 +121,7 @@ struct GuideAppearance {
     alpha: Option<f64>,
 }
 impl GuideAppearance {
-    fn read(item: &Item) -> Result<Self> {
+    pub(in crate::builder::recipe) fn read(item: &Item) -> Result<Self> {
         let fields = grammar::record_fields(item, STYLE_GUIDE)?;
         let kind: String = field(fields, "kind", None)?;
         if !matches!(
@@ -146,7 +146,7 @@ impl GuideAppearance {
             alpha,
         })
     }
-    fn capture(guide: &GuideSpec) -> Result<Value> {
+    pub(in crate::builder::recipe) fn capture(guide: &GuideSpec) -> Result<Value> {
         let mut fields = InlineTable::new();
         fields.insert("kind", guide_kind(guide).into());
         optional(&mut fields, "color", guide.get_color().as_ref());
@@ -158,7 +158,7 @@ impl GuideAppearance {
         optional(&mut fields, "alpha", guide.get_alpha().as_ref());
         Ok(fields.into())
     }
-    fn apply(self, guide: &mut GuideSpec) -> Result<()> {
+    pub(in crate::builder::recipe) fn apply(self, guide: &mut GuideSpec) -> Result<()> {
         if self.kind != guide_kind(guide) {
             return Err(invalid(
                 "guide style requires the same actual geometry role",

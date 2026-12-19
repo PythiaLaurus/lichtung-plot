@@ -9,6 +9,7 @@ use super::{
     TableLike, Text, Transform2D, Value, Writer,
 };
 use crate::{
+    builder::recipe::style::{BracketStyle, GuideAppearance, STYLE_GUIDE},
     canvas::element_panel::{validate_component_declaration, ElementPanelSource},
     layout::BadgeLayout,
     recipe::{boxes, style::copy_fields},
@@ -475,32 +476,112 @@ const STYLE: &[grammar::Field] = &[
     grammar::optional::<crate::composition::ImageRendering>("rendering"),
 ];
 
-pub(crate) fn style_schema(ctx: &mut Schema) -> Json {
-    ctx.named("LocalElementStyle", |ctx| {
-        let mut shape = grammar::record(ctx, &[APPEARANCE, STYLE].concat());
-        shape["allOf"] = json!([
-            {
-                "if": {"properties": {"role": {"const": "group"}}},
-                "then": {"required": ["children"]},
-                "else": {"properties": {"children": false}}
-            },
-            {
-                "if": {"required": ["text"]},
-                "then": {"properties": {"role": {"enum": ["text", "path_text"]}}}
-            },
-            {
-                "if": {"required": ["rendering"]},
-                "then": {"properties": {"role": {"const": "image"}}}
-            }
-        ]);
+const SCIENTIFIC_ROLES: &[&str] = &["panel_tag", "bracket", "reference_band", "reference_line"];
+const SCIENTIFIC: &[grammar::Field] = &[
+    grammar::custom("guide", false, |ctx| grammar::record(ctx, STYLE_GUIDE)),
+    grammar::custom("symbol", false, style_schema),
+];
+const BRACKET: &[grammar::Field] = &[
+    grammar::optional::<super::BracketShape>("shape"),
+    grammar::optional::<super::BracketSide>("side"),
+    grammar::optional::<f64>("bracket_depth_px"),
+    grammar::optional::<f64>("bracket_offset_px"),
+];
+
+pub(super) fn scientific_schema(ctx: &mut Schema) -> Json {
+    ctx.named("ScientificElementStyle", |ctx| {
+        let mut shape = style_shape(ctx, true);
+        shape["properties"]["role"] = grammar::choices(&[ROLES, SCIENTIFIC_ROLES].concat());
+        shape["properties"]["children"] = grammar::array(scientific_schema(ctx));
         shape
     })
+}
+
+enum Detail {
+    Symbol(Box<Style>),
+    Guide(GuideAppearance),
+    Bracket(BracketStyle),
+}
+
+impl Detail {
+    fn read(fields: &dyn TableLike, role: ElementRole) -> Result<Option<Box<Self>>> {
+        let guide = fields.get("guide");
+        let symbol = fields.get("symbol");
+        if guide.is_some()
+            != matches!(
+                role,
+                ElementRole::ReferenceBand | ElementRole::ReferenceLine
+            )
+            || (symbol.is_some() && role != ElementRole::Point)
+            || (role != ElementRole::Bracket && BRACKET.iter().any(|f| fields.contains_key(f.name)))
+        {
+            return Err(invalid("incompatible scientific appearance role"));
+        }
+        let detail = if let Some(guide) = guide {
+            Self::Guide(GuideAppearance::read(guide)?)
+        } else if let Some(symbol) = symbol {
+            Self::Symbol(Box::new(Style::read(symbol)?))
+        } else if role == ElementRole::Bracket {
+            Self::Bracket(BracketStyle::read(fields, "bracket")?)
+        } else {
+            return Ok(None);
+        };
+        Ok(Some(Box::new(detail)))
+    }
+    fn apply(self, element: &mut Element) -> Result<()> {
+        match (self, &mut element.kind) {
+            (Self::Symbol(style), ElementKind::Markers { symbol, .. }) => style.apply(symbol),
+            (Self::Guide(style), ElementKind::Guide { guide }) => style.apply(guide),
+            (Self::Bracket(style), _) => style.apply(element),
+            _ => Err(invalid("incompatible scientific appearance target")),
+        }
+    }
+}
+pub(crate) fn style_schema(ctx: &mut Schema) -> Json {
+    ctx.named("LocalElementStyle", |ctx| style_shape(ctx, false))
+}
+fn style_fields(scientific: bool) -> Vec<grammar::Field> {
+    if scientific {
+        [APPEARANCE, STYLE, SCIENTIFIC, BRACKET]
+            .concat()
+            .into_iter()
+            .filter(|f| f.name != "edits")
+            .collect()
+    } else {
+        [APPEARANCE, STYLE].concat()
+    }
+}
+
+fn style_shape(ctx: &mut Schema, scientific: bool) -> Json {
+    let mut shape = grammar::record(ctx, &style_fields(scientific));
+    let text_roles = if scientific {
+        json!(["text", "path_text", "panel_tag", "bracket"])
+    } else {
+        json!(["text", "path_text"])
+    };
+    shape["allOf"] = json!([
+        {
+            "if": {"properties": {"role": {"const": "group"}}},
+            "then": {"required": ["children"]},
+            "else": {"properties": {"children": false}}
+        },
+        {
+            "if": {"required": ["text"]},
+            "then": {"properties": {"role": {"enum": text_roles}}}
+        },
+        {
+            "if": {"required": ["rendering"]},
+            "then": {"properties": {"role": {"const": "image"}}}
+        }
+    ]);
+    shape
 }
 
 // Structure is matched in declaration order. Identity, placement and local
 // transforms stay on the existing nodes, including when a group reflows.
 pub(crate) struct Style {
     role: ElementRole,
+    detail: Option<Box<Detail>>,
     appearance: Vec<ElementEdit>,
     edits: Option<Box<Edits>>,
     text: Option<ProseStyle>,
@@ -519,6 +600,18 @@ impl Style {
             let mut fields = InlineTable::new();
             fields.insert("role", element.role().as_str().into());
             capture_appearance(element, &mut fields, None)?;
+            match &element.kind {
+                ElementKind::Markers { symbol, .. } => {
+                    fields.insert("symbol", Self::capture_node(symbol)?);
+                }
+                ElementKind::Guide { guide } => {
+                    fields.insert("guide", GuideAppearance::capture(guide)?);
+                }
+                ElementKind::Bracket { spec } => {
+                    BracketStyle::capture(element, spec).insert(&mut fields, "bracket")?;
+                }
+                _ => {}
+            }
             if let Some(rotation) = element.rotation {
                 fields.insert("rotation", rotation.encode());
             }
@@ -555,7 +648,36 @@ impl Style {
                 .ok_or_else(|| invalid("expected element"))?;
             let kind = str_field(source, "kind")?;
             let mut fields = InlineTable::new();
-            fields.insert("role", role(kind)?.as_str().into());
+            let role = match kind {
+                "markers" => {
+                    fields.insert(
+                        "symbol",
+                        Self::project(
+                            source
+                                .get("symbol")
+                                .ok_or_else(|| invalid("missing marker symbol"))?,
+                        )?,
+                    );
+                    ElementRole::Point
+                }
+                "guide" => {
+                    let guide = field::<crate::elements::GuideSpec>(source, "guide", None)?;
+                    fields.insert("guide", GuideAppearance::capture(&guide)?);
+                    if guide.is_band() {
+                        ElementRole::ReferenceBand
+                    } else {
+                        ElementRole::ReferenceLine
+                    }
+                }
+                "bracket" => {
+                    BracketStyle::projected(source, "bracket")?.insert(&mut fields, "bracket")?;
+                    ElementRole::Bracket
+                }
+                "panel_tag" => ElementRole::PanelTag,
+                "pixel_image" => ElementRole::Image,
+                _ => role(kind)?,
+            };
+            fields.insert("role", role.as_str().into());
             paths::check_marker(source.get("point_shape"), "point_shape")?;
             copy_fields(source, &mut fields, &grammar::names(APPEARANCE))?;
             if let Some(text) = source.get("text") {
@@ -586,11 +708,19 @@ impl Style {
     }
 
     pub(crate) fn read(item: &Item) -> Result<Self> {
+        Self::read_node(item, false)
+    }
+    pub(super) fn read_scientific(item: &Item) -> Result<Self> {
+        Self::read_node(item, true)
+    }
+    fn read_node(item: &Item, scientific: bool) -> Result<Self> {
         nested_element(|| {
-            let fields = grammar::record_fields(item, &[APPEARANCE, STYLE].concat())?;
+            let fields = grammar::record_fields(item, &style_fields(scientific))?;
             let name = str_field(fields, "role")?;
             let role = ElementRole::from_name(name)
-                .filter(|_| ROLES.contains(&name))
+                .filter(|_| {
+                    ROLES.contains(&name) || (scientific && SCIENTIFIC_ROLES.contains(&name))
+                })
                 .ok_or_else(|| invalid(format!("invalid local element role {name:?}")))?;
             if fields.contains_key("children") != (role == ElementRole::Group) {
                 return Err(invalid("only group styles require children"));
@@ -599,7 +729,7 @@ impl Style {
                 .get("children")
                 .map(|items| {
                     array_items(items)?
-                        .map(Self::read)
+                        .map(|child| Self::read_node(child, scientific))
                         .collect::<Result<Vec<_>>>()
                 })
                 .transpose()?
@@ -608,7 +738,15 @@ impl Style {
                 .get("text")
                 .map(|item| ProseStyle::decode(item, None))
                 .transpose()?;
-            if text.is_some() && !matches!(role, ElementRole::Text | ElementRole::PathText) {
+            if text.is_some()
+                && !matches!(
+                    role,
+                    ElementRole::Text
+                        | ElementRole::PathText
+                        | ElementRole::PanelTag
+                        | ElementRole::Bracket
+                )
+            {
                 return Err(invalid("text appearance requires a text or path_text role"));
             }
             if role == ElementRole::PathText {
@@ -650,6 +788,7 @@ impl Style {
                 .transpose()?;
             Ok(Self {
                 role,
+                detail: Detail::read(fields, role)?,
                 appearance,
                 edits,
                 text,
@@ -669,7 +808,11 @@ impl Style {
     pub(super) fn validate_tree(&self, element: &Element) -> Result<()> {
         nested_element(|| {
             let children = element.get_elements().unwrap_or_default();
-            if self.role != element.role() || self.children.len() != children.len() {
+            if self.role != element.role()
+                || self.children.len() != children.len()
+                || matches!(self.detail.as_deref(), Some(Detail::Symbol(_)))
+                    != element.get_symbol().is_some()
+            {
                 return Err(invalid("incompatible scientific element tree"));
             }
             for (node, child) in self.children.iter().zip(children) {
@@ -687,9 +830,6 @@ impl Style {
         path: &mut Vec<usize>,
     ) -> Result<()> {
         nested_element(|| {
-            if self.edits.is_some() {
-                return Err(invalid("use layer.element_overrides for scientific edits"));
-            }
             for edit in self.appearance.drain(..) {
                 ops::apply_authored_element_edit(host, 0, path, &edit)?;
             }
@@ -710,6 +850,9 @@ impl Style {
                     self.role.as_str(),
                     element.role().as_str()
                 )));
+            }
+            if let Some(detail) = self.detail {
+                detail.apply(element)?;
             }
             if let Some(style) = self.text {
                 style.apply(

@@ -32,6 +32,8 @@ mod axis_text;
 mod guide_text;
 mod layers;
 mod native;
+pub(super) use layers::{GuideAppearance, STYLE_GUIDE};
+pub(super) use native::BracketStyle;
 mod null_rows;
 mod numbers;
 pub(crate) mod time;

@@ -283,7 +283,7 @@ pub(crate) fn style_schema(ctx: &mut Schema) -> Json {
             ),
             grammar::object(
                 [
-                    ("elements", grammar::array(local::style_schema(ctx))),
+                    ("elements", grammar::array(local::scientific_schema(ctx))),
                     ("point_color", ctx.reference::<crate::Color>()),
                     (
                         "element_overrides",
@@ -421,7 +421,7 @@ impl Style {
                 .get("elements")
                 .ok_or_else(|| invalid("expected elements"))?,
         )?
-        .map(local::Style::read)
+        .map(local::Style::read_scientific)
         .collect::<Result<Vec<_>>>()?;
         let color = fields
             .get("point_color")

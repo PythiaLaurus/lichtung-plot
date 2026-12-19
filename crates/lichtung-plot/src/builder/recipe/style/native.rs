@@ -119,7 +119,7 @@ pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
     ))
 }
 
-struct BracketStyle {
+pub(in crate::builder::recipe) struct BracketStyle {
     shape: Option<BracketShape>,
     side: Option<BracketSide>,
     depth_px: Option<f64>,
@@ -129,7 +129,7 @@ struct BracketStyle {
 }
 
 impl BracketStyle {
-    fn capture(element: &Element, spec: &BracketSpec) -> Self {
+    pub(in crate::builder::recipe) fn capture(element: &Element, spec: &BracketSpec) -> Self {
         Self {
             shape: Some(spec.shape),
             side: Some(spec.side),
@@ -144,6 +144,15 @@ impl BracketStyle {
         }
     }
 
+    pub(in crate::builder::recipe) fn projected(
+        fields: &dyn TableLike,
+        owner: &str,
+    ) -> Result<Self> {
+        let mut bracket = Self::read(fields, owner)?;
+        bracket.shape = Some(bracket.shape.unwrap_or_default());
+        bracket.side = Some(bracket.side.unwrap_or_default());
+        Ok(bracket)
+    }
     fn is_empty(&self) -> bool {
         self.shape.is_none()
             && self.side.is_none()
@@ -153,7 +162,11 @@ impl BracketStyle {
             && self.path_effects.is_none()
     }
 
-    fn insert(&self, row: &mut InlineTable, owner: &str) -> Result<()> {
+    pub(in crate::builder::recipe) fn insert(
+        &self,
+        row: &mut InlineTable,
+        owner: &str,
+    ) -> Result<()> {
         if let Some(shape) = self.shape {
             row.insert("shape", shape.encode());
         }
@@ -196,7 +209,7 @@ impl BracketStyle {
         Ok(())
     }
 
-    fn read(fields: &dyn TableLike, owner: &str) -> Result<Self> {
+    pub(in crate::builder::recipe) fn read(fields: &dyn TableLike, owner: &str) -> Result<Self> {
         let shape = fields
             .get("shape")
             .map(|item| BracketShape::decode(item, None))
@@ -251,7 +264,7 @@ impl BracketStyle {
         })
     }
 
-    fn apply(self, element: &mut Element) -> Result<()> {
+    pub(in crate::builder::recipe) fn apply(self, element: &mut Element) -> Result<()> {
         {
             let ElementKind::Bracket { spec } = &mut element.kind else {
                 return Err(invalid("expected a bracket element"));
@@ -368,9 +381,7 @@ impl Leaves {
             .transpose()
             .map_err(|e: crate::Error| e.with_prefix(&format!("{owner}.text")))?;
         let compositing = Compositing::read(fields)?;
-        let mut bracket = BracketStyle::read(fields, &owner)?;
-        bracket.shape = Some(bracket.shape.unwrap_or_default());
-        bracket.side = Some(bracket.side.unwrap_or_default());
+        let bracket = BracketStyle::projected(fields, &owner)?;
         self.leaf(
             ElementRole::Bracket,
             text.as_ref(),

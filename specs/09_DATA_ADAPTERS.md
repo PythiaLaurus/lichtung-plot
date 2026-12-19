@@ -2687,7 +2687,9 @@ grid cell, rect, Placement or definition. The declaration retains
 `source_rows`, typed coordinates, `from_read_element` and sparse
 `element_overrides`. Placement projection and axis references remain
 on the use site. Style matches ordered element roles and retains the
-receiver's data, projection, geometry and text.
+receiver's data, projection, geometry and text. Each marker matches one
+local `symbol` prototype. A reference guide matches its geometry kind;
+a bracket retains its endpoints and label content.
 
 For a primary snapshot, `layer.kind="scientific"` carries the selected
 family and its inputs under `layer.plot`. Its own projection seeds the
