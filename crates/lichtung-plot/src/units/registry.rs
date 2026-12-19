@@ -3,7 +3,8 @@
 use super::{
     algebra::Scale,
     catalog::{self, Atom},
-    error, parser, Quantity, QuantityKind, Result, Unit, UnitData, UnitFormat, UnitSyntax,
+    error, logarithmic, parser, Quantity, QuantityKind, Result, Unit, UnitData, UnitFormat,
+    UnitSyntax,
 };
 use num_rational::BigRational as Q;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -44,6 +45,8 @@ pub(super) struct Declaration {
     pub expression: String,
     pub syntax: UnitSyntax,
     pub kind: Option<QuantityKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logarithm: Option<logarithmic::Declaration>,
     scope: Snapshot,
 }
 
@@ -87,6 +90,15 @@ impl UnitRegistry {
 
     /// Resolve a declaration with exactly the selected syntax.
     pub fn parse_with(&self, expression: &str, syntax: UnitSyntax) -> Result<Unit> {
+        crate::operation::check()?;
+        if syntax == UnitSyntax::Scientific
+            && (expression.trim() == "dBu"
+                || logarithmic::pressure_name(expression.trim())
+                || catalog::logarithm(expression.trim()).is_some()
+                || catalog::additional(expression.trim()).is_some())
+        {
+            return logarithmic::build(expression, None, None);
+        }
         let (terms, form) = parser::parse(self, expression, syntax)
             .map_err(|e| e.with_prefix(&format!("unit {expression:?}")))?;
         let mut used = BTreeSet::new();
@@ -107,6 +119,7 @@ impl UnitRegistry {
             expression: crate::data::source::copy_source_string(expression)?,
             syntax,
             kind: None,
+            logarithm: None,
             scope,
         };
         Ok(Unit(Arc::new(UnitData {
@@ -114,6 +127,7 @@ impl UnitRegistry {
             canonical,
             terms,
             form,
+            log: None,
         })))
     }
 
@@ -184,7 +198,8 @@ impl UnitRegistry {
                 return Err(error(format!("invalid or reserved unit name {name:?}")));
             }
             let mut check = |s: String| -> Result<()> {
-                if catalog::blocked(&s)
+                if logarithmic::pressure_name(&s)
+                    || catalog::blocked(&s)
                     || self.atom(&s, UnitSyntax::Scientific).is_ok()
                     || !spellings.insert(s.clone())
                 {
@@ -208,6 +223,9 @@ impl UnitRegistry {
         let mut unit = self.parse(&definition.expression)?;
         if let Some(kind) = definition.kind {
             unit = unit.with_kind(kind)?;
+        }
+        if unit.0.log.is_some() {
+            return Err(error("a custom ratio cannot use a logarithmic reference"));
         }
         if unit.kind() == QuantityKind::Temperature {
             return Err(error(
@@ -315,7 +333,11 @@ impl<'de> Deserialize<'de> for Unit {
         let declaration = Declaration::deserialize(d)?;
         let replay = || -> Result<Self> {
             let registry = declaration.registry()?;
-            let mut unit = registry.parse_with(&declaration.expression, declaration.syntax)?;
+            let mut unit = if let Some(logarithm) = &declaration.logarithm {
+                logarithm.replay(&registry, &declaration.expression)?
+            } else {
+                registry.parse_with(&declaration.expression, declaration.syntax)?
+            };
             if let Some(kind) = declaration.kind {
                 unit = unit.with_kind(kind)?;
             }

@@ -599,3 +599,347 @@ fn conditional_scales_cancel_each_identity_and_never_supply_a_nominal_value() {
         assert_eq!(original.unit().expression(), a);
     }
 }
+
+#[test]
+fn references_and_ratio_roles_are_explicit_and_distinct() {
+    for (from, x, to, y) in [
+        ("dBm", 0., "mW", 1.),
+        ("dBm", 30., "W", 1.),
+        ("dBm", 30., "dBW", 0.),
+        ("dBW", 0., "dBm", 30.),
+        ("dBμW", 60., "dBW", 0.),
+        ("dBuW", 0., "µW", 1.),
+        ("dBV", 0., "V", 1.),
+        ("mW", 2., "dBm", 3.010_299_956_639_812),
+        ("dBm", 3., "mW", 1.995_262_314_968_879_5),
+        ("W", 0.001, "dBm", 9.040_569_998_937_066e-17),
+        ("1", 100., "decade", 2.),
+        ("octave", -0.5, "1", std::f64::consts::FRAC_1_SQRT_2),
+        ("1", 0.125, "oct", -3.),
+    ] {
+        assert_eq!(convert(x, from, to), y, "{x} {from} -> {to}");
+    }
+    let power = Unit::log_ratio("dB", LogKind::Power).unwrap();
+    let amplitude = Unit::log_ratio("decibel", LogKind::Amplitude).unwrap();
+    let field = Unit::log_ratio("Np", LogKind::Amplitude).unwrap();
+    assert_eq!(
+        unit("1")
+            .converter_to(&power)
+            .unwrap()
+            .convert(10.)
+            .unwrap(),
+        10.
+    );
+    assert_eq!(
+        unit("1")
+            .converter_to(&amplitude)
+            .unwrap()
+            .convert(10.)
+            .unwrap(),
+        20.
+    );
+    assert_eq!(
+        field.converter_to(&unit("1")).unwrap().convert(1.).unwrap(),
+        std::f64::consts::E
+    );
+    assert_eq!(
+        unit("1").converter_to(&field).unwrap().convert(2.).unwrap(),
+        std::f64::consts::LN_2
+    );
+    assert_eq!(
+        field.converter_to(&amplitude).unwrap().convert(1.).unwrap(),
+        8.685_889_638_065_037
+    );
+    assert!(power.converter_to(&amplitude).is_err());
+    assert!(power.converter_to(&unit("dBm")).is_err());
+    assert!(unit("dBm")
+        .difference()
+        .unwrap()
+        .same_representation(&power));
+    assert!(unit("dBV")
+        .difference()
+        .unwrap()
+        .same_representation(&amplitude));
+    assert!(unit("dBm").converter_to(&unit("dBW")).unwrap().is_affine());
+    assert!(unit("dBm").mul(&unit("s")).is_err());
+    assert!(unit("dBV").pow(2).is_err());
+    assert!(Unit::parse("dBm/Hz").is_err());
+    assert!(Unit::parse("Np").is_err());
+    assert!(Unit::log_ratio("dB", LogKind::Ratio).is_err());
+    assert!(Unit::log_ratio("dBW", LogKind::Power).is_err());
+    let ambiguous = Unit::parse("dBu").unwrap_err().to_string();
+    for candidate in ["dBu_audio", "dBu_field", "dBµW"] {
+        assert!(ambiguous.contains(candidate));
+    }
+    assert_eq!(unit("dBV").log_kind(), Some(LogKind::RmsVoltage));
+    assert!(Unit::parse("dBV")
+        .unwrap()
+        .format(UnitFormat::Ucum)
+        .is_err());
+    assert_eq!(unit("dBµW").format(UnitFormat::Ascii).unwrap(), "dBuW");
+    assert_eq!(unit("dBm").reference().unwrap().unit(), &unit("mW"));
+    assert_eq!(
+        power
+            .converter_to(&Unit::log_ratio("Np", LogKind::Power).unwrap())
+            .unwrap()
+            .convert(-0.)
+            .unwrap()
+            .to_bits(),
+        (-0.0_f64).to_bits()
+    );
+    assert_eq!(
+        UnitTarget::automatic()
+            .resolve(&unit("dBm"), (0., 1e6))
+            .unwrap(),
+        unit("dBm")
+    );
+}
+
+#[test]
+fn level_replay_validates_roles_references_and_definition_closures() {
+    let registry = UnitRegistry::standard()
+        .define("lab_power", Quantity::new(0.5, "mW").unwrap())
+        .unwrap();
+    let level = Unit::log_level(
+        "dB",
+        Quantity::new(2., registry.parse("lab_power").unwrap()).unwrap(),
+        LogKind::Power,
+    )
+    .unwrap();
+    assert_eq!(
+        level
+            .converter_to(&unit("mW"))
+            .unwrap()
+            .convert(0.)
+            .unwrap(),
+        1.
+    );
+    assert_eq!(
+        level
+            .converter_to(&unit("dBm"))
+            .unwrap()
+            .convert(0.)
+            .unwrap(),
+        0.
+    );
+    for u in [
+        level.clone(),
+        unit("dBm"),
+        unit("dBV"),
+        Unit::log_ratio("Np", LogKind::Power).unwrap(),
+    ] {
+        let text = serde_json::to_string(&u).unwrap();
+        assert_eq!(serde_json::from_str::<Unit>(&text).unwrap(), u);
+        let plan = u.converter_to(&u).unwrap();
+        let restored: Converter =
+            serde_json::from_str(&serde_json::to_string(&plan).unwrap()).unwrap();
+        assert_eq!(
+            restored.convert(-0.).unwrap().to_bits(),
+            (-0.0_f64).to_bits()
+        );
+    }
+    let json = serde_json::to_value(level).unwrap();
+    for (key, value) in [("factor", "5"), ("base", "2"), ("kind", "amplitude")] {
+        let mut bad = json.clone();
+        bad["logarithm"][key] = value.into();
+        assert!(serde_json::from_value::<Unit>(bad).is_err());
+    }
+    for text in [
+        "0000000000000000",
+        "7ff0000000000000",
+        "c000000000000000",
+        "1",
+    ] {
+        let mut bad = json.clone();
+        bad["logarithm"]["reference"]["bits"] = text.into();
+        assert!(serde_json::from_value::<Unit>(bad).is_err());
+    }
+    for (name, role) in [
+        ("dBm", LogKind::Power),
+        ("W", LogKind::Amplitude),
+        ("V", LogKind::Power),
+        ("K", LogKind::Power),
+        ("1", LogKind::Power),
+    ] {
+        assert!(Unit::log_level("dB", Quantity::new(1., name).unwrap(), role).is_err());
+    }
+    assert!(registry
+        .define("lab_log", Quantity::new(1., "dBW").unwrap())
+        .is_err());
+}
+
+#[test]
+fn physical_domains_and_rounding_are_checked_in_both_directions() {
+    let c = unit("mW").converter_to(&unit("dBm")).unwrap();
+    assert!(!c.is_affine());
+    for x in [0., -0., -1., f64::NAN, f64::INFINITY] {
+        assert!(c.convert(x).is_err());
+        assert!(c.derivative(x).is_err());
+    }
+    assert!(c.convert_interval((0., 2.)).is_err());
+    let inv = c.inverse().unwrap();
+    assert!(inv.convert(f64::MAX).is_err());
+    assert!(inv.convert(-f64::MAX).is_err());
+    assert_eq!(inv.convert(-3233.).unwrap().to_bits(), 1);
+    assert!(inv.convert(-3240.).is_err());
+    assert!(inv.convert(3090.).is_err());
+    assert!(inv.convert_interval((0., f64::from_bits(1))).is_err());
+    assert_eq!(
+        inv.convert_interval((-1., 1.)).unwrap(),
+        (0.794_328_234_724_281_5, 1.258_925_411_794_167_3)
+    );
+    assert_eq!(
+        c.convert_integer(&crate::data::ExactInteger::from(100u64))
+            .unwrap(),
+        20.
+    );
+    assert_eq!(
+        unit("1")
+            .converter_to(&unit("oct"))
+            .unwrap()
+            .convert(f64::from_bits(1))
+            .unwrap(),
+        -1074.
+    );
+    let mut bad = serde_json::to_value(Quantity::new(1., "mW").unwrap()).unwrap();
+    bad["bits"] = "1".into();
+    assert!(serde_json::from_value::<Quantity>(bad).is_err());
+    assert_eq!(
+        unit("oct")
+            .converter_to(&unit("1"))
+            .unwrap()
+            .convert(-1074.)
+            .unwrap()
+            .to_bits(),
+        1
+    );
+    assert!(unit("oct")
+        .converter_to(&unit("1"))
+        .unwrap()
+        .convert(-1075.)
+        .is_err());
+}
+
+#[test]
+fn derivatives_distinguish_uncertainty_density_and_finite_bins() {
+    let c = unit("°C").converter_to(&unit("°F")).unwrap();
+    assert_eq!(c.derivative(20.).unwrap(), 1.8);
+    assert_eq!(c.propagate_uncertainty(20., 2.).unwrap(), 3.6);
+    assert_eq!(c.convert_interval((18., 23.)).unwrap(), (64.4, 73.4));
+    let c = unit("mm").converter_to(&unit("cm")).unwrap();
+    assert_eq!(c.convert_density(2., 0.05).unwrap(), 0.5);
+    assert_eq!(c.convert_bin_density((10., 20.), 0.05).unwrap(), 0.5);
+    let c = unit("1").converter_to(&unit("decade")).unwrap();
+    assert_eq!(c.convert_density(2., 1.).unwrap(), 4.605_170_185_988_092);
+    assert_eq!(c.convert_bin_density((1., 10.), 1.).unwrap(), 9.);
+    let c = unit("dBm").converter_to(&unit("mW")).unwrap();
+    assert_eq!(c.derivative(0.).unwrap(), 0.230_258_509_299_404_56);
+    assert_eq!(
+        c.inverse().unwrap().derivative(1.).unwrap(),
+        4.342_944_819_032_518
+    );
+    assert_eq!(
+        c.convert_bin_density((-1., 1.), 1.).unwrap(),
+        4.304_804_460_099_326
+    );
+    assert!(c.convert_bin_density((1., 1.), 1.).is_err());
+    assert!(c.convert_density(0., -1.).is_err());
+    assert!(c.propagate_uncertainty(0., -1.).is_err());
+    let spectral = unit("nm")
+        .converter_to_with(&unit("Hz"), Equivalency::spectral())
+        .unwrap();
+    assert_eq!(spectral.derivative(500.).unwrap(), -1_199_169_832_000.);
+    assert_eq!(
+        spectral.convert_density(500., 1.).unwrap(),
+        8.339_102_379_953_801e-13
+    );
+    assert_eq!(
+        spectral.propagate_uncertainty(500., 2.).unwrap(),
+        2_398_339_664_000.
+    );
+    assert!(spectral.convert_bin_density((-1., 1.), 2.).is_err());
+    assert_eq!(
+        unit("nm")
+            .converter_to_with(&unit("eV"), Equivalency::spectral())
+            .unwrap()
+            .convert(500.)
+            .unwrap(),
+        2.479_683_968_664_005
+    );
+    let period = unit("s")
+        .converter_to_with(&unit("Hz"), Equivalency::period_frequency())
+        .unwrap();
+    assert_eq!(period.convert_bin_density((2., 4.), 1.).unwrap(), 8.);
+    assert_eq!(period.convert_density(2., 1.).unwrap(), 4.);
+    assert_eq!(period.convert_interval((2., 4.)).unwrap(), (0.25, 0.5));
+    assert!(period.derivative(0.).is_err());
+    assert!(period.convert_interval((-1., 1.)).is_err());
+}
+
+#[test]
+fn rms_pressure_requires_a_positive_convertible_reference() {
+    let rms = LogKind::RmsSoundPressure;
+    for token in ["SPL", "dB_SPL", "sound_pressure_level"] {
+        let diagnostic = Unit::parse(token).unwrap_err().to_string();
+        assert!(diagnostic.contains("20 µPa") && diagnostic.contains("1 µPa"));
+        let level = Unit::log_level(token, Quantity::new(5., "µPa").unwrap(), rms).unwrap();
+        assert_eq!(level.log_kind(), Some(rms));
+        assert_eq!(level.canonical_expression(), "dB re 5 µPa");
+        assert_eq!(
+            level
+                .converter_to(&unit("µPa"))
+                .unwrap()
+                .convert(0.)
+                .unwrap(),
+            5.
+        );
+        assert_eq!(
+            level
+                .converter_to(&unit("Pa"))
+                .unwrap()
+                .convert(0.)
+                .unwrap(),
+            0.000_005
+        );
+        assert_eq!(
+            unit("µPa")
+                .converter_to(&level)
+                .unwrap()
+                .convert(50.)
+                .unwrap(),
+            20.
+        );
+        assert_eq!(
+            level.difference().unwrap().log_kind(),
+            Some(LogKind::Amplitude)
+        );
+        assert!(Unit::log_level(token, Quantity::new(5., "µPa").unwrap(), LogKind::Power).is_err());
+        assert_eq!(
+            serde_json::from_str::<Unit>(&serde_json::to_string(&level).unwrap()).unwrap(),
+            level
+        );
+    }
+    let level = Unit::log_level("dB", Quantity::new(2., "Pa").unwrap(), rms).unwrap();
+    assert_eq!(
+        unit("Pa")
+            .converter_to(&level)
+            .unwrap()
+            .convert(2.)
+            .unwrap(),
+        0.
+    );
+    for magnitude in [0., -0., -1.] {
+        assert!(Unit::log_level("SPL", Quantity::new(magnitude, "Pa").unwrap(), rms).is_err());
+        assert!(unit("Pa")
+            .converter_to(&level)
+            .unwrap()
+            .convert(magnitude)
+            .is_err());
+    }
+    for name in ["W", "W/m²", "Pa²*s", "V", "1", "dBm", "inHg_0C"] {
+        assert!(
+            Unit::log_level("SPL", Quantity::new(1., name).unwrap(), rms).is_err(),
+            "{name}"
+        );
+    }
+}

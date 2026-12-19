@@ -2,7 +2,7 @@
 //! aliases: both complete names and the two parts of a split are allowlisted.
 use super::{
     algebra::{DimensionSignature, Form, Power, Scale},
-    error, QuantityKind, Result, UnitSyntax,
+    error, logarithmic, QuantityKind, Result, UnitSyntax,
 };
 use num_rational::BigRational as Q;
 use num_traits::{One, Zero};
@@ -20,13 +20,8 @@ struct Table {
     prefix_exceptions: BTreeMap<String, serde_json::Value>,
     measurements: BTreeMap<String, Measurement>,
     contexts: BTreeMap<String, String>,
-    logarithms: BTreeMap<String, LogNames>,
-    additional_levels: BTreeMap<String, serde_json::Value>,
-}
-
-#[derive(Deserialize)]
-struct LogNames {
-    spellings: Vec<String>,
+    logarithms: BTreeMap<String, logarithmic::Record>,
+    additional_levels: BTreeMap<String, logarithmic::Additional>,
 }
 
 #[derive(Deserialize)]
@@ -192,8 +187,10 @@ struct Catalog {
     labels: BTreeMap<(String, String, bool), Labels>,
     dimensions: BTreeMap<QuantityKind, DimensionSignature>,
     measurements: BTreeMap<String, Measurement>,
-    contexts: BTreeMap<String, String>,
     families: BTreeMap<String, String>,
+    contexts: BTreeMap<String, String>,
+    logarithms: Vec<logarithmic::Record>,
+    additional_levels: BTreeMap<String, logarithmic::Additional>,
 }
 
 #[derive(Default)]
@@ -354,12 +351,19 @@ impl Catalog {
     fn load(table: Table) -> Self {
         let mut blocked = table.reserved;
         blocked.extend(table.prefix_exceptions.into_keys());
-        blocked.extend(table.additional_levels.into_keys());
-        blocked.extend(table.logarithms.into_values().flat_map(|row| row.spellings));
+        blocked.extend(table.additional_levels.keys().cloned());
+        blocked.extend(
+            table
+                .logarithms
+                .values()
+                .flat_map(|row| row.spellings.iter().cloned()),
+        );
         let mut result = Self {
             blocked,
             measurements: table.measurements,
             contexts: table.contexts,
+            logarithms: table.logarithms.into_values().collect(),
+            additional_levels: table.additional_levels,
             ..Self::default()
         };
         result.direct(
@@ -424,6 +428,15 @@ pub(super) fn prefixes() -> impl Iterator<Item = (&'static str, &'static str, &'
         .map(|(name, symbol)| (name.as_str(), symbol.as_str(), &TABLE.scales[symbol]))
 }
 
+pub(super) fn logarithm(token: &str) -> Option<&'static logarithmic::Record> {
+    TABLE
+        .logarithms
+        .iter()
+        .find(|r| r.spellings.iter().any(|s| s == token))
+}
+pub(super) fn additional(token: &str) -> Option<&'static logarithmic::Additional> {
+    TABLE.additional_levels.get(token)
+}
 pub(super) fn context(id: &str) -> Option<&'static str> {
     TABLE.contexts.get(id).map(String::as_str)
 }

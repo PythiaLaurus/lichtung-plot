@@ -7,7 +7,7 @@ use super::{
 use crate::numeric::binary::signed_ratio;
 use num_bigint::BigInt;
 use num_rational::BigRational as Q;
-use num_traits::{One, Zero};
+use num_traits::{One, Signed, Zero};
 
 pub(super) type Bounds = (Q, Q);
 
@@ -29,10 +29,16 @@ pub(super) fn certify(mut enclose: impl FnMut(usize) -> Result<Bounds>) -> Resul
         if lo == hi {
             return rounded(&lo);
         }
-        if let (Ok(a), Ok(b)) = (rounded(&lo), rounded(&hi)) {
-            if a.to_bits() == b.to_bits() {
-                return Ok(a);
+        match (rounded(&lo), rounded(&hi)) {
+            (Ok(a), Ok(b)) if a.to_bits() == b.to_bits() => return Ok(a),
+            // Failed endpoints prove failure only when both lie in the
+            // same underflow or overflow region. Otherwise refine again.
+            (Err(a), Err(_))
+                if lo.signum() == hi.signum() && (lo.abs() < Q::one()) == (hi.abs() < Q::one()) =>
+            {
+                return Err(a)
             }
+            _ => {}
         }
         bits *= 2;
     }

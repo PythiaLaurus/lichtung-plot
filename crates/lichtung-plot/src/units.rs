@@ -5,6 +5,11 @@
 //! [`UnitSyntax::Ucum`] explicitly for the supported exchange codes.
 //! Quantities retain the represented input until a conversion is requested.
 //!
+//! Named levels such as `dBm`, `dBW` and `dBV` include their
+//! physical references. For `dB` and `Np` ratios choose [`LogKind`] explicitly.
+//! Use [`Converter::convert_density`] for a continuous density and
+//! [`Converter::convert_bin_density`] for a finite bin.
+//!
 //! ```
 //! use lichtung_plot::units::{Quantity, UnitRegistry};
 //! let registry = UnitRegistry::standard().define("step", Quantity::new(0.5, "mm")?)?;
@@ -13,8 +18,10 @@
 //! # Ok::<(), lichtung_plot::Error>(())
 //! ```
 mod algebra;
+mod calculus;
 mod catalog;
 mod convert;
+mod logarithmic;
 mod math;
 mod parser;
 mod registry;
@@ -31,6 +38,7 @@ use std::sync::Arc;
 pub use algebra::{DimensionSignature, QuantityKind, UnitPower};
 pub use catalog::Measurement;
 pub use convert::{Converter, Equivalency};
+pub use logarithmic::LogKind;
 pub use registry::UnitRegistry;
 pub use target::{IntoUnitTarget, UnitTarget, UnitTargetDomain};
 
@@ -70,6 +78,7 @@ struct UnitData {
     canonical: String,
     terms: Vec<parser::Term>,
     form: Form,
+    log: Option<logarithmic::Log>,
 }
 
 /// An immutable scientific declaration with its resolved definition closure.
@@ -147,6 +156,9 @@ impl Unit {
     /// Explicitly disambiguate a dimensionally matching expression, such
     /// as `N*m` interpreted as torque. Cannot override a known restriction.
     pub fn with_kind(mut self, kind: QuantityKind) -> Result<Self> {
+        if self.0.log.is_some() {
+            return Err(error("cannot override a logarithmic convention"));
+        }
         if kind == self.kind() {
             return Ok(self);
         }
@@ -172,6 +184,9 @@ impl Unit {
     }
     /// Encode the resolved units, refusing a lossy exchange code.
     pub fn format(&self, format: UnitFormat) -> Result<String> {
+        if self.0.log.is_some() {
+            return self.log_format(format);
+        }
         if format == UnitFormat::Ucum && self.0.declaration.kind.is_some() {
             return Err(error("explicit quantity kind has no UCUM encoding"));
         }
@@ -192,14 +207,31 @@ impl Unit {
         }
         Ok(text)
     }
-    /// Whether values can share a physical quantity without an equivalency.
+    /// Whether dimensions and quantity roles agree without an equivalency.
+    /// Compile [`Self::converter_to`] to also check symbolic scale cancellation.
     pub fn is_compatible(&self, other: &Self) -> bool {
-        self.dimension() == other.dimension() && self.0.form.kinds == other.0.form.kinds
+        self.dimension() == other.dimension()
+            && self.0.form.kinds == other.0.form.kinds
+            && match (self.log_kind(), other.log_kind()) {
+                (Some(a), Some(b)) => a == b,
+                _ => true,
+            }
     }
     /// Same physical definition, scale, origin and quantity interpretation.
     /// Alternate spellings of the same definition are accepted.
     pub fn same_representation(&self, other: &Self) -> bool {
-        self.0.form == other.0.form && self.0.declaration.same_scope(&other.0.declaration)
+        self.0.form == other.0.form
+            && self.0.declaration.same_scope(&other.0.declaration)
+            && match (&self.0.log, &other.0.log) {
+                (None, None) => true,
+                (Some(a), Some(b)) => {
+                    a.base == b.base
+                        && a.factor == b.factor
+                        && a.kind == b.kind
+                        && a.reference.is_some() == b.reference.is_some()
+                }
+                _ => false,
+            }
     }
     /// Compile the transformation once for a sequence of measurements.
     pub fn converter_to(&self, target: &Self) -> Result<Converter> {
@@ -212,6 +244,13 @@ impl Unit {
     /// Unit of a difference between readings. Offset temperature points
     /// lose their offset; linear measurements retain their unit.
     pub fn difference(&self) -> Result<Self> {
+        if let Some(log) = &self.0.log {
+            return if log.reference.is_some() {
+                Self::log_ratio("dB", log.kind.ratio())
+            } else {
+                Ok(self.clone())
+            };
+        }
         if self.kind() != QuantityKind::Temperature {
             return Ok(self.clone());
         }
@@ -235,6 +274,9 @@ impl Unit {
             .is_some_and(|k| k != QuantityKind::TemperatureDifference)
     }
     fn compound(&self, other: &Self, op: char) -> Result<Self> {
+        if self.0.log.is_some() || other.0.log.is_some() {
+            return Err(error("logarithmic units cannot be compounded"));
+        }
         if self.restricted() || other.restricted() {
             return Err(error(
                 "define a named unit before compounding an explicitly restricted kind",
@@ -263,6 +305,9 @@ impl Unit {
         let power = power.into().ratio()?;
         if power.is_one() {
             return Ok(self.clone());
+        }
+        if self.0.log.is_some() {
+            return Err(error("logarithmic units cannot be exponentiated"));
         }
         if self.restricted() {
             return Err(error(
@@ -333,6 +378,9 @@ impl From<Quantity> for Scalar {
 impl TryFrom<Scalar> for Quantity {
     type Error = Error;
     fn try_from(q: Scalar) -> Result<Self> {
+        if q.bits.len() != 16 || !q.bits.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(error("expected sixteen hexadecimal quantity digits"));
+        }
         let bits = u64::from_str_radix(&q.bits, 16).map_err(|_| error("invalid quantity bits"))?;
         Self::new(f64::from_bits(bits), q.unit)
     }
