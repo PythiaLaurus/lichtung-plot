@@ -4255,7 +4255,7 @@ owner_api! {
         let native = native_snapshot(self.native.as_ref())?;
         let found = if let Some(p) = panel {
             let exists = all_families!(call_configs, native.as_ref(), config =>
-                config.native.get_secondary_axis(&axis_ref).is_some());
+                config.native.get_secondary_axis(&axis_ref).is_ok());
             if exists {
                 Some(
                     all_families!(call_configs, native.as_ref(), config =>
@@ -4267,7 +4267,7 @@ owner_api! {
             }
         } else {
             all_families!(call_configs, native.as_ref(), config =>
-                config.native.get_secondary_axis(&axis_ref).cloned())
+                config.native.get_secondary_axis(&axis_ref).ok().cloned())
         };
         found
             .map(|sec| {

@@ -570,9 +570,11 @@ fn secondary_identity_includes_side_index_and_canvas_range_group() -> Result<()>
 fn secondary_windows_and_units_respect_domain_policy() -> Result<()> {
     let plot = |max, unit| -> Result<_> {
         scatter(0.).size(820, 520).secondary_axis(
-            SecondaryAxis::independent(AxisSide::Top)
-                .limits(0., max)?
-                .result_unit(unit),
+            SecondaryAxis::independent(AxisSide::Top).options(
+                crate::coordinates::AxisOptions::new()
+                    .limits(0., max)?
+                    .unit(unit)?,
+            )?,
         )
     };
     let axis = AxisRef::secondary(AxisSide::Top, 0);

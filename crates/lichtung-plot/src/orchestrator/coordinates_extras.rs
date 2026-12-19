@@ -2367,8 +2367,9 @@ fn emit_secondary_axis(
 
     // Determine secondary value range, effective spacing scale, and provenance.
     let mut independent_scaled_range = None;
-    let (sec_range, scale_used, provenance) = match sec.kind() {
-        SecondaryAxisKind::Converted(transform) => {
+    let mapping = sec.mapping()?;
+    let (sec_range, scale_used, provenance) = match mapping {
+        Some(transform) => {
             transform.validate_domain(base_range, &[])?;
             // Feedback can move the common primary window between layout attempts.
             let pair = transform.converted_range(base_range)?;
@@ -2390,7 +2391,7 @@ fn emit_secondary_axis(
             };
             (pair, scale_choice, prov)
         }
-        SecondaryAxisKind::Independent => {
+        None => {
             if let Some(temp) = registered.secondary_temporal.get(&sec_axis_ref) {
                 let ext = temp.display_extent()?;
                 independent_scaled_range = Some(ext);
@@ -2442,13 +2443,13 @@ fn emit_secondary_axis(
     } else {
         None
     };
-    let borrowed_mapping = match sec.kind() {
-        SecondaryAxisKind::Converted(_) => projection.borrowed_mapping(if horiz {
+    let borrowed_mapping = match mapping {
+        Some(_) => projection.borrowed_mapping(if horiz {
             crate::layout::AxisSide::Bottom
         } else {
             crate::layout::AxisSide::Left
         }),
-        SecondaryAxisKind::Independent => BorrowedAxisMapping {
+        None => BorrowedAxisMapping {
             scaled_range: independent_scaled_range.unwrap_or((0., 1.)),
             reversed: opts.reversed,
             map: break_map.clone(),
@@ -2479,30 +2480,25 @@ fn emit_secondary_axis(
     } else {
         None
     };
-    let captured_projection = match sec.kind() {
-        SecondaryAxisKind::Converted(transform) => {
-            crate::elements::projection::CapturedSecondaryProjection::Converted {
-                transform: transform.clone(),
-                domain: sec_range,
-            }
-        }
-        SecondaryAxisKind::Independent => {
-            crate::elements::projection::CapturedSecondaryProjection::Independent {
-                range: sec_range,
-                scale: scale_used.clone(),
-                mapping: borrowed_mapping.clone(),
-                breaks: opts.breaks.clone(),
-                temporal: registered.secondary_temporal.get(&sec_axis_ref).cloned(),
-            }
-        }
+    let captured_projection = match mapping {
+        Some(transform) => crate::elements::projection::CapturedSecondaryProjection::Converted {
+            transform: transform.clone(),
+            domain: sec_range,
+        },
+        None => crate::elements::projection::CapturedSecondaryProjection::Independent {
+            range: sec_range,
+            scale: scale_used.clone(),
+            mapping: borrowed_mapping.clone(),
+            breaks: opts.breaks.clone(),
+            temporal: registered.secondary_temporal.get(&sec_axis_ref).cloned(),
+        },
     };
     crate::data::source::reserve_source(&mut snap.secondary_axes, 1)?;
     let borrowable = source.coordinates_spec().is_cartesian()
         && crate::layout::interior::InteriorRoute::classify(source.kind())
             .supports_secondary_axis_components()
         && registered.secondary_has_domain(&sec_axis_ref, sec)
-        && !(matches!(sec.kind(), SecondaryAxisKind::Converted(_))
-            && registered.axes.categories(usize::from(!horiz)).is_some());
+        && !(sec.is_converted() && registered.axes.categories(usize::from(!horiz)).is_some());
     // Hidden secondary axes retain full validation above, but emit no geometry.
     if !opts.visible {
         snap.secondary_axes
@@ -2521,47 +2517,43 @@ fn emit_secondary_axis(
         safe_axis_reference(projection.x_range(), projection.x_breaks())
     };
     let map_sec_to_pixel = |val: f64| -> Option<(f64, Option<f64>)> {
-        match sec.kind() {
-            SecondaryAxisKind::Converted(transform) => {
-                let primary = transform.inverse(val).ok()?;
-                let (coord, scaled) = projection.project_axis_with_scaled(
-                    if horiz {
-                        crate::layout::AxisSide::Bottom
-                    } else {
-                        crate::layout::AxisSide::Left
-                    },
-                    primary,
-                    perp_ref,
-                );
-                let (lo, hi) = if horiz { (x0, x1) } else { (y0, y1) };
-                (coord.is_finite() && coord >= lo - 0.5 && coord <= hi + 0.5)
-                    .then_some((coord, scaled))
-            }
-            SecondaryAxisKind::Independent => {
-                if opts.breaks.iter().any(|b| b.contains_open(val)) {
-                    return None;
-                }
-                let s = scale_used.forward(val).ok()?;
-                let mut frac = if let Some(map) = &break_map {
-                    map.project_scaled(s)?
+        if let Some(transform) = mapping {
+            let primary = transform.inverse(val).ok()?;
+            let (coord, scaled) = projection.project_axis_with_scaled(
+                if horiz {
+                    crate::layout::AxisSide::Bottom
                 } else {
-                    let s_lo = scale_used.forward(sec_range.0).ok()?;
-                    let s_hi = scale_used.forward(sec_range.1).ok()?;
-                    let span = s_hi - s_lo;
-                    if span == 0.0 || !span.is_finite() {
-                        return None;
-                    }
-                    (s - s_lo) / span
-                };
-                if opts.reversed {
-                    frac = 1.0 - frac;
-                }
-                if !(-1e-6..=1.0 + 1e-6).contains(&frac) {
+                    crate::layout::AxisSide::Left
+                },
+                primary,
+                perp_ref,
+            );
+            let (lo, hi) = if horiz { (x0, x1) } else { (y0, y1) };
+            (coord.is_finite() && coord >= lo - 0.5 && coord <= hi + 0.5).then_some((coord, scaled))
+        } else {
+            if opts.breaks.iter().any(|b| b.contains_open(val)) {
+                return None;
+            }
+            let s = scale_used.forward(val).ok()?;
+            let mut frac = if let Some(map) = &break_map {
+                map.project_scaled(s)?
+            } else {
+                let s_lo = scale_used.forward(sec_range.0).ok()?;
+                let s_hi = scale_used.forward(sec_range.1).ok()?;
+                let span = s_hi - s_lo;
+                if span == 0.0 || !span.is_finite() {
                     return None;
                 }
-                let (lo, hi) = if horiz { (x0, x1) } else { (y0, y1) };
-                Some((lo + frac.clamp(0.0, 1.0) * (hi - lo), Some(s)))
+                (s - s_lo) / span
+            };
+            if opts.reversed {
+                frac = 1.0 - frac;
             }
+            if !(-1e-6..=1.0 + 1e-6).contains(&frac) {
+                return None;
+            }
+            let (lo, hi) = if horiz { (x0, x1) } else { (y0, y1) };
+            Some((lo + frac.clamp(0.0, 1.0) * (hi - lo), Some(s)))
         }
     };
 
@@ -3033,7 +3025,7 @@ fn emit_secondary_axis(
                 binding,
             )?
         };
-        if let SecondaryAxisKind::Converted(transform) = sec.kind() {
+        if let Some(transform) = mapping {
             transform.validate_inverse_points(&generated.positions)?;
         }
         tick_source = generated.source;
@@ -3120,7 +3112,7 @@ fn emit_secondary_axis(
                     .minor_ticks
                     .generate(&positions, sec_range, &scale_used, &opts.breaks)?;
             let mpos = generated.positions;
-            if let SecondaryAxisKind::Converted(transform) = sec.kind() {
+            if let Some(transform) = mapping {
                 transform.validate_inverse_points(&mpos)?;
             }
             let (labels, numeric): (Vec<String>, Option<Arc<FormattedSet>>) =

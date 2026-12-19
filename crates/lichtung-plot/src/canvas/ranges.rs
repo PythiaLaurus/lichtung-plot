@@ -1275,7 +1275,7 @@ fn reconcile_secondary(
             window.include_independent(&panels[id.slot], axis, primary, sec, &context)?;
         }
     }
-    let range = if let Some(transform) = first.transform() {
+    let range = if let Some(transform) = first.mapping()? {
         let base = converted_primary_range(panels, &members, primary, share, &context)?;
         transform.validate_domain(base, &[])?;
         // Only for initial exact-tick validation. Never install this as an
@@ -1352,11 +1352,9 @@ fn validate_secondary_range(
     context: &str,
 ) -> Result<()> {
     // An untyped first member cannot bridge two incompatible units.
-    let mut units = declarations
-        .iter()
-        .filter_map(|sec| sec.get_options().result_unit.as_deref());
+    let mut units = declarations.iter().filter_map(|sec| sec.display_unit());
     if let Some(first) = units.next() {
-        if units.any(|other| other != first) {
+        if units.any(|other| !other.same_representation(first)) {
             return Err(Error::Data(format!("{context}: conflicting units").into()));
         }
     }

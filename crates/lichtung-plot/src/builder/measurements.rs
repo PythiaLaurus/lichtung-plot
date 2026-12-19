@@ -16,6 +16,7 @@ pub(crate) struct AxisUnits {
     pub(crate) target: Option<UnitTarget>,
     pub(crate) window: [Option<Unit>; 2],
     pub(crate) ticks: Option<Unit>,
+    pub(crate) minor_ticks: Option<Unit>,
     pub(crate) breaks: Option<Unit>,
     pub(crate) generation: Option<Unit>,
     /// Exists only on the operation's working copy.
@@ -36,7 +37,11 @@ impl AuthoredAxisSpec {
         let has_ticks = self.exact_ticks.is_some();
         let has_breaks = !self.breaks.is_empty();
         let has_generation = self.generation.has_data_positions();
-        if has_window || has_ticks || has_breaks || has_generation {
+        let has_minor = matches!(
+            self.minor_ticks.kind,
+            crate::coordinates::scale::MinorTickKind::Positions(_)
+        );
+        if has_window || has_ticks || has_breaks || has_generation || has_minor {
             let state = self.units_mut();
             if has_window {
                 for slot in &mut state.window {
@@ -45,6 +50,9 @@ impl AuthoredAxisSpec {
             }
             if has_ticks {
                 state.ticks.get_or_insert_with(|| reference.clone());
+            }
+            if has_minor {
+                state.minor_ticks.get_or_insert_with(|| reference.clone());
             }
             if has_breaks {
                 state.breaks.get_or_insert_with(|| reference.clone());
@@ -102,16 +110,41 @@ impl PlotDescription {
             .pair(self.input_ref().measurements())[side]
     }
 
+    fn mounted_axis_edits(
+        &self,
+        side: usize,
+    ) -> impl Iterator<Item = &crate::coordinates::AxisOptions> {
+        let key = [
+            crate::coordinates::AxisRef::X,
+            crate::coordinates::AxisRef::Y,
+        ][side]
+            .clone();
+        self.local_axis_overrides_spec()
+            .iter()
+            .rev()
+            .filter_map(move |(target, axis, edit)| {
+                (matches!(target, crate::elements::ViewTarget::Each) && *axis == key)
+                    .then_some(edit)
+            })
+    }
+
     pub(crate) fn source_unit(&self, side: usize) -> Option<&Unit> {
-        self.payload.axes[side]
-            .units
-            .as_deref()
-            .and_then(|u| u.source.as_ref())
+        self.mounted_axis_edits(side)
+            .find(|edit| edit.get_unit().is_some() || edit.patch.unit_clear)
+            .map_or_else(
+                || self.payload.axes[side].units.as_ref()?.source.as_ref(),
+                crate::coordinates::AxisOptions::get_unit,
+            )
             .or_else(|| self.measurement(side)?.get_unit())
     }
 
-    fn target_unit(&self, side: usize) -> Option<&UnitTarget> {
-        self.payload.axes[side].units.as_ref()?.target.as_ref()
+    pub(super) fn target_unit(&self, side: usize) -> Option<&UnitTarget> {
+        self.mounted_axis_edits(side)
+            .find(|edit| edit.get_target_unit().is_some() || edit.patch.target_unit_clear)
+            .map_or_else(
+                || self.payload.axes[side].units.as_ref()?.target.as_ref(),
+                crate::coordinates::AxisOptions::get_target_unit,
+            )
     }
 
     pub(super) fn configuration_unit(&self, side: usize) -> Option<&Unit> {
@@ -174,7 +207,7 @@ impl PlotDescription {
             }
         }
         self.capture_axis_config(side);
-        Ok(())
+        self.capture_secondary_references(side)
     }
 }
 

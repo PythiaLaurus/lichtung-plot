@@ -16,6 +16,7 @@ const REFERENCES: &[grammar::Field] = &[
     grammar::custom("lower", false, unit_schema),
     grammar::custom("upper", false, unit_schema),
     grammar::custom("ticks", false, unit_schema),
+    grammar::custom("minor_ticks", false, unit_schema),
     grammar::custom("breaks", false, unit_schema),
     grammar::custom("generation", false, unit_schema),
 ];
@@ -70,7 +71,11 @@ pub(super) fn read(fields: &dyn TableLike, spec: &mut AuthoredAxisSpec) -> Resul
     Ok(())
 }
 
-fn read_references(item: &Item, spec: &AuthoredAxisSpec, units: &mut AxisUnits) -> Result<()> {
+pub(super) fn read_references(
+    item: &Item,
+    spec: &AuthoredAxisSpec,
+    units: &mut AxisUnits,
+) -> Result<()> {
     let refs = grammar::record_fields(item, REFERENCES)?;
     let read = |key: &str, applicable: bool| {
         let Some(value) = refs.get(key) else {
@@ -88,6 +93,13 @@ fn read_references(item: &Item, spec: &AuthoredAxisSpec, units: &mut AxisUnits) 
         read("upper", spec.window.is_some())?,
     ];
     units.ticks = read("ticks", spec.exact_ticks.is_some())?;
+    units.minor_ticks = read(
+        "minor_ticks",
+        matches!(
+            spec.minor_ticks.kind,
+            crate::coordinates::scale::MinorTickKind::Positions(_)
+        ),
+    )?;
     units.breaks = read("breaks", !spec.breaks.is_empty())?;
     units.generation = read("generation", spec.generation.has_data_positions())?;
     Ok(())
@@ -103,11 +115,16 @@ pub(super) fn write(spec: &AuthoredAxisSpec, table: &mut InlineTable) -> Result<
     if let Some(policy) = &units.target {
         table.insert("target_unit", encode_target(policy)?);
     }
+    write_references(units, table)
+}
+
+pub(super) fn write_references(units: &AxisUnits, table: &mut InlineTable) -> Result<()> {
     let mut references = InlineTable::new();
     for (key, unit) in [
         ("lower", &units.window[0]),
         ("upper", &units.window[1]),
         ("ticks", &units.ticks),
+        ("minor_ticks", &units.minor_ticks),
         ("breaks", &units.breaks),
         ("generation", &units.generation),
     ] {

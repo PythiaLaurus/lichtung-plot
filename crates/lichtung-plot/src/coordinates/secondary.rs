@@ -1,4 +1,9 @@
-//! Secondary axes (converted via manual numeric transforms or independent measurements).
+//! Secondary axes: standard unit conversions, manual transforms and independent measurements.
+
+mod measurements;
+mod recipe;
+
+use crate::units::{IntoUnit, Unit};
 
 use std::fmt;
 use std::sync::Arc;
@@ -9,8 +14,8 @@ use crate::coordinates::{
     AxisInterval, AxisScale, AxisTick, MinorTicks, ProjectionTransformId, TickGeneration,
 };
 use crate::numeric::format::NumericFormat;
-use crate::recipe::codec::{field, invalid, table, Codec, Encode, TryEncode, Writer};
-use crate::recipe::schema::{self as grammar, Schema};
+use crate::recipe::codec::{field, invalid, table, Encode};
+use crate::recipe::schema::Schema;
 use crate::{Error, Result, Text};
 
 /// Four physical edges of a rectangular coordinate panel.
@@ -92,10 +97,8 @@ impl fmt::Debug for TransformFunction {
     }
 }
 
-/// Manual numeric conversion between a primary axis and a converted secondary axis.
-///
-/// Physical unit registries are intentionally deferred until `0.7.0`; `UnitTransform`
-/// expresses explicit numeric relationships without implicit unit lookup.
+/// Numeric mapping between a primary axis and a converted secondary axis.
+/// Use [`SecondaryAxis::converted_unit`] for standard scientific conversions.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum UnitTransform {
@@ -113,6 +116,9 @@ pub enum UnitTransform {
     },
     /// Application-supplied monotonic forward/inverse numeric conversion (non-portable).
     Function(TransformFunction),
+    /// Bound mapping used by prepared and frozen projections.
+    #[doc(hidden)]
+    Measured(Arc<measurements::MeasuredTransform>),
 }
 
 impl PartialEq for UnitTransform {
@@ -132,6 +138,7 @@ impl PartialEq for UnitTransform {
                 a.to_bits() == b.to_bits()
             }
             (Self::Function(a), Self::Function(b)) => a == b,
+            (Self::Measured(a), Self::Measured(b)) => a == b,
             _ => false,
         }
     }
@@ -186,6 +193,7 @@ impl UnitTransform {
     pub fn transform_identity(&self) -> Option<&ProjectionTransformId> {
         match self {
             Self::Function(function) => Some(&function.identity),
+            Self::Measured(map) => map.manual.as_ref().and_then(Self::transform_identity),
             Self::Affine { .. } | Self::Reciprocal { .. } => None,
         }
     }
@@ -206,7 +214,7 @@ impl UnitTransform {
         match *self {
             Self::Affine { scale, offset } => Self::affine(scale, offset).map(|_| ()),
             Self::Reciprocal { constant } => Self::reciprocal(constant).map(|_| ()),
-            Self::Function(_) => Ok(()),
+            Self::Function(_) | Self::Measured(_) => Ok(()),
         }
     }
 
@@ -228,6 +236,7 @@ impl UnitTransform {
                 constant / primary
             }
             Self::Function(func) => (func.forward)(primary)?,
+            Self::Measured(map) => map.forward(primary)?,
         };
         if !out.is_finite() {
             return Err(Error::Data(
@@ -255,6 +264,7 @@ impl UnitTransform {
                 constant / secondary
             }
             Self::Function(func) => (func.inverse)(secondary)?,
+            Self::Measured(map) => map.inverse(secondary)?,
         };
         if !out.is_finite() {
             return Err(Error::Data(
@@ -267,8 +277,8 @@ impl UnitTransform {
 
     /// Whether this transform uses application callbacks (non-portable).
     #[must_use]
-    pub const fn is_function(&self) -> bool {
-        matches!(self, Self::Function(_))
+    pub fn is_function(&self) -> bool {
+        self.transform_identity().is_some()
     }
 
     /// Ordered secondary endpoints of a primary display window.
@@ -332,6 +342,7 @@ impl UnitTransform {
                 let _ = self.inverse(fb)?;
                 Ok(())
             }
+            Self::Measured(map) => map.validate_domain(range, extra_primary),
             Self::Function(_) => {
                 let mut pts = Vec::with_capacity(18 + extra_primary.len());
                 pts.push(lo);
@@ -456,6 +467,7 @@ impl UnitTransform {
                 fields.insert("kind", "reciprocal".into());
                 fields.insert("constant", constant.encode());
             }
+            Self::Measured(_) => return Err(invalid("cannot export a prepared unit transform")),
             Self::Function(_) => {
                 return Err(Error::Data(
                     "custom function secondary axis transform cannot be exported in a portable recipe"
@@ -510,6 +522,8 @@ pub(crate) struct AxisOptionsPatch {
     pub(crate) minor_ticks: bool,
     pub(crate) minor_format_clear: bool,
     pub(crate) visible: bool,
+    pub(crate) unit_clear: bool,
+    pub(crate) target_unit_clear: bool,
     pub(crate) result_unit_clear: bool,
     pub(crate) time_generation_clear: bool,
 }
@@ -540,8 +554,8 @@ pub struct AxisOptions {
     pub minor_ticks: MinorTicks,
     /// Whether this axis is rendered (hidden axes retain validation and overrides).
     pub visible: bool,
-    /// Optional literal unit label annotation for converted/independent axis metadata.
-    pub result_unit: Option<String>,
+    pub(crate) units: Option<Box<crate::builder::measurements::AxisUnits>>,
+    pub(crate) result_unit: Option<Unit>,
     /// Explicit typed temporal window (`Date`, `Instant`, or `Duration`) for temporal `axis_in`.
     pub(crate) temporal_window: Option<crate::coordinates::time::TemporalWindow>,
     /// Explicit typed temporal ticks for temporal `axis_in`.
@@ -566,6 +580,7 @@ impl Default for AxisOptions {
             format: None,
             minor_ticks: MinorTicks::none(),
             visible: true,
+            units: None,
             result_unit: None,
             temporal_window: None,
             temporal_exact_ticks: None,
@@ -590,12 +605,33 @@ impl AxisOptions {
         self
     }
 
+    /// Apply a typed window, retaining the physical unit of each endpoint.
+    /// For example, 10 mm to 2 cm remains the same interval when displayed in m.
+    pub fn window(mut self, window: super::AxisWindow) -> Result<Self> {
+        let [lo, hi] = window.into_bounds();
+        if lo.1.is_none() && hi.1.is_none() {
+            return self.axis_limits(lo.0, hi.0);
+        }
+        let (super::AxisValue::Numeric(a), super::AxisValue::Numeric(b)) = (lo.0, hi.0) else {
+            return Err(Error::Data("only numeric windows can carry units".into()));
+        };
+        self.units_mut().window = [lo.1, hi.1];
+        self.window = Some((a, b));
+        self.temporal_window = None;
+        self.patch.window_auto = false;
+        self.validate_units()?;
+        Ok(self)
+    }
+
     /// Set strictly ascending finite numeric limits.
     pub fn limits(mut self, min: f64, max: f64) -> Result<Self> {
         if !min.is_finite() || !max.is_finite() || min >= max {
             return Err(Error::Data(
                 format!("axis limits must be finite with min < max; got ({min}, {max})").into(),
             ));
+        }
+        if let Some(units) = &mut self.units {
+            units.window = [None, None];
         }
         self.window = Some((min, max));
         self.temporal_window = None;
@@ -606,6 +642,9 @@ impl AxisOptions {
     /// Explicitly reset an axis window to automatic (`window = "auto"` in `axis_in`).
     #[must_use]
     pub fn window_auto(mut self) -> Self {
+        if let Some(units) = &mut self.units {
+            units.window = [None, None];
+        }
         self.window = None;
         self.temporal_window = None;
         self.patch.window_auto = true;
@@ -618,6 +657,9 @@ impl AxisOptions {
         window: crate::coordinates::time::TemporalWindow,
     ) -> Result<Self> {
         window.validate("axis")?;
+        if let Some(units) = &mut self.units {
+            units.window = [None, None];
+        }
         self.temporal_window = Some(window);
         self.window = None;
         self.patch.window_auto = false;
@@ -711,6 +753,9 @@ impl AxisOptions {
     pub fn breaks(mut self, breaks: impl IntoIterator<Item = AxisInterval>) -> Result<Self> {
         let raw: Vec<_> = breaks.into_iter().collect();
         self.breaks = crate::coordinates::scale::normalize_breaks(&raw, "secondary axis")?;
+        if let Some(units) = &mut self.units {
+            units.breaks = None;
+        }
         self.patch.breaks = true;
         Ok(self)
     }
@@ -718,6 +763,9 @@ impl AxisOptions {
     /// Set explicit numeric ticks.
     #[must_use]
     pub fn ticks(mut self, ticks: Vec<AxisTick>) -> Self {
+        if let Some(units) = &mut self.units {
+            units.ticks = None;
+        }
         self.exact_ticks = Some(ticks);
         self.temporal_exact_ticks = None;
         self.inherited_ticks = None;
@@ -738,6 +786,9 @@ impl AxisOptions {
         ticks: Vec<crate::coordinates::time::TemporalExactTick>,
     ) -> Self {
         self.temporal_exact_ticks = Some(ticks);
+        if let Some(units) = &mut self.units {
+            units.ticks = None;
+        }
         self.exact_ticks = None;
         self.inherited_ticks = None;
         self.patch.exact_ticks_clear = false;
@@ -747,6 +798,9 @@ impl AxisOptions {
     /// Explicitly clear exact ticks back to automatic/generated ticks.
     #[must_use]
     pub fn clear_ticks(mut self) -> Self {
+        if let Some(units) = &mut self.units {
+            units.ticks = None;
+        }
         self.exact_ticks = None;
         self.temporal_exact_ticks = None;
         self.inherited_ticks = None;
@@ -757,6 +811,9 @@ impl AxisOptions {
     /// Set numeric tick generation policy.
     #[must_use]
     pub fn generation(mut self, generation: TickGeneration) -> Self {
+        if let Some(units) = &mut self.units {
+            units.generation = None;
+        }
         self.generation = generation;
         self.patch.generation = true;
         self
@@ -781,6 +838,9 @@ impl AxisOptions {
     /// Set minor ticks (preserving existing minor format if `minor.format` is `None`).
     #[must_use]
     pub fn minor_ticks(mut self, mut minor: MinorTicks) -> Self {
+        if let Some(units) = &mut self.units {
+            units.minor_ticks = None;
+        }
         if minor.format.is_none() {
             minor.format.clone_from(&self.minor_ticks.format);
         }
@@ -805,15 +865,14 @@ impl AxisOptions {
         self
     }
 
-    /// Record a display unit label for this manual axis (`B08` metadata; no automatic unit engine).
-    #[must_use]
-    pub fn result_unit(mut self, unit: impl Into<String>) -> Self {
-        self.result_unit = Some(unit.into());
+    /// Declare the output of a manual transform. This does not convert values.
+    pub fn result_unit(mut self, unit: impl IntoUnit) -> Result<Self> {
+        self.result_unit = Some(unit.into_unit()?);
         self.patch.result_unit_clear = false;
-        self
+        Ok(self)
     }
 
-    /// Clear any recorded display unit label annotation (`result_unit = None` in `axis_in`).
+    /// Clear the manual transform output unit (`result_unit = None` in `axis_in`).
     #[must_use]
     pub fn clear_result_unit(mut self) -> Self {
         self.result_unit = None;
@@ -859,15 +918,15 @@ impl AxisOptions {
             || self.minor_ticks.get_format().is_some()
             || self.patch.minor_ticks
             || self.patch.minor_format_clear
-            || self.result_unit.is_some()
-            || self.patch.result_unit_clear
+            || self.edits_units()
             || self.has_temporal_fields()
             || self.patch.time_generation_clear
     }
 
     // Unlike a temporal edit, a category axis permits explicit Automatic.
     pub(super) fn has_category_conflict(&self) -> bool {
-        self.window.is_some()
+        self.edits_units()
+            || self.window.is_some()
             || self.exact_ticks.is_some()
             || self.inherited_ticks.is_some()
             || self.format.is_some()
@@ -908,7 +967,15 @@ impl AxisOptions {
             opts = opts.label(lbl);
         }
         if let Some(win) = spec.window {
-            opts = opts.limits(win.lower, win.upper)?;
+            if spec
+                .units
+                .as_ref()
+                .is_some_and(|u| u.window.iter().any(Option::is_some))
+            {
+                opts.window = Some((win.lower, win.upper));
+            } else {
+                opts = opts.limits(win.lower, win.upper)?;
+            }
         }
         if let Some(twin) = &spec.temporal_window {
             opts.temporal_window = Some(twin.clone());
@@ -956,6 +1023,7 @@ impl AxisOptions {
             opts.minor_ticks = spec.minor_ticks.clone();
             opts.patch.minor_ticks = true;
         }
+        opts.units.clone_from(&spec.units);
         Ok(opts)
     }
 
@@ -966,6 +1034,7 @@ impl AxisOptions {
         dst_label: &mut Option<Text>,
         dst_visible: &mut bool,
     ) {
+        self.merge_units(&mut dst.units);
         if self.patch.label || self.label.is_some() {
             dst_label.clone_from(&self.label);
         }
@@ -1122,6 +1191,8 @@ pub(crate) fn validate_exact_numeric_ticks(
 pub enum SecondaryAxisKind {
     /// Derived deterministically from the parallel primary axis via [`UnitTransform`].
     Converted(UnitTransform),
+    /// Standard conversion from the effective primary unit to a fixed unit.
+    ConvertedUnit(Unit),
     /// Independent measurement axis with its own window, scale, reversal, and breaks.
     Independent,
 }
@@ -1131,17 +1202,35 @@ pub enum SecondaryAxisKind {
 pub struct SecondaryAxis {
     side: AxisSide,
     kind: SecondaryAxisKind,
+    input_unit: Option<Unit>,
+    resolved: Option<UnitTransform>,
     options: AxisOptions,
 }
 
 impl SecondaryAxis {
     /// Construct a secondary axis converted from the parallel primary axis.
     pub fn converted(side: AxisSide, transform: UnitTransform) -> Result<Self> {
+        if matches!(transform, UnitTransform::Measured(_)) {
+            return Err(invalid(
+                "a prepared unit mapping cannot be installed as a manual transform",
+            ));
+        }
         transform.validate()?;
         Ok(Self {
             side,
             kind: SecondaryAxisKind::Converted(transform),
+            input_unit: None,
+            resolved: None,
             options: AxisOptions::default(),
+        })
+    }
+
+    /// Display the same measurement in a fixed unit. The primary display
+    /// unit is resolved anew for each preparation.
+    pub fn converted_unit(side: AxisSide, unit: impl IntoUnit) -> Result<Self> {
+        Ok(Self {
+            kind: SecondaryAxisKind::ConvertedUnit(unit.into_unit()?),
+            ..Self::independent(side)
         })
     }
 
@@ -1151,26 +1240,49 @@ impl SecondaryAxis {
         Self {
             side,
             kind: SecondaryAxisKind::Independent,
+            input_unit: None,
+            resolved: None,
             options: AxisOptions::default(),
         }
     }
 
     /// Replace all options on this secondary axis.
     pub fn options(mut self, options: AxisOptions) -> Result<Self> {
+        self.check_unit_edit(&options)?;
         self.options = options;
+        if let SecondaryAxisKind::ConvertedUnit(target) = &mut self.kind {
+            if let Some(new) = self
+                .options
+                .get_target_unit()
+                .and_then(crate::units::UnitTarget::fixed_unit)
+            {
+                target.clone_from(new);
+                self.options.units_mut().target = None;
+                let primary = self.resolved.take().and_then(|map| match map {
+                    UnitTransform::Measured(plan) => Some(plan.primary().clone()),
+                    _ => None,
+                });
+                if let Some(primary) = primary {
+                    self.prepare_mapping(Some(&primary))?;
+                    let target = self.get_unit().expect("standard target").clone();
+                    self.options.convert_positions(&target)?;
+                }
+            }
+        }
         self.validate()?;
         Ok(self)
     }
 
     /// Copy this declaration with replacement options without cloning the old option set.
     pub(crate) fn with_effective_options(&self, options: AxisOptions) -> Result<Self> {
-        let axis = Self {
+        Self {
             side: self.side,
             kind: self.kind.clone(),
-            options,
-        };
-        axis.validate()?;
-        Ok(axis)
+            input_unit: self.input_unit.clone(),
+            resolved: self.resolved.clone(),
+            options: AxisOptions::default(),
+        }
+        .options(options)
     }
 
     /// Set axis title.
@@ -1182,7 +1294,7 @@ impl SecondaryAxis {
 
     /// Set explicit strictly ascending limits (independent axes only).
     pub fn limits(mut self, min: f64, max: f64) -> Result<Self> {
-        if matches!(self.kind, SecondaryAxisKind::Converted(_)) {
+        if self.is_converted() {
             return Err(Error::Data(
                 "converted secondary axis derives its limits from the primary axis".into(),
             ));
@@ -1193,7 +1305,7 @@ impl SecondaryAxis {
 
     /// Set continuous axis scale (independent axes only).
     pub fn scale(mut self, scale: AxisScale) -> Result<Self> {
-        if matches!(self.kind, SecondaryAxisKind::Converted(_)) && scale.is_nonlinear() {
+        if self.is_converted() && scale.is_nonlinear() {
             return Err(Error::Data(
                 "converted secondary axis derives its scale from the primary axis and transform"
                     .into(),
@@ -1206,7 +1318,7 @@ impl SecondaryAxis {
 
     /// Reverse visual direction (independent axes only).
     pub fn reversed(mut self, reversed: bool) -> Result<Self> {
-        if matches!(self.kind, SecondaryAxisKind::Converted(_)) && reversed {
+        if self.is_converted() && reversed {
             return Err(Error::Data(
                 "converted secondary axis derives its direction from the primary axis and transform"
                     .into(),
@@ -1218,7 +1330,7 @@ impl SecondaryAxis {
 
     /// Set open-interval breaks (independent axes only).
     pub fn breaks(mut self, breaks: impl IntoIterator<Item = AxisInterval>) -> Result<Self> {
-        if matches!(self.kind, SecondaryAxisKind::Converted(_)) {
+        if self.is_converted() {
             return Err(Error::Data(
                 "converted secondary axis derives its breaks from the primary axis".into(),
             ));
@@ -1237,7 +1349,7 @@ impl SecondaryAxis {
     /// Set tick generation policy.
     #[must_use]
     pub fn generation(mut self, generation: TickGeneration) -> Self {
-        self.options.generation = generation;
+        self.options = self.options.generation(generation);
         self
     }
 
@@ -1262,11 +1374,11 @@ impl SecondaryAxis {
         self
     }
 
-    /// Set a display unit label annotation for this manual axis.
-    #[must_use]
-    pub fn result_unit(mut self, unit: impl Into<String>) -> Self {
-        self.options.result_unit = Some(unit.into());
-        self
+    /// Declare the result of a manual transform without changing its arithmetic.
+    pub fn result_unit(mut self, unit: impl IntoUnit) -> Result<Self> {
+        self.options = self.options.result_unit(unit)?;
+        self.validate()?;
+        Ok(self)
     }
 
     /// Physical edge occupied by this secondary axis.
@@ -1275,7 +1387,7 @@ impl SecondaryAxis {
         self.side
     }
 
-    /// Ownership kind (`Converted` or `Independent`).
+    /// Ownership and conversion mode.
     #[must_use]
     pub const fn kind(&self) -> &SecondaryAxisKind {
         &self.kind
@@ -1284,15 +1396,15 @@ impl SecondaryAxis {
     /// Whether this axis is a converted axis.
     #[must_use]
     pub const fn is_converted(&self) -> bool {
-        matches!(self.kind, SecondaryAxisKind::Converted(_))
+        !matches!(self.kind, SecondaryAxisKind::Independent)
     }
 
     /// Borrow the manual conversion transform if converted.
     #[must_use]
-    pub const fn transform(&self) -> Option<&UnitTransform> {
+    pub const fn get_transform(&self) -> Option<&UnitTransform> {
         match &self.kind {
             SecondaryAxisKind::Converted(t) => Some(t),
-            SecondaryAxisKind::Independent => None,
+            SecondaryAxisKind::Independent | SecondaryAxisKind::ConvertedUnit(_) => None,
         }
     }
 
@@ -1310,7 +1422,7 @@ impl SecondaryAxis {
     pub(crate) fn validate_numeric_ticks(&self, range: (f64, f64), context: &str) -> Result<()> {
         if let Some(ticks) = &self.options.exact_ticks {
             validate_exact_numeric_ticks(ticks, range, context)?;
-            if let SecondaryAxisKind::Converted(transform) = self.kind() {
+            if let Some(transform) = self.mapping()? {
                 for tick in ticks {
                     transform.validate_inverse_points(&[tick.position])?;
                 }
@@ -1318,7 +1430,7 @@ impl SecondaryAxis {
         }
         if let Some(ticks) = &self.options.inherited_ticks {
             crate::layout::Axis::validate_ticks(ticks, range, context)?;
-            if let SecondaryAxisKind::Converted(transform) = self.kind() {
+            if let Some(transform) = self.mapping()? {
                 for tick in ticks {
                     transform.validate_inverse_points(&[tick.position])?;
                 }
@@ -1329,9 +1441,12 @@ impl SecondaryAxis {
 
     /// Validate internal consistency of this secondary axis declaration.
     pub fn validate(&self) -> Result<()> {
+        self.check_unit_edit(&self.options)?;
         match &self.kind {
-            SecondaryAxisKind::Converted(transform) => {
-                transform.validate()?;
+            SecondaryAxisKind::Converted(_) | SecondaryAxisKind::ConvertedUnit(_) => {
+                if let Some(transform) = self.get_transform() {
+                    transform.validate()?;
+                }
                 if self.options.window.is_some() || self.options.temporal_window.is_some() {
                     return Err(Error::Data(
                         "converted secondary axis cannot declare explicit limits".into(),
@@ -1356,7 +1471,11 @@ impl SecondaryAxis {
             }
             SecondaryAxisKind::Independent => {
                 self.options.scale.validate()?;
-                if let Some((lo, hi)) = self.options.window {
+                if let Some((lo, hi)) = self
+                    .options
+                    .window
+                    .filter(|_| !self.options.has_physical_window())
+                {
                     if !lo.is_finite() || !hi.is_finite() || lo >= hi {
                         return Err(Error::Data(
                             format!(
@@ -1382,355 +1501,6 @@ impl SecondaryAxis {
             }
         }
         Ok(())
-    }
-
-    pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
-        let fields: &[grammar::Field] = &[
-            grammar::custom(
-                "side",
-                true,
-                |_| serde_json::json!({ "type": "string", "enum": ["bottom", "left", "top", "right"] }),
-            ),
-            grammar::custom(
-                "kind",
-                true,
-                |_| serde_json::json!({ "type": "string", "enum": ["converted", "independent"] }),
-            ),
-            grammar::custom("transform", false, UnitTransform::schema),
-            grammar::custom("label", false, Text::recipe_content_schema),
-            grammar::custom("window", false, |ctx| {
-                grammar::pair(crate::builder::recipe::axis_bound_schema(ctx))
-            }),
-            grammar::custom("scale", false, |_| AxisScale::schema()),
-            grammar::optional::<bool>("reversed"),
-            grammar::custom(
-                "breaks",
-                false,
-                |ctx| serde_json::json!({ "type": "array", "items": grammar::pair(ctx.reference::<f64>()) }),
-            ),
-            grammar::custom("exact_ticks", false, |ctx| {
-                serde_json::json!({
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "additionalProperties": false,
-                        "required": ["position", "label"],
-                        "properties": {
-                            "position": crate::builder::recipe::axis_bound_schema(ctx),
-                            "label": { "type": "string" }
-                        }
-                    }
-                })
-            }),
-            grammar::custom("generation", false, TickGeneration::schema),
-            grammar::custom(
-                "time_generation",
-                false,
-                crate::coordinates::TimeTicks::schema,
-            ),
-            grammar::custom("format", false, NumericFormat::schema),
-            grammar::custom("minor_ticks", false, |_| MinorTicks::schema()),
-            grammar::custom("minor_format", false, NumericFormat::schema),
-            grammar::optional::<bool>("visible"),
-            grammar::optional::<String>("result_unit"),
-        ];
-        grammar::record(ctx, fields)
-    }
-
-    pub(crate) fn recipe_value(&self, mut writer: Writer<'_>) -> Result<Value> {
-        self.validate()?;
-        let mut out = InlineTable::new();
-        out.insert("side", self.side.as_str().into());
-        match &self.kind {
-            SecondaryAxisKind::Converted(transform) => {
-                out.insert("kind", "converted".into());
-                out.insert("transform", transform.recipe_value()?);
-            }
-            SecondaryAxisKind::Independent => {
-                out.insert("kind", "independent".into());
-            }
-        }
-        if let Some(label) = &self.options.label {
-            out.insert("label", label.try_encode(writer.as_deref_mut())?);
-        }
-        if let Some((lo, hi)) = self.options.window {
-            out.insert("window", vec![lo, hi].encode());
-        } else if let Some(tw) = &self.options.temporal_window {
-            let mut arr = toml_edit::Array::new();
-            let (a, b) = match tw {
-                crate::coordinates::time::TemporalWindow::Date(lo, hi) => (
-                    crate::coordinates::AxisValue::Date(*lo),
-                    crate::coordinates::AxisValue::Date(*hi),
-                ),
-                crate::coordinates::time::TemporalWindow::Instant(lo, hi) => (
-                    crate::coordinates::AxisValue::Instant(lo.clone()),
-                    crate::coordinates::AxisValue::Instant(hi.clone()),
-                ),
-                crate::coordinates::time::TemporalWindow::Duration(lo, hi) => (
-                    crate::coordinates::AxisValue::Duration(*lo),
-                    crate::coordinates::AxisValue::Duration(*hi),
-                ),
-            };
-            arr.push(crate::builder::recipe::encode_axis_value(&a)?);
-            arr.push(crate::builder::recipe::encode_axis_value(&b)?);
-            out.insert("window", Value::from(arr));
-        }
-        if self.options.scale.is_nonlinear() {
-            out.insert("scale", self.options.scale.recipe_value()?);
-        }
-        if self.options.reversed {
-            out.insert("reversed", true.into());
-        }
-        if !self.options.breaks.is_empty() {
-            let mut arr = toml_edit::Array::new();
-            for b in &self.options.breaks {
-                arr.push(vec![b.lower(), b.upper()].encode());
-            }
-            out.insert("breaks", Value::from(arr));
-        }
-        self.options.require_recipe_ticks()?;
-        if let Some(ticks) = &self.options.exact_ticks {
-            out.insert("exact_ticks", AxisOptions::encode_exact_ticks(ticks));
-        } else if let Some(tt) = &self.options.temporal_exact_ticks {
-            let mut arr = toml_edit::Array::new();
-            for tick in tt {
-                let mut row = InlineTable::new();
-                row.insert(
-                    "position",
-                    crate::builder::recipe::encode_axis_value(&tick.position)?,
-                );
-                row.insert("label", tick.label.as_str().into());
-                arr.push(Value::from(row));
-            }
-            out.insert("exact_ticks", Value::from(arr));
-        }
-        if !self.options.generation.is_automatic() {
-            out.insert("generation", self.options.generation.recipe_value()?);
-        }
-        if let Some(tg) = &self.options.time_generation {
-            out.insert("time_generation", tg.recipe_value()?);
-        }
-        if let Some(fmt) = &self.options.format {
-            out.insert("format", fmt.recipe_value(writer.as_deref_mut())?);
-        }
-        if self.options.minor_ticks.is_enabled() || self.options.minor_ticks.labels_visible() {
-            out.insert("minor_ticks", self.options.minor_ticks.recipe_value());
-        }
-        if let Some(mfmt) = &self.options.minor_ticks.format {
-            out.insert("minor_format", mfmt.recipe_value(writer)?);
-        }
-        if !self.options.visible {
-            out.insert("visible", false.into());
-        }
-        if let Some(unit) = &self.options.result_unit {
-            out.insert("result_unit", unit.as_str().into());
-        }
-        Ok(out.into())
-    }
-
-    fn apply_recipe_window(mut self, win: &Item) -> Result<Self> {
-        let arr = win
-            .as_array()
-            .ok_or_else(|| invalid("secondary axis window requires [min, max]"))?;
-        if arr.len() != 2 {
-            return Err(invalid("secondary axis window requires [min, max]"));
-        }
-        let a = crate::builder::recipe::decode_axis_value(&Item::Value(
-            arr.get(0).expect("window[0]").clone(),
-        ))?;
-        let b = crate::builder::recipe::decode_axis_value(&Item::Value(
-            arr.get(1).expect("window[1]").clone(),
-        ))?;
-        match (a, b) {
-            (
-                crate::coordinates::AxisValue::Numeric(lo),
-                crate::coordinates::AxisValue::Numeric(hi),
-            ) => self.limits(lo, hi),
-            (crate::coordinates::AxisValue::Date(lo), crate::coordinates::AxisValue::Date(hi)) => {
-                self.options = self
-                    .options
-                    .temporal_limits(crate::coordinates::time::TemporalWindow::Date(lo, hi))?;
-                Ok(self)
-            }
-            (
-                crate::coordinates::AxisValue::Instant(lo),
-                crate::coordinates::AxisValue::Instant(hi),
-            ) => {
-                self.options = self
-                    .options
-                    .temporal_limits(crate::coordinates::time::TemporalWindow::Instant(lo, hi))?;
-                Ok(self)
-            }
-            (
-                crate::coordinates::AxisValue::Duration(lo),
-                crate::coordinates::AxisValue::Duration(hi),
-            ) => {
-                self.options = self
-                    .options
-                    .temporal_limits(crate::coordinates::time::TemporalWindow::Duration(lo, hi))?;
-                Ok(self)
-            }
-            (lo, hi) => Err(invalid(format!(
-                "secondary axis window endpoints must have matching types; got {} and {}",
-                lo.type_name(),
-                hi.type_name()
-            ))),
-        }
-    }
-
-    fn apply_recipe_exact_ticks(&mut self, ticks: &Item) -> Result<()> {
-        let arr = ticks
-            .as_array()
-            .ok_or_else(|| invalid("secondary axis exact_ticks must be an array"))?;
-        let mut decoded = Vec::with_capacity(arr.len());
-        for entry in arr {
-            let it = Item::Value(entry.clone());
-            let row = table(&it, &["position", "label"])?;
-            let pos = crate::builder::recipe::decode_axis_value(
-                row.get("position")
-                    .ok_or_else(|| invalid("secondary axis exact tick missing position"))?,
-            )?;
-            let lbl: String = field(row, "label", None)?;
-            decoded.push((pos, lbl));
-        }
-        if decoded
-            .iter()
-            .all(|(p, _)| matches!(p, crate::coordinates::AxisValue::Numeric(_)))
-        {
-            let mut numeric = Vec::with_capacity(decoded.len());
-            for (pos, label) in decoded {
-                let value = pos.as_numeric().expect("numeric tick");
-                if !value.is_finite() {
-                    return Err(invalid("exact tick position must be finite"));
-                }
-                numeric.push(AxisTick::new(value, label));
-            }
-            self.options.exact_ticks = Some(numeric);
-            return Ok(());
-        }
-        let first_disc = std::mem::discriminant(&decoded[0].0);
-        if decoded
-            .iter()
-            .any(|(p, _)| std::mem::discriminant(p) != first_disc)
-        {
-            return Err(invalid(
-                "secondary axis exact_ticks cannot mix numeric and different temporal value kinds",
-            ));
-        }
-        self.options.temporal_exact_ticks = Some(
-            decoded
-                .into_iter()
-                .map(|(position, label)| {
-                    crate::coordinates::time::TemporalExactTick::new(position, label)
-                })
-                .collect(),
-        );
-        Ok(())
-    }
-
-    const RECIPE_FIELDS: &[&str] = &[
-        "side",
-        "kind",
-        "transform",
-        "label",
-        "window",
-        "scale",
-        "reversed",
-        "breaks",
-        "exact_ticks",
-        "generation",
-        "time_generation",
-        "format",
-        "minor_ticks",
-        "minor_format",
-        "visible",
-        "result_unit",
-    ];
-
-    pub(crate) fn from_recipe_item(item: &Item) -> Result<Self> {
-        let tbl = table(item, Self::RECIPE_FIELDS)?;
-        let side_str: String = field(tbl, "side", None)?;
-        let side = AxisSide::parse(&side_str)?;
-        let kind_str: String = field(tbl, "kind", None)?;
-        let mut axis = match kind_str.as_str() {
-            "converted" => {
-                let t_item = tbl
-                    .get("transform")
-                    .ok_or_else(|| invalid("converted secondary axis requires transform"))?;
-                Self::converted(side, UnitTransform::from_recipe_item(t_item)?)?
-            }
-            "independent" => {
-                if tbl.contains_key("transform") {
-                    return Err(invalid(
-                        "independent secondary axis cannot specify transform",
-                    ));
-                }
-                Self::independent(side)
-            }
-            other => {
-                return Err(invalid(format!(
-                    "secondary axis kind must be 'converted' or 'independent'; got {other:?}"
-                )));
-            }
-        };
-        if let Some(label) = tbl.get("label") {
-            axis.options.label =
-                Some(Text::decode(label, None)?.require_recipe_content("secondary axis title")?);
-        }
-        if let Some(win) = tbl.get("window") {
-            axis = axis.apply_recipe_window(win)?;
-        }
-        if let Some(scale) = tbl.get("scale") {
-            axis = axis.scale(AxisScale::from_recipe_item(scale)?)?;
-        }
-        if let Some(rev) = tbl.get("reversed") {
-            let flag: bool = Codec::decode(rev, None)?;
-            axis = axis.reversed(flag)?;
-        }
-        if let Some(breaks) = tbl.get("breaks") {
-            let arr = breaks
-                .as_array()
-                .ok_or_else(|| invalid("secondary axis breaks must be an array"))?;
-            let mut list = Vec::new();
-            for entry in arr {
-                let pair: Vec<f64> = Codec::decode(&Item::Value(entry.clone()), None)?;
-                if pair.len() != 2 {
-                    return Err(invalid("each axis break must be [lower, upper]"));
-                }
-                list.push(AxisInterval::open(pair[0], pair[1])?);
-            }
-            axis = axis.breaks(list)?;
-        }
-        if let Some(ticks) = tbl.get("exact_ticks") {
-            axis.apply_recipe_exact_ticks(ticks)?;
-        }
-        if let Some(gen) = tbl.get("generation") {
-            axis.options.generation = TickGeneration::from_recipe_value(gen)?;
-        }
-        if let Some(tg) = tbl.get("time_generation") {
-            let policy = crate::coordinates::TimeTicks::from_recipe_value(tg).map_err(|err| {
-                err.with_prefix(&format!("secondary axis {side_str}.time_generation"))
-            })?;
-            axis.options = axis.options.time_generation(policy);
-        }
-        if let Some(fmt) = tbl.get("format") {
-            axis.options.format = Some(Arc::new(NumericFormat::from_recipe_value(fmt)?));
-        }
-        if let Some(minor) = tbl.get("minor_ticks") {
-            axis.options.minor_ticks = MinorTicks::from_recipe_item(minor)?;
-        }
-        if let Some(mfmt) = tbl.get("minor_format") {
-            axis.options.minor_ticks.format =
-                Some(Arc::new(NumericFormat::from_recipe_value(mfmt)?));
-        }
-        if let Some(vis) = tbl.get("visible") {
-            axis.options.visible = Codec::decode(vis, None)?;
-        }
-        if let Some(unit) = tbl.get("result_unit") {
-            axis.options.result_unit = Some(Codec::decode(unit, None)?);
-        }
-        axis.validate()?;
-        Ok(axis)
     }
 }
 

@@ -23,8 +23,13 @@ pub(super) struct Controls {
 }
 
 impl Controls {
-    pub(super) fn axis(&mut self, plot: &mut PlotDescription, axis: AxisRef, edit: AxisOptions) {
-        plot.merge_parent_axis(&mut self.axes, axis, edit);
+    pub(super) fn axis(
+        &mut self,
+        plot: &mut PlotDescription,
+        axis: AxisRef,
+        edit: AxisOptions,
+    ) -> Result<()> {
+        plot.merge_parent_axis(&mut self.axes, axis, edit)
     }
 
     pub(super) fn set_theme(&mut self, plot: &mut PlotDescription, theme: Option<Arc<Theme>>) {

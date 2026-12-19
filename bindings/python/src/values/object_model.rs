@@ -2097,7 +2097,7 @@ pub(crate) fn extract_axis_options(
     if clear_result_unit {
         opts = opts.clear_result_unit();
     } else if let Some(ru) = result_unit {
-        opts = opts.result_unit(ru);
+        opts = opts.result_unit(ru).map_err(native_error)?;
     }
     Ok((opts, roots))
 }

@@ -20,7 +20,8 @@ fn primary(axis: Option<&AxisRef>) -> bool {
 
 impl PlotDescription {
     fn has_measured_axes(&self) -> bool {
-        self.payload.axes.iter().any(|a| a.units.is_some())
+        self.has_secondary_measurements()
+            || self.payload.axes.iter().any(|a| a.units.is_some())
             || self
                 .input_ref()
                 .measurements()
@@ -39,22 +40,22 @@ impl PlotDescription {
                 .any(|p| p.values().get_unit().is_some())
     }
 
-    fn measured_layers(&self, side: usize) -> impl Iterator<Item = &Self> {
-        self.payload.added_layers.iter().filter_map(move |entry| {
+    pub(in crate::builder) fn visit_measurements<'a>(
+        &'a self,
+        side: usize,
+        key: Option<&AxisRef>,
+        host: Option<&'a Unit>,
+        mut visit: impl FnMut(Option<&'a Unit>, &'a NumericValues) -> Result<()>,
+    ) -> Result<()> {
+        let layers = self.payload.added_layers.iter().filter_map(|entry| {
             let AddedLayerContent::Scientific(layer) = &entry.content else {
                 return None;
             };
-            primary([layer.x_axis.as_ref(), layer.y_axis.as_ref()][side]).then_some(&layer.source)
-        })
-    }
-
-    fn visit_measurements<'a>(
-        &'a self,
-        side: usize,
-        mut visit: impl FnMut(Option<&'a Unit>, &'a NumericValues) -> Result<()>,
-    ) -> Result<()> {
-        let host = self.source_unit(side);
-        for plot in std::iter::once(self).chain(self.measured_layers(side)) {
+            let assigned = [layer.x_axis.as_ref(), layer.y_axis.as_ref()][side];
+            let owner = assigned.filter(|axis| !primary(Some(axis)));
+            (owner == key).then_some(&layer.source)
+        });
+        for plot in key.is_none().then_some(self).into_iter().chain(layers) {
             let source = plot.source_unit(side).or(host);
             if let Some(column) = plot.measurement(side) {
                 if let Some(variables) = column.variable_units() {
@@ -86,11 +87,33 @@ impl PlotDescription {
     /// One policy is resolved once for all physical members. Never use the
     /// result of independently rounding each member to a display prefix.
     pub(crate) fn shared_axis_target(plots: &[&Self], side: usize) -> Result<Option<Unit>> {
+        Self::measurement_target(plots, side, None)
+    }
+
+    pub(in crate::builder) fn resolve_unit_for(
+        &self,
+        side: usize,
+        key: &AxisRef,
+        spec: &AuthoredAxisSpec,
+    ) -> Result<Option<Unit>> {
+        Self::measurement_target(&[self], side, Some((key, spec)))
+    }
+
+    fn measurement_target(
+        plots: &[&Self],
+        side: usize,
+        secondary: Option<(&AxisRef, &AuthoredAxisSpec)>,
+    ) -> Result<Option<Unit>> {
         use crate::units::UnitTarget;
         let axis = axis_name(side);
+        let key = secondary.map(|(key, _)| key);
         let mut policy: Option<&UnitTarget> = None;
         for plot in plots {
-            let Some(request) = plot.target_unit(side) else {
+            let request = match secondary {
+                None => plot.target_unit(side),
+                Some((_, spec)) => spec.units.as_ref().and_then(|u| u.target.as_ref()),
+            };
+            let Some(request) = request else {
                 continue;
             };
             match (policy, request) {
@@ -129,10 +152,14 @@ impl PlotDescription {
             Ok(())
         };
         for plot in plots {
-            if let Some(unit) = plot.source_unit(side) {
+            let host = match secondary {
+                None => plot.source_unit(side),
+                Some((_, spec)) => spec.units.as_ref().and_then(|u| u.source.as_ref()),
+            };
+            if let Some(unit) = host {
                 include(unit)?;
             }
-            plot.visit_measurements(side, |source, column| {
+            plot.visit_measurements(side, key, host, |source, column| {
                 if let Some(unit) = source {
                     include(unit)?;
                 } else {
@@ -152,7 +179,8 @@ impl PlotDescription {
         let Some(source) = reference.as_ref() else {
             if policy.is_some()
                 || plots.iter().any(|plot| {
-                    plot.payload.axes[side]
+                    secondary
+                        .map_or(&plot.payload.axes[side], |(_, spec)| spec)
                         .units
                         .as_deref()
                         .is_some_and(|u| u.window.iter().any(Option::is_some))
@@ -171,7 +199,7 @@ impl PlotDescription {
             source.converter_to(target)?;
             return Ok(Some(target.clone()));
         }
-        let domain = Self::training_domain(plots, side, source, policy)?;
+        let domain = Self::training_domain(plots, side, source, policy, secondary)?;
         policy.resolve(source, domain).map(Some)
     }
 
@@ -180,13 +208,33 @@ impl PlotDescription {
         side: usize,
         source: &Unit,
         policy: &crate::units::UnitTarget,
+        secondary: Option<(&AxisRef, &AuthoredAxisSpec)>,
     ) -> Result<(f64, f64)> {
         let mut domain = (f64::INFINITY, f64::NEG_INFINITY);
         for plot in plots {
+            let (key, spec, host) = match secondary {
+                None => (None, &plot.payload.axes[side], plot.source_unit(side)),
+                Some((key, spec)) => (
+                    Some(key),
+                    spec,
+                    spec.units.as_ref().and_then(|u| u.source.as_ref()),
+                ),
+            };
             if policy.target_domain() == Some(crate::units::UnitTargetDomain::Visible) {
-                let mut axis = plot.payload.axes[side].clone();
+                let mut axis = spec.clone();
+                if key.is_none() {
+                    let owner = [AxisRef::X, AxisRef::Y][side].clone();
+                    for (target, axis_ref, edit) in plot.local_axis_overrides_spec() {
+                        if *axis_ref == owner
+                            && (plot.is_single_scientific_area()
+                                || matches!(target, crate::elements::ViewTarget::Each))
+                        {
+                            edit.apply_to_authored(&mut axis, &mut None, &mut true);
+                        }
+                    }
+                }
                 if axis.window.is_some() {
-                    if let Some(unit) = plot.configuration_unit(side) {
+                    if let Some(unit) = host {
                         axis.capture_pending(unit);
                     }
                     axis.convert_axis(source)?;
@@ -196,7 +244,7 @@ impl PlotDescription {
                     continue;
                 }
             }
-            plot.visit_measurements(side, |unit, column| {
+            plot.visit_measurements(side, key, host, |unit, column| {
                 let convert = unit
                     .expect("every observation has a reference")
                     .converter_to(source)?;
@@ -237,27 +285,35 @@ impl PlotDescription {
             let plot = copy.insert(Box::new(self.clone()));
             let targets = targets.each_ref().map(Option::as_ref);
             plot.apply_targets([None; 2], targets)?;
+            plot.prepare_secondary_axes(targets)?;
             let inherited = [self.source_unit(0), self.source_unit(1)];
-            for entry in &mut plot.payload_mut().added_layers {
+            let payload = plot.payload_mut();
+            for entry in &mut payload.added_layers {
                 if let AddedLayerContent::Scientific(layer) = &mut entry.content {
                     let axes = [layer.x_axis.as_ref(), layer.y_axis.as_ref()];
-                    let local = [0, 1].map(|i| primary(axes[i]));
-                    let mut own = [None, None];
+                    let mut sources = inherited;
+                    let mut display = targets;
                     for side in 0..2 {
-                        if !local[side] {
-                            own[side] = layer.source.resolve_unit(side)?;
+                        if let Some(axis @ AxisRef::Secondary { .. }) = axes[side] {
+                            let slot = self.secondary_axis_slot(axis).ok_or_else(|| {
+                                Error::Data(format!("undeclared measurement axis {axis:?}").into())
+                            })?;
+                            let options = payload.secondary_axes[slot]
+                                .get_independent()
+                                .ok_or_else(|| {
+                                    Error::Data(
+                                        format!("converted axis {axis:?} cannot own measurements")
+                                            .into(),
+                                    )
+                                })?;
+                            sources[side] = options.get_unit();
+                            display[side] = options
+                                .units
+                                .as_ref()
+                                .and_then(|units| units.effective.as_ref());
                         }
                     }
-                    layer.source.apply_targets(
-                        [0, 1].map(|i| inherited[i].filter(|_| local[i])),
-                        [0, 1].map(|i| {
-                            if local[i] {
-                                targets[i]
-                            } else {
-                                own[i].as_ref()
-                            }
-                        }),
-                    )?;
+                    layer.source.apply_targets(sources, display)?;
                 }
             }
         }
@@ -370,6 +426,14 @@ impl AuthoredAxisSpec {
             let convert = from.converter_to(target)?;
             for tick in ticks {
                 tick.position = convert.convert(tick.position)?;
+            }
+        }
+        if let (Some(from), crate::coordinates::scale::MinorTickKind::Positions(values)) =
+            (&units.minor_ticks, &mut self.minor_ticks.kind)
+        {
+            let convert = from.converter_to(target)?;
+            for value in values {
+                *value = convert.convert(*value)?;
             }
         }
         if let Some(from) = &units.breaks {

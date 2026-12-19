@@ -261,7 +261,7 @@ impl PySecondaryAxis {
             axis = axis.label(text_value(lbl)?);
         }
         if let Some(unit) = result_unit {
-            axis = axis.result_unit(unit);
+            axis = axis.result_unit(unit).map_err(native_error)?;
         }
         axis = axis.visible(visible);
         Ok(Self::from_parts(axis, roots))
@@ -307,7 +307,7 @@ impl PySecondaryAxis {
             axis = axis.label(text_value(lbl)?);
         }
         if let Some(unit) = result_unit {
-            axis = axis.result_unit(unit);
+            axis = axis.result_unit(unit).map_err(native_error)?;
         }
         axis = axis.visible(visible);
         Ok(Self::from_parts(axis, roots))
@@ -432,7 +432,9 @@ impl PySecondaryAxis {
     #[getter]
     fn result_unit(&self, py: Python<'_>) -> PyResult<Option<String>> {
         let (native, _) = self.snapshot(py)?;
-        Ok(native.get_options().result_unit.clone())
+        Ok(native
+            .get_result_unit()
+            .map(|unit| unit.expression().to_owned()))
     }
 
     #[getter]

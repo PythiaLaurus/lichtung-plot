@@ -3847,6 +3847,11 @@ pub(super) fn read_floating_axes(fields: &dyn TableLike) -> Result<Vec<FloatingA
                     }
                     if let Some(o) = ft.get("options") {
                         fa.options = decode_axis_options_portable(o)?;
+                        if fa.options.edits_units() {
+                            return Err(invalid(
+                                "a floating axis has no independent measurement unit",
+                            ));
+                        }
                     }
                     Ok(fa)
                 })
@@ -4045,12 +4050,10 @@ pub(crate) fn axis_options_portable_schema(
                 ]
             },
             "visible": { "type": "boolean" },
-            "result_unit": {
-                "oneOf": [
-                    { "const": false },
-                    { "type": "string" }
-                ]
-            }
+            "unit": {"anyOf":[{"const":false}, crate::recipe::units::unit_schema(ctx)]},
+            "target_unit": {"anyOf":[{"const":false}, crate::recipe::units::target_schema(ctx)]},
+            "result_unit": {"anyOf":[{"const":false}, crate::recipe::units::unit_schema(ctx)]},
+            "references": super::measurements::schema(ctx)
         },
         "additionalProperties": false
     })
@@ -8711,10 +8714,25 @@ pub(crate) fn encode_axis_options_portable(
     if opts.patch.visible || !opts.visible {
         t.insert("visible", Value::from(opts.visible));
     }
+    if let Some(units) = &opts.units {
+        super::measurements::write_references(units, &mut t)?;
+        if let Some(unit) = &units.source {
+            t.insert("unit", crate::recipe::units::encode_unit(unit)?);
+        }
+        if let Some(target) = &units.target {
+            t.insert("target_unit", crate::recipe::units::encode_target(target)?);
+        }
+    }
+    if opts.patch.unit_clear {
+        t.insert("unit", Value::from(false));
+    }
+    if opts.patch.target_unit_clear {
+        t.insert("target_unit", Value::from(false));
+    }
     if opts.patch.result_unit_clear {
         t.insert("result_unit", Value::from(false));
     } else if let Some(u) = &opts.result_unit {
-        t.insert("result_unit", Value::from(u.as_str()));
+        t.insert("result_unit", crate::recipe::units::encode_unit(u)?);
     }
     Ok(Value::from(t))
 }
@@ -8739,6 +8757,9 @@ pub(crate) fn decode_axis_options_portable(item: &Item) -> Result<AxisOptions> {
             "minor_ticks",
             "minor_format",
             "visible",
+            "unit",
+            "target_unit",
+            "references",
             "result_unit",
         ],
     )?;
@@ -8760,7 +8781,13 @@ pub(crate) fn decode_axis_options_portable(item: &Item) -> Result<AxisOptions> {
                     crate::coordinates::AxisValue::Numeric(lo),
                     crate::coordinates::AxisValue::Numeric(hi),
                 ) => {
-                    opts = opts.limits(lo, hi)?;
+                    if t.get("references")
+                        .is_some_and(|r| r.get("lower").is_some() || r.get("upper").is_some())
+                    {
+                        opts.window = Some((lo, hi));
+                    } else {
+                        opts = opts.limits(lo, hi)?;
+                    }
                 }
                 (
                     crate::coordinates::AxisValue::Date(lo),
@@ -8862,11 +8889,31 @@ pub(crate) fn decode_axis_options_portable(item: &Item) -> Result<AxisOptions> {
     if let Some(v) = t.get("visible") {
         opts = opts.visible(bool::decode(v, None)?);
     }
+    if let Some(references) = t.get("references") {
+        let mut spec = crate::layout::AuthoredAxisSpec::default();
+        opts.apply_to_authored(&mut spec, &mut None, &mut true);
+        super::measurements::read_references(references, &spec, opts.units_mut())?;
+        opts.validate_units()?;
+    }
+    if let Some(u) = t.get("unit") {
+        opts = if u.as_bool() == Some(false) {
+            opts.clear_unit()
+        } else {
+            opts.unit(crate::recipe::units::decode_unit(u)?)?
+        };
+    }
+    if let Some(u) = t.get("target_unit") {
+        opts = if u.as_bool() == Some(false) {
+            opts.clear_target_unit()
+        } else {
+            opts.target_unit(crate::recipe::units::decode_target(u)?)?
+        };
+    }
     if let Some(u) = t.get("result_unit") {
         if u.as_bool() == Some(false) {
             opts = opts.clear_result_unit();
         } else {
-            opts = opts.result_unit(String::decode(u, None)?);
+            opts = opts.result_unit(crate::recipe::units::decode_unit(u)?)?;
         }
     }
     Ok(opts)
@@ -9444,10 +9491,16 @@ pub(crate) fn read_plot_v04(
             p.floating_axes = floating_axes;
             p.scale_groups = scale_groups;
         }
-        for (target, axis, opts) in &local_axis_overrides {
-            crate::builder::validate_axis_in_entry(desc, target, axis, opts)?;
+        for (target, axis, mut opts) in local_axis_overrides {
+            crate::builder::validate_axis_in_entry(desc, &target, &axis, &opts)?;
+            desc.capture_local_units(&target, &axis, &mut opts)?;
+            desc.payload_mut()
+                .local_axis_overrides
+                .push((target, axis, opts));
         }
-        desc.payload_mut().local_axis_overrides = local_axis_overrides;
+        for side in 0..2 {
+            desc.capture_secondary_references(side)?;
+        }
         validate_rebuilt_added_layers(desc)?;
         if let Some(order) = layer_draw_order {
             super::mounted::install_order(desc, order)?;

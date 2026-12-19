@@ -187,13 +187,13 @@ fn placement_style_preserves_receiver_band_window_units_and_title() -> Result<()
     let sender = Axis::left((0., 10.))?.show_spine(false).options(
         AxisOptions::new()
             .label("sender")
-            .result_unit("old")
+            .unit("mm")?
             .minor_ticks(MinorTicks::automatic()),
     );
     let receiver = Axis::right((30., 50.))?.options(
         AxisOptions::new()
             .label("receiver")
-            .result_unit("new")
+            .unit("s")?
             .minor_ticks(MinorTicks::positions([42.])?),
     );
     let grid = |axis: &Axis, band: Ticks| {
@@ -217,7 +217,7 @@ fn placement_style_preserves_receiver_band_window_units_and_title() -> Result<()
         assert_eq!(band["axis"]["side"].as_str(), Some("right"));
         let options = &band["axis"]["options"];
         assert_eq!(options["window"][0].as_float(), Some(30.));
-        assert_eq!(options["result_unit"].as_str(), Some("new"));
+        assert_eq!(options["unit"]["expression"].as_str(), Some("s"));
         assert_eq!(options["label"].as_str(), Some("receiver"));
         assert!(grid(&receiver, Ticks::major(&receiver))?
             .apply_style(&style)

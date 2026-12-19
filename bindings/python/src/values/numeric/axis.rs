@@ -427,7 +427,9 @@ impl PyAxisOptions {
 
     #[getter]
     fn result_unit(&self) -> Option<&str> {
-        self.native().result_unit.as_deref()
+        self.native()
+            .get_result_unit()
+            .map(lichtung_plot::units::Unit::expression)
     }
 
     #[expect(clippy::needless_pass_by_value, reason = "PyO3 traversal signature")]

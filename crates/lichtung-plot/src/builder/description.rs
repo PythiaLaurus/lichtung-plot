@@ -2557,7 +2557,11 @@ impl PlotDescription {
 
         // Rebinding can still reject a filtered or invalid dependency after
         // slot allocation. Publish axes, order, edits and births together.
-        let mut staged = transfer.as_ref().map(|_| self.clone());
+        let mut staged = (transfer.is_some()
+            || !self.secondary_axes_spec().is_empty()
+            || new_horiz_sec.is_some()
+            || new_vert_sec.is_some())
+        .then(|| self.clone());
         let destination = staged.as_mut().unwrap_or(self);
         let payload = destination.payload_mut();
         if let Some(created) = new_horiz_sec {
@@ -2588,8 +2592,13 @@ impl PlotDescription {
                 .insert(cursor, crate::elements::LayerSlot::Added(slot));
             slots.push(slot);
         }
-        if let (Some(t), Some(mut staged)) = (transfer, staged) {
-            t.finish(&mut staged)?;
+        if let Some(mut staged) = staged {
+            if let Some(t) = transfer {
+                t.finish(&mut staged)?;
+            }
+            for side in 0..2 {
+                staged.capture_secondary_references(side)?;
+            }
             *self = staged;
         }
         Ok(slots)

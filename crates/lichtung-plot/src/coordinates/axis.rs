@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 mod categories;
 mod input;
+mod measurements;
 mod parts;
 pub(crate) mod recipe;
 pub use input::AxisInput;
@@ -299,7 +300,15 @@ impl Axis {
     /// Set the major labels. Direction changes only the projection, not their indices.
     #[must_use]
     pub fn major(mut self, ticks: MajorTicks) -> Self {
-        let options = ticks.apply_to_options(Arc::unwrap_or_clone(self.options));
+        let reference = self
+            .options
+            .reference()
+            .or_else(|| self.column_unit())
+            .cloned();
+        let mut options = ticks.apply_to_options(Arc::unwrap_or_clone(self.options));
+        if let Some(unit) = reference {
+            options.capture_positions(&unit);
+        }
         self.options = Arc::new(options);
         self.identity = crate::data::InstanceId::new();
         self
@@ -315,34 +324,25 @@ impl Axis {
         let keep_ticks = options.exact_ticks.is_none()
             && !options.has_display_ticks()
             && !options.patch.exact_ticks_clear;
-        if keep_window || keep_ticks {
-            match Arc::try_unwrap(self.options) {
-                Ok(prev) => {
-                    if keep_window {
-                        options.window = prev.window;
-                        options.temporal_window = prev.temporal_window;
-                    }
-                    if keep_ticks {
-                        options.exact_ticks = prev.exact_ticks;
-                        options.inherited_ticks = prev.inherited_ticks;
-                        options.temporal_exact_ticks = prev.temporal_exact_ticks;
-                    }
-                }
-                Err(prev) => {
-                    if keep_window {
-                        options.window = prev.window;
-                        options.temporal_window.clone_from(&prev.temporal_window);
-                    }
-                    if keep_ticks {
-                        options.exact_ticks.clone_from(&prev.exact_ticks);
-                        options.inherited_ticks.clone_from(&prev.inherited_ticks);
-                        options
-                            .temporal_exact_ticks
-                            .clone_from(&prev.temporal_exact_ticks);
-                    }
-                }
-            }
+        let mut units = self.options.units.clone();
+        options.merge_units(&mut units);
+        options.units = units;
+        if keep_window {
+            options.window = self.options.window;
+            options
+                .temporal_window
+                .clone_from(&self.options.temporal_window);
         }
+        if keep_ticks {
+            options.exact_ticks.clone_from(&self.options.exact_ticks);
+            options
+                .inherited_ticks
+                .clone_from(&self.options.inherited_ticks);
+            options
+                .temporal_exact_ticks
+                .clone_from(&self.options.temporal_exact_ticks);
+        }
+        self.capture_options(&mut options);
         self.options = Arc::new(options);
         self.identity = crate::data::InstanceId::new();
         self
@@ -479,8 +479,15 @@ impl Axis {
         let mut spec = AuthoredAxisSpec::default();
         let mut title = None;
         let mut visible = true;
-        self.options
+        let measured = self.measured_axis()?;
+        let effective = measured.as_ref().unwrap_or(&self);
+        effective
+            .options
             .apply_to_authored(&mut spec, &mut title, &mut visible);
+        let observed = match effective.data().map(|data| &data.observed) {
+            Some(Observed::Numeric(bounds)) => Some(*bounds),
+            _ => None,
+        };
         spec.validate(NAME)?;
         let temporal = self.prepare_time(&spec)?;
         if let Some(categories) = self.categories() {
@@ -509,7 +516,11 @@ impl Axis {
             ticks_only: false,
             visible,
             declaration: self,
-            standalone: Some(Box::new(StandaloneAxisSource { spec, temporal })),
+            standalone: Some(Box::new(StandaloneAxisSource {
+                observed,
+                spec,
+                temporal,
+            })),
         };
         if source.category_keys().is_none() && source.temporal().is_none() {
             source.validate_numeric()?;
@@ -586,6 +597,7 @@ impl Axis {
 
 #[derive(Clone)]
 struct StandaloneAxisSource {
+    observed: Option<(f64, f64)>,
     spec: AuthoredAxisSpec,
     temporal: Option<PreparedTemporalAxis>,
 }
@@ -673,13 +685,12 @@ impl AxisSource {
         if let Some(window) = spec.window {
             return Ok(window.pair());
         }
-        let Some(Observed::Numeric(bounds)) = self.standalone_data().map(|data| &data.observed)
-        else {
+        let Some(bounds) = self.standalone.as_ref().and_then(|axis| axis.observed) else {
             return Err(Error::Data(
                 format!("{NAME} requires values or an explicit window").into(),
             ));
         };
-        let range = spec.scale.auto_range(*bounds, NAME)?;
+        let range = spec.scale.auto_range(bounds, NAME)?;
         if let Some(ticks) = &spec.exact_ticks {
             crate::layout::Axis::validate_exact_ticks(
                 &crate::orchestrator::registration::ExactTicksRef {

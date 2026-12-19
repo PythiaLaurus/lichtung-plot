@@ -178,6 +178,7 @@ pub struct GridLines {
 pub(crate) enum GridInput {
     Breaks(Vec<crate::coordinates::AxisInterval>),
     NonNumeric(std::sync::Arc<AxisSource>),
+    Measured(std::sync::Arc<Axis>),
 }
 
 impl GridLines {
@@ -242,10 +243,13 @@ impl GridLines {
                 crate::data::source::source_arc(source)?,
             )));
         }
+        let measured = self.axis.measured_axis()?;
+        let axis = measured.as_ref().unwrap_or(&self.axis);
+        let options = axis.get_options();
         options
             .generation
             .validate_scale(options.scale.is_log10())?;
-        let window = self.axis.numeric_window();
+        let window = axis.numeric_window();
         if let Some((minimum, maximum)) = window {
             if !minimum.is_finite() || !maximum.is_finite() || minimum >= maximum {
                 return Err(Error::Data(
@@ -256,7 +260,7 @@ impl GridLines {
                 ));
             }
         }
-        if let Some(ticks) = self.axis.exact_numeric_ticks() {
+        if let Some(ticks) = axis.exact_numeric_ticks() {
             ticks.validate(window, NAME)?;
         }
         if options.has_temporal_fields() {
@@ -283,8 +287,8 @@ impl GridLines {
                     .into(),
             ));
         }
-        if !options.scale.is_function() || window.is_some() || self.axis.data().is_none() {
-            let range = self.axis.numeric_range()?;
+        if !options.scale.is_function() || window.is_some() || axis.data().is_none() {
+            let range = axis.numeric_range()?;
             let scale = if options.scale.is_function() {
                 &crate::coordinates::AxisScale::Linear
             } else {
@@ -293,7 +297,7 @@ impl GridLines {
             };
             crate::coordinates::scale::PiecewiseBreakMap::build(range, scale, &breaks)?;
         }
-        if let Some(ticks) = self.axis.exact_numeric_ticks() {
+        if let Some(ticks) = axis.exact_numeric_ticks() {
             for index in 0..ticks.len() {
                 let position = ticks.position(index);
                 let next = breaks.partition_point(|b| b.upper() <= position);
@@ -303,6 +307,12 @@ impl GridLines {
                     ));
                 }
             }
+        }
+        if let Some(mut measured) = measured {
+            std::sync::Arc::make_mut(&mut measured.options).breaks = breaks;
+            return Ok(Some(GridInput::Measured(crate::data::source::source_arc(
+                measured,
+            )?)));
         }
         Ok((!breaks.is_empty()).then_some(GridInput::Breaks(breaks)))
     }
