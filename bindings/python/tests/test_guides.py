@@ -505,3 +505,23 @@ def test_recipe_legend_readback_keeps_native_slots_and_retires_replaced_formatte
     del copied
     gc.collect()
     assert formatter() is None
+    # The occurrence and its broadcast template share this formatter. A
+    # detached snapshot owns an independent pin until it too is discarded.
+    def host(section):
+        child = scatter(x=[1, 2], y=[3, 4]).legend_content(append=section)
+        plot = scatter(x=[1, 2], y=[3, 4]).facet_column(["a", "b"])
+        plot.inset(child, target="all", rect=(.2, .2, .5, .5))
+        return Canvas.grid(1, 1).panel(0, 0, plot)
+
+    def inset_format(ctx):
+        return ctx.format_builtin()
+
+    formatter = weakref.ref(inset_format)
+    receiver = host(LegendGroup.colorbar(scale, format=NumericFormat.value_function(inset_format)))
+    detached = receiver.get_panel((0, 0))
+    del inset_format
+    receiver.apply_style(host(LegendGroup.colorbar(scale)).get_recipe(scope="style"))
+    assert formatter() is not None
+    del detached
+    gc.collect()
+    assert formatter() is None

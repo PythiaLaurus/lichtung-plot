@@ -1215,6 +1215,19 @@ impl<K: crate::kind::Marker> Plot<K> {
         self.description.legend_content_spec()
     }
 
+    /// Locate a legend declaration by its callback ownership path.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn mounted_legend_content(
+        &self,
+        path: &crate::layout::PanelPath,
+    ) -> Option<&crate::guides::LegendContent>
+    where
+        K: crate::kind::Legend,
+    {
+        self.description.mounted_legend_content(path.steps())
+    }
+
     /// Select a centered or deterministic source-row-displaced raw-observation
     /// overlay for a boxplot or violin plot.
     #[must_use]

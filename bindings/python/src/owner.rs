@@ -93,11 +93,11 @@ impl NativePlot {
         all_families!(call_configs, self, config => config.native.get_numeric_format(target))
     }
 
-    fn legend_content(&self) -> Option<&lichtung_plot::guides::LegendContent> {
+    fn legend_content(&self, path: &PanelPath) -> Option<&lichtung_plot::guides::LegendContent> {
         macro_rules! content {
             ([$($kind:ident),+]) => {
                 match self {
-                    $(NativePlot::$kind(config) => Some(config.native.get_legend_content()),)+
+                    $(NativePlot::$kind(config) => config.native.mounted_legend_content(path),)+
                     NativePlot::Table(_) => None,
                 }
             };
@@ -119,6 +119,7 @@ pub(crate) enum ElementRootSlot {
     PrimaryProjection,
     PlacementSupplier,
     PanelBinding,
+    CanvasLegend,
     PlotRoots,
     Projection,
 }
@@ -854,6 +855,49 @@ impl PlotRoots {
         target.lookup = OnceLock::new();
         target.declarations = clone_inset_declarations(py, &self.declarations)?;
         Ok(())
+    }
+
+    // Style can omit a legend at any level. Compare only declarations with
+    // live pins and retain retired holders until the owner borrow ends.
+    fn retire_styled_legends(
+        &mut self,
+        prefix: &PanelPath,
+        changed: &impl Fn(&PanelPath) -> bool,
+        retired: &mut Vec<crate::values::LegendContentRoots>,
+    ) {
+        let mut visit = |scope: &mut PlotScopeRoots, path: &dyn Fn() -> PanelPath| {
+            let roots = &mut scope.legend_content;
+            if roots.iter().any(|pins| !pins.is_empty()) && changed(&path()) {
+                retired.push(std::mem::take(roots));
+            }
+        };
+        visit(&mut self.root, &|| prefix.clone());
+        for entry in &mut self.insets {
+            visit(&mut entry.roots, &|| {
+                prefix.prefixed(&entry.key.materialize())
+            });
+        }
+        // A broadcast declaration owns both its current occurrences and
+        // the template used when a future edit creates another occurrence.
+        for (parent, declarations) in std::iter::once((None, &mut self.declarations)).chain(
+            self.regions
+                .iter_mut()
+                .map(|(path, region)| (Some(path), &mut region.declarations)),
+        ) {
+            for declaration in declarations {
+                if let Some(template) = &mut declaration.template {
+                    let owner = parent
+                        .map_or_else(|| prefix.clone(), |p| prefix.prefixed(p))
+                        .inset(declaration.slot);
+                    visit(&mut template.root, &|| owner.clone());
+                    for entry in &mut template.insets {
+                        visit(&mut entry.roots, &|| {
+                            owner.prefixed(&entry.key.materialize())
+                        });
+                    }
+                }
+            }
+        }
     }
 
     fn reconcile_templates(&self, py: Python<'_>) -> PyResult<Vec<PlotForest>> {

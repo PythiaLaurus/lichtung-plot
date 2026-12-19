@@ -97,6 +97,38 @@ impl PlotDescription {
         }
     }
 
+    // A declaration path can name the template itself (an inset without
+    // a parent facet) or a materialized occurrence with local edits.
+    pub(crate) fn mounted_legend_content(
+        &self,
+        steps: &[PanelStep],
+    ) -> Option<&crate::guides::LegendContent> {
+        let mut plot = self;
+        let mut parent = None;
+        for step in steps {
+            match step {
+                PanelStep::Facet(_) => parent = Some(step),
+                PanelStep::Matrix(..) | PanelStep::Marginal(_) => {
+                    let path = PanelPath::from_steps(std::slice::from_ref(step));
+                    if let Some(child) = plot.region_drawing(&path).ok()? {
+                        plot = child;
+                    } else {
+                        parent = Some(step);
+                    }
+                }
+                PanelStep::Inset(slot) => {
+                    let inset = plot.inset_at(*slot)?;
+                    plot = parent
+                        .take()
+                        .and_then(|p| inset.edits.get(p))
+                        .unwrap_or(&inset.child);
+                }
+                _ => return None,
+            }
+        }
+        parent.is_none().then(|| plot.legend_content_spec())
+    }
+
     pub(super) fn region_mount(&self, path: &PanelPath) -> Result<Option<(&Self, &InstanceId)>> {
         Ok(self
             .matrix_child(path)?

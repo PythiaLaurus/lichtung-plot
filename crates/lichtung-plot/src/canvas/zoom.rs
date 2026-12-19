@@ -355,6 +355,27 @@ impl Canvas {
             .map(Plot::from_recipe_description)
     }
 
+    /// Locate the legend declaration that owns a mounted callback, including
+    /// templates for temporarily unoccupied insets. No layout is required.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn mounted_legend_content(
+        &self,
+        path: &PanelPath,
+    ) -> Option<&crate::guides::LegendContent> {
+        use super::placement::Payload;
+        let mut canvas = self;
+        for (i, step) in path.steps().iter().enumerate() {
+            let slot = canvas.placements.resolve_step(step).ok()?;
+            match canvas.placements.payload(slot)? {
+                Payload::Canvas(child) => canvas = child,
+                Payload::Plot(plot) => return plot.mounted_legend_content(&path.steps()[i + 1..]),
+                _ => return None,
+            }
+        }
+        Some(canvas.get_legend_content())
+    }
+
     /// Resolve the actual mount of a plot or table for callback ownership.
     #[doc(hidden)]
     pub fn canonical_plot_path(&self, panel: &PanelPath) -> Result<PanelPath> {

@@ -70,6 +70,32 @@ impl PanelStore {
     /// The supplier belongs to this placement, not to the content snapshot.
     /// Keep the key scoped through nested mounts, even when a sibling borrows
     /// the very same Output.
+    pub(super) fn retire_styled_legends(
+        &mut self,
+        before: &Canvas,
+        after: &Canvas,
+        retired: &mut Vec<crate::values::LegendContentRoots>,
+    ) -> Vec<CallbackRoots> {
+        let changed = |path: &PanelPath| {
+            before.mounted_legend_content(path) != after.mounted_legend_content(path)
+        };
+        let mut canvases = Vec::new();
+        for entry in &mut self.entries {
+            let Some(key) = &entry.key else { continue };
+            if let Some(binding) = &mut entry.binding {
+                binding
+                    .roots
+                    .retire_styled_legends(&key.panel, &changed, retired);
+            } else if key.slot == ElementRootSlot::CanvasLegend
+                && !entry.roots.is_empty()
+                && changed(&key.panel)
+            {
+                canvases.push(std::mem::take(&mut entry.roots));
+            }
+        }
+        canvases
+    }
+
     pub(super) fn supplier_pins(
         &self,
         py: Python<'_>,

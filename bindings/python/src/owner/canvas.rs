@@ -1165,9 +1165,23 @@ impl PyCanvasOwner {
                 } else {
                     Ok(count)
                 }
-            })?
-            .checked_add(self.legend_content_roots.checked_len()?)
-            .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))?;
+            })?;
+        let legend_count = self.legend_content_roots.checked_len()?;
+        if legend_count != 0 {
+            scoped
+                .try_reserve(1)
+                .map_err(|e| PyMemoryError::new_err(e.to_string()))?;
+            let mut pins = Vec::new();
+            pins.try_reserve(legend_count)
+                .map_err(|e| PyMemoryError::new_err(e.to_string()))?;
+            pins.extend(
+                self.legend_content_roots
+                    .iter()
+                    .flatten()
+                    .map(|root| root.clone_ref(py)),
+            );
+            scoped.push((PanelPath::root(), ElementRootSlot::CanvasLegend, pins));
+        }
         roots
             .try_reserve(root_count)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
@@ -1177,7 +1191,6 @@ impl PyCanvasOwner {
                 .filter(|panel| panel.key.is_none())
                 .flat_map(|panel| panel.roots.iter())
                 .chain(self.slot_roots.iter())
-                .chain(self.legend_content_roots.iter().flatten())
                 .map(|root| root.clone_ref(py)),
         );
         let projection_count =
@@ -1558,7 +1571,16 @@ impl PyCanvasOwner {
                 Some(expected.get_legend_content()),
                 Some(prepared.get_legend_content()),
             );
-            (owner.native.replace(Arc::new(prepared)), legend)
+            let mut plots = Vec::new();
+            let canvases = owner
+                .roots
+                .retire_styled_legends(&expected, &prepared, &mut plots);
+            (
+                owner.native.replace(Arc::new(prepared)),
+                legend,
+                plots,
+                canvases,
+            )
         };
         drop(retired);
         Ok(())

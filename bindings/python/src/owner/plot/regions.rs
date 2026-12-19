@@ -29,7 +29,7 @@ use crate::{
 pub(in crate::owner) struct RegionBinding {
     factory: Option<Py<CallbackHolder>>,
     inputs: InputRoots,
-    declarations: Vec<PlotInsetDeclaration>,
+    pub(in crate::owner) declarations: Vec<PlotInsetDeclaration>,
 }
 
 impl RegionBinding {
