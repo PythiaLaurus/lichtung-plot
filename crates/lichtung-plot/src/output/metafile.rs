@@ -14,7 +14,6 @@ use crate::{
     layout::InkExtent,
     operation,
     render::ink::{
-        dash_ink,
         geometry::{close_for_fill, ClipPath},
         stroke_outline,
     },
@@ -319,7 +318,7 @@ fn outline(path: &BezPath, style: &PublicationStroke) -> Result<BezPath> {
         return Ok(expand(path));
     }
     let mut result = BezPath::new();
-    let extent = dash_ink(path, style.dash_offset, &style.dashes, |run| {
+    let extent = style.dash_ink(path, |run| {
         result.extend(expand(run));
         Ok(InkExtent::Empty)
     })?;

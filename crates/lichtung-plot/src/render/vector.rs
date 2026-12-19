@@ -343,7 +343,10 @@ pub(crate) fn check_dash_capacity(required: f64) -> crate::Result<()> {
 /// nonzero tangent and a full-width outline. Leave the leading pair in
 /// place to keep the original origin and offset.
 pub(crate) fn butt_dashes(array: &str) -> Vec<f64> {
-    let mut entries = parse_svg_dasharray(array);
+    compact_butt_dashes(parse_svg_dasharray(array))
+}
+
+pub(crate) fn compact_butt_dashes(mut entries: Vec<f64>) -> Vec<f64> {
     let mut end = 0;
     for i in (0..entries.len()).step_by(2) {
         if end > 0 && entries[i] == 0. {

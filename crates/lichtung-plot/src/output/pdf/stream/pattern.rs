@@ -59,9 +59,8 @@ impl Stream {
             }
             PublicationPaint::Tile(ref tile) => {
                 if tile.items().len() == 0 {
-                    return Err(Error::Render(
-                        "PDF pattern tile has no frozen paths or image to paint".into(),
-                    ));
+                    // Freezing skips hidden and zero-opacity children.
+                    return Ok(());
                 }
                 let local = tile
                     .transform

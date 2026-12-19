@@ -5,7 +5,7 @@ use lichtung_plot::{
     elements::Path2D,
     layout::Rect,
     output::{ExportRegion, Format, Graphics},
-    style::{BlendMode, ColorStop, FillRule, LinePattern, Paint, Stroke},
+    style::{BlendMode, ColorStop, FillRule, LineCap, LineJoin, LinePattern, Paint, Stroke},
     Color, Element, Output, Plot, Result,
 };
 
@@ -116,6 +116,20 @@ fn vector_only_checks_the_painted_region_and_skips_invisible_images() -> Result<
     ] {
         assert!(!String::from_utf8_lossy(&pdf).contains("/Image"));
     }
+    let tile = |x, opacity| -> Result<_> {
+        let child = Element::rect(x, 2., 6., 6.)?
+            .fill_paint(photo(255)?)
+            .no_stroke()
+            .opacity(opacity)?;
+        page(block(Paint::tile_element(child, (16., 16.))?)?.name("sensor")?)
+    };
+    assert!(tile(5., 1.)?
+        .encode(strict())
+        .unwrap_err()
+        .to_string()
+        .contains("sensor"));
+    tile(25., 1.)?.encode(strict())?;
+    tile(5., 0.)?.encode(strict())?;
     let pdf = out.encode(Format::pdf().raster_dpi(600.))?;
     let text = String::from_utf8_lossy(&pdf);
     assert_eq!(text.matches("/PatternType 1").count(), 1);
@@ -142,16 +156,50 @@ fn vector_only_rejects_exposed_edge_of_scaled_tile_pen() -> Result<()> {
     let error = scaled.encode(strip(40.)?).unwrap_err();
     assert!(error.to_string().contains("pattern tile"), "{error}");
     scaled.encode(strip(32.)?)?;
+    let svg = Format::svg().graphics(Graphics::VectorOnly);
+    let edge = ExportRegion::rect(Rect::new(32., 40., 64., 4.)?);
+    assert!(scaled.encode(svg.region(edge)).is_err());
 
-    let dashed = page(
-        Element::path(Path2D::new().move_to(8., 24.)?.line_to(85., 24.)?)
+    let dashed = |cycle, phase| -> Result<_> {
+        page(
+            Element::path(Path2D::new().move_to(8., 24.)?.line_to(85., 24.)?)
+                .no_fill()
+                .stroke(
+                    Stroke::new(photo(255)?, 4.)?
+                        .cap(LineCap::Butt)
+                        .pattern(LinePattern::dashes(cycle, phase)?),
+                )
+                .transform(Transform2D::figure_px()),
+        )
+    };
+    let band = |x| Rect::new(x, 22., 4., 4.).map(ExportRegion::rect);
+    // Both cycles start with ten painted pixels and a twenty-pixel gap.
+    for line in [
+        dashed([10., 4., 0., 16.], 0.)?,
+        dashed([0., 4., 10., 16.], 4.)?,
+    ] {
+        line.encode(strict().region(band(24.)?))?;
+        assert!(line.encode(strict().region(band(12.)?)).is_err());
+    }
+    dashed([0., 1e-7, 0., 1e-7], 0.)?.encode(strict())?;
+
+    // A square cap immediately before a turn extends past the bevel.
+    let corner = Path2D::new()
+        .move_to(0., 64.)?
+        .line_to(64., 64.)?
+        .line_to(64., 128.)?;
+    let stroke = Stroke::new(photo(255)?, 40.)?
+        .cap(LineCap::Square)
+        .join(LineJoin::Bevel)
+        .pattern(LinePattern::dashes([63., 100.], 0.)?);
+    let out = page(
+        Element::path(corner)
             .no_fill()
-            .stroke(Stroke::new(photo(255)?, 4.)?.pattern(LinePattern::dashes([10., 20.], 0.)?))
+            .stroke(stroke)
             .transform(Transform2D::figure_px()),
     )?;
-    let band = |x| Rect::new(x, 22., 4., 4.).map(ExportRegion::rect);
-    dashed.encode(strict().region(band(24.)?))?;
-    assert!(dashed.encode(strict().region(band(12.)?)).is_err());
+    let crop = ExportRegion::rect(Rect::new(78., 45., 4., 4.)?);
+    assert!(out.encode(strict().region(crop)).is_err());
     Ok(())
 }
 

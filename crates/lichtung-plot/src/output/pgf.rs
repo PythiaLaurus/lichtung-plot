@@ -377,7 +377,7 @@ impl<'a> Writer<'_, 'a> {
 }
 
 fn pen_outline(path: &kurbo::BezPath, style: &PublicationStroke) -> Result<kurbo::BezPath> {
-    use crate::render::ink::{dash_ink, stroke_outline};
+    use crate::render::ink::stroke_outline;
     let outline = |p: &kurbo::BezPath| {
         stroke_outline(
             p.iter(),
@@ -390,13 +390,13 @@ fn pen_outline(path: &kurbo::BezPath, style: &PublicationStroke) -> Result<kurbo
     if style.dashes.is_empty() {
         return Ok(outline(path));
     }
-    if style.dashes.contains(&0.) {
+    if style.cap != crate::style::LineCap::Butt && style.dashes.contains(&0.) {
         return Err(Error::Render(
             "zero-length dash in non-solid stroke cannot be outlined".into(),
         ));
     }
     let mut all = kurbo::BezPath::new();
-    let ink = dash_ink(path, style.dash_offset, &style.dashes, |run| {
+    let ink = style.dash_ink(path, |run| {
         all.extend(outline(run).iter());
         Ok(InkExtent::Empty)
     })?;

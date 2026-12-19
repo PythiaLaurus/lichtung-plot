@@ -9,7 +9,6 @@ use crate::{
         PublicationPaint as Paint, PublicationStroke, PublicationTile,
     },
     render::ink::{
-        dash_ink,
         geometry::{close_for_fill, intersect_fill, ClipPath},
         stroke_outline,
     },
@@ -462,7 +461,7 @@ pub(super) fn outline(path: &BezPath, style: &PublicationStroke) -> Result<BezPa
         return Ok(run(path));
     }
     let mut shape = BezPath::new();
-    let extent = dash_ink(path, style.dash_offset, &style.dashes, |p| {
+    let extent = style.dash_ink(path, |p| {
         shape.extend(run(p).iter());
         Ok(InkExtent::Empty)
     })?;

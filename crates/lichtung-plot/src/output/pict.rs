@@ -12,7 +12,7 @@ use super::{
 use crate::{
     layout::{InkExtent, Rect},
     operation,
-    render::ink::{dash_ink, stroke_outline},
+    render::ink::stroke_outline,
     style::{BlendMode, FillRule},
     Color, Error, Output, Result,
 };
@@ -287,7 +287,7 @@ fn outline(path: &BezPath, style: &PublicationStroke, map: Affine) -> Result<Bez
         return Ok(expand(path));
     }
     let mut result = BezPath::new();
-    let extent = dash_ink(path, style.dash_offset, &style.dashes, |run| {
+    let extent = style.dash_ink(path, |run| {
         result.extend(expand(run));
         Ok(InkExtent::Empty)
     })?;

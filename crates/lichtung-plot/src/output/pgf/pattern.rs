@@ -81,7 +81,8 @@ pub(super) fn hatch(src: &mut Vec<u8>, paint: &Paint, area: &Area) -> Result<()>
 impl<'a> Writer<'_, 'a> {
     pub(super) fn tile(&mut self, tile: &'a PublicationTile, area: &Area) -> Result<()> {
         if tile.items().len() == 0 {
-            return Err(Error::Render("no frozen paths or image to paint".into()));
+            // Freezing skips hidden and zero-opacity children.
+            return Ok(());
         }
         let placement = tile
             .transform

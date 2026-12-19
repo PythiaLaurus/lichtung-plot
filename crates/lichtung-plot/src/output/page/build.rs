@@ -75,7 +75,9 @@ impl Builder {
                 self.implicit_clips += 1;
                 return Ok(());
             }
-            Op::Group(..) | Op::Transform(_) | Op::Clip(..) => self.depth += 1,
+            Op::Group(..) | Op::Transform(_) | Op::FixedTransform(_) | Op::Clip(..) => {
+                self.depth += 1;
+            }
             Op::Pop => {
                 self.depth = self
                     .depth
@@ -224,7 +226,7 @@ impl Builder {
             if rect != content.frame {
                 self.clip(rect)?;
             }
-            self.push(Op::Transform(Affine2D::matrix(
+            self.push(Op::FixedTransform(Affine2D::matrix(
                 rect.width() / native.width(),
                 0.,
                 0.,

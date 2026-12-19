@@ -237,6 +237,8 @@ struct Mark {
 
 enum Op {
     Transform(Affine2D),
+    // Native fragments override the root SVG's non-scaling stroke rule.
+    FixedTransform(Affine2D),
     Clip(PublicationPath, FillRule),
     Group(f64, BlendMode, Isolation),
     Pop,
@@ -250,7 +252,9 @@ impl Mark {
     fn view(&self) -> PublicationItem<'_> {
         let layer = self.layer.as_deref();
         match &self.op {
-            Op::Transform(matrix) => PublicationItem::PushTransform(*matrix),
+            Op::Transform(matrix) | Op::FixedTransform(matrix) => {
+                PublicationItem::PushTransform(*matrix)
+            }
             Op::Clip(path, rule) => PublicationItem::PushClip { path, rule: *rule },
             Op::Group(opacity, blend, isolation) => PublicationItem::PushGroup {
                 opacity: *opacity,

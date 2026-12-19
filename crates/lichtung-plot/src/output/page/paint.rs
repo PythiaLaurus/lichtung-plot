@@ -1,7 +1,7 @@
 use crate::composition::ImageRendering;
 use crate::coordinates::Affine2D;
 use crate::elements::Path2D;
-use crate::layout::Rect;
+use crate::layout::{InkExtent, Rect};
 use crate::render::backend::POLYGON_MITER_LIMIT;
 use crate::render::coordinates::CanonicalPoint;
 use crate::render::primitives::{CanonicalGradientFill, CanonicalMarkers, CanonicalScatter};
@@ -132,6 +132,31 @@ pub struct PublicationStroke {
 }
 
 impl PublicationStroke {
+    // Skip empty butt runs before curve inversion. Keep the unmodified
+    // cycle on the public stroke and in devices with native dash support.
+    pub(in crate::output) fn dash_ink(
+        &self,
+        path: &kurbo::BezPath,
+        measure: impl FnMut(&kurbo::BezPath) -> Result<InkExtent>,
+    ) -> Result<InkExtent> {
+        use crate::render::ink::dash_ink;
+        if self.cap != LineCap::Butt || !self.dashes.iter().step_by(2).any(|&d| d == 0.) {
+            return dash_ink(path, self.dash_offset, &self.dashes, measure);
+        }
+        let mut cycle = crate::render::vector::compact_butt_dashes(self.dashes.clone());
+        if cycle[0] > 0. {
+            return dash_ink(path, self.dash_offset, &cycle, measure);
+        }
+        if cycle.len() == 2 {
+            return Ok(InkExtent::Empty);
+        }
+        // Merge a leading space across the cycle boundary, moving the
+        // origin forward by its length. kurbo normalizes negative phases.
+        let space = cycle[1];
+        *cycle.last_mut().expect("nonempty cycle") += space;
+        dash_ink(path, self.dash_offset - space, &cycle[2..], measure)
+    }
+
     pub(super) fn solid(width: f64) -> Self {
         Self {
             width,
