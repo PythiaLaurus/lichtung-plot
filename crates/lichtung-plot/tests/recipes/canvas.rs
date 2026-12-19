@@ -931,3 +931,145 @@ alignments = [{ axis = "x", panels = ["a", "b"] }]
     assert!(error.contains("not an actual Plot"), "{error}");
     Ok(())
 }
+
+#[test]
+fn mixed_free_panels_rebind_nested_owners_and_keep_receiver_geometry() -> lichtung_plot::Result<()>
+{
+    use lichtung_plot::layout::{LayoutRect, PanelOrder, PanelPath, PanelPlacement};
+    use lichtung_plot::output::Format;
+    let page = |name: &str, rect, theme| -> lichtung_plot::Result<Canvas> {
+        let child = Canvas::grid(1, 1)?
+            .theme(theme)
+            .reserve(0, 0, ReservedSlot::at_least(120., 90.)?)?
+            .panel_at(line(), ("trace", LayoutRect::pixels(10., 10., 320., 250.)?))?;
+        Canvas::free()
+            .theme(Theme::chi())
+            .size(800, 600)
+            .panel_at(child, (name, rect))?
+            .panel_placement(PanelPlacement::named(
+                "borrower",
+                Placement::in_slot(line(), 0, 0)?.slot_owner(name)?,
+            )?)?
+            .move_free_panels(["borrower"], PanelOrder::Below)
+    };
+    let source = page(
+        "holder",
+        LayoutRect::fraction(0., 0., 0.9, 0.9)?,
+        Theme::science(),
+    )?;
+    let full = source.get_recipe()?;
+    let trace = source
+        .free_panel_path("holder")
+        .unwrap()
+        .panel_named("trace");
+    for path in [trace, PanelPath::from("borrower")] {
+        assert_eq!(
+            line().apply_style(&full.style_in(path)?)?.get_theme(),
+            Some(&Theme::science())
+        );
+    }
+    let x = NumericValues::new("day", [0., 1., 2.]);
+    let y = NumericValues::new("value", [3., 4., 2.]);
+    let RecipeFigure::Canvas(rebuilt) = full.build_with(&bind_numeric(&full, &x, &y)?)? else {
+        panic!("Canvas")
+    };
+    assert_eq!(rebuilt.free_panels(), source.free_panels());
+    assert_eq!(
+        rebuilt.encode(Format::svg())?,
+        source.encode(Format::svg())?
+    );
+    let receiver = page(
+        "target",
+        LayoutRect::pixels(40., 30., 600., 400.)?,
+        Theme::nature(),
+    )?;
+    for style in [
+        source.get_recipe_with_scope(CanvasRecipeScope::Style)?,
+        full.style()?,
+    ] {
+        assert!(style.bindings().is_empty());
+        let styled = receiver.clone().apply_style(&style)?;
+        assert_eq!(styled.free_panels(), receiver.free_panels());
+        let selected = styled
+            .get_recipe()?
+            .style_in(PanelPath::from("target").panel_named("trace"))?;
+        assert_eq!(
+            line().apply_style(&selected)?.get_theme(),
+            Some(&Theme::science())
+        );
+        assert_eq!(
+            styled.layout_report()?,
+            page(
+                "target",
+                LayoutRect::pixels(40., 30., 600., 400.)?,
+                Theme::science()
+            )?
+            .layout_report()?
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn rect_uses_one_target_and_retains_the_native_binding_after_edits() -> lichtung_plot::Result<()> {
+    use lichtung_plot::layout::PanelOrder;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("rect.toml");
+    let write = |extra: &str| {
+        std::fs::write(
+            &path,
+            format!(
+                r#"
+recipe_version="0.5.0"
+[bindings.model]
+[canvas]
+rows=1
+columns=1
+panels=[
+  {{row=0,column=0,reserve={{min_width=80,min_height=60}}}},
+  {{at=[10,20],name="note",text={{body="keep"}}}},
+  {{box=[1,2,30,40],name="gone",text={{body="remove"}}}},
+  {{rect={{fraction=[0.1,0.1,0.8,0.8]}},name="plot",native={{binding="model"}},{extra}}}
+]
+"#
+            ),
+        )
+    };
+    for extra in [
+        "at=[1,2]",
+        "box=[0,0,3,4]",
+        "slot=[0,0]",
+        "row=0,column=0",
+        "free_panel=0",
+        "anchor=\"center\"",
+    ] {
+        write(extra)?;
+        assert!(Recipe::read(&path).is_err(), "{extra}");
+    }
+    write("free_panel=1000000")?;
+    let model = line();
+    let RecipeFigure::Canvas(source) = Recipe::read(&path)?.build_with([("model", &model)])? else {
+        panic!("Canvas")
+    };
+    let edited = source
+        .remove_free_panels(["gone"])?
+        .move_free_panels(["plot"], PanelOrder::Below)?
+        .range_group(AxisRef::X, ["plot"])?;
+    let full = edited.get_recipe()?;
+    assert_eq!(full.bindings().len(), 1);
+    let RecipeFigure::Canvas(mut restored) = full.build_with([("model", &model)])? else {
+        panic!("Canvas")
+    };
+    assert_eq!(restored.free_panels(), edited.free_panels());
+    let layout = restored.get_recipe_with_scope(CanvasRecipeScope::Layout)?;
+    assert!(layout.bindings().is_empty());
+    let RecipeFigure::Canvas(template) = layout.build()? else {
+        panic!("Canvas")
+    };
+    assert!(template.free_panels().is_empty());
+    assert_eq!(template.slots(), edited.slots());
+    restored.place_panel_at(line(), ("new", (0., 0., 0.5, 0.5)))?;
+    restored.get_recipe()?.write(&path)?;
+    assert!(std::fs::read_to_string(&path)?.contains("1000001"));
+    Ok(())
+}

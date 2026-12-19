@@ -209,7 +209,28 @@ fn infeasible_alignment_reports_members_and_clears_to_default_layout() -> lichtu
         "{error}"
     );
     assert!(error.contains("hard minimum"), "{error}");
-    assert!(infeasible.get_recipe().is_err());
+    // Capture records the constraints; feasibility belongs to layout.
+    let recipe = infeasible.get_recipe()?;
+    let values = NumericValues::new("value", [0., 1.]);
+    let mut inputs = lichtung_plot::recipe::Bindings::new();
+    for binding in recipe.bindings() {
+        inputs = inputs.bind(binding.name(), &values)?;
+    }
+    let lichtung_plot::recipe::RecipeFigure::Canvas(rebuilt) = recipe.build_with(&inputs)? else {
+        panic!("expected Canvas")
+    };
+    assert_eq!(rebuilt.alignments(), infeasible.alignments());
+    assert!(rebuilt
+        .render()
+        .unwrap_err()
+        .to_string()
+        .contains("hard minimum"));
+    let layout =
+        infeasible.get_recipe_with_scope(lichtung_plot::recipe::CanvasRecipeScope::Layout)?;
+    let lichtung_plot::recipe::RecipeFigure::Canvas(template) = layout.build()? else {
+        panic!("expected Canvas")
+    };
+    assert!(template.alignments().is_empty() && template.free_panels().is_empty());
     assert!(infeasible
         .clone()
         .clear_alignment(&AxisRef::secondary(AxisSide::Top, 0))

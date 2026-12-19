@@ -36,10 +36,12 @@ const PANEL_ROLES: &[&str] = &[
     "plot", "canvas", "text", "asset", "frozen", "axis", "ticks", "guide", "element",
 ];
 
-const PANEL_STYLE_FIELDS: &[grammar::Field] = &[
+const ADDRESS_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Option<String>>("name"),
     grammar::optional::<usize>("row"),
     grammar::optional::<usize>("column"),
+];
+const ROLE_FIELDS: &[grammar::Field] = &[
     grammar::custom("plot", false, |ctx| {
         crate::builder::recipe::style::schema(ctx, false)
     }),
@@ -64,7 +66,7 @@ pub(crate) fn text_panel_schema(ctx: &mut Schema) -> serde_json::Value {
 }
 fn panel_style_schema(ctx: &mut Schema) -> serde_json::Value {
     let shape = grammar::with(
-        grammar::record(ctx, PANEL_STYLE_FIELDS),
+        grammar::record(ctx, &[ADDRESS_FIELDS, ROLE_FIELDS].concat()),
         grammar::exclusive(PANEL_ROLES),
     );
     let names = ["name", "row", "column"];
@@ -149,6 +151,10 @@ enum PanelAppearance {
     Fixed(FixedAppearance),
 }
 
+enum FloatingStyle {
+    Panel(PanelAppearance),
+    Placement(PlacementStyle),
+}
 struct PanelStyle {
     address: PanelPath,
     content: PanelAppearance,
@@ -156,7 +162,7 @@ struct PanelStyle {
 
 impl PanelStyle {
     fn read(item: &Item, path: &str) -> Result<Self> {
-        let fields = grammar::record_fields(item, PANEL_STYLE_FIELDS)?;
+        let fields = grammar::record_fields(item, &[ADDRESS_FIELDS, ROLE_FIELDS].concat())?;
         let name: Option<String> = field(fields, "name", Some(None))?;
         let address = if let Some(name) = name {
             if name.is_empty() || fields.contains_key("row") != fields.contains_key("column") {
@@ -175,6 +181,12 @@ impl PanelStyle {
                 field::<usize>(fields, "column", None)?,
             ))
         };
+        let content = PanelAppearance::read(fields, path)?;
+        Ok(Self { address, content })
+    }
+}
+impl PanelAppearance {
+    fn read(fields: &dyn TableLike, path: &str) -> Result<Self> {
         let mut content = PANEL_ROLES
             .iter()
             .copied()
@@ -214,9 +226,11 @@ impl PanelStyle {
             }
             _ => unreachable!("current grid style roles"),
         };
-        Ok(Self { address, content })
+        Ok(content)
     }
+}
 
+impl PanelStyle {
     fn apply(self, placements: &mut super::placement::Placements, index: usize) -> Result<()> {
         let target = placements
             .payload_mut(index)
@@ -345,7 +359,7 @@ pub(crate) struct CanvasStyle {
     theme: Option<Arc<Theme>>,
     configure: CanvasStyleEdit,
     panels: Vec<PanelStyle>,
-    placements: Vec<PlacementStyle>,
+    placements: Vec<FloatingStyle>,
 }
 
 fn read_config(fields: &dyn TableLike) -> Result<CanvasStyleEdit> {
@@ -458,7 +472,14 @@ const FIELDS: &[grammar::Field] = &[
         grammar::array(panel_style_schema(ctx))
     }),
     grammar::custom("placements", false, |ctx| {
-        grammar::array(crate::composition::style::schema(ctx))
+        let panel = grammar::with(
+            grammar::record(ctx, ROLE_FIELDS),
+            grammar::exclusive(PANEL_ROLES),
+        );
+        grammar::array(grammar::one_of([
+            crate::composition::style::schema(ctx),
+            grammar::object([("panel", panel)], &["panel"]),
+        ]))
     }),
 ];
 
@@ -499,10 +520,15 @@ impl CanvasStyle {
         let mut placements = Vec::new();
         if let Some(item) = fields.get("placements") {
             for (index, item) in array_items(item)?.enumerate() {
-                placements.push(PlacementStyle::read(
-                    item,
-                    &format!("{path}.placements[{index}]"),
-                )?);
+                operation::check()?;
+                let path = format!("{path}.placements[{index}]");
+                placements.push(if let Some(panel) = item.get("panel") {
+                    table(item, &["panel"])?;
+                    let fields = grammar::record_fields(panel, ROLE_FIELDS)?;
+                    FloatingStyle::Panel(PanelAppearance::read(fields, &path)?)
+                } else {
+                    FloatingStyle::Placement(PlacementStyle::read(item, &path)?)
+                });
             }
         }
         Ok(Self {
@@ -528,14 +554,9 @@ impl CanvasStyle {
 
     fn apply_content(
         panels: Vec<PanelStyle>,
-        floating: Vec<PlacementStyle>,
+        floating: Vec<FloatingStyle>,
         canvas: &mut Canvas,
     ) -> Result<()> {
-        if canvas.placements.has_layout_free_panels() {
-            return Err(invalid(
-                "Canvas styles do not support free LayoutRect panels",
-            ));
-        }
         if canvas.placements.free_count() != floating.len() {
             return Err(invalid(
                 "Canvas style requires the corresponding ordered floating placements",
@@ -559,45 +580,95 @@ impl CanvasStyle {
                 return Err(invalid("Canvas styles require a direct panel address"));
             };
             let index = placements.resolve_step(step)?;
-            if !seen.insert(index) {
+            if index >= placements.grid_len() || !seen.insert(index) {
                 return Err(invalid(
                     "multiple style declarations address the same target panel",
                 ));
             }
             panel.apply(placements, index)?;
         }
-        for (index, (style, owner)) in floating
-            .into_iter()
-            .zip(placements.free_owners_mut().iter_mut())
-            .enumerate()
-        {
-            let Some(placement) = owner.placement_mut() else {
-                return Err(invalid(
-                    "Canvas style requires floating placement free items",
-                ));
-            };
-            style
-                .apply(placement)
-                .map_err(|error| error.with_prefix(&format!("placements[{index}]")))?;
+        for (order, style) in floating.into_iter().enumerate() {
+            operation::check()?;
+            let index = placements.grid_len() + order;
+            match style {
+                FloatingStyle::Panel(content) if placements.free_owners()[order].is_layout() => {
+                    PanelStyle {
+                        address: placements.owner_path(index),
+                        content,
+                    }
+                    .apply(placements, index)
+                }
+                FloatingStyle::Placement(style) => {
+                    let target = placements.free_owners_mut()[order]
+                        .placement_mut()
+                        .ok_or_else(|| {
+                            invalid(format!("placements[{order}]: expected a Placement"))
+                        })?;
+                    style.apply(target)
+                }
+                FloatingStyle::Panel(_) => Err(invalid("expected a LayoutRect panel")),
+            }
+            .map_err(|error| error.with_prefix(&format!("placements[{order}]")))?;
         }
         Ok(())
     }
 }
 
 impl Canvas {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "style capture retains grid panels, headers, prose, guides and floating placement requests in one ordered declaration"
-    )]
+    fn capture_panel_style(payload: &Payload, fields: &mut InlineTable, path: &str) -> Result<()> {
+        let (kind, appearance) = match payload {
+            Payload::Plot(plot) if plot.panel_root.is_some() => {
+                return Err(invalid(format!("{path}: direct Canvas declarations cannot be exported in a portable style recipe")));
+            }
+            Payload::Plot(plot) | Payload::Table(plot) => (
+                "plot",
+                plot.capture_style(false)
+                    .map_err(|e| e.with_prefix(&format!("{path}.plot")))?,
+            ),
+            Payload::Text(text) => (
+                "text",
+                TextPanelStyle::capture(text)
+                    .map_err(|e| e.with_prefix(&format!("{path}.text")))?,
+            ),
+            Payload::Legend(legend) => (
+                "guide",
+                Guide::Legend(legend)
+                    .style()
+                    .map_err(|e| e.with_prefix(&format!("{path}.guide")))?,
+            ),
+            Payload::Symbol(symbol) => (
+                "guide",
+                Guide::Symbol(symbol)
+                    .style()
+                    .map_err(|e| e.with_prefix(&format!("{path}.guide")))?,
+            ),
+            Payload::Element(source) => (
+                "element",
+                local::Style::capture(source.root())
+                    .map_err(|e| e.with_prefix(&format!("{path}.element")))?,
+            ),
+            Payload::Fixed(fixed) => (
+                if fixed.is_frozen() { "frozen" } else { "asset" },
+                FixedAppearance::capture(fixed),
+            ),
+            Payload::Axis(axis) => axis_recipe::Style::capture(axis)?,
+            Payload::Canvas(child) => (
+                "canvas",
+                child
+                    .capture_style(false)
+                    .map_err(|e| e.with_prefix(&format!("{path}.canvas")))?,
+            ),
+            Payload::Vacant | Payload::Reserved(_) => unreachable!("populated content"),
+        };
+        fields.insert(kind, appearance);
+
+        Ok(())
+    }
+
     pub(crate) fn capture_style(&self, root: bool) -> Result<Value> {
         super::recipe::check_descent()?;
         if self.placements.facets.is_some() {
             return Err(invalid("Faceted style recipes are unsupported"));
-        }
-        if self.placements.has_layout_free_panels() {
-            return Err(invalid(
-                "Canvas style recipes do not support free LayoutRect panels",
-            ));
         }
         let mut fields = InlineTable::new();
         fields.insert("scope", "style".into());
@@ -630,69 +701,33 @@ impl Canvas {
                 fields.insert("name", name.into());
             }
             let index = slot.row() * self.columns + slot.column();
-            let (kind, appearance) = match self
-                .placements
-                .payload(index)
-                .expect("actual populated owner")
-            {
-                Payload::Plot(plot) if plot.panel_root.is_some() => {
-                    return Err(invalid(format!("panels[{ordinal}]: direct Canvas declarations cannot be exported in a portable style recipe")));
-                }
-                Payload::Plot(plot) | Payload::Table(plot) => (
-                    "plot",
-                    plot.capture_style(false)
-                        .map_err(|e| e.with_prefix(&format!("panels[{ordinal}].plot")))?,
-                ),
-                Payload::Text(text) => (
-                    "text",
-                    TextPanelStyle::capture(text)
-                        .map_err(|e| e.with_prefix(&format!("panels[{ordinal}].text")))?,
-                ),
-                Payload::Legend(legend) => (
-                    "guide",
-                    Guide::Legend(legend)
-                        .style()
-                        .map_err(|e| e.with_prefix(&format!("panels[{ordinal}].guide")))?,
-                ),
-                Payload::Symbol(symbol) => (
-                    "guide",
-                    Guide::Symbol(symbol)
-                        .style()
-                        .map_err(|e| e.with_prefix(&format!("panels[{ordinal}].guide")))?,
-                ),
-                Payload::Element(source) => (
-                    "element",
-                    local::Style::capture(source.root())
-                        .map_err(|e| e.with_prefix(&format!("panels[{ordinal}].element")))?,
-                ),
-                Payload::Fixed(fixed) => (
-                    if fixed.is_frozen() { "frozen" } else { "asset" },
-                    FixedAppearance::capture(fixed),
-                ),
-                Payload::Axis(axis) => axis_recipe::Style::capture(axis)?,
-                Payload::Canvas(child) => (
-                    "canvas",
-                    child
-                        .capture_style(false)
-                        .map_err(|e| e.with_prefix(&format!("panels[{ordinal}].canvas")))?,
-                ),
-                Payload::Vacant | Payload::Reserved(_) => unreachable!("populated content"),
-            };
-            fields.insert(kind, appearance);
+            Self::capture_panel_style(
+                self.placements
+                    .payload(index)
+                    .expect("actual populated owner"),
+                &mut fields,
+                &format!("panels[{ordinal}]"),
+            )?;
             panels.push(Value::from(fields));
         }
         fields.insert("panels", panels.into());
-        if self.placements.has_free_placements() {
-            let placements = self
-                .placements
-                .free_placements()
-                .enumerate()
-                .map(|(index, (_, _, placement))| {
-                    PlacementStyle::capture(placement)
-                        .map_err(|e| e.with_prefix(&format!("placements[{index}]")))
-                })
-                .collect::<Result<toml_edit::Array>>()?;
-            fields.insert("placements", placements.into());
+        if self.placements.has_free_items() {
+            let mut items = toml_edit::Array::new();
+            for (order, owner) in self.placements.free_owners().iter().enumerate() {
+                operation::check()?;
+                let path = format!("placements[{order}]");
+                items.push(match &owner.item {
+                    super::placement::FreeItem::Placement(placement) => {
+                        PlacementStyle::capture(placement).map_err(|e| e.with_prefix(&path))?
+                    }
+                    super::placement::FreeItem::Layout(layout) => {
+                        let mut panel = InlineTable::new();
+                        Self::capture_panel_style(&layout.payload, &mut panel, &path)?;
+                        floating_panel_style(panel)
+                    }
+                });
+            }
+            fields.insert("placements", items.into());
         }
         Ok(fields.into())
     }
@@ -802,6 +837,12 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
     Ok(style.into())
 }
 
+fn floating_panel_style(panel: InlineTable) -> Value {
+    let mut wrapper = InlineTable::new();
+    wrapper.insert("panel", panel.into());
+    wrapper.into()
+}
+
 fn project_contents(source: &dyn TableLike, style: &mut InlineTable) -> Result<()> {
     use crate::recipe::style::copy_fields;
     let mut panels = toml_edit::Array::new();
@@ -828,7 +869,10 @@ fn project_contents(source: &dyn TableLike, style: &mut InlineTable) -> Result<(
                 continue;
             }
             let mut style = InlineTable::new();
-            copy_fields(source, &mut style, &["name", "row", "column"])?;
+            let rect = source.contains_key("rect");
+            if !rect {
+                copy_fields(source, &mut style, &["name", "row", "column"])?;
+            }
             if let Some(plot) = source.get("plot") {
                 style.insert(
                     "plot",
@@ -872,7 +916,11 @@ fn project_contents(source: &dyn TableLike, style: &mut InlineTable) -> Result<(
             } else {
                 return Err(invalid(format!("canvas.panels[{index}]: bound native content requires its actual configuration to extract style")));
             }
-            panels.push(Value::from(style));
+            if rect {
+                placements.push(floating_panel_style(style));
+            } else {
+                panels.push(Value::from(style));
+            }
         }
     }
     style.insert("panels", panels.into());

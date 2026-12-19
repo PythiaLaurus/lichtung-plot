@@ -4116,15 +4116,13 @@ batches, picking and fit misses; named GridLines sources, `Axis::from_panel`,
 and placement targets resolve free panel names or free paths without
 synthesizing grid coordinates.
 
-Recipe capture (`Full`, `Layout`, and `Style` scopes) and `apply_style`
-explicitly reject `Canvas::free()`, any `Canvas` containing LayoutRect free
-panels, any `at`/`box` free placement declaration, and any named placement
-declaration rather than silently dropping them or emitting unreadable TOML.
-Legacy unnamed reserved-slot placement declarations (including reserved-slot
-`box`/`slot` forms) remain accepted and round-trip in Full/Style recipes and
-style application. Python `Canvas::free()` and existing free-panel bindings
-mirror canonical paths, optional names, and optional `LayoutRect` declarations
-(`FreePanel.rect` and `get_rect` return `None` for placement free items).
+Full Canvas recipes preserve the current free-item sequence on grid and
+gridless owners. Each item declares a native `rect` or one Placement
+target (`at`, `box`, `slot`), its actual `free_panel` ID and optional
+name. A move changes paint order while references retain their original
+IDs. Layout drops free items and groups that depend on them. Style matches
+free items in paint order and keeps the receiver's geometry and identities.
+See `09_DATA_ADAPTERS.md` for the recipe fields.
 
 Python mirrors free panels through `Canvas.free()`, `layout.LayoutRect.fraction`
 and `.pixels`, `Canvas.panel(item, *, rect, name=None)`,

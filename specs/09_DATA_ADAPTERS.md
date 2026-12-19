@@ -2522,7 +2522,7 @@ native-configuration or frozen-output requirements remain distinct. A supplied
 native configuration must be portable; it cannot introduce application callbacks
 through a content binding. Bindings shared by explicit declarations remain
 shared across panels. Independent sources receive names based on the actual
-owning panel or placement. A grid panel's `canvas` is another native Canvas
+owning panel or placement. A grid or rect panel's `canvas` is a native Canvas
 declaration. Keep its local `theme` and `default_theme` (including absence)
 and resolve inheritance through the actual mount. The shared input registry
 covers the whole tree; a nested owner contributes its own path to an
@@ -2531,9 +2531,13 @@ original binding and resolve descendant range paths on its rebound grid.
 
 A grid declares both `rows` and `columns`. Use `free = true` for a
 gridless Canvas; omit grid dimensions, cuts, tracks and headers. Both
-kinds accept ordinary editable placements in `canvas.panels`. Each has
-exactly one of `at`, `box` or `slot` and a single content source. The
-target is resolved against this Canvas during layout. Frozen paint
+kinds accept free items in `canvas.panels`. Each has one content source
+and exactly one of `rect`, `at`, `box` or `slot`. A native panel uses
+`rect = { fraction = [0.1, 0.1, 0.8, 0.6] }` or
+`rect = { px = [8, 8, 120, 60] }` in left, top, width, height order.
+The rectangle follows the native Canvas LayoutRect rules in `05` and
+accepts the same content and fixed-frame options as a filled grid panel.
+The other targets use editable Placement declarations. Frozen paint
 boundaries and dual-target connectors cannot be mounted as panels.
 
 The optional `name` is unique across the level. `free_panel` is the
@@ -2541,13 +2545,17 @@ unsigned 32-bit declaration ID used by panel paths. It defaults to the
 zero-based order among free items. Full writes the actual IDs in paint
 order, including after moves and removals. IDs must be unique; the next
 new item follows the greatest restored ID. A reservation may belong to a
-nested Canvas selected by `owner`. Covered cells, ordinary holes and
-vacant template slots cannot supply a reservation.
+nested Canvas selected by `owner`, including one mounted by `rect` later
+in paint order. Covered cells, ordinary holes and vacant template slots
+cannot supply a reservation.
 
-Layout drops floating items and retains the receiving Canvas declarations
-and reservations. Style stores ordered floating appearances under
-`canvas.placements`. It matches their content roles in paint order and
-leaves receiver targets, names and declaration IDs in place. Selecting a
+Layout removes free items and any alignment or range group that depends
+on them. It retains the Canvas and its grid slots and reservations.
+Style stores all free appearances in paint order under `canvas.placements`.
+Each rect entry wraps the content style in `panel` (for example,
+`{ panel = { text = {} } }`); Placement entries use the ordinary placement
+style fields. Application matches the mount type and content role at each
+position, keeping receiver rectangles, targets, names and IDs. Selecting a
 floating Plot or Canvas from Full by name or free path uses the mount's
 effective theme. An exact slot borrower inherits from the owner of the
 reservation; an inset box uses the Canvas declaring the placement.
@@ -2613,7 +2621,8 @@ panel aliases, rejects duplicate or aliased members, secondary/floating axes
 and invalid baseline options, and keeps repeated declarations and member
 order. A Full recipe validates compatible filled members at build and retains
 explicit vacant slots for later refill, while unknown holes remain errors.
-Layout keeps vacant slots in their groups. Only filled members participate
+Layout keeps groups of retained grid slots, including vacant slots, and
+drops groups with free members. Only filled members participate
 in the calculation. Replacements and removals of aligned members fail.
 Style captures and projects no alignments, and applying a style preserves the
 receiver's alignments.

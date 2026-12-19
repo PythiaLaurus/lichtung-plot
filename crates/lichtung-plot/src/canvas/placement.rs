@@ -1980,22 +1980,33 @@ impl Placements {
         Ok(())
     }
 
-    pub(super) fn insert_free(
-        &mut self,
-        name: Option<String>,
-        rect: LayoutRect,
-        mut payload: Payload,
-    ) -> crate::Result<PanelPath> {
-        if let Some(name) = name.as_deref() {
-            self.validate_new_free_name(name)?;
+    fn free_ids(&self, restored_id: Option<usize>) -> crate::Result<(usize, usize)> {
+        let decl_id = restored_id.unwrap_or(self.next_free_id);
+        if restored_id.is_some() && self.free_order_by_id(decl_id).is_some() {
+            return Err(Error::Data(
+                format!("duplicate free_panel {decl_id}").into(),
+            ));
         }
-        let decl_id = self.next_free_id;
         if u32::try_from(decl_id).is_err() {
             return Err(Error::Data("Canvas free-panel identity overflowed".into()));
         }
         let next_id = decl_id
             .checked_add(1)
             .ok_or_else(|| Error::Data("Canvas free-panel identity overflowed".into()))?;
+        Ok((decl_id, next_id.max(self.next_free_id)))
+    }
+
+    pub(super) fn insert_free(
+        &mut self,
+        name: Option<String>,
+        restored_id: Option<usize>,
+        rect: LayoutRect,
+        mut payload: Payload,
+    ) -> crate::Result<PanelPath> {
+        if let Some(name) = name.as_deref() {
+            self.validate_new_free_name(name)?;
+        }
+        let (decl_id, next_id) = self.free_ids(restored_id)?;
         let identity = crate::data::InstanceId::new();
         let panel = PanelPath::root().free_panel(decl_id);
         if let Payload::Plot(plot) = &mut payload {
@@ -2025,24 +2036,13 @@ impl Placements {
         restored_id: Option<usize>,
         placement: crate::composition::Placement,
     ) -> crate::Result<PanelPath> {
-        let decl_id = restored_id.unwrap_or(self.next_free_id);
-        if restored_id.is_some() && self.free_order_by_id(decl_id).is_some() {
-            return Err(Error::Data(
-                format!("duplicate free_panel {decl_id}").into(),
-            ));
-        }
-        if u32::try_from(decl_id).is_err() {
-            return Err(Error::Data("Canvas free-panel identity overflowed".into()));
-        }
-        let next_id = decl_id
-            .checked_add(1)
-            .ok_or_else(|| Error::Data("Canvas free-panel identity overflowed".into()))?;
+        let (decl_id, next_id) = self.free_ids(restored_id)?;
         let identity = crate::data::InstanceId::new();
         let panel = PanelPath::root().free_panel(decl_id);
         self.push_free_item(
             name,
             decl_id,
-            next_id.max(self.next_free_id),
+            next_id,
             identity,
             FreeItem::Placement(Box::new(placement.install_local()?)),
         )?;

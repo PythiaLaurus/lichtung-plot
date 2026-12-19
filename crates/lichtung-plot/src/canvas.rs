@@ -3394,7 +3394,7 @@ impl Canvas {
         if let placement::Payload::Axis(axis) = &payload {
             axis.category_ticks(self.labels.as_ref())?;
         }
-        Arc::make_mut(&mut self.placements).insert_free(name, rect, payload)
+        Arc::make_mut(&mut self.placements).insert_free(name, None, rect, payload)
     }
 
     /// Read the declared [`crate::layout::LayoutRect`] of a LayoutRect free panel

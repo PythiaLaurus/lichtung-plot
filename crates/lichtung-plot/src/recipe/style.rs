@@ -165,8 +165,8 @@ impl Recipe {
         Self::from_capture(root, value, super::capture::Capture::new())
     }
 
-    /// Project one actual native grid panel's style, including its effective
-    /// inherited theme. The address may be its name or its original anchor.
+    /// Project a native panel's style with its effective inherited theme.
+    /// Full Canvas recipes accept paths through named, grid and free panels.
     pub fn style_in(&self, owner: impl Into<crate::layout::PanelPath>) -> Result<Self> {
         self.style_in_with_operation(owner, &OperationOptions::default())
     }
