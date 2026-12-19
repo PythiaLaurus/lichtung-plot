@@ -2016,12 +2016,23 @@ text = { body = "Counts" }
 
 Each rail owns exactly one Canvas-compatible `plot` (Table, including
 a standalone Cell), `text` (body with optional title), `axis`, `ticks`,
-`guide`, `element`, `asset`, `frozen` or `drawn`. The child retains its own declarations, theme slots and binding
+`guide`, `element`, `native`, `asset`, `frozen` or `drawn`. The child
+retains its own declarations, theme slots and binding
 requirements, such as
 `plot.components[0].plot.input.rows`. A Table cannot host components.
 A rail may use a same-document definition of its admitted content type,
 with optional `binding_map`. Put `use` on the rail alongside `side`, or
 inside `placement` alongside its target for a float.
+
+A `native = { binding = "parts", key = "keynote" }` rail takes a complete
+portable native object from the selected input. It must be admissible on
+that edge: a Table, prose, ruler, authored legend component or standalone
+local Element. Scientific Layers, other Plot families, Canvas and frozen
+media cannot stand in for these objects. Readback retains the actual
+component type, including the distinction between a group and an entry.
+Full recapture preserves the binding and selector until a local content
+edit or a matching Style replaces the declaration. To extract Style,
+build the rail first so the style reader has its actual visual role.
 
 For `axis` and `ticks`, use the independent or borrowed Canvas declaration.
 The outer `side` is the physical rail edge. It must match an independent
@@ -3179,7 +3190,11 @@ Building a native root, taking placements alone, or restoring a selected
 composition adopts only that part's dependencies. An unrelated missing
 file or unresolved data key cannot become an input to the selected base.
 Local asset paths in bases, nested Canvas content and ordered steps retain
-their declared path bases on writing to another directory.
+their declared path bases on writing to another directory. This includes
+images used by tile paints, directly or inside the tile's local Element.
+Reading, moving and projecting the recipe do not load these images.
+Building the owning declaration or applying its paint style resolves
+them relative to the source file and retains the resulting image data.
 
 Named scenes in `[sources.<name>]` contain one content declaration or
 a base with placements. A `drawn` selector or a `text_outline` path refers

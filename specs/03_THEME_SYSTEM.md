@@ -114,7 +114,9 @@ inherited effective value.
 
 Rust `Theme::with_context` supplies a private thread-local construction default
 for the synchronous closure. Nesting and unwinding restore the previous value,
-and no TLS borrow is held during the closure. Python `Theme.context(theme)`
+and no TLS borrow is held during the closure. Returning a Future ends the
+scope when the closure returns. Polling that Future later uses the
+construction scope in effect at the point of execution. Python `Theme.context(theme)`
 uses ContextVar and a standard context manager, with task/context propagation
 following Python's own rules. Every new owner captures its default before data
 binding; copy, erasure, source restoration and Canvas insertion preserve both
