@@ -16,17 +16,6 @@ use crate::recipe::schema::{self as grammar, Schema};
 
 use super::codec::{choice, field, invalid, Codec, Encode};
 
-pub(super) fn integer(value: &ExactInteger) -> BigInt {
-    BigInt::from_bytes_be(
-        if value.is_negative() {
-            Sign::Minus
-        } else {
-            Sign::Plus
-        },
-        value.magnitude_be(),
-    )
-}
-
 pub(super) fn decode_integer(text: &str) -> Result<ExactInteger> {
     let value: BigInt = text
         .parse()
@@ -47,7 +36,7 @@ impl Encode for ExactInteger {
         if let Some(value) = self.to_i128().and_then(|value| i64::try_from(value).ok()) {
             Value::from(value)
         } else {
-            tagged("integer", Value::from(integer(self).to_string()))
+            tagged("integer", Value::from(self.to_bigint().to_string()))
         }
     }
 }

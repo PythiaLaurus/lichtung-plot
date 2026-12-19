@@ -47,18 +47,8 @@ pub(crate) fn format_operand(
     }
 }
 
-fn integer_text(value: &ExactInteger) -> String {
-    use num_bigint::{BigInt, Sign};
-    let sign = if value.is_negative() {
-        Sign::Minus
-    } else {
-        Sign::Plus
-    };
-    BigInt::from_bytes_be(sign, value.magnitude_be()).to_string()
-}
-
 pub(crate) fn decimal_text(coefficient: &ExactInteger, scale: i32) -> String {
-    let mut digits = integer_text(coefficient);
+    let mut digits = coefficient.to_bigint().to_string();
     if scale == 0 {
         return digits;
     }

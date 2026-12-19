@@ -42,6 +42,16 @@ impl ExactInteger {
         &self.magnitude
     }
 
+    pub(crate) fn to_bigint(&self) -> num_bigint::BigInt {
+        use num_bigint::{BigInt, Sign};
+        let sign = if self.negative {
+            Sign::Minus
+        } else {
+            Sign::Plus
+        };
+        BigInt::from_bytes_be(sign, self.magnitude_be())
+    }
+
     fn magnitude_u128(&self) -> Option<u128> {
         let mut bytes = [0; 16];
         let offset = bytes.len().checked_sub(self.magnitude.len())?;

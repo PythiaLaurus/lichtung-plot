@@ -11,10 +11,7 @@ use crate::{
     BooleanValues, CategoryValues, NumericValues, Result,
 };
 
-use super::{
-    codec::invalid,
-    keys::{integer, selector_pending},
-};
+use super::{codec::invalid, keys::selector_pending};
 
 /// A lazy native input bridge for adapters. The marker permits another crate
 /// to implement this protocol for its own supported external container.
@@ -1413,7 +1410,7 @@ fn select_members<'a>(
 pub(super) fn key_name(key: &RawKey) -> String {
     match key {
         RawKey::String(value) => value.clone(),
-        RawKey::Integer(value) => integer(value).to_string(),
+        RawKey::Integer(value) => value.to_bigint().to_string(),
         RawKey::Float(value) => value.to_string(),
         RawKey::Boolean(value) => value.to_string(),
         RawKey::Tuple(values) => format!(
@@ -2032,7 +2029,9 @@ impl Column {
 
 fn number(key: &RawKey) -> Result<f64> {
     match key {
-        RawKey::Integer(value) => crate::numeric::binary::signed_ratio(integer(value), 1_u8.into()),
+        RawKey::Integer(value) => {
+            crate::numeric::binary::signed_ratio(value.to_bigint(), 1_u8.into())
+        }
         RawKey::Float(value) => Ok(*value),
         _ => Err(invalid(
             "numeric role requires a numeric dtype or numeric token",
