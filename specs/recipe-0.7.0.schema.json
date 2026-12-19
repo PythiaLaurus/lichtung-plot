@@ -73485,7 +73485,25 @@
               "$ref": "#/$defs/FrameLayout"
             },
             "transition": {
-              "const": "cut"
+              "oneOf": [
+                {
+                  "const": "cut"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "linear": {
+                      "maximum": 65535,
+                      "minimum": 1,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "linear"
+                  ],
+                  "type": "object"
+                }
+              ]
             }
           },
           "required": [

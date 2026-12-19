@@ -49,6 +49,7 @@ mod data_access;
 pub(crate) mod element_panel;
 pub(crate) mod faceted;
 pub use faceted::{FacetLayout, FacetMapMode, FacetPlotSource, Faceted};
+mod frame_units;
 pub(crate) mod guide_panel;
 mod mosaic;
 mod placement;

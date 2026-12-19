@@ -26,6 +26,9 @@
 
 mod domains;
 mod layout;
+pub(crate) mod measurements;
+mod transition;
+pub use transition::Transition;
 #[cfg(test)]
 mod tests;
 
@@ -217,13 +220,14 @@ pub(crate) struct Occurrence {
     pub(crate) item: FrameItem,
 }
 
-/// Ordered snapshots. Each occurrence plays for its own duration, with a
+/// Ordered snapshots. Each occurrence plays for its own duration, by default with a
 /// direct cut to the next occurrence.
 #[derive(Clone)]
 pub struct Frames {
     pub(crate) items: Vec<Occurrence>,
     pub(crate) domains: FrameDomains,
     pub(crate) layout: FrameLayout,
+    pub(crate) transition: Transition,
     total: Option<Duration>,
 }
 
@@ -233,6 +237,7 @@ impl Default for Frames {
             items: Vec::new(),
             domains: FrameDomains::Shared,
             layout: FrameLayout::Fixed,
+            transition: Transition::Cut,
             total: Some(Duration::ZERO),
         }
     }
@@ -403,6 +408,9 @@ impl Frames {
             return Err(Error::Data("render requires at least one frame".into()));
         }
         self.checked_total()?;
+        if self.transition != Transition::Cut {
+            return self.linear();
+        }
         let configured = self
             .items
             .iter()

@@ -26,12 +26,18 @@ pub(super) fn render(
     layout: FrameLayout,
 ) -> Result<Vec<Output>> {
     orchestrator::RenderStack::NativeRoot.check()?;
-    let data =
-        crate::data::source::collect_source(sources.iter().enumerate().map(|(index, &source)| {
-            at_frame(index, orchestrator::root::MeasurementRoot::prepare(source))
-        }))?;
+    let data = super::measurements::prepare(sources, domains)?;
     let roots = crate::data::source::collect_source(data.iter().map(|root| Ok(root.source())))?;
-    let sources = roots.as_slice();
+    render_measured(&roots, domains, layout)
+}
+
+/// All measurements, including interpolated points, are now in the effective
+/// units of their panels. Train non-position channels before registration.
+pub(super) fn render_measured(
+    sources: &[RootSource<'_>],
+    domains: FrameDomains,
+    layout: FrameLayout,
+) -> Result<Vec<Output>> {
     let fixed = layout == FrameLayout::Fixed;
     let common = if fixed {
         common_request(sources)?
