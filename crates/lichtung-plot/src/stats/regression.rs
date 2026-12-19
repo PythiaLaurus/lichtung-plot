@@ -328,7 +328,15 @@ mod tests {
         let plot = crate::Plot::regression(
             crate::NumericValues::new("x", [1., 2., 3.]),
             crate::NumericValues::new("y", [1., 2., 4.]),
-        );
+        )
+        .x_unit("°C")
+        .unwrap()
+        .x_target_unit("°F")
+        .unwrap()
+        .y_unit("mm")
+        .unwrap()
+        .y_target_unit("cm")
+        .unwrap();
         OLS_CALLS.with(|count| count.set(0));
         plot.stat_result().unwrap();
         assert_eq!(OLS_CALLS.with(std::cell::Cell::get), 1);

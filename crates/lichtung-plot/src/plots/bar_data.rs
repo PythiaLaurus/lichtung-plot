@@ -299,7 +299,7 @@ pub(crate) fn intrinsic_body_minimum(
     })
 }
 
-/// A prepared bar or stacked-bar segment in data coordinates.
+mod measurements;
 mod result;
 mod seed;
 
@@ -325,6 +325,7 @@ fn first_scientific_slot(capture: bool, row: usize) -> Result<Vec<usize>, Error>
     Ok(slots)
 }
 
+/// A prepared bar or stacked-bar segment in data coordinates.
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedBar {
     /// Index into the owning categorical axis's raw domain.
@@ -1213,6 +1214,7 @@ fn prepare_core(
         mode,
         !data.is_full_plot(),
     )?;
+    prepared.convert_estimates(chart, mode)?;
     if let Some(bounds) = chart.bar_bound_cols() {
         apply_precomputed_bounds(chart, data, &mut prepared, &categories, &series, bounds)?;
     }
@@ -1336,7 +1338,7 @@ fn apply_attached_significance<'a>(
         let mut positive_edge = None::<f64>;
         let mut negative_edge = None::<f64>;
         for bar in bars {
-            if bar.end >= 0.0 {
+            if bar.end >= bar.start {
                 let edge = bar
                     .interval
                     .map_or(bar.end, |(_, upper)| upper.max(bar.end));
@@ -2516,7 +2518,7 @@ fn sample_range(
 }
 
 fn value_range(bars: &[PreparedBar], explicit_training: bool) -> Result<(f64, f64), Error> {
-    let mut range = (0.0_f64, 0.0_f64);
+    let mut range = (f64::INFINITY, f64::NEG_INFINITY);
     for bar in bars {
         let (low, high) = bar.interval.unwrap_or((bar.end, bar.end));
         if [bar.start, bar.end, low, high]

@@ -8,6 +8,7 @@ use crate::{
     Error, NumericValues, Result,
 };
 
+mod estimates;
 mod prepare;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -148,7 +149,9 @@ impl PlotDescription {
             self.source_unit(side),
             self.measurement(side).and_then(NumericValues::get_unit),
         ) {
-            if !declared.same_representation(column) {
+            if matches!(self.input_ref(), PlotInput::Waterfall { .. }) {
+                column.converter_to(&declared.difference()?)?;
+            } else if !declared.same_representation(column) {
                 return Err(Error::Data(format!("{axis} source unit {} conflicts with column {}; use {axis}_target_unit to convert", declared.expression(), column.expression()).into()));
             }
         }

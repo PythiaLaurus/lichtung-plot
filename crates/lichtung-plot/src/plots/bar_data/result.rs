@@ -147,6 +147,7 @@ impl PreparedBars {
         if !series.is_empty() {
             key_fields.push(SummaryField::Group.into());
         }
+        chart.measure_summary(super::measurements::value_axis(chart), &mut columns);
         let keys = result_keys(&columns, &key_fields)?;
         StatResult::from_domains(
             owner,

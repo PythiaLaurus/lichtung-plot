@@ -96,6 +96,7 @@ impl super::PreparedInteraction {
         if chart.legend_hue_values().is_some() && !chart.same_group_hue_field() {
             key_fields.push(SummaryField::Hue.into());
         }
+        chart.measure_summary(1, &mut columns);
         let keys = result_keys(&columns, &key_fields)?;
         StatResult::from_domains(
             owner,

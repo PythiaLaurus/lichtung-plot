@@ -21,6 +21,7 @@ fn primary(axis: Option<&AxisRef>) -> bool {
 impl PlotDescription {
     fn has_measured_axes(&self) -> bool {
         self.payload.axes.iter().any(|a| a.units.is_some())
+            || (0..2).any(|side| self.supplied_positions_have_units(side))
             || self
                 .input_ref()
                 .measurements()
@@ -51,11 +52,21 @@ impl PlotDescription {
     fn visit_measurements<'a>(
         &'a self,
         side: usize,
+        training: bool,
         mut visit: impl FnMut(Option<&'a Unit>, &'a NumericValues) -> Result<()>,
     ) -> Result<()> {
         let host = self.source_unit(side);
         for plot in std::iter::once(self).chain(self.measured_layers(side)) {
             let source = plot.source_unit(side).or(host);
+            if source.is_none() && plot.supplied_positions_have_units(side) {
+                return Err(Error::Data(
+                    format!(
+                        "{} estimate requires a source unit when its endpoints have units",
+                        axis_name(side)
+                    )
+                    .into(),
+                ));
+            }
             if let Some(column) = plot.measurement(side) {
                 if let Some(variables) = column.variable_units() {
                     for field in variables.columns() {
@@ -63,6 +74,11 @@ impl PlotDescription {
                     }
                 } else {
                     visit(source, column)?;
+                }
+            }
+            if training {
+                for position in plot.estimate_positions(side).into_iter().flatten() {
+                    visit(position.get_unit().or(source), position)?;
                 }
             }
             for points in &plot.payload.point_layers {
@@ -132,7 +148,7 @@ impl PlotDescription {
             if let Some(unit) = plot.source_unit(side) {
                 include(unit)?;
             }
-            plot.visit_measurements(side, |source, column| {
+            plot.visit_measurements(side, false, |source, column| {
                 if let Some(unit) = source {
                     include(unit)?;
                 } else {
@@ -196,7 +212,7 @@ impl PlotDescription {
                     continue;
                 }
             }
-            plot.visit_measurements(side, |unit, column| {
+            plot.visit_measurements(side, true, |unit, column| {
                 let convert = unit
                     .expect("every observation has a reference")
                     .converter_to(source)?;
@@ -312,6 +328,16 @@ impl PlotDescription {
             spec.convert_axis(target)?;
             if let Some(source) = &source {
                 let input = Arc::make_mut(&mut payload.input);
+                if matches!(
+                    input,
+                    PlotInput::Waterfall { .. }
+                        | PlotInput::Bar { .. }
+                        | PlotInput::HorizontalBar { .. }
+                ) {
+                    // The base belongs to the original position space, even
+                    // when the working column holds converted estimates or deltas.
+                    spec.units_mut().source = Some(source.clone());
+                }
                 input.convert_measurement(logical, source, target)?;
                 if logical == 1 {
                     if let Some(band) = &mut payload.line_band {
@@ -394,8 +420,7 @@ fn convert(value: &mut NumericValues, source: &Unit, target: &Unit) -> Result<()
 }
 
 fn convert_bounds(bounds: &mut Bounds, source: &Unit, target: &Unit) -> Result<()> {
-    convert(&mut bounds.lower, source, target)?;
-    convert(&mut bounds.upper, source, target)
+    bounds.convert_estimate_positions(source, target)
 }
 
 impl PlotInput {
@@ -409,18 +434,34 @@ impl PlotInput {
                     convert(value, source, target)?;
                 }
             }
-            Self::Regression { x, y } | Self::Marginal { x, y } => {
+            Self::Regression { x, y } => {
+                Self::retain_observations(if side == 0 { x } else { y }, source, target)?;
+            }
+            Self::Marginal { x, y } => {
                 convert(if side == 0 { x } else { y }, source, target)?;
             }
-            Self::Qq { values }
-            | Self::Boxplot { value: values, .. }
+            Self::Qq { values } => {
+                if side == 1 {
+                    Self::retain_observations(values, source, target)?;
+                } else if !source.same_representation(&Unit::parse("1")?)
+                    || !source.same_representation(target)
+                {
+                    return Err(Error::Data(
+                        "Q-Q theoretical quantiles require the standard normal scale".into(),
+                    ));
+                }
+            }
+            Self::Boxplot { value: values, .. }
             | Self::Beeswarm { value: values, .. }
-            | Self::Violin { value: values, .. }
-            | Self::StackedBar { value: values, .. }
-            | Self::StackedHorizontalBar { value: values, .. } => convert(values, source, target)?,
+            | Self::Violin { value: values, .. } => convert(values, source, target)?,
+            Self::StackedBar { value, .. } | Self::StackedHorizontalBar { value, .. } => {
+                Self::retain_addends(value, source, target)?;
+            }
             Self::Bar { input, .. } | Self::HorizontalBar { input, .. } => {
                 match &mut input.source {
-                    BarSource::Samples { values, .. } => convert(values, source, target)?,
+                    BarSource::Samples { values, .. } => {
+                        Self::retain_observations(values, source, target)?;
+                    }
                     BarSource::Estimates { values, bounds } => {
                         convert(values, source, target)?;
                         if let Some(bounds) = bounds {
@@ -458,9 +499,11 @@ impl PlotInput {
                 convert_bounds(bounds, source, target)?;
                 *reference = source.converter_to(target)?.convert(*reference)?;
             }
-            Self::Waterfall { deltas, base, .. } => {
-                *base = source.converter_to(target)?.convert(*base)?;
-                convert(deltas, &source.difference()?, &target.difference()?)?;
+            Self::Waterfall { deltas, .. } => {
+                // The base and ordered cumulative pass stay in their original
+                // space. Only normalize independently declared contributions.
+                let difference = source.difference()?;
+                convert(deltas, &difference, &difference)?;
             }
             Self::Drawing => {}
             Self::Histogram { .. }

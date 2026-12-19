@@ -6,4 +6,5 @@ mod support;
 use support::render_svg;
 
 mod estimate_status;
+mod measurements;
 mod point_interval;
