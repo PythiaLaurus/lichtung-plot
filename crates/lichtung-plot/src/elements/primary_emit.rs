@@ -1732,18 +1732,23 @@ fn apply_paint_alpha(paint: CanonicalSvgPaint, alpha: f64) -> CanonicalSvgPaint 
             image_resource,
             mut paths,
         } => {
-            for p in &mut paths {
-                if let Some(f) = p.fill.take() {
-                    p.fill = Some(apply_paint_alpha(f, a));
-                }
-                if let Some(ref mut st) = p.stroke {
-                    let prev = std::mem::replace(
-                        &mut st.paint,
-                        CanonicalSvgPaint::Solid(Color::TRANSPARENT),
-                    );
-                    st.paint = apply_paint_alpha(prev, a);
-                    if let Some(gp) = st.gap_paint.take() {
-                        st.gap_paint = Some(apply_paint_alpha(gp, a));
+            for op in &mut paths {
+                let crate::render::vector::TileOp::Draw(batch) = op else {
+                    continue;
+                };
+                for p in batch {
+                    if let Some(f) = p.fill.take() {
+                        p.fill = Some(apply_paint_alpha(f, a));
+                    }
+                    if let Some(ref mut st) = p.stroke {
+                        let prev = std::mem::replace(
+                            &mut st.paint,
+                            CanonicalSvgPaint::Solid(Color::TRANSPARENT),
+                        );
+                        st.paint = apply_paint_alpha(prev, a);
+                        if let Some(gp) = st.gap_paint.take() {
+                            st.gap_paint = Some(apply_paint_alpha(gp, a));
+                        }
                     }
                 }
             }

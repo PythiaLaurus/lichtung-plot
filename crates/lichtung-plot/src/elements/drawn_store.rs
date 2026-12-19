@@ -1347,7 +1347,17 @@ fn paint_eq(a: &CanonicalSvgPaint, b: &CanonicalSvgPaint) -> bool {
                 && t1 == t2
                 && u1 == u2
                 && p1.len() == p2.len()
-                && p1.iter().zip(p2).all(|(x, y)| vector_path_eq(x, y))
+                && p1.iter().zip(p2).all(|(x, y)| {
+                    use crate::render::vector::TileOp;
+                    match (x, y) {
+                        (TileOp::Begin(a), TileOp::Begin(b)) => canon_bits(*a) == canon_bits(*b),
+                        (TileOp::Draw(a), TileOp::Draw(b)) => {
+                            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| vector_path_eq(x, y))
+                        }
+                        (TileOp::End, TileOp::End) => true,
+                        _ => false,
+                    }
+                })
         }
         _ => false,
     }

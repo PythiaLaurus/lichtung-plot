@@ -1,5 +1,7 @@
 //! Python configuration owners and native renderer boundaries.
 
+// Proving Send/Sync for detached callbacks traverses nested frozen tile and picking types.
+#![recursion_limit = "256"]
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 

@@ -847,7 +847,8 @@ impl Paint {
     /// segments, arcs, curves, ribbons and groups of these shapes. Use local
     /// transforms for group placement. The cell clips the resulting paths.
     /// Rendering fails if a visible child needs unsupported content such as
-    /// live text, images, child clips, group compositing, arrows or effects.
+    /// live text, images, child clips, non-normal blends, arrows or effects.
+    /// Element and group opacity apply once to their combined ink.
     /// For lettering, position a [`crate::Text::outline`] path in the cell.
     /// For an image cell, use [`Self::tile_image`].
     pub fn tile_element(element: Element, size: (f64, f64)) -> Result<Self> {

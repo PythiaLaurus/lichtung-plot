@@ -204,8 +204,8 @@ fn unsupported_visible_tile_children_fail_before_publication() -> Result<()> {
             "clip",
         ),
         (
-            Element::group([rect.clone()]).opacity(0.5)?,
-            "group opacity",
+            Element::group([rect.clone()]).composite(0.5, BlendMode::Multiply)?,
+            "blend modes",
         ),
         (
             rect.clone()
@@ -283,6 +283,39 @@ fn primary_dash_gap_propagates_nested_tile_failure() -> Result<()> {
     assert!(
         error.contains("tile_element") && error.contains("text"),
         "{error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn tile_opacity_composites_overlapping_paint_once() -> Result<()> {
+    let gradient = Paint::linear(
+        (0., 0.),
+        (1., 0.),
+        [ColorStop::new(0., RED)?, ColorStop::new(1., BLUE)?],
+    )?;
+    let leaf = Element::rect(0., 0., 12., 16.)?
+        .fill_paint(gradient)
+        .stroke(Stroke::new(RED, 4.)?)
+        .opacity(0.5)?;
+    let cover = Element::rect(8., 0., 8., 16.)?.fill_paint(RED).no_stroke();
+    let tile = Paint::tile_element(Element::group([leaf, cover]).opacity(0.5)?, (16., 16.))?;
+    let out = page(block(tile)?)?;
+    let pdf = out.encode(strict())?;
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.matches("/Subtype /Form").count() >= 2 && !text.contains("/Subtype /Image"));
+    let svg = out.encode(Format::svg())?;
+    let xml = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+    let pattern = xml
+        .descendants()
+        .find(|n| n.has_tag_name("pattern"))
+        .unwrap();
+    assert_eq!(
+        pattern
+            .descendants()
+            .filter(|n| n.attribute("opacity") == Some("0.5"))
+            .count(),
+        2
     );
     Ok(())
 }

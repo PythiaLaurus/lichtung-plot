@@ -3232,6 +3232,10 @@ images used by tile paints, directly or inside the tile's local Element.
 Reading, moving and projecting the recipe do not load these images.
 Building the owning declaration or applying its paint style resolves
 them relative to the source file and retains the resulting image data.
+Saving a declaration does not assert that its tile can be frozen. Use a
+direct image tile for a bitmap or local vector paths for an element tile.
+Visible mixed image and path children, child clips, effects and unconverted
+text in an element tile fail during preparation.
 
 Named scenes in `[sources.<name>]` contain one content declaration or
 a base with placements. A `drawn` selector or a `text_outline` path refers

@@ -7181,58 +7181,71 @@ fn collect_tile_paths(
     tile_frame: &FrameContext<'_>,
     inherited_tf: &Transform2D,
     theme: &ResolvedTheme,
-    out: &mut Vec<CanonicalVectorPath>,
+    out: &mut Vec<crate::render::vector::TileOp<CanonicalVectorPath>>,
 ) -> Result<()> {
-    crate::elements::ops::visit_authored(std::slice::from_ref(el), inherited_tf, |el, parent| {
-        if el.visible == Some(false) || el.opacity == Some(0.) {
-            return Ok(None);
-        }
-        // The cell owns one clip and an ordered list of paths. Flattening
-        // child scopes into that list would change their painted coverage.
-        if matches!(el.clip, Some(DataClip::Path { .. })) || el.viewport.is_some() {
-            return Err(Error::Data(
-                "tile_element cannot freeze child clips or viewports".into(),
-            ));
-        }
-        if el.arrow.is_some() || !matches!(el.path_effects.as_slice(), [] | [PathEffect::Normal]) {
-            return Err(Error::Data(
-                "tile_element cannot freeze arrows or path effects".into(),
-            ));
-        }
-        if el.blend.is_some_and(|mode| mode != BlendMode::Normal)
-            || (el.get_elements().is_some() && el.opacity.is_some_and(|alpha| alpha < 1.))
-        {
-            return Err(Error::Data(
-                "tile_element cannot freeze blend modes or group opacity".into(),
-            ));
-        }
-        let transform = el.transform.as_ref().unwrap_or(parent);
-        if transform.uses_data_x() || transform.uses_data_y() || el.at.is_some() {
-            return Err(Error::Data(
-                "tile_element requires local coordinates".into(),
-            ));
-        }
-        if el.get_elements().is_some() {
-            if el.offset.is_some() || el.component_layout.is_some() {
+    use crate::render::vector::TileOp;
+    let mut open = 0usize;
+    crate::elements::ops::visit_authored(
+        std::slice::from_ref(el),
+        (inherited_tf, 0usize),
+        |el, (parent, depth)| {
+            // Returning to a sibling closes just the scopes below its parent.
+            out.extend((depth..open).map(|_| TileOp::End));
+            open = depth;
+            if el.visible == Some(false) || el.opacity == Some(0.) {
+                return Ok(None);
+            }
+            // The cell owns one clip and an ordered list of draws. Flattening
+            // child scopes into that list would change their painted coverage.
+            if matches!(el.clip, Some(DataClip::Path { .. })) || el.viewport.is_some() {
                 return Err(Error::Data(
-                    "tile_element requires a local transform for group placement".into(),
+                    "tile_element cannot freeze child clips or viewports".into(),
                 ));
             }
-            return Ok(Some(transform));
-        }
-        let shifted = el
-            .offset
-            .map(|_| terminal_offset(el, transform.clone()))
-            .transpose()?;
-        collect_tile_leaf(
-            el,
-            tile_frame,
-            shifted.as_ref().unwrap_or(transform),
-            theme,
-            out,
-        )?;
-        Ok(None)
-    })
+            if el.arrow.is_some()
+                || !matches!(el.path_effects.as_slice(), [] | [PathEffect::Normal])
+            {
+                return Err(Error::Data(
+                    "tile_element cannot freeze arrows or path effects".into(),
+                ));
+            }
+            if el.blend.is_some_and(|mode| mode != BlendMode::Normal) {
+                return Err(Error::Data("tile_element cannot freeze blend modes".into()));
+            }
+            let transform = el.transform.as_ref().unwrap_or(parent);
+            if transform.uses_data_x() || transform.uses_data_y() || el.at.is_some() {
+                return Err(Error::Data(
+                    "tile_element requires local coordinates".into(),
+                ));
+            }
+            if let Some(alpha) = el.opacity.filter(|a| *a < 1.) {
+                out.push(TileOp::Begin(alpha));
+                open += 1;
+            }
+            if el.get_elements().is_some() {
+                if el.offset.is_some() || el.component_layout.is_some() {
+                    return Err(Error::Data(
+                        "tile_element requires a local transform for group placement".into(),
+                    ));
+                }
+                return Ok(Some((transform, open)));
+            }
+            let shifted = el
+                .offset
+                .map(|_| terminal_offset(el, transform.clone()))
+                .transpose()?;
+            collect_tile_leaf(
+                el,
+                tile_frame,
+                shifted.as_ref().unwrap_or(transform),
+                theme,
+                TileOp::drawing(out),
+            )?;
+            Ok(None)
+        },
+    )?;
+    out.extend((0..open).map(|_| TileOp::End));
+    Ok(())
 }
 
 #[expect(
@@ -7246,14 +7259,6 @@ fn collect_tile_leaf(
     theme: &ResolvedTheme,
     out: &mut Vec<CanonicalVectorPath>,
 ) -> Result<()> {
-    let opacity_mul = el.opacity.unwrap_or(1.0).clamp(0.0, 1.0);
-    let apply_opacity = |paint: &mut CanonicalSvgPaint| {
-        if opacity_mul < 1.0 {
-            if let CanonicalSvgPaint::Solid(c) = paint {
-                *c = c.with_alpha((c.get_alpha() * opacity_mul).clamp(0.0, 1.0));
-            }
-        }
-    };
     let push_mapped = |mapped: Path2D,
                        default_fill: bool,
                        default_stroke: bool,
@@ -7263,16 +7268,13 @@ fn collect_tile_leaf(
         if mapped.is_empty() {
             return Ok(());
         }
-        let mut f = match &el.fill {
+        let f = match &el.fill {
             StyleOverride::Set(p) => Some(resolve_paint(p, eff_tf, tile_frame, theme)?),
             StyleOverride::Inherited if default_fill => {
                 Some(CanonicalSvgPaint::Solid(Color::rgb(40, 40, 40)))
             }
             _ => None,
         };
-        if let Some(ref mut fp) = f {
-            apply_opacity(fp);
-        }
         let def_st = default_stroke
             .then(|| Stroke::new(Color::rgb(40, 40, 40), 1.0))
             .transpose()?;
@@ -7283,13 +7285,7 @@ fn collect_tile_leaf(
         } else {
             &el.stroke
         };
-        let mut st = resolve_style_stroke(outline, def_st.as_ref(), eff_tf, tile_frame, theme)?;
-        if let Some(ref mut s) = st {
-            apply_opacity(&mut s.paint);
-            if let Some(ref mut gp) = s.gap_paint {
-                apply_opacity(gp);
-            }
-        }
+        let st = resolve_style_stroke(outline, def_st.as_ref(), eff_tf, tile_frame, theme)?;
         out.push(CanonicalVectorPath {
             contour: mapped.into(),
             fill: f,

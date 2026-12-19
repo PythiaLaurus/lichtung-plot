@@ -1575,7 +1575,11 @@ and radial gradients as native shadings. Object-relative gradients derive
 from the unstroked bounds; user-space gradients retain the original axes.
 A colour jump uses adjacent intervals with distinct limits at a shared stop.
 Variable opacity uses a separate grayscale soft mask. Hatches and tile paints
-use a native repeating pattern with its own resources and cell clip. A tile
+use a native repeating pattern with its own resources and cell clip.
+Element opacity applies once to the union of its fill and stroke. Group
+opacity applies once to its assembled children. The same nested scopes
+govern vector replay and hit testing. A hidden branch contributes no ink.
+A tile
 containing an effective bitmap is subject to the same strict checks as a
 standalone placement. For a patterned stroke, test the painted dash runs
 against the export region and clips, preserving the device's pen transform.

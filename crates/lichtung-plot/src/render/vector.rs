@@ -7,6 +7,27 @@ use crate::style::{ColorStop, FillRule, LineCap, LineJoin, SpreadMode};
 use crate::Color;
 use std::sync::Arc;
 
+/// Flat, balanced cell scopes. Apply an isolated opacity once to all its
+/// children, including the separate fill and stroke of a single path.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum TileOp<T> {
+    Begin(f64),
+    Draw(Vec<T>),
+    End,
+}
+
+impl<T> TileOp<T> {
+    pub(crate) fn drawing(ops: &mut Vec<Self>) -> &mut Vec<T> {
+        if !matches!(ops.last(), Some(Self::Draw(_))) {
+            ops.push(Self::Draw(Vec::new()));
+        }
+        let Some(Self::Draw(batch)) = ops.last_mut() else {
+            unreachable!()
+        };
+        batch
+    }
+}
+
 /// Resolved top-down SVG paint operand.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum CanonicalSvgPaint {
@@ -53,7 +74,7 @@ pub(crate) enum CanonicalSvgPaint {
         origin: (f64, f64),
         transform: Option<Affine2D>,
         image_resource: Option<std::sync::Arc<crate::composition::AssetView>>,
-        paths: Vec<CanonicalVectorPath>,
+        paths: Vec<TileOp<CanonicalVectorPath>>,
     },
 }
 

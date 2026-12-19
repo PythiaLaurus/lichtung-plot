@@ -695,7 +695,7 @@ enum CompiledPaint {
         height: f64,
         inv_transform: Option<Affine2D>,
         image: Option<PickImageSource>,
-        children: Vec<PickLeaf>,
+        children: Vec<crate::render::vector::TileOp<PickLeaf>>,
     },
 }
 
@@ -805,8 +805,18 @@ impl CompiledPaint {
                     }
                 }
                 let mut children = Vec::new();
-                for vp in paths {
-                    push_canonical_vector_path(vp, None, &mut children);
+                for op in paths {
+                    use crate::render::vector::TileOp;
+                    match op {
+                        TileOp::Begin(a) => children.push(TileOp::Begin(*a)),
+                        TileOp::Draw(batch) => {
+                            let leaves = TileOp::drawing(&mut children);
+                            for vp in batch {
+                                push_canonical_vector_path(vp, None, leaves);
+                            }
+                        }
+                        TileOp::End => children.push(TileOp::End),
+                    }
                 }
                 Self::Tile {
                     width: *width,
@@ -848,6 +858,10 @@ impl CompiledPaint {
                 } else {
                     children
                         .iter()
+                        .flat_map(|op| match op {
+                            crate::render::vector::TileOp::Draw(batch) => batch.as_slice(),
+                            _ => &[],
+                        })
                         .fold(0.0_f64, |acc, l| acc.max(l.geom.max_possible_alpha()))
                 }
             }
@@ -982,15 +996,7 @@ impl CompiledPaint {
                     let a = img.alpha_at(local.x, local.y, *width, *height);
                     trans *= 1.0 - a.clamp(0.0, 1.0);
                 }
-                for child in children {
-                    if trans <= ALPHA_EPS {
-                        break;
-                    }
-                    let a = child.alpha_at(local);
-                    if a > ALPHA_EPS {
-                        trans *= 1.0 - a.clamp(0.0, 1.0);
-                    }
-                }
+                trans *= tile_transmission(children, local);
                 (1.0 - trans).clamp(0.0, 1.0)
             }
         }
@@ -1016,6 +1022,33 @@ fn compile_stops(stops: &[ColorStop]) -> Vec<(f64, f64)> {
         prev = *off;
     }
     out
+}
+
+fn tile_transmission(ops: &[crate::render::vector::TileOp<PickLeaf>], local: Point) -> f64 {
+    use crate::render::vector::TileOp;
+    let mut stack = Vec::new();
+    let mut trans = 1.;
+    for op in ops {
+        match op {
+            TileOp::Begin(alpha) => {
+                stack.push((trans, *alpha));
+                trans = 1.;
+            }
+            TileOp::Draw(batch) => {
+                for child in batch {
+                    if trans <= ALPHA_EPS {
+                        break;
+                    }
+                    trans *= 1. - child.alpha_at(local).clamp(0., 1.);
+                }
+            }
+            TileOp::End => {
+                let (prior, alpha) = stack.pop().expect("balanced tile scopes");
+                trans = prior * (1. - alpha * (1. - trans));
+            }
+        }
+    }
+    trans
 }
 
 fn to_gradient_space(pt: Point, user_space: bool, bbox: KRect) -> Option<(f64, f64)> {

@@ -2098,9 +2098,19 @@ impl<S: SvgSink> SvgSerializer<S> {
                         Self::escape_text(&uri.preserved)
                     );
                 }
-                for child in paths {
-                    let snippet = self.format_vector_path_svg(child)?;
-                    child_svg.push_str(&snippet);
+                for op in paths {
+                    use crate::render::vector::TileOp;
+                    match op {
+                        TileOp::Begin(a) => {
+                            let _ = write!(child_svg, "<g opacity=\"{a}\">");
+                        }
+                        TileOp::Draw(batch) => {
+                            for child in batch {
+                                child_svg.push_str(&self.format_vector_path_svg(child)?);
+                            }
+                        }
+                        TileOp::End => child_svg.push_str("</g>"),
+                    }
                 }
                 let _ = write!(
                     self.gradient_defs,

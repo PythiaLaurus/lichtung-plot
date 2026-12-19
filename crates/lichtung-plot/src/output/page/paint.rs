@@ -223,9 +223,22 @@ impl Builder {
                         ImageRendering::Auto,
                     ))?;
                 }
-                for path in paths {
+                for op in paths {
+                    use crate::render::vector::TileOp;
                     crate::operation::check()?;
-                    self.vector(path)?;
+                    match op {
+                        TileOp::Begin(alpha) => self.push(Op::Group(
+                            *alpha,
+                            crate::style::BlendMode::Normal,
+                            crate::style::Isolation::Auto,
+                        ))?,
+                        TileOp::Draw(batch) => {
+                            for path in batch {
+                                self.vector(path)?;
+                            }
+                        }
+                        TileOp::End => self.push(Op::Pop)?,
+                    }
                 }
                 PublicationPaint::Tile(PublicationTile {
                     size: (*width, *height),
