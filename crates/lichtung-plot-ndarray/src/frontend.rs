@@ -516,6 +516,13 @@ impl<K: kind::ExactFamily> PlotAdapter<'_, K> {
         self.plot.erase()
     }
 }
+
+impl<K: kind::Marker> crate::output::PageSource for PlotAdapter<'_, K> {
+    fn snapshot_page(&self) -> crate::Result<crate::output::PageSnapshot> {
+        self.plot.snapshot_page()
+    }
+}
+
 impl<K: kind::Marker> FacetPlotSource for PlotAdapter<'_, K> {
     fn snapshot_plot(&self) -> crate::Result<Plot> {
         self.plot.snapshot_plot()
@@ -565,4 +572,18 @@ impl<K: kind::Marker> From<&PlotAdapter<'_, K>> for crate::composition::Composit
     fn from(adapter: &PlotAdapter<'_, K>) -> Self {
         (&adapter.plot).into()
     }
+}
+
+#[test]
+fn pages_capture_without_retaining_array_views() -> crate::Result<()> {
+    let pages = {
+        let source = ndarray::array![[0., 1.], [1., 0.]];
+        let plot = crate::Scatter::from_data(source.view(), 0, 1)
+            .unwrap()
+            .size(640, 400);
+        crate::output::Pages::new(&[&plot])?
+    };
+    let rendered = pages.render()?;
+    assert_eq!((rendered[0].width(), rendered[0].height()), (640., 400.));
+    Ok(())
 }

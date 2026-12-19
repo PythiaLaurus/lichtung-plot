@@ -461,6 +461,12 @@ impl<K: kind::ExactFamily> PlotAdapter<'_, K> {
     }
 }
 
+impl<K: kind::Marker> crate::output::PageSource for PlotAdapter<'_, K> {
+    fn snapshot_page(&self) -> crate::Result<crate::output::PageSnapshot> {
+        self.plot.snapshot_page()
+    }
+}
+
 impl<K: kind::Marker> FacetPlotSource for PlotAdapter<'_, K> {
     fn snapshot_plot(&self) -> crate::Result<Plot> {
         self.plot.snapshot_plot()
@@ -510,4 +516,18 @@ impl<K: kind::Marker> From<&PlotAdapter<'_, K>> for crate::composition::Composit
     fn from(adapter: &PlotAdapter<'_, K>) -> Self {
         (&adapter.plot).into()
     }
+}
+
+#[test]
+fn pages_capture_without_retaining_dataframe_borrows() -> crate::Result<()> {
+    let pages = {
+        let source = polars_core::df!("x" => [0., 1.], "y" => [1., 0.]).unwrap();
+        let plot = crate::Scatter::from_data(&source, "x", "y")
+            .unwrap()
+            .size(640, 400);
+        crate::output::Pages::from_figures([plot])?
+    };
+    let rendered = pages.render()?;
+    assert_eq!((rendered[0].width(), rendered[0].height()), (640., 400.));
+    Ok(())
 }

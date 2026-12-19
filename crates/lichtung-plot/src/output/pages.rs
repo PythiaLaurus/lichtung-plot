@@ -1,0 +1,190 @@
+//! Ordered publication pages captured independently of their source owners.
+
+use std::sync::Arc;
+
+use super::publication::Source;
+use crate::{
+    composition::Composite,
+    kind::Marker,
+    operation::{self, OperationOptions},
+    recipe::RecipeFigure,
+    Canvas, Error, Faceted, Output, Plot, Result,
+};
+
+/// An owned native declaration or an already frozen page.
+#[derive(Clone)]
+pub struct PageSnapshot(Arc<dyn Source + Send + Sync>);
+
+/// A single figure that can be captured for an ordered publication.
+///
+/// Implementations retain only the native configuration or frozen output.
+/// A source adapter can delegate to its underlying plot.
+pub trait PageSource {
+    /// Capture the current page without preparing its layout.
+    fn snapshot_page(&self) -> Result<PageSnapshot>;
+}
+
+impl<S: PageSource + ?Sized> PageSource for &S {
+    fn snapshot_page(&self) -> Result<PageSnapshot> {
+        S::snapshot_page(*self)
+    }
+}
+
+impl<K: Marker> PageSource for Plot<K> {
+    fn snapshot_page(&self) -> Result<PageSnapshot> {
+        Ok(PageSnapshot(Arc::new(K::into_erased(self.clone()))))
+    }
+}
+
+impl PageSource for Canvas {
+    fn snapshot_page(&self) -> Result<PageSnapshot> {
+        Ok(PageSnapshot(Arc::new(self.clone())))
+    }
+}
+
+impl PageSource for Faceted {
+    fn snapshot_page(&self) -> Result<PageSnapshot> {
+        self.canvas.snapshot_page()
+    }
+}
+
+impl PageSource for RecipeFigure {
+    fn snapshot_page(&self) -> Result<PageSnapshot> {
+        if matches!(self, Self::Theme(_)) {
+            return Err(Error::Data(
+                "independent theme has no drawable figure".into(),
+            ));
+        }
+        Ok(PageSnapshot(Arc::new(self.clone())))
+    }
+}
+
+impl PageSource for Output {
+    fn snapshot_page(&self) -> Result<PageSnapshot> {
+        Ok(PageSnapshot(Arc::new(self.clone())))
+    }
+}
+
+impl PageSource for Composite {
+    fn snapshot_page(&self) -> Result<PageSnapshot> {
+        self.output().snapshot_page()
+    }
+}
+
+/// A nonempty sequence of independent pages, in publication order.
+///
+/// Each occurrence retains its own configuration and size. Later edits to
+/// a source do not affect the collection. Existing outputs share their scenes.
+#[derive(Clone)]
+pub struct Pages {
+    pages: Vec<PageSnapshot>,
+}
+
+impl Pages {
+    /// Capture mixed figure types, counting each whole canvas as one page.
+    pub fn new(figures: &[&dyn PageSource]) -> Result<Self> {
+        Self::from_figures(figures.iter().copied())
+    }
+
+    /// Capture an ordered iterator of owned or borrowed figures.
+    pub fn from_figures(figures: impl IntoIterator<Item = impl PageSource>) -> Result<Self> {
+        let pages = figures
+            .into_iter()
+            .enumerate()
+            .map(|(index, figure)| at_page(index, figure.snapshot_page()))
+            .collect::<Result<Vec<_>>>()?;
+        if pages.is_empty() {
+            return Err(Error::Data(
+                "a publication requires at least one page".into(),
+            ));
+        }
+        Ok(Self { pages })
+    }
+
+    /// Prepare every page in order, preserving repeated occurrences.
+    pub fn render(&self) -> Result<Vec<Output>> {
+        self.render_with_operation(&OperationOptions::default())
+    }
+
+    /// Prepare all pages under the same cancellation scope.
+    pub fn render_with_operation(&self, options: &OperationOptions) -> Result<Vec<Output>> {
+        operation::run(options, || self.freeze())
+    }
+
+    pub(super) fn freeze(&self) -> Result<Vec<Output>> {
+        self.pages
+            .iter()
+            .enumerate()
+            .map(|(index, page)| {
+                operation::checkpoint()?;
+                at_page(index, page.0.frozen())
+            })
+            .collect()
+    }
+}
+
+fn at_page<T>(index: usize, result: Result<T>) -> Result<T> {
+    result.map_err(|error| error.with_prefix(&format!("page {}", index + 1)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{canvas::CANVAS_SCENE_RENDER_CALLS, layout::FacetLayout, NumericValues, Theme};
+
+    #[test]
+    fn mixed_pages_capture_before_edits_and_reuse_frozen_scenes() -> Result<()> {
+        let plot = Plot::scatter(
+            NumericValues::new("x", [0., 1.]),
+            NumericValues::new("y", [1., 0.]),
+        )
+        .size(640, 400);
+        let canvas = Canvas::grid(1, 1)?
+            .reserve(0, 0, (20., 20.))?
+            .size(320, 200);
+        let faceted = Plot::facet_series([("A", &plot)], FacetLayout::row())?.size(700, 480);
+        let recipe = RecipeFigure::Scatter(plot.clone().size(600, 400));
+        let output = canvas.render()?;
+        let composite = output.compose([])?;
+        let before = CANVAS_SCENE_RENDER_CALLS.get();
+        let pages = Pages::new(&[
+            &plot, &canvas, &plot, &faceted, &recipe, &output, &composite,
+        ])?;
+        assert_eq!(CANVAS_SCENE_RENDER_CALLS.get(), before);
+        let changed = plot.size(800, 600);
+        let rendered = pages.render()?;
+        assert_eq!(
+            rendered.iter().map(Output::width).collect::<Vec<_>>(),
+            [640., 320., 640., 700., 600., 320., 320.]
+        );
+        assert!(std::ptr::eq(rendered[5].scene(), output.scene()));
+        assert!(std::ptr::eq(
+            rendered[6].scene(),
+            composite.output().scene()
+        ));
+        let later = Pages::from_figures([changed])?.render()?;
+        assert_eq!(later.iter().map(Output::width).collect::<Vec<_>>(), [800.]);
+        Ok(())
+    }
+
+    #[test]
+    fn capture_rejects_non_pages_and_defers_layout_until_render() -> Result<()> {
+        assert!(Pages::new(&[]).is_err());
+        let theme = RecipeFigure::Theme(Box::new(Theme::publication()));
+        assert!(Pages::new(&[&theme]).is_err());
+        let canvas = Canvas::grid(1, 1)?.reserve(0, 0, (20., 20.))?;
+        let figures = [canvas.clone().size(320, 200), canvas.size(0, 0)];
+        let pages = Pages::from_figures(figures.iter())?;
+        let token = crate::operation::CancelToken::new();
+        token.cancel();
+        let options = OperationOptions::default().cancellation(token);
+        assert!(matches!(
+            pages.render_with_operation(&options),
+            Err(Error::Cancelled)
+        ));
+        let before = CANVAS_SCENE_RENDER_CALLS.get();
+        assert!(matches!(pages.render(), Err(error) if error.to_string().contains("page 2")));
+        assert_eq!(CANVAS_SCENE_RENDER_CALLS.get(), before + 2);
+        Ok(())
+    }
+}
