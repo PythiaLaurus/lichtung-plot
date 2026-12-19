@@ -23,6 +23,79 @@ use crate::{
 };
 use std::path::Path;
 
+macro_rules! axis_units {
+    ($source:ident, $target:ident, $get:ident, $declaration:ident, $get_target:ident, $clear:ident, $clear_target:ident, $limits:ident) => {
+        impl<K: kind::Marker> PlotAdapter<'_, K> {
+            /// Declare the source unit of bare values. This preserves the original magnitudes.
+            pub fn $source(mut self, unit: impl crate::units::IntoUnit) -> crate::Result<Self> {
+                self.plot = self.plot.$source(unit)?;
+                Ok(self)
+            }
+
+            /// Set the display target. With a fixed target, subsequent bare limits use that unit.
+            pub fn $target(
+                mut self,
+                unit: impl crate::units::IntoUnitTarget,
+            ) -> crate::Result<Self> {
+                self.plot = self.plot.$target(unit)?;
+                Ok(self)
+            }
+
+            /// Clear the axis declaration while retaining any source column unit.
+            pub fn $clear(mut self) -> crate::Result<Self> {
+                self.plot = self.plot.$clear()?;
+                Ok(self)
+            }
+
+            /// Clear the authored target and infer it from participating sources.
+            pub fn $clear_target(mut self) -> crate::Result<Self> {
+                self.plot = self.plot.$clear_target()?;
+                Ok(self)
+            }
+
+            /// Read the limits and the references captured when they were set.
+            pub fn $limits(&self) -> Option<[(f64, Option<&crate::units::Unit>); 2]> {
+                self.plot.$limits()
+            }
+
+            /// Read the source unit, including any column declaration.
+            pub fn $get(&self) -> Option<&crate::units::Unit> {
+                self.plot.$get()
+            }
+
+            /// Read the original source declaration without preparing the plot.
+            pub fn $declaration(&self) -> Option<&str> {
+                self.plot.$declaration()
+            }
+
+            /// Read the configured target, including an automatic selection policy.
+            pub fn $get_target(&self) -> Option<&crate::units::UnitTarget> {
+                self.plot.$get_target()
+            }
+        }
+    };
+}
+axis_units!(
+    x_unit,
+    x_target_unit,
+    get_x_unit,
+    get_x_unit_declaration,
+    get_x_target_unit,
+    clear_x_unit,
+    clear_x_target_unit,
+    get_x_physical_limits
+);
+axis_units!(
+    y_unit,
+    y_target_unit,
+    get_y_unit,
+    get_y_unit_declaration,
+    get_y_target_unit,
+    clear_y_unit,
+    clear_y_target_unit,
+    get_y_physical_limits
+);
+
 macro_rules! forward {
     ($name:ident($($arg:ident:$ty:ty),*) $(=>$bound:ident)?) => {
         impl<K:kind::Marker> PlotAdapter<'_,K> {
@@ -100,6 +173,8 @@ impl<K: kind::NumericX> PlotAdapter<'_, K> {
     }
 
     /// Forward native `x_limits` configuration for numeric or temporal bounds.
+    /// Bare limits capture the current fixed target, or the unique source unit.
+    /// Later target changes preserve that physical window.
     #[must_use]
     pub fn x_limits<B: Into<lichtung_plot::coordinates::AxisBound>>(
         mut self,
@@ -127,6 +202,8 @@ impl<K: kind::NumericY> PlotAdapter<'_, K> {
     }
 
     /// Forward native `y_limits` configuration for numeric or temporal bounds.
+    /// Bare limits capture the current fixed target, or the unique source unit.
+    /// Later target changes preserve that physical window.
     #[must_use]
     pub fn y_limits<B: Into<lichtung_plot::coordinates::AxisBound>>(
         mut self,

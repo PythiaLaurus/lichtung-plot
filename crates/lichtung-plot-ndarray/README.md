@@ -63,3 +63,31 @@ output methods as in [lichtung-plot](https://docs.rs/lichtung-plot).
 [More figures](https://github.com/PythiaLaurus/lichtung-plot/blob/main/README.md#gallery)
 
 Licensed under MIT OR Apache-2.0.
+
+## Physical units (0.7 development API)
+
+Declare the source on bare axes, or use `binding::with_unit` on a numeric
+input to carry the measurement into any numeric role. A target controls
+conversion. With a fixed cm target, the following bare limits mean 0–2 cm.
+Setting limits before the target would capture the source unit instead.
+
+```rust
+use lichtung_plot_ndarray::{binding::with_unit, Line};
+use ndarray::array;
+
+let time = array![0., 1.];
+let distance = array![10., 20.];
+let plot = Line::new(time.view(), with_unit(distance.view(), "mm")?)?
+    .x_unit("s")?
+    .y_target_unit("cm")?
+    .y_limits(0., 2.);
+assert_eq!(plot.get_y_unit_declaration(), Some("mm"));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+For a wide selection, declare units by original logical column index on the source, e.g.
+`projection.with_units([(3, "mm"), (2, "cm")])?`, then select `[3, 2]`
+in `Line::from_data`.
+The order of the declarations is irrelevant. A mixed-unit y selection exposes
+its original columns through `DataPayload::Variables`. Give it a common target
+such as `.y_target_unit("cm")?`. Column names and labels never supply units.
