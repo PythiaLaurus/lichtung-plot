@@ -923,7 +923,10 @@ mod tests {
                 "n={n}: values stage altered native centers"
             );
             assert_eq!(rgba_dims, (u32::try_from(n).expect("u32"), 1));
-            assert_eq!(val_dims, (u32::try_from(n).expect("u32"), 1));
+            // RGBA is a supplied bitmap. The value field is sampled at
+            // the final physical size, even along a singleton source axis.
+            let width = u32::try_from(n).expect("u32");
+            assert_eq!(val_dims, ((width * 300 + 48) / 96, 250));
         }
     }
 
@@ -1355,7 +1358,8 @@ mod tests {
                 .to_vec(),
         )
         .expect("utf8");
-        assert_eq!(embedded_png_dimensions(&zoom_svg), (200, 1));
+        // Publication samples only the clipped 200 x 10 CSS px region.
+        assert_eq!(embedded_png_dimensions(&zoom_svg), (625, 31));
 
         // 6. Minification: 3000x1 alternating 0/1 squeezed into 300 CSS px anti-aliases in value space to mid-gray (not aliased 0/255).
         let alt_3000: Vec<Option<f64>> = (0..3000)
