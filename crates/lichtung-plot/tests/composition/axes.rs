@@ -1502,10 +1502,7 @@ fn borrowed_converted_secondary_keeps_quantity_slots_and_callbacks() -> Result<(
     let output = composed.output();
     let svg = output.encode(Format::svg().preserve_text(true))?;
     let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
-    let mut labels = doc
-        .descendants()
-        .filter(|n| n.has_tag_name("text"))
-        .filter_map(|n| n.text());
+    let mut labels = super::svg_labels(&doc);
     assert_eq!(labels.clone().filter(|&s| s == "converted-copy").count(), 2);
     assert!(labels.any(|s| s.starts_with("copy-")));
     let hidden = Axis::from_panel("src", AxisRef::secondary(AxisSide::Top, 1));
