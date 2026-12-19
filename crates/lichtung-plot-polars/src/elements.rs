@@ -21,7 +21,13 @@ pub fn pixel_data_components<G: crate::binding::ColumnsInput>(
     let mut converted = Vec::new();
     let mut sources = Vec::new();
     for grid in grids {
-        let (columns, info) = cap.columns(grid)?;
+        let (columns, info, units) = cap.columns(grid)?;
+        if units.iter().any(Option::is_some) {
+            return Err(crate::error::binding(
+                "pixel_data_components",
+                "pixel components cannot retain physical units",
+            ));
+        }
         let rows = columns.first().map_or(0, polars_core::prelude::Column::len);
         let width = columns.len();
         let mut numeric = Vec::with_capacity(width);
