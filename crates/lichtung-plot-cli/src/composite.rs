@@ -37,7 +37,7 @@ Image sampling:
   --image-rendering MODE   auto (default), crisp-edges
 
 Whole-image options:
-  -o, --output PATH         Required .svg, .svgz/.svg.gz, .pdf, .png, .jpg/.jpeg,
+  -o, --output PATH         Required .svg, .svgz/.svg.gz, .pdf, .pict, .png, .jpg/.jpeg,
                             .webp, .tif/.tiff, .bmp, .ppm, .sgi or .rgba/.raw
   --expand-canvas          Expand for actual visible overlay ink
   --preserve-text          SVG/SVGZ text instead of outlines
@@ -46,7 +46,7 @@ Whole-image options:
   --matte COLOR            Composite over opaque #RRGGBB before encoding
   --tagged                 Request PDF document structure
   --text MODE              PDF glyphs: outline (default) or embedded
-  --graphics MODE          mixed or vector_only for SVG, SVGZ and PDF
+  --graphics MODE          mixed or vector_only for SVG, SVGZ, PDF and PICT
   --raster-dpi DPI         Local sampling density for mixed graphics
   --dpi DPI | --scale FACTOR | --output-width PX | --output-height PX
                             Choose one raster size (default 1x); DPI for PNG, BMP, JPEG, TIFF, WebP

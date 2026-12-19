@@ -83,13 +83,13 @@ fn device_fields(encoding: Encoding) -> Vec<grammar::Field> {
         });
     }
     match encoding {
-        Encoding::Svg | Encoding::Svgz | Encoding::Pdf => {
+        Encoding::Svg | Encoding::Svgz | Encoding::Pdf | Encoding::Pict => {
             fields.push(grammar::optional::<Graphics>("graphics"));
             fields.push(grammar::optional::<f64>("raster_dpi"));
             if matches!(encoding, Encoding::Svg | Encoding::Svgz) {
                 fields.push(grammar::optional::<bool>("preserve_text"));
                 fields.push(grammar::optional::<bool>("emit_element_ids"));
-            } else {
+            } else if encoding == Encoding::Pdf {
                 fields.push(grammar::optional::<bool>("tagged"));
                 fields.push(grammar::optional::<PdfText>("text"));
                 fields.push(grammar::optional::<super::DocumentMetadata>("metadata"));

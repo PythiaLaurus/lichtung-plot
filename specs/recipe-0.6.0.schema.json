@@ -13392,6 +13392,37 @@
         {
           "additionalProperties": false,
           "properties": {
+            "compression": {
+              "const": false
+            },
+            "device": {
+              "const": "pict"
+            },
+            "graphics": {
+              "$ref": "#/$defs/Graphics"
+            },
+            "matte": {
+              "$ref": "#/$defs/Option_OpaqueColor"
+            },
+            "pad": {
+              "$ref": "#/$defs/Padding"
+            },
+            "raster_dpi": {
+              "$ref": "#/$defs/f64"
+            },
+            "region": {
+              "$ref": "#/$defs/ExportRegion"
+            },
+            "transparent": {
+              "$ref": "#/$defs/bool"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "device": {
               "const": "jpeg"
             },

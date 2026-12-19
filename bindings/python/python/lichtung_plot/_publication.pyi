@@ -78,6 +78,13 @@ class _SinglePublication:
     ) -> Output: ...
     @overload
     def save_with(
+        self, path: _Path, format: Literal["pict"], *,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def save_with(
         self, path: _Path, format: Literal["pdf"], *,
         text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None, tagged: bool | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
@@ -174,6 +181,13 @@ class _SinglePublication:
     ) -> bytes: ...
     @overload
     def encode(
+        self, format: Literal["pict"], *,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
         self, format: Literal["pdf"], *,
         text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None, tagged: bool | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
@@ -265,6 +279,13 @@ class _SinglePublication:
     def write_to(
         self, writer: BinaryWriter, format: Literal["rgba"], *,
         width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["pict"], *,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output: ...

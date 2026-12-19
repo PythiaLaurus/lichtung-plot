@@ -51,16 +51,69 @@ impl DocumentMetadata {
     }
 }
 
-/// PDF settings for a single figure or a complete document.
-#[must_use]
-#[derive(Clone, Debug, PartialEq)]
-pub struct PdfOptions(Format);
+macro_rules! vector_options {
+    ($(#[$attr:meta])* $options:ident, $factory:ident) => {
+        $(#[$attr])*
+        #[must_use]
+        #[derive(Clone, Debug, PartialEq)]
+        pub struct $options(Format);
 
-impl Default for PdfOptions {
-    fn default() -> Self {
-        Self(Format::pdf())
-    }
+        impl Default for $options {
+            fn default() -> Self {
+                Self(Format::$factory())
+            }
+        }
+
+        impl $options {
+            /// Select mixed or strictly vector output.
+            pub fn graphics(mut self, graphics: Graphics) -> Self {
+                self.0 = self.0.graphics(graphics);
+                self
+            }
+            /// Select the resolution of locally sampled graphics.
+            pub fn raster_dpi(mut self, dpi: f64) -> Self {
+                self.0 = self.0.raster_dpi(dpi);
+                self
+            }
+            /// Select the publication frame.
+            pub fn region(mut self, region: ExportRegion) -> Self {
+                self.0 = self.0.region(region);
+                self
+            }
+            /// Suppress structural paper.
+            pub fn transparent(mut self, transparent: bool) -> Self {
+                self.0 = self.0.transparent(transparent);
+                self
+            }
+            /// Place an opaque background under the output.
+            pub fn matte(mut self, matte: OpaqueColor) -> Self {
+                self.0 = self.0.matte(matte);
+                self
+            }
+        }
+
+        impl From<$options> for Format {
+            fn from(options: $options) -> Self {
+                options.0
+            }
+        }
+
+        impl From<$options> for crate::output::Publication<'_> {
+            fn from(options: $options) -> Self {
+                Self::Format(options.0)
+            }
+        }
+    };
 }
+
+vector_options!(
+    /// PDF settings for a single figure or a complete document.
+    PdfOptions, pdf
+);
+vector_options!(
+    /// QuickDraw PICT v2 file settings for a single figure.
+    PictOptions, pict
+);
 
 impl PdfOptions {
     /// Select how the page's native text is published.
@@ -78,42 +131,5 @@ impl PdfOptions {
     pub fn metadata(mut self, metadata: DocumentMetadata) -> Self {
         self.0 = self.0.metadata(metadata);
         self
-    }
-    /// Select mixed or strictly vector output.
-    pub fn graphics(mut self, graphics: Graphics) -> Self {
-        self.0 = self.0.graphics(graphics);
-        self
-    }
-    /// Select the resolution of locally sampled graphics.
-    pub fn raster_dpi(mut self, dpi: f64) -> Self {
-        self.0 = self.0.raster_dpi(dpi);
-        self
-    }
-    /// Select the publication frame.
-    pub fn region(mut self, region: ExportRegion) -> Self {
-        self.0 = self.0.region(region);
-        self
-    }
-    /// Suppress structural paper.
-    pub fn transparent(mut self, transparent: bool) -> Self {
-        self.0 = self.0.transparent(transparent);
-        self
-    }
-    /// Place an opaque background under the output.
-    pub fn matte(mut self, matte: OpaqueColor) -> Self {
-        self.0 = self.0.matte(matte);
-        self
-    }
-}
-
-impl From<PdfOptions> for Format {
-    fn from(options: PdfOptions) -> Self {
-        options.0
-    }
-}
-
-impl From<PdfOptions> for crate::output::Publication<'_> {
-    fn from(options: PdfOptions) -> Self {
-        Self::Format(options.0)
     }
 }

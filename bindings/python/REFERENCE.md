@@ -989,6 +989,20 @@ them on white. WebP and TIFF preserve transparency. A lossless WebP takes
 no quality setting. TIFF compression changes the file size without changing
 the samples.
 
+### QuickDraw PICT
+
+```python
+import lichtung_plot as lp
+
+plot = lp.line(x=[1., 2., 3.], y=[4., 8., 5.])
+plot.save_with("trace.pict", "pict", graphics="vector_only")
+```
+
+PICT v2 rounds geometry to an integer CSS-pixel grid and outlines text.
+Each frame dimension must fit in 1–32767 pixels. For plots with images,
+use mixed output, for example `plot.encode("pict", raster_dpi=300)`.
+Changing the sampling density leaves the frame grid unchanged.
+
 ### Put an SVG in a web page
 
 To identify a layer from a stylesheet or a script, name it when you add it.

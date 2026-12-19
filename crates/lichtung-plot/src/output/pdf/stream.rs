@@ -91,52 +91,6 @@ enum Scope {
     Group(Box<Group>),
 }
 
-// The sampled resource covers only this mark. Its final local axes
-// determine density; the surrounding page and supplied photos stay intact.
-fn samples(
-    image: &PublicationImage,
-    rect: Rect,
-    transform: Affine2D,
-    dpi: f64,
-) -> Result<(usize, usize, Vec<u8>)> {
-    use resvg::tiny_skia::{IntSize, Pixmap, Transform};
-
-    if !image.has_pixel_field() && image.mime_type() != "image/svg+xml" {
-        return image.decode_srgba8();
-    }
-    let [a, b, c, d, _, _] = transform.coeffs();
-    let size = crate::layout::RootSize::css(rect.width() * a.hypot(b), rect.height() * c.hypot(d));
-    let (width, height) = size.raster_dimensions(crate::output::PngSizing::Dpi(dpi))?;
-    let (cols, rows) = (width.max(1) as usize, height.max(1) as usize);
-    if let Some(field) = image.field() {
-        let (_, _, data) = field.bake_rgba8(cols, rows, rect.width(), rect.height())?;
-        return Ok((cols, rows, data));
-    }
-    if image.requires_viewer_fonts() {
-        return Err(Error::Render(
-            "PDF requires outlined text in sealed SVG assets".into(),
-        ));
-    }
-    let tree = crate::composition::raster_svg(image.as_bytes())?;
-    let (width, height, rgba) = crate::render::pixel_field::allocate_rgba8_buffer(cols, rows)?;
-    let target = IntSize::from_wh(width, height)
-        .ok_or_else(|| Error::Render("invalid PDF image dimensions".into()))?;
-    let mut pixmap = Pixmap::from_vec(rgba, target)
-        .ok_or_else(|| Error::Render("invalid PDF image storage".into()))?;
-    let source = tree.size();
-    let scale = Transform::from_scale(
-        target.to_size().width() / source.width(),
-        target.to_size().height() / source.height(),
-    );
-    if !scale.is_valid() {
-        return Err(Error::Render("unrepresentable PDF image transform".into()));
-    }
-    crate::operation::checkpoint()?;
-    resvg::render(&tree, scale, &mut pixmap.as_mut());
-    crate::operation::checkpoint()?;
-    Ok((cols, rows, pixmap.take_demultiplied()))
-}
-
 #[derive(Clone, Copy)]
 enum Pass<'a> {
     Fill(FillRule),
@@ -233,7 +187,8 @@ impl Stream {
         let Some(dpi) = doc.dpi else {
             return Ok(());
         };
-        let (width, height, rgba) = samples(image, rect, transform.then(self.to_page)?, dpi)?;
+        let (width, height, rgba) =
+            image.samples(rect, transform.then(self.to_page)?.coeffs(), dpi)?;
         let (w, h) = (super::count(width)?, super::count(height)?);
         let mut rgb = Vec::with_capacity(rgba.len() / 4 * 3);
         let mut alpha = Vec::with_capacity(rgba.len() / 4);

@@ -63,6 +63,9 @@ fn encode(output: &Output, format: &Format, default: PngSizing) -> Result<Arc<[u
     operation::phase(OperationPhase::Write)?;
     let scene = output.scene();
     match format.encoding {
+        Encoding::Pict => {
+            super::pict::encode(output, format).map_err(|e| e.with_prefix("PICT page 1"))
+        }
         Encoding::Pdf => super::pdf::encode(std::slice::from_ref(output), format, &[]),
         Encoding::Svg | Encoding::Svgz => {
             let frame = format.region.resolve(scene)?;

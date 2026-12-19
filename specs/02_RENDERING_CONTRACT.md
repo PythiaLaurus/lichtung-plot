@@ -1691,6 +1691,19 @@ boundaries, order and repetitions. A `creation_time` must represent a whole
 second in UTC years 0001 through 9999. Reject unrepresentable properties
 before writing; publication does not alter the frozen scene.
 
+### QuickDraw pictures
+
+`Format::pict()` writes a standalone PICT v2 file (`.pict`, `image/x-pict`).
+The 512-byte file prefix precedes the QuickDraw frame. One coordinate unit
+is one CSS pixel, with a positive 16-bit frame size up to 32767 per side.
+Lines, filled regions and outlined text use QuickDraw's integer grid.
+Mixed mode records local images with `DirectBitsRect`, splitting wide
+rows into tiles. The default local sampling density is 300 DPI.
+When paint depends on its background, the device samples the affected
+region with the underlying drawing. Supply an opaque `matte` when that
+region would otherwise remain translucent. Strict vector publication
+rejects marks that need local sampling.
+
 ### JPEG, static WebP and TIFF
 
 These devices share PNG's sizing rules. Native figures default to 300 DPI;

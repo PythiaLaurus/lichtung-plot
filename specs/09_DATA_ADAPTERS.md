@@ -3362,7 +3362,7 @@ their base directory when the recipe is written elsewhere.
 the other actions' settings. API output paths passed at execution time
 are relative to the caller.
 
-The `svg`, `svgz` and `pdf` devices accept `graphics="mixed"` or
+The `svg`, `svgz`, `pdf` and `pict` devices accept `graphics="mixed"` or
 `graphics="vector_only"`. A positive finite `raster_dpi` selects local
 mixed sampling and conflicts with `vector_only`. `preserve_text` and `emit_element_ids`
 belong to SVG and SVGZ. Only SVGZ accepts `compression_level` (0–9).
@@ -3453,7 +3453,7 @@ Composition accepts exactly one `--at X Y` or
 `--fit` and `--position`. `--image-rendering` selects the actual sampling
 request for an image. Coordinates are CSS pixels relative to the original
 base. `--expand-canvas` enlarges the completed viewport for actual visible
-ink. The destination suffix selects SVG, SVGZ, PDF, PNG, JPEG, WebP, TIFF, BMP, PPM, SGI or RGBA.
+ink. The destination suffix selects SVG, SVGZ, PDF, PICT, PNG, JPEG, WebP, TIFF, BMP, PPM, SGI or RGBA.
 SVG and SVGZ accept `--preserve-text` and `--emit-element-ids`.
 SVGZ also accepts `--compression-level`. Vector devices accept `--graphics` and
 `--raster-dpi`. Use `--matte "#RRGGBB"` to supply an opaque background,

@@ -4,7 +4,7 @@ use super::{ExportRegion, PdfText, PixelOptions, PngCompression, PngOptions, Png
 use crate::style::OpaqueColor;
 use crate::{Error, Result};
 mod document;
-pub use document::{DocumentMetadata, PdfOptions};
+pub use document::{DocumentMetadata, PdfOptions, PictOptions};
 mod continuous;
 pub(crate) use continuous::Webp;
 pub use continuous::{JpegOptions, TiffCompression, TiffOptions, WebpOptions};
@@ -21,6 +21,7 @@ pub(crate) enum Encoding {
     Svgz,
     Rgba,
     Pdf,
+    Pict,
     Png,
     Jpeg(u8),
     Webp(Webp),
@@ -76,13 +77,14 @@ impl Format {
             })
     }
 
-    fn devices() -> [Self; 11] {
+    fn devices() -> [Self; 12] {
         [
             Self::svg(),
             Self::svgz(),
             Self::rgba(),
             Self::png(),
             Self::pdf(),
+            Self::pict(),
             Self::jpeg(),
             Self::webp(),
             Self::tiff(),
@@ -94,6 +96,13 @@ impl Format {
 
     fn name(&self) -> &'static str {
         &self.suffix()[1..]
+    }
+
+    /// QuickDraw PICT v2 with local images and native vector marks.
+    pub const fn pict() -> Self {
+        let mut format = Self::svg();
+        format.encoding = Encoding::Pict;
+        format
     }
 
     /// Gzip-compressed SVG with the same drawing policy as [`Self::svg`].
@@ -276,6 +285,7 @@ impl Format {
             Encoding::Svgz => &[".svgz", ".svg.gz"],
             Encoding::Rgba => &[".rgba", ".raw"],
             Encoding::Pdf => &[".pdf"],
+            Encoding::Pict => &[".pict"],
             Encoding::Png => &[".png"],
             Encoding::Bmp(_) => &[".bmp"],
             Encoding::Ppm(_) => &[".ppm"],
@@ -297,6 +307,7 @@ impl Format {
             Encoding::Svg | Encoding::Svgz => "image/svg+xml",
             Encoding::Rgba => "application/octet-stream",
             Encoding::Pdf => "application/pdf",
+            Encoding::Pict => "image/x-pict",
             Encoding::Png => "image/png",
             Encoding::Jpeg(_) => "image/jpeg",
             Encoding::Tiff(_) => "image/tiff",
@@ -322,7 +333,7 @@ impl Format {
             metadata.validate()?;
         }
         let svg = matches!(self.encoding, Encoding::Svg | Encoding::Svgz);
-        let vector = svg || self.encoding == Encoding::Pdf;
+        let vector = svg || matches!(self.encoding, Encoding::Pdf | Encoding::Pict);
         if let Some(level) = self.compression_level {
             if self.encoding != Encoding::Svgz || level > 9 {
                 return Err(Error::Data(
@@ -349,7 +360,7 @@ impl Format {
         }
         if !vector && (self.graphics.is_some() || self.raster_dpi.is_some()) {
             return Err(Error::Data(
-                "graphics and raster_dpi require SVG, SVGZ or PDF".into(),
+                "graphics and raster_dpi require SVG, SVGZ, PDF or PICT".into(),
             ));
         }
         if self.emit_element_ids.is_some() && !svg {

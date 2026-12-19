@@ -207,6 +207,7 @@ impl<'py> Kwargs<'_, 'py> {
             "rgba" => Ok(Format::rgba()),
             "png" => Ok(Format::png()),
             "pdf" => Ok(Format::pdf()),
+            "pict" => Ok(Format::pict()),
             _ => Err(crate::data_error(format!(
                 "unsupported publication format {name:?}"
             ))),

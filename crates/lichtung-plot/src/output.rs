@@ -3,9 +3,11 @@
 pub(crate) mod accessibility;
 mod device;
 mod format;
+mod packbits;
 mod page;
 mod pages;
 mod pdf;
+mod pict;
 mod pixels;
 mod publication;
 mod raster;
@@ -22,8 +24,8 @@ pub use device::{
     PublicationDevice, PublicationJob,
 };
 pub use format::{
-    BmpOptions, DocumentMetadata, Format, Graphics, JpegOptions, PdfOptions, PpmOptions,
-    PpmTransfer, SgiCompression, SgiOptions, TiffCompression, TiffOptions, WebpOptions,
+    BmpOptions, DocumentMetadata, Format, Graphics, JpegOptions, PdfOptions, PictOptions,
+    PpmOptions, PpmTransfer, SgiCompression, SgiOptions, TiffCompression, TiffOptions, WebpOptions,
 };
 pub(crate) use page::capture::{Command, Commands};
 pub use page::{

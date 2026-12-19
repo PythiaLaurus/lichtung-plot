@@ -106,7 +106,7 @@ fn stroke_ink(
     use crate::render::ink::{dash_ink, stroke_outline};
     use crate::style::FillRule;
 
-    let pen_map = if encoding == Encoding::Pdf {
+    let pen_map = if matches!(encoding, Encoding::Pdf | Encoding::Pict) {
         transform
     } else {
         path.apply_affine(transform);
@@ -178,7 +178,9 @@ fn check_image(
             return Ok(());
         }
         format!("deferred pixel field ({})", image.mime_type())
-    } else if matches!(encoding, Encoding::Pdf) && image.mime_type() == "image/svg+xml" {
+    } else if matches!(encoding, Encoding::Pdf | Encoding::Pict)
+        && image.mime_type() == "image/svg+xml"
+    {
         "rendering of an external SVG asset".to_owned()
     } else {
         let Some(mime) = crate::composition::bitmap_paint(image.mime_type(), image.as_bytes())?
