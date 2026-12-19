@@ -78,6 +78,13 @@ class _SinglePublication:
     def save_with(self, path: _Path, format: PublicationDevice, *, cancel: CancelToken | None = None) -> Output: ...
     @overload
     def save_with(
+        self, path: _Path, format: Literal["html"], *,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def save_with(
         self, path: _Path, format: Literal["svg"], *,
         preserve_text: bool | None = None, emit_element_ids: bool | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
@@ -200,6 +207,13 @@ class _SinglePublication:
     def encode(self, format: PublicationDevice, *, cancel: CancelToken | None = None) -> bytes: ...
     @overload
     def encode(
+        self, format: Literal["html"], *,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
         self, format: Literal["svg"], *,
         preserve_text: bool | None = None, emit_element_ids: bool | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
@@ -320,6 +334,13 @@ class _SinglePublication:
 
     @overload
     def write_to(self, writer: BinaryWriter, format: PublicationDevice, *, cancel: CancelToken | None = None) -> Output: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["html"], *,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
     @overload
     def write_to(
         self, writer: BinaryWriter, format: Literal["svg"], *,

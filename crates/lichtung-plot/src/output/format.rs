@@ -23,6 +23,7 @@ mod tests;
 pub(crate) enum Encoding {
     Svg,
     Svgz,
+    Html,
     Gif,
     Rgba,
     Pdf,
@@ -86,10 +87,11 @@ impl Format {
             })
     }
 
-    fn devices() -> [Self; 15] {
+    fn devices() -> [Self; 16] {
         [
             Self::svg(),
             Self::svgz(),
+            Self::html(),
             Self::rgba(),
             Self::png(),
             Self::pdf(),
@@ -142,6 +144,13 @@ impl Format {
     pub const fn print_text(mut self, text: PrintText) -> Self {
         self.print_text = Some(text);
         self
+    }
+
+    /// A single offline HTML page containing an outlined SVG with no script.
+    pub const fn html() -> Self {
+        let mut format = Self::svg();
+        format.encoding = Encoding::Html;
+        format
     }
 
     /// Gzip-compressed SVG with the same drawing policy as [`Self::svg`].
@@ -323,6 +332,7 @@ impl Format {
             Encoding::Webp(_) => &[".webp"],
             Encoding::Tiff(_) => &[".tiff", ".tif"],
             Encoding::Svg => &[".svg"],
+            Encoding::Html => &[".html", ".htm"],
             Encoding::Svgz => &[".svgz", ".svg.gz"],
             Encoding::Rgba => &[".rgba", ".raw"],
             Encoding::Pdf => &[".pdf"],
@@ -348,6 +358,7 @@ impl Format {
     /// Internet media type of the resulting complete byte stream.
     pub const fn mime_type(&self) -> &'static str {
         match self.encoding {
+            Encoding::Html => "text/html",
             Encoding::Svg | Encoding::Svgz => "image/svg+xml",
             Encoding::Rgba => "application/octet-stream",
             Encoding::Pdf => "application/pdf",
@@ -386,6 +397,7 @@ impl Format {
         }
         let svg = matches!(self.encoding, Encoding::Svg | Encoding::Svgz);
         let vector = svg
+            || self.encoding == Encoding::Html
             || matches!(
                 self.encoding,
                 Encoding::Pdf | Encoding::Pict | Encoding::Ps | Encoding::Eps

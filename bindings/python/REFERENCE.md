@@ -1040,6 +1040,14 @@ Both outline text by default. Use `text="embedded"` for Type 3 fonts
 when the font permits printable subsets. Embedding fails if glyphs
 require rasterization.
 
+### Share a single offline page
+
+`out.html("profile.html")` saves a rendered `Output` as a self-contained
+page. It embeds the same outlined SVG as `out.encode("svg")`, including
+the accessible description, and scales down on narrow screens. It has
+no script or interactive controls. Use `out.encode("html")` for bytes or
+`out.write_to(stream, "html")` for a binary stream.
+
 ### Put an SVG in a web page
 
 To identify a layer from a stylesheet or a script, name it when you add it.

@@ -169,6 +169,17 @@ impl PyOutput {
         crate::owner::publication::save_with(slf.as_any(), path, format.as_any(), kwargs)
     }
 
+    /// Save this frozen figure as an offline, script-free HTML page.
+    #[pyo3(signature=(path, **kwargs))]
+    fn html(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
+    ) -> PyResult<PyOutput> {
+        let format = pyo3::types::PyString::new(slf.py(), "html");
+        crate::owner::publication::save_with(slf.as_any(), path, format.as_any(), kwargs)
+    }
+
     #[pyo3(signature=(path, **kwargs))]
     fn pdf(
         slf: &Bound<'_, Self>,

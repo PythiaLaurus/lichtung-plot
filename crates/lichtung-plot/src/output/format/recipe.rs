@@ -132,7 +132,8 @@ fn device_fields(encoding: Encoding) -> Vec<grammar::Field> {
         });
     }
     match encoding {
-        Encoding::Svg
+        Encoding::Html
+        | Encoding::Svg
         | Encoding::Svgz
         | Encoding::Pdf
         | Encoding::Pict

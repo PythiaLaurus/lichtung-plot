@@ -70,7 +70,7 @@ fn encode(output: &Output, format: &Format, default: PngSizing) -> Result<Arc<[u
             super::postscript::encode(std::slice::from_ref(output), format)
         }
         Encoding::Pdf => super::pdf::encode(std::slice::from_ref(output), format, &[]),
-        Encoding::Svg | Encoding::Svgz => {
+        Encoding::Html | Encoding::Svg | Encoding::Svgz => {
             let frame = format.region.resolve(scene)?;
             if format.graphics == Some(super::Graphics::VectorOnly) {
                 super::page::validate_vector(output, frame, format.encoding)
@@ -91,7 +91,9 @@ fn encode(output: &Output, format: &Format, default: PngSizing) -> Result<Arc<[u
             )?;
             let bytes =
                 crate::render::svg_backend::description::describe(bytes, output.accessibility())?;
-            if format.encoding == Encoding::Svgz {
+            if format.encoding == Encoding::Html {
+                super::html::document(&bytes, output)
+            } else if format.encoding == Encoding::Svgz {
                 svgz::encode(&bytes, format.compression_level)
             } else {
                 Ok(bytes)

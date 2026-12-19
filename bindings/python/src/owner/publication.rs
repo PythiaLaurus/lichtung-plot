@@ -239,6 +239,7 @@ impl<'py> Kwargs<'_, 'py> {
                 Ok(options.into())
             }
             "svg" => Ok(Format::svg()),
+            "html" => Ok(Format::html()),
             "svgz" => Ok(Format::svgz()),
             "rgba" => Ok(Format::rgba()),
             "png" => Ok(Format::png()),

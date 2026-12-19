@@ -368,3 +368,28 @@ def test_postscript_distinguishes_documents_and_encapsulated_figures(tmp_path):
     with pytest.raises(lp.DataError):
         book.save_with(tmp_path / "invalid", "eps")
     assert not (tmp_path / "invalid.eps").exists()
+
+
+def test_static_html_preserves_the_frozen_svg_and_escapes_its_title(tmp_path):
+    from html.parser import HTMLParser
+
+    class Page(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.elements = []
+
+        def handle_starttag(self, tag, attrs):
+            self.elements.append(tag)
+
+    label = "Rate α </title><script>1</script> & β"
+    output = lp.Drawing().alt_text(label).render()
+    stream = io.BytesIO()
+    output.html(tmp_path / "rate").write_to(stream, "html")
+    raw = (tmp_path / "rate.html").read_bytes()
+    assert output.encode("svg") in raw
+    assert raw == stream.getvalue() == output.encode("html")
+    page = Page()
+    page.feed(raw.decode("utf-8"))
+    assert page.elements.count("svg") == 1 and "script" not in page.elements
+    with pytest.raises(TypeError):
+        output.html(tmp_path / "interactive", actions=("select",))

@@ -3,6 +3,7 @@
 pub(crate) mod accessibility;
 mod device;
 mod format;
+mod html;
 mod packbits;
 mod page;
 mod pages;

@@ -3291,6 +3291,14 @@ image = "figure.eps"
 graphics = "vector_only"
 ```
 
+### Static web page
+
+`action="image"` with `image_options.device="html"` writes one
+self-contained, script-free page. The default suffix is `.html`; `.htm`
+is accepted too. The page embeds the outlined SVG for the requested
+region, including its title and description. It accepts the vector
+graphics policy and local raster DPI. It has no action or timing fields.
+
 ### Page collections
 
 `Pages` captures each complete figure at insertion. `Pages.get_recipe()`
