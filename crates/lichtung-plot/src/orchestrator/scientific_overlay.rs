@@ -512,7 +512,7 @@ type CollectedTemporal = (
     Option<(i128, i128)>,
 );
 
-fn collect_secondary_temporal_domain(
+pub(crate) fn collect_secondary_temporal_domain(
     source: &PlotDescription,
     sec: &crate::coordinates::SecondaryAxis,
     index: usize,
@@ -619,7 +619,7 @@ fn collect_secondary_temporal_domain(
     Ok((collector, explicit_window))
 }
 
-fn secondary_refs(source: &PlotDescription) -> impl Iterator<Item = AxisRef> + '_ {
+pub(crate) fn secondary_refs(source: &PlotDescription) -> impl Iterator<Item = AxisRef> + '_ {
     let mut counts = [0_usize; 4];
     source.secondary_axes_spec().iter().map(move |sec| {
         use crate::coordinates::AxisSide;
@@ -777,9 +777,12 @@ pub(crate) fn unify_temporal_axes<'a>(
     }
     if let Some(frame) = frame {
         for panel in panels.iter() {
-            for (side, axis) in [AxisRef::X, AxisRef::Y].into_iter().enumerate() {
-                if let Some(local) = collected.get_mut(&(panel.scope.id.slot, axis)) {
-                    frame.pool_time(panel, side, local)?;
+            for axis in [AxisRef::X, AxisRef::Y]
+                .into_iter()
+                .chain(secondary_refs(panel.source))
+            {
+                if let Some(local) = collected.get_mut(&(panel.scope.id.slot, axis.clone())) {
+                    frame.pool_time(panel, axis, local)?;
                 }
             }
         }

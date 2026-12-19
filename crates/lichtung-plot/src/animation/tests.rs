@@ -1,5 +1,7 @@
 use super::*;
 use crate::{
+    coordinates::{AxisRef, AxisSide, SecondaryAxis},
+    elements::{projection::CapturedSecondaryProjection, Overlay},
     layout::{PanelPath, Projection},
     CategoryValues, NumericFormat, NumericValues,
 };
@@ -405,5 +407,339 @@ fn impossible_fixed_layout_preserves_frame_diagnostic() -> Result<()> {
         .render()
         .unwrap_err();
     assert_eq!(error.diagnostic().unwrap().context().frame(), Some(1));
+    Ok(())
+}
+
+fn secondary<'a>(
+    frame: &'a TimedOutput,
+    path: impl Into<PanelPath>,
+    axis: &AxisRef,
+) -> &'a CapturedSecondaryProjection {
+    let panel = frame
+        .output()
+        .scene()
+        .drawn_registry()
+        .unwrap()
+        .panel_projection(&path.into())
+        .unwrap();
+    &panel
+        .metadata
+        .secondary
+        .iter()
+        .find(|item| item.axis == *axis)
+        .unwrap()
+        .projection
+}
+
+fn secondary_range(frame: &TimedOutput, path: impl Into<PanelPath>, axis: &AxisRef) -> (f64, f64) {
+    let CapturedSecondaryProjection::Independent { range, .. } = secondary(frame, path, axis)
+    else {
+        panic!()
+    };
+    *range
+}
+
+fn with_top(low: f64) -> Result<Plot<crate::kind::Scatter>> {
+    scatter(0.)
+        .size(820, 520)
+        .secondary_axis(SecondaryAxis::independent(AxisSide::Top))?
+        .overlay_with(
+            Plot::scatter(
+                NumericValues::new("alt", [low, low + 5.]),
+                NumericValues::new("y", [0., 2.]),
+            ),
+            Overlay::default().x_axis(AxisSide::Top),
+        )
+}
+
+#[test]
+fn independent_secondary_shares_overlay_extent_and_keeps_fixed_frame() -> Result<()> {
+    let frames =
+        Frames::from_figures([(with_top(10.)?, JAN), (with_top(80.)?.title("Later"), FEB)])?;
+    let axis = AxisRef::secondary(AxisSide::Top, 0);
+    let ranges =
+        |out: &[TimedOutput]| [0, 1].map(|i| secondary_range(&out[i], PanelPath::root(), &axis));
+    let out = frames.clone().render()?;
+    let [a, b] = ranges(&out);
+    assert_eq!(a, b);
+    assert!(a.0 <= 10. && a.1 >= 85.);
+    assert_eq!(
+        projection(&out[0], PanelPath::root()).panel_box(),
+        projection(&out[1], PanelPath::root()).panel_box()
+    );
+    let [a, b] = ranges(&frames.domains(FrameDomains::PerFrame).render()?);
+    assert!(a.1 < b.0);
+    Ok(())
+}
+
+fn matrix(low: f64) -> Plot<crate::kind::Matrix> {
+    Plot::matrix(vec![
+        NumericValues::new("one", [low, low + 1., low + 2., low + 3.]),
+        NumericValues::new("two", [100. - low, 102. - low, 101. - low, 106. - low]),
+    ])
+    .size(980, 760)
+}
+
+#[test]
+fn matrix_joint_ranges_and_fixed_cell_geometry_use_both_directions() -> Result<()> {
+    let frames = Frames::from_figures([
+        (matrix(0.), JAN),
+        (
+            matrix(25.)
+                .title("February")
+                .matrix_tick_format("one", NumericFormat::default().prefix("distance: ")?)?,
+            FEB,
+        ),
+    ])?;
+    let out = frames.clone().render()?;
+    let cell = |i, x: &str, y: &str| projection(&out[i], PanelPath::root().matrix(x, y));
+    let a = cell(0, "one", "two");
+    let b = cell(1, "one", "two");
+    assert_eq!(a.panel_box(), b.panel_box());
+    assert_eq!(a.x_range(), b.x_range());
+    assert_eq!(a.y_range(), b.y_range());
+    assert_eq!(a.x_range(), cell(1, "two", "one").y_range());
+    let diagonal = cell(1, "two", "two");
+    assert_eq!(a.y_range(), diagonal.x_range());
+    assert_ne!(a.y_range(), diagonal.y_range());
+    assert_eq!(a.y_range(), cell(1, "two", "one").x_range());
+    assert!(a.x_range().0 <= 0. && a.x_range().1 >= 28.);
+    assert!(a.y_range().0 <= 75. && a.y_range().1 >= 106.);
+    let separate = frames.domains(FrameDomains::PerFrame).render()?;
+    let path = PanelPath::root().matrix("one", "two");
+    assert_ne!(
+        projection(&separate[0], path.clone()).x_range(),
+        projection(&separate[1], path).x_range()
+    );
+    Ok(())
+}
+
+#[test]
+fn matrix_fixed_layout_tracks_actual_cells() -> Result<()> {
+    let a = matrix(0.);
+    let b = matrix(0.)
+        .title("Tall heading")
+        .matrix_tick_format("two", NumericFormat::default().prefix("distance: ")?)?;
+    let out = Frames::from_figures([(a, JAN), (b, FEB)])?.render()?;
+    for (x, y) in [("one", "two"), ("two", "one"), ("one", "one")] {
+        let path = PanelPath::root().matrix(x, y);
+        assert_eq!(
+            projection(&out[0], path.clone()).panel_box(),
+            projection(&out[1], path).panel_box()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn secondary_identity_includes_side_index_and_canvas_range_group() -> Result<()> {
+    let axis = AxisRef::secondary(AxisSide::Top, 0);
+    let paired = |low: f64| -> Result<_> {
+        with_top(low)?
+            .secondary_axis(SecondaryAxis::independent(AxisSide::Right).limits(-1., 1.)?)?
+            .secondary_axis(SecondaryAxis::independent(AxisSide::Top).limits(300., 350.)?)
+    };
+    let canvas = |left, right| -> Result<_> {
+        Canvas::grid(1, 2)?
+            .size(1400, 650)
+            .panel(0, 0, paired(left)?)?
+            .panel(0, 1, paired(right)?)
+    };
+    let a = canvas(10., 20.)?.range_group(axis.clone(), [(0, 0), (0, 1)])?;
+    let b = canvas(0., 80.)?;
+    let out = Frames::from_figures([(a, JAN), (b, FEB)])?.render()?;
+    let shared = secondary_range(&out[0], (0, 0), &axis);
+    assert!(shared.0 <= 0. && shared.1 >= 85.);
+    for frame in out {
+        for path in [(0, 0), (0, 1)] {
+            assert_eq!(secondary_range(&frame, path, &axis), shared);
+            assert_eq!(
+                secondary_range(&frame, path, &AxisRef::secondary(AxisSide::Top, 1)),
+                (300., 350.)
+            );
+            assert_eq!(
+                secondary_range(&frame, path, &AxisRef::secondary(AxisSide::Right, 0)),
+                (-1., 1.)
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn secondary_windows_and_units_respect_domain_policy() -> Result<()> {
+    let plot = |max, unit| -> Result<_> {
+        scatter(0.).size(820, 520).secondary_axis(
+            SecondaryAxis::independent(AxisSide::Top)
+                .limits(0., max)?
+                .result_unit(unit),
+        )
+    };
+    let axis = AxisRef::secondary(AxisSide::Top, 0);
+    let shared =
+        Frames::from_figures([(with_top(10.)?, JAN), (plot(100., "kg")?, FEB)])?.render()?;
+    for frame in shared {
+        assert_eq!(
+            secondary_range(&frame, PanelPath::root(), &axis),
+            (0., 100.)
+        );
+    }
+    for (other, reason) in [(plot(120., "kg")?, "windows"), (plot(100., "s")?, "units")] {
+        let frames = Frames::from_figures([(plot(100., "kg")?, JAN), (other, FEB)])?;
+        let error = frames.clone().render().unwrap_err();
+        assert_eq!(error.diagnostic().unwrap().context().frame(), Some(1));
+        assert!(error.to_string().contains(reason), "{error}");
+        frames.domains(FrameDomains::PerFrame).render()?;
+    }
+    Ok(())
+}
+
+#[test]
+fn secondary_time_keeps_joint_integer_origin() -> Result<()> {
+    use crate::{
+        coordinates::{AxisOptions, MajorTicks},
+        data::Timestamp,
+    };
+    let origin = 1_844_993_112_999_999_993_i128;
+    let at = |offset| Timestamp::from_unix_ns(origin + offset);
+    let plot = |opts| -> Result<_> {
+        scatter(0.)
+            .size(880, 520)
+            .secondary_axis(SecondaryAxis::independent(AxisSide::Top).options(opts)?)
+    };
+    let ticks =
+        AxisOptions::new().major(MajorTicks::exact([(at(2)?, crate::Text::new("early"))]))?;
+    let limits = AxisOptions::new().axis_limits(at(0)?.into(), at(13)?.into())?;
+    let out = Frames::from_figures([(plot(ticks)?, JAN), (plot(limits)?, FEB)])?.render()?;
+    for frame in out {
+        let CapturedSecondaryProjection::Independent {
+            temporal: Some(axis),
+            ..
+        } = secondary(
+            &frame,
+            PanelPath::root(),
+            &AxisRef::secondary(AxisSide::Top, 0),
+        )
+        else {
+            panic!()
+        };
+        assert_eq!(axis.exact_bounds(), (origin, origin + 13));
+        assert_eq!(axis.to_display(origin + 2)?.to_bits(), 2.0_f64.to_bits());
+    }
+    Ok(())
+}
+
+#[test]
+fn matrix_reordering_requires_separate_layout_but_shares_by_key() -> Result<()> {
+    let b = Plot::matrix(vec![
+        NumericValues::new("two", [120., 121., 122., 123.]),
+        NumericValues::new("one", [25., 26., 27., 28.]),
+    ])
+    .size(980, 760);
+    let frames = Frames::from_figures([(matrix(0.), JAN), (b, FEB)])?;
+    let err = frames.clone().render().unwrap_err();
+    assert_eq!(err.diagnostic().unwrap().context().frame(), Some(1));
+    assert!(err.to_string().contains("variable order"), "{err}");
+    let out = frames.layout(FrameLayout::PerFrame).render()?;
+    let path = PanelPath::root().matrix("one", "two");
+    let a = projection(&out[0], path.clone());
+    let b = projection(&out[1], path);
+    assert_eq!(a.x_range(), b.x_range());
+    assert_eq!(a.y_range(), b.y_range());
+    assert!(a.x_range().1 >= 28. && a.x_range().1 < a.y_range().0 && a.y_range().1 >= 123.);
+    assert_ne!(a.panel_box(), b.panel_box());
+    Ok(())
+}
+
+#[test]
+fn matrix_children_share_explicit_measurements_and_real_track_reserves() -> Result<()> {
+    use crate::{coordinates::AxisOptions, data::PanelData, elements::ViewTarget};
+    let path = PanelPath::root().matrix("one", "two");
+    let plot = |low, opts| -> Result<_> {
+        matrix(low)
+            .pair_mark("one", "two", |p: &PanelData| {
+                Ok(Plot::scatter(p.x()?, p.y()?))
+            })?
+            .axis_in(ViewTarget::panel(path.clone()), AxisRef::Y, opts)
+    };
+    let a = plot(0., AxisOptions::new())?;
+    let b = plot(25., AxisOptions::new().limits(60., 120.)?.label("Altitude"))?;
+    let frames = Frames::from_figures([(a, JAN), (b.clone(), FEB)])?;
+    let out = frames.clone().render()?;
+    let cell = |i| projection(&out[i], path.clone());
+    assert_eq!(cell(0).panel_box(), cell(1).panel_box());
+    assert_eq!(cell(0).y_range(), (60., 120.));
+    assert_eq!(cell(0).x_range(), cell(1).x_range());
+    for frame in &out {
+        assert_eq!(
+            projection(frame, PanelPath::root().matrix("two", "one")).x_range(),
+            (60., 120.)
+        );
+    }
+    let local = frames.layout(FrameLayout::PerFrame).render()?;
+    assert_ne!(
+        projection(&local[0], path.clone()).panel_box(),
+        projection(&local[1], path.clone()).panel_box()
+    );
+    let conflict = plot(0., AxisOptions::new().limits(50., 120.)?)?;
+    let frames = Frames::from_figures([(conflict, JAN), (b, FEB)])?;
+    let err = frames.clone().render().unwrap_err();
+    assert_eq!(err.diagnostic().unwrap().context().frame(), Some(1));
+    assert!(err.to_string().contains("windows"), "{err}");
+    frames.domains(FrameDomains::PerFrame).render()?;
+    Ok(())
+}
+
+#[test]
+fn matrix_units_follow_variables_across_physical_directions() -> Result<()> {
+    use crate::formatting::{NumericUnit, NumericUnitPlacement};
+    let unit = |s| {
+        NumericFormat::default().unit(Some(NumericUnit::new(s, NumericUnitPlacement::PerLabel)))
+    };
+    let a = Plot::matrix_pairs(
+        vec![NumericValues::new("v", [0., 1.])],
+        vec![NumericValues::new("a", [10., 12.])],
+    )
+    .matrix_tick_format("v", unit("m")?)?
+    .size(720, 510);
+    let b = |name| -> Result<_> {
+        Ok(Plot::matrix_pairs(
+            vec![NumericValues::new("b", [20., 23.])],
+            vec![NumericValues::new("v", [40., 45.])],
+        )
+        .matrix_tick_format("v", unit(name)?)?
+        .size(720, 510))
+    };
+    let frames =
+        |name| -> Result<_> {
+            Ok(Frames::from_figures([(a.clone(), JAN), (b(name)?, FEB)])?
+                .layout(FrameLayout::PerFrame))
+        };
+    let err = frames("kg")?.render().unwrap_err();
+    assert!(err.to_string().contains("conflicting units"), "{err}");
+    let out = frames("m")?.render()?;
+    let x = projection(&out[0], PanelPath::root().matrix("v", "a")).x_range();
+    let y = projection(&out[1], PanelPath::root().matrix("b", "v")).y_range();
+    assert_eq!(x, y);
+    assert!(x.0 <= 0. && x.1 >= 45.);
+    Ok(())
+}
+
+#[test]
+fn matrix_variables_are_local_to_each_canvas_mount() -> Result<()> {
+    let canvas = |offset| -> Result<_> {
+        Canvas::grid(1, 2)?
+            .size(1860, 820)
+            .panel(0, 0, matrix(offset))?
+            .panel(0, 1, matrix(offset + 1000.))
+    };
+    let out = Frames::from_figures([(canvas(0.)?, JAN), (canvas(25.)?, FEB)])?.render()?;
+    let cell =
+        |frame: usize, col| projection(&out[frame], PanelPath::from((0, col)).matrix("one", "two"));
+    for col in 0..2 {
+        assert_eq!(cell(0, col).x_range(), cell(1, col).x_range());
+        assert_eq!(cell(0, col).panel_box(), cell(1, col).panel_box());
+    }
+    assert!(cell(0, 0).x_range().1 < cell(0, 1).x_range().0);
     Ok(())
 }

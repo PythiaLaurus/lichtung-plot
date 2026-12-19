@@ -544,7 +544,7 @@ pub(super) fn declare_group<'src>(
             crate::operation::check()?;
             let panel = &mut panels[id.slot];
             if matches!(axis, AxisRef::Secondary { .. }) {
-                install_secondary(panel, &axis, Some(range))?;
+                install_secondary(panel, &axis, Some(range), (level, ordinal))?;
             } else {
                 let side = usize::from(axis == AxisRef::Y);
                 panel.canvas_axes[side]
@@ -840,6 +840,7 @@ fn install_secondary(
     panel: &mut PlotRegistrationBuild<'_>,
     axis: &AxisRef,
     independent: Option<(f64, f64)>,
+    group: (usize, usize),
 ) -> Result<()> {
     let entries = &mut panel.shared_secondary_ranges;
     super::reserve_canvas_range_map(entries, 1, "Canvas secondary range entries")?;
@@ -847,6 +848,7 @@ fn install_secondary(
         axis.clone(),
         crate::orchestrator::assignment::SharedSecondaryRange {
             independent,
+            canvas_group: Some(group),
             tick_span: None,
             tick_group: None,
         },
@@ -1327,6 +1329,7 @@ fn reconcile_secondary(
                 &mut panels[id.slot],
                 axis,
                 (!first.is_converted()).then_some(range),
+                (level, ordinal),
             )?;
         }
     }

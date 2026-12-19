@@ -1761,12 +1761,20 @@ scientific extent and any expansion needed to fit mark ink. Resolve these
 domains before measuring text and panels. Consistent explicit windows take
 priority; conflicting windows, units or categorical key order require
 separate domains. Pool temporal observations in integer coordinates before
-projection. Train
-corresponding aesthetic mappings by panel, layer slot and concrete channel
+projection. Train corresponding aesthetic mappings by panel, layer slot and concrete channel
 using the native scale-group rules, including original categorical keys
 and explicit color domains. Independent facet series keep their original
 panel keys. Row partitions use their parent plot's mapping policy. Each
 snapshot retains its own theme.
+
+Independent secondary axes match by panel path, physical side and index
+on that side. Preserve their own windows, integer time coordinates and
+Canvas sharing groups. Matrix measurements match by mount and original
+variable key across both directions. A diagonal density retains its own
+statistical axis. Fixed Matrix layout aligns the occupied cells and their
+inner plotting areas; it requires compatible variable order and diagonal
+geometry. To compare reordered matrices while sharing measurement ranges,
+select per-frame layout.
 
 Fixed layout respects exact root requests and allocates space for the
 measured titles, labels and guides of every occurrence. Align corresponding

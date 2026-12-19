@@ -27,6 +27,8 @@ pub(crate) struct AxisDomainAssignment {
 pub(crate) struct SharedSecondaryRange {
     /// A converted axis shares its policy but always follows the current projection.
     pub(crate) independent: Option<(f64, f64)>,
+    // Domain-only Canvas groups also participate in transitive frame sharing.
+    pub(crate) canvas_group: Option<(usize, usize)>,
     pub(crate) tick_span: Option<f64>,
     pub(crate) tick_group:
         Option<std::sync::Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>>,
@@ -59,6 +61,7 @@ pub(crate) enum AxisDomainAssignments {
         variables: Vec<Option<AxisDomainAssignment>>,
         diagonal_density: Vec<Option<AxisDomainAssignment>>,
         bands: Vec<[f64; 4]>,
+        frame_alignment: Vec<[f64; 4]>,
     },
     Marginal {
         central: [AxisDomainAssignment; 2],
@@ -510,6 +513,7 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                 let bands = marks.track_feedback(&mut variables, consumed)?;
                 Ok(AxisDomainAssignments::Matrix {
                     bands,
+                    frame_alignment: marks.frame_alignment(&mut variables, consumed)?,
                     variables,
                     diagonal_density: domains(diagonal_density)?,
                 })
@@ -885,14 +889,7 @@ fn copy_shared_secondary_ranges(
     })?;
     for (axis, range) in source {
         crate::operation::check()?;
-        out.insert(
-            axis.clone(),
-            SharedSecondaryRange {
-                independent: range.independent,
-                tick_span: range.tick_span,
-                tick_group: range.tick_group.clone(),
-            },
-        );
+        out.insert(axis.clone(), range.clone());
     }
     Ok(out)
 }

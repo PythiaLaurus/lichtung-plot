@@ -152,7 +152,7 @@ fn prepare_result(
     if groups.is_empty() {
         return Ok(Vec::new());
     }
-    let (density, _) = super::prepare_density(chart, &groups, 0, name, range, count)?;
+    let (density, _) = super::prepare_density(chart, &groups, 0, name, range.domain, count)?;
     diagonal_results(chart, owner, &groups, column, 0, &density)
 }
 

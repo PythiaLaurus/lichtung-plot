@@ -78,8 +78,21 @@ pub(crate) struct Link {
     pub(crate) address: layout::ComponentAddress,
 }
 
+/// One actual edge cell per occupied column or row. Its address owns the
+/// frame constraints for every measurement on that track.
+#[derive(Debug)]
+pub(crate) struct FrameTrack {
+    pub(crate) variable: usize,
+    pub(crate) side: usize,
+    pub(crate) ordinal: usize,
+    pub(crate) address: layout::ComponentAddress,
+}
+
 #[derive(Debug)]
 pub(crate) struct PreparedMatrixAxes {
+    pub(crate) frame_tracks: Vec<FrameTrack>,
+    /// Unpadded observations or KDE support, before child limits and margins.
+    pub(crate) support: Vec<Option<(f64, f64)>>,
     pub(crate) links: Vec<Link>,
     pub(crate) track_minima: std::sync::OnceLock<Vec<[f64; 2]>>,
     groups: Vec<HueGroup>,
@@ -87,6 +100,33 @@ pub(crate) struct PreparedMatrixAxes {
 }
 
 impl PreparedMatrixAxes {
+    pub(crate) fn frame_alignment(
+        &self,
+        variables: &mut [Option<crate::orchestrator::assignment::AxisDomainAssignment>],
+        round: &layout::kernel::FeedbackRound,
+    ) -> crate::Result<Vec<[f64; 4]>> {
+        use layout::kernel::FeedbackKind::{AutomaticDomainX, AutomaticDomainY, SharedAlignment};
+        if self.frame_tracks.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut alignment =
+            crate::data::source::collect_source(variables.iter().map(|_| Ok([0.; 4])))?;
+        for track in &self.frame_tracks {
+            let side = track.side;
+            let range = 2 * side..2 * side + 2;
+            let reserve = round.insets(&track.address, SharedAlignment);
+            alignment[track.variable][range.clone()].copy_from_slice(&reserve[range]);
+            let domain = variables[track.variable].as_mut().expect("active variable");
+            if let Some((lower, upper)) =
+                round.feedback_domain(&track.address, [AutomaticDomainX, AutomaticDomainY][side])
+            {
+                domain.extent.lower = domain.extent.lower.min(lower);
+                domain.extent.upper = domain.extent.upper.max(upper);
+            }
+        }
+        Ok(alignment)
+    }
+
     pub(crate) fn track_feedback(
         &self,
         variables: &mut [Option<crate::orchestrator::assignment::AxisDomainAssignment>],
@@ -783,6 +823,8 @@ pub(crate) fn prepare_axes(
         label: std::sync::OnceLock::from(label),
     };
     let mut axes = Vec::new();
+    let mut support = Vec::new();
+    crate::data::source::reserve_source(&mut support, cols.len())?;
     let mut diagonal_density = Vec::new();
     let mut diagonals = Vec::new();
     crate::data::source::reserve_source(&mut axes, cols.len())?;
@@ -791,6 +833,7 @@ pub(crate) fn prepare_axes(
     let count = groups.iter().map(|group| group.alphas.len()).sum();
     for (index, (column, label)) in cols.into_iter().zip(labels).enumerate() {
         let Some(column) = column else {
+            support.push(None);
             axes.push(None);
             diagonal_density.push(None);
             diagonals.push(None);
@@ -798,7 +841,10 @@ pub(crate) fn prepare_axes(
         };
         let column = column.name();
         let range = if chart.matrix_density(index) {
-            let range = matrix_support_range(
+            let MatrixRange {
+                domain: range,
+                support: raw,
+            } = matrix_support_range(
                 &groups,
                 index,
                 column,
@@ -809,6 +855,7 @@ pub(crate) fn prepare_axes(
                     .legend_hue_values()
                     .map(crate::CategoryValues::original_name),
             )?;
+            support.push(Some(raw));
             let (density, maximum) = prepare_density(chart, &groups, index, column, range, count)?;
             if maximum <= 0.0 {
                 return Err(Error::Data(
@@ -832,6 +879,7 @@ pub(crate) fn prepare_axes(
                     .flat_map(|group| group.samples(index).iter().copied()),
                 "matrix",
             )?;
+            support.push(Some(range));
             layout::continuous_auto_range(range, None)?
         };
         axes.push(Some(axis_source(
@@ -845,6 +893,8 @@ pub(crate) fn prepare_axes(
             groups,
             diagonals,
             links: Vec::new(),
+            frame_tracks: Vec::new(),
+            support,
             track_minima: std::sync::OnceLock::new(),
         },
         PreparedAxesOwner::Matrix {
@@ -929,8 +979,11 @@ pub(crate) fn measure(
     }
     let ink = prepared.density_ink(theme)?;
     let point = prepared.point_dimensions(chart, theme)?;
-    let crate::orchestrator::assignment::AxisDomainAssignments::Matrix { bands, .. } =
-        &context.assignment.local.domains
+    let crate::orchestrator::assignment::AxisDomainAssignments::Matrix {
+        bands,
+        frame_alignment,
+        ..
+    } = &context.assignment.local.domains
     else {
         unreachable!("Matrix")
     };
@@ -1045,6 +1098,11 @@ pub(crate) fn measure(
             let [left, right, ..] = bands.get(col).copied().unwrap_or_default();
             let [_, _, bottom, top] = bands.get(y_var).copied().unwrap_or_default();
             let (x0, x1, y0, y1) = (x0 + left, x1 - right, y0 + bottom, y1 - top);
+            // Frame alignment consumes slack inside the assigned tracks.
+            // Feeding this back into the track minima would move adjacent cells.
+            let [l, r, ..] = frame_alignment.get(col).copied().unwrap_or_default();
+            let [_, _, b, t] = frame_alignment.get(y_var).copied().unwrap_or_default();
+            let (x0, x1, y0, y1) = (x0 + l, x1 - r, y0 + b, y1 - t);
             let mark_panel = PixelRect::new(
                 x0 + ink.0 + 2.0 / 1024.0,
                 x1 - ink.0 - 2.0 / 1024.0,
@@ -1810,13 +1868,18 @@ fn validate_group_kdes(
     Ok(())
 }
 
+struct MatrixRange {
+    support: (f64, f64),
+    domain: (f64, f64),
+}
+
 fn matrix_support_range(
     groups: &[HueGroup],
     column_index: usize,
     column: &str,
     group_column: Option<&str>,
     hue_column: Option<&str>,
-) -> Result<(f64, f64), Error> {
+) -> Result<MatrixRange, Error> {
     let mut support_low = f64::INFINITY;
     let mut support_high = f64::NEG_INFINITY;
     for group in groups {
@@ -1861,7 +1924,10 @@ fn matrix_support_range(
             format!("matrix: {context} cannot produce a finite shared KDE support range").into(),
         ));
     }
-    Ok(range)
+    Ok(MatrixRange {
+        support: (support_low, support_high),
+        domain: range,
+    })
 }
 
 fn matrix_group_context(
