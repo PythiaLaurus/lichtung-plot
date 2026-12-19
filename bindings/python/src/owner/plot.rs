@@ -3301,7 +3301,8 @@ owner_api! {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (data=None, *, x, y, hue=None, by_row_position=false, numeric_only=false, unset))]
+    #[pyo3(signature = (data=None, *, x, y, hue=None, by_row_position=false, numeric_only=false, unset, prepare_points=None))]
+    #[expect(clippy::too_many_arguments, reason = "the unpacked point form defers user code until after theme capture")]
     fn scatter(
         data: Option<&Bound<'_, PyAny>>,
         x: &Bound<'_, PyAny>,
@@ -3310,8 +3311,16 @@ owner_api! {
         by_row_position: bool,
         numeric_only: bool,
         unset: &Bound<'_, PyAny>,
+        prepare_points: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let default_theme = PyTheme::capture_default(x.py())?;
+        let points;
+        let (x, y) = if let Some(prepare) = prepare_points {
+            points = prepare.call0()?.extract::<(Bound<'_, PyAny>, Bound<'_, PyAny>)>()?;
+            (&points.0, &points.1)
+        } else {
+            (x, y)
+        };
         let prepared = input::scatter(data, x, y, hue, by_row_position, numeric_only, unset)?;
         Ok(Self::from_prepared(PreparedPlot::new(prepared, NativePlot::Scatter), default_theme))
     }

@@ -7998,6 +7998,7 @@ class _PlotOwner:
         by_row_position: bool = False,
         numeric_only: bool = False,
         unset: object,
+        prepare_points: Callable[[], tuple[list[float], list[float]]] | None = None,
     ) -> _PlotOwner: ...
     @staticmethod
     def histogram(

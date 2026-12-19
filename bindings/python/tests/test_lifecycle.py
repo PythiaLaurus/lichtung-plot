@@ -91,8 +91,22 @@ def test_theme_context_is_task_local_and_obeys_thread_context_propagation():
 
 
 def test_theme_context_is_captured_before_foreign_input_conversion():
-    pd = pytest.importorskip("pandas")
     paper, detail = Theme.nature(), Theme.science()
+
+    def unpack(item):
+        if item == 1:
+            contexts.enter_context(Theme.context(detail))
+        assert _context_plot().get_default_theme() == detail
+        return item, item
+
+    with Theme.context(paper):
+        with ExitStack() as contexts:
+            plot = scatter(points=[1, 2], unpack=unpack)
+            assert plot.get_default_theme() == paper
+            assert _context_plot().get_default_theme() == detail
+        assert _context_plot().get_default_theme() == paper
+
+    pd = pytest.importorskip("pandas")
 
     class ReentrantSeries(pd.Series):
         def to_numpy(self, *args, **kwargs):

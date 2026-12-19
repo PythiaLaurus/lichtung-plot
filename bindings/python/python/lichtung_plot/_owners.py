@@ -3652,13 +3652,13 @@ def scatter(
 ) -> Scatter:
     """Bind direct values, source columns, or unpacked domain point objects."""
     if points is not None or unpack is not None:
-        xs, ys = _scatter_points(
-            points, unpack, has_coordinates=data is not None or x is not _UNSET or y is not _UNSET,
-        )
         return Scatter._from_owner(
             _native._PlotOwner.scatter(
-                None, x=xs, y=ys, hue=hue,
-                by_row_position=False, numeric_only=False, unset=_UNSET,
+                None, x=_UNSET, y=_UNSET, hue=hue, unset=_UNSET,
+                prepare_points=lambda: _scatter_points(
+                    points, unpack,
+                    has_coordinates=data is not None or x is not _UNSET or y is not _UNSET,
+                ),
             )
         )
     return Scatter._from_owner(
