@@ -5,14 +5,26 @@ use kurbo::{PathEl, Point};
 use super::{numbers, writer::Content};
 use crate::output::{PublicationPath, PublicationStroke};
 use crate::style::{FillRule, LineCap, LineJoin};
-use crate::Result;
+use crate::{coordinates::Affine2D, Result};
 
 pub(super) fn contours(out: &mut Content, path: &PublicationPath) -> Result<()> {
+    mapped_contours(out, path, Affine2D::identity())
+}
+
+// Apply page transforms while coordinates still have binary64 precision.
+// A large placement translation and its scaled local coordinate can almost
+// cancel. Multiplying them in a reader's binary32 CTM loses the visible edge.
+pub(super) fn mapped_contours(
+    out: &mut Content,
+    path: &PublicationPath,
+    transform: Affine2D,
+) -> Result<()> {
+    let map = kurbo::Affine::new(transform.coeffs());
     let mut start = Point::ZERO;
     let mut current = start;
     for elem in path.curves().iter() {
         crate::operation::checkpoint()?;
-        match elem {
+        match map * elem {
             PathEl::MoveTo(p) => {
                 out.op("m").operands(numbers([p.x, p.y])?);
                 start = p;

@@ -63,22 +63,6 @@ enum Scope {
     Group(Group),
 }
 
-fn bounds(transform: Affine2D, clip: Rect) -> Result<[f64; 4]> {
-    let inverse = transform
-        .inverse()
-        .ok_or_else(|| Error::Render("non-invertible PDF group transform".into()))?;
-    let mut low = (f64::INFINITY, f64::INFINITY);
-    let mut high = (f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for x in [clip.left(), clip.left() + clip.width()] {
-        for y in [clip.top(), clip.top() + clip.height()] {
-            let (u, v) = inverse.apply((x, y));
-            low = (low.0.min(u), low.1.min(v));
-            high = (high.0.max(u), high.1.max(v));
-        }
-    }
-    numbers([low.0, low.1, high.0, high.1])
-}
-
 fn solid(paint: &PublicationPaint, layer: Option<&str>) -> Result<Color> {
     match paint {
         PublicationPaint::Solid(color) => Ok(*color),
@@ -189,14 +173,19 @@ impl Stream {
             plane.s_mask(mask);
         }
         plane.finish();
-        self.content.save_state().op("cm").operands(numbers([
+        let placement = Affine2D::matrix(
             rect.width(),
             0.,
             0.,
             -rect.height(),
             rect.left(),
             rect.top() + rect.height(),
-        ])?);
+        )?
+        .then(transform)?;
+        self.content
+            .save_state()
+            .op("cm")
+            .operands(numbers(placement.coeffs())?);
         self.object(id);
         self.content.restore_state();
         Ok(())
@@ -216,15 +205,12 @@ impl Stream {
                 PublicationItem::PushTransform(local) => {
                     stack.push(Scope::Graphics(transform));
                     transform = local.then(transform)?;
-                    self.content
-                        .save_state()
-                        .op("cm")
-                        .operands(numbers(local.coeffs())?);
+                    self.content.save_state();
                 }
                 PublicationItem::PushClip { path, rule } => {
                     stack.push(Scope::Graphics(transform));
                     self.content.save_state();
-                    path::contours(&mut self.content, path)?;
+                    path::mapped_contours(&mut self.content, path, transform)?;
                     path::clip(&mut self.content, rule);
                 }
                 PublicationItem::PushGroup {
@@ -240,7 +226,14 @@ impl Stream {
                             parent: std::mem::take(self),
                             opacity,
                             blend,
-                            bounds: bounds(transform, clip)?,
+                            // A group's children and its BBox share the page's CSS
+                            // coordinate system, including in nested placements.
+                            bounds: numbers([
+                                clip.left(),
+                                clip.top(),
+                                clip.left() + clip.width(),
+                                clip.top() + clip.height(),
+                            ])?,
                         }));
                     }
                 }
@@ -286,7 +279,7 @@ impl Stream {
                 ..
             } => {
                 self.color(doc, solid(paint, layer)?, false)?;
-                path::contours(&mut self.content, path)?;
+                path::mapped_contours(&mut self.content, path, transform)?;
                 path::fill(&mut self.content, rule);
             }
             PublicationItem::Stroke {
@@ -296,6 +289,8 @@ impl Stream {
                 layer,
             } => {
                 self.color(doc, solid(paint, layer)?, true)?;
+                // Keep the pen in its original coordinate system.
+                self.content.op("cm").operands(numbers(transform.coeffs())?);
                 path::pen(&mut self.content, style)?;
                 path::contours(&mut self.content, path)?;
                 self.content.stroke();
@@ -306,7 +301,7 @@ impl Stream {
                     self.content
                         .save_state()
                         .op("cm")
-                        .operands(numbers(glyph.transform.coeffs())?);
+                        .operands(numbers(glyph.transform.then(transform)?.coeffs())?);
                     path::contours(&mut self.content, &glyph.outline)?;
                     path::fill(&mut self.content, FillRule::NonZero);
                     self.content.restore_state();

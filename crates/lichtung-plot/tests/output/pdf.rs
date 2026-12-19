@@ -85,3 +85,32 @@ fn rejected_pdf_request_leaves_stream_and_existing_file_intact() -> Result<()> {
     assert_eq!(std::fs::read(&target)?, &*out.encode(Format::pdf())?);
     Ok(())
 }
+
+#[test]
+fn pdf_keeps_a_visible_group_when_placement_and_local_coordinates_cancel() -> Result<()> {
+    use lichtung_plot::composition::{compose, ObjectFit, Placement};
+
+    let paper = Plot::drawing().size(64, 64).render()?;
+    let red = Element::path(Path2D::rect(32., 8., 28., 48.)?)
+        .transform(Transform2D::figure_px())
+        .fill_paint(Color::rgb(255, 0, 0))
+        .no_stroke();
+    let group = Element::group([red.clone(), red]).composite(0.5, BlendMode::Normal)?;
+    let art = Plot::drawing().size(64, 64).add(group)?.render()?;
+    let scale = 2_f64.powi(24);
+    let inset = compose(
+        &paper,
+        [Placement::boxed(&art, (9. - 32. * scale, 4., 64. * scale, 48.))?.fit(ObjectFit::Fill)],
+    )?;
+    let page = compose(
+        &paper,
+        [Placement::boxed(inset.output(), (3., 6., 96., 48.))?.fit(ObjectFit::Fill)],
+    )?;
+    let frame = ExportRegion::rect(lichtung_plot::layout::Rect::new(-11., -7., 64., 45.)?);
+    let data = page.encode(Format::pdf().region(frame))?;
+    // The visible edge is 3+1.5*9 in page CSS space. In the unshifted
+    // local space both Form edges round to 32 in binary32 readers.
+    assert_eq!(boxes(&data, "/BBox"), [vec![0., 0., 53., 38.]]);
+    assert!(String::from_utf8_lossy(&data).contains("16.5 13.5 m"));
+    Ok(())
+}
