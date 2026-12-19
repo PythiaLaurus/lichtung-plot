@@ -1,5 +1,5 @@
 //! Machado, Oliveira & Fernandes (2009), doi:10.1109/TVCG.2009.113.
-//! Matrices from https://github.com/njsmith/colorspacious/blob/v1.1.2/colorspacious/cvd.py
+//! Matrices from <https://github.com/njsmith/colorspacious/blob/v1.1.2/colorspacious/cvd.py>
 //! Copyright (C) 2015 Nathaniel Smith <njs@pobox.com>. See LICENSE-MIT.
 //! Source SHA-256: 3402160c31273abb0df5efd363ac4e5b021e039fe05e86e34e99c283e679efd0
 //! 297 coefficients in file order as big-endian binary64, SHA-256:
