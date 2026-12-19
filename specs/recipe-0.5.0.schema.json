@@ -12472,119 +12472,23 @@
                     },
                     "type": "array"
                   },
+                  "channels": {
+                    "$ref": "#/$defs/MountedChannels"
+                  },
                   "contribution_slots": {
                     "$ref": "#/$defs/Vec_usize"
                   },
                   "element_overrides": {
-                    "items": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "properties": {
-                          "minProperties": 1,
-                          "properties": {
-                            "bracket_depth_px": {
-                              "exclusiveMinimum": 0,
-                              "type": "number"
-                            },
-                            "bracket_offset_px": {
-                              "type": "number"
-                            },
-                            "clip": {
-                              "$ref": "#/$defs/DataClip"
-                            },
-                            "point_shape": {
-                              "$ref": "#/$defs/PointShapeInput"
-                            },
-                            "text": {
-                              "$ref": "#/$defs/TextContent"
-                            },
-                            "text_layout": {
-                              "$ref": "#/$defs/TextLayout"
-                            },
-                            "text_style": {
-                              "$ref": "#/$defs/TextTheme"
-                            }
-                          },
-                          "type": "object"
-                        },
-                        "selector": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "element_path": {
-                              "items": {
-                                "minimum": 0,
-                                "type": "integer"
-                              },
-                              "type": "array"
-                            },
-                            "group": {
-                              "minItems": 1,
-                              "type": "array"
-                            },
-                            "layer": {
-                              "oneOf": [
-                                {
-                                  "const": "primary"
-                                },
-                                {
-                                  "minimum": 0,
-                                  "type": "integer"
-                                },
-                                {
-                                  "additionalProperties": false,
-                                  "properties": {
-                                    "name": {
-                                      "minLength": 1,
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "name"
-                                  ],
-                                  "type": "object"
-                                }
-                              ]
-                            },
-                            "member": {
-                              "type": "object"
-                            },
-                            "panel": {},
-                            "role": {
-                              "minLength": 1,
-                              "type": "string"
-                            },
-                            "row_id": {
-                              "$ref": "#/$defs/usize"
-                            },
-                            "row_slot": {
-                              "minimum": 0,
-                              "type": "integer"
-                            },
-                            "side": {
-                              "enum": [
-                                "lower",
-                                "upper",
-                                "left",
-                                "right"
-                              ]
-                            }
-                          },
-                          "type": "object"
-                        }
-                      },
-                      "required": [
-                        "selector",
-                        "properties"
-                      ],
-                      "type": "object"
-                    },
-                    "type": "array"
+                    "$ref": "#/$defs/MountedElementOverrides"
                   },
                   "facet": {
                     "$ref": "#/$defs/FacetCell"
                   },
                   "inherit": {
                     "const": true
+                  },
+                  "layer_channels": {
+                    "$ref": "#/$defs/MountedLayerChannels"
                   },
                   "layer_draw_order": {
                     "$ref": "#/$defs/Vec_LayerSlot"
@@ -12601,11 +12505,20 @@
                   "regions": {
                     "$ref": "#/$defs/FacetRegions"
                   },
+                  "removed_layers": {
+                    "$ref": "#/$defs/Vec_LayerSlot"
+                  },
                   "removed_overlay_slots": {
                     "$ref": "#/$defs/Vec_usize"
                   },
                   "replace": {
                     "$ref": "#/$defs/PanelDraw"
+                  },
+                  "replacements": {
+                    "$ref": "#/$defs/MountedReplacements"
+                  },
+                  "siblings": {
+                    "$ref": "#/$defs/MountedSiblings"
                   },
                   "theme": {
                     "$ref": "#/$defs/Theme"
