@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from . import _native
 
@@ -18,14 +18,14 @@ class _SinglePublication:
     _owner: _native._PlotOwner | _native._FacetedOwner | _native._CanvasOwner
 
     def pdf(
-        self, path: PathInput, *, metadata: DocumentMetadata | None = None,
+        self, path: PathInput, *, text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
         region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, matte: OpaqueColor | Color | None = None,
         cancel: CancelToken | None = None,
     ) -> Output:
         """Write a PDF with outlined glyphs and return the frozen figure."""
-        return self.save_with(path, "pdf", metadata=metadata, graphics=graphics, raster_dpi=raster_dpi,
+        return self.save_with(path, "pdf", text=text, metadata=metadata, graphics=graphics, raster_dpi=raster_dpi,
                               region=region, pad=pad, transparent=transparent,
                               matte=matte, cancel=cancel)
 

@@ -11,10 +11,11 @@ use crate::{
 use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{
-    BmpDepth, Encoding, Format, Graphics, PngCompression, PngSizing, Ppm, PpmEncoding, PpmTransfer,
-    SgiCompression,
+    BmpDepth, Encoding, Format, Graphics, PdfText, PngCompression, PngSizing, Ppm, PpmEncoding,
+    PpmTransfer, SgiCompression,
 };
 
+choice!(PdfText {Outline=>"outline",Embedded=>"embedded"});
 choice!(Graphics {Mixed=>"mixed",VectorOnly=>"vector_only"});
 choice!(PpmEncoding {P3=>"p3",P6=>"p6"});
 choice!(PpmTransfer {Bt709=>"bt709",Srgb=>"srgb"});
@@ -33,7 +34,13 @@ macro_rules! parse_choice {
     )+};
 }
 
-parse_choice!(Graphics, PngCompression, PpmTransfer, SgiCompression);
+parse_choice!(
+    Graphics,
+    PdfText,
+    PngCompression,
+    PpmTransfer,
+    SgiCompression
+);
 
 const SIZING_FIELDS: &[grammar::Field] = &[
     grammar::custom("sizing", false, |_| grammar::literal("source")),
@@ -64,6 +71,7 @@ fn device_fields(encoding: Encoding) -> Vec<grammar::Field> {
             if encoding == Encoding::Svg {
                 fields.push(grammar::optional::<bool>("preserve_text"));
             } else {
+                fields.push(grammar::optional::<PdfText>("text"));
                 fields.push(grammar::optional::<super::DocumentMetadata>("metadata"));
             }
         }
@@ -173,6 +181,9 @@ impl Encode for Format {
                 fields.insert("compression", compression.encode());
             }
             _ => {}
+        }
+        if let Some(text) = self.text {
+            fields.insert("text", text.encode());
         }
         if let Some(metadata) = &self.metadata {
             fields.insert("metadata", metadata.encode());
@@ -293,6 +304,10 @@ impl Codec for Format {
         let format = Self {
             encoding,
             preserve_text,
+            text: fields
+                .get("text")
+                .map(|item| PdfText::decode(item, None))
+                .transpose()?,
             metadata: fields
                 .get("metadata")
                 .map(|item| super::DocumentMetadata::decode(item, None).map(std::sync::Arc::new))

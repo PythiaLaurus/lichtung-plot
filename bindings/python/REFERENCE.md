@@ -909,11 +909,21 @@ details = DocumentMetadata(
     author="Field team",
     keywords=["river", "temperature"],
 )
-Pages([spring, autumn]).pdf("seasons", metadata=details)
+book = Pages([spring, autumn])
+book.bookmark(0, "Spring survey").bookmark(1, "Autumn survey")
+book.pdf("seasons", metadata=details)
 ```
 
-The file has no creation date unless you supply `creation_time` as a
+Bookmark numbers start at zero. Repeat a page in the book and you can
+link to either occurrence. The file has no creation date unless you
+supply `creation_time` as a
 `lichtung_plot.data.Timestamp` with whole-second precision.
+
+To let readers search and copy the labels on the page, pass
+`text="embedded"` to `pdf`. This requires fonts that allow embedding
+and text that can be mapped back to Unicode. If a label cannot be
+embedded faithfully, the error identifies the page and text. The default
+`text="outline"` draws the labels as paths and keeps the bookmarks usable.
 
 ### Position content on a finished figure
 

@@ -8,7 +8,7 @@ use lichtung_plot::{
     },
     layout::{Anchor, PlacePoint, Rect},
     output::{
-        BmpOptions, Format, Graphics, PngCompression, PngSizing, PpmOptions, PpmTransfer,
+        BmpOptions, Format, Graphics, PdfText, PngCompression, PngSizing, PpmOptions, PpmTransfer,
         SgiCompression, SgiOptions,
     },
     style::OpaqueColor,
@@ -41,6 +41,7 @@ Whole-image options:
   --expand-canvas          Expand for actual visible overlay ink
   --preserve-text          SVG text instead of outlines
   --matte COLOR            Composite over opaque #RRGGBB before encoding
+  --text MODE              PDF glyphs: outline (default) or embedded
   --graphics MODE          mixed or vector_only for SVG and PDF
   --raster-dpi DPI         Local sampling density for mixed graphics
   --dpi DPI | --scale FACTOR | --output-width PX | --output-height PX
@@ -176,6 +177,7 @@ struct Publication {
     sgi_compression: Option<SgiCompression>,
     preserve_text: bool,
     matte: Option<OpaqueColor>,
+    text: Option<PdfText>,
     graphics: Option<Graphics>,
     raster_dpi: Option<f64>,
     expand_canvas: bool,
@@ -192,6 +194,7 @@ impl Publication {
                 OpaqueColor::hex(&args.text(option)?)?,
                 option,
             )?,
+            "--text" => once(&mut self.text, args.value(option)?, option)?,
             "--graphics" => once(&mut self.graphics, args.value(option)?, option)?,
             "--raster-dpi" => once(&mut self.raster_dpi, args.value(option)?, option)?,
             "--dpi" => once(
@@ -275,6 +278,9 @@ impl Publication {
         let mut format = self.device(destination)?;
         if let Some(matte) = self.matte {
             format = format.matte(matte);
+        }
+        if let Some(text) = self.text {
+            format = format.text(text);
         }
         if let Some(graphics) = self.graphics {
             format = format.graphics(graphics);

@@ -26,6 +26,7 @@ pub use page::{
     PublicationPage, PublicationPaint, PublicationPath, PublicationStroke, PublicationTile,
 };
 pub use pages::{PageSnapshot, PageSource, Pages, PdfBookmark};
+pub use pdf::PdfText;
 pub use pixels::{PixelBuffer, PixelFormat, PixelOptions, PixelTarget, RowOrder};
 #[doc(hidden)]
 pub use publication::unconfirmed_stream_write;

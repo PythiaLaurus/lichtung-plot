@@ -1,5 +1,5 @@
 //! Explicit, call-local document properties.
-use super::{ExportRegion, Format, Graphics, OpaqueColor};
+use super::{ExportRegion, Format, Graphics, OpaqueColor, PdfText};
 use crate::{data::Timestamp, Error, Result};
 
 /// Author-supplied description of one document. Unset properties stay absent.
@@ -63,6 +63,11 @@ impl Default for PdfOptions {
 }
 
 impl PdfOptions {
+    /// Select how the page's native text is published.
+    pub fn text(mut self, text: PdfText) -> Self {
+        self.0 = self.0.text(text);
+        self
+    }
     /// Attach properties to this document only.
     pub fn metadata(mut self, metadata: DocumentMetadata) -> Self {
         self.0 = self.0.metadata(metadata);

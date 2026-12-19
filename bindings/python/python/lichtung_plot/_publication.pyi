@@ -7,7 +7,7 @@ from .output import BinaryWriter, Graphics, Padding, PngCompression, Publication
 
 class _SinglePublication:
     def pdf(
-        self, path: _Path, *, metadata: DocumentMetadata | None = None,
+        self, path: _Path, *, text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
         region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, matte: OpaqueColor | Color | None = None,
@@ -26,7 +26,7 @@ class _SinglePublication:
     @overload
     def save_with(
         self, path: _Path, format: Literal["pdf"], *,
-        metadata: DocumentMetadata | None = None,
+        text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
@@ -82,7 +82,7 @@ class _SinglePublication:
     @overload
     def encode(
         self, format: Literal["pdf"], *,
-        metadata: DocumentMetadata | None = None,
+        text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
@@ -138,7 +138,7 @@ class _SinglePublication:
     @overload
     def write_to(
         self, writer: BinaryWriter, format: Literal["pdf"], *,
-        metadata: DocumentMetadata | None = None,
+        text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,

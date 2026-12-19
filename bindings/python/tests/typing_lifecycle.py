@@ -1010,8 +1010,8 @@ def owner_contract(destination: str) -> None:
     assert_type(composite.encode("pdf", raster_dpi=192), bytes)
     book = Pages([plot, output, composite, canvas])
     meta = DocumentMetadata(title="Run 12", keywords=["rain", "soil"], creation_time=Timestamp.from_unix(1))
-    assert_type(book.encode("pdf", graphics="mixed", metadata=meta), bytes)
-    assert_type(plot.pdf(destination, metadata=meta), Output)
+    assert_type(book.encode("pdf", text="outline", graphics="mixed", metadata=meta), bytes)
+    assert_type(plot.pdf(destination, text="embedded", metadata=meta), Output)
     output.encode("svg", metadata=meta)  # type: ignore[call-overload]
     assert_type(book.bookmark(0, "First").bookmark(1, Text.math("x")), Pages)
     assert_type(book.bookmarks(), tuple[PdfBookmark, ...])

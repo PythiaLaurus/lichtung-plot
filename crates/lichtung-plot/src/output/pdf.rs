@@ -1,4 +1,5 @@
 //! A direct PDF device. Geometry never passes through an f32 `Rect`.
+mod embed;
 mod metadata;
 mod outline;
 mod path;
@@ -13,11 +14,24 @@ use crate::{operation, style::BlendMode, Error, Output, Result};
 use stream::Stream;
 use writer::{Finish, Name, Pdf, Ref};
 
+/// How PDF publishes the frozen native glyphs of a page.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum PdfText {
+    /// Draw the original glyph outlines without embedding font files.
+    #[default]
+    Outline,
+    /// Show real text with the original face and Unicode mappings.
+    /// Fail if the face or the source clusters cannot be embedded faithfully.
+    Embedded,
+}
+
 const CATALOG: Ref = Ref::new(1);
 const PAGES: Ref = Ref::new(2);
 
 struct Document {
     dpi: Option<f64>,
+    fonts: Option<embed::Fonts>,
+    page_number: usize,
     pdf: Pdf,
     next: i32,
     states: HashMap<(u64, BlendMode), Ref>,
@@ -55,6 +69,8 @@ pub(super) fn encode(
     let mut doc = Document {
         pdf: Pdf::new(),
         dpi: format.local_dpi(),
+        fonts: (format.text == Some(PdfText::Embedded)).then(embed::Fonts::default),
+        page_number: 0,
         next: 3,
         states: HashMap::new(),
     };
@@ -78,6 +94,7 @@ pub(super) fn encode(
     let mut pages = Vec::with_capacity(outputs.len());
     for (index, output) in outputs.iter().enumerate() {
         operation::checkpoint()?;
+        doc.page_number = index + 1;
         pages.push(
             doc.page(output, format)
                 .map_err(|e| e.with_prefix(&format!("page {}", index + 1)))?,
@@ -85,6 +102,9 @@ pub(super) fn encode(
     }
     if let Some(root) = outline {
         doc.outline(root, bookmarks, &pages)?;
+    }
+    if let Some(fonts) = doc.fonts.take() {
+        fonts.write(&mut doc)?;
     }
     doc.pdf.pages(PAGES).kids(pages).count(total);
     if doc.pdf.len() as u64 >= 10_000_000_000 {
@@ -95,14 +115,19 @@ pub(super) fn encode(
     Ok(doc.pdf.finish().into())
 }
 
+// Content streams may allocate font references while borrowing the
+// document's font inventory. Only the counter needs to be shared.
+fn allocate(next: &mut i32) -> Result<Ref> {
+    let id = Ref::new(*next);
+    *next = next
+        .checked_add(1)
+        .ok_or_else(|| Error::Render("too many PDF objects".into()))?;
+    Ok(id)
+}
+
 impl Document {
     fn id(&mut self) -> Result<Ref> {
-        let id = Ref::new(self.next);
-        self.next = self
-            .next
-            .checked_add(1)
-            .ok_or_else(|| Error::Render("too many PDF objects".into()))?;
-        Ok(id)
+        allocate(&mut self.next)
     }
 
     fn state(&mut self, alpha: f64, blend: BlendMode) -> Result<Ref> {

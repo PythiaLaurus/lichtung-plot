@@ -1569,8 +1569,8 @@ dimensions. SVG and PDF default to mixed delivery at 300 DPI. A preview
 retained for layout does not determine the publication resolution. Changing
 the sampling of a deferred field leaves the rest of the drawing unchanged.
 
-The PDF device consumes the native paint sequence, with outlined glyphs
-and an independent graphics state for each isolated group. It keeps axial
+The PDF device consumes the native paint sequence, with outlined glyphs by
+default and an independent graphics state for each isolated group. It keeps axial
 and radial gradients as native shadings. Object-relative gradients derive
 from the unstroked bounds; user-space gradients retain the original axes.
 A colour jump uses adjacent intervals with distinct limits at a shared stop.
@@ -1599,6 +1599,29 @@ stream, or one file. An application device can inspect every occurrence
 through `PublicationJob` before `begin`. `PageInfo` offers the same point
 frame during preflight and page drawing. A device that owns only a
 borrowed current page does not accept a book, including a one-page book.
+
+### PDF text and navigation
+
+`PdfText::Outline` draws each glyph as a path. `PdfText::Embedded` emits
+visible text operators at the frozen glyph positions, with an embedded
+font program and a Unicode map. No auxiliary text layer is added.
+The same face can share a subset across pages. Font permissions apply to
+the exact face, including the selected index in a collection. If subsetting
+is forbidden, a permitted standalone TrueType face can be embedded whole.
+Unsupported faces (including variable fonts and CFF2), ambiguous cluster
+mappings, mixed-direction runs that cannot be put back in logical order,
+and assembled symbol parts fail before delivery. The diagnostic identifies
+the page and affected text. No font substitution or fallback to outlines
+is implicit.
+
+A `Pages` bookmark has a zero-based page index and an authored `Text`.
+The index selects an occurrence even if the same frozen figure appears
+more than once. The PDF outline preserves insertion order and can have
+several entries with the same destination. Its Unicode titles use the
+current logical text, including applicable mathematical descriptions.
+A bookmark does not require embedded fonts or document properties.
+A device must explicitly support bookmarks to receive a book with entries.
+Call `clear_bookmarks()` to publish a copy without the directory.
 
 ### PDF document properties
 

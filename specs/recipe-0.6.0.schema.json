@@ -13278,6 +13278,9 @@
             "region": {
               "$ref": "#/$defs/ExportRegion"
             },
+            "text": {
+              "$ref": "#/$defs/PdfText"
+            },
             "transparent": {
               "$ref": "#/$defs/bool"
             }
@@ -26708,6 +26711,12 @@
             "wrapping": false
           }
         }
+      ]
+    },
+    "PdfText": {
+      "enum": [
+        "outline",
+        "embedded"
       ]
     },
     "PlacePoint": {

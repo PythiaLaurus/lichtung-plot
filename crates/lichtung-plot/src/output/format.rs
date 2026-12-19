@@ -1,6 +1,6 @@
 //! Explicit selection of a currently implemented publication device.
 
-use super::{ExportRegion, PixelOptions, PngCompression, PngOptions, PngSizing};
+use super::{ExportRegion, PdfText, PixelOptions, PngCompression, PngOptions, PngSizing};
 use crate::style::OpaqueColor;
 use crate::{Error, Result};
 mod document;
@@ -39,6 +39,7 @@ pub enum Graphics {
 pub struct Format {
     pub(crate) encoding: Encoding,
     preserve_text: Option<bool>,
+    pub(super) text: Option<PdfText>,
     pub(super) metadata: Option<std::sync::Arc<DocumentMetadata>>,
     pub(super) graphics: Option<Graphics>,
     raster_dpi: Option<f64>,
@@ -109,6 +110,7 @@ impl Format {
         Self {
             encoding: Encoding::Svg,
             preserve_text: None,
+            text: None,
             metadata: None,
             graphics: None,
             raster_dpi: None,
@@ -132,6 +134,12 @@ impl Format {
         let mut format = Self::svg();
         format.encoding = Encoding::Png;
         format
+    }
+
+    /// Select outlines (default) or searchable PDF text with embedded fonts.
+    pub const fn text(mut self, text: PdfText) -> Self {
+        self.text = Some(text);
+        self
     }
 
     /// Supply author metadata for PDF publication.
@@ -232,6 +240,9 @@ impl Format {
 
     /// Validate compatibility of the options with the chosen native device.
     pub fn validate(&self) -> Result<()> {
+        if self.text.is_some() && self.encoding != Encoding::Pdf {
+            return Err(Error::Data("text requires PDF".into()));
+        }
         if let Some(metadata) = &self.metadata {
             if self.encoding != Encoding::Pdf {
                 return Err(Error::Data("metadata requires PDF".into()));

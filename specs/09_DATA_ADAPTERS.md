@@ -3310,6 +3310,8 @@ BMP takes `bit_depth` (24 or 32). PPM takes `encoding` (`p3` or `p6`),
 `transfer` (`bt709` or `srgb`) and `maxval` (1 through 65535).
 SGI takes `compression` (`none` or `rle`).
 
+PDF accepts `text="outline"` (default) or `text="embedded"` in
+`output.image_options`. The corresponding `composite` flag is `--text`.
 For PDF, `output.image_options.metadata` accepts optional strings `title`,
 `author`, `subject` and `creator`, an array of `keywords` and an optional
 `creation_time` using the existing exact timestamp record. These properties

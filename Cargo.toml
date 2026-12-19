@@ -34,6 +34,7 @@ num-bigint = "0.4.8"
 rustybuzz = "=0.20.1"
 sha2 = "0.10.9"
 statrs = "0.18.0"
+subsetter = { version = "0.2.6", default-features = false }
 thiserror = "2.0.20"
 ttf-parser = "=0.25.1"
 unicode-bidi = "=0.3.18"

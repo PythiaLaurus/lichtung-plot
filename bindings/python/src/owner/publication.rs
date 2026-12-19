@@ -87,6 +87,7 @@ impl<'py> Kwargs<'_, 'py> {
     fn validate_options(&self) -> PyResult<()> {
         self.validate(&[
             "preserve_text",
+            "text",
             "metadata",
             "graphics",
             "raster_dpi",
@@ -183,6 +184,9 @@ impl<'py> Kwargs<'_, 'py> {
             self.value::<String>("graphics")?.as_deref(),
             self.number("raster_dpi")?,
         )?;
+        if let Some(mode) = self.value::<String>("text")? {
+            format = format.text(mode.parse().map_err(crate::native_error)?);
+        }
         if let Some(meta) = self.get("metadata")? {
             let value = meta.extract::<PyRef<'_, crate::output::document::PyDocumentMetadata>>()?;
             format = format.metadata(value.native.clone());

@@ -42,6 +42,7 @@ pub(super) struct Stream {
 
 #[derive(Default)]
 pub(super) struct Inventory {
+    fonts: std::collections::BTreeSet<Ref>,
     states: Vec<Ref>,
     objects: Vec<Ref>,
     patterns: Vec<Ref>,
@@ -49,6 +50,12 @@ pub(super) struct Inventory {
 
 impl Inventory {
     pub(super) fn write(self, mut resources: Resources<'_>) {
+        if !self.fonts.is_empty() {
+            let mut dict = resources.fonts();
+            for id in self.fonts {
+                dict.pair(Name(format!("F{}", id.get()).as_bytes()), id);
+            }
+        }
         if !self.states.is_empty() {
             let mut dict = resources.ext_g_states();
             for (i, id) in self.states.into_iter().enumerate() {
@@ -171,6 +178,15 @@ impl Stream {
             _ => self.gradient(doc, path, paint, pass),
         }
         .map_err(|e| e.with_prefix(&format!("PDF layer {}", layer.unwrap_or("<unnamed>"))))
+    }
+
+    pub(super) fn use_font(&mut self, id: Ref, size: f64) -> Result<()> {
+        self.resources.fonts.insert(id);
+        self.content
+            .op("Tf")
+            .operand(Name(format!("F{}", id.get()).as_bytes()))
+            .operand(numbers([size])?[0]);
+        Ok(())
     }
 
     fn object(&mut self, id: Ref) {
@@ -397,14 +413,18 @@ impl Stream {
             }
             PublicationItem::GlyphRun { glyphs, paint, .. } => {
                 self.color(doc, paint, false)?;
-                for glyph in glyphs {
-                    self.content
-                        .save_state()
-                        .op("cm")
-                        .operands(numbers(glyph.transform.then(transform)?.coeffs())?);
-                    path::contours(&mut self.content, &glyph.outline)?;
-                    path::fill(&mut self.content, FillRule::NonZero);
-                    self.content.restore_state();
+                if let Some(fonts) = &mut doc.fonts {
+                    fonts.show(self, item, transform, doc.page_number, &mut doc.next)?;
+                } else {
+                    for glyph in glyphs {
+                        self.content
+                            .save_state()
+                            .op("cm")
+                            .operands(numbers(glyph.transform.then(transform)?.coeffs())?);
+                        path::contours(&mut self.content, &glyph.outline)?;
+                        path::fill(&mut self.content, FillRule::NonZero);
+                        self.content.restore_state();
+                    }
                 }
             }
             PublicationItem::Image {

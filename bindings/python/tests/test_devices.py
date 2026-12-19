@@ -300,6 +300,9 @@ def test_document_properties_are_call_local_and_preserve_keyword_boundaries(tmp_
     assert meta.creation_time == time
     out = page.pdf(tmp_path / "paper", metadata=meta)
     pdf = (tmp_path / "paper.pdf").read_bytes()
+    assert out.encode("pdf", text="outline", metadata=meta) == pdf
+    with pytest.raises(lp.DataError, match="text"):
+        out.encode("png", text="outline")
     assert pdf == out.encode("pdf", metadata=meta)
     assert b"/CreationDate (D:19691231235959Z)" in pdf
     assert b"<rdf:li>soil, water</rdf:li><rdf:li>air &amp; light</rdf:li>" in pdf

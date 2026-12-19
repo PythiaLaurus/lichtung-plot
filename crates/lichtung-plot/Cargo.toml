@@ -21,6 +21,7 @@ num-bigint.workspace = true
 rustybuzz.workspace = true
 sha2.workspace = true
 statrs.workspace = true
+subsetter.workspace = true
 thiserror.workspace = true
 ttf-parser.workspace = true
 unicode-bidi.workspace = true

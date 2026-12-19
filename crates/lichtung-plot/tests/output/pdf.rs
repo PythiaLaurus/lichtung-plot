@@ -1,4 +1,5 @@
 mod bookmarks;
+mod embedded;
 mod gradients;
 mod patterns;
 
