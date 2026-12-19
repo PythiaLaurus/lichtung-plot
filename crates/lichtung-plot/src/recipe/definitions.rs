@@ -12,9 +12,9 @@ use crate::{
 
 use super::{
     address::Address,
-    codec::{array_items, invalid, table},
+    codec::{invalid, table},
     resolve::Registry,
-    BindingRequirement, Recipe,
+    sites, BindingRequirement, Recipe,
 };
 
 pub(super) struct Expansion<'a> {
@@ -53,7 +53,7 @@ fn definition_path(name: &str) -> String {
     format!("definitions.{}", toml_edit::Key::new(name))
 }
 
-fn content_sites(item: &Item, path: &str, sites: &mut Vec<UseSite>) -> Result<()> {
+fn collect_use(item: &Item, path: &str, sites: &mut Vec<UseSite>) -> Result<()> {
     operation::check()?;
     let fields = item
         .as_table_like()
@@ -75,101 +75,8 @@ fn content_sites(item: &Item, path: &str, sites: &mut Vec<UseSite>) -> Result<()
         });
     } else if fields.contains_key("binding_map") {
         return Err(invalid(format!("{path}.binding_map requires use")));
-    } else if let Some(plot) = fields.get("plot") {
-        plot_sites(plot, &child(path, "plot"), sites)?;
-    } else if let Some(canvas) = fields.get("canvas").or_else(|| fields.get("faceted")) {
-        canvas_sites(
-            canvas,
-            &child(
-                path,
-                if fields.contains_key("canvas") {
-                    "canvas"
-                } else {
-                    "faceted"
-                },
-            ),
-            sites,
-        )?;
     }
     Ok(())
-}
-
-fn plot_sites(item: &Item, path: &str, sites: &mut Vec<UseSite>) -> Result<()> {
-    operation::check()?;
-    if let Some(components) = item.get("components") {
-        for (i, component) in array_items(components)?.enumerate() {
-            let mount = format!("{path}.components[{i}]");
-            if let Some(placement) = component.get("placement") {
-                content_sites(placement, &child(&mount, "placement"), sites)?;
-            } else if component.get("use").is_some() || component.get("binding_map").is_some() {
-                content_sites(component, &mount, sites)?;
-            }
-        }
-    }
-    if let Some(insets) = item.get("insets") {
-        list_sites(insets, &child(path, "insets"), sites)?;
-    }
-    Ok(())
-}
-
-fn list_sites(item: &Item, path: &str, sites: &mut Vec<UseSite>) -> Result<()> {
-    for (index, item) in array_items(item)?.enumerate() {
-        content_sites(item, &format!("{path}[{index}]"), sites)?;
-    }
-    Ok(())
-}
-
-fn canvas_sites(item: &Item, path: &str, sites: &mut Vec<UseSite>) -> Result<()> {
-    if let Some(panels) = item.get("panels") {
-        list_sites(panels, &child(path, "panels"), sites)?;
-    }
-    Ok(())
-}
-
-fn document_sites(document: &DocumentMut) -> Result<Vec<UseSite>> {
-    let mut sites = Vec::new();
-    if let Some(sources) = document.get("sources").and_then(Item::as_table_like) {
-        for (name, node) in sources.iter() {
-            let path = format!("sources.{}", toml_edit::Key::new(name));
-            if let Some(base) = node.get("base") {
-                content_sites(base, &child(&path, "base"), &mut sites)?;
-                if let Some(placements) = node.get("placements") {
-                    list_sites(placements, &child(&path, "placements"), &mut sites)?;
-                }
-            } else {
-                content_sites(node, &path, &mut sites)?;
-            }
-        }
-    }
-    if let Some(plot) = document.get("plot") {
-        plot_sites(plot, "plot", &mut sites)?;
-    }
-    for key in ["canvas", "faceted"] {
-        if let Some(canvas) = document.get(key) {
-            canvas_sites(canvas, key, &mut sites)?;
-        }
-    }
-    if let Some(base) = document.get("base") {
-        content_sites(base, "base", &mut sites)?;
-    }
-    if let Some(placements) = document.get("placements") {
-        list_sites(placements, "placements", &mut sites)?;
-    }
-    if let Some(steps) = document
-        .get("composition")
-        .and_then(|item| item.get("steps"))
-    {
-        for (index, step) in array_items(steps)?.enumerate() {
-            if let Some(placements) = step.get("placements") {
-                list_sites(
-                    placements,
-                    &format!("composition.steps[{index}].placements"),
-                    &mut sites,
-                )?;
-            }
-        }
-    }
-    Ok(sites)
 }
 
 fn definition_order(
@@ -380,7 +287,10 @@ pub(super) fn expand<'a>(document: &'a DocumentMut, registry: &Registry) -> Resu
         }
         table(item, &allowed).map_err(|error| error.with_prefix(&path))?;
         let mut sites = Vec::new();
-        content_sites(item, "", &mut sites).map_err(|error| error.with_prefix(&path))?;
+        sites::content(item, "", &mut |path, value| {
+            collect_use(value, path, &mut sites)
+        })
+        .map_err(|error| error.with_prefix(&path))?;
         names.insert(name, definitions.len());
         definitions.push(Definition { path, item, sites });
     }
@@ -405,7 +315,10 @@ pub(super) fn expand<'a>(document: &'a DocumentMut, registry: &Registry) -> Resu
                 .map_err(|error| error.with_prefix(&definition.path))?,
         );
     }
-    let sites = document_sites(document)?;
+    let mut sites = Vec::new();
+    sites::document(document, false, &mut |path, value| {
+        collect_use(value, path, &mut sites)
+    })?;
     let mut document = document.clone();
     expand_sites(
         document.as_item_mut(),
@@ -431,12 +344,10 @@ pub(super) fn expand<'a>(document: &'a DocumentMut, registry: &Registry) -> Resu
 }
 
 pub(super) fn rename_mappings(document: &mut DocumentMut, old: &str, new: &str) -> Result<()> {
-    let mut sites = document_sites(document)?;
-    if let Some(library) = document.get("definitions").and_then(Item::as_table_like) {
-        for (name, item) in library.iter() {
-            content_sites(item, &definition_path(name), &mut sites)?;
-        }
-    }
+    let mut sites = Vec::new();
+    sites::document(document, true, &mut |path, value| {
+        collect_use(value, path, &mut sites)
+    })?;
     for site in sites {
         let item = Address::parse(&site.path)?.item_mut(document.as_item_mut())?;
         if let Some(map) = item

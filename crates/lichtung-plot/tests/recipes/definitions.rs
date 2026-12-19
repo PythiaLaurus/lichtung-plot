@@ -240,3 +240,39 @@ at=[0,0]
     ).unwrap();
     restored.check().unwrap();
 }
+
+#[test]
+fn independent_draw_rails_follow_the_outer_recipe_on_relocation() -> lichtung_plot::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("root.toml");
+    std::fs::write(
+        &path,
+        r#"
+recipe_version="0.5.0"
+[bindings.data]
+path="obs.csv"
+[definitions.photo]
+asset="sample.svg"
+[faceted]
+layout="row"
+[faceted.map]
+rows=[{key="g",field={key="g",binding="data"}}]
+inputs={}
+[faceted.map.draw.plot]
+kind="scatter"
+input.xy={binding="data",x="x",y="y"}
+components=[{side="right",use="photo"},{placement={asset="sample.svg",at=[10,20]}}]
+"#,
+    )?;
+    let recipe = Recipe::read(&path)?;
+    let moved = dir.path().join("copy");
+    std::fs::create_dir(&moved)?;
+    let saved = moved.join("page.toml");
+    recipe.write(&saved)?;
+    let copy = Recipe::read(saved)?;
+    std::fs::write(dir.path().join("obs.csv"), "g,x,y\nA,2,3\nA,1,5\n")?;
+    std::fs::write(dir.path().join("sample.svg"),
+        "<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'><rect width='4' height='4'/></svg>")?;
+    copy.check()?;
+    Ok(())
+}

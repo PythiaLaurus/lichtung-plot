@@ -23,6 +23,7 @@ mod readers;
 pub(crate) mod resolve;
 mod run;
 pub(crate) mod schema;
+mod sites;
 mod source;
 pub(crate) mod style;
 pub(crate) mod table;

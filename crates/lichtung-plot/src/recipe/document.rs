@@ -625,68 +625,6 @@ fn rebase_asset_string(asset: &mut Item, base: &Path) -> Result<()> {
     Ok(())
 }
 
-fn rebase_plot_assets(item: &mut Item, base: &Path) -> Result<()> {
-    let Some(fields) = item.as_table_like_mut() else {
-        return Ok(());
-    };
-    if let Some(items) = fields.get_mut("components") {
-        for i in 0..array_count(items)? {
-            crate::operation::check()?;
-            let rail = &mut items[i];
-            if let Some(placement) = rail
-                .as_table_like_mut()
-                .and_then(|r| r.get_mut("placement"))
-            {
-                rebase_content_assets(placement, base)?;
-            } else {
-                rebase_content_assets(rail, base)?;
-            }
-        }
-    }
-    if let Some(insets) = fields.get_mut("insets") {
-        rebase_placement_assets(insets, base)?;
-    }
-    Ok(())
-}
-
-fn rebase_content_assets(item: &mut Item, base: &Path) -> Result<()> {
-    let fields = item
-        .as_table_like_mut()
-        .ok_or_else(|| invalid("expected a content declaration"))?;
-    if let Some(asset) = fields.get_mut("asset") {
-        rebase_asset_string(asset, base)?;
-    }
-    if let Some(plot) = fields.get_mut("plot") {
-        rebase_plot_assets(plot, base)?;
-    }
-    for name in ["canvas", "faceted"] {
-        if let Some(owner) = fields.get_mut(name) {
-            rebase_panel_assets(owner, base)?;
-        }
-    }
-    Ok(())
-}
-
-fn rebase_placement_assets(items: &mut Item, base: &Path) -> Result<()> {
-    for index in 0..array_count(items)? {
-        let item = items
-            .get_mut(index)
-            .ok_or_else(|| invalid("invalid ordered content declaration"))?;
-        rebase_content_assets(item, base)?;
-    }
-    Ok(())
-}
-
-fn rebase_panel_assets(item: &mut Item, base: &Path) -> Result<()> {
-    if let Some(panels) = item
-        .as_table_like_mut()
-        .and_then(|fields| fields.get_mut("panels"))
-    {
-        rebase_placement_assets(panels, base)?;
-    }
-    Ok(())
-}
-
 // Visit inline graphics in the validated declarations, including unused
 // definitions. Legend symbols occur in both standalone guides and nested
 // content edits. Only a symbol part of kind "image" owns an asset path.
@@ -751,60 +689,15 @@ fn rebase_document_assets(document: &mut DocumentMut, base: &Path) -> Result<()>
     if let Some(output) = document.get_mut("output") {
         super::run::rebase_output(output, base)?;
     }
-    if let Some(plot) = document.get_mut("plot") {
-        rebase_plot_assets(plot, base)?;
-    }
-    if let Some(library) = document
-        .get_mut("definitions")
-        .and_then(Item::as_table_like_mut)
-    {
-        for (_, definition) in library.iter_mut() {
-            rebase_content_assets(definition, base)?;
+    let mut assets = Vec::new();
+    super::sites::document(document, true, &mut |path, item| {
+        if item.get("asset").is_some_and(Item::is_str) {
+            assets.push(Address::parse(&format!("{path}.asset"))?);
         }
-    }
-    if let Some(sources) = document
-        .get_mut("sources")
-        .and_then(Item::as_table_like_mut)
-    {
-        for (_, node) in sources.iter_mut() {
-            if let Some(source) = node.as_table_like_mut().and_then(|n| n.get_mut("base")) {
-                rebase_content_assets(source, base)?;
-                if let Some(placements) = node
-                    .as_table_like_mut()
-                    .and_then(|n| n.get_mut("placements"))
-                {
-                    rebase_placement_assets(placements, base)?;
-                }
-            } else {
-                rebase_content_assets(node, base)?;
-            }
-        }
-    }
-    for name in ["canvas", "faceted"] {
-        if let Some(root) = document.get_mut(name) {
-            rebase_panel_assets(root, base)?;
-        }
-    }
-    if let Some(source) = document.get_mut("base") {
-        rebase_content_assets(source, base)?;
-    }
-    if let Some(placements) = document.get_mut("placements") {
-        rebase_placement_assets(placements, base)?;
-    }
-    if let Some(steps) = document
-        .get_mut("composition")
-        .and_then(Item::as_table_like_mut)
-        .and_then(|fields| fields.get_mut("steps"))
-    {
-        for index in 0..array_count(steps)? {
-            let step = steps
-                .get_mut(index)
-                .and_then(Item::as_table_like_mut)
-                .ok_or_else(|| invalid("invalid composition step"))?;
-            if let Some(placements) = step.get_mut("placements") {
-                rebase_placement_assets(placements, base)?;
-            }
-        }
+        Ok(())
+    })?;
+    for address in assets {
+        rebase_asset_string(address.item_mut(document.as_item_mut())?, base)?;
     }
     Ok(())
 }
