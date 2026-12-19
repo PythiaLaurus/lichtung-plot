@@ -3179,6 +3179,40 @@
         "400"
       ]
     },
+    "AxisMeasurementReferences": {
+      "additionalProperties": false,
+      "properties": {
+        "breaks": {
+          "$ref": "#/$defs/ScientificUnit"
+        },
+        "breaks_equivalency": {
+          "$ref": "#/$defs/Equivalency"
+        },
+        "generation": {
+          "$ref": "#/$defs/ScientificUnit"
+        },
+        "generation_equivalency": {
+          "$ref": "#/$defs/Equivalency"
+        },
+        "lower": {
+          "$ref": "#/$defs/ScientificUnit"
+        },
+        "ticks": {
+          "$ref": "#/$defs/ScientificUnit"
+        },
+        "ticks_equivalency": {
+          "$ref": "#/$defs/Equivalency"
+        },
+        "upper": {
+          "$ref": "#/$defs/ScientificUnit"
+        },
+        "window_equivalency": {
+          "$ref": "#/$defs/Equivalency"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
     "AxisOrder": {
       "enum": [
         "direct",
@@ -3370,70 +3404,90 @@
       "properties": {
         "x": {
           "items": {
-            "oneOf": [
+            "anyOf": [
               {
-                "$ref": "#/$defs/f64"
-              },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "date": {
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "date"
-                ],
-                "type": "object"
-              },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "fold": {
-                    "$ref": "#/$defs/Option_u32"
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/f64"
                   },
-                  "offset_seconds": {
-                    "$ref": "#/$defs/Option_i32"
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "date": {
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "date"
+                    ],
+                    "type": "object"
                   },
-                  "timestamp": {
-                    "$ref": "#/$defs/String"
-                  },
-                  "timezone": {
-                    "anyOf": [
-                      {
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "fold": {
+                        "$ref": "#/$defs/Option_u32"
+                      },
+                      "offset_seconds": {
+                        "$ref": "#/$defs/Option_i32"
+                      },
+                      "timestamp": {
                         "$ref": "#/$defs/String"
                       },
-                      {
-                        "additionalProperties": false,
-                        "properties": {
-                          "offset_seconds": {
-                            "$ref": "#/$defs/i32"
+                      "timezone": {
+                        "anyOf": [
+                          {
+                            "$ref": "#/$defs/String"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "offset_seconds": {
+                                "$ref": "#/$defs/i32"
+                              }
+                            },
+                            "required": [
+                              "offset_seconds"
+                            ],
+                            "type": "object"
                           }
-                        },
-                        "required": [
-                          "offset_seconds"
-                        ],
-                        "type": "object"
+                        ]
                       }
-                    ]
+                    },
+                    "required": [
+                      "timestamp"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "duration_ns": {
+                        "pattern": "^-?[0-9]+$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "duration_ns"
+                    ],
+                    "type": "object"
                   }
-                },
-                "required": [
-                  "timestamp"
-                ],
-                "type": "object"
+                ]
               },
               {
                 "additionalProperties": false,
                 "properties": {
-                  "duration_ns": {
-                    "pattern": "^-?[0-9]+$",
-                    "type": "string"
+                  "unit": {
+                    "$ref": "#/$defs/ScientificUnit"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/f64"
                   }
                 },
                 "required": [
-                  "duration_ns"
+                  "value",
+                  "unit"
                 ],
                 "type": "object"
               }
@@ -3445,70 +3499,90 @@
         },
         "y": {
           "items": {
-            "oneOf": [
+            "anyOf": [
               {
-                "$ref": "#/$defs/f64"
-              },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "date": {
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "date"
-                ],
-                "type": "object"
-              },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "fold": {
-                    "$ref": "#/$defs/Option_u32"
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/f64"
                   },
-                  "offset_seconds": {
-                    "$ref": "#/$defs/Option_i32"
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "date": {
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "date"
+                    ],
+                    "type": "object"
                   },
-                  "timestamp": {
-                    "$ref": "#/$defs/String"
-                  },
-                  "timezone": {
-                    "anyOf": [
-                      {
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "fold": {
+                        "$ref": "#/$defs/Option_u32"
+                      },
+                      "offset_seconds": {
+                        "$ref": "#/$defs/Option_i32"
+                      },
+                      "timestamp": {
                         "$ref": "#/$defs/String"
                       },
-                      {
-                        "additionalProperties": false,
-                        "properties": {
-                          "offset_seconds": {
-                            "$ref": "#/$defs/i32"
+                      "timezone": {
+                        "anyOf": [
+                          {
+                            "$ref": "#/$defs/String"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "offset_seconds": {
+                                "$ref": "#/$defs/i32"
+                              }
+                            },
+                            "required": [
+                              "offset_seconds"
+                            ],
+                            "type": "object"
                           }
-                        },
-                        "required": [
-                          "offset_seconds"
-                        ],
-                        "type": "object"
+                        ]
                       }
-                    ]
+                    },
+                    "required": [
+                      "timestamp"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "duration_ns": {
+                        "pattern": "^-?[0-9]+$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "duration_ns"
+                    ],
+                    "type": "object"
                   }
-                },
-                "required": [
-                  "timestamp"
-                ],
-                "type": "object"
+                ]
               },
               {
                 "additionalProperties": false,
                 "properties": {
-                  "duration_ns": {
-                    "pattern": "^-?[0-9]+$",
-                    "type": "string"
+                  "unit": {
+                    "$ref": "#/$defs/ScientificUnit"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/f64"
                   }
                 },
                 "required": [
-                  "duration_ns"
+                  "value",
+                  "unit"
                 ],
                 "type": "object"
               }
@@ -11658,6 +11732,14 @@
         "symbol"
       ],
       "type": "object"
+    },
+    "Equivalency": {
+      "enum": [
+        "spectral",
+        "period_frequency",
+        "frequency_angular_frequency",
+        "mass_energy"
+      ]
     },
     "ErrorBar": {
       "oneOf": [
@@ -30631,6 +30713,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -30669,6 +30754,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -30743,6 +30831,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -31052,6 +31146,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -31090,6 +31187,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -31164,6 +31264,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -31811,6 +31917,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -31849,6 +31958,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -31923,6 +32035,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -32232,6 +32350,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -32270,6 +32391,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -32344,6 +32468,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -32896,6 +33026,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -32934,6 +33067,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -33008,6 +33144,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -33317,6 +33459,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -33355,6 +33500,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -33429,6 +33577,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -33891,6 +34045,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -33929,6 +34086,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -34003,6 +34163,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -34312,6 +34478,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -34350,6 +34519,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -34424,6 +34596,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -34884,6 +35062,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -34922,6 +35103,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -34996,6 +35180,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -35478,6 +35668,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -35516,6 +35709,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -35590,6 +35786,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -35899,6 +36101,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -35937,6 +36142,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -36011,6 +36219,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -36662,6 +36876,9 @@
                         "category_labels": {
                           "$ref": "#/$defs/CategoryLabelSelection"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -36700,6 +36917,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -36774,6 +36994,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -37083,6 +37309,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -37121,6 +37350,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -37195,6 +37427,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -37745,6 +37983,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -37783,6 +38024,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -37857,6 +38101,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -38166,6 +38416,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -38204,6 +38457,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -38278,6 +38534,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -38835,6 +39097,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -38873,6 +39138,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -38947,6 +39215,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -39432,6 +39706,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -39470,6 +39747,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -39544,6 +39824,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -40061,6 +40347,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -40099,6 +40388,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -40173,6 +40465,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -40667,6 +40965,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -40705,6 +41006,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -40779,6 +41083,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -41486,6 +41796,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -41524,6 +41837,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -41598,6 +41914,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -42106,6 +42428,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -42144,6 +42469,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -42218,6 +42546,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -42753,6 +43087,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -42791,6 +43128,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -42865,6 +43205,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -43331,6 +43677,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -43369,6 +43718,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -43443,6 +43795,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -43924,6 +44282,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -43962,6 +44323,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -44036,6 +44400,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -44561,6 +44931,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -44599,6 +44972,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -44673,6 +45049,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -45198,6 +45580,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -45236,6 +45621,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -45310,6 +45698,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -46010,6 +46404,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -46048,6 +46445,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -46122,6 +46522,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -46431,6 +46837,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -46469,6 +46878,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -46543,6 +46955,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -47009,6 +47427,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -47047,6 +47468,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -47121,6 +47545,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -47430,6 +47860,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -47468,6 +47901,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -47542,6 +47978,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -48217,6 +48659,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -48255,6 +48700,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -48329,6 +48777,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -48830,6 +49284,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -48868,6 +49325,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -48942,6 +49402,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -49411,6 +49877,9 @@
                         "category_labels": {
                           "$ref": "#/$defs/CategoryLabelSelection"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -49449,6 +49918,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -49523,6 +49995,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -49835,6 +50313,9 @@
                         "category_labels": {
                           "$ref": "#/$defs/CategoryLabelSelection"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -49873,6 +50354,9 @@
                             }
                           },
                           "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
                         },
                         "reversed": {
                           "$ref": "#/$defs/bool"
@@ -49947,6 +50431,12 @@
                               "type": "object"
                             }
                           ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
                         },
                         "ticks": {
                           "items": {
@@ -51295,6 +51785,9 @@
                 "category_labels": {
                   "$ref": "#/$defs/CategoryLabelSelection"
                 },
+                "equivalency": {
+                  "$ref": "#/$defs/Equivalency"
+                },
                 "format": {
                   "$ref": "#/$defs/NumericFormat"
                 },
@@ -51333,6 +51826,9 @@
                     }
                   },
                   "type": "object"
+                },
+                "references": {
+                  "$ref": "#/$defs/AxisMeasurementReferences"
                 },
                 "reversed": {
                   "$ref": "#/$defs/bool"
@@ -51407,6 +51903,12 @@
                       "type": "object"
                     }
                   ]
+                },
+                "source_unit": {
+                  "$ref": "#/$defs/ScientificUnit"
+                },
+                "target_unit": {
+                  "$ref": "#/$defs/UnitTarget"
                 },
                 "ticks": {
                   "items": {
@@ -51719,6 +52221,9 @@
                 "category_labels": {
                   "$ref": "#/$defs/CategoryLabelSelection"
                 },
+                "equivalency": {
+                  "$ref": "#/$defs/Equivalency"
+                },
                 "format": {
                   "$ref": "#/$defs/NumericFormat"
                 },
@@ -51757,6 +52262,9 @@
                     }
                   },
                   "type": "object"
+                },
+                "references": {
+                  "$ref": "#/$defs/AxisMeasurementReferences"
                 },
                 "reversed": {
                   "$ref": "#/$defs/bool"
@@ -51831,6 +52339,12 @@
                       "type": "object"
                     }
                   ]
+                },
+                "source_unit": {
+                  "$ref": "#/$defs/ScientificUnit"
+                },
+                "target_unit": {
+                  "$ref": "#/$defs/UnitTarget"
                 },
                 "ticks": {
                   "items": {
@@ -67719,6 +68233,109 @@
       ],
       "type": "object"
     },
+    "ScientificUnit": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/String"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "expression": {
+              "$ref": "#/$defs/String"
+            },
+            "kind": {
+              "enum": [
+                "ordinary",
+                "temperature",
+                "temperature_difference",
+                "frequency",
+                "activity",
+                "energy",
+                "torque",
+                "absorbed_dose",
+                "equivalent_dose",
+                "power",
+                "apparent_power"
+              ]
+            },
+            "scope": {
+              "additionalProperties": false,
+              "properties": {
+                "definitions": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "aliases": {
+                        "$ref": "#/$defs/Vec_String"
+                      },
+                      "expression": {
+                        "$ref": "#/$defs/String"
+                      },
+                      "kind": {
+                        "enum": [
+                          "ordinary",
+                          "temperature",
+                          "temperature_difference",
+                          "frequency",
+                          "activity",
+                          "energy",
+                          "torque",
+                          "absorbed_dose",
+                          "equivalent_dose",
+                          "power",
+                          "apparent_power"
+                        ]
+                      },
+                      "magnitude_bits": {
+                        "maximum": 9218868437227405311,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "$ref": "#/$defs/String"
+                      },
+                      "prefixes": {
+                        "$ref": "#/$defs/bool"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "aliases",
+                      "prefixes",
+                      "magnitude_bits",
+                      "expression"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "profile": {
+                  "$ref": "#/$defs/String"
+                }
+              },
+              "required": [
+                "profile",
+                "definitions"
+              ],
+              "type": "object"
+            },
+            "syntax": {
+              "enum": [
+                "scientific",
+                "ucum"
+              ]
+            }
+          },
+          "required": [
+            "expression",
+            "syntax",
+            "scope"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "SequentialGradient": {
       "additionalProperties": false,
       "allOf": [
@@ -72017,6 +72634,28 @@
       },
       "required": [],
       "type": "object"
+    },
+    "UnitTarget": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ScientificUnit"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "automatic": {
+              "enum": [
+                "visible",
+                "training"
+              ]
+            }
+          },
+          "required": [
+            "automatic"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "ValueScope": {
       "enum": [

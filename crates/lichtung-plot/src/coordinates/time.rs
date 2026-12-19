@@ -169,9 +169,24 @@ impl AxisValue {
 
 /// One typed endpoint for an explicit axis window.
 #[derive(Debug, Clone, PartialEq)]
-pub struct AxisBound(pub(crate) AxisValue);
+pub struct AxisBound(pub(crate) AxisValue, pub(crate) Option<crate::units::Unit>);
+
+impl From<crate::units::Quantity> for AxisBound {
+    fn from(value: crate::units::Quantity) -> Self {
+        Self(
+            AxisValue::Numeric(value.value()),
+            Some(value.unit().clone()),
+        )
+    }
+}
 
 impl AxisBound {
+    /// Explicit physical reference of a quantity endpoint, before axis resolution.
+    #[must_use]
+    pub fn unit(&self) -> Option<&crate::units::Unit> {
+        self.1.as_ref()
+    }
+
     /// Inspect the underlying typed coordinate value.
     #[must_use]
     pub const fn value(&self) -> &AxisValue {
@@ -181,37 +196,38 @@ impl AxisBound {
 
 impl From<f64> for AxisBound {
     fn from(value: f64) -> Self {
-        Self(AxisValue::Numeric(value))
+        Self(AxisValue::Numeric(value), None)
     }
 }
 
 impl From<Date> for AxisBound {
     fn from(value: Date) -> Self {
-        Self(AxisValue::Date(value))
+        Self(AxisValue::Date(value), None)
     }
 }
 
 impl From<Timestamp> for AxisBound {
     fn from(value: Timestamp) -> Self {
-        Self(AxisValue::Instant(value))
+        Self(AxisValue::Instant(value), None)
     }
 }
 
 impl From<Duration> for AxisBound {
     fn from(value: Duration) -> Self {
-        Self(AxisValue::Duration(value))
+        Self(AxisValue::Duration(value), None)
     }
 }
 
 impl From<AxisValue> for AxisBound {
     fn from(value: AxisValue) -> Self {
-        Self(value)
+        Self(value, None)
     }
 }
 
 /// Validated strictly ascending explicit axis window.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AxisWindow {
+    pub(crate) references: [Option<crate::units::Unit>; 2],
     pub(crate) lower: AxisValue,
     pub(crate) upper: AxisValue,
 }
@@ -234,6 +250,7 @@ impl AxisWindow {
             ));
         }
         Ok(Self {
+            references: [None, None],
             lower: AxisValue::Numeric(lower),
             upper: AxisValue::Numeric(upper),
         })
@@ -247,6 +264,7 @@ impl AxisWindow {
             ));
         }
         Ok(Self {
+            references: [None, None],
             lower: AxisValue::Date(lower),
             upper: AxisValue::Date(upper),
         })
@@ -265,6 +283,7 @@ impl AxisWindow {
             ));
         }
         Ok(Self {
+            references: [None, None],
             lower: AxisValue::Instant(lower),
             upper: AxisValue::Instant(upper),
         })
@@ -283,6 +302,7 @@ impl AxisWindow {
             ));
         }
         Ok(Self {
+            references: [None, None],
             lower: AxisValue::Duration(lower),
             upper: AxisValue::Duration(upper),
         })
@@ -290,6 +310,24 @@ impl AxisWindow {
 
     /// Construct a strictly ascending window from two typed bounds of the same kind.
     pub fn from_bounds(lower: AxisBound, upper: AxisBound) -> Result<Self> {
+        match (&lower.1, &upper.1) {
+            (Some(lo), Some(hi)) => {
+                let a = lower.0.as_numeric().expect("quantity bound");
+                let b = upper.0.as_numeric().expect("quantity bound");
+                Self::numeric(a, hi.converter_to(lo)?.convert(b)?)?;
+                return Ok(Self {
+                    lower: lower.0,
+                    upper: upper.0,
+                    references: [lower.1, upper.1],
+                });
+            }
+            (None, None) => {}
+            _ => {
+                return Err(Error::Data(
+                    "a standalone physical window needs a unit on each endpoint".into(),
+                ))
+            }
+        }
         match (lower.0, upper.0) {
             (AxisValue::Numeric(a), AxisValue::Numeric(b)) => Self::numeric(a, b),
             (AxisValue::Date(a), AxisValue::Date(b)) => Self::dates(a, b),
@@ -304,6 +342,18 @@ impl AxisWindow {
                 .into(),
             )),
         }
+    }
+
+    /// Physical references of the original endpoints. Numeric and temporal
+    /// windows without explicit quantities have no associated unit.
+    #[must_use]
+    pub fn units(&self) -> [Option<&crate::units::Unit>; 2] {
+        self.references.each_ref().map(Option::as_ref)
+    }
+
+    pub(crate) fn into_bounds(self) -> [AxisBound; 2] {
+        let [lower, upper] = self.references;
+        [AxisBound(self.lower, lower), AxisBound(self.upper, upper)]
     }
 
     /// Lower endpoint of the window.

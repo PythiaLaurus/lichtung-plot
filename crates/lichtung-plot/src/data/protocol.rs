@@ -65,6 +65,7 @@ pub(crate) enum DomainSlot {
     RaincloudDensity,
     RaincloudPoints,
     Alpha(DataRole),
+    Variable(DataRole, usize),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -268,6 +269,7 @@ pub struct DataComponentInfo {
     nullable: bool,
     has_nulls: bool,
     relation: Option<SourceRelation>,
+    unit: Option<Arc<crate::units::Unit>>,
 }
 
 impl DataComponentInfo {
@@ -294,6 +296,7 @@ impl DataComponentInfo {
             shape: Arc::from([length]),
             nullable,
             has_nulls,
+            unit: None,
             relation: Some(SourceRelation {
                 source: source.clone(),
                 field: field.cloned(),
@@ -302,8 +305,13 @@ impl DataComponentInfo {
         }
     }
 
+    /// Original scientific unit of this field, if supplied.
+    pub fn unit(&self) -> Option<&crate::units::Unit> {
+        self.unit.as_deref()
+    }
+
     pub(crate) fn numeric(path: Vec<ComponentPathPart>, values: &NumericValues) -> Self {
-        Self::vector(
+        let mut info = Self::vector(
             path,
             Some(values.name()),
             DataValueType::Numeric,
@@ -312,7 +320,9 @@ impl DataComponentInfo {
             values.len(),
             true,
             values.has_nulls(),
-        )
+        );
+        info.unit = values.get_unit().cloned().map(Arc::new);
+        info
     }
 
     pub(crate) fn text_values(values: &super::TextValues) -> Self {
@@ -506,6 +516,7 @@ impl DataComponentInfo {
                 nullable: false,
                 has_nulls: false,
                 relation: None,
+                unit: None,
             },
             _ => return Err(Error::Render("unsupported scientific field payload".into())),
         };
@@ -819,6 +830,17 @@ pub struct DataRoleInfo {
 }
 
 impl DataRoleInfo {
+    /// Original unit of a single numeric vector. A composite role exposes
+    /// its individual units through its domains and variables.
+    pub fn unit(&self) -> Option<&crate::units::Unit> {
+        if let [domain] = self.domains.as_ref() {
+            if let [field] = domain.components() {
+                return field.unit();
+            }
+        }
+        None
+    }
+
     /// Actual role and binding identity.
     pub fn reference(&self) -> &DataRoleRef {
         &self.reference

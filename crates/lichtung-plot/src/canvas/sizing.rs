@@ -525,14 +525,8 @@ pub(super) fn axis_inputs(
     let topology = root.canvas_topology().domains();
     let slot = registered.scope.id.slot;
     let mut grouped = false;
-    if let Some(&group_index) = topology.x_group_index_by_slot.get(&slot) {
-        let cached = topology.x_group_domains.lock().map_err(|_| {
-            Error::Render("Canvas shared x domain cache synchronization failed".into())
-        })?;
-        let shared = cached
-            .get(group_index)
-            .ok_or_else(|| Error::Render("Canvas shared x domain cache is missing".into()))?
-            .unwrap_or(base[0]);
+    if topology.x_group_index_by_slot.contains_key(&slot) {
+        let shared = topology.extent(registered, 0)?;
         if source.kind() == crate::plots::PlotKind::Forest
             && source.axis_scale_spec() == crate::coordinates::AxisScale::Log10
         {
@@ -554,14 +548,8 @@ pub(super) fn axis_inputs(
         }
     }
     let mut grouped_y = false;
-    if let Some(&group_index) = topology.y_group_index_by_slot.get(&slot) {
-        let cached = topology.y_group_domains.lock().map_err(|_| {
-            Error::Render("Canvas shared y domain cache synchronization failed".into())
-        })?;
-        let shared = cached
-            .get(group_index)
-            .ok_or_else(|| Error::Render("Canvas shared y domain cache is missing".into()))?
-            .unwrap_or(base[1]);
+    if topology.y_group_index_by_slot.contains_key(&slot) {
+        let shared = topology.extent(registered, 1)?;
         ranges[1] = shared;
         provenance[1] = registered.axes.sources()[1].base_provenance;
         grouped_y = true;

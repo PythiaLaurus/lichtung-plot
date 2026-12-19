@@ -17,6 +17,14 @@ pub struct NamedNumericValues {
     pub values: NumericValues,
 }
 
+impl NamedNumericValues {
+    /// Unit of this original variable, independent of the other columns.
+    #[must_use]
+    pub fn get_unit(&self) -> Option<&crate::units::Unit> {
+        self.values.get_unit()
+    }
+}
+
 /// One immutable directory. X is the leading slice, Y references the same
 /// slots (possibly reordered) and appends only previously unseen variables.
 #[derive(Debug)]

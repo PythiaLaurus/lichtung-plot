@@ -5,8 +5,8 @@ use crate::{style::LinePattern, Error, NumericValues};
 /// Explicit drawable lower and upper bounds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bounds {
-    lower: NumericValues,
-    upper: NumericValues,
+    pub(crate) lower: NumericValues,
+    pub(crate) upper: NumericValues,
 }
 
 impl Bounds {
@@ -32,8 +32,8 @@ impl Bounds {
 /// Closed owned input for a model-coefficient plot.
 #[derive(Debug, Clone)]
 pub struct CoefficientInput {
-    values: NumericValues,
-    bounds: Option<Bounds>,
+    pub(crate) values: NumericValues,
+    pub(crate) bounds: Option<Bounds>,
 }
 
 impl CoefficientInput {

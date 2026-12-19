@@ -26,6 +26,7 @@ mod text;
 pub(crate) mod text_owners;
 mod theme;
 mod track;
+pub(crate) mod units;
 
 pub(crate) use alpha::{PyAlphaEncoding, PyAlphaMapping};
 pub(crate) use guides::{
@@ -145,5 +146,6 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     results::register(m)?;
     position::register(m)?;
     track::register(m)?;
+    units::register(m)?;
     table::register(m)
 }

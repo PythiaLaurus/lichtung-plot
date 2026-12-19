@@ -33,6 +33,7 @@ mod template;
 pub(crate) mod text;
 pub(crate) mod theme;
 pub(crate) mod tracks;
+pub(crate) mod units;
 
 use std::path::{Path, PathBuf};
 

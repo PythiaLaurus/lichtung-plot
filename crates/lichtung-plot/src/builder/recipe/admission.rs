@@ -343,6 +343,10 @@ fn axis_permissions(kind: PlotKind, index: usize) -> [(bool, &'static [&'static 
         (
             numeric,
             &[
+                "source_unit",
+                "target_unit",
+                "equivalency",
+                "references",
                 "window",
                 "ticks",
                 "generation",

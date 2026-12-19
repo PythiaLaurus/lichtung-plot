@@ -95,6 +95,8 @@ fn plan_scene_captured(
 ) -> Result<PlannedSceneCapture, Error> {
     // Preflight and layout readback enter here too, including callback reentry.
     RenderStack::NativeRoot.check()?;
+    let measurements = super::root::MeasurementRoot::prepare(source)?;
+    let source = measurements.source();
     let mut results = std::sync::Arc::from([]);
     let (frozen, collector, drawn) = crate::layout::kernel::plan_root_with_shared_builds(
         source.request(),
