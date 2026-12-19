@@ -7,6 +7,15 @@
 //!
 //! Named levels such as `dBm`, `dBW` and `dBV` include their
 //! physical references. For `dB` and `Np` ratios choose [`LogKind`] explicitly.
+//! `dB_SPL_20uPa` and `dB_SPL_1uPa` select RMS sound pressure references.
+//! Use [`Unit::log_level`] to supply another positive RMS pressure.
+//!
+//! ```
+//! use lichtung_plot::units::{LogKind, Quantity, Unit};
+//! let level = Unit::log_level("SPL", Quantity::new(5., "µPa")?, LogKind::RmsSoundPressure)?;
+//! assert_eq!(Quantity::new(50., "µPa")?.to(level)?.value(), 20.);
+//! # Ok::<(), lichtung_plot::Error>(())
+//! ```
 //! Use [`Converter::convert_density`] for a continuous density and
 //! [`Converter::convert_bin_density`] for a finite bin.
 //!
