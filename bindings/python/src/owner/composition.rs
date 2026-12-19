@@ -1043,6 +1043,28 @@ impl PyComposite {
         drop(dropped);
     }
 
+    /// Save a single PGF picture.
+    #[pyo3(signature=(path, **kwargs))]
+    fn pgf(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
+    ) -> PyResult<PyOutput> {
+        let format = pyo3::types::PyString::new(slf.py(), "pgf");
+        crate::owner::publication::save_with(slf.as_any(), path, format.as_any(), kwargs)
+    }
+
+    /// Save a PGF picture and its resources in one ZIP.
+    #[pyo3(signature=(path, **kwargs))]
+    fn pgf_bundle(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
+    ) -> PyResult<PyOutput> {
+        let format = pyo3::types::PyString::new(slf.py(), "pgf_bundle");
+        crate::owner::publication::save_with(slf.as_any(), path, format.as_any(), kwargs)
+    }
+
     #[pyo3(signature=(path, **kwargs))]
     fn ps(
         slf: &Bound<'_, Self>,

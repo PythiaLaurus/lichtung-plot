@@ -203,9 +203,8 @@ pub(crate) fn allocate_rgba8_buffer(width: usize, height: usize) -> Result<(u32,
     Ok((w32, h32, buf))
 }
 
-/// Encode straight RGBA8 pixels directly to a PNG `data:image/png;base64,...` URI with
-/// cooperative cancellation checkpoints and without redundant full-row re-decoding.
-pub(crate) fn encode_rgba8_png_data_uri(width: u32, height: u32, rgba: &[u8]) -> Result<String> {
+/// Encode straight RGBA8 pixels with cooperative cancellation between rows.
+pub(crate) fn encode_rgba8_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>> {
     use std::io::Write as _;
 
     crate::scene::validate_png_target_dimensions(width, height)?;
@@ -244,6 +243,11 @@ pub(crate) fn encode_rgba8_png_data_uri(width: u32, height: u32, rgba: &[u8]) ->
             .map_err(|e| Error::Render(format!("finish pixel image PNG: {e}").into()))?;
     }
     crate::operation::checkpoint()?;
+    Ok(png_bytes)
+}
+
+pub(crate) fn encode_rgba8_png_data_uri(width: u32, height: u32, rgba: &[u8]) -> Result<String> {
+    let png_bytes = encode_rgba8_png(width, height, rgba)?;
     let encoded_len = png_bytes.len().div_ceil(3).saturating_mul(4);
     let prefix = "data:image/png;base64,";
     let mut uri = String::new();

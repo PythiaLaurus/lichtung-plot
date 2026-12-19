@@ -715,3 +715,5 @@ fn pictex_pages_recipe_uses_device_name_and_tex_inference() -> Result<()> {
     assert_eq!(Format::decode(&explicit, None)?, expected);
     Ok(())
 }
+
+mod pgf;

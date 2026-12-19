@@ -1261,6 +1261,28 @@ If your program needs an array of pixels, `out.pixels()` provides the
 dimensions and a read-only view. `out.encode("rgba")` gives just the
 top-down RGBA bytes for a consumer that already knows the dimensions.
 
+### Include a figure in a LaTeX paper
+
+```python
+from lichtung_plot import line
+
+out = line(x=[0, 1, 2], y=[1, 4, 2]).render()
+out.pgf("response", graphics="vector_only")
+out.pgf_bundle("submission.zip", text="document", raster_dpi=192)
+```
+
+Load `pgf` and `graphicx` in the paper and use `\input{response.pgf}`.
+The default `text="outline"` preserves the frozen glyphs. Select
+`text="document"` to use the paper's fonts at the saved positions.
+Their metrics can differ. Ordinary labels such as `yield_%` are literal.
+
+If a figure needs image files, choose `pgf_bundle` and unpack the entire
+ZIP beside the paper. Use `\input{figure.pgf}` from that directory so
+the relative resource paths resolve. `out.encode("pgf_bundle")` returns
+the complete ZIP; `out.write_to(stream, "pgf_bundle")` sends it to a binary
+writer. Neither method creates other files. Local sampling defaults to
+300 DPI in mixed mode. Omit `raster_dpi` for `graphics="vector_only"`.
+
 ### Describe a PDF in a document library
 
 Use `DocumentMetadata` to give the file a searchable title and author.

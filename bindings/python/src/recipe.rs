@@ -444,17 +444,12 @@ impl PyRecipe {
                 let path = path.ok_or_else(|| {
                     crate::data_error("image or pages action requires an output destination")
                 })?;
-                let inferred;
                 let device = if let Some(device) = device {
                     device
                 } else {
-                    inferred = lichtung_plot::output::Format::from_path(&path)
-                        .map_err(crate::native_error)?;
-                    if inferred.suffix() == ".tex" {
-                        "pictex"
-                    } else {
-                        inferred.suffix().trim_start_matches('.')
-                    }
+                    lichtung_plot::output::Format::from_path(&path)
+                        .map_err(crate::native_error)?
+                        .name()
                 };
                 let format = crate::owner::publication::declared_format(device, kwargs)?;
                 if action == RunAction::Pages {

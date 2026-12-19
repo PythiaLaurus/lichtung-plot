@@ -103,6 +103,9 @@ pub(super) fn encode(output: &Output, format: &Format, default: PngSizing) -> Re
         Encoding::Pictex(mode, _) => {
             super::pictex::encode(std::slice::from_ref(output), format, mode)
         }
+        Encoding::Pgf | Encoding::PgfBundle => {
+            super::pgf::encode(output, format).map_err(|error| error.with_prefix("PGF page 1"))
+        }
         Encoding::Pdf => super::pdf::encode(std::slice::from_ref(output), format, &[]),
         Encoding::Html | Encoding::Svg | Encoding::Svgz => encode_svg(output, format),
         Encoding::Rgba => {
@@ -271,6 +274,34 @@ macro_rules! terminals {
             options: super::AvifOptions,
         ) -> Result<Output> {
             self.save_with(path, options)
+        }
+
+        /// Publish a PGF picture with frozen glyph outlines.
+        pub fn pgf(&self, path: impl AsRef<Path>) -> Result<Output> {
+            self.save_with(path, Format::pgf())
+        }
+
+        /// Publish a PGF picture with explicit text and graphics options.
+        pub fn pgf_with_options(
+            &self,
+            path: impl AsRef<Path>,
+            options: super::PgfOptions,
+        ) -> Result<Output> {
+            self.save_with(path, options)
+        }
+
+        /// Publish a ZIP with the PGF picture and its relative resources.
+        pub fn pgf_bundle(&self, path: impl AsRef<Path>) -> Result<Output> {
+            self.save_with(path, Format::pgf_bundle())
+        }
+
+        /// Publish a PGF resource bundle with explicit text and graphics options.
+        pub fn pgf_bundle_with_options(
+            &self,
+            path: impl AsRef<Path>,
+            options: super::PgfOptions,
+        ) -> Result<Output> {
+            self.save_with(path, options.bundle())
         }
 
         /// Write an outlined PDF and return the same frozen figure.

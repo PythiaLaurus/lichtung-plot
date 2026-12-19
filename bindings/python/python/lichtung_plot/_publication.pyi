@@ -65,6 +65,20 @@ class _SinglePublication:
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> Output: ...
+    def pgf(
+        self, path: _Path, *, text: Literal["outline", "document"] = "outline",
+        graphics: Graphics = "mixed", raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> Output: ...
+    def pgf_bundle(
+        self, path: _Path, *, text: Literal["outline", "document"] = "outline",
+        graphics: Graphics = "mixed", raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> Output: ...
     def ps(
         self, path: _Path, *, text: Literal["outline", "embedded"] | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
@@ -146,6 +160,14 @@ class _SinglePublication:
     @overload
     def save_with(
         self, path: _Path, format: Literal["pict"], *,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["pgf", "pgf_bundle"], *,
+        text: Literal["outline", "document"] | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
@@ -339,6 +361,14 @@ class _SinglePublication:
     ) -> bytes: ...
     @overload
     def encode(
+        self, format: Literal["pgf", "pgf_bundle"], *,
+        text: Literal["outline", "document"] | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
         self, format: Literal["ps","eps"], *,
         text: Literal["outline", "embedded"] | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
@@ -520,6 +550,14 @@ class _SinglePublication:
     @overload
     def write_to(
         self, writer: BinaryWriter, format: Literal["pict"], *,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["pgf", "pgf_bundle"], *,
+        text: Literal["outline", "document"] | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,

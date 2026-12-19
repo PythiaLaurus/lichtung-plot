@@ -827,6 +827,36 @@ pub(crate) struct SvgOutlineSource {
 }
 
 impl SvgOutlineSource {
+    // Commands and declaration boundaries share the same buffer offsets.
+    // Follow paint order, including adjacent declarations at the same cut.
+    pub(crate) fn paint_names(&self, index: usize) -> impl FnMut(usize) -> Option<Arc<str>> + '_ {
+        let mut boundaries = self
+            .replacements
+            .iter()
+            .filter_map(move |edit| {
+                let buffer = match edit.buffer {
+                    ReplacementBuffer::Grid => 2,
+                    ReplacementBuffer::Body => 3,
+                };
+                let ReplacementKind::Declaration(owner) = &edit.kind else {
+                    return None;
+                };
+                (buffer == index).then_some((edit.range.start, owner))
+            })
+            .peekable();
+        let mut names = Vec::new();
+        move |offset| {
+            while let Some((_, owner)) = boundaries.next_if(|(at, _)| *at <= offset) {
+                if let Some(owner) = owner {
+                    names.push(&owner.name);
+                } else {
+                    names.pop();
+                }
+            }
+            names.last().map(|name| Arc::clone(name))
+        }
+    }
+
     pub(crate) fn has_deferred_images(&self) -> bool {
         self.replacements
             .iter()

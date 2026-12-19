@@ -13,8 +13,9 @@ use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{
     continuous::quality, AvifChroma, BmpDepth, Encoding, Format, Gif, GifDither, GifPalette,
-    Graphics, MetafileText, OpaqueColor, PdfText, PngCompression, PngSizing, Ppm, PpmEncoding,
-    PpmTransfer, PrintText, Psd, PsdCompression, PsdLayers, SgiCompression, TiffCompression, Webp,
+    Graphics, MetafileText, OpaqueColor, PdfText, PgfText, PngCompression, PngSizing, Ppm,
+    PpmEncoding, PpmTransfer, PrintText, Psd, PsdCompression, PsdLayers, SgiCompression,
+    TiffCompression, Webp,
 };
 
 choice!(GifDither {None=>"none", FloydSteinberg=>"floyd_steinberg"});
@@ -67,6 +68,7 @@ choice!(PrintText {Outline=>"outline",Embedded=>"embedded"});
 choice!(AvifChroma {Yuv444=>"444",Yuv422=>"422",Yuv420=>"420",Yuv400=>"400"});
 choice!(super::PictexMode {Pure=>"pure",ColorPackage=>"color_package"});
 choice!(super::PictexText {Document=>"document"});
+choice!(PgfText {Outline=>"outline",Document=>"document"});
 choice!(PdfText {Outline=>"outline",Embedded=>"embedded"});
 choice!(Graphics {Mixed=>"mixed",VectorOnly=>"vector_only"});
 choice!(PpmEncoding {P3=>"p3",P6=>"p6"});
@@ -97,6 +99,7 @@ parse_choice!(
     GifDither,
     GifPalette,
     Graphics,
+    PgfText,
     PdfText,
     TiffCompression,
     PngCompression,
@@ -127,6 +130,8 @@ fn vector_fields(encoding: Encoding, fields: &mut Vec<grammar::Field>) {
                 |_| serde_json::json!({"type":"integer","minimum":1,"maximum":65535}),
             ));
         }
+    } else if matches!(encoding, Encoding::Pgf | Encoding::PgfBundle) {
+        fields.push(grammar::optional::<PgfText>("text"));
     } else if encoding == Encoding::Pdf {
         fields.push(grammar::optional::<bool>("tagged"));
         fields.push(grammar::optional::<PdfText>("text"));
@@ -327,6 +332,11 @@ impl Format {
                     fields.insert("units_per_inch", i64::from(units).into());
                 }
             }
+            Encoding::Pgf | Encoding::PgfBundle => {
+                if let Some(text) = self.pgf_text {
+                    fields.insert("text", text.encode());
+                }
+            }
             Encoding::Pictex(mode, text) => {
                 fields.insert("mode", mode.encode());
                 fields.insert("text", text.encode());
@@ -525,6 +535,14 @@ impl Codec for Format {
     }
 }
 
+fn device_text<T: Codec>(fields: &dyn TableLike, applies: bool) -> Result<Option<T>> {
+    fields
+        .get("text")
+        .filter(|_| applies)
+        .map(|item| T::decode(item, None))
+        .transpose()
+}
+
 impl Format {
     fn decode_device(item: &Item, base: Option<Self>, pages: bool) -> Result<Self> {
         let fields = item
@@ -578,16 +596,12 @@ impl Format {
             },
             encoding,
             preserve_text,
-            print_text: fields
-                .get("text")
-                .filter(|_| matches!(encoding, Encoding::Ps | Encoding::Eps))
-                .map(|item| PrintText::decode(item, None))
-                .transpose()?,
-            text: fields
-                .get("text")
-                .filter(|_| encoding == Encoding::Pdf)
-                .map(|item| PdfText::decode(item, None))
-                .transpose()?,
+            pgf_text: device_text(
+                fields,
+                matches!(encoding, Encoding::Pgf | Encoding::PgfBundle),
+            )?,
+            print_text: device_text(fields, matches!(encoding, Encoding::Ps | Encoding::Eps))?,
+            text: device_text(fields, encoding == Encoding::Pdf)?,
             tagged: fields
                 .get("tagged")
                 .map(|item| bool::decode(item, None))

@@ -22,6 +22,7 @@ pub(in crate::output) fn validate_vector(
     };
     let mut builder = Builder::default();
     builder.source_assets = true;
+    builder.diagnostic_names = matches!(encoding, Encoding::Pgf | Encoding::PgfBundle);
     let page = builder.finish(output)?;
     if page.images().is_empty() {
         return Ok(());
@@ -111,6 +112,8 @@ fn stroke_ink(
         Encoding::Emf(_)
             | Encoding::Wmf(..)
             | Encoding::Pdf
+            | Encoding::Pgf
+            | Encoding::PgfBundle
             | Encoding::Pict
             | Encoding::Ps
             | Encoding::Eps
@@ -191,6 +194,8 @@ fn check_image(
         Encoding::Emf(_)
             | Encoding::Wmf(..)
             | Encoding::Pdf
+            | Encoding::Pgf
+            | Encoding::PgfBundle
             | Encoding::Pict
             | Encoding::Ps
             | Encoding::Eps

@@ -11,8 +11,8 @@ mod metafile;
 pub use metafile::{EmfOptions, MetafileText, WmfOptions};
 mod document;
 pub use document::{
-    DocumentMetadata, PdfOptions, PictOptions, PictexMode, PictexOptions, PictexText, PrintOptions,
-    PrintText,
+    DocumentMetadata, PdfOptions, PgfOptions, PgfText, PictOptions, PictexMode, PictexOptions,
+    PictexText, PrintOptions, PrintText,
 };
 mod continuous;
 pub(crate) use continuous::Webp;
@@ -37,6 +37,8 @@ pub(crate) enum Encoding {
     Html,
     Gif,
     Rgba,
+    Pgf,
+    PgfBundle,
     Pdf,
     Pictex(PictexMode, PictexText),
     Emf(MetafileText),
@@ -74,6 +76,7 @@ pub struct Format {
     pub(super) tagged: Option<bool>,
     pub(super) gif: Option<std::sync::Arc<Gif>>,
     pub(super) text: Option<PdfText>,
+    pub(super) pgf_text: Option<PgfText>,
     pub(super) print_text: Option<PrintText>,
     pub(super) image_metadata: Option<std::sync::Arc<ImageMetadata>>,
     pub(super) metadata: Option<std::sync::Arc<DocumentMetadata>>,
@@ -95,6 +98,8 @@ impl Encoding {
             Self::Svg
                 | Self::Svgz
                 | Self::Html
+                | Self::Pgf
+                | Self::PgfBundle
                 | Self::Pdf
                 | Self::Pict
                 | Self::Ps
@@ -120,13 +125,15 @@ impl Format {
             })
     }
 
-    fn devices() -> [Self; 22] {
+    fn devices() -> [Self; 24] {
         [
             Self::svg(),
             Self::svgz(),
             Self::html(),
             Self::rgba(),
             Self::png(),
+            Self::pgf(),
+            Self::pgf_bundle(),
             Self::pdf(),
             Self::pictex(),
             Self::emf(),
@@ -147,11 +154,13 @@ impl Format {
         ]
     }
 
-    fn name(&self) -> &'static str {
-        if matches!(self.encoding, Encoding::Pictex(..)) {
-            return "pictex";
+    /// Canonical identifier used by image recipes, independent of suffix aliases.
+    pub fn name(&self) -> &'static str {
+        match self.encoding {
+            Encoding::Pictex(..) => "pictex",
+            Encoding::PgfBundle => "pgf_bundle",
+            _ => &self.suffix()[1..],
         }
-        &self.suffix()[1..]
     }
 
     /// QuickDraw PICT v2 with local images and native vector marks.
@@ -278,6 +287,7 @@ impl Format {
             preserve_text: None,
             tagged: None,
             text: None,
+            pgf_text: None,
             print_text: None,
             gif: None,
             metadata: None,
@@ -306,6 +316,26 @@ impl Format {
         let mut format = Self::svg();
         format.encoding = Encoding::Pictex(PictexMode::Pure, PictexText::Document);
         format
+    }
+
+    /// UTF-8 PGF picture with frozen outlines. Images require a bundle.
+    pub const fn pgf() -> Self {
+        let mut format = Self::svg();
+        format.encoding = Encoding::Pgf;
+        format
+    }
+
+    /// A ZIP containing figure.pgf and its relative image resources.
+    pub const fn pgf_bundle() -> Self {
+        let mut format = Self::pgf();
+        format.encoding = Encoding::PgfBundle;
+        format
+    }
+
+    /// Select the text policy for PGF source or a PGF bundle.
+    pub const fn pgf_text(mut self, text: PgfText) -> Self {
+        self.pgf_text = Some(text);
+        self
     }
 
     /// PNG with balanced compression and receiver-dependent default sizing.
@@ -420,6 +450,8 @@ impl Format {
             Encoding::Html => &[".html", ".htm"],
             Encoding::Svgz => &[".svgz", ".svg.gz"],
             Encoding::Rgba => &[".rgba", ".raw"],
+            Encoding::Pgf => &[".pgf"],
+            Encoding::PgfBundle => &[".zip"],
             Encoding::Pdf => &[".pdf"],
             Encoding::Pictex(..) => &[".tex"],
             Encoding::Avif(_) => &[".avif"],
@@ -452,8 +484,9 @@ impl Format {
             Encoding::Html => "text/html",
             Encoding::Svg | Encoding::Svgz => "image/svg+xml",
             Encoding::Rgba => "application/octet-stream",
+            Encoding::Pgf | Encoding::Pictex(..) => "application/x-tex",
+            Encoding::PgfBundle => "application/zip",
             Encoding::Pdf => "application/pdf",
-            Encoding::Pictex(..) => "application/x-tex",
             Encoding::Avif(_) => "image/avif",
             Encoding::Jp2(_) => "image/jp2",
             Encoding::Ps | Encoding::Eps => "application/postscript",
@@ -473,6 +506,10 @@ impl Format {
     }
 
     fn validate_vector_options(&self, vector: bool) -> Result<()> {
+        if self.pgf_text.is_some() && !matches!(self.encoding, Encoding::Pgf | Encoding::PgfBundle)
+        {
+            return Err(Error::Data("pgf_text requires PGF or a PGF bundle".into()));
+        }
         if self.print_text.is_some() && !matches!(self.encoding, Encoding::Ps | Encoding::Eps) {
             return Err(Error::Data("print_text requires PS or EPS".into()));
         }

@@ -40,7 +40,7 @@ Image sampling:
   --image-rendering MODE   auto (default), crisp-edges
 
 Whole-image options:
-  -o, --output PATH         Required .svg, .svgz/.svg.gz, .html/.htm, .pdf, .tex, .ps, .eps, .pict, .png, .jpg/.jpeg,
+  -o, --output PATH         Required .svg, .svgz/.svg.gz, .html/.htm, .pdf, .pgf, .zip (PGF bundle), .tex, .ps, .eps, .pict, .png, .jpg/.jpeg,
                             .webp, .gif, .avif, .jp2, .tif/.tiff, .bmp, .emf, .wmf, .ppm, .psd, .sgi or .rgba/.raw
   --expand-canvas          Expand for actual visible overlay ink
   --preserve-text          SVG/SVGZ text instead of outlines
@@ -50,9 +50,10 @@ Whole-image options:
   --tagged                 Request PDF document structure
   --pictex-mode MODE       .tex: pure (default) or color_package; requires xcolor for RGB
   --text MODE              PDF, PS or EPS glyphs: outline (default) or embedded
+                            PGF source or bundle: outline (default) or document
                             EMF and WMF: outline only
                             PiCTeX: document (default); visible image assets are unsupported
-  --graphics MODE          mixed or vector_only for SVG, SVGZ, HTML, PDF, PS, EPS, EMF, WMF and PICT
+  --graphics MODE          mixed or vector_only for SVG, SVGZ, HTML, PGF, PGF bundles, PDF, PS, EPS, EMF, WMF and PICT
   --raster-dpi DPI         Local sampling density for mixed graphics
   --dpi DPI | --scale FACTOR | --output-width PX | --output-height PX
                             Choose one raster size (default 1x); DPI for PNG, BMP, JPEG, TIFF, WebP, AVIF, PSD
@@ -455,6 +456,7 @@ impl Publication {
                     text.parse::<lichtung_plot::output::PictexText>()?;
                     format
                 }
+                ".pgf" | ".zip" => format.pgf_text(text.parse()?),
                 ".ps" | ".eps" => format.print_text(text.parse()?),
                 _ => format.text(text.parse()?),
             };

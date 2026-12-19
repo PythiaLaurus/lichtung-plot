@@ -821,3 +821,50 @@ image_options = {mode="color_package", text="document"}
     wrong[8] = "rgb";
     failure(&wrong, "--pictex-mode");
 }
+
+#[test]
+fn composite_pgf_selects_one_bundle_and_does_not_create_sidecars() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let base = fixture(root, "base.svg", image(100, 60, "white"));
+    let mark = fixture(root, "mark.svg", image(8, 10, "blue"));
+    let bundle = root.join("figure.ZIP");
+    let single = root.join("figure.pgf");
+    let args = [
+        "composite",
+        path(&base),
+        "--overlay",
+        path(&mark),
+        "--at",
+        "3",
+        "4",
+        "--text",
+        "document",
+        "--graphics",
+        "mixed",
+        "--raster-dpi",
+        "192",
+        "-o",
+    ];
+    let mut request = args.to_vec();
+    request.push(path(&single));
+    failure(&request, "pgf_bundle");
+    assert!(!single.exists());
+    *request.last_mut().unwrap() = path(&bundle);
+    assert!(success(&request).is_empty());
+    let expected = Composite::new(
+        ImageAsset::from_path(&base).unwrap(),
+        [Placement::at(ImageAsset::from_path(&mark).unwrap(), (3., 4.)).unwrap()],
+    )
+    .unwrap();
+    let format = Format::pgf_bundle()
+        .pgf_text(lichtung_plot::output::PgfText::Document)
+        .graphics(lichtung_plot::output::Graphics::Mixed)
+        .raster_dpi(192.);
+    let bytes = std::fs::read(&bundle).unwrap();
+    assert_eq!(bytes.as_slice(), expected.encode(format).unwrap().as_ref());
+    request.extend(["--pictex-mode", "pure"]);
+    failure(&request, "--pictex-mode requires .tex output");
+    assert_eq!(std::fs::read(&bundle).unwrap(), bytes);
+    assert_eq!(std::fs::read_dir(root).unwrap().count(), 3);
+}

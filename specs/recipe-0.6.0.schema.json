@@ -13408,6 +13408,74 @@
               "const": false
             },
             "device": {
+              "const": "pgf"
+            },
+            "graphics": {
+              "$ref": "#/$defs/Graphics"
+            },
+            "matte": {
+              "$ref": "#/$defs/Option_OpaqueColor"
+            },
+            "pad": {
+              "$ref": "#/$defs/Padding"
+            },
+            "raster_dpi": {
+              "$ref": "#/$defs/f64"
+            },
+            "region": {
+              "$ref": "#/$defs/ExportRegion"
+            },
+            "text": {
+              "$ref": "#/$defs/PgfText"
+            },
+            "transparent": {
+              "$ref": "#/$defs/bool"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "compression": {
+              "const": false
+            },
+            "device": {
+              "const": "pgf_bundle"
+            },
+            "graphics": {
+              "$ref": "#/$defs/Graphics"
+            },
+            "matte": {
+              "$ref": "#/$defs/Option_OpaqueColor"
+            },
+            "pad": {
+              "$ref": "#/$defs/Padding"
+            },
+            "raster_dpi": {
+              "$ref": "#/$defs/f64"
+            },
+            "region": {
+              "$ref": "#/$defs/ExportRegion"
+            },
+            "text": {
+              "$ref": "#/$defs/PgfText"
+            },
+            "transparent": {
+              "$ref": "#/$defs/bool"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "compression": {
+              "const": false
+            },
+            "device": {
               "const": "pdf"
             },
             "graphics": {
@@ -27565,6 +27633,12 @@
       "enum": [
         "outline",
         "embedded"
+      ]
+    },
+    "PgfText": {
+      "enum": [
+        "outline",
+        "document"
       ]
     },
     "PictexMode": {

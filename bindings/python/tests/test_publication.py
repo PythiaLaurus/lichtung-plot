@@ -521,3 +521,70 @@ def test_pictex_color_retry_and_recipe_inference(tmp_path):
         red.encode("pictex", text="outline")
     with pytest.raises(lp.DataError):
         book.encode("pictex", mode="rgb")
+
+def test_pgf_source_and_recipe_keep_the_text_policy_and_physical_frame(tmp_path):
+    from zipfile import ZipFile
+    from lichtung_plot.recipe import Recipe
+
+    drawing = lp.Drawing().size(192, 96).title("A%_#")
+    out = drawing.pgf(tmp_path / "paper", graphics="vector_only")
+    outlines = (tmp_path / "paper.pgf").read_bytes()
+    assert outlines == out.encode("pgf")
+    assert br"\pgfqpoint{144bp}{72bp}" in outlines and br"\pgftext" not in outlines
+    source = out.encode("pgf", text="document")
+    assert br"\pgftext" in source and br"\%\_\#" in source
+    stream = io.BytesIO()
+    out.write_to(stream, "pgf", text="document")
+    assert stream.getvalue() == source
+    target = tmp_path / "submission.ZIP"
+    recipe = drawing.get_recipe()
+    recipe.set_output(action="image", output=target, text="document", raster_dpi=192)
+    config = tmp_path / "paper.toml"
+    recipe.write(config)
+    assert "pgf_bundle" in config.read_text(encoding="utf-8")
+    Recipe.read(config).run()
+    with ZipFile(target) as package:
+        assert package.namelist() == ["figure.pgf"]
+        assert package.read("figure.pgf") == source
+    assert target.read_bytes() == out.encode("pgf_bundle", text="document", raster_dpi=192)
+    recipe.set_output(action="image", device="pgf", output=tmp_path / "explicit.pgf")
+    recipe.run()
+    assert (tmp_path / "explicit.pgf").read_bytes() == outlines
+
+
+def test_pgf_bundle_keeps_one_portable_copy_and_preflights_destinations(tmp_path):
+    from zipfile import ZipFile
+    from lichtung_plot.composition import Placement
+    from lichtung_plot.output import Pages
+
+    png = badge().encode("png", width=8)
+    asset = ImageAsset.from_png_bytes(png)
+    base = lp.Drawing().size(192, 96).title("Response").render()
+    comp = base.compose([Placement(asset, at=(20, 32)), Placement(asset, at=(80, 48))])
+    stream = io.BytesIO()
+    with pytest.raises(lp.RenderError, match="pgf_bundle"):
+        comp.write_to(stream, "pgf")
+    target = tmp_path / "figure.zip"
+    target.write_bytes(b"old")
+    with pytest.raises(lp.RenderError, match="image/png"):
+        comp.pgf_bundle(target, graphics="vector_only")
+    assert target.read_bytes() == b"old" and not stream.getvalue()
+    saved = comp.pgf_bundle(tmp_path / "figure", raster_dpi=192)
+    saved.write_to(stream, "pgf_bundle", graphics="mixed", raster_dpi=192)
+    assert target.read_bytes() == stream.getvalue() == comp.encode("pgf_bundle", raster_dpi=192)
+    with ZipFile(stream) as package:
+        assert len(package.namelist()) == 2
+        resource, = [name for name in package.namelist() if name != "figure.pgf"]
+        assert resource.startswith("resources/") and ".." not in resource and "\\" not in resource
+        assert package.read(resource) == png
+        assert package.read("figure.pgf").count(resource.encode()) == 2
+    for bad in (dict(text="embedded"), dict(tagged=True), dict(width=96), dict(mode="pure"),
+                dict(graphics="vector_only", raster_dpi=192)):
+        with pytest.raises(lp.DataError):
+            saved.save_with(target, "pgf_bundle", **bad)
+    with pytest.raises(lp.DataError):
+        Pages([base]).encode("pgf")
+    with pytest.raises(lp.DataError):
+        lp.Drawing().get_recipe().set_output(action="image", output=target, device="pgf_bundle", text="embedded")
+    assert target.read_bytes() == stream.getvalue()
+    assert list(tmp_path.iterdir()) == [target]

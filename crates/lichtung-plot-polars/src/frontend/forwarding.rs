@@ -1263,6 +1263,34 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         self.plot.avif_with_options(path, options)
     }
 
+    /// Publish a PGF picture with frozen glyph outlines.
+    pub fn pgf(&self, path: impl AsRef<Path>) -> crate::Result<Output> {
+        self.plot.pgf(path)
+    }
+
+    /// Publish a PGF picture with explicit text and graphics options.
+    pub fn pgf_with_options(
+        &self,
+        path: impl AsRef<Path>,
+        options: crate::output::PgfOptions,
+    ) -> crate::Result<Output> {
+        self.plot.pgf_with_options(path, options)
+    }
+
+    /// Publish a ZIP with the PGF picture and its relative resources.
+    pub fn pgf_bundle(&self, path: impl AsRef<Path>) -> crate::Result<Output> {
+        self.plot.pgf_bundle(path)
+    }
+
+    /// Publish a PGF resource bundle with explicit text and graphics options.
+    pub fn pgf_bundle_with_options(
+        &self,
+        path: impl AsRef<Path>,
+        options: crate::output::PgfOptions,
+    ) -> crate::Result<Output> {
+        self.plot.pgf_bundle_with_options(path, options)
+    }
+
     /// Render an outlined PDF and return the frozen figure.
     pub fn pdf(&self, path: impl AsRef<Path>) -> crate::Result<Output> {
         self.plot.pdf(path)

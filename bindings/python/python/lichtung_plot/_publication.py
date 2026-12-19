@@ -130,6 +130,32 @@ class _SinglePublication:
             transparent=transparent, cancel=cancel,
         )
 
+    def pgf(
+        self, path: PathInput, *, text: Literal["outline", "document"] = "outline",
+        graphics: Graphics = "mixed", raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> Output:
+        """Write one PGF picture. Use pgf_bundle for separate image resources."""
+        return self.save_with(
+            path, "pgf", text=text, graphics=graphics, raster_dpi=raster_dpi,
+            region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
+        )
+
+    def pgf_bundle(
+        self, path: PathInput, *, text: Literal["outline", "document"] = "outline",
+        graphics: Graphics = "mixed", raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> Output:
+        """Write figure.pgf and its relative image resources in one ZIP."""
+        return self.save_with(
+            path, "pgf_bundle", text=text, graphics=graphics, raster_dpi=raster_dpi,
+            region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
+        )
+
     def ps(
         self, path: PathInput, *, text: Literal["outline", "embedded"] | None = None,
         graphics: Graphics | None = None, raster_dpi: float | None = None,

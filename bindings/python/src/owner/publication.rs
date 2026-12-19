@@ -15,7 +15,10 @@ use std::{
 
 use lichtung_plot::{
     operation::OperationOptions,
-    output::{Format, PixelBuffer, PixelFormat, PixelOptions, RowOrder},
+    output::{
+        BmpOptions, Format, JpegOptions, PixelBuffer, PixelFormat, PixelOptions, PpmOptions,
+        RowOrder, SgiOptions, TiffOptions, WebpOptions,
+    },
     Output,
 };
 use pyo3::{
@@ -290,10 +293,6 @@ impl<'py> Kwargs<'_, 'py> {
     }
 
     fn device_format(&self, name: &str) -> PyResult<Format> {
-        use lichtung_plot::output::{
-            BmpOptions, JpegOptions, PpmOptions, SgiOptions, TiffOptions, WebpOptions,
-        };
-
         self.validate_device_fields(name)?;
         if matches!(name, "avif" | "jp2") {
             return self.modern_image(name);
@@ -380,6 +379,8 @@ impl<'py> Kwargs<'_, 'py> {
             "ps" => Ok(Format::ps()),
             "eps" => Ok(Format::eps()),
             "pictex" => self.pictex_format(),
+            "pgf" => Ok(Format::pgf()),
+            "pgf_bundle" => Ok(Format::pgf_bundle()),
             "pdf" => Ok(Format::pdf()),
             "emf" => Ok(Format::emf()),
             "wmf" => Ok(lichtung_plot::output::WmfOptions::default()
@@ -407,6 +408,7 @@ impl<'py> Kwargs<'_, 'py> {
                         .map_err(crate::native_error)?;
                     format
                 }
+                "pgf" | "pgf_bundle" => format.pgf_text(mode.parse().map_err(crate::native_error)?),
                 "ps" | "eps" => format.print_text(mode.parse().map_err(crate::native_error)?),
                 _ => format.text(mode.parse().map_err(crate::native_error)?),
             };

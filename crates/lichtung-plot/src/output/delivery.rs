@@ -2,15 +2,15 @@
 
 use std::{
     collections::HashMap,
-    io::{Cursor, Write},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
 
+use super::zip_writer::Package;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use zip::{write::FileOptions, CompressionMethod, ZipWriter};
+use zip::CompressionMethod;
 
 use super::{
     format::Encoding, publication, value::complete_suffix, Format, Pages, PngOptions, PngSizing,
@@ -280,7 +280,7 @@ fn dimensions(
             let (w, h) = size.point_dimensions()?;
             Ok((w.into(), h.into(), "pt"))
         }
-        Encoding::Pictex(..) => {
+        Encoding::Pgf | Encoding::PgfBundle | Encoding::Pictex(..) => {
             let (w, h) = size.point_dimensions()?;
             Ok((w.into(), h.into(), "bp"))
         }
@@ -314,15 +314,8 @@ fn dimensions(
     }
 }
 
-fn zip_error(error: zip::result::ZipError) -> Error {
-    match error {
-        zip::result::ZipError::Io(cause) => Error::Io(cause),
-        other => Error::Render(format!("image archive: {other}").into()),
-    }
-}
-
 fn write_member(
-    zip: &mut ZipWriter<Cursor<Vec<u8>>>,
+    zip: &mut Package,
     name: &str,
     output: &Output,
     format: &Format,
@@ -330,10 +323,7 @@ fn write_member(
 ) -> Result<Value> {
     let bytes = publication::encode(output, format, default)?;
     let (width, height, unit) = dimensions(output, format, default)?;
-    let stored = FileOptions::default().compression_method(CompressionMethod::Stored);
-    zip.start_file(name, stored.large_file(bytes.len() >= u32::MAX as usize))
-        .map_err(zip_error)?;
-    zip.write_all(&bytes)?;
+    zip.member(name, &bytes, CompressionMethod::Stored)?;
     let mut item = json!({
         "name": name, "width": width, "height": height, "unit": unit,
         "mime": format.mime_type(), "sha256": format!("{:x}", Sha256::digest(&bytes)),
@@ -364,8 +354,7 @@ pub(crate) fn archive(
             "archive requires images and, if timed, one positive duration per image".into(),
         ));
     }
-    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = FileOptions::default().compression_method(CompressionMethod::Stored);
+    let mut zip = Package::new("image archive");
     let mut items = Vec::with_capacity(outputs.len());
     for (index, output) in outputs.iter().enumerate() {
         // Only the occurrence index and a built-in suffix enter a member name.
@@ -378,12 +367,12 @@ pub(crate) fn archive(
         items.push(item);
     }
     operation::phase(OperationPhase::Finish)?;
-    zip.start_file("manifest.json", stored).map_err(zip_error)?;
-    serde_json::to_writer(&mut zip, &json!({"version": 1, "items": items}))
+    let manifest = serde_json::to_vec(&json!({"version": 1, "items": items}))
         .map_err(|error| Error::Render(format!("archive manifest: {error}").into()))?;
-    let bytes = zip.finish().map_err(zip_error)?.into_inner();
+    zip.member("manifest.json", &manifest, CompressionMethod::Stored)?;
+    let bytes = zip.finish()?;
     operation::phase(OperationPhase::Write)?;
-    Ok(bytes.into())
+    Ok(bytes)
 }
 
 #[cfg(test)]

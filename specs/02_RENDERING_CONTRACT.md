@@ -1558,14 +1558,14 @@ Fixed local assets can contribute raster image elements to canonical SVG.
 They use sealed source resources and the fixed sizing rules in the layout contract.
 ### Vector publication and print sheets
 
-SVG, SVGZ and PDF accept `graphics="mixed"` or `"vector_only"` and a positive
+SVG, SVGZ, PDF, PGF and PGF bundles accept `graphics="mixed"` or `"vector_only"` and a positive
 finite `raster_dpi`. Strict vector delivery rejects a painted bitmap with
 the page and layer before writing any bytes. Explicit local DPI implies
 mixed graphics and conflicts with strict delivery. For a deferred pixel
 field, sample the frozen field at the final lengths of its two local axes.
 A 96 by 48 CSS pixel field at 192 DPI yields 192 by 96 samples, independent
 of the surrounding paper. Supplied photographs keep their original sample
-dimensions. SVG, SVGZ and PDF default to mixed delivery at 300 DPI. A preview
+dimensions. SVG, SVGZ, PDF, PGF and PGF bundles default to mixed delivery at 300 DPI. A preview
 retained for layout does not determine the publication resolution. Changing
 the sampling of a deferred field leaves the rest of the drawing unchanged.
 
@@ -1822,6 +1822,38 @@ Mixed output uses local bitmaps for images and sampled paint. Background-
 dependent paint includes the underlying marks. Partial alpha over an
 unknown background requires an opaque matte. Local sampling defaults to
 300 DPI. Vector-only output rejects marks requiring bitmaps.
+
+### PGF pictures and resource bundles
+
+`Format::pgf()` writes a single UTF-8 `pgfpicture` for LaTeX `\input`
+(`.pgf`, `application/x-tex`). `Format::pgf_bundle()` writes one ZIP
+(`.zip`, `application/zip`) containing `figure.pgf` and any required
+image resources. Both use the same frozen page, paint order, clip,
+padding, transparency and matte. A width of 96 CSS px occupies 72 bp
+(one inch). Generating the source runs no TeX process.
+
+Use `PgfOptions::default()` for frozen outlines. With
+`.text(PgfText::Document)` or `Format::pgf().pgf_text(PgfText::Document)`,
+the document typesets retained runs at their frozen positions, baselines
+and rotations. Its fonts determine the resulting glyphs and metrics.
+Literal text escapes TeX syntax. Only declared math contributes math
+fragments; constructed symbol parts keep their outlines. Unsupported
+document runs report the text mode. Use outlines for exact glyph geometry.
+
+Both devices default to `Graphics::Mixed` with 300 DPI for local sampling.
+`Graphics::VectorOnly` rejects effective bitmap paint and conflicts with
+explicit `raster_dpi`. A visible image that requires a separate resource
+fails single-file delivery before writing. Select the bundle explicitly;
+a destination name never authorizes creating sibling files. Supplied
+PNG and JPEG resources retain their bytes. Sample deferred fields at
+their final placement and keep unrelated paths and text independent.
+
+Bundle references use generated relative names under `resources/`.
+Identical resource bytes share one member. Entries have fixed timestamps;
+paths cannot escape the bundle or overwrite another entry. Complete the
+central directory before handing the ZIP to the writer or atomically
+installing the named file. A PGF bundle describes one figure. Ordered
+image archives have their own owners and manifest.
 
 ### QuickDraw pictures
 

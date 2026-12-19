@@ -252,3 +252,33 @@ impl From<PictexOptions> for crate::output::Publication<'_> {
         Self::Format(options.into())
     }
 }
+
+/// Source of text in a PGF picture.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum PgfText {
+    /// Paint frozen glyph outlines without requiring the author's fonts.
+    #[default]
+    Outline,
+    /// Typeset retained runs and math fragments in the receiving document.
+    /// Positions are frozen; glyphs and metrics depend on its fonts.
+    Document,
+}
+
+vector_options!(
+    /// Settings for one PGF picture, optionally packaged with image resources.
+    PgfOptions, pgf
+);
+
+impl PgfOptions {
+    /// Select frozen outlines or the paper's own fonts.
+    pub fn text(mut self, text: PgfText) -> Self {
+        self.0 = self.0.pgf_text(text);
+        self
+    }
+
+    /// Package this picture and its resources as a ZIP.
+    pub fn bundle(mut self) -> Format {
+        self.0.encoding = super::Encoding::PgfBundle;
+        self.0
+    }
+}

@@ -10,6 +10,7 @@ mod packbits;
 mod page;
 mod pages;
 mod pdf;
+mod pgf;
 mod pict;
 mod pictex;
 mod pixels;
@@ -19,6 +20,7 @@ mod publication;
 mod raster;
 mod region;
 pub(crate) mod value;
+mod zip_writer;
 
 pub use crate::spec::{PngCompression, PngOptions, PngSizing};
 pub use accessibility::{
@@ -33,9 +35,9 @@ pub use device::{
 pub use format::{
     AvifChroma, AvifCollectionOptions, AvifOptions, BmpOptions, DocumentMetadata, EmfOptions,
     Format, GifDither, GifOptions, GifPalette, Graphics, Jp2Options, JpegOptions, MetafileText,
-    PdfOptions, PictOptions, PictexMode, PictexOptions, PictexText, PpmOptions, PpmTransfer,
-    PrintOptions, PrintText, PsdCompression, PsdOptions, SgiCompression, SgiOptions,
-    TiffCompression, TiffOptions, WebpOptions, WmfOptions,
+    PdfOptions, PgfOptions, PgfText, PictOptions, PictexMode, PictexOptions, PictexText,
+    PpmOptions, PpmTransfer, PrintOptions, PrintText, PsdCompression, PsdOptions, SgiCompression,
+    SgiOptions, TiffCompression, TiffOptions, WebpOptions, WmfOptions,
 };
 pub(crate) use page::capture::{Command, Commands};
 pub use page::{

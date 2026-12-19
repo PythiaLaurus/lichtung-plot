@@ -57,6 +57,7 @@ pub(super) struct Run {
     paint: Color,
     bidi_level: u8,
     construction_part: bool,
+    pub(super) math: bool,
 }
 
 impl Run {
@@ -265,6 +266,7 @@ impl Builder {
                 .map_or(text.text.style.paint, |style| style.paint),
             bidi_level: run.bidi_level,
             construction_part,
+            math: fragment.is_some_and(|f| matches!(f.source.declaration, crate::TextRun::Math(_))),
         })))?;
         if masked {
             self.push(Op::Pop)?;

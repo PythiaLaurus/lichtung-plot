@@ -512,6 +512,18 @@ use="second"
          False, False, False),
         ("boolean-page", NAMED + LINE + '[output]\nlayout_target={page=true}\n',
          False, False, False),
+        ("pgf-source", NAMED + LINE.replace('y="rain"', 'y="rain_mm"') +
+         '[output]\naction="image"\nimage="line.pgf"\nimage_options={device="pgf",text="outline",graphics="vector_only"}\n',
+         True, True, True),
+        ("pgf-bundle", NAMED + LINE.replace('y="rain"', 'y="rain_mm"') +
+         '[output]\naction="image"\nimage="group.zip"\nimage_options={device="pgf_bundle",text="document",graphics="mixed",raster_dpi=192}\n',
+         True, True, True),
+        ("pgf-wrong-text", NAMED + LINE + '[output.image_options]\ndevice="pgf"\ntext="embedded"\n',
+         False, False, False),
+        ("pgf-bundle-strict-dpi", NAMED + LINE + '[output.image_options]\ndevice="pgf_bundle"\ngraphics="vector_only"\nraster_dpi=192\n',
+         False, False, False),
+        ("pgf-bundle-pages", '[pages]\nitems=[{frozen={binding="p"}}]\n[output]\npages_options={device="pgf_bundle"}\n',
+         False, False, False),
         ("pictex-image", NAMED + LINE.replace('y="rain"', 'y="rain_mm"') +
          '[output]\naction="image"\nimage="plot.tex"\nimage_options={device="pictex",mode="color_package",text="document"}\n',
          True, True, True),

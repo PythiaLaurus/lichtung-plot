@@ -48,6 +48,13 @@ impl Output {
         self.device_page(false)
     }
 
+    pub(super) fn named_device_page(&self, transparent: bool) -> Result<PublicationPage> {
+        let mut builder = build::Builder::default();
+        builder.transparent = transparent;
+        builder.diagnostic_names = true;
+        builder.finish(self)
+    }
+
     pub(super) fn device_page(&self, transparent: bool) -> Result<PublicationPage> {
         let mut builder = build::Builder::default();
         builder.transparent = transparent;
@@ -81,6 +88,10 @@ impl PublicationPage {
     /// referenced by a mark can be read directly from that mark.
     pub fn items(&self) -> impl ExactSizeIterator<Item = PublicationItem<'_>> + '_ {
         self.0.items.iter().map(Mark::view)
+    }
+
+    pub(super) fn is_math_run(&self, index: usize) -> bool {
+        matches!(&self.0.items[index].op, Op::GlyphRun(run) if run.math)
     }
 
     /// Distinct native faces in order of first use.

@@ -418,3 +418,23 @@ fn pictex_adapter_forwards_frame_and_ink() -> crate::Result<()> {
     assert!(tex.contains("width 72.000000bp height 36.000000bp"));
     Ok(())
 }
+
+#[test]
+fn pgf_publication_forwards_the_frame_and_bundle_options() -> crate::Result<()> {
+    use crate::output::{ExportRegion, Graphics, PgfOptions, PgfText};
+    let plot = crate::PlotAdapter::scatter_points([(0., 0.), (1., 1.)], Ok)?;
+    let options = PgfOptions::default()
+        .region(ExportRegion::rect(crate::layout::Rect::new(
+            0., 0., 96., 48.,
+        )?))
+        .graphics(Graphics::VectorOnly)
+        .text(PgfText::Outline);
+    let source = plot.encode(options.clone())?;
+    assert!(std::str::from_utf8(&source)
+        .unwrap()
+        .contains(r"\pgfqpoint{72bp}{36bp}"));
+    let mut stream = Vec::new();
+    plot.write_to(&mut stream, options.bundle())?;
+    assert!(stream.starts_with(b"PK\x03\x04"));
+    Ok(())
+}

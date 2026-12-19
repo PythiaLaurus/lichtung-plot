@@ -1070,6 +1070,20 @@ def owner_contract(destination: str) -> None:
             assert_type(effect.installed, tuple[Path, ...])
             assert_type(effect.failed_index, int)
             assert_type(effect.failed_path, Path)
+    assert_type(plot.pgf(destination, text="document", graphics="vector_only"), Output)
+    assert_type(composite.pgf_bundle(destination, raster_dpi=192), Output)
+    assert_type(canvas.save_with(destination, "pgf", text="outline"), Output)
+    assert_type(output.write_to(BytesIO(), "pgf_bundle", text="document"), Output)
+    assert_type(output.encode("pgf", graphics="mixed"), bytes)
+    assert_type(plot.get_recipe().set_output(action="image", device="pgf_bundle", output=destination, text="document"), Recipe)
+    plot.get_recipe().set_output(action="image", device="pgf", output=destination, text="embedded")  # type: ignore[call-overload]
+    output.encode("pgf", text="embedded")  # type: ignore[call-overload]
+    canvas.save_with(destination, "pgf_bundle", metadata=meta)  # type: ignore[call-overload]
+    composite.write_to(BytesIO(), "pgf", width=512)  # type: ignore[call-overload]
+    book.encode("pgf_bundle")  # type: ignore[call-overload]
+    assert_type(book.encode("zip", image="pgf", text="document"), bytes)
+    assert_type(book.write_sequence([destination], "pgf_bundle", graphics="mixed"), None)
+    book.encode("zip", image="pgf", text="embedded")  # type: ignore[call-overload]
     assert_type(book.encode("pdf", graphics="mixed"), bytes)
     assert_type(book.write_to(BytesIO(), "pdf"), None)
     assert_type(book.pdf(destination), None)

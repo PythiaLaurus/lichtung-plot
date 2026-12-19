@@ -3458,7 +3458,7 @@ their base directory when the recipe is written elsewhere.
 the other actions' settings. API output paths passed at execution time
 are relative to the caller.
 
-The `svg`, `svgz`, `pdf` and `pict` devices accept `graphics="mixed"` or
+The `svg`, `svgz`, `pgf`, `pgf_bundle`, `pdf` and `pict` devices accept `graphics="mixed"` or
 `graphics="vector_only"`. A positive finite `raster_dpi` selects local
 mixed sampling and conflicts with `vector_only`. `preserve_text` and `emit_element_ids`
 belong to SVG and SVGZ. Only SVGZ accepts `compression_level` (0–9).
@@ -3506,6 +3506,20 @@ it in `image_options`, but not both. A single padding number is in
 CSS pixels; `pad="layout"` requests the actual accepted root padding.
 All declared device and region fields receive the native structural
 validation before any data is opened.
+
+### PGF image declarations
+
+For a single figure, `output.image_options.device` accepts `pgf` and
+`pgf_bundle`. Their inferred suffixes are `.pgf` and `.zip`; the saved
+device identifier for a ZIP is `pgf_bundle`. Both accept `text="outline"`
+(default) or `text="document"`, `graphics`, `raster_dpi`, `region`, `pad`,
+`transparent` and `matte`. Explicit local DPI requires mixed delivery.
+Page collections do not accept either device.
+
+The ndarray and Polars adapters forward `pgf`, `pgf_with_options`,
+`pgf_bundle` and `pgf_bundle_with_options` to the same Rust publication
+methods. `PgfOptions` selects a single picture; `.bundle()` selects a ZIP
+for `save_with`, `encode` or `write_to`.
 
 ### Machine-Readable Declarations
 
@@ -3562,11 +3576,15 @@ Composition accepts exactly one `--at X Y` or
 `--fit` and `--position`. `--image-rendering` selects the actual sampling
 request for an image. Coordinates are CSS pixels relative to the original
 base. `--expand-canvas` enlarges the completed viewport for actual visible
-ink. The destination suffix selects SVG, SVGZ, PDF, PiCTeX, PICT, PNG, GIF, JPEG, WebP, TIFF, BMP, PPM, SGI or RGBA.
+ink. The destination suffix selects SVG, SVGZ, PGF, PGF bundles, PDF, PiCTeX, PICT, PNG, GIF, JPEG, WebP, TIFF, BMP, PPM, SGI or RGBA.
 For `.tex`, `--pictex-mode pure|color_package` and `--text document`
 select PiCTeX options. The flat-file `composite` command imports its base
 and overlays as images. A visible image fails with a page and item error;
 use a native drawing through a Recipe for PiCTeX.
+For PGF, `composite` selects a single picture with `.pgf` and a resource
+bundle with `.zip`. Use `--text outline` or `--text document`. A visible
+external image that needs a separate resource requires `.zip`, for example
+`composite base.svg --overlay mark.png --at 8 12 --raster-dpi 192 -o paper.zip`.
 SVG and SVGZ accept `--preserve-text` and `--emit-element-ids`.
 SVGZ also accepts `--compression-level`. Vector devices other than PiCTeX accept `--graphics` and
 `--raster-dpi`. Use `--matte "#RRGGBB"` to supply an opaque background,

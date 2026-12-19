@@ -3372,6 +3372,15 @@ class Recipe:
     ) -> Output | LayoutReport | None: ...
     @overload
     def set_output(
+        self, *, action: Literal["image"], output: _Path,
+        device: Literal["pgf", "pgf_bundle"] | None = None,
+        text: Literal["outline", "document"] | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: Color | OpaqueColor | None = None,
+    ) -> Recipe: ...
+    @overload
+    def set_output(
         self, *, action: Literal["image", "pages"], output: _Path,
         device: Literal["pictex"] | None = None,
         mode: Literal["pure", "color_package"] | None = None,
@@ -8207,6 +8216,14 @@ class Pages:
     ) -> None: ...
     @overload
     def write_sequence(
+        self, paths: Iterable[_Path], format: Literal['pgf', 'pgf_bundle'], *,
+        text: Literal['outline', 'document'] | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_sequence(
         self, paths: Iterable[_Path], format: Literal['ps', 'eps'], *,
         text: Literal['outline', 'embedded'] | None = None, graphics: Graphics | None = None,
         raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
@@ -8374,6 +8391,14 @@ class Pages:
     @overload
     def archive(
         self, path: _Path, *, format: Literal['pict'], graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def archive(
+        self, path: _Path, *, format: Literal['pgf', 'pgf_bundle'],
+        text: Literal['outline', 'document'] | None = None, graphics: Graphics | None = None,
         raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, matte: OpaqueColor | Color | None = None,
         cancel: CancelToken | None = None,
@@ -8577,6 +8602,14 @@ class Pages:
     @overload
     def encode(
         self, format: Literal["zip"], *, image: Literal['pict'], graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["zip"], *, image: Literal['pgf', 'pgf_bundle'],
+        text: Literal['outline', 'document'] | None = None, graphics: Graphics | None = None,
         raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, matte: OpaqueColor | Color | None = None,
         cancel: CancelToken | None = None,
@@ -8793,6 +8826,14 @@ class Pages:
     ) -> None: ...
     @overload
     def save_with(
+        self, path: _Path, format: Literal["zip"], *, image: Literal['pgf', 'pgf_bundle'],
+        text: Literal['outline', 'document'] | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
         self, path: _Path, format: Literal["zip"], *, image: Literal['ps', 'eps'],
         text: Literal['outline', 'embedded'] | None = None, graphics: Graphics | None = None,
         raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
@@ -9002,6 +9043,14 @@ class Pages:
         graphics: Graphics | None = None, raster_dpi: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['pgf', 'pgf_bundle'],
+        text: Literal['outline', 'document'] | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
     ) -> None: ...
     @overload
     def write_to(

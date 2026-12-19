@@ -1,5 +1,6 @@
 use super::*;
 use crate::Canvas;
+use std::io::Cursor;
 use std::{fs, io::Read};
 
 fn pages() -> Result<Pages> {
@@ -358,5 +359,32 @@ fn member_failure_identifies_outer_occurrence_across_terminals() -> Result<()> {
     assert!(paths[0].exists());
     assert_eq!(fs::read(&paths[1])?, b"old");
     assert!(!paths[2].exists());
+    Ok(())
+}
+
+#[test]
+fn ordered_pgf_archive_keeps_the_manifest_outside_each_figure() -> Result<()> {
+    let pages = pages()?;
+    let sources = unpack(&pages.encode(ArchiveOptions::images(Format::pgf()))?);
+    let bundles = unpack(&pages.encode(ArchiveOptions::images(Format::pgf_bundle()))?);
+    let pictures = manifest(&sources);
+    let packages = manifest(&bundles);
+    assert_eq!(pictures.len(), 3);
+    assert_eq!(packages.len(), pictures.len());
+    assert!(!bundles.contains_key("figure.pgf"));
+    for (picture, package) in pictures.iter().zip(&packages) {
+        assert_eq!(picture["unit"], "bp");
+        assert_eq!(picture["mime"], "application/x-tex");
+        assert_eq!(package["mime"], "application/zip");
+        for key in ["width", "height", "unit"] {
+            assert_eq!(package[key], picture[key]);
+        }
+        let files = unpack(&bundles[package["name"].as_str().unwrap()]);
+        assert!(!files.contains_key("manifest.json"));
+        assert_eq!(
+            files["figure.pgf"],
+            sources[picture["name"].as_str().unwrap()]
+        );
+    }
     Ok(())
 }

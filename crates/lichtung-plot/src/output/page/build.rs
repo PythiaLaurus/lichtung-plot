@@ -26,6 +26,7 @@ pub(super) struct Builder {
     pub(super) images: Vec<PublicationImage>,
     pub(super) description: String,
     pub(super) glyphs: HashMap<(FaceIdentity, u16), CachedGlyph>,
+    pub(super) diagnostic_names: bool,
     pub(super) source_assets: bool,
     layer: Option<Arc<str>>,
     depth: usize,
@@ -156,6 +157,7 @@ impl Builder {
         let fonts = source.fonts();
         let mut inserts = inserts.iter().peekable();
         for (index, buffer) in source.commands.buffers.iter().enumerate() {
+            let mut names = source.paint_names(index);
             let mut rest = buffer.as_slice();
             while let Some((placement, item)) =
                 inserts.next_if(|(_, p)| p.cut.is_some_and(|cut| cut.buffer == index))
@@ -168,8 +170,8 @@ impl Builder {
                     viewport,
                     fonts.as_deref(),
                     output.accessibility(),
-                    index,
-                    buffer.len() - rest.len(),
+                    (index, buffer.len() - rest.len()),
+                    &mut names,
                 )?;
                 self.placement(*placement, item, extent.expect("composition extent"))?;
                 rest = after;
@@ -179,8 +181,8 @@ impl Builder {
                 viewport,
                 fonts.as_deref(),
                 output.accessibility(),
-                index,
-                buffer.len() - rest.len(),
+                (index, buffer.len() - rest.len()),
+                &mut names,
             )?;
         }
         if inserts.next().is_some() {
@@ -275,8 +277,8 @@ impl Builder {
         viewport: Option<Rect>,
         fonts: Option<&FrozenFontRegistry>,
         report: &crate::output::AccessibilityReport,
-        buffer: usize,
-        first: usize,
+        (buffer, first): (usize, usize),
+        names: &mut impl FnMut(usize) -> Option<Arc<str>>,
     ) -> Result<()> {
         if commands.is_empty() {
             return Ok(());
@@ -288,7 +290,7 @@ impl Builder {
         // Named layers are metadata only. They must not create extra isolation
         // or force polygon-only printers to handle graphics-state commands.
         let mut layers = Vec::new();
-        for (i, (_, cmd)) in commands.iter().enumerate() {
+        for (i, (offset, cmd)) in commands.iter().enumerate() {
             self.node = self
                 .base
                 .zip(report.command(buffer, first + i))
@@ -313,6 +315,14 @@ impl Builder {
                 Command::Surface(..) if self.transparent => {}
                 Command::Surface(rect, color) => {
                     self.shape(rect_path(*rect)?, *color, false, None)?;
+                }
+                Command::Path(path) if self.diagnostic_names => {
+                    let previous = self.layer.clone();
+                    if let Some(name) = names(*offset) {
+                        self.layer = Some(name);
+                    }
+                    self.vector(path)?;
+                    self.layer = previous;
                 }
                 Command::Path(path) => self.vector(path)?,
                 Command::Image(image) => self.inline(image)?,
