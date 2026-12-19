@@ -1,7 +1,7 @@
 //! Read-only, owned scientific values and complete external keys.
 
 use lichtung_plot::{
-    coordinates::AxisValue,
+    coordinates::{AxisBound, AxisValue},
     data::{
         ArrayElementType, ArrayValueType, ArrayValues, Bounds, Date, DateValues, Duration,
         DurationUnit, DurationValues, ExactInteger, IntegerValues, IntervalClosed, IntervalKey,
@@ -104,6 +104,24 @@ column_value!(
     NumericValues,
     Option<f64>,
     |_, value| Ok(value),
+    #[getter]
+    fn unit(&self) -> Option<super::units::PyUnit> {
+        self.native.get_unit().map(Into::into)
+    },
+    fn converted(&self, target: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let unit = super::units::extract_unit(target)?;
+        let native = target
+            .py()
+            .detach(|| self.native.converted(unit))
+            .map_err(crate::native_error)?;
+        Ok(Self { native })
+    },
+    #[getter]
+    fn unit_declaration(&self) -> Option<&str> {
+        self.native
+            .get_unit()
+            .map(lichtung_plot::units::Unit::expression)
+    },
     fn row_slot(&self, value: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
         let at = index(value, self.native.len())?;
         Ok(self.native.row_slot(at))
@@ -1095,6 +1113,13 @@ pub(crate) fn is_temporal_like(value: &Bound<'_, PyAny>) -> PyResult<bool> {
         || crate::input::instance(value, "datetime", "timedelta")?
         || crate::input::instance(value, "pandas", "Timestamp")?
         || crate::input::instance(value, "pandas", "Timedelta")?)
+}
+
+pub(crate) fn capture_axis_bound(value: &Bound<'_, PyAny>) -> PyResult<AxisBound> {
+    if let Ok(quantity) = value.cast::<super::units::PyQuantity>() {
+        return Ok(quantity.get().0.clone().into());
+    }
+    capture_axis_value(value).map(Into::into)
 }
 
 pub(crate) fn capture_axis_value(value: &Bound<'_, PyAny>) -> PyResult<AxisValue> {

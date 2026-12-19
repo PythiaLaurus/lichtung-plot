@@ -392,6 +392,22 @@ fn paint_role(py: Python<'_>, role: PaintRole) -> PyResult<Py<PyAny>> {
 #[pymethods]
 impl PyLayoutNode {
     #[getter]
+    fn x_unit(&self) -> Option<super::units::PyUnit> {
+        self.native.x_unit().map(Into::into)
+    }
+    #[getter]
+    fn y_unit(&self) -> Option<super::units::PyUnit> {
+        self.native.y_unit().map(Into::into)
+    }
+    #[getter]
+    fn x_physical_limits(&self) -> Option<(f64, f64)> {
+        self.native.x_physical_limits()
+    }
+    #[getter]
+    fn y_physical_limits(&self) -> Option<(f64, f64)> {
+        self.native.y_physical_limits()
+    }
+    #[getter]
     fn owner(&self) -> PyPanelPath {
         PyPanelPath {
             native: self.native.owner().clone(),
