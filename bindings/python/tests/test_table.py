@@ -521,7 +521,7 @@ def test_table_recipe_independent_vectors_keep_dtype_unit_and_mask(tmp_path) -> 
 
     amount = Decimal("1.200")
     path = tmp_path / "vectors.toml"
-    path.write_text('''recipe_version = "0.5.0"
+    path.write_text('''recipe_version = "0.6.0"
 [bindings.x]
 [bindings.y]
 [plot]

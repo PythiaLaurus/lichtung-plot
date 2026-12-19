@@ -221,7 +221,7 @@ fn one_explicit_table_stays_shared_while_selector_edits_are_local() -> Result<()
     std::fs::write(
         &path,
         r#"
-recipe_version="0.5.0"
+recipe_version="0.6.0"
 [bindings.obs]
 path="data.csv"
 [faceted]
@@ -829,7 +829,7 @@ fn map_wide_scatter(input: &str, bindings: &Bindings<'_>) -> Result<Faceted> {
         &file,
         format!(
             r#"
-recipe_version="0.5.0"
+recipe_version="0.6.0"
 [bindings.obs]
 [plot]
 kind="scatter"
@@ -915,7 +915,7 @@ fn mapped_indexed_discovery_repeats_draw_rows_and_replays_typed_key_edits() -> R
     std::fs::write(
         &file,
         r#"
-recipe_version="0.5.0"
+recipe_version="0.6.0"
 [bindings.data]
 [plot]
 kind="scatter"

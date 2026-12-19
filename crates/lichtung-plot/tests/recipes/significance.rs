@@ -114,7 +114,7 @@ fn csv_key_role_honors_exact_schema_without_coercing_category_text() {
     .unwrap();
     let path = directory.path().join("recipe.toml");
     std::fs::write(&path,r#"
-recipe_version="0.5.0"
+recipe_version="0.6.0"
 [bindings.data]
 path="results.csv"
 schema={station="u64"}

@@ -132,7 +132,7 @@ fn panel_note_style_slots_ignore_unrelated_layers_and_keep_legacy_positions() ->
     std::fs::write(
         &path,
         r#"
-recipe_version="0.5.0"
+recipe_version="0.6.0"
 [bindings.points]
 path="points.csv"
 [plot]

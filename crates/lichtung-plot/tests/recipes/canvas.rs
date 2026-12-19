@@ -74,7 +74,7 @@ fn shared_axes_and_borrowed_slots_require_the_right_owner_before_loading_inputs(
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("plate.toml");
     let prefix = r#"
-recipe_version="0.5.0"
+recipe_version="0.6.0"
 [bindings.trend]
 path="missing.csv"
 [canvas]
@@ -105,7 +105,7 @@ fn native_content_binding_checks_portability_in_the_core() {
     std::fs::write(
         &path,
         r#"
-recipe_version="0.5.0"
+recipe_version="0.6.0"
 [bindings.model]
 [canvas]
 rows=1
@@ -644,7 +644,7 @@ fn zoom_recipe_preserves_explicit_window_and_rejects_conflicting_relations(
         .is_empty());
     assert!(rebuilt.elements(mark(ElementRole::Connector))?.is_empty());
 
-    let prefix = r#"recipe_version = "0.5.0"
+    let prefix = r#"recipe_version = "0.6.0"
 [bindings.xy]
 [canvas]
 rows = 1
@@ -690,7 +690,7 @@ plot = { kind = "line", input = { xy = { binding = "xy", x = "time", y = "value"
     let layout_path = dir.path().join("layout.toml");
     std::fs::write(
         &layout_path,
-        "recipe_version = \"0.5.0\"\n[canvas]\nscope = \"layout\"\nrows = 1\ncolumns = 2\n[[canvas.zoom_regions]]\ncontext = \"context\"\nzoom = \"zoom\"\n",
+        "recipe_version = \"0.6.0\"\n[canvas]\nscope = \"layout\"\nrows = 1\ncolumns = 2\n[[canvas.zoom_regions]]\ncontext = \"context\"\nzoom = \"zoom\"\n",
     )?;
     let error = Recipe::read(&layout_path).unwrap_err().to_string();
     assert!(error.contains("zoom_regions"), "{error}");
@@ -877,7 +877,7 @@ fn alignment_recipes_reject_invalid_axes_options_aliases_and_members() -> lichtu
 {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("bad.toml");
-    let prefix = r#"recipe_version = "0.5.0"
+    let prefix = r#"recipe_version = "0.6.0"
 [canvas]
 scope = "layout"
 rows = 1
@@ -912,7 +912,7 @@ panels = [{ row = 0, column = 0, name = "a" }, { row = 0, column = 1, name = "b"
     }
     std::fs::write(
         &path,
-        r#"recipe_version = "0.5.0"
+        r#"recipe_version = "0.6.0"
 [canvas]
 rows = 1
 columns = 2
@@ -1020,7 +1020,7 @@ fn rect_uses_one_target_and_retains_the_native_binding_after_edits() -> lichtung
             &path,
             format!(
                 r#"
-recipe_version="0.5.0"
+recipe_version="0.6.0"
 [bindings.model]
 [canvas]
 rows=1

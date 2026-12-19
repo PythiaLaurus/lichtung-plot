@@ -3,7 +3,7 @@
 
 [English](../en/index.html#installation)
 
-本指南介绍 0.5.0 的 Rust 和 Python API。Rust 使用 1.96.0。
+本指南介绍开发版 0.6.0 的 Rust 和 Python API。Rust 使用 1.96.0。
 绘图核心、[ndarray 适配器](#ndarray)、[Polars 适配器](#polars)
 与 `lichtung-plot-cli` 命令分别打包。用 `cargo add lichtung-plot@0.5.0`
 或 `python -m pip install lichtung-plot==0.5.0` 安装绘图核心。
@@ -19,7 +19,7 @@ Python 使用普通 CPython 3.10 或更新版本，并安装与操作系统、�
 自己构建或取得的兼容 wheel：
 
 ```sh
-python -m pip install --no-index --no-deps /absolute/path/to/lichtung_plot-0.5.0-cp310-abi3-linux_x86_64.whl
+python -m pip install --no-index --no-deps /absolute/path/to/lichtung_plot-0.6.0-cp310-abi3-linux_x86_64.whl
 ```
 
 上面的文件名仅示意本地 Linux 构建，不代表便携 manylinux 发行物或平台支持承诺。

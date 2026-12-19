@@ -182,7 +182,7 @@ customized components, exact lengths, colors, alpha and ordered font selections
 round-trip independently of the reader's construction context. For example:
 
 ```toml
-recipe_version = "0.5.0"
+recipe_version = "0.6.0"
 
 [theme]
 preset = "nature"

@@ -25127,7 +25127,7 @@
                   "$ref": "#/$defs/Plot"
                 },
                 "recipe_version": {
-                  "const": "0.5.0"
+                  "const": "0.6.0"
                 }
               },
               "required": [
@@ -69047,7 +69047,7 @@
       ]
     }
   },
-  "$id": "urn:lichtung-plot:recipe:0.5.0",
+  "$id": "urn:lichtung-plot:recipe:0.6.0",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "allOf": [
     {
@@ -69520,7 +69520,7 @@
           ]
         },
         "recipe_version": {
-          "const": "0.5.0"
+          "const": "0.6.0"
         },
         "sources": {
           "additionalProperties": {
@@ -69541,5 +69541,5 @@
       "type": "object"
     }
   ],
-  "title": "lichtung-plot Recipe 0.5.0"
+  "title": "lichtung-plot Recipe 0.6.0"
 }

@@ -19,7 +19,7 @@ import lichtung_plot as lp
 from lichtung_plot.recipe import Recipe
 
 
-VERSION = 'recipe_version = "0.5.0"\n'
+VERSION = 'recipe_version = "0.6.0"\n'
 LINE = '''
 [plot]
 kind = "line"
@@ -54,7 +54,7 @@ fields=[{role="x",kind="numeric",key="day",values="day"},{role="y",kind="numeric
 [faceted.map.draw]
 bind={a="x",b="y"}
 [faceted.map.draw.recipe]
-recipe_version="0.5.0"
+recipe_version="0.6.0"
 bindings={a={},b={}}
 plot={kind="scatter",input={xy={x={binding="a"},y={binding="b"}}}}
 """

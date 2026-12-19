@@ -9,7 +9,7 @@ use lichtung_plot::{
 fn selected(page: &Output, selection: &str) -> Result<Path2D> {
     let dir = tempfile::tempdir()?;
     let file = dir.path().join("ink.toml");
-    let recipe = r#"recipe_version="0.5.0"
+    let recipe = r#"recipe_version="0.6.0"
 bindings.page={}
 sources.sheet.frozen={binding="page"}
 [plot]

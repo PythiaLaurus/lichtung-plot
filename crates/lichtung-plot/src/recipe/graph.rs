@@ -362,7 +362,7 @@ mod tests {
         let file = directory.path().join("outline.toml");
         std::fs::write(
             &file,
-            r#"recipe_version="0.5.0"
+            r#"recipe_version="0.6.0"
 [bindings.model]
 [sources.formula]
 native={binding="model"}

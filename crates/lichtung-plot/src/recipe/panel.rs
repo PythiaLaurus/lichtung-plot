@@ -574,7 +574,7 @@ mod tests {
         std::fs::write(
             &path,
             r#"
-recipe_version="0.5.0"
+recipe_version="0.6.0"
 [bindings.data]
 path="absent.csv"
 [bindings.measurement]

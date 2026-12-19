@@ -14,7 +14,7 @@ const RATIO: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 
 fn drawing(path: &Path, runs: &str) -> Result<Recipe> {
     fs::write(
         path,
-        format!("recipe_version='0.5.0'\n[plot]\nkind='drawing'\ninput.blank={{}}\nprimary_present=false\ntitle={{runs=[{runs}]}}\n"),
+        format!("recipe_version='0.6.0'\n[plot]\nkind='drawing'\ninput.blank={{}}\nprimary_present=false\ntitle={{runs=[{runs}]}}\n"),
     )?;
     Recipe::read(path)
 }
@@ -337,7 +337,7 @@ fn tile_paths_belong_to_the_recipe_and_load_only_when_adopted() -> Result<()> {
     fs::write(
         &path,
         r#"
-recipe_version="0.5.0"
+recipe_version="0.6.0"
 [canvas]
 rows=1
 columns=1

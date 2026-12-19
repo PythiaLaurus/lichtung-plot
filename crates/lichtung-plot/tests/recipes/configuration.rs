@@ -14,7 +14,7 @@ fn column_positions_rebind_to_actual_generated_keys_and_keep_original_supply() {
     std::fs::write(
         &path,
         r#"
-recipe_version="0.5.0"
+recipe_version="0.6.0"
 [bindings.obs]
 path="obs.csv"
 [bindings.alpha]
@@ -67,7 +67,7 @@ fn an_authored_original_key_alias_resolves_only_its_actual_source_display() {
     std::fs::write(
         &path,
         r#"
-recipe_version="0.5.0"
+recipe_version="0.6.0"
 [bindings.first]
 [bindings.second]
 [plot]
@@ -228,7 +228,7 @@ fn full_text_limits_nesting_before_publishing() -> lichtung_plot::Result<()> {
     let path = directory.path().join("bounded.toml");
     // The runs array and 79 bare spans exactly fill toml_edit's 80 levels.
     std::fs::write(&path, format!(
-        "recipe_version='0.5.0'\n[plot]\nkind='drawing'\ninput.blank={{}}\nprimary_present=false\nsubtitle.runs={}'x'{}\n",
+        "recipe_version='0.6.0'\n[plot]\nkind='drawing'\ninput.blank={{}}\nprimary_present=false\nsubtitle.runs={}'x'{}\n",
         "[".repeat(80), "]".repeat(80)
     ))?;
     let RecipeFigure::Drawing(authored) = Recipe::read(&path)?.build()? else {

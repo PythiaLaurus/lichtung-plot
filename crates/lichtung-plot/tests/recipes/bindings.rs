@@ -58,7 +58,7 @@ fn file_and_reference_defaults_are_lazy_and_editing_cycles_is_atomic() {
     std::fs::write(
         &file,
         r#"
-recipe_version = "0.5.0"
+recipe_version = "0.6.0"
 [bindings.data]
 path = "${UNDEFINED_LICHTUNG_RECIPE_DATA_DIR}/rain.unknown"
 format = "unsupported"
@@ -113,7 +113,7 @@ fn file_recipe(path: &std::path::Path, source: &str, plot: &str) -> Recipe {
     std::fs::write(
         path,
         format!(
-            "recipe_version = \"0.5.0\"\n[bindings]\n{source}\n[plot]\nkind = \"line\"\n{plot}\n"
+            "recipe_version = \"0.6.0\"\n[bindings]\n{source}\n[plot]\nkind = \"line\"\n{plot}\n"
         ),
     )
     .unwrap();
@@ -200,7 +200,7 @@ fn file_labels_keep_string_selection_and_report_errors_at_original_ids() -> lich
     std::fs::write(
         &path,
         r#"
-recipe_version="0.5.0"
+recipe_version="0.6.0"
 [bindings.data]
 path="data.csv"
 schema={eq="string"}
@@ -283,7 +283,7 @@ fn fixed_paths_share_one_indexed_source_then_belong_to_the_native_drawing(
     let file = dir.path().join("forms.toml");
     std::fs::write(
         &file,
-        r#"recipe_version="0.5.0"
+        r#"recipe_version="0.6.0"
 [bindings.forms]
 [plot]
 kind="drawing"
@@ -396,7 +396,7 @@ fn matrix_repeats_only_the_discovery_axis_after_recapture() -> lichtung_plot::Re
     let directory = tempfile::tempdir()?;
     let file = directory.path().join("axes.toml");
     let declaration = r#"
-recipe_version = "0.5.0"
+recipe_version = "0.6.0"
 [bindings.data]
 [plot]
 kind = "matrix"

@@ -501,7 +501,7 @@ def test_direct_text_and_text_panel_compose_bind_and_recipe(tmp_path):
     out = page.render()
     bind = tmp_path / "bind.toml"
     bind.write_text(
-        "recipe_version='0.5.0'\n"
+        "recipe_version='0.6.0'\n"
         "[bindings.page]\n[bindings.note]\n[bindings.panel]\n"
         "[base]\nfrozen={binding='page'}\n"
         "[[placements]]\nnative={binding='note'}\nat=[4,4]\n"

@@ -325,7 +325,7 @@ fn recipe_checks_fail_before_mount_even_with_a_readable_default() -> Result<()> 
     std::fs::write(
         &path,
         r#"
-recipe_version="0.5.0"
+recipe_version="0.6.0"
 [bindings.data]
 path="fallback.csv"
 [plot]
@@ -369,7 +369,7 @@ fn selected_boolean_and_record_columns_keep_the_projected_order() -> Result<()> 
     std::fs::write(
         &path,
         r#"
-recipe_version="0.5.0"
+recipe_version="0.6.0"
 [bindings.data]
 [plot]
 kind="heatmap"
@@ -612,7 +612,7 @@ fn temporal_draw_rebinds_exact_instants_and_durations_by_role_and_field() -> Res
     std::fs::write(
         &file,
         r#"
-recipe_version="0.5.0"
+recipe_version="0.6.0"
 [bindings.data]
 [plot]
 kind="line"

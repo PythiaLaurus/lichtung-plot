@@ -154,7 +154,7 @@ fn composition_rebuilds_standalone_and_placed_guides_and_moves_image_paths() -> 
     let output = moved.path().join("moved.toml");
     std::fs::write(
         &input,
-        r#"recipe_version="0.5.0"
+        r#"recipe_version="0.6.0"
 [base.guide]
 groups=[{entries=[{label="plate",symbol=[{kind="image",asset="key.svg",key_size="intrinsic"}]}]}]
 [[placements]]
@@ -325,7 +325,7 @@ fn callbacks_fail_at_the_exact_part_without_running_and_invalid_groups_fail_at_r
             "radius",
         ),
     ] {
-        std::fs::write(&path,format!("recipe_version='0.5.0'\n[canvas]\nrows=1\ncolumns=1\npanels=[{{row=0,column=0,guide.groups=[{{{body}}}]}}]"))?;
+        std::fs::write(&path,format!("recipe_version='0.6.0'\n[canvas]\nrows=1\ncolumns=1\npanels=[{{row=0,column=0,guide.groups=[{{{body}}}]}}]"))?;
         let error = Recipe::read(&path).unwrap_err().to_string();
         assert!(
             error.contains("panels[0].guide") && error.contains(reason),
@@ -341,7 +341,7 @@ fn bound_native_guide_recaptures_the_content_role_and_rejects_callbacks() -> Res
     let path = dir.path().join("bound.toml");
     std::fs::write(
         &path,
-        r#"recipe_version="0.5.0"
+        r#"recipe_version="0.6.0"
 [bindings.key]
 [canvas]
 rows=1

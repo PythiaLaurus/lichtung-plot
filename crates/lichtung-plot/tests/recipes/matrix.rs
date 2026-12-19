@@ -14,7 +14,7 @@ fn rediscovery_moves_an_edited_pair_across_the_corner_by_key() -> Result<()> {
     std::fs::write(
         &file,
         r#"
-recipe_version="0.5.0"
+recipe_version="0.6.0"
 bindings.data={}
 [plot]
 kind="matrix"
@@ -23,7 +23,7 @@ matrix.diagonal.mark="pair"
 matrix.lower.mark="blank"
 [plot.matrix.off_diagonal.draw]
 bind={u="x",v="y"}
-recipe={recipe_version="0.5.0",bindings={u={},v={}},plot={kind="scatter",input.xy={x={binding="u"},y={binding="v"}}}}
+recipe={recipe_version="0.6.0",bindings={u={},v={}},plot={kind="scatter",input.xy={x={binding="u"},y={binding="v"}}}}
 "#,
     )?;
     let a = N::new("A", [1., 2.]);

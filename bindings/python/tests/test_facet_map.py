@@ -84,7 +84,7 @@ def test_recipe_rebinds_coincident_key_and_signed_position_independently(tmp_pat
 
     path = tmp_path / "pair.toml"
     path.write_text(
-        'recipe_version="0.5.0"\n[bindings.data]\n'
+        'recipe_version="0.6.0"\n[bindings.data]\n'
         '[bindings.pair]\nbinding="data"\nindices=[-1,1]\n'
         '[plot]\nkind="scatter"\n'
         'input.xy={binding="data",x="t",y={binding="pair",key="t"}}\n'
@@ -109,7 +109,7 @@ def test_recipe_overlay_does_not_steal_python_factory_on_row_rebind(tmp_path):
 
     path = tmp_path / "pair.toml"
     path.write_text(
-        'recipe_version="0.5.0"\n[bindings.data]\npath="missing.csv"\n'
+        'recipe_version="0.6.0"\n[bindings.data]\npath="missing.csv"\n'
         '[bindings.pair]\nbinding="data"\nkeys=["unused","v"]\n'
         '[plot]\nkind="scatter"\n'
         'input.xy={binding="data",x="t",y={binding="pair",index=-1}}\n'
@@ -518,7 +518,7 @@ def test_temporal_recipe_and_rebuild_keep_backend_exactness(tmp_path):
 
     path = tmp_path / "temporal.toml"
     path.write_text(
-        'recipe_version="0.5.0"\n[bindings.data]\n[plot]\nkind="line"\n'
+        'recipe_version="0.6.0"\n[bindings.data]\n[plot]\nkind="line"\n'
         'input.xy={binding="data",x="t",x_type="instant",'
         'y="lag",y_type="duration",y_duration_unit="min"}\n'
     )
