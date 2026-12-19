@@ -31,6 +31,10 @@ pub struct ArchiveOptions {
 }
 
 impl ArchiveOptions {
+    pub(crate) fn validate(&self) -> Result<()> {
+        self.format.validate_single()
+    }
+
     /// Encode each occurrence with the specified single-image format.
     pub fn images(format: impl Into<Format>) -> Self {
         Self {

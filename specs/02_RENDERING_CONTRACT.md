@@ -1778,6 +1778,47 @@ independently. Frozen-only sequences reuse every scene directly. Mixing
 configured and frozen inputs requires both per-frame policies; authors
 can render configurations jointly before assembling a frozen sequence.
 
+### Timed image and video export
+
+`Frames` accepts a `FrameFormat` through `encode`, `write_to` and `save_with`.
+The receiver determines whether `.png` means APNG, whether `.avif` contains a
+timed sequence or an untimed collection, and whether `.zip` is a sequence
+archive or a PGF resource bundle. Named encoders and `*_with_options` methods
+use the same path. Every timed image and video samples one common screen,
+at the source size by default. `write_sequence` and `archive` instead publish
+each occurrence as an independent still. In a ZIP, read the manifest in order;
+a repeated occurrence is a separate member with its own duration.
+
+`ApngOptions`, `GifAnimationOptions`, `WebpAnimationOptions` and
+`AvifAnimationOptions` extend the corresponding still-image settings with
+`loop_count`: total passes, including the first, default one, zero for infinite.
+GIF omits the loop extension for a single pass. AVIF collection selection
+(`primary`) has no meaning on a timeline. Preserve positive durations exactly:
+
+- APNG uses a reduced fraction in seconds with 16-bit numerator and denominator.
+  Each frame replaces the previous full canvas, including transparent pixels.
+- GIF requires 1–65535 whole centiseconds per frame and at most 65536 passes.
+- WebP requires 1–16777215 whole milliseconds per frame and at most 65535 passes.
+- AVIF selects an exact track timescale and checks sample deltas, repeated
+  movie duration and the limit of 2147483648 passes.
+
+Silent video uses `Mp4Options::h264()`, `WebmOptions::vp9()`,
+`MkvOptions::ffv1()`, `MovOptions::prores_422_hq()` or
+`MovOptions::prores_4444()`. H.264 requires opaque even-sized pictures.
+VP9 offers an explicit auxiliary alpha stream; FFV1 preserves straight BGRA8
+losslessly. ProRes 422 HQ requires opacity and 4444 supports straight alpha.
+A matte supplies an opaque background and conflicts with explicit alpha
+preservation. Video files have no `loop_count`.
+
+`VideoOptions::timing` reports the source duration and encoded timeline.
+By default WebM and MKV require whole milliseconds. MP4 and MOV choose an
+exact integer timescale. With explicit integer `fps`, sample at `k / fps`
+while that time is less than the source duration; a boundary belongs to the
+next frame. Quantize absolute sample boundaries to milliseconds for Matroska.
+At 20 fps two holds of 200 ms and 350 ms become four and seven samples.
+A hold can be skipped if no sample falls inside it, and the last sample
+extends to the next boundary. Reject a timeline that exceeds device capacity.
+
 ### PDF document properties
 
 A PDF may carry an explicit `DocumentMetadata` value for the document.
@@ -2008,7 +2049,7 @@ signed pixels per metre on both axes. PPM and SGI reject explicit DPI.
 samples directly from the same binary64 compositing pass as PNG. The
 immutable PixelBuffer carries dimensions, stride, color representation,
 row order, and an explicit requested DPI when present. Other supported
-representations are RGB8, premultiplied RGBA8 and premultiplied BGRA8, with
+representations are RGB8, straight BGRA8, premultiplied RGBA8 and premultiplied BGRA8, with
 optional bottom-up rows. RGB8 requires an opaque result or an explicit
 opaque matte. Matte is composed before final byte rounding; alpha is linear.
 The pixels can become an ImageAsset without scientific interpretation.
@@ -2053,6 +2094,24 @@ Continuous bounds are accepted at the outward 1/1024 CSS-pixel quantum, not
 from layout report boxes or a pixel scan. The same primitive geometry supports
 continuous extent proofs for composition expansion.
 
+For a finite frame sequence, resolve one logical screen from the frozen outputs
+actually delivered, including intermediate frames. Reuse their projections
+and painted content without retraining scales or calling a generator again.
+Use the current top-left CSS origin throughout. A tight screen encloses the
+union of the frames' ink in that coordinate system. Known-empty frames
+contribute nothing. If every search is empty, use the common original
+viewport. Report the frame number for unknown ink and apply padding once
+to the common rectangle. For example,
+marks spanning `[10,20)` and `[80,90)` share an unpadded width of 80 and
+remain 70 CSS pixels apart. Never recenter individual frames.
+
+Require matching frozen viewports unless an absolute `Rect` defines a common
+screen. Each frame retains its own viewport clip, including when the rectangle
+extends beyond it. A selected `RectRef` must resolve to the same rectangle
+on every frame, and layout padding must agree on all four edges. Preserve
+exact physical sizing for full-viewport selections. Reject inconsistent
+exact screen sizes even when the rounded CSS dimensions coincide.
+
 The selected picture is clipped before adding padding. Ordinary rectangles
 default to zero padding; tight regions default to 9.6 CSS pixels on each edge.
 Explicit padding is finite, nonnegative, absolute CSS pixels. An Insets value
@@ -2074,6 +2133,37 @@ Python exposes `region=None|Rect|RectRef|ExportRegion|"tight"`, `pad` (CSS-pixel
 number, absolute Insets, or `"layout"`), `transparent` and `matte` on both
 named and generic SVG, PNG and PDF terminals and pixel reads/writes. A region with its
 own padding rejects a second `pad` keyword. Bare four-tuples are not regions.
+### Standalone playback of frozen frames
+
+`FrameHtmlOptions::frames()` embeds each occurrence as a PNG at source
+resolution by default. `FrameHtmlOptions::video(VideoFormat::Webm)` embeds
+one silent VP9 stream, including a separate alpha stream when samples
+contain transparency. `VideoFormat::Mp4` selects H.264 and requires opaque,
+even-sized frames. Both paths sample the same frozen outputs with one
+publication region, sizing, paper policy and optional matte. An incompatible
+frame, codec or duration fails conversion; there is no implicit flattening,
+padding, frame omission or switch of format. WebM requires exact integral
+milliseconds. Playback needs a browser with support for the selected codec
+and, when applicable, VP9 alpha.
+
+Each standalone document includes the media, controls, styles and script.
+Only fixed markup, integer timing and count values, and base64 payloads
+enter the document. The content security policy permits the embedded
+script and style by hash, and only data URLs for media. Each encoded
+payload must fit a 512 MiB URL with space for the prefix. Opening the file
+does not require a server, network access, fonts from the renderer or a
+live figure. The player provides no scientific selection or axis editing.
+
+The player starts paused. `loop_count` counts total passes (default one,
+zero unlimited). Replay resets the counter. A seek uses milliseconds within
+one pass; exact cumulative nanosecond boundaries define half-open intervals.
+At the end the final image stays visible. With 200 and 350 ms frames, 199 ms
+shows the first, 200 ms the second, and three passes span 1650 ms of media
+time. PNG playback uses elapsed monotonic time, so delayed callbacks can
+skip expired displays. Video uses the browser media clock, and repeats
+the embedded stream on completion. Decode, refresh and timer resolution
+limit presentation precision; pauses preserve the remaining hold.
+
 ### Fixed sources and device-local conversion
 
 Import from a file resolves its local SVG drawing resources at the referring

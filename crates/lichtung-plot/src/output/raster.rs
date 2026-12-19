@@ -10,6 +10,7 @@ pub(super) mod jpeg;
 pub(super) mod ppm;
 pub(super) mod sgi;
 pub(super) mod tiff;
+pub(super) mod timed;
 pub(super) mod webp;
 
 fn buffer(capacity: usize) -> Result<Vec<u8>> {

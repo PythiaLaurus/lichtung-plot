@@ -312,6 +312,18 @@ impl RootSize {
         }
     }
 
+    /// Equal rounded CSS viewports can still straddle a device rounding tie.
+    pub(crate) fn same_dimensions(self, other: Self) -> Result<bool> {
+        if self == other {
+            return Ok(true);
+        }
+        Ok(self
+            .exact_lengths()?
+            .into_iter()
+            .zip(other.exact_lengths()?)
+            .all(|(a, b)| a.numerator * b.denominator == b.numerator * a.denominator))
+    }
+
     /// Convert the exact lengths (including any padding) before rounding
     /// either dimension to binary64. The CSS viewport is already rounded.
     pub(crate) fn point_dimensions(self) -> Result<(f64, f64)> {

@@ -18,6 +18,8 @@ pub enum PixelFormat {
     /// Straight R, G, B and A.
     #[default]
     Rgba8,
+    /// Straight B, G, R and A, as in an FFV1 BGRA archive.
+    Bgra8,
     /// Opaque R, G and B. Residual transparency requires a matte.
     Rgb8,
     /// R, G, B premultiplied by the linear alpha, followed by alpha.
@@ -31,7 +33,7 @@ impl PixelFormat {
     pub const fn channels(self) -> usize {
         match self {
             Self::Rgb8 => 3,
-            Self::Rgba8 | Self::PremultipliedRgba8 | Self::PremultipliedBgra8 => 4,
+            Self::Rgba8 | Self::Bgra8 | Self::PremultipliedRgba8 | Self::PremultipliedBgra8 => 4,
         }
     }
 
@@ -39,6 +41,7 @@ impl PixelFormat {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Rgba8 => "rgba8",
+            Self::Bgra8 => "bgra8",
             Self::Rgb8 => "rgb8",
             Self::PremultipliedRgba8 => "premultiplied_rgba8",
             Self::PremultipliedBgra8 => "premultiplied_bgra8",
@@ -52,6 +55,7 @@ impl std::str::FromStr for PixelFormat {
     fn from_str(value: &str) -> Result<Self> {
         match value {
             "rgba8" => Ok(Self::Rgba8),
+            "bgra8" => Ok(Self::Bgra8),
             "rgb8" => Ok(Self::Rgb8),
             "premultiplied_rgba8" => Ok(Self::PremultipliedRgba8),
             "premultiplied_bgra8" => Ok(Self::PremultipliedBgra8),
@@ -248,6 +252,9 @@ impl PixelBuffer {
                         bytes.extend_from_slice(&[sample[0], sample[1], sample[2], 255]);
                     }
                     PixelFormat::Rgba8 => bytes.extend_from_slice(sample),
+                    PixelFormat::Bgra8 => {
+                        bytes.extend_from_slice(&[sample[2], sample[1], sample[0], sample[3]]);
+                    }
                     PixelFormat::PremultipliedRgba8 | PixelFormat::PremultipliedBgra8 => {
                         let alpha = sample[3];
                         let component = |value: u8| {

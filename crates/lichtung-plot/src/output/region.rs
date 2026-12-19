@@ -8,8 +8,12 @@ use crate::{
 };
 
 use super::PngSizing;
+#[cfg(test)]
+mod frame_tests;
 mod recipe;
 pub(super) use recipe::pad_schema;
+
+const TIGHT_PADDING: f64 = 9.6;
 
 /// An absolute rectangle in the current output, or a rectangle selected from
 /// the actual original native layout and translated once into the output.
@@ -163,7 +167,10 @@ impl ExportRegion {
         let selected = match &self.selection {
             Selection::Full => viewport,
             Selection::Rect(target) => resolve_target(scene, target)?,
-            Selection::Tight => self.tight_bounds(scene, viewport)?,
+            Selection::Tight => {
+                let (bounds, clip) = self.tight_bounds(scene, viewport)?;
+                bounds.unwrap_or(clip)
+            }
         };
         if selected.width() <= 0. || selected.height() <= 0. {
             return Err(Error::Data(
@@ -173,7 +180,7 @@ impl ExportRegion {
         let padding = match &self.padding {
             Some(Padding::Fixed(insets)) => absolute_insets(insets)?,
             Some(Padding::Layout) => scene.layout_report()?.root_padding(),
-            None if matches!(self.selection, Selection::Tight) => [9.6; 4],
+            None if matches!(self.selection, Selection::Tight) => [TIGHT_PADDING; 4],
             None => [0.; 4],
         };
         let size = if selected == viewport {
@@ -191,7 +198,90 @@ impl ExportRegion {
         })
     }
 
-    fn tight_bounds(&self, scene: &RenderedScene, viewport: Rect) -> Result<Rect> {
+    /// Freeze one screen for the actual delivered frames, including intermediates.
+    /// Keep the selection in output coordinates so replay still applies each
+    /// scene's original viewport clip and exact full-page sizing.
+    pub(in crate::output) fn for_frames(&self, outputs: &[&crate::Output]) -> Result<ExportRegion> {
+        crate::operation::checkpoint()?;
+        self.validate()?;
+        let first = outputs.first().ok_or_else(|| {
+            Error::Data("a common publication region requires at least one frame".into())
+        })?;
+        let mut region = if matches!(self.selection, Selection::Tight) {
+            let viewport = first.scene().viewport()?;
+            let mut union: Option<Rect> = None;
+            for (index, output) in outputs.iter().enumerate() {
+                crate::operation::checkpoint()?;
+                let scene = output.scene();
+                if scene.viewport()? != viewport {
+                    return Err(different_viewport(index));
+                }
+                let (bounds, _) = self
+                    .tight_bounds(scene, viewport)
+                    .map_err(|error| error.with_prefix(&format!("frame {}", index + 1)))?;
+                if let Some(bounds) = bounds {
+                    // Outward rounding commutes with union; quantum-aligned
+                    // edges also keep repeated unions independent of frame order.
+                    union = Some(union.map_or(bounds, |prior| prior.union(bounds)));
+                }
+            }
+            let mut common = Self::rect(union.unwrap_or(viewport));
+            common.padding = match &self.padding {
+                None => Some(Padding::Fixed(Insets::all(Length::px(TIGHT_PADDING)?))),
+                padding => padding.clone(),
+            };
+            common
+        } else {
+            self.clone()
+        };
+
+        // Resolve references and layout padding on every occurrence. Equal
+        // raster dimensions alone cannot establish a common origin or scale.
+        let plan = region
+            .resolve(first.scene())
+            .map_err(|error| error.with_prefix("frame 1"))?;
+        for (index, output) in outputs.iter().enumerate().skip(1) {
+            crate::operation::checkpoint()?;
+            let current = region
+                .resolve(output.scene())
+                .map_err(|error| error.with_prefix(&format!("frame {}", index + 1)))?;
+            if current.viewport != plan.viewport
+                && !matches!(self.selection, Selection::Rect(RegionTarget::Rect(_)))
+            {
+                return Err(different_viewport(index));
+            }
+            if current.selected != plan.selected {
+                return Err(Error::Data(
+                    format!(
+                    "frame {} resolves a different publication rectangle; specify a common Rect",
+                    index + 1
+                )
+                    .into(),
+                ));
+            }
+            if current.padding.map(f64::to_bits) != plan.padding.map(f64::to_bits) {
+                return Err(Error::Data(
+                    format!(
+                        "frame {} has different layout padding; specify fixed padding",
+                        index + 1
+                    )
+                    .into(),
+                ));
+            }
+            if !current.size.same_dimensions(plan.size)? {
+                return Err(Error::Data(format!(
+                    "frame {} has a different exact publication size; publish the frames separately",
+                    index + 1
+                ).into()));
+            }
+        }
+        region.selection = Selection::Rect(RegionTarget::Rect(plan.selected));
+        Ok(region)
+    }
+
+    /// Return the ink separately from the search clip: a single page can
+    /// fall back to the clip, but an empty frame contributes nothing to a union.
+    fn tight_bounds(&self, scene: &RenderedScene, viewport: Rect) -> Result<(Option<Rect>, Rect)> {
         let scope = self
             .within
             .as_ref()
@@ -211,11 +301,20 @@ impl ExportRegion {
         }
         let ink = scene.tight_ink(clip, &self.exclude, self.coverage, included)?;
         match ink {
-            InkExtent::Empty=>Ok(clip),
-            InkExtent::Bounds(bounds)=>outward(bounds),
-            InkExtent::Unknown=>Err(Error::Render("cannot determine actual visible ink for a tight region; use an explicit rectangle or pixel coverage".into())),
+            InkExtent::Empty => Ok((None, clip)),
+            InkExtent::Bounds(bounds) => Ok((Some(outward(bounds)?), clip)),
+            InkExtent::Unknown => Err(Error::Render(
+                "cannot determine actual visible ink for a tight region; use an explicit rectangle or pixel coverage".into(),
+            )),
         }
     }
+}
+
+fn different_viewport(index: usize) -> Error {
+    Error::Data(format!(
+        "frame {} has a different frozen viewport; specify a common Rect or publish the frames separately",
+        index + 1
+    ).into())
 }
 
 fn resolve_target(scene: &RenderedScene, target: &RegionTarget) -> Result<Rect> {

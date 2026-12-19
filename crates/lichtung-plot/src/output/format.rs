@@ -85,7 +85,7 @@ pub struct Format {
     pub(super) graphics: Option<Graphics>,
     raster_dpi: Option<f64>,
     sizing: Option<PngSizing>,
-    compression: Option<PngCompression>,
+    pub(super) compression: Option<PngCompression>,
     pub(crate) region: ExportRegion,
     pub(crate) transparent: bool,
     pub(crate) matte: Option<OpaqueColor>,

@@ -141,6 +141,18 @@ def output(*command: str | Path) -> str:
     return subprocess.check_output([str(arg) for arg in command], text=True, errors="replace")
 
 
+def cxx_requirements(symbols: str) -> list[str]:
+    # Match auditwheel's manylinux_2_28 x86_64 system C++ runtime policy.
+    allowed = {
+        "GLIBCXX_3.4", *(f"GLIBCXX_3.4.{n}" for n in range(1, 25)),
+        "CXXABI_1.3", *(f"CXXABI_1.3.{n}" for n in range(1, 12)),
+        "CXXABI_FLOAT128", "CXXABI_TM_1",
+    }
+    required = set(re.findall(r"\b(?:GLIBCXX|CXXABI)_[\w.]+", symbols))
+    assert required <= allowed, sorted(required - allowed)
+    return sorted(required)
+
+
 def linux_closure(binary: Path) -> dict:
     assert platform.machine() == "x86_64"
     assert os.confstr("CS_GNU_LIBC_VERSION") == "glibc 2.28"
@@ -150,7 +162,7 @@ def linux_closure(binary: Path) -> dict:
     libraries = re.findall(r"\(NEEDED\).*?\[([^]]+)\]", dynamic)
     permitted = {
         "ld-linux-x86-64.so.2", "libc.so.6", "libgcc_s.so.1", "libm.so.6",
-        "libpthread.so.0", "libdl.so.2", "librt.so.1", "libutil.so.1",
+        "libpthread.so.0", "libdl.so.2", "librt.so.1", "libutil.so.1", "libstdc++.so.6",
     }
     assert libraries and set(libraries) <= permitted, libraries
     assert "(RPATH)" not in dynamic and "(RUNPATH)" not in dynamic
@@ -168,7 +180,10 @@ def linux_closure(binary: Path) -> dict:
     resolved = re.findall(r"(/[^\s]+)\s+\(", loader)
     assert resolved and all(path.startswith(("/lib/", "/lib64/", "/usr/lib/", "/usr/lib64/"))
                             for path in resolved), loader
-    return {"libraries": libraries, "glibc_versions": sorted(versions), "loader": loader}
+    return {
+        "libraries": libraries, "glibc_versions": sorted(versions),
+        "cxx_versions": cxx_requirements(symbols), "loader": loader,
+    }
 
 
 def windows_closure(binary: Path) -> dict:

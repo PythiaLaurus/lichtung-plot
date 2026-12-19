@@ -15,11 +15,17 @@ below.
 Pick one route:
 
 - Download a [standalone archive](https://github.com/PythiaLaurus/lichtung-plot/releases)
-  for your platform, extract it and run `lichtung-plot`.
+  for your platform, extract it and run `lichtung-plot`. On x86-64 Linux,
+  use glibc 2.28 or newer with the system `libstdc++.so.6` runtime.
 - Build with Rust: `cargo install lichtung-plot-cli --locked`.
 - Install an isolated command with `uv tool install lichtung-plot`. If you
   already installed the Python package with pip or `uv add`, the command is
   available in that environment.
+
+Source builds use a C/C++ toolchain, CMake 3.24 or newer and Perl. MP4
+uses OpenH264 built from source. Before redistribution, see the
+[build and distribution notes](https://github.com/PythiaLaurus/lichtung-plot/blob/main/docs/codec-distribution.md)
+and [Cisco's FAQ](https://www.openh264.org/faq.html).
 
 ## Recreate the figure
 

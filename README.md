@@ -62,6 +62,12 @@ Rust uses 1.96; compatible Python wheels use CPython's stable ABI starting at
 3.10. Only optional input providers need a separate installation. Generation
 uses installed system fonts; the renderer does not download fonts or data.
 
+**Building this checkout from source.** The native codecs use a C/C++ toolchain,
+CMake 3.24 or newer and Perl. NASM is optional for x86-64 OpenH264. Prebuilt
+wheels and standalone commands do not run these build steps. MP4 uses
+source-built OpenH264. Review the [build and distribution notes](docs/codec-distribution.md)
+before redistributing a build; no Cisco binary patent coverage is asserted.
+
 ## Make a figure
 
 Rust:

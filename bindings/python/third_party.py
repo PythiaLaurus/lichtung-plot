@@ -47,6 +47,89 @@ def codec_notices(vendor: Path) -> dict[str, bytes]:
     return notices
 
 
+# Source attributions beyond the standalone legal files. Changes to these
+# archives need review even if their Cargo license expressions stay the same.
+VIDEO_ARCHIVES = {
+    ("openh264", "0.9.3"): "4a12b82c14f702c2cece4e0fc28896c6a6bed5317dc13448c86ac41df91a6f82",
+    ("openh264-sys2", "0.9.10"): "b8de206369120cab1be98e587adad1389e2ec00b63c62cdb3c13238000c1290a",
+    ("rusty_vp9", "0.3.0"): "46033a42db101a0d141e42e0ce93aa526dbd3ac1648acc787f07b52365a16d8d",
+}
+VPX_REFERENCE = {
+    "AUTHORS": "4f7d19d35614f7e56c65cc4475b78fed0086d20af973c65f2ec5a201b1617225",
+    "LICENSE": "8267348d5af1262c11d1a08de2f5afc77457755f1ac658627dd9acf71011d615",
+    "PATENTS": "cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c",
+}
+
+
+def video_notices(project, key, archive, add):
+    """Read from the checksum-verified .crate, never from generated build output."""
+    name, version = key
+    prefix = f"{name}-{version}/"
+
+    def read(path):
+        stream = archive.extractfile(prefix + path)
+        if stream is None:
+            raise ValueError(f"missing video notice source: {prefix}{path}")
+        return stream.read().replace(b"\r\n", b"\n")
+
+    def retain(path, data):
+        add(data, f"{name} {version} / {path}", [key])
+
+    if name == "rusty_vp9":
+        # The crate identifies libvpx-derived tables and ports but does not
+        # identify a specific libvpx revision. Keep reference terms separate.
+        for source in ("geom_tables", "prob_tables", "scan_tables"):
+            path = f"src/{source}.rs"
+            header = read(path).split(b"\n\n", 1)[0]
+            if b"libvpx (BSD-3)" not in header:
+                raise ValueError(f"review VP9 provenance: {path}")
+            retain(path + " provenance", header + b"\n")
+        for filename, expected in VPX_REFERENCE.items():
+            path = project / "licenses/upstream" / f"libvpx-1.15.2-{filename}"
+            data = path.read_bytes().replace(b"\r\n", b"\n")
+            if digest(data) != expected:
+                raise ValueError(f"review libvpx reference: {filename}")
+            retain(f"libvpx v1.15.2 supplemental {filename}", data)
+        return
+
+    # The normalized manifests resolve the workspace authors and license.
+    # Neither published Rust wrapper has a standalone wrapper LICENSE.
+    retain("Cargo.toml (Rust wrapper authorship and license)", read("Cargo.toml"))
+    if name == "openh264":
+        doc = read("README.md")
+        start = doc.index(b"### License\n")
+        end = doc.index(b"\n[crates.io-badge]:", start)
+        add(doc[start:end], "openh264 0.9.3 / README.md License (core and Rust wrappers)",
+            [key, ("openh264-sys2", "0.9.10")])
+        return
+
+    # The reference binary test fixture describes a different distribution.
+    # Harvest the source tree only, including non-host architecture headers.
+    for path in ("upstream/LICENSE", "upstream/VERSION"):
+        retain(path, read(path))
+    count = 0
+    for member in archive:
+        if not member.isfile() or not member.name.startswith(prefix + "upstream/codec/"):
+            continue
+        path = member.name[len(prefix):]
+        data = read(path)
+        if b"copyright" not in data.lower():
+            continue
+        if path == "upstream/codec/processing/src/common/WelsVP.rc":
+            line, = (line for line in data.splitlines() if b'"LegalCopyright"' in line)
+            retain(path + " LegalCopyright (Windows-1252 to UTF-8)",
+                   line.decode("cp1252").encode() + b"\n")
+        else:
+            header = re.match(rb"/\*.*?\*/|(?:;[^\n]*\n)+", data, re.S)
+            if (not header or b"copyright" not in header[0].lower()
+                    or b"copyright" in data[header.end():].lower()):
+                raise ValueError(f"review OpenH264 file attribution: {path}")
+            retain(path + " original header", header[0].rstrip(b"\n") + b"\n")
+        count += 1
+    if count != 311:
+        raise ValueError(f"review OpenH264 source attributions: {count}")
+
+
 def generate(project: Path, cargo_about: str) -> dict[str, bytes]:
     workspace = project.parents[1]
     lock_path = workspace / "Cargo.lock"
@@ -108,6 +191,9 @@ def generate(project: Path, cargo_about: str) -> dict[str, bytes]:
         for owner in owners:
             references[owner].add(key)
 
+    video_names = {name for name, _ in VIDEO_ARCHIVES}
+    if {key for key in packages if key[0] in video_names} != set(VIDEO_ARCHIVES):
+        raise ValueError("review pinned video notice sources")
     for key, package in sorted(packages.items()):
         root = Path(package["manifest_path"]).parent
         pinned = inventory[(key[0], key[1], package["source"])]
@@ -119,12 +205,17 @@ def generate(project: Path, cargo_about: str) -> dict[str, bytes]:
             raise ValueError(f"registry package checksum differs: {key}")
         found = False
         with tarfile.open(cached) as archive:
+            if key in VIDEO_ARCHIVES:
+                if pinned["checksum"] != VIDEO_ARCHIVES[key]:
+                    raise ValueError(f"review changed video source: {key}")
+                video_notices(project, key, archive, add)
+                found = True
             for path in sorted(root.rglob("*")):
                 lower = path.name.lower()
                 parent_names = (part.lower() for part in path.relative_to(root).parts[:-1])
                 if not path.is_file() or not (
                     lower.startswith(("license", "licence", "copying", "copyright", "notice"))
-                    or lower in ("authors", "authors.md", "authors.txt", "patents")
+                    or lower in ("unlicense", "authors", "authors.md", "authors.txt", "patents")
                     or any(part.startswith(("licenses", "licences")) for part in parent_names)
                 ):
                     continue
@@ -267,6 +358,23 @@ def generate(project: Path, cargo_about: str) -> dict[str, bytes]:
         "",
         "JPEG: this software is based in part on the work of the Independent JPEG Group.",
         "WebP: the bundled C codec's BSD terms and patent grant accompany the binding notices.",
+        "",
+        "MP4: mp4 (MIT) and OpenH264 built from source via openh264 and openh264-sys2.",
+        "Rust wrappers: Ralf Biedert (BSD-2-Clause); see the packaged README and manifests.",
+        "Cisco Systems, OpenH264 2.7.0.2610 (BSD-2-Clause); source revision:",
+        "https://github.com/cisco/openh264/tree/1bca62311e447fd9c39fc93de2c4b96cd5ce971c",
+        "The statically linked codec is built from source. Cisco's separate binary",
+        "module is neither downloaded nor distributed here. Cisco describes its",
+        "AVC/H.264 fee arrangement for its own binary: https://www.openh264.org/faq.html",
+        "No patent coverage is asserted. Review distribution and intended use separately.",
+        "",
+        "WebM: rusty_vp9 (Mata Network, Apache-2.0) and oxideav-mkv.",
+        "rusty_vp9 identifies tables and algorithms derived from libvpx, including",
+        "src/inter.rs and src/encode/varpart.rs. Supplemental WebM Project notices:",
+        "https://github.com/webmproject/libvpx/tree/v1.15.2 (reference revision only;",
+        "the original extraction revision is unspecified). No libvpx library is linked.",
+        "MKV: oxideav-ffv1 and oxideav-mkv. MOV: oxideav-prores and oxideav-mov.",
+        "These Rust paths share oxideav-core. The listed oxideav crates use MIT.",
         "",
         "DEPENDENCIES",
         f"External crates: {len(packages)}",

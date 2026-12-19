@@ -49,13 +49,6 @@ pub(in crate::output) fn collection(pages: &[Output], format: &Format) -> Result
 pub(in crate::output) enum Mode<'a> {
     Still,
     Collection,
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "only the native sequence tests submit timed frames until Frames is wired"
-        )
-    )]
     Timed {
         durations: &'a [Duration],
         loop_count: u32,

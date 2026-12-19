@@ -4,6 +4,13 @@ pub(crate) mod accessibility;
 pub(crate) mod delivery;
 mod device;
 mod format;
+mod frame_format;
+mod frame_html;
+mod frame_publication;
+pub use frame_format::{
+    ApngOptions, AvifAnimationOptions, FrameFormat, GifAnimationOptions, WebpAnimationOptions,
+};
+pub use frame_html::{FrameHtmlOptions, VideoFormat};
 mod html;
 mod metafile;
 mod packbits;
@@ -20,6 +27,7 @@ mod publication;
 mod raster;
 mod region;
 pub(crate) mod value;
+pub(crate) mod video;
 mod zip_writer;
 
 pub use crate::spec::{PngCompression, PngOptions, PngSizing};
@@ -52,3 +60,6 @@ pub use publication::unconfirmed_stream_write;
 pub(crate) use publication::{save_inner, write_stream};
 pub(crate) use region::RegionPlan;
 pub use region::{ExportRegion, PointFrame, RegionTarget};
+pub use video::{
+    MkvOptions, MovOptions, MovProfile, Mp4Options, VideoOptions, VideoTiming, WebmOptions,
+};

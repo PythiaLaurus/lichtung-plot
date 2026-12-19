@@ -78,6 +78,21 @@ fn pixel_reads_keep_color_alpha_density_and_actual_storage_layout() {
     let red = [255, 0, 0, 128];
     let blue = [0, 0, 255, 255];
     assert_eq!(pixels.as_bytes(), [red, red, blue, blue].concat());
+    let bgra = scene
+        .pixels_with_options(PixelOptions::default().pixel_format("bgra8".parse().unwrap()))
+        .unwrap();
+    assert_eq!(bgra.pixel_format(), PixelFormat::Bgra8);
+    assert_eq!(bgra.pixel_format().name(), "bgra8");
+    assert_eq!(
+        bgra.as_bytes(),
+        [
+            [0, 0, 255, 128],
+            [0, 0, 255, 128],
+            [255, 0, 0, 255],
+            [255, 0, 0, 255]
+        ]
+        .concat()
+    );
     let premultiplied = scene
         .pixels_with_options(
             PixelOptions::default()

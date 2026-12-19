@@ -194,7 +194,7 @@ pub(crate) fn save_inner(
     Ok(output)
 }
 
-fn install(path: impl AsRef<Path>, suffixes: &[&str], bytes: &[u8]) -> Result<()> {
+pub(super) fn install(path: impl AsRef<Path>, suffixes: &[&str], bytes: &[u8]) -> Result<()> {
     operation::checkpoint()?;
     let path = operation::external(|| complete_suffix(path.as_ref(), suffixes))?;
     crate::orchestrator::write_atomic(&path, bytes)

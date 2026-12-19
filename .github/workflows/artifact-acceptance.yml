@@ -375,7 +375,7 @@ jobs:
           pathlib.Path("/tmp/cargo").mkdir()
           pathlib.Path("/tmp/cargo/registry").symlink_to("/cargo-registry")
           env = os.environ.copy()
-          env.update(HOME="/tmp", CARGO_HOME="/tmp/cargo", CARGO_NET_OFFLINE="true", CARGO_BUILD_JOBS="3", CARGO_TARGET_DIR="/work/target", RUSTFLAGS="-C target-cpu=x86-64", CFLAGS="-march=x86-64 -mtune=generic", MATURIN_NO_INSTALL_RUST="1", UV_PYTHON_DOWNLOADS="never")
+          env.update(HOME="/tmp", CARGO_HOME="/tmp/cargo", CARGO_NET_OFFLINE="true", CARGO_BUILD_JOBS="3", CARGO_TARGET_DIR="/work/target", RUSTFLAGS="-C target-cpu=x86-64", CFLAGS="-march=x86-64 -mtune=generic", CXXFLAGS="-march=x86-64 -mtune=generic", MATURIN_NO_INSTALL_RUST="1", UV_PYTHON_DOWNLOADS="never")
           subprocess.run([sys.executable, "-m", "venv", "/tmp/build"], env=env, check=True)
           python = "/tmp/build/bin/python"
           pip = [python, "-I", "-B", "-m", "pip", "install", "--no-cache-dir", "--no-index", "--find-links", "/work/wheelhouse"]

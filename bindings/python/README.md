@@ -22,6 +22,11 @@ python -m pip install lichtung-plot
 In a uv project, use `uv add lichtung-plot`. Both installations include the
 `lichtung-plot` command. For the command alone, use `uv tool install lichtung-plot`.
 
+Source builds use a C/C++ toolchain, CMake 3.24 or newer and Perl. MP4
+uses OpenH264 built from source. Before redistribution, see the
+[build and distribution notes](https://github.com/PythiaLaurus/lichtung-plot/blob/main/docs/codec-distribution.md)
+and [Cisco's FAQ](https://www.openh264.org/faq.html).
+
 ```python
 from lichtung_plot import line
 

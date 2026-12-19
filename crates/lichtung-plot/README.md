@@ -19,6 +19,11 @@ With Rust 1.96 or later, add the renderer to your project:
 cargo add lichtung-plot
 ```
 
+Source builds use a C/C++ toolchain, CMake 3.24 or newer and Perl. MP4
+uses OpenH264 built from source. Before redistribution, see the
+[build and distribution notes](https://github.com/PythiaLaurus/lichtung-plot/blob/main/docs/codec-distribution.md)
+and [Cisco's FAQ](https://www.openh264.org/faq.html).
+
 ```rust
 use lichtung_plot::{NumericValues, Plot};
 

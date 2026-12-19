@@ -1405,6 +1405,10 @@ fn write_pixel(
     };
     match format {
         PixelFormat::Rgba8 => destination.copy_from_slice(&straight()?),
+        PixelFormat::Bgra8 => {
+            let [r, g, b, a] = straight()?;
+            destination.copy_from_slice(&[b, g, r, a]);
+        }
         PixelFormat::Rgb8 => {
             if pixel[3] < 1.0 {
                 return Err(Error::Render(

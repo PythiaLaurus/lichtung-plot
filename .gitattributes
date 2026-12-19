@@ -4,3 +4,4 @@ bindings/python/licenses/RUST-LIBRARY-LICENSE.html whitespace=-blank-at-eol
 bindings/python/licenses/THIRD-PARTY-NOTICES.txt whitespace=-blank-at-eol
 # Keep the pinned native sources and notices byte-for-byte on every checkout.
 crates/lichtung-plot/native/vendor/** -text -whitespace linguist-vendored
+bindings/python/licenses/upstream/libvpx-1.15.2-LICENSE -text whitespace=-blank-at-eof
