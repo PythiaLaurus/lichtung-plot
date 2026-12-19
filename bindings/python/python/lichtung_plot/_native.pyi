@@ -394,6 +394,8 @@ __all__: list[str] = [
     "EstimateAnnotationGeometry",
     "ValueShelfSpacing",
     "AccentPalette",
+    "CvdSpec",
+    "contrast_ratio",
     "QualitativePalette",
     "ColorStop",
     "SequentialGradient",
@@ -4707,6 +4709,30 @@ class AccentPalette:
     def seeds(self) -> tuple[OpaqueColor, ...]: ...
     def copy_with(self, *, seeds: Sequence[OpaqueColor] = ...) -> AccentPalette: ...
 
+_CvdModel: TypeAlias = Literal["protan", "deutan", "tritan"]
+_CvdMode: TypeAlias = Literal["protan", "deutan", "tritan", "grayscale"]
+
+@final
+class CvdSpec:
+    def __new__(cls, _unavailable: NoReturn, /) -> CvdSpec: ...
+    @staticmethod
+    def protan(severity: float = 1.0) -> CvdSpec: ...
+    @staticmethod
+    def deutan(severity: float = 1.0) -> CvdSpec: ...
+    @staticmethod
+    def tritan(severity: float = 1.0) -> CvdSpec: ...
+    @staticmethod
+    def grayscale() -> CvdSpec: ...
+    @property
+    def mode(self) -> _CvdMode: ...
+    @property
+    def severity(self) -> float | None: ...
+
+def contrast_ratio(
+    foreground: Color | OpaqueColor, background: Color | OpaqueColor,
+    *, backdrop: OpaqueColor | Color | None = None,
+) -> float: ...
+
 @final
 class QualitativePalette:
     def __new__(cls, _unavailable: NoReturn, /) -> QualitativePalette: ...
@@ -4721,6 +4747,11 @@ class QualitativePalette:
     @staticmethod
     def named(name: str) -> QualitativePalette: ...
     def sample(self, n: int) -> QualitativePalette: ...
+    @overload
+    def simulate_cvd(self, mode: _CvdModel, *, severity: float = 1.0) -> QualitativePalette: ...
+    @overload
+    def simulate_cvd(self, mode: _CvdMode | CvdSpec) -> QualitativePalette: ...
+    def min_perceptual_distance(self, *, cvd: _CvdMode | CvdSpec | None = None) -> tuple[float, int, int] | None: ...
     @property
     def colors(self) -> tuple[OpaqueColor, ...]: ...
     @property
@@ -8354,6 +8385,23 @@ class Output(_SinglePublication):
     def accessibility(self) -> AccessibilityReport: ...
     def publication_page(self) -> PublicationPage: ...
     def draw_to(self, device: PublicationDevice, *, cancel: CancelToken | None = None) -> Output: ...
+    @overload
+    def simulate_cvd(
+        self, mode: _CvdModel, *, severity: float = 1.0, dpi: float | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        pixel_format: PixelFormat = "rgba8", row_order: RowOrder = "top_down",
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> PixelBuffer: ...
+    @overload
+    def simulate_cvd(
+        self, mode: _CvdMode | CvdSpec, *, dpi: float | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        pixel_format: PixelFormat = "rgba8", row_order: RowOrder = "top_down",
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> PixelBuffer: ...
+
     def pixels(
         self, *, dpi: float | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None,

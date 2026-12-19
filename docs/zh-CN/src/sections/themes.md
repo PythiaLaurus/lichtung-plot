@@ -95,6 +95,21 @@ BSD-3-Clause），绝不跨目录回退。工作空间转换、预乘 alpha 的 
 的 alpha 在任意 setter 顺序下都替换完整颜色的 alpha 系数。补充图层、轮廓和文字不
 继承科学数据的 alpha 指令。
 
+### 检查读者实际看到的颜色
+
+先按实际类别数或梯度位置取样。在 Rust 中，`let view = CvdSpec::deutan(0.5)?;`
+指定观察模式，`let sample = gradient.sample(9)?;` 取得九个固定色样。
+`sample.simulate_cvd(view)?` 保留色样顺序；
+`sample.min_perceptual_distance(Some(view))?` 给出最近一对的 OKLab 色差和
+从零开始的原索引。传 `None` 可比较原色。`CvdSpec` 和 `contrast_ratio`
+均从 `lichtung_plot::scales` 导入。
+
+检查整张定稿时，用 `out.simulate_cvd_with_options(view,
+PixelOptions::default().matte(white))?` 指定实际纸色，先合成再模拟。
+两色的对比可用 `contrast_ratio(fg, bg)?` 测量；背景半透明时，使用
+`contrast_ratio_with_backdrop(fg, bg, white)?` 明确观察底色。
+对仍然难以辨认的类别，可另加线型或文字标签。
+
 ### 数据 alpha 与解释
 
 `point_alpha`、`line_alpha`、`fill_alpha` 在支持的精确图族上接受固定比例或完整 AlphaEncoding，返回 Result。

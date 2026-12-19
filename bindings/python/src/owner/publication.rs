@@ -888,6 +888,23 @@ pub(crate) fn draw_to(
     .map(output)
 }
 
+pub(crate) fn simulate_cvd(
+    py: Python<'_>,
+    output: &PyOutput,
+    spec: lichtung_plot::scales::CvdSpec,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<PyPixelBuffer> {
+    let kwargs = Kwargs(kwargs);
+    let pixels = kwargs.pixels(false)?;
+    let options = kwargs.operation()?;
+    let pins = callbacks::clone_roots(py, &output.roots)?;
+    let output = output.native.clone();
+    callbacks::with_operation(py, pins, None, options, move |operation| {
+        output.simulate_cvd_with_options_with_operation(spec, pixels, operation)
+    })
+    .map(PyPixelBuffer::new)
+}
+
 #[pyfunction(name="_pixels",signature=(receiver,**kwargs))]
 pub(crate) fn pixels(
     receiver: &Bound<'_, PyAny>,

@@ -136,6 +136,28 @@ impl PyQualitativePalette {
         })
     }
 
+    #[pyo3(signature=(mode, *, severity=omitted()), text_signature="($self, mode, *, severity=...)")]
+    fn simulate_cvd(&self, mode: &Bound<'_, PyAny>, severity: Py<PyAny>) -> PyResult<Self> {
+        let spec = crate::values::cvd::parse(mode, severity)?;
+        Ok(Self {
+            native: self.native.simulate_cvd(spec).map_err(native_error)?,
+        })
+    }
+
+    #[pyo3(signature=(*, cvd=None))]
+    fn min_perceptual_distance(
+        &self,
+        py: Python<'_>,
+        cvd: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Option<(f64, usize, usize)>> {
+        let spec = cvd
+            .map(|value| crate::values::cvd::parse(value, omitted()))
+            .transpose()?;
+        let palette = self.native.clone();
+        py.detach(move || palette.min_perceptual_distance(spec))
+            .map_err(native_error)
+    }
+
     fn sample(&self, n: usize) -> PyResult<Self> {
         Ok(Self {
             native: self.native.sample(n).map_err(native_error)?,

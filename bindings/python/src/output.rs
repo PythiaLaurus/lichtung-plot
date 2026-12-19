@@ -290,6 +290,17 @@ impl PyOutput {
         crate::owner::publication::draw_to(slf.as_any(), device, cancel)
     }
 
+    #[pyo3(signature=(mode, *, severity=crate::values::omitted(), **kwargs), text_signature="($self, mode, *, severity=..., **kwargs)")]
+    fn simulate_cvd(
+        &self,
+        mode: &Bound<'_, PyAny>,
+        severity: Py<PyAny>,
+        kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
+    ) -> PyResult<pixels::PyPixelBuffer> {
+        let spec = crate::values::cvd::parse(mode, severity)?;
+        crate::owner::publication::simulate_cvd(mode.py(), self, spec, kwargs)
+    }
+
     #[pyo3(signature=(**kwargs))]
     fn pixels(
         slf: &Bound<'_, Self>,

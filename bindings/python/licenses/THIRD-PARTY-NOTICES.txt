@@ -5,7 +5,7 @@ Cargo manifests SHA256: 714484667aade7f609a42fc36bf6d704989c92a0e4e851b55a0b4724
 Rust toolchain: 1.96.0
 Rust library notice SHA256: 78c163fcec50e64bfd85fedb850c273595602fafa2b41f30f75d4e410b80ee83
 Notice policy SHA256: cb1fc2fe073f50cbf49009da2fe895b7907b5766fad5fc13f4def5b2458e052e
-Notice generator SHA256: d29c42c02af6bed53eefcf2c7fe64b77d673c71527e813056f43f6b4a049e548
+Notice generator SHA256: ce4aca2baa25dea192e0355e1f30346c419b5f6ed400cb4bdb7c1ee950a0046e
 
 This is a conservative union for the Python and independent CLI distributions
 on the three targets in about.toml, including
@@ -1840,6 +1840,10 @@ zune-jpeg 0.5.15
   Harvested license families: Zlib
   Notice text SHA256: c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4, d201d14804d3bcd3b944147173175e4abfbd838b7c8069b6bd3452496bf13e6c, d30047bca3b516639339a3c279bb84c3483124fb5a9dafe3c75056a85090e745
 
+Machado, Oliveira & Fernandes (2009), doi:10.1109/TVCG.2009.113.
+Matrices from https://github.com/njsmith/colorspacious/blob/v1.1.2/colorspacious/cvd.py
+Copyright (C) 2015 Nathaniel Smith <njs@pobox.com>.
+  MIT license SHA256: f67884433d4d8a3196895ad084abca8456081975842da71a9bb01e7cd5d5c514
 Vendored pdf-writer 0.16.0 (MIT OR Apache-2.0), adapted for binary64 operands.
 Laurenz and Martin Haug, https://github.com/typst/pdf-writer
   LICENSE-MIT SHA256: 508a77d2e7b51d98adeed32648ad124b7b30241a8e70b2e72c99f92d8e5874d1
@@ -21050,6 +21054,32 @@ native/vendor/libaom-3.14.1/aom/aomdx.h
  * \brief Provides definitions for using AOM or AV1 within the aom Decoder
  *        interface.
  */
+===== END NOTICE TEXT =====
+
+===== NOTICE TEXT f67884433d4d8a3196895ad084abca8456081975842da71a9bb01e7cd5d5c514 =====
+colorspacious 1.1.2 / LICENSE.txt
+
+The MIT License (MIT)
+
+Copyright (c) 2014-2015 Colorspacious developers
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ===== END NOTICE TEXT =====
 
 ===== NOTICE TEXT f71452d91682fdae0ca948b18cfed53a953d1237740dd80371c76a5c1c7bbe91 =====

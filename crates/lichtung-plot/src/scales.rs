@@ -35,6 +35,7 @@ pub use crate::spec::CategoricalColorMap;
 pub use crate::theme::color_spaces::{
     ColorSpace, CubehelixOptions, DivergingHueOptions, GamutPolicy, HueDirection, PaletteHueOptions,
 };
+pub use crate::theme::cvd::{contrast_ratio, contrast_ratio_with_backdrop, CvdSpec};
 pub use crate::theme::normalization::{ColorExtremes, CustomNormalization, Normalization};
 pub use crate::theme::scale_values::{
     AccentPalette, CategoricalColorScale, ColorDomain, ColorStop, ContinuousColorScale,

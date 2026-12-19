@@ -284,6 +284,17 @@ def generate(project: Path, cargo_about: str) -> dict[str, bytes]:
             f"  Notice text SHA256: {', '.join(sorted(references[key]))}",
             "",
         ])
+    cvd = workspace / "crates/lichtung-plot/src/theme/cvd"
+    license_text = (cvd / "LICENSE-MIT").read_bytes().replace(b"\r\n", b"\n")
+    if digest(license_text) != "f67884433d4d8a3196895ad084abca8456081975842da71a9bb01e7cd5d5c514":
+        raise ValueError("review colorspacious 1.1.2 MIT license")
+    add(license_text, "colorspacious 1.1.2 / LICENSE.txt", [])
+    lines.extend([
+        "Machado, Oliveira & Fernandes (2009), doi:10.1109/TVCG.2009.113.",
+        "Matrices from https://github.com/njsmith/colorspacious/blob/v1.1.2/colorspacious/cvd.py",
+        "Copyright (C) 2015 Nathaniel Smith <njs@pobox.com>.",
+        f"  MIT license SHA256: {digest(license_text)}",
+    ])
     # This source is shipped inside the core, outside the registry graph.
     pdf = workspace / "crates/lichtung-plot/src/output/pdf/writer"
     lines.extend([

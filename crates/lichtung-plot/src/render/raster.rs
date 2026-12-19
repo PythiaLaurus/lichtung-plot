@@ -1388,19 +1388,39 @@ fn rgba8(pixel: Pixel) -> [u8; 4] {
     }
 }
 
-fn write_pixel(destination: &mut [u8], pixel: Pixel, format: PixelFormat) -> Result<()> {
+fn write_pixel(
+    destination: &mut [u8],
+    pixel: Pixel,
+    format: PixelFormat,
+    observer: Option<&crate::theme::cvd::Observer>,
+) -> Result<()> {
+    // Observe the actual straight sample only after all layers and the matte.
+    let straight = || -> Result<[u8; 4]> {
+        let [r, g, b, a] = rgba8(pixel);
+        let [r, g, b] = match observer {
+            Some(view) => view.rgb([r, g, b])?,
+            None => [r, g, b],
+        };
+        Ok([r, g, b, a])
+    };
     match format {
-        PixelFormat::Rgba8 => destination.copy_from_slice(&rgba8(pixel)),
+        PixelFormat::Rgba8 => destination.copy_from_slice(&straight()?),
         PixelFormat::Rgb8 => {
             if pixel[3] < 1.0 {
                 return Err(Error::Render(
                     "RGB8 cannot represent residual transparency; supply an opaque matte".into(),
                 ));
             }
-            destination.copy_from_slice(&rgba8(pixel)[..3]);
+            destination.copy_from_slice(&straight()?[..3]);
         }
         PixelFormat::PremultipliedRgba8 | PixelFormat::PremultipliedBgra8 => {
-            let mut samples = pixel.map(sample_byte);
+            let mut samples = if observer.is_some() {
+                let [r, g, b, a] = straight()?;
+                let premultiply = |v| sample_byte(f64::from(v) / 255.0 * pixel[3]);
+                [premultiply(r), premultiply(g), premultiply(b), a]
+            } else {
+                pixel.map(sample_byte)
+            };
             if format == PixelFormat::PremultipliedBgra8 {
                 samples.swap(0, 2);
             }
@@ -1442,6 +1462,7 @@ pub(crate) fn render_with_css_transform(
     let format = options.format.unwrap_or_default();
     let channels = format.channels();
     let order = options.row_order.unwrap_or_default();
+    let observer = options.observer.map(crate::scales::CvdSpec::observer);
     let paper = options.matte.map_or([0.; 4], |matte| {
         [
             f64::from(matte.red()) / 255.,
@@ -1492,7 +1513,7 @@ pub(crate) fn render_with_css_transform(
                     .chunks_exact_mut(channels)
                     .zip(pixels)
                 {
-                    write_pixel(destination, *pixel, format)?;
+                    write_pixel(destination, *pixel, format, observer.as_ref())?;
                 }
             }
         }

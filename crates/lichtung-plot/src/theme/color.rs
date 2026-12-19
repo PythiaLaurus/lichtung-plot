@@ -619,7 +619,7 @@ pub(super) fn extend_palette(
     Ok(result)
 }
 
-fn encoded_channel(value: f64) -> Result<u8, Error> {
+pub(super) fn encoded_channel(value: f64) -> Result<u8, Error> {
     // The inverse coefficients use 10 decimal digits. A 2^-22 slack bounds
     // their finite binary64 roundtrip error at the two exact gamut edges;
     // genuinely out-of-gamut colors go to the explicit T5d1b chroma reducer.

@@ -99,6 +99,7 @@ impl std::str::FromStr for RowOrder {
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct PixelOptions {
+    pub(crate) observer: Option<crate::scales::CvdSpec>,
     pub(crate) sizing: Option<PngSizing>,
     pub(crate) format: Option<PixelFormat>,
     pub(crate) row_order: Option<RowOrder>,
@@ -443,4 +444,37 @@ fn row_bytes(width: u32, height: u32, format: PixelFormat) -> Result<usize> {
     (width as usize)
         .checked_mul(format.channels())
         .ok_or_else(|| Error::Data("pixel row storage size overflows".into()))
+}
+
+impl crate::Output {
+    /// Observe the frozen scene at source size in straight RGBA8.
+    pub fn simulate_cvd(&self, spec: crate::scales::CvdSpec) -> Result<PixelBuffer> {
+        self.simulate_cvd_with_options(spec, PixelOptions::default())
+    }
+
+    /// Observe final straight colors after composition. Supply a matte for a known viewing ground.
+    pub fn simulate_cvd_with_options(
+        &self,
+        spec: crate::scales::CvdSpec,
+        options: PixelOptions,
+    ) -> Result<PixelBuffer> {
+        self.simulate_cvd_with_options_with_operation(
+            spec,
+            options,
+            &operation::OperationOptions::default(),
+        )
+    }
+
+    /// Observe the same frozen scene within a cancellable pixel read.
+    pub fn simulate_cvd_with_options_with_operation(
+        &self,
+        spec: crate::scales::CvdSpec,
+        mut options: PixelOptions,
+        operation: &operation::OperationOptions,
+    ) -> Result<PixelBuffer> {
+        if spec.severity() != Some(0.0) {
+            options.observer = Some(spec);
+        }
+        self.pixels_with_options_with_operation(options, operation)
+    }
 }

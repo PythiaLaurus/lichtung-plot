@@ -631,6 +631,42 @@ dark. Resolve before font census so only the selected complete role supplies
 metrics. Transparent output cannot guarantee contrast on an unknown viewer
 background.
 
+## Observing Resolved Colors
+
+`scales::CvdSpec::{protan,deutan,tritan}` require finite severity in `[0,1]`.
+Zero is identity. Interpolate adjacent matrices at tenths of severity from
+Machado, Oliveira & Fernandes (2009), DOI `10.1109/TVCG.2009.113`. The 297
+coefficients come from colorspacious 1.1.2 (MIT); source and ordered binary64
+SHA-256 digests and license are in `crates/lichtung-plot/src/theme/cvd/`.
+Multiply the matrix by straight linear sRGB decoded as above, clip each
+channel to `[0,1]`, and encode nearest-even sRGB8. `grayscale()` has no
+severity and uses the same linear luminance for all three channels.
+
+`QualitativePalette::simulate_cvd(spec)` returns a fixed palette in input order,
+including duplicates. Both it and `min_perceptual_distance(Option<CvdSpec>)`
+require fixed samples. Resolve extendable palettes with `sample(n)` at the
+actual category count; resolve gradients with `sample(n)` or collect explicit
+`at(t)` values into a fixed palette. Extension, interpolation and sRGB8
+quantization precede observation. Compare every pair of final RGB8 samples in
+Cartesian OKLab, returning the minimum Euclidean distance and lexicographically
+first zero-based pair `i < j`, or `None` for a singleton.
+
+`Output::simulate_cvd(spec)` and `simulate_cvd_with_options(spec, PixelOptions)`
+sample the frozen scene under the ordinary pixel contract. Observe the final
+straight RGB8 after all composition including any matte, retain alpha and
+canonical transparent black, then apply the requested storage representation
+and row order. Zero severity preserves ordinary pixel bytes in every format.
+A transparent preview leaves its eventual viewing ground unspecified.
+No observation changes scale training or recipe state. A simulated palette
+explicitly supplied as a new scale retains its fixed RGB values only.
+
+`scales::contrast_ratio(fg, bg)` uses the linear source-over and luminance
+rules above to compare visible foreground against opaque background.
+`contrast_ratio_with_backdrop(fg, bg, opaque)` first composites the background
+over the supplied opaque color. A translucent background without a backdrop
+is an error. Neither finite distances nor individual contrast ratios certify
+page accessibility.
+
 ## Portable Theme declarations
 
 The core `recipe::Recipe` stores versioned TOML declarations independently of

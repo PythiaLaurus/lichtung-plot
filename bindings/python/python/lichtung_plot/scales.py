@@ -24,6 +24,7 @@ from ._native import (
     ColorStop,
     ComponentColorScale,
     ContinuousColorScale,
+    CvdSpec,
     DivergingGradient,
     Normalization,
     QualitativePalette,
@@ -31,6 +32,7 @@ from ._native import (
     SequentialGradient,
     SizeScale,
     WidthScale,
+    contrast_ratio,
 )
 
 ColorSpaceValue: _TypeAlias = _Literal[
@@ -189,6 +191,7 @@ __all__ = [
     "ColorStop",
     "ComponentColorScale",
     "ContinuousColorScale",
+    "CvdSpec",
     "DivergingGradient",
     "GamutPolicyValue",
     "HueDirectionValue",
@@ -201,4 +204,5 @@ __all__ = [
     "TableSamplingValue",
     "TableShapeValue",
     "WidthScale",
+    "contrast_ratio",
 ]

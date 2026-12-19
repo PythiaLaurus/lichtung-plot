@@ -35,6 +35,24 @@ from lichtung_plot.layout import AlignmentGroup, FreePanel, Insets, LabelConflic
 from lichtung_plot.theme import TextFrameTheme
 
 
+def color_observation_contract(out: Output) -> None:
+    from lichtung_plot.scales import CvdSpec, QualitativePalette, contrast_ratio
+    from lichtung_plot.style import OpaqueColor
+
+    spec = CvdSpec.tritan(0.37)
+    assert_type(spec.mode, Literal["protan", "deutan", "tritan", "grayscale"])
+    assert_type(spec.severity, float | None)
+    sample = QualitativePalette.hls(3)
+    assert_type(sample.simulate_cvd(spec), QualitativePalette)
+    assert_type(sample.min_perceptual_distance(cvd="deutan"), tuple[float, int, int] | None)
+    white = OpaqueColor(255, 255, 255)
+    assert_type(contrast_ratio(Color(0, 0, 0), white), float)
+    assert_type(out.simulate_cvd("protan", severity=0.5, matte=white), PixelBuffer)
+    assert_type(out.simulate_cvd(CvdSpec.grayscale()), PixelBuffer)
+    sample.simulate_cvd("grayscale", severity=1.0)  # type: ignore[call-overload]
+    out.simulate_cvd(spec, severity=0.5)  # type: ignore[call-overload]
+
+
 def parse_diagnostic_contract(diagnostic: Diagnostic) -> None:
     details = diagnostic.details
     if diagnostic.kind is DiagnosticKind.PARSE and isinstance(details, Parse):

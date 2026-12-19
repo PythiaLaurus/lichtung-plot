@@ -112,6 +112,23 @@ alpha remain independent; a separately set alpha replaces the complete color's
 alpha coefficient in either setter order. Supplemental layers, outlines and text do not
 inherit a scientific data-alpha instruction.
 
+### Inspect the colors readers will see
+
+Sample the actual category count or gradient positions before simulating
+color vision. In Rust, `let view = CvdSpec::deutan(0.5)?;` and
+`let sample = gradient.sample(9)?;` give you a reusable observer and nine
+fixed colors. `sample.simulate_cvd(view)?` preserves their order.
+`sample.min_perceptual_distance(Some(view))?` identifies the closest pair
+by OKLab distance and zero-based indices. Use `None` for the original colors.
+`CvdSpec` and `contrast_ratio` are in `lichtung_plot::scales`.
+
+Check the entire frozen figure with `out.simulate_cvd_with_options(view,
+PixelOptions::default().matte(white))?`. Choose the actual paper color:
+simulation follows composition. For individual paints use
+`contrast_ratio(fg, bg)?` or `contrast_ratio_with_backdrop(fg, bg, white)?`
+when the background is translucent. Keep redundant cues such as line patterns
+or labels for categories that remain difficult to distinguish.
+
 ### Data alpha and explanations
 
 `point_alpha`, `line_alpha` and `fill_alpha` accept a fixed coefficient or complete AlphaEncoding

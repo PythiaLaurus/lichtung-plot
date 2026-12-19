@@ -590,6 +590,41 @@ For a visible tile, `hit.guide.index` is its original zero-based position
 and `hit.guide.color` is the supplied RGBA. Transparent tiles keep their
 positions but yield no hit.
 
+### Check color separation and contrast
+
+```python
+from lichtung_plot.scales import CvdSpec, QualitativePalette, contrast_ratio
+from lichtung_plot.style import OpaqueColor
+
+red, blue = OpaqueColor(255, 0, 0), OpaqueColor(0, 0, 255)
+sample = QualitativePalette.extendable([red, blue]).sample(5)
+view = CvdSpec.deutan(0.5)
+preview = sample.simulate_cvd(view)
+closest = sample.min_perceptual_distance(cvd=view)
+white = OpaqueColor(255, 255, 255)
+ratio = contrast_ratio(preview.colors[0], white)
+```
+
+Use the actual category count. For sequential or diverging gradients use
+`gradient.sample(9).simulate_cvd("deutan")`, or put selected `gradient.at(t)`
+colors into `QualitativePalette.fixed(...)`. The preview is a new fixed palette.
+`min_perceptual_distance()` compares original samples; `cvd=` compares simulated
+samples. The result is `(OKLab distance, i, j)` with the first zero-based pair
+on ties, or `None` for one color. Repeated colors may give distance zero.
+
+`"protan"`, `"deutan"` and `"tritan"` accept `severity=` in `[0, 1]`
+(default 1, zero for identity). `"grayscale"` uses linear luminance.
+Omit `severity` for grayscale and for a complete `CvdSpec`. Its `mode` and
+`severity` are read-only. `contrast_ratio(fg, bg, backdrop=white)` composites
+in linear RGB. A translucent `bg` requires an opaque backdrop.
+
+To inspect a full colorbar, marks and labels, use
+`out = plot.render()` then `out.simulate_cvd(view, matte=white, scale=1)`.
+It accepts the same options as `out.pixels()` and returns a `PixelBuffer`.
+The matte is composited before simulation. With residual transparency,
+the preview preserves alpha and the eventual viewing background is unknown.
+The plot and frozen output retain their original colors.
+
 ### Custom keys
 
 `LegendSymbol.combine` draws parts from back to front:
