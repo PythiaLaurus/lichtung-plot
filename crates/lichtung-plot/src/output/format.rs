@@ -4,12 +4,24 @@ use super::{ExportRegion, PixelOptions, PngCompression, PngOptions, PngSizing};
 use crate::style::OpaqueColor;
 use crate::{Error, Result};
 mod recipe;
+#[cfg(test)]
+mod tests;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Encoding {
     Svg,
     Pdf,
     Png,
+}
+
+/// Representation of graphics in a vector publication.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Graphics {
+    /// Retain vector marks and supplied images. Sample deferred fields locally.
+    #[default]
+    Mixed,
+    /// Refuse effective bitmap paint before writing to the destination.
+    VectorOnly,
 }
 
 /// One single-image device and its call-local options. An omitted PNG size
@@ -19,6 +31,8 @@ pub(crate) enum Encoding {
 pub struct Format {
     pub(crate) encoding: Encoding,
     preserve_text: Option<bool>,
+    pub(super) graphics: Option<Graphics>,
+    raster_dpi: Option<f64>,
     sizing: Option<PngSizing>,
     compression: Option<PngCompression>,
     pub(crate) region: ExportRegion,
@@ -45,6 +59,8 @@ impl Format {
         Self {
             encoding: Encoding::Svg,
             preserve_text: None,
+            graphics: None,
+            raster_dpi: None,
             sizing: None,
             compression: None,
             region: ExportRegion::full(),
@@ -71,6 +87,27 @@ impl Format {
     pub const fn preserve_text(mut self, preserve: bool) -> Self {
         self.preserve_text = Some(preserve);
         self
+    }
+
+    /// Select SVG or PDF graphics policy. Explicit mixed publication samples deferred
+    /// fields at 300 DPI unless overridden. Omitting both graphics options keeps
+    /// the original embedded previews for SVG. PDF defaults to 300 DPI.
+    pub const fn graphics(mut self, graphics: Graphics) -> Self {
+        self.graphics = Some(graphics);
+        self
+    }
+
+    /// Set positive finite DPI for local rasterization. This neither
+    /// resizes the page nor resamples supplied photographs. Implies mixed
+    /// graphics and conflicts with [`Graphics::VectorOnly`].
+    pub const fn raster_dpi(mut self, dpi: f64) -> Self {
+        self.raster_dpi = Some(dpi);
+        self
+    }
+
+    pub(super) fn local_dpi(&self) -> Option<f64> {
+        self.raster_dpi
+            .or_else(|| (self.graphics == Some(Graphics::Mixed)).then_some(300.))
     }
 
     /// Explicit PNG sampling, independent of the receiver's default.
@@ -141,6 +178,23 @@ impl Format {
                 Err(Error::Data(
                     "PNG sizing and compression require Format::png()".into(),
                 ))
+            }
+            Encoding::Png if self.graphics.is_some() || self.raster_dpi.is_some() => Err(
+                Error::Data("graphics and raster_dpi require SVG or PDF".into()),
+            ),
+            Encoding::Svg | Encoding::Pdf
+                if self.graphics == Some(Graphics::VectorOnly) && self.raster_dpi.is_some() =>
+            {
+                Err(Error::Data(
+                    "graphics=vector_only conflicts with raster_dpi".into(),
+                ))
+            }
+            Encoding::Svg | Encoding::Pdf
+                if self
+                    .raster_dpi
+                    .is_some_and(|dpi| !dpi.is_finite() || dpi <= 0.) =>
+            {
+                Err(Error::Data("raster_dpi must be positive and finite".into()))
             }
             Encoding::Png | Encoding::Pdf if self.preserve_text.is_some() => {
                 Err(Error::Data("preserve_text requires Format::svg()".into()))

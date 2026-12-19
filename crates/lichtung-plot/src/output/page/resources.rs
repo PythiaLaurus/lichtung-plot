@@ -90,6 +90,7 @@ impl std::fmt::Debug for PublicationFont {
 pub struct PublicationImage(Arc<Image>);
 
 struct Image {
+    owner: Option<Arc<crate::composition::AssetOwner>>,
     mime: String,
     bytes: Vec<u8>,
     field: Option<Arc<FrozenPixelImage>>,
@@ -97,6 +98,10 @@ struct Image {
 }
 
 impl PublicationImage {
+    pub(super) fn owner(&self) -> Option<&crate::composition::AssetOwner> {
+        self.0.owner.as_deref()
+    }
+
     /// Media type of the encoded bytes, including `image/svg+xml` for
     /// externally authored vector graphics.
     pub fn mime_type(&self) -> &str {
@@ -117,6 +122,10 @@ impl PublicationImage {
     /// width, height and row-major straight-alpha sRGB bytes.
     pub fn decode_srgba8(&self) -> Result<(usize, usize, Vec<u8>)> {
         decode_raster_rgba8(self.0.mime.trim_start_matches("image/"), &self.0.bytes)
+    }
+
+    pub(in crate::output) fn field(&self) -> Option<&FrozenPixelImage> {
+        self.0.field.as_deref()
     }
 
     /// Whether to use `sample_local` for single-stage device sampling.
@@ -155,10 +164,18 @@ impl super::build::Builder {
         view: &crate::composition::AssetView,
         field: Option<&Arc<FrozenPixelImage>>,
     ) -> Result<PublicationImage> {
-        let (uri, viewer_fonts) = view.publication_resource()?;
+        // Vector preflight follows the sealed input document, before any
+        // device-local outline conversion could discard a source reference.
+        let (uri, viewer_fonts, owner) = if self.source_assets {
+            (view.preserved.as_ref(), false, view.owner.clone())
+        } else {
+            let (uri, viewer_fonts) = view.publication_resource()?;
+            (uri, viewer_fonts, None)
+        };
         let (mime, bytes) = read_data_uri(uri)?;
         if let Some(existing) = self.images.iter().find(|image| {
-            image.0.mime == mime
+            image.0.owner == owner
+                && image.0.mime == mime
                 && image.0.viewer_fonts == viewer_fonts
                 && match (&image.0.field, field) {
                     (None, None) => true,
@@ -170,6 +187,7 @@ impl super::build::Builder {
             return Ok(existing.clone());
         }
         let image = PublicationImage(Arc::new(Image {
+            owner,
             mime,
             bytes,
             field: field.cloned(),

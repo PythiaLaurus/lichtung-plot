@@ -698,6 +698,17 @@ impl FrozenPixelImage {
         img_w: f64,
         img_h: f64,
     ) -> Result<String> {
+        let (w32, h32, rgba) = self.bake_rgba8(ow, oh, img_w, img_h)?;
+        encode_rgba8_png_data_uri(w32, h32, &rgba)
+    }
+
+    pub(crate) fn bake_rgba8(
+        &self,
+        ow: usize,
+        oh: usize,
+        img_w: f64,
+        img_h: f64,
+    ) -> Result<(u32, u32, Vec<u8>)> {
         let (w32, h32, mut rgba) = allocate_rgba8_buffer(ow, oh)?;
         #[expect(clippy::cast_precision_loss, reason = "validated raster dimensions")]
         let (dlx_dx, dly_dy) = (img_w / ow as f64, img_h / oh as f64);
@@ -723,7 +734,7 @@ impl FrozenPixelImage {
                 rgba[d..d + 4].copy_from_slice(&px);
             }
         }
-        encode_rgba8_png_data_uri(w32, h32, &rgba)
+        Ok((w32, h32, rgba))
     }
 
     /// Sample this field at a point `(lx, ly)` in `<image>`-local CSS space for exact `radius=0` picking.

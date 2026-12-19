@@ -4447,6 +4447,39 @@ fn emit_element_captured(
     Ok(())
 }
 
+// Several attached layers share one SVG annotation batch. Bind resources
+// to their actual declaration before that batch is assembled.
+fn record_asset_owner(
+    op: &mut DrawOp,
+    reference: &crate::elements::ElementRef,
+    name: Option<&str>,
+) {
+    let bind = |view: &mut Arc<crate::composition::AssetView>| {
+        Arc::make_mut(view).owner = Some(Arc::new(crate::composition::AssetOwner {
+            reference: reference.clone(),
+            name: name.map(Arc::from),
+        }));
+    };
+    match op {
+        DrawOp::Image(image) => bind(&mut image.resource),
+        DrawOp::Path(path) => {
+            let pen = path.stroke.as_mut();
+            let (stroke, gap) =
+                pen.map_or((None, None), |p| (Some(&mut p.paint), p.gap_paint.as_mut()));
+            for paint in [path.fill.as_mut(), stroke, gap].into_iter().flatten() {
+                if let CanonicalSvgPaint::Tile {
+                    image_resource: Some(view),
+                    ..
+                } = paint
+                {
+                    bind(view);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 #[inline(never)]
 #[expect(
     clippy::too_many_arguments,
@@ -4509,6 +4542,9 @@ fn emit_leaf_captured(
         let decl_ref = captured_reference(context, mount, parent_id, el, layer, layer_scales);
         let layer_axis = layer.y_axis.clone().or_else(|| layer.x_axis.clone());
         let el_name: Option<std::sync::Arc<str>> = el.name.as_deref().map(std::sync::Arc::from);
+        for op in &mut ops[start..end] {
+            record_asset_owner(op, &decl_ref, el_name.as_deref().or(layer.name.as_deref()));
+        }
         let (inner_start, inner_end) = inner_bounds.unwrap_or((start, end));
         let mut wrapper_ops = Vec::with_capacity(
             ancestor_scopes

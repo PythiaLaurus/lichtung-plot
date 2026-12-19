@@ -6,6 +6,8 @@ mod png;
 mod raster_image;
 mod resources;
 mod svg;
+mod vector;
+pub(crate) use vector::bitmap_paint;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -319,6 +321,7 @@ impl ImageAsset {
     pub(super) fn prepare(&self, viewport: (f64, f64)) -> Result<AssetView> {
         match &*self.0 {
             Asset::Png { bytes, .. } => Ok(AssetView {
+                owner: None,
                 preserved: data_uri("image/png", bytes).into(),
                 outlined: None,
                 preserve_error: None,
@@ -420,17 +423,37 @@ impl From<&ImageAsset> for ImageAsset {
 /// An actual source viewport with a retained preserve-text representation and
 /// its format-local outline result. Failure of outlining doesn't affect SVG
 /// publication that preserves the author's text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub(crate) struct AssetView {
+    /// Origin of an authored image or tile use, independent of its bytes.
+    pub owner: Option<Arc<AssetOwner>>,
     pub preserved: Arc<str>,
     pub outlined: Option<std::result::Result<Arc<str>, crate::errors::Diagnostic>>,
     pub preserve_error: Option<crate::errors::Diagnostic>,
     pub substitutions: Vec<ImageFontSubstitution>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct AssetOwner {
+    pub reference: crate::elements::ElementRef,
+    pub name: Option<Arc<str>>,
+}
+
+// Ownership is diagnostic metadata. Identical images remain identical
+// paint when comparing extracted fragments from different declarations.
+impl PartialEq for AssetView {
+    fn eq(&self, other: &Self) -> bool {
+        self.preserved == other.preserved
+            && self.outlined == other.outlined
+            && self.preserve_error == other.preserve_error
+            && self.substitutions == other.substitutions
+    }
+}
+
 impl AssetView {
     pub(crate) fn encoded(uri: String) -> Arc<Self> {
         Arc::new(Self {
+            owner: None,
             preserved: uri.into(),
             outlined: None,
             preserve_error: None,

@@ -101,6 +101,7 @@ impl SvgAsset {
         };
         crate::operation::checkpoint()?;
         Ok(AssetView {
+            owner: None,
             preserved: Arc::from(data_uri("image/svg+xml", source.as_bytes())),
             outlined: outline,
             preserve_error,

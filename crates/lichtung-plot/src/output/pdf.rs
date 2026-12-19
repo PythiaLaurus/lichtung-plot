@@ -15,6 +15,7 @@ const CATALOG: Ref = Ref::new(1);
 const PAGES: Ref = Ref::new(2);
 
 struct Document {
+    dpi: Option<f64>,
     pdf: Pdf,
     next: i32,
     states: HashMap<(u64, BlendMode), Ref>,
@@ -47,6 +48,8 @@ pub(super) fn encode(outputs: &[Output], format: &Format) -> Result<Arc<[u8]>> {
     let total = count(outputs.len())?;
     let mut doc = Document {
         pdf: Pdf::new(),
+        dpi: (format.graphics != Some(super::Graphics::VectorOnly))
+            .then_some(format.local_dpi().unwrap_or(300.)),
         next: 3,
         states: HashMap::new(),
     };
@@ -145,6 +148,9 @@ impl Document {
             }
         }
         if let Some(clip) = frame.clip_css_px {
+            if format.graphics == Some(super::Graphics::VectorOnly) {
+                super::page::validate_vector(output, plan).map_err(|e| e.with_prefix("PDF"))?;
+            }
             let page = output.device_page(format.transparent)?;
             stream
                 .content

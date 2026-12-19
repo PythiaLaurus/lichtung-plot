@@ -124,13 +124,33 @@ impl Stream {
         image: &PublicationImage,
         rect: Rect,
         sampling: ImageRendering,
+        transform: Affine2D,
     ) -> Result<()> {
-        if image.has_pixel_field() || image.mime_type() == "image/svg+xml" {
+        if image.mime_type() == "image/svg+xml" {
             return Err(Error::Render(
-                "PDF requires local sampling of this image".into(),
+                "PDF cannot directly replay an external SVG asset".into(),
             ));
         }
-        let (width, height, rgba) = image.decode_srgba8()?;
+        // Strict preflight ruled out effective raster marks. Omit hidden
+        // resources too, so the PDF contains no unused bitmap XObjects.
+        let Some(dpi) = doc.dpi else {
+            return Ok(());
+        };
+        let (width, height, rgba) = if let Some(field) = image.field() {
+            let [a, b, c, d, _, _] = transform.coeffs();
+            let size =
+                crate::layout::RootSize::css(rect.width() * a.hypot(b), rect.height() * c.hypot(d));
+            let (width, height) = size.raster_dimensions(crate::output::PngSizing::Dpi(dpi))?;
+            let (cols, rows, data) = field.bake_rgba8(
+                width.max(1) as usize,
+                height.max(1) as usize,
+                rect.width(),
+                rect.height(),
+            )?;
+            (cols as usize, rows as usize, data)
+        } else {
+            image.decode_srgba8()?
+        };
         let (w, h) = (super::count(width)?, super::count(height)?);
         let mut rgb = Vec::with_capacity(rgba.len() / 4 * 3);
         let mut alpha = Vec::with_capacity(rgba.len() / 4);
@@ -241,7 +261,7 @@ impl Stream {
                         self.content.restore_state();
                     }
                 },
-                item => self.mark(doc, &item)?,
+                item => self.mark(doc, &item, transform)?,
             }
         }
         if !stack.is_empty() {
@@ -250,7 +270,12 @@ impl Stream {
         Ok(())
     }
 
-    fn mark(&mut self, doc: &mut Document, item: &PublicationItem<'_>) -> Result<()> {
+    fn mark(
+        &mut self,
+        doc: &mut Document,
+        item: &PublicationItem<'_>,
+        transform: Affine2D,
+    ) -> Result<()> {
         self.content.save_state();
         match *item {
             PublicationItem::Fill {
@@ -293,9 +318,10 @@ impl Stream {
                 sampling,
                 layer,
             } => {
-                self.image(doc, image, rect, sampling).map_err(|e| {
-                    e.with_prefix(&format!("PDF layer {}", layer.unwrap_or("<unnamed>")))
-                })?;
+                self.image(doc, image, rect, sampling, transform)
+                    .map_err(|e| {
+                        e.with_prefix(&format!("PDF layer {}", layer.unwrap_or("<unnamed>")))
+                    })?;
             }
             _ => unreachable!("only leaf marks are passed to mark"),
         }

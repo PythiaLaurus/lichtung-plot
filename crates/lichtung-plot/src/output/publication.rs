@@ -63,13 +63,21 @@ fn encode(output: &Output, format: &Format, default: PngSizing) -> Result<Arc<[u
     let scene = output.scene();
     match format.encoding {
         Encoding::Pdf => super::pdf::encode(std::slice::from_ref(output), format),
-        Encoding::Svg => scene.publication_svg(
-            format.region.resolve(scene)?,
-            !format.retains_text(),
-            format.transparent,
-            format.matte,
-            None,
-        ),
+        Encoding::Svg => {
+            let frame = format.region.resolve(scene)?;
+            if format.graphics == Some(super::Graphics::VectorOnly) {
+                super::page::validate_vector(output, frame)
+                    .map_err(|e| e.with_prefix("SVG page 1"))?;
+            }
+            scene.publication_svg(
+                frame,
+                !format.retains_text(),
+                format.transparent,
+                format.matte,
+                None,
+                format.local_dpi(),
+            )
+        }
         Encoding::Png => Ok(scene
             .encode_png(
                 &format.pixel_options(default),

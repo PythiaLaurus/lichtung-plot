@@ -5,7 +5,10 @@ use std::ops::Range;
 mod composition;
 mod frame;
 mod prose;
+mod sampling;
 pub(crate) use frame::frame_svg;
+use sampling::Field;
+pub(crate) use sampling::SvgSampling;
 
 use crate::output::{Command, Commands};
 use crate::theme::{color_from_rgb, Color};
@@ -78,7 +81,6 @@ impl SvgBackend {
             fonts,
             replacements: Vec::new(),
             replacement_count: 0,
-            inline_fields: Vec::new(),
             inline_field_count: 0,
             fixed: false,
             document: String::new(),
@@ -168,8 +170,13 @@ impl<S: SvgSink> SvgSerializer<S> {
             ReplacementBuffer::Grid => &mut self.grid_buf,
         };
         let end = target.len();
-        self.replacement_count = self
-            .replacement_count
+        // Field edits must not renumber existing text or panel IDs.
+        let count = if matches!(kind, ReplacementKind::Field(_)) {
+            &mut self.inline_field_count
+        } else {
+            &mut self.replacement_count
+        };
+        *count = count
             .checked_add(1)
             .ok_or_else(|| Error::Render("SVG replacement count overflow".into()))?;
         if S::COUNTING {
@@ -521,6 +528,8 @@ pub(crate) struct ReplayPolicy<'a> {
     pub(crate) unknown_images: bool,
     pub(crate) exclude: &'a [crate::layout::PaintBatch],
     pub(crate) parser_limit: Option<usize>,
+    pub(crate) sampling: Option<&'a SvgSampling>,
+    pub(crate) scale: (f64, f64),
 }
 
 impl ReplayPolicy<'_> {
@@ -531,8 +540,16 @@ impl ReplayPolicy<'_> {
             unknown_images: false,
             exclude: &[],
             parser_limit: None,
+            sampling: None,
+            scale: (1., 1.),
         }
     }
+    fn scaled(mut self, (x, y): (f64, f64)) -> Self {
+        self.scale.0 *= x;
+        self.scale.1 *= y;
+        self
+    }
+
     fn nested(self) -> Self {
         Self {
             exclude: &[],
@@ -551,7 +568,9 @@ impl SvgOutlinePlan {
             match &replacement.kind {
                 ReplacementKind::Fixed { content, .. } => content.validate_preserve_text()?,
                 ReplacementKind::Text(Some(outline)) => prose::validate_selectable(outline)?,
-                ReplacementKind::Text(None) | ReplacementKind::InlineSurface => {}
+                ReplacementKind::Text(None)
+                | ReplacementKind::InlineSurface
+                | ReplacementKind::Field(_) => {}
             }
         }
         Ok(())
@@ -573,7 +592,9 @@ impl SvgOutlinePlan {
                         image.graphic.content.font_substitutions(output);
                     }
                 }
-                ReplacementKind::Text(None) | ReplacementKind::InlineSurface => {}
+                ReplacementKind::Text(None)
+                | ReplacementKind::InlineSurface
+                | ReplacementKind::Field(_) => {}
             }
         }
     }
@@ -587,11 +608,14 @@ impl SvgOutlinePlan {
     ) {
         match self {
             Self::Ready(source) => {
-                for (id, field) in &source.inline_fields {
-                    out.insert(format!("{prefix}{id}"), Arc::clone(field));
-                }
                 for replacement in &source.replacements {
-                    if let ReplacementKind::Fixed { content, index } = &replacement.kind {
+                    if let ReplacementKind::Field(Some(field)) = &replacement.kind {
+                        out.insert(
+                            format!("{prefix}__lichtung_inline_{}", field.id),
+                            Arc::clone(&field.source),
+                        );
+                    }
+                    if let ReplacementKind::Fixed { content, index, .. } = &replacement.kind {
                         if let Some(native) = content.native_output() {
                             let child_prefix = format!("{prefix}__lichtung_panel_{index}_");
                             native.scene().collect_inline_fields(&child_prefix, out);
@@ -739,12 +763,13 @@ pub(crate) struct SvgOutlineSource {
     gradient_defs: String,
     clip_defs: String,
     replacements: Vec<SvgReplacement>,
-    inline_fields: Vec<(String, Arc<super::pixel_field::FrozenPixelImage>)>,
 }
 
 impl SvgOutlineSource {
     pub(crate) fn has_deferred_images(&self) -> bool {
-        !self.inline_fields.is_empty()
+        self.replacements
+            .iter()
+            .any(|r| matches!(r.kind, ReplacementKind::Field(_)))
     }
 
     pub(crate) fn fonts(&self) -> Option<Arc<FrozenFontRegistry>> {
@@ -766,9 +791,11 @@ struct SvgReplacement {
 
 enum ReplacementKind {
     Text(Option<PlannedLineOutline>),
+    Field(Option<Box<Field>>),
     Fixed {
         content: crate::composition::PlacedContent,
         index: usize,
+        scale: (f64, f64),
     },
     InlineSurface,
 }
@@ -830,8 +857,9 @@ impl<S: SvgSink> ttf_parser::OutlineBuilder for SvgGlyphPath<S> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum GroupState {
+    View(f64, f64),
     Grid,
     Layer,
     Clip,
@@ -1511,7 +1539,6 @@ pub struct SvgSerializer<S: SvgSink> {
     fonts: Option<Arc<FrozenFontRegistry>>,
     replacements: Vec<SvgReplacement>,
     replacement_count: usize,
-    inline_fields: Vec<(String, Arc<super::pixel_field::FrozenPixelImage>)>,
     inline_field_count: usize,
     fixed: bool,
     document: String,
@@ -1569,7 +1596,6 @@ impl SvgStorage {
             fonts: None,
             replacements: Vec::new(),
             replacement_count: 0,
-            inline_fields: Vec::new(),
             inline_field_count: 0,
             fixed: true,
             document: String::new(),
@@ -1599,15 +1625,11 @@ impl SvgStorage {
         reserve_storage(
             stage,
             &mut replacements,
-            count.replacement_count,
+            count
+                .replacement_count
+                .checked_add(count.inline_field_count)
+                .ok_or_else(|| Error::Render("SVG replacement count overflow".into()))?,
             "canonical SVG replacements",
-        )?;
-        let mut inline_fields = Vec::new();
-        reserve_storage(
-            stage,
-            &mut inline_fields,
-            count.inline_field_count,
-            "canonical SVG inline pixel fields",
         )?;
         let document_storage =
             WriteBuffer::prepare(document.len(), stage, "canonical SVG document")?;
@@ -1647,7 +1669,6 @@ impl SvgStorage {
                 fonts: Some(fonts),
                 replacements,
                 replacement_count: 0,
-                inline_fields,
                 inline_field_count: 0,
                 fixed: true,
                 document: document_storage.text,
@@ -1703,7 +1724,6 @@ impl SvgBackend {
         self.next_gradient_id = 0;
         self.replacements.clear();
         self.replacement_count = 0;
-        self.inline_fields.clear();
         self.inline_field_count = 0;
         self.state = SvgCanvasState::Open;
         Ok(())
@@ -1726,6 +1746,7 @@ impl<S: SvgSink> SvgSerializer<S> {
             ReplacementKind::Fixed {
                 content: content.clone(),
                 index,
+                scale: self.view_scale(),
             },
         )
     }
@@ -2150,35 +2171,43 @@ impl<S: SvgSink> SvgSerializer<S> {
         } else {
             "auto"
         };
-        if let Some(field) = image.deferred.as_ref() {
-            self.inline_field_count = self
-                .inline_field_count
-                .checked_add(1)
-                .ok_or_else(|| Error::Render("SVG inline pixel field count overflow".into()))?;
-            if !S::COUNTING {
-                self.inline_fields
-                    .push((format!("__lichtung_inline_{id}"), Arc::clone(field)));
-            }
-        }
-        let href = Self::escape_text(&image.resource.preserved);
         let buf = self.buf();
-        if let Some(mat) = image.transform {
+        let (x, y) = if let Some(mat) = image.transform {
             let [a, b, c, d, tx, ty] = mat.coeffs();
             let _ = writeln!(buf, "<g transform=\"matrix({a} {b} {c} {d} {tx} {ty})\">");
-            let _ = writeln!(
-                buf,
-                "<image id=\"__lichtung_inline_{id}\" x=\"0\" y=\"0\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\" image-rendering=\"{rendering}\" href=\"{href}\"/>",
-                image.width, image.height
-            );
-            let _ = writeln!(buf, "</g>");
+            (0., 0.)
         } else {
-            let _ = writeln!(
-                buf,
-                "<image id=\"__lichtung_inline_{id}\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\" image-rendering=\"{rendering}\" href=\"{href}\"/>",
-                image.x, image.y, image.width, image.height
-            );
+            (image.x, image.y)
+        };
+        let _ = write!(buf, "<image id=\"__lichtung_inline_{id}\" x=\"{x}\" y=\"{y}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\" image-rendering=\"{rendering}\" href=\"", image.width, image.height);
+        let start = buf.len();
+        let _ = write!(buf, "{}", Self::escape_text(&image.resource.preserved));
+        if let Some(field) = &image.deferred {
+            let plan = (!S::COUNTING).then(|| {
+                Box::new(Field {
+                    id,
+                    source: field.clone(),
+                    size: (image.width, image.height),
+                    transform: image.transform,
+                    view: self.view_scale(),
+                })
+            });
+            self.append_replacement(start, ReplacementKind::Field(plan))?;
+        }
+        let _ = writeln!(self.buf(), "\"/>");
+        if image.transform.is_some() {
+            let _ = writeln!(self.buf(), "</g>");
         }
         Ok(())
+    }
+
+    fn view_scale(&self) -> (f64, f64) {
+        self.group_stack
+            .iter()
+            .fold((1., 1.), |(x, y), group| match group {
+                GroupState::View(sx, sy) => (x * sx, y * sy),
+                _ => (x, y),
+            })
     }
 
     pub(crate) fn begin_native_view(
@@ -2193,7 +2222,7 @@ impl<S: SvgSink> SvgSerializer<S> {
             self.buf(),
             "<g transform=\"translate({x} {y}) scale({sx} {sy})\">"
         );
-        self.push_group(GroupState::Layer)
+        self.push_group(GroupState::View(sx, sy))
     }
 
     pub(crate) fn begin_translate_group(&mut self, dx: f64, dy: f64) -> Result<(), Error> {
@@ -2245,7 +2274,7 @@ impl<S: SvgSink> SvgSerializer<S> {
                 let _ = writeln!(self.grid_buf, "</g>");
                 self.group_stack.pop();
             }
-            Some(GroupState::Layer) => {
+            Some(GroupState::Layer | GroupState::View(..)) => {
                 let _ = writeln!(self.buf(), "</g>");
                 self.group_stack.pop();
             }
@@ -2302,9 +2331,9 @@ impl<S: SvgSink> SvgSerializer<S> {
                 self.group_stack.pop();
                 Ok(())
             }
-            Some(GroupState::Grid | GroupState::Layer) => Err(Error::Render(
-                "svg end_clip called while a layer scope is active".into(),
-            )),
+            Some(GroupState::Grid | GroupState::Layer | GroupState::View(..)) => Err(
+                Error::Render("svg end_clip called while a layer scope is active".into()),
+            ),
             None => Err(Error::Render(
                 "svg end_clip called without a matching begin_clip".into(),
             )),
@@ -2864,7 +2893,6 @@ impl SvgBackend {
             gradient_defs: std::mem::take(&mut self.gradient_defs).text,
             clip_defs: std::mem::take(&mut self.clip_defs).text,
             replacements: std::mem::take(&mut self.replacements),
-            inline_fields: std::mem::take(&mut self.inline_fields),
         });
         self.output = Some(FinalizedSvgOutput {
             size: self.size,
@@ -2923,8 +2951,20 @@ fn apply_replacements<S: SvgSink>(
                     let _ = outlined.write_str(&source[replacement.range.clone()]);
                 }
             }
-            ReplacementKind::Fixed { content, index } => {
-                emit_fixed_with_policy(outlined, content, *index, policy.nested())?;
+            ReplacementKind::Field(field) => {
+                if let (Some(sampling), Some(field)) = (policy.sampling, field) {
+                    let uri = sampling.sample(field, policy.scale)?;
+                    let _ = outlined.write_str(&uri);
+                } else {
+                    let _ = outlined.write_str(&source[replacement.range.clone()]);
+                }
+            }
+            ReplacementKind::Fixed {
+                content,
+                index,
+                scale,
+            } => {
+                emit_fixed_with_policy(outlined, content, *index, policy.nested().scaled(*scale))?;
             }
             ReplacementKind::InlineSurface => {
                 if policy.paper {
@@ -3002,7 +3042,11 @@ fn emit_native_fragment<S: SvgSink>(
     namespace: &str,
     policy: ReplayPolicy<'_>,
 ) -> Result<(), Error> {
-    let bytes = native.scene().svg_variant(policy)?;
+    let scale = (
+        object.width() / native.width(),
+        object.height() / native.height(),
+    );
+    let bytes = native.scene().svg_variant(policy.scaled(scale))?;
     let source = std::str::from_utf8(&bytes)
         .map_err(|error| Error::Render(format!("native fragment UTF-8: {error}").into()))?;
     let document = roxmltree::Document::parse(source)

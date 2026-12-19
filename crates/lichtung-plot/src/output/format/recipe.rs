@@ -9,8 +9,9 @@ use crate::{
 
 use crate::recipe::schema::{self as grammar, Schema};
 
-use super::{Encoding, Format, PngCompression, PngSizing};
+use super::{Encoding, Format, Graphics, PngCompression, PngSizing};
 
+choice!(Graphics {Mixed=>"mixed",VectorOnly=>"vector_only"});
 choice!(Encoding {Svg=>"svg",Png=>"png",Pdf=>"pdf"});
 choice!(PngCompression {None=>"none",Fast=>"fast",Balanced=>"balanced",High=>"high"});
 
@@ -31,6 +32,8 @@ const SIZING_FIELDS: &[grammar::Field] = &[
 ];
 const FORMAT_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Encoding>("device"),
+    grammar::optional::<Graphics>("graphics"),
+    grammar::optional::<f64>("raster_dpi"),
     grammar::optional::<bool>("preserve_text"),
     grammar::optional::<Option<PngCompression>>("compression"),
     grammar::optional::<crate::output::ExportRegion>("region"),
@@ -102,6 +105,12 @@ impl Encode for Format {
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("device", self.encoding.encode());
+        if let Some(graphics) = self.graphics {
+            fields.insert("graphics", graphics.encode());
+        }
+        if let Some(dpi) = self.raster_dpi {
+            fields.insert("raster_dpi", dpi.into());
+        }
         if let Some(preserve) = self.preserve_text {
             fields.insert("preserve_text", preserve.encode());
         }
@@ -144,6 +153,10 @@ impl Codec for Format {
                 {"if":{"required":["device"],"properties":{"device":{"enum":["svg","pdf"]}}},"then":{"not":{"anyOf":png}}},
                 {"if":{"required":["device"],"properties":{"device":{"enum":["png","pdf"]}}},"then":{"not":{"required":["preserve_text"]}}},
                 {"not":{"allOf":[{"required":["preserve_text"]},{"anyOf":png}]}},
+                {"if":{"required":["device"],"properties":{"device":{"const":"png"}}},"then":{"not":{"anyOf":[{"required":["graphics"]},{"required":["raster_dpi"]}]}}},
+                {"not":{"required":["graphics","raster_dpi"],"properties":{"graphics":{"const":"vector_only"}}}},
+                {"properties":{"raster_dpi":{"exclusiveMinimum":0}}},
+                {"not":{"allOf":[{"anyOf":[{"required":["graphics"]},{"required":["raster_dpi"]}]},{"anyOf":png}]}},
                 {"not":{"required":["pad","region"],"properties":{"region":{"type":"object","required":["pad"]}}}},
             ]
         });
@@ -188,6 +201,14 @@ impl Codec for Format {
             region,
             transparent: field(fields, "transparent", Some(false))?,
             matte: field(fields, "matte", Some(None))?,
+            graphics: fields
+                .get("graphics")
+                .map(|item| Graphics::decode(item, None))
+                .transpose()?,
+            raster_dpi: fields
+                .get("raster_dpi")
+                .map(|item| f64::decode(item, None))
+                .transpose()?,
         };
         format.validate()?;
         format.region.validate()?;

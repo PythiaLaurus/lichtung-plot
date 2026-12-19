@@ -23,6 +23,7 @@ pub(super) struct Builder {
     pub(super) images: Vec<PublicationImage>,
     pub(super) description: String,
     pub(super) glyphs: HashMap<(FaceIdentity, u16), CachedGlyph>,
+    pub(super) source_assets: bool,
     layer: Option<Arc<str>>,
     depth: usize,
     root_clip: Option<PublicationPath>,
@@ -116,8 +117,8 @@ impl Builder {
                 Some(plan.extent),
             )?,
         }
-        for (_, item) in overlays {
-            self.placement(item, plan.extent)?;
+        for (index, item) in overlays {
+            self.placement(*index, item, plan.extent)?;
         }
         if shifted {
             self.push(Op::Pop)?;
@@ -139,14 +140,14 @@ impl Builder {
         let mut inserts = inserts.iter().peekable();
         for (index, buffer) in source.commands.buffers.iter().enumerate() {
             let mut rest = buffer.as_slice();
-            while let Some((_, item)) =
+            while let Some((placement, item)) =
                 inserts.next_if(|(_, p)| p.cut.is_some_and(|cut| cut.buffer == index))
             {
                 let offset = item.cut.expect("closed paint insertion").offset;
                 let (before, after) =
                     rest.split_at(rest.partition_point(|(start, _)| *start < offset));
                 self.range(before, viewport, fonts.as_deref())?;
-                self.placement(item, extent.expect("composition extent"))?;
+                self.placement(*placement, item, extent.expect("composition extent"))?;
                 rest = after;
             }
             self.range(rest, viewport, fonts.as_deref())?;
@@ -157,14 +158,19 @@ impl Builder {
         Ok(())
     }
 
-    fn placement(&mut self, item: &FrozenPlacement, extent: Rect) -> Result<()> {
+    fn placement(&mut self, index: usize, item: &FrozenPlacement, extent: Rect) -> Result<()> {
         let Some(clip) = item.clip() else {
             return Ok(());
         };
         if clip != extent {
             self.clip(clip)?;
         }
+        let previous = self.layer.clone();
+        if self.source_assets {
+            self.layer = Some(format!("placement {index}").into());
+        }
         self.fixed(&item.content)?;
+        self.layer = previous;
         if clip != extent {
             self.push(Op::Pop)?;
         }

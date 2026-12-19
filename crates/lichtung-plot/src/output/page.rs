@@ -7,6 +7,8 @@ mod resources;
 #[cfg(test)]
 mod tests;
 mod text;
+mod vector;
+pub(super) use vector::validate_vector;
 
 use std::ops::Range;
 use std::sync::Arc;

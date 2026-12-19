@@ -15,7 +15,7 @@ pub use device::{
     DeviceCapabilities, DeviceSession, DeviceTarget, JobInfo, NativeTarget, PageInfo, Publication,
     PublicationDevice, PublicationJob,
 };
-pub use format::Format;
+pub use format::{Format, Graphics};
 pub(crate) use page::capture::{Command, Commands};
 pub use page::{
     PathVerb, PublicationFont, PublicationGlyph, PublicationImage, PublicationItem,

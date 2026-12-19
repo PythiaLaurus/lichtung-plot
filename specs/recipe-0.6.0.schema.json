@@ -13219,6 +13219,115 @@
               }
             },
             {
+              "if": {
+                "properties": {
+                  "device": {
+                    "const": "png"
+                  }
+                },
+                "required": [
+                  "device"
+                ]
+              },
+              "then": {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "graphics"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "raster_dpi"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "not": {
+                "properties": {
+                  "graphics": {
+                    "const": "vector_only"
+                  }
+                },
+                "required": [
+                  "graphics",
+                  "raster_dpi"
+                ]
+              }
+            },
+            {
+              "properties": {
+                "raster_dpi": {
+                  "exclusiveMinimum": 0
+                }
+              }
+            },
+            {
+              "not": {
+                "allOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "graphics"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "raster_dpi"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "sizing"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "dpi"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "scale"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "width"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "height"
+                        ]
+                      },
+                      {
+                        "properties": {
+                          "compression": {
+                            "not": {
+                              "const": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "compression"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            {
               "not": {
                 "properties": {
                   "region": {
@@ -13247,6 +13356,9 @@
         "dpi": {
           "$ref": "#/$defs/f64"
         },
+        "graphics": {
+          "$ref": "#/$defs/Graphics"
+        },
         "height": {
           "$ref": "#/$defs/u32"
         },
@@ -13258,6 +13370,9 @@
         },
         "preserve_text": {
           "$ref": "#/$defs/bool"
+        },
+        "raster_dpi": {
+          "$ref": "#/$defs/f64"
         },
         "region": {
           "$ref": "#/$defs/ExportRegion"
@@ -13469,6 +13584,12 @@
       },
       "required": [],
       "type": "object"
+    },
+    "Graphics": {
+      "enum": [
+        "mixed",
+        "vector_only"
+      ]
     },
     "GridGap": {
       "oneOf": [

@@ -1,0 +1,307 @@
+//! Read back the delivered image payloads independently of page inspection.
+use super::{Format, Graphics};
+use crate::{
+    composition::{decode_raster_rgba8, read_data_uri, ImageAsset, ObjectFit, Placement},
+    coordinates::{Affine2D, DataClip, Transform2D},
+    elements::{ImageSampling, InterpolationStage, Path2D, PixelData},
+    layout::Rect,
+    output::ExportRegion,
+    render::pixel_field::encode_rgba8_png_data_uri,
+    scales::{ColorDomain, ColorSpace, ColorStop, ContinuousColorScale, SequentialGradient},
+    style::{FillRule, OpaqueColor, Paint},
+    Color, Drawing, Element, Output, Result,
+};
+
+fn field(transform: Transform2D) -> Result<Element> {
+    let gradient = SequentialGradient::new([
+        ColorStop::new(0., OpaqueColor::rgb(0, 0, 0))?,
+        ColorStop::new(1., OpaqueColor::rgb(255, 255, 255))?,
+    ])?
+    .in_space(ColorSpace::Srgb);
+    let scale =
+        ContinuousColorScale::sequential(Some(gradient), Some(ColorDomain::exact(0., 1.)?))?;
+    let values = (0..192).map(|x| Some(f64::from(x % 2))).collect::<Vec<_>>();
+    let pixels = PixelData::scalar(192, 1, values)?
+        .color_scale(scale)?
+        .extent(0., 96., 0., 48.)?
+        .sampling(ImageSampling::Bilinear)
+        .interpolation_stage(InterpolationStage::Values)?;
+    Ok(Element::image(pixels).transform(transform))
+}
+
+fn strip() -> Result<Output> {
+    Drawing::new()
+        .size(96, 48)
+        .add(field(Transform2D::figure_px())?.name("detector")?)?
+        .render()
+}
+
+fn pngs(svg: &[u8]) -> Vec<Vec<u8>> {
+    let text = std::str::from_utf8(svg).unwrap();
+    let doc = roxmltree::Document::parse(text).unwrap();
+    doc.descendants()
+        .filter(|node| node.has_tag_name("image"))
+        .filter_map(|n| n.attribute("href"))
+        .filter(|s| s.starts_with("data:image/png;"))
+        .map(|uri| read_data_uri(uri).unwrap().1)
+        .collect()
+}
+
+fn dims(png: &[u8]) -> (u32, u32) {
+    let reader = png::Decoder::new(std::io::Cursor::new(png))
+        .read_info()
+        .unwrap();
+    (reader.info().width, reader.info().height)
+}
+
+fn outside_png(svg: &[u8]) -> String {
+    let text = std::str::from_utf8(svg).unwrap();
+    let doc = roxmltree::Document::parse(text).unwrap();
+    let mut cleaned = text.to_string();
+    let ranges: Vec<_> = doc
+        .descendants()
+        .filter_map(|n| n.attribute_node("href"))
+        .filter(|a| a.value().starts_with("data:image/png;"))
+        .map(|a| a.range_value())
+        .collect();
+    for range in ranges.into_iter().rev() {
+        cleaned.replace_range(range, "");
+    }
+    cleaned
+}
+
+#[test]
+fn mixed_samples_the_field_not_its_preview_and_leaves_every_other_token_alone() -> Result<()> {
+    let photo = encode_rgba8_png_data_uri(1, 1, &[2, 7, 11, 139])?;
+    let bytes = read_data_uri(&photo)?.1;
+    let asset = ImageAsset::from_png_bytes(&bytes)?;
+    let px = Transform2D::figure_px();
+    let out = Drawing::new()
+        .size(180, 96)
+        .add(field(px.clone())?)?
+        .add(
+            Element::path(Path2D::rect(110., 10., 30., 22.)?)
+                .transform(px.clone())
+                .fill_paint(Color::rgb(1, 2, 3)),
+        )?
+        .add(Element::text("label").at((109., 60.), px.clone())?)?
+        .add(Element::image_asset(asset).at((160., 84.), px)?)?
+        .render()?;
+    for preserve in [false, true] {
+        let svg = Format::svg().preserve_text(preserve);
+        let old = out.encode(svg.clone())?;
+        let initial = pngs(&old);
+        assert_eq!(dims(&initial[0]), (96, 1));
+        assert_eq!(initial[1], bytes);
+        let mixed = svg.clone().graphics(Graphics::Mixed);
+        let default = out.encode(mixed.clone())?;
+        assert_eq!(dims(&pngs(&default)[0]), (300, 150));
+        let format = mixed.raster_dpi(192.);
+        let result = out.encode(format.clone())?;
+        let payloads = pngs(&result);
+        assert_eq!(dims(&payloads[0]), (192, 96));
+        assert_eq!(payloads[1], bytes);
+        let (_, _, pixels) = decode_raster_rgba8("png", &payloads[0])?;
+        for (i, pixel) in pixels.chunks_exact(4).enumerate() {
+            let v = if i % 2 == 0 { 0 } else { 255 };
+            assert_eq!(pixel, [v, v, v, 255]);
+        }
+        assert_eq!(outside_png(&old), outside_png(&result));
+        assert_eq!(outside_png(&old).contains("<text"), preserve);
+        assert_eq!(result, out.encode(svg.clone().raster_dpi(192.))?);
+        let mut writer = Vec::new();
+        out.write_to(&mut writer, format.clone())?;
+        assert_eq!(writer, result.as_ref());
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("layer.svg");
+        out.save_with(&path, format)?;
+        assert_eq!(std::fs::read(path).unwrap(), writer);
+        assert_eq!(out.encode(svg)?, old);
+    }
+    Ok(())
+}
+
+#[test]
+fn nested_placements_sample_each_final_size_and_rotations_keep_local_axes() -> Result<()> {
+    let out = strip()?;
+    let base = Drawing::new().size(320, 160).render()?;
+    let composed = base.compose([
+        Placement::at(&out, (0., 0.))?.size(96., 48.),
+        Placement::boxed(&out, Rect::new(110., 0., 144., 24.)?)?.fit(ObjectFit::Fill),
+    ])?;
+    let format = Format::svg().raster_dpi(192.);
+    let bytes = composed.encode(format.clone())?;
+    let sizes = pngs(&bytes).iter().map(|p| dims(p)).collect::<Vec<_>>();
+    assert_eq!(sizes, [(192, 96), (288, 48)]);
+    let map = Affine2D::rotate_degrees(45.)?.then(Affine2D::translate(48., 10.)?)?;
+    let rotated = Drawing::new()
+        .size(180, 160)
+        .add(field(Transform2D::figure_px().after(map))?)?
+        .render()?;
+    assert_eq!(dims(&pngs(&rotated.encode(format)?)[0]), (192, 96));
+    Ok(())
+}
+
+#[test]
+fn vector_only_rejects_before_writing_and_locates_the_painted_layer() -> Result<()> {
+    let out = strip()?;
+    let cover = Drawing::new().size(96, 48).render()?;
+    let pages = crate::output::Pages::new(&[&cover, &out])?;
+    let mut stream = b"prior".to_vec();
+    let err = pages
+        .write_to(&mut stream, Format::pdf().graphics(Graphics::VectorOnly))
+        .unwrap_err()
+        .to_string();
+    for term in ["PDF", "page 2", "detector", "pixel field"] {
+        assert!(err.contains(term), "{err}");
+    }
+    assert_eq!(stream, b"prior");
+    let mixed = out.encode(Format::pdf().raster_dpi(192.))?;
+    let text = String::from_utf8_lossy(&mixed);
+    assert!(text.contains("/Width 192") && text.contains("/Height 96"));
+    let strict = Format::svg().graphics(Graphics::VectorOnly);
+    let mut bytes = b"header".to_vec();
+    let error = out.write_to(&mut bytes, strict.clone()).unwrap_err();
+    assert_eq!(
+        error.diagnostic().unwrap().context().layer(),
+        Some(crate::elements::LayerSlot::Added(0)),
+        "{error}"
+    );
+    let error = error.to_string();
+    for term in [
+        "SVG",
+        "vector_only",
+        "page 1",
+        "Added(0)",
+        "detector",
+        "pixel field",
+    ] {
+        assert!(error.contains(term), "{error} missing {term}");
+    }
+    assert_eq!(bytes, b"header");
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("page.svg");
+    std::fs::write(&path, b"prior").unwrap();
+    assert!(out.save_with(&path, strict.clone()).is_err());
+    assert_eq!(std::fs::read(path).unwrap(), b"prior");
+    let parent = Drawing::new()
+        .size(200, 100)
+        .render()?
+        .compose([Placement::at(&out, (0., 0.))?])?;
+    assert!(parent.encode(strict.clone()).is_err());
+    parent.encode(strict.region(ExportRegion::rect(Rect::new(110., 0., 80., 80.)?)))?;
+    Ok(())
+}
+
+#[test]
+fn strict_distinguishes_vector_assets_unused_definitions_live_uses_and_tiles() -> Result<()> {
+    let uri = encode_rgba8_png_data_uri(1, 1, &[1, 2, 3, 255])?;
+    let png = ImageAsset::from_png_bytes(&read_data_uri(&uri)?.1)?;
+    let strict = Format::svg().graphics(Graphics::VectorOnly);
+    let base = Drawing::new().size(120, 96).render()?;
+    let photo = base.compose([Placement::at(&png, (0., 0.))?])?;
+    assert!(photo
+        .encode(strict.clone())
+        .unwrap_err()
+        .to_string()
+        .contains("image/png"));
+    let tile = Paint::tile_image(png, (6., 8.))?;
+    let painted = Drawing::new().size(120, 96).add(
+        Element::path(Path2D::rect(10., 10., 30., 20.)?)
+            .transform(Transform2D::figure_px())
+            .fill_paint(tile),
+    )?;
+    let error = painted.encode(strict.clone()).unwrap_err();
+    assert!(error.to_string().contains("pattern tile"));
+    assert_eq!(
+        error.diagnostic().unwrap().context().layer(),
+        Some(crate::elements::LayerSlot::Added(0))
+    );
+    for live in [false, true] {
+        let use_image = if live {
+            r##"<use href="#photo"/>"##
+        } else {
+            ""
+        };
+        let source = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><defs><image id="photo" width="4" height="4" href="{uri}"/></defs><rect width="16" height="16"/>{use_image}</svg>"#
+        );
+        let asset = ImageAsset::from_svg_bytes(source.as_bytes())?;
+        let figure = base.compose([Placement::at(&asset, (2., 2.))?])?;
+        let result = figure.encode(strict.clone());
+        if live {
+            assert!(result
+                .unwrap_err()
+                .to_string()
+                .contains("embedded image/png"));
+        } else {
+            assert_eq!(result?, figure.encode(Format::svg())?);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn invalid_or_excessive_sampling_fails_only_the_request() -> Result<()> {
+    for dpi in [-1., 0., f64::NAN, f64::INFINITY] {
+        assert!(Format::svg().raster_dpi(dpi).validate().is_err());
+    }
+    for format in [
+        Format::png().graphics(Graphics::Mixed),
+        Format::png().raster_dpi(96.),
+        Format::svg()
+            .graphics(Graphics::VectorOnly)
+            .raster_dpi(192.),
+        Format::svg().raster_dpi(96.).graphics(Graphics::VectorOnly),
+    ] {
+        assert!(format.validate().is_err());
+    }
+    let high = Format::svg().raster_dpi(40_000.);
+    let out = strip()?;
+    let mut writer = Vec::new();
+    assert!(out.write_to(&mut writer, high.clone()).is_err());
+    assert!(writer.is_empty());
+    assert_eq!(dims(&pngs(&out.encode(Format::svg())?)[0]), (96, 1));
+    let vector = Drawing::new()
+        .size(120, 96)
+        .add(Element::text("vector").at((40., 50.), Transform2D::figure_px())?)?
+        .render()?;
+    let default = vector.encode(Format::svg())?;
+    assert_eq!(vector.encode(high)?, default);
+    assert_eq!(
+        vector.encode(Format::svg().graphics(Graphics::VectorOnly))?,
+        default
+    );
+    Ok(())
+}
+
+#[test]
+fn vector_only_skips_empty_and_clipped_images_and_reports_the_later_use() -> Result<()> {
+    let px = Transform2D::figure_px();
+    let mask = Path2D::rect(0., 0., 180., 100.)?
+        .extend_path(&Path2D::rect(15., 15., 40., 40.)?)
+        .fill_rule(FillRule::EvenOdd);
+    let clip = DataClip::path(mask)?.transform(px.clone())?;
+    let make = |alpha| -> Result<Element> {
+        let data = PixelData::rgba8(1, 1, vec![10, 40, 90, alpha])?.extent(20., 45., 20., 45.)?;
+        Ok(Element::image(data).transform(px.clone()))
+    };
+    let drawing = Drawing::new()
+        .size(180, 100)
+        .add(make(0)?)?
+        .add(make(255)?.opacity(0.)?)?
+        .add(make(255)?.clip(clip))?;
+    let strict = Format::svg().graphics(Graphics::VectorOnly);
+    drawing.encode(strict.clone())?;
+    let error = drawing
+        .add(make(255)?.name("active")?)?
+        .encode(strict)
+        .unwrap_err();
+    assert_eq!(
+        error.diagnostic().unwrap().context().layer(),
+        Some(crate::elements::LayerSlot::Added(3)),
+        "{error}"
+    );
+    assert!(error.to_string().contains("active"));
+    Ok(())
+}

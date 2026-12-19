@@ -373,11 +373,11 @@ impl RenderedScene {
             return Ok(InkExtent::Bounds(clip));
         }
         let policy = ReplayPolicy {
-            outline: true,
             paper: false,
             unknown_images: coverage.is_none(),
             exclude: &exclude,
             parser_limit: Some(MAX_CONVERSION_SCENE_BYTES),
+            ..ReplayPolicy::new(true)
         };
         let bytes = self.svg_variant(policy)?;
         let source = std::str::from_utf8(&bytes)
@@ -501,7 +501,11 @@ impl RenderedScene {
         &self,
         policy: crate::render::svg_backend::ReplayPolicy<'_>,
     ) -> Result<Arc<[u8]>, Error> {
-        if policy.paper && policy.exclude.is_empty() && !policy.unknown_images {
+        if policy.paper
+            && policy.exclude.is_empty()
+            && !policy.unknown_images
+            && policy.sampling.is_none()
+        {
             if policy.outline {
                 if let Some(limit) = policy.parser_limit {
                     self.outlined_for_raster(limit)?;
@@ -525,17 +529,18 @@ impl RenderedScene {
         transparent: bool,
         matte: Option<crate::style::OpaqueColor>,
         parser_limit: Option<usize>,
+        raster_dpi: Option<f64>,
     ) -> Result<Arc<[u8]>, Error> {
-        use crate::render::svg_backend::{frame_svg, ReplayPolicy};
+        use crate::render::svg_backend::{frame_svg, ReplayPolicy, SvgSampling};
+        let sampling = raster_dpi.map(SvgSampling::new);
         if !outline {
             self.validate_preserve_text()?;
         }
         let bytes = self.svg_variant(ReplayPolicy {
-            outline,
             paper: !transparent,
-            unknown_images: false,
-            exclude: &[],
             parser_limit,
+            sampling: sampling.as_ref(),
+            ..ReplayPolicy::new(outline)
         })?;
         if frame.full_viewport() && matte.is_none() {
             return Ok(bytes);
@@ -642,6 +647,7 @@ impl RenderedScene {
             options.transparent,
             None,
             Some(MAX_CONVERSION_SCENE_BYTES),
+            None,
         )?;
         let mut fields = std::collections::HashMap::new();
         self.collect_inline_fields("", &mut fields);
