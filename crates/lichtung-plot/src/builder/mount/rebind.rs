@@ -1,5 +1,5 @@
 //! Reacquire a producer without treating a reused child slot as a declaration.
-use super::{CaptureFailure, LayerSlot, MountEdits, MountedOverlay, MountedPanel, PlotDescription};
+use super::{LayerSlot, MountEdits, MountedOverlay, MountedPanel, PlotDescription};
 use crate::{
     elements::{overlay::OverlayBatch, LayerOrder, Overlay},
     Error, Result,
@@ -22,12 +22,15 @@ impl<D> MountedPanel<D> {
             plot = plot.remove_elements(refs)?;
             edits.removed.clone_from(&self.edits.removed);
         }
-        for (key, (slot, record)) in &self.edits.properties {
+        for (key, record) in &self.edits.properties {
+            let slot = &record.slot;
             if key.occurrence.is_some()
                 || record.is_empty()
-                || self.edits.unsupported.iter().any(|(s, reason)| {
-                    *s == Some(*slot) && matches!(reason, CaptureFailure::Structure(_))
-                })
+                || self
+                    .edits
+                    .unsupported
+                    .iter()
+                    .any(|(s, _)| *s == Some(*slot))
                 || matches!(slot, LayerSlot::Added(s) if self.overlays.iter().any(|o| o.slots.contains(s)))
             {
                 continue;
@@ -43,12 +46,12 @@ impl<D> MountedPanel<D> {
             else {
                 continue;
             };
-            let mut rebound = key.clone();
-            rebound.instance = target.instance().clone();
-            for edit in actions {
-                plot = plot.edit_elements([target.clone()], edit)?;
-            }
-            edits.properties.insert(rebound, (*slot, record.clone()));
+            edits.record(
+                plot.description(),
+                &[],
+                super::MountEdit::Properties(std::slice::from_ref(&target), &actions),
+            )?;
+            crate::elements::ops::restore_properties(&mut plot.description, &target, &actions)?;
         }
         *child = plot.into_description();
         Ok(())
@@ -108,13 +111,18 @@ impl<D> MountedPanel<D> {
             let batch =
                 OverlayBatch::from_plot(&self.child, items, &Overlay::default(), Some(live))?;
             let transfer = batch.transfer.as_ref().expect("retained contributions");
-            for (key, (slot, record)) in &self.edits.properties {
+            for (key, record) in &self.edits.properties {
+                let slot = &record.slot;
                 if let (LayerSlot::Added(old), Some(id)) = (slot, transfer.rebound(&key.instance)) {
                     let mut key = key.clone();
                     key.instance.clone_from(id);
-                    edits
-                        .properties
-                        .insert(key, (LayerSlot::Added(rebound[old]), record.clone()));
+                    edits.properties.insert(
+                        key,
+                        super::MountProperties {
+                            slot: LayerSlot::Added(rebound[old]),
+                            ..record.clone()
+                        },
+                    );
                 }
             }
             child.install_plot_overlay(&overlay.source, &options, batch)?;
@@ -129,8 +137,8 @@ impl<D> MountedPanel<D> {
         for (slot, reason) in &self.edits.unsupported {
             if let Some(LayerSlot::Added(old)) = slot {
                 if let Some(&new) = rebound.get(old) {
-                    restore_order |= matches!(reason, CaptureFailure::Structure(_));
-                    edits.reject_capture(Some(LayerSlot::Added(new)), reason.clone());
+                    restore_order = true;
+                    edits.reject_capture(Some(LayerSlot::Added(new)), reason);
                 }
             }
         }

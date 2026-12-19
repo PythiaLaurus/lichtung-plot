@@ -14,16 +14,29 @@ use toml_edit::{Array, TableLike};
 
 mod overlay;
 
-pub(super) const ELEMENT_OVERRIDES: grammar::Field =
-    grammar::custom("element_overrides", false, |ctx| {
+pub(super) const ELEMENT_OVERRIDES: grammar::Field = grammar::custom(
+    "element_overrides",
+    false,
+    |ctx| {
         ctx.named("MountedElementOverrides", |ctx| {
             let local = grammar::forbidden(&["panel"]);
+            let mut schema = overrides::element_overrides_schema(ctx, false);
+            let row = &mut schema["items"];
+            row["properties"]["fields"] = serde_json::json!({
+                "type":"array","minItems":1,"uniqueItems":true,
+                "items":{"enum":crate::elements::ElementEditField::ALL.map(crate::elements::ElementEditField::as_str).as_slice()}
+            });
+            row["properties"]["properties"]["minProperties"] = 0.into();
+            row["anyOf"] = serde_json::json!([
+                {"required":["fields"]},{"properties":{"properties":{"minProperties":1}}}
+            ]);
             grammar::with(
-                overrides::element_overrides_schema(ctx, false),
+                schema,
                 serde_json::json!({"items":{"properties":{"selector":local}}}),
             )
         })
-    });
+    },
+);
 
 pub(crate) const FIELDS: &[grammar::Field] = &[
     grammar::optional::<Option<Theme>>("theme"),
@@ -86,7 +99,7 @@ impl Edits {
         let overlays = overlay::read(fields.get("overlays"), path, fallback, inputs)?;
         let properties = fields
             .get("element_overrides")
-            .map(|v| overrides::read_overrides(v, false, path, inputs))
+            .map(|v| overrides::read_mounted_overrides(v, path, inputs))
             .transpose()?
             .unwrap_or_default();
 

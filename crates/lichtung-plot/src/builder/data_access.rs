@@ -73,7 +73,7 @@ impl<D> super::mount::MountedPanel<D> {
         edit: MountEdit<'_>,
     ) -> Result<()> {
         if remaining.is_empty() {
-            self.record(edit);
+            self.record(edit)?;
         } else if let Some(path) = keyed {
             self.child
                 .record_inset_change(remaining, &mut self.inset_edits, path, edit)?;
@@ -340,8 +340,7 @@ impl PlotDescription {
         changes
             .entry(PanelPath::from_steps(path))
             .or_default()
-            .record(leaf.plot, &[], edit);
-        Ok(())
+            .record(leaf.plot, &[], edit)
     }
 
     pub(crate) fn inset_child_mut<'a>(

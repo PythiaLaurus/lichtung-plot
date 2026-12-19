@@ -106,7 +106,7 @@ pub(in crate::canvas::faceted) fn apply(
         crate::operation::check()?;
         let facet = &root.positions().cells[index].cell;
         let target = PanelPath::root().facet(facet.try_copy()?).prefixed(&local);
-        root = install(root, index, local, &target, edits, resolver)
+        root = install(root, index, &local, &target, edits, resolver)
             .map_err(|e| e.with_prefix(&format!("{path} at {target:?}")))?;
     }
     Ok(root)
@@ -115,14 +115,14 @@ pub(in crate::canvas::faceted) fn apply(
 fn install(
     mut root: Faceted,
     index: usize,
-    local: PanelPath,
+    local: &PanelPath,
     target: &PanelPath,
     edits: mounted::Edits,
     resolver: &mut Resolver<'_>,
 ) -> Result<Faceted> {
     region(
         root.canvas.placements.plot(index).expect("occupied facet"),
-        &local,
+        local,
     )?;
     if let mounted::ThemeEdit::Set(theme) = edits.theme {
         root = root.theme_in(target.clone(), theme.map(std::sync::Arc::unwrap_or_clone))?;
@@ -140,19 +140,17 @@ fn install(
     if let Some(order) = edits.order {
         let placements = std::sync::Arc::make_mut(&mut root.canvas.placements);
         let (plot, owner) = placements.facet_edit(index);
-        let slots = region(plot, &local)?.inset_slots;
+        let slots = region(plot, local)?.inset_slots;
         let child = plot.inset_child_mut(&slots, MountEdit::RestoreOrder)?;
         mounted::install_order(child, order)?;
-        owner.record_region(local, child, MountEdit::RestoreOrder)?;
+        owner.record_region(local.clone(), child, MountEdit::RestoreOrder)?;
     }
-    overrides::apply_mount_edits(
-        root,
-        target,
-        edits.properties,
-        resolver,
-        Faceted::elements,
-        |root, r, edit| root.edit_elements([r], [edit]),
-    )
+    let placements = std::sync::Arc::make_mut(&mut root.canvas.placements);
+    let (plot, owner) = placements.facet_edit(index);
+    overrides::apply_mount_edits(plot, local, edits.properties, resolver, |child, change| {
+        owner.record_region(local.clone(), child, change)
+    })?;
+    Ok(root)
 }
 
 pub(in crate::canvas::faceted) fn capture(

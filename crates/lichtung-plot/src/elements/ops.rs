@@ -6290,6 +6290,48 @@ pub(crate) fn edit_elements(
             .and_then(|sel| selection_row_slot(desc, &target, sel));
         crate::elements::point_labels::label_error(error, source.source_row_map(), slot)
     })?;
+    install_edits(
+        desc,
+        root,
+        ancestors,
+        placement,
+        declaring_panel,
+        refs,
+        edits,
+    )
+}
+
+/// A recipe supplies a complete state in dependency order, so a block
+/// and its explicit subfields can coexist. Check each typed value and
+/// validate the resulting declaration once, without weakening public batches.
+pub(crate) fn restore_properties(
+    desc: &mut PlotDescription,
+    target: &ElementRef,
+    edits: &[ElementEdit],
+) -> Result<()> {
+    for edit in edits {
+        validate_edit_batch_shape(std::slice::from_ref(edit))?;
+    }
+    install_edits(
+        desc,
+        target.root_id(),
+        target.ancestors(),
+        target.placement_id(),
+        target.declaring_panel(),
+        std::slice::from_ref(target),
+        edits,
+    )
+}
+
+fn install_edits(
+    desc: &mut PlotDescription,
+    root: &InstanceId,
+    ancestors: &AncestorChain,
+    placement: &InstanceId,
+    declaring_panel: &PanelPath,
+    refs: &[ElementRef],
+    edits: &[ElementEdit],
+) -> Result<()> {
     if refs.is_empty() {
         return Ok(());
     }

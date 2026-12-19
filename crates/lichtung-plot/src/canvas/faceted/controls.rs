@@ -109,8 +109,7 @@ impl PanelEdits {
             .or_default()
             .elements
             .get_or_insert_with(Default::default)
-            .record(child, &[], edit);
-        Ok(())
+            .record(child, &[], edit)
     }
 
     pub(super) fn retire_region_elements(&mut self) {

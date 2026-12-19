@@ -2174,10 +2174,20 @@ the child with `target={kind="each"}`. Ordered `overlays` retain their own
 `plot`, attachment options, first declaration `slot` and any partially
 `removed_slots`. Completely removed contributions supply no data.
 `removed_layers` selects deleted draw-owned layer slots. `layer_draw_order`
-and `element_overrides` address the live child after mounting. Structural
-replacements, moving or removing nested elements, mapped or cleared
-occurrence properties, and deleted overlays still owning secondary axes
-fail Full capture.
+and `element_overrides` address the live child after mounting. The same
+property rules apply to a facet's `regions`. Structural replacements,
+moving or removing nested elements, mapped occurrence properties, and
+deleted overlays still owning secondary axes fail Full capture.
+
+A mounted override normally owns the keys in `properties`. When it also
+overrides a producer value with inheritance, `fields` names its complete
+set of owned properties. For example, `fields=["point_alpha","point_size"]`
+with `properties={point_size=6}` inherits Alpha even if the draw supplied
+a fixed value. An empty `properties={}` requires a nonempty `fields`.
+Omit withdrawn edits when the draw already inherits. Neither a change
+history nor null values are stored. Resolve each field on its actual
+owner, reject duplicate requests, and restore complete blocks before
+their finer directives.
 
 #### Regional Remounts
 

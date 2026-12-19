@@ -7,8 +7,8 @@ use crate::{
     coordinates::Orientation,
     data::InstanceId,
     elements::{
-        model::{ElementEditValue, LocalEditRecord, OverrideKey},
-        ElementEdit, ElementRef, ElementRole, LayerSlot, Overlay, ViewTarget,
+        model::{LocalEditRecord, OverrideKey},
+        ElementEdit, ElementEditField, ElementRef, ElementRole, LayerSlot, Overlay, ViewTarget,
     },
     Error, Result,
 };
@@ -128,24 +128,46 @@ pub(crate) type InsetEdits = std::collections::HashMap<crate::layout::PanelPath,
 /// writes directly to a scientific input rather than a sparse override.
 #[derive(Clone, Default)]
 pub(crate) struct MountEdits {
-    pub(crate) properties: std::collections::HashMap<OverrideKey, (LayerSlot, LocalEditRecord)>,
+    pub(crate) properties: std::collections::HashMap<OverrideKey, MountProperties>,
     pub(crate) removed: Vec<LayerSlot>,
     pub(crate) reordered: bool,
-    pub(crate) unsupported: Vec<(Option<LayerSlot>, CaptureFailure)>,
+    pub(crate) unsupported: Vec<(Option<LayerSlot>, &'static str)>,
 }
 
+/// Only producer-owned fields need a distinction between absence of a
+/// regional request and a regional request to inherit. Never retain their
+/// previous values (in particular their data bindings).
 #[derive(Clone)]
-pub(crate) enum CaptureFailure {
-    Structure(&'static str),
-    Property(crate::elements::ElementEditField),
+pub(crate) struct MountProperties {
+    pub(crate) slot: LayerSlot,
+    pub(crate) values: LocalEditRecord,
+    pub(crate) producer: Vec<ElementEditField>,
 }
 
-impl std::fmt::Display for CaptureFailure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Structure(reason) => f.write_str(reason),
-            Self::Property(field) => write!(f, "mapped or cleared property {}", field.as_str()),
+impl MountProperties {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.producer.is_empty() && self.values.is_empty()
+    }
+
+    fn apply(&mut self, before: &LocalEditRecord, edit: &ElementEdit) {
+        use super::recipe::overrides::record_field_to_edit as value;
+        // A complete Stroke, Paint or Text block can also withdraw finer
+        // directives. Include only the fields it actually displaces.
+        let mut after = before.clone();
+        after.apply(edit);
+        for field in ElementEditField::ALL {
+            if (field == edit.field
+                || field.conflicts_with(edit.field)
+                || edit.field == ElementEditField::Text)
+                && value(before, field).is_some()
+                && (field == edit.field || value(&after, field).is_none())
+                && value(&self.values, field).is_none()
+                && !self.producer.contains(&field)
+            {
+                self.producer.push(field);
+            }
         }
+        self.values.apply(edit);
     }
 }
 
@@ -160,12 +182,8 @@ pub(crate) enum MountEdit<'a> {
 }
 
 impl MountEdits {
-    fn reject_capture(&mut self, slot: Option<LayerSlot>, reason: CaptureFailure) {
-        if let Some((_, prior)) = self.unsupported.iter_mut().find(|(s, _)| *s == slot) {
-            if matches!(reason, CaptureFailure::Structure(_)) {
-                *prior = reason;
-            }
-        } else {
+    fn reject_capture(&mut self, slot: Option<LayerSlot>, reason: &'static str) {
+        if !self.unsupported.iter().any(|(s, _)| *s == slot) {
             self.unsupported.push((slot, reason));
         }
     }
@@ -175,17 +193,24 @@ impl MountEdits {
         child: &PlotDescription,
         overlays: &[MountedOverlay],
         edit: MountEdit<'_>,
-    ) {
-        use CaptureFailure::{Property, Structure};
+    ) -> Result<()> {
         match edit {
             MountEdit::FacetControl => {}
             MountEdit::RestoreOrder => self.reordered = true,
             MountEdit::Properties(refs, edits) => {
                 for r in refs {
                     let Some(slot) = r.layer_slot() else {
-                        self.reject_capture(None, Structure("editing non-layer content"));
+                        self.reject_capture(None, "editing non-layer content");
                         continue;
                     };
+                    let before = crate::elements::ops::element_properties(
+                        child,
+                        r.root_id(),
+                        r.ancestors(),
+                        r.placement_id(),
+                        r.declaring_panel(),
+                        r,
+                    )?;
                     for edit in edits {
                         let key = OverrideKey {
                             instance: crate::elements::ops::declaration_edit_instance(
@@ -194,22 +219,17 @@ impl MountEdits {
                             occurrence: r.local_occurrence(),
                             selection: r.selection().cloned(),
                         };
-                        if crate::elements::ops::edit_is_mapped(edit)
-                            || matches!(&edit.value, ElementEditValue::Clear)
-                            || matches!(&edit.value, ElementEditValue::Alpha(a) if a.is_theme())
-                        {
-                            // A later non-portable value supersedes any recorded
-                            // value of this field, not the other declarations.
-                            if let Some((_, record)) = self.properties.get_mut(&key) {
-                                record.apply(&ElementEdit::clear(edit.field));
-                            }
-                            self.reject_capture(Some(slot), Property(edit.field));
-                        } else {
-                            let (_, record) = self
-                                .properties
-                                .entry(key)
-                                .or_insert_with(|| (slot, LocalEditRecord::default()));
-                            record.apply(edit);
+                        let record =
+                            self.properties
+                                .entry(key.clone())
+                                .or_insert_with(|| MountProperties {
+                                    slot,
+                                    values: LocalEditRecord::default(),
+                                    producer: Vec::new(),
+                                });
+                        record.apply(&before.record, edit);
+                        if record.is_empty() {
+                            self.properties.remove(&key);
                         }
                     }
                 }
@@ -221,10 +241,10 @@ impl MountEdits {
                 for r in refs {
                     let Some(slot) = r.layer_slot().filter(|_| r.role() == ElementRole::Layer)
                     else {
-                        self.reject_capture(r.layer_slot(), Structure("removing nested elements"));
+                        self.reject_capture(r.layer_slot(), "removing nested elements");
                         continue;
                     };
-                    self.properties.retain(|_, (layer, _)| *layer != slot);
+                    self.properties.retain(|_, state| state.slot != slot);
                     self.unsupported.retain(|(s, _)| *s != Some(slot));
                     // Overlay ownership (including partial deletions) is tracked
                     // by the live contributed slots, not by the draw.
@@ -236,19 +256,20 @@ impl MountEdits {
             }
             MountEdit::Move(refs) => {
                 for r in refs {
-                    self.reject_capture(r.layer_slot(), Structure("reordering nested elements"));
+                    self.reject_capture(r.layer_slot(), "reordering nested elements");
                 }
             }
             MountEdit::Replace(slot) => {
-                self.reject_capture(slot, Structure("replacing an element"));
+                self.reject_capture(slot, "replacing an element");
             }
         }
+        Ok(())
     }
 }
 
 impl<D> MountedPanel<D> {
-    pub(crate) fn record(&mut self, edit: MountEdit<'_>) {
-        self.edits.record(&self.child, &self.overlays, edit);
+    pub(crate) fn record(&mut self, edit: MountEdit<'_>) -> Result<()> {
+        self.edits.record(&self.child, &self.overlays, edit)
     }
 
     pub(crate) fn axis(

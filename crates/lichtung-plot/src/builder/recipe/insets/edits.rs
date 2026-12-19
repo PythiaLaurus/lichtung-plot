@@ -181,16 +181,14 @@ pub(super) fn restore_local(host: &mut PlotDescription, styled: &HashSet<PanelPa
     for (panel, properties) in affected {
         let child = host.inset_child_mut(&panel, MountEdit::FacetControl)?;
         let mut plot = Plot::<crate::kind::Any>::from_recipe_description(child.clone());
-        for (key, (slot, record)) in properties {
+        for (key, record) in properties {
             if key.selection.is_some() || key.occurrence.is_some() || record.is_empty() {
                 continue;
             }
             if let Some((target, edits)) =
-                overrides::rebind_declaration(child, &key, &plot, slot, &record)?
+                overrides::rebind_declaration(child, &key, &plot, record.slot, &record)?
             {
-                for edit in edits {
-                    plot = plot.edit_elements([target.clone()], edit)?;
-                }
+                crate::elements::ops::restore_properties(&mut plot.description, &target, &edits)?;
             }
         }
         *child = plot.into_description();

@@ -107,3 +107,66 @@ fn clearing_the_only_pair_restores_the_native_recipe() -> Result<()> {
     ));
     Ok(())
 }
+
+#[test]
+fn projected_properties_distinguish_producer_values_from_withdrawn_edits() -> Result<()> {
+    use lichtung_plot::{
+        data::{PanelDraw, PanelRole, SourceRows},
+        elements::ElementEditField,
+        scales::AlphaEncoding,
+    };
+    let vars = vec![N::new("a", [1., 2.]), N::new("b", [3., 4.])];
+    let scatter = Plot::scatter(vars[0].clone(), vars[1].clone()).point_alpha(0.5)?;
+    let draw = PanelDraw::recipe(&scatter.get_recipe()?)
+        .bind("x", PanelRole::X)?
+        .bind("y", PanelRole::Y)?;
+    let plot = Plot::matrix(vars.clone()).off_diagonal(draw)?;
+    let query = ElementQuery::root()
+        .panel(PanelPath::root().matrix("a", "b"))
+        .slot(LayerSlot::Primary);
+    let layer = plot.element_ref(query.clone())?;
+    let plot = plot
+        .edit_elements([layer.row_slot(1)], ElementEdit::visible(false))?
+        .edit_elements(
+            [layer.row_slot(1)],
+            ElementEdit::clear(ElementEditField::Visible),
+        )?
+        .edit_elements(
+            [layer],
+            ElementEdit::point_alpha(Some(AlphaEncoding::theme())),
+        )?;
+    // A withdrawn row request must not require the old member on rebuild.
+    let vars = vec![N::new("a", [1.]), N::new("b", [3.])];
+    let recipe = plot.get_recipe()?;
+    let RecipeFigure::MappedMatrix(plot) = recipe.build_with([("variables", &vars)])? else {
+        panic!()
+    };
+    let plot = plot.source_rows(SourceRows::new([4])?)?;
+    let layer = plot.element_ref(query.clone())?;
+    let props = plot.element_properties(&layer)?;
+    assert!(props.point_alpha()?.is_none());
+    let other = plot.get_panel(&PanelPath::root().matrix("b", "a"))?;
+    assert!(other
+        .element_properties(&other.element_ref(LayerSlot::Primary)?)?
+        .point_alpha()?
+        .is_some());
+    let plot = plot.edit_elements(
+        [layer],
+        ElementEdit::point_alpha(Some(AlphaEncoding::fixed(0.75)?)),
+    )?;
+    let recipe = plot.get_recipe()?;
+    let bindings = Bindings::new()
+        .bind("variables", &vars)?
+        .bind("source_rows", SourceRows::new([4])?)?;
+    let RecipeFigure::MappedMatrix(plot) = recipe.build_with(&bindings)? else {
+        panic!()
+    };
+    assert_eq!(
+        plot.element_properties(&plot.element_ref(query)?)?
+            .point_alpha()?
+            .unwrap()
+            .get_fixed(),
+        Some(0.75)
+    );
+    Ok(())
+}

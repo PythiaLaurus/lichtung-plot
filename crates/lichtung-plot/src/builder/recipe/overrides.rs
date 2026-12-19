@@ -23,6 +23,7 @@ use toml_edit::{Array, InlineTable, Item, TableLike, Value};
 
 use crate::alpha::AlphaEncoding;
 use crate::builder::description::{LineWidthDeclaration, PointSizeDeclaration};
+use crate::builder::mount::{MountEdit, MountProperties};
 use crate::builder::{AddedLayerEntry, PlotDescription};
 use crate::coordinates::space::Affine2D;
 use crate::coordinates::{
@@ -6741,7 +6742,14 @@ fn decode_local_record<'a>(
 fn restoration_order(field: ElementEditField) -> u8 {
     match field {
         ElementEditField::Text => 0,
-        ElementEditField::TextStyle | ElementEditField::TextLayout => 1,
+        ElementEditField::TextStyle
+        | ElementEditField::TextLayout
+        | ElementEditField::Stroke
+        | ElementEditField::PointOutline
+        | ElementEditField::Outline
+        | ElementEditField::Fill
+        | ElementEditField::Transform => 1,
+        ElementEditField::HatchSpacing => 3,
         _ => 2,
     }
 }
@@ -6753,7 +6761,7 @@ pub(crate) fn rebind_declaration(
     key: &OverrideKey,
     plot: &crate::Plot,
     slot: LayerSlot,
-    record: &LocalEditRecord,
+    record: &MountProperties,
 ) -> Result<Option<(ElementRef, Vec<ElementEdit>)>> {
     let selector = PortableSelector::from_key(previous, key, false)
         .ok_or_else(|| invalid("missing original mounted declaration"))?;
@@ -6783,7 +6791,14 @@ pub(crate) fn rebind_declaration(
     }
     let mut edits: Vec<_> = ElementEditField::ALL
         .into_iter()
-        .filter_map(|field| record_field_to_edit(record, field))
+        .filter_map(|field| {
+            record_field_to_edit(&record.values, field).or_else(|| {
+                record
+                    .producer
+                    .contains(&field)
+                    .then(|| ElementEdit::clear(field))
+            })
+        })
         .collect();
     edits.sort_by_key(|edit| restoration_order(edit.field));
     Ok(Some((target, edits)))
@@ -6836,13 +6851,17 @@ pub(crate) fn capture_element_overrides(
     writer: Writer<'_>,
     style_only: bool,
 ) -> Result<Option<Value>> {
-    capture_records(
-        desc,
-        writer,
-        style_only,
-        &desc.payload.element_overrides,
-        None,
-    )
+    let mut rows = OverrideRows::default();
+    let mut writer = writer;
+    for (key, rec) in &desc.payload.element_overrides {
+        if style_only && (key.selection.is_some() || key.occurrence.is_some()) {
+            continue;
+        }
+        if let Some(selector) = PortableSelector::from_key(desc, key, style_only) {
+            rows.push(&selector, rec, style_only, writer.as_deref_mut())?;
+        }
+    }
+    Ok(rows.finish())
 }
 
 #[derive(Clone, Copy)]
@@ -6862,45 +6881,62 @@ pub(super) fn capture_mount_edits(
             "element_overrides: {reason} is not portable on a mounted drawing"
         )));
     }
-    let records = edits
-        .properties
-        .iter()
-        .map(|(key, (_, record))| (key, record));
-    capture_records(
-        child,
-        None,
-        matches!(scope, MountScope::InsetStyle),
-        records,
-        Some(scope),
-    )
-}
-
-fn capture_records<'a>(
-    desc: &PlotDescription,
-    mut writer: Writer<'_>,
-    style_only: bool,
-    records: impl IntoIterator<Item = (&'a OverrideKey, &'a LocalEditRecord)>,
-    mounted: Option<MountScope>,
-) -> Result<Option<Value>> {
+    let style = matches!(scope, MountScope::InsetStyle);
     let mut rows = OverrideRows::default();
-    for (key, rec) in records {
-        if style_only && (key.selection.is_some() || key.occurrence.is_some()) {
+    for (key, state) in &edits.properties {
+        if style && (key.selection.is_some() || key.occurrence.is_some()) {
             continue;
         }
-        // Name and guard the actual leaf even in Full: a binding-free Style
-        // projection cannot rediscover which regional producer supplied it.
-        let by_role = style_only || matches!(mounted, Some(MountScope::Inset));
-        let Some(selector) = PortableSelector::from_key(desc, key, by_role) else {
-            if mounted.is_some() {
-                return Err(invalid(
-                    "element_overrides: no portable layer or role for mounted edit",
-                ));
-            }
+        let by_role = !matches!(scope, MountScope::Draw);
+        let selector = PortableSelector::from_key(child, key, by_role).ok_or_else(|| {
+            invalid("element_overrides: no portable layer or role for mounted edit")
+        })?;
+        if style {
+            rows.push(&selector, &state.values, true, None)?;
             continue;
-        };
-        rows.push(&selector, rec, style_only, writer.as_deref_mut())?;
+        }
+        let sel = selector.encode()?;
+        let mut row = InlineTable::new();
+        if ElementEditField::ALL
+            .into_iter()
+            .filter_map(|f| record_field_to_edit(&state.values, f))
+            .any(|e| ops::edit_is_mapped(&e))
+        {
+            return Err(invalid(
+                "element_overrides: a mapped property requires a mounted channel declaration",
+            ));
+        }
+        let props = encode_local_record(&state.values, false, None)?;
+        if state
+            .producer
+            .iter()
+            .any(|f| !props.contains_key(f.as_str()))
+        {
+            let fields: Array = ElementEditField::ALL
+                .into_iter()
+                .filter(|f| state.producer.contains(f) || props.contains_key(f.as_str()))
+                .map(ElementEditField::as_str)
+                .collect();
+            row.insert("fields", fields.into());
+        }
+        let sort = sel.to_string();
+        row.insert("selector", sel.into());
+        row.insert("properties", props.into());
+        rows.0.push((sort, row.into()));
     }
     Ok(rows.finish())
+}
+
+pub(super) fn read_mounted_overrides(
+    item: &Item,
+    path: &str,
+    inputs: &mut Inputs,
+) -> Result<Vec<PortableOverrideEntry>> {
+    crate::data::source::collect_source(array_items(item)?.enumerate().map(|(i, row)| {
+        let owner = format!("{path}.element_overrides[{i}]");
+        decode_override(row, false, &format!("{owner}.properties"), inputs, true)
+            .map_err(|e| e.with_prefix(&owner))
+    }))
 }
 
 pub(crate) fn decode_element_overrides(
@@ -6927,7 +6963,7 @@ pub(crate) fn read_overrides(
     let mut seen = std::collections::HashSet::new();
     for (i, it) in array_items(item)?.enumerate() {
         let owner = format!("{path}.element_overrides[{i}].properties");
-        let entry = decode_override(it, style_only, &owner, requirements)
+        let entry = decode_override(it, style_only, &owner, requirements, false)
             .map_err(|e| e.with_prefix(&format!("element_overrides[{i}]")))?;
         if style_only && !seen.insert(entry.selector.clone()) {
             return Err(invalid(format!(
@@ -7043,8 +7079,16 @@ fn decode_override(
     style_only: bool,
     owner: &str,
     requirements: &mut Inputs,
+    mounted: bool,
 ) -> Result<PortableOverrideEntry> {
-    let entry = table(it, &["selector", "properties"])?;
+    let entry = table(
+        it,
+        if mounted {
+            &["selector", "properties", "fields"]
+        } else {
+            &["selector", "properties"]
+        },
+    )?;
     let sel_item = entry
         .get("selector")
         .ok_or_else(|| invalid("element_overrides entry missing 'selector'"))?;
@@ -7066,17 +7110,39 @@ fn decode_override(
             ));
     }
     let mut paths = paths::Fields::default();
-    let (record, set_fields, text_appearance) = decode_local_record(
-        props_item
-            .as_table_like()
-            .ok_or_else(|| invalid("element_overrides.properties must be a TOML table"))?
-            .iter(),
-        style_only,
-        owner,
-        requirements,
-        &mut paths,
-    )
-    .map_err(|e| e.with_prefix("properties"))?;
+    let props = props_item
+        .as_table_like()
+        .ok_or_else(|| invalid("element_overrides.properties must be a TOML table"))?;
+    let (record, mut set_fields, text_appearance) =
+        if props.is_empty() && entry.contains_key("fields") {
+            (LocalEditRecord::default(), Vec::new(), None)
+        } else {
+            decode_local_record(props.iter(), style_only, owner, requirements, &mut paths)
+                .map_err(|e| e.with_prefix("properties"))?
+        };
+    if mounted && record.fill_color.is_some() && record.fill_pattern.is_some() {
+        return Err(invalid(
+            "properties: fill_color and fill_pattern are mutually exclusive",
+        ));
+    }
+    if let Some(scope) = entry.get("fields") {
+        let mut fields = Vec::new();
+        for name in Vec::<String>::decode(scope, None)? {
+            let field = ElementEditField::ALL
+                .into_iter()
+                .find(|f| f.as_str() == name)
+                .ok_or_else(|| invalid(format!("fields: unknown property {name:?}")))?;
+            if fields.contains(&field) {
+                return Err(invalid(format!("fields: duplicate property {name:?}")));
+            }
+            fields.push(field);
+        }
+        if fields.is_empty() || set_fields.iter().any(|f| !fields.contains(f)) {
+            return Err(invalid("fields must be nonempty and cover all properties"));
+        }
+        fields.sort_by_key(|f| (restoration_order(*f), f.rank()));
+        set_fields = fields;
+    }
     if style_only && *role == Some(ElementRole::PathText) {
         if element_path.is_empty() || side.is_some() || matches!(layer, LayerAddress::Primary) {
             return Err(invalid(
@@ -7121,7 +7187,10 @@ fn resolve_element_at_path<'a>(elements: &'a [Element], path: &[usize]) -> Optio
     }
 }
 
-fn record_field_to_edit(rec: &LocalEditRecord, field: ElementEditField) -> Option<ElementEdit> {
+pub(crate) fn record_field_to_edit(
+    rec: &LocalEditRecord,
+    field: ElementEditField,
+) -> Option<ElementEdit> {
     use ElementEditField as F;
     use ElementEditValue as V;
     let value = match field {
@@ -8439,7 +8508,7 @@ pub(super) fn project_mounted_properties(source: &dyn TableLike) -> Result<Optio
         return Ok(None);
     };
     let mut rows = OverrideRows::default();
-    for entry in decode_element_overrides(item, false)? {
+    for entry in read_mounted_overrides(item, "plot", &mut Inputs::default())? {
         rows.push(&entry.selector, &entry.record, true, None)?;
     }
     Ok(rows.finish())
@@ -9368,20 +9437,7 @@ pub(super) fn resolve_mount_edits(
     entries: Vec<PortableOverrideEntry>,
     resolver: &mut Resolver<'_>,
 ) -> Result<()> {
-    if entries.is_empty() {
-        return Ok(());
-    }
-    let plot = crate::Plot::<crate::kind::Any>::from_recipe_description(host.clone());
-    *host = apply_mount_edits(
-        plot,
-        path,
-        entries,
-        resolver,
-        crate::Plot::elements,
-        |plot, target, edit| plot.edit_elements([target], edit),
-    )?
-    .into_description();
-    Ok(())
+    apply_mount_edits(host, path, entries, resolver, |_, _| Ok(()))
 }
 
 impl PortableSelector {
@@ -9422,22 +9478,37 @@ fn mounted_descendant(
     Ok(selector.select_member(target))
 }
 
-pub(crate) fn apply_mount_edits<T>(
-    mut plot: T,
+pub(crate) fn apply_mount_edits(
+    host: &mut PlotDescription,
     path: &PanelPath,
     mut entries: Vec<PortableOverrideEntry>,
     resolver: &mut Resolver<'_>,
-    elements: impl Fn(&T, ElementQuery) -> Result<Vec<ElementRef>>,
-    apply: impl Fn(T, ElementRef, ElementEdit) -> Result<T>,
-) -> Result<T> {
-    resolve_paths(&mut entries, resolver)?;
-    for entry in entries {
-        let target = mounted_target(path, &entry.selector, |q| elements(&plot, q))?;
-        for edit in entry.mounted_edits() {
-            plot = apply(plot, target.clone(), edit?)?;
-        }
+    mut record: impl FnMut(&PlotDescription, MountEdit<'_>) -> Result<()>,
+) -> Result<()> {
+    if entries.is_empty() {
+        return Ok(());
     }
-    Ok(plot)
+    resolve_paths(&mut entries, resolver)?;
+    let original = crate::Plot::<crate::kind::Any>::from_recipe_description(host.clone());
+    let mut seen = std::collections::HashSet::new();
+    for (index, entry) in entries.into_iter().enumerate() {
+        let target = mounted_target(path, &entry.selector, |q| original.elements(q))?;
+        let edits = crate::data::source::collect_source(entry.mounted_edits())?;
+        let change = MountEdit::Properties(std::slice::from_ref(&target), &edits);
+        let child = host.inset_child_mut(path, change)?;
+        for edit in &edits {
+            let id = ops::declaration_edit_instance(child, &target, edit.field);
+            if !seen.insert((id, target.selection().cloned(), edit.field)) {
+                return Err(invalid(format!(
+                    "element_overrides[{index}]: duplicate property {}",
+                    edit.field.as_str()
+                )));
+            }
+        }
+        record(child, change)?;
+        ops::restore_properties(child, &target, &edits)?;
+    }
+    Ok(())
 }
 
 fn mounted_target(
@@ -9502,7 +9573,9 @@ pub(super) fn apply_inset_edits(
             entry.record.text = Some(text);
         }
         let edits = crate::data::source::collect_source(entry.mounted_edits())?;
-        plot = plot.edit_elements([target], edits)?;
+        let change = MountEdit::Properties(std::slice::from_ref(&target), &edits);
+        let child = plot.description.inset_child_mut(path, change)?;
+        ops::restore_properties(child, &target, &edits)?;
     }
     *host = plot.into_description();
     Ok(())
@@ -9511,8 +9584,8 @@ pub(super) fn apply_inset_edits(
 impl PortableOverrideEntry {
     fn mounted_edits(&self) -> impl Iterator<Item = Result<ElementEdit>> + '_ {
         self.set_fields.iter().map(|&field| {
-            record_field_to_edit(&self.record, field)
-                .ok_or_else(|| invalid(format!("missing mounted property {}", field.as_str())))
+            Ok(record_field_to_edit(&self.record, field)
+                .unwrap_or_else(|| ElementEdit::clear(field)))
         })
     }
 }
