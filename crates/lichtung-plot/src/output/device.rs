@@ -8,7 +8,9 @@ use crate::{
     operation, Error, Output, Result,
 };
 
-use super::{Format, PngOptions, PointFrame, PublicationItem, PublicationPage, RegionPlan};
+use super::{
+    Format, PdfBookmark, PngOptions, PointFrame, PublicationItem, PublicationPage, RegionPlan,
+};
 
 /// A built-in format or a device borrowed for the duration of one call.
 #[expect(
@@ -83,9 +85,15 @@ impl<'a> DeviceTarget<'a> {
 /// An ordered finite job. The same page can occur more than once.
 pub struct PublicationJob<'a> {
     pages: &'a [PublicationPage],
+    bookmarks: &'a [PdfBookmark],
 }
 
 impl PublicationJob<'_> {
+    /// Inspect the requested outline before committing to the job.
+    pub const fn bookmarks(&self) -> &[PdfBookmark] {
+        self.bookmarks
+    }
+
     /// Inspect every prepared occurrence in publication order.
     pub fn pages(&self) -> impl ExactSizeIterator<Item = &PublicationPage> {
         self.pages.iter()
@@ -102,11 +110,17 @@ impl PublicationJob<'_> {
 
 /// Whole-job information available before the first page begins.
 #[derive(Debug, Clone, Copy)]
-pub struct JobInfo {
+pub struct JobInfo<'a> {
+    bookmarks: &'a [PdfBookmark],
     page_count: usize,
 }
 
-impl JobInfo {
+impl JobInfo<'_> {
+    /// Unicode outline and zero-based destinations to deliver with this job.
+    pub const fn bookmarks(&self) -> &[PdfBookmark] {
+        self.bookmarks
+    }
+
     /// Number of actual page occurrences.
     pub const fn page_count(&self) -> usize {
         self.page_count
@@ -211,6 +225,7 @@ struct ByteFormat {
 pub struct DeviceCapabilities {
     bytes: Option<ByteFormat>,
     multiple: bool,
+    bookmarks: bool,
     polygons: Option<Vec<[u8; 3]>>,
 }
 
@@ -239,6 +254,7 @@ impl DeviceCapabilities {
         Self {
             bytes: None,
             multiple: false,
+            bookmarks: false,
             polygons: None,
         }
     }
@@ -249,6 +265,18 @@ impl DeviceCapabilities {
             multiple: true,
             ..Self::native_page()
         }
+    }
+
+    /// Declare support for ordered Unicode titles and page destinations.
+    /// Disabled by default; this does not enable multiple pages.
+    pub const fn bookmarks(mut self, enabled: bool) -> Self {
+        self.bookmarks = enabled;
+        self
+    }
+
+    /// Whether this device can publish a document outline.
+    pub const fn supports_bookmarks(&self) -> bool {
+        self.bookmarks
     }
 
     /// Restrict dispatch to move/line/close fills in the given opaque sRGB
@@ -366,28 +394,38 @@ impl DeviceCapabilities {
 #[derive(Clone, Copy)]
 pub(super) enum Job<'a> {
     Single(&'a Output),
-    Document(&'a [Output]),
+    Document(&'a [Output], &'a [PdfBookmark]),
 }
 
 /// Resolve the actual pages and validate the entire job before handing the
 /// destination to a device. Validation borrows the exact pages it will draw.
-struct Prepared {
+struct Prepared<'a> {
     pages: Vec<PublicationPage>,
+    bookmarks: &'a [PdfBookmark],
     capabilities: DeviceCapabilities,
 }
 
-impl Prepared {
-    fn new(device: &dyn PublicationDevice, outputs: Job<'_>, native: bool) -> Result<Self> {
+impl<'a> Prepared<'a> {
+    fn new(device: &dyn PublicationDevice, outputs: Job<'a>, native: bool) -> Result<Self> {
         operation::phase(OperationPhase::Check)?;
         let capabilities = operation::external(|| device.capabilities());
-        let outputs = match outputs {
-            Job::Single(output) => std::slice::from_ref(output),
-            Job::Document(_) if !capabilities.multiple => {
+        let (outputs, bookmarks) = match outputs {
+            Job::Single(output) => (std::slice::from_ref(output), &[][..]),
+            Job::Document(_, marks) if !marks.is_empty() && !capabilities.bookmarks => {
+                return Err(Error::Data(
+                    format!(
+                        "{} device does not support bookmarks",
+                        capabilities.mime_type().unwrap_or("native")
+                    )
+                    .into(),
+                ))
+            }
+            Job::Document(..) if !capabilities.multiple => {
                 return Err(Error::Data(
                     "a page collection requires a document device".into(),
                 ))
             }
-            Job::Document(outputs) => outputs,
+            Job::Document(outputs, marks) => (outputs, marks),
         };
         capabilities.check_target(native, outputs.len())?;
         let mut pages = Vec::with_capacity(outputs.len());
@@ -400,17 +438,23 @@ impl Prepared {
             pages.push(page);
         }
         operation::phase(OperationPhase::Check)?;
-        operation::external(|| device.check(&PublicationJob { pages: &pages }))?;
+        operation::external(|| {
+            device.check(&PublicationJob {
+                pages: &pages,
+                bookmarks,
+            })
+        })?;
         Ok(Self {
             pages,
+            bookmarks,
             capabilities,
         })
     }
 
-    fn send<'a>(
+    fn send<'d>(
         &self,
-        device: &'a mut dyn PublicationDevice,
-        target: DeviceTarget<'a>,
+        device: &'d mut dyn PublicationDevice,
+        target: DeviceTarget<'d>,
         cleanup: &mut Option<Error>,
     ) -> Result<()> {
         let mut progress = Progress::default();
@@ -419,6 +463,7 @@ impl Prepared {
             DeviceTarget::Native(native) => Some(native.0),
         };
         let info = JobInfo {
+            bookmarks: self.bookmarks,
             page_count: self.pages.len(),
         };
         operation::phase(OperationPhase::Begin)?;

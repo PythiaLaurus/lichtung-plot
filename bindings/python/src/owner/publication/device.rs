@@ -41,6 +41,15 @@ impl PyCapabilities {
         Self(DeviceCapabilities::native_pages())
     }
 
+    fn bookmarks(&self, enabled: bool) -> Self {
+        Self(self.0.clone().bookmarks(enabled))
+    }
+
+    #[getter]
+    fn supports_bookmarks(&self) -> bool {
+        self.0.supports_bookmarks()
+    }
+
     fn polygon_fills(&self, colors: &Bound<'_, PyAny>) -> PyResult<Self> {
         let colors = colors
             .try_iter()?
@@ -81,6 +90,8 @@ struct PyTarget {
 #[pyclass(frozen, name = "PublicationJob", module = "lichtung_plot.output")]
 struct PyJob {
     #[pyo3(get)]
+    bookmarks: Py<PyTuple>,
+    #[pyo3(get)]
     pages: Py<PyTuple>,
     #[pyo3(get)]
     page_info: Py<PyTuple>,
@@ -88,6 +99,8 @@ struct PyJob {
 
 #[pyclass(frozen, name = "JobInfo", module = "lichtung_plot.output")]
 struct PyJobInfo {
+    #[pyo3(get)]
+    bookmarks: Py<PyTuple>,
     #[pyo3(get)]
     page_count: usize,
 }
@@ -188,8 +201,9 @@ impl PublicationDevice for Device {
                     .map(|page| Py::new(py, PyPageInfo(page)))
                     .collect::<PyResult<Vec<_>>>()?;
                 check.call1((PyJob {
-                    page_info: PyTuple::new(py, page_info)?.unbind(),
+                    bookmarks: super::pages::bookmark_tuple(py, job.bookmarks())?,
                     pages: PyTuple::new(py, pages)?.unbind(),
+                    page_info: PyTuple::new(py, page_info)?.unbind(),
                 },))?;
             }
             Ok(())
@@ -212,6 +226,7 @@ impl PublicationDevice for Device {
                 contact: host.as_ref().map(|h| h.proxy(py)),
             };
             let info = PyJobInfo {
+                bookmarks: super::pages::bookmark_tuple(py, job.bookmarks())?,
                 page_count: job.page_count(),
             };
             let begin = || {

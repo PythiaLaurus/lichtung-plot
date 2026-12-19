@@ -3,12 +3,12 @@ use std::sync::Arc;
 
 use lichtung_plot::{
     operation::OperationOptions,
-    output::{PageSnapshot, PageSource, Pages, Publication},
+    output::{PageSnapshot, PageSource, Pages, PdfBookmark, Publication},
 };
 use pyo3::{
     exceptions::PyTypeError,
     prelude::*,
-    types::{PyBytes, PyDict, PyString},
+    types::{PyBytes, PyDict, PyString, PyTuple},
     PyTraverseError, PyVisit,
 };
 
@@ -20,6 +20,7 @@ use crate::{
     callbacks::{self, CallbackRoots},
     operation::{self, PyCancelToken},
     output::pixels::owned_bytes,
+    values::{text_value, PyText},
 };
 
 fn capture(value: &Bound<'_, PyAny>) -> PyResult<(PageSnapshot, CallbackRoots)> {
@@ -60,6 +61,33 @@ fn capture(value: &Bound<'_, PyAny>) -> PyResult<(PageSnapshot, CallbackRoots)> 
     Err(PyTypeError::new_err(
         "expected a Plot, Canvas, Faceted, Output or Composite page",
     ))
+}
+
+#[pyclass(frozen, name = "PdfBookmark", module = "lichtung_plot.output")]
+pub(super) struct PyPdfBookmark(PdfBookmark);
+
+#[pymethods]
+impl PyPdfBookmark {
+    #[getter]
+    fn page(&self) -> usize {
+        self.0.page()
+    }
+
+    #[getter]
+    fn title(&self) -> PyText {
+        PyText {
+            native: self.0.title().clone(),
+        }
+    }
+
+    #[getter]
+    fn logical_title(&self) -> &str {
+        self.0.logical_title()
+    }
+}
+
+pub(super) fn bookmark_tuple(py: Python<'_>, marks: &[PdfBookmark]) -> PyResult<Py<PyTuple>> {
+    Ok(PyTuple::new(py, marks.iter().cloned().map(PyPdfBookmark))?.unbind())
 }
 
 #[pyclass(name = "Pages", module = "lichtung_plot.output", weakref)]
@@ -130,6 +158,34 @@ impl PyPages {
             native: Arc::new(Pages::from_figures(pages).map_err(crate::native_error)?),
             roots,
         })
+    }
+
+    fn bookmark<'py>(
+        slf: &Bound<'py, Self>,
+        page: &Bound<'_, PyAny>,
+        title: &Bound<'_, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        let page = crate::input::numeric_argument(page)?;
+        let title = text_value(title)?;
+        let mut guard = slf.try_borrow_mut()?;
+        let updated = guard
+            .native
+            .as_ref()
+            .clone()
+            .bookmark(page, title)
+            .map_err(crate::native_error)?;
+        guard.native = Arc::new(updated);
+        Ok(slf.clone())
+    }
+
+    fn bookmarks(&self, py: Python<'_>) -> PyResult<Py<PyTuple>> {
+        bookmark_tuple(py, self.native.bookmarks())
+    }
+
+    fn clear_bookmarks<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, Self>> {
+        let mut guard = slf.try_borrow_mut()?;
+        guard.native = Arc::new(guard.native.as_ref().clone().clear_bookmarks());
+        Ok(slf.clone())
     }
 
     #[pyo3(signature=(path,**kwargs))]

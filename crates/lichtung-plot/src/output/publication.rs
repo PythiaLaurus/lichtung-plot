@@ -62,7 +62,7 @@ fn encode(output: &Output, format: &Format, default: PngSizing) -> Result<Arc<[u
     operation::phase(OperationPhase::Write)?;
     let scene = output.scene();
     match format.encoding {
-        Encoding::Pdf => super::pdf::encode(std::slice::from_ref(output), format),
+        Encoding::Pdf => super::pdf::encode(std::slice::from_ref(output), format, &[]),
         Encoding::Svg => {
             let frame = format.region.resolve(scene)?;
             if format.graphics == Some(super::Graphics::VectorOnly) {
@@ -348,6 +348,11 @@ impl Pages {
         match publication {
             Publication::Format(format) => {
                 format.validate()?;
+                if format.encoding != Encoding::Pdf && !self.bookmarks().is_empty() {
+                    return Err(crate::Error::Data(
+                        format!("{} device does not support bookmarks", format.suffix()).into(),
+                    ));
+                }
                 if format.encoding != Encoding::Pdf {
                     return Err(crate::Error::Data(
                         "format does not support a page collection".into(),
@@ -355,9 +360,14 @@ impl Pages {
                 }
                 let pages = self.freeze()?;
                 operation::phase(OperationPhase::Write)?;
-                Ok((super::pdf::encode(&pages, &format)?, format.suffix().into()))
+                Ok((
+                    super::pdf::encode(&pages, &format, self.bookmarks())?,
+                    format.suffix().into(),
+                ))
             }
-            Publication::Device(device) => device::encoded(device, Job::Document(&self.freeze()?)),
+            Publication::Device(device) => {
+                device::encoded(device, Job::Document(&self.freeze()?, self.bookmarks()))
+            }
         }
     }
 
@@ -394,9 +404,11 @@ impl Pages {
         options: &OperationOptions,
     ) -> Result<()> {
         operation::run(options, || match device.into() {
-            Publication::Device(device) => {
-                device::write(device, Job::Document(&self.freeze()?), writer)
-            }
+            Publication::Device(device) => device::write(
+                device,
+                Job::Document(&self.freeze()?, self.bookmarks()),
+                writer,
+            ),
             publication => write_stream(writer, &self.document(publication)?.0),
         })
     }
@@ -435,7 +447,7 @@ impl Pages {
         options: &OperationOptions,
     ) -> Result<()> {
         operation::run(options, || {
-            device::draw(device, Job::Document(&self.freeze()?))
+            device::draw(device, Job::Document(&self.freeze()?, self.bookmarks()))
         })
     }
 }

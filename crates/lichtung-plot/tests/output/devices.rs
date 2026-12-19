@@ -289,3 +289,22 @@ fn first_failure_preserves_phase_progress_and_secondary_cleanup() -> Result<()> 
     );
     Ok(())
 }
+
+#[test]
+fn bookmarks_are_required_before_any_device_effect() -> Result<()> {
+    let book = masks()?.bookmark(1, "Ω")?;
+    let mut printer = MaskPrinter::new(144.);
+    let mut stream = Vec::new();
+    let error = book.write_to(&mut stream, &mut printer).unwrap_err();
+    assert!(error.to_string().contains("bookmarks"), "{error}");
+    assert_eq!(printer.checked.get(), 0);
+    let error = book
+        .write_to(&mut stream, lichtung_plot::output::Format::png())
+        .unwrap_err();
+    assert!(error.to_string().contains("bookmarks"), "{error}");
+    assert!(stream.is_empty());
+    book.clear_bookmarks().write_to(&mut stream, &mut printer)?;
+    assert_eq!(printer.checked.get(), 1);
+    assert!(!stream.is_empty());
+    Ok(())
+}

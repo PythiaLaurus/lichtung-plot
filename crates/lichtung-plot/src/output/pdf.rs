@@ -1,5 +1,6 @@
 //! A direct PDF device. Geometry never passes through an f32 `Rect`.
 mod metadata;
+mod outline;
 mod path;
 mod stream;
 #[rustfmt::skip]
@@ -7,7 +8,7 @@ mod writer;
 
 use std::{collections::HashMap, sync::Arc};
 
-use super::Format;
+use super::{Format, PdfBookmark};
 use crate::{operation, style::BlendMode, Error, Output, Result};
 use stream::Stream;
 use writer::{Finish, Name, Pdf, Ref};
@@ -45,7 +46,11 @@ fn numbers<const N: usize>(values: [f64; N]) -> Result<[f64; N]> {
     Ok(values)
 }
 
-pub(super) fn encode(outputs: &[Output], format: &Format) -> Result<Arc<[u8]>> {
+pub(super) fn encode(
+    outputs: &[Output],
+    format: &Format,
+    bookmarks: &[PdfBookmark],
+) -> Result<Arc<[u8]>> {
     let total = count(outputs.len())?;
     let mut doc = Document {
         pdf: Pdf::new(),
@@ -54,6 +59,7 @@ pub(super) fn encode(outputs: &[Output], format: &Format) -> Result<Arc<[u8]>> {
         states: HashMap::new(),
     };
     doc.pdf.set_version(1, 7);
+    let outline = (!bookmarks.is_empty()).then(|| doc.id()).transpose()?;
     let metadata = format
         .metadata
         .as_deref()
@@ -65,6 +71,9 @@ pub(super) fn encode(outputs: &[Output], format: &Format) -> Result<Arc<[u8]>> {
         if let Some(id) = metadata {
             catalog.metadata(id);
         }
+        if let Some(root) = outline {
+            catalog.outlines(root);
+        }
     }
     let mut pages = Vec::with_capacity(outputs.len());
     for (index, output) in outputs.iter().enumerate() {
@@ -73,6 +82,9 @@ pub(super) fn encode(outputs: &[Output], format: &Format) -> Result<Arc<[u8]>> {
             doc.page(output, format)
                 .map_err(|e| e.with_prefix(&format!("page {}", index + 1)))?,
         );
+    }
+    if let Some(root) = outline {
+        doc.outline(root, bookmarks, &pages)?;
     }
     doc.pdf.pages(PAGES).kids(pages).count(total);
     if doc.pdf.len() as u64 >= 10_000_000_000 {

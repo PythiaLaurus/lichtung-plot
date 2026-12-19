@@ -702,6 +702,7 @@ pub(crate) fn pixels_into(
 
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     device::register(module)?;
+    module.add_class::<pages::PyPdfBookmark>()?;
     module.add_class::<pages::PyPages>()?;
     module.add_function(wrap_pyfunction!(draw_to, module)?)?;
     module.add_function(wrap_pyfunction!(save_with, module)?)?;

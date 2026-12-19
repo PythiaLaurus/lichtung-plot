@@ -90,7 +90,7 @@ impl TextRun {
     /// An external graphic needs an author description on it or its enclosing subtree.
     pub fn semantic_text(&self) -> crate::Result<String> {
         validate_run(self, &mut Vec::new(), "text run semantics")?;
-        read_semantics(std::slice::from_ref(self), true)?.complete()
+        read_semantics(std::slice::from_ref(self), true)?.complete(std::slice::from_ref(self))
     }
 }
 
@@ -103,11 +103,30 @@ pub(crate) struct Reading {
 }
 
 impl Reading {
-    fn complete(self) -> crate::Result<String> {
+    fn complete(self, runs: &[TextRun]) -> crate::Result<String> {
         if self.missing {
-            return Err(crate::Error::Data(
-                "FormulaBox has no readable source; supply alt_text on the run or an enclosing node".into(),
-            ));
+            // Only locate an uncovered graphic on failure. Reading order can
+            // differ from the declaration paths used to edit the original.
+            let mut path = Vec::new();
+            let mut pending = Vec::new();
+            push(&mut pending, runs.iter().enumerate())?;
+            while let Some(siblings) = pending.last_mut() {
+                crate::operation::check()?;
+                let Some((index, run)) = siblings.next() else {
+                    pending.pop();
+                    path.pop();
+                    continue;
+                };
+                if run.get_alt_text().is_some() {
+                    continue;
+                }
+                push(&mut path, index)?;
+                if matches!(run, TextRun::Formula(_)) {
+                    return Err(crate::Error::Data(format!("text run {path:?}: FormulaBox has no readable source; supply alt_text on the run or an enclosing node").into()));
+                }
+                push(&mut pending, run.children().iter().enumerate())?;
+            }
+            unreachable!("missing reading requires an uncovered FormulaBox");
         }
         Ok(self.text)
     }
@@ -419,7 +438,7 @@ impl Text {
     /// their covered subtree only after validating every formula.
     /// An uncovered `FormulaBox` has no readable source and returns an error.
     pub fn semantic_text(&self) -> crate::Result<String> {
-        self.reading()?.complete()
+        self.reading()?.complete(self.parts())
     }
 
     pub(crate) fn reading(&self) -> crate::Result<Reading> {

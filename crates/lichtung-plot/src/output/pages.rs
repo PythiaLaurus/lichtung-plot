@@ -8,7 +8,7 @@ use crate::{
     kind::Marker,
     operation::{self, OperationOptions},
     recipe::RecipeFigure,
-    Canvas, Error, Faceted, Output, Plot, Result,
+    Canvas, Error, Faceted, Output, Plot, Result, Text,
 };
 
 /// An owned native declaration or an already frozen page.
@@ -77,6 +77,31 @@ impl PageSource for Composite {
     }
 }
 
+/// A flat document outline entry targeting a particular page occurrence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PdfBookmark {
+    page: usize,
+    title: Text,
+    logical_title: String,
+}
+
+impl PdfBookmark {
+    /// Zero-based position in publication order.
+    pub const fn page(&self) -> usize {
+        self.page
+    }
+
+    /// Original author declaration, including styles and descriptions.
+    pub const fn title(&self) -> &Text {
+        &self.title
+    }
+
+    /// Validated Unicode reading, independent of fonts and page layout.
+    pub fn logical_title(&self) -> &str {
+        &self.logical_title
+    }
+}
+
 /// A nonempty sequence of independent pages, in publication order.
 ///
 /// Each occurrence retains its own configuration and size. Later edits to
@@ -84,6 +109,7 @@ impl PageSource for Composite {
 #[derive(Clone)]
 pub struct Pages {
     pages: Vec<PageSnapshot>,
+    bookmarks: Vec<PdfBookmark>,
 }
 
 impl Pages {
@@ -104,7 +130,42 @@ impl Pages {
                 "a publication requires at least one page".into(),
             ));
         }
-        Ok(Self { pages })
+        Ok(Self {
+            pages,
+            bookmarks: Vec::new(),
+        })
+    }
+
+    /// Append a bookmark in declaration order. Repeated destinations are allowed.
+    pub fn bookmark(mut self, page: usize, title: impl Into<Text>) -> Result<Self> {
+        if page >= self.pages.len() {
+            return Err(Error::Data(
+                format!("bookmark page {page} outside 0..{}", self.pages.len()).into(),
+            ));
+        }
+        let title = title.into();
+        let logical_title = title
+            .semantic_text()
+            .map_err(|e| e.with_prefix(&format!("bookmark on page index {page}")))?;
+        Text::validate_plain_content(&logical_title, "bookmark title")?;
+        self.bookmarks.push(PdfBookmark {
+            page,
+            title,
+            logical_title,
+        });
+        Ok(self)
+    }
+
+    /// Inspect the ordered outline without preparing any page.
+    pub fn bookmarks(&self) -> &[PdfBookmark] {
+        &self.bookmarks
+    }
+
+    /// Remove the outline requirement for future publications.
+    #[must_use]
+    pub fn clear_bookmarks(mut self) -> Self {
+        self.bookmarks.clear();
+        self
     }
 
     /// Prepare every page in order, preserving repeated occurrences.

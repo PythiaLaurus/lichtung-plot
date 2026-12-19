@@ -9,7 +9,7 @@ winding. Font embedding flags do not replace the publisher's licence checks."""
 from typing import Literal as _Literal, Protocol as _Protocol, TypeAlias as _TypeAlias
 
 from ._native import (
-    DeviceCapabilities, DeviceWriter, DeviceTarget, JobInfo, PageInfo, PointFrame, Pages, PublicationJob,
+    DeviceCapabilities, DeviceWriter, DeviceTarget, JobInfo, PageInfo, PointFrame, Pages, PdfBookmark, PublicationJob,
     DocumentMetadata,
     ExportRegion,
     PixelBuffer,
@@ -93,7 +93,7 @@ class PublicationDevice(_Protocol):
 
 __all__ = [
     "DeviceCapabilities", "DeviceWriter", "DeviceTarget", "DeviceSession",
-    "JobInfo", "PageInfo", "PointFrame", "Pages", "PublicationDevice", "PublicationJob",
+    "JobInfo", "PageInfo", "PointFrame", "Pages", "PdfBookmark", "PublicationDevice", "PublicationJob",
     "DocumentMetadata",
     "FormatName", "Graphics",
     "PngCompression",

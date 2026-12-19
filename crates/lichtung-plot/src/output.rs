@@ -25,7 +25,7 @@ pub use page::{
     PathVerb, PublicationFont, PublicationGlyph, PublicationImage, PublicationItem,
     PublicationPage, PublicationPaint, PublicationPath, PublicationStroke, PublicationTile,
 };
-pub use pages::{PageSnapshot, PageSource, Pages};
+pub use pages::{PageSnapshot, PageSource, Pages, PdfBookmark};
 pub use pixels::{PixelBuffer, PixelFormat, PixelOptions, PixelTarget, RowOrder};
 #[doc(hidden)]
 pub use publication::unconfirmed_stream_write;
