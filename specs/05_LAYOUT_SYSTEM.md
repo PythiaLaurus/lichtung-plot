@@ -6370,6 +6370,22 @@ an extracted fragment cannot provide it. Rebinding preserves the supplier's
 original binding and selector on subsequent capture. The target still resolves
 only against the first base.
 
+A frozen physical axis stores its effective unit and any explicit source
+default. A new primary layer from `read_element` or a bound `Layer` converts
+its own scientific coordinates to that effective unit before projection.
+Only a declared source default on the supplier can type bare measurements;
+the unit on a supplier's input column describes that column alone. Reject
+unknown or incompatible sources. Moving a frozen piece leaves its projected
+ink unchanged.
+
+Either component of a Rust `PlacePoint::project` tuple can be a `Quantity`.
+Resolve it against the selected destination axis's effective unit before
+applying the frozen projection. Bare numeric positions stay in the selected
+axis's own coordinates. `projected_units()` exposes the declarations beside
+the raw values in `projected_target()`. A placement recipe preserves each
+qualified coordinate as `{ value = 10.0, unit = "mm" }` or with a complete
+scientific unit declaration, including referenced custom definitions.
+
 `PlacePoint::project(point)` accepts sealed `IntoProjectedPosition` — complete
 scientific `DataPosition` values (owned, borrowed, or typed `(X, Y)` tuples,
 leaving the original numeric `(f64, f64)` call unchanged), independently

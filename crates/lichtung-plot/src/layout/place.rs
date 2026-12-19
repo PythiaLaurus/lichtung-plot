@@ -3,14 +3,21 @@
 use super::{Insets, LengthUnit, Rect, RectRef};
 use crate::coordinates::{AxisRef, DataPosition, IntoDataCoordinate, IntoDataPosition};
 use crate::text::TextPosition;
-use crate::{Error, Result};
+use crate::{
+    units::{Quantity, Unit},
+    Error, Result,
+};
 
 mod sealed {
     use super::ProjectedPosition;
     use crate::coordinates::{DataPosition, IntoDataCoordinate};
     use crate::text::TextPosition;
 
+    use crate::units::Quantity;
     pub trait Sealed {}
+    impl Sealed for (Quantity, Quantity) {}
+    impl<Y: IntoDataCoordinate> Sealed for (Quantity, Y) {}
+    impl<X: IntoDataCoordinate> Sealed for (X, Quantity) {}
     impl Sealed for ProjectedPosition {}
     impl Sealed for &ProjectedPosition {}
     impl Sealed for DataPosition {}
@@ -67,7 +74,11 @@ fn validate_text_position(position: &TextPosition) -> Result<()> {
 /// typed `(X, Y)` coordinate tuples), 04 [`TextPosition`] values constructed with
 /// [`TextPosition::new`], and [`ProjectedPosition`] directly.
 pub trait IntoProjectedPosition: sealed::Sealed {
-    /// Convert into a validated [`ProjectedPosition`].
+    /// Physical references of the two coordinates, before selecting a panel.
+    fn projected_units(&self) -> [Option<&Unit>; 2] {
+        [None; 2]
+    }
+    /// Convert the raw coordinate values into a validated [`ProjectedPosition`].
     fn into_projected_position(self) -> Result<ProjectedPosition>;
 }
 
@@ -107,6 +118,41 @@ impl<X: IntoDataCoordinate, Y: IntoDataCoordinate> IntoProjectedPosition for (X,
     }
 }
 
+impl IntoProjectedPosition for (Quantity, Quantity) {
+    fn projected_units(&self) -> [Option<&Unit>; 2] {
+        [Some(self.0.unit()), Some(self.1.unit())]
+    }
+
+    fn into_projected_position(self) -> Result<ProjectedPosition> {
+        (self.0.value(), self.1.value()).into_projected_position()
+    }
+}
+
+impl<Y: IntoDataCoordinate> IntoProjectedPosition for (Quantity, Y) {
+    fn projected_units(&self) -> [Option<&Unit>; 2] {
+        [Some(self.0.unit()), None]
+    }
+
+    fn into_projected_position(self) -> Result<ProjectedPosition> {
+        (self.0.value(), self.1).into_projected_position()
+    }
+}
+
+impl<X: IntoDataCoordinate> IntoProjectedPosition for (X, Quantity) {
+    fn projected_units(&self) -> [Option<&Unit>; 2] {
+        [None, Some(self.1.unit())]
+    }
+
+    fn into_projected_position(self) -> Result<ProjectedPosition> {
+        (self.0, self.1.value()).into_projected_position()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ProjectedPoint {
+    pub(crate) position: ProjectedPosition,
+    pub(crate) units: [Option<Unit>; 2],
+}
 impl IntoProjectedPosition for TextPosition {
     fn into_projected_position(self) -> Result<ProjectedPosition> {
         validate_text_position(&self)?;
@@ -293,7 +339,7 @@ pub(super) enum PointTarget {
     On(RectRef, Anchor),
     Axes(RectAxisPosition, RectAxisPosition),
     Project {
-        point: ProjectedPosition,
+        point: ProjectedPoint,
         panel: Option<super::PanelPath>,
         x_axis: Option<AxisRef>,
         y_axis: Option<AxisRef>,
@@ -366,11 +412,15 @@ impl PlacePoint {
     }
 
     /// Place at a typed scientific data coordinate or independently qualified 04
-    /// [`TextPosition`] projected against the target frozen base.
+    /// [`TextPosition`] projected against the target frozen base. Either
+    /// member of a coordinate pair may be a [`Quantity`].
     pub fn project(point: impl IntoProjectedPosition) -> Result<Self> {
         Ok(Self {
             target: PointTarget::Project {
-                point: point.into_projected_position()?,
+                point: ProjectedPoint {
+                    units: point.projected_units().map(Option::<&Unit>::cloned),
+                    position: point.into_projected_position()?,
+                },
                 panel: None,
                 x_axis: None,
                 y_axis: None,
@@ -421,7 +471,7 @@ impl PlacePoint {
                 format!("PlacePoint::{name} is only valid on PlacePoint::project").into(),
             ));
         };
-        if let ProjectedPosition::Text(position) = point {
+        if let ProjectedPosition::Text(position) = &point.position {
             let crate::text::position::Position::Coordinates(x, y) = &position.0 else {
                 return Err(Error::Data(
                     "PlacePoint::project does not accept TextPosition::corner".into(),
@@ -498,8 +548,18 @@ impl PlacePoint {
     #[must_use]
     pub fn projected_target(&self) -> Option<(&ProjectedPosition, Option<&super::PanelPath>)> {
         match &self.target {
-            PointTarget::Project { point, panel, .. } => Some((point, panel.as_ref())),
+            PointTarget::Project { point, panel, .. } => Some((&point.position, panel.as_ref())),
             _ => None,
+        }
+    }
+
+    /// Physical references of projected x and y. An unqualified coordinate
+    /// uses the selected frozen axis's own representation.
+    #[must_use]
+    pub fn projected_units(&self) -> [Option<&Unit>; 2] {
+        match &self.target {
+            PointTarget::Project { point, .. } => point.units.each_ref().map(Option::as_ref),
+            _ => [None; 2],
         }
     }
 
@@ -534,7 +594,7 @@ impl PlacePoint {
                     visit(path);
                     false
                 } else {
-                    projected_needs_panel(point)
+                    projected_needs_panel(&point.position)
                 }
             }
         }
@@ -555,7 +615,7 @@ impl PlacePoint {
         &self,
         rect: &impl Fn(&RectRef) -> Result<Rect>,
         project: &impl Fn(
-            &ProjectedPosition,
+            &ProjectedPoint,
             Option<&super::PanelPath>,
             Option<&AxisRef>,
             Option<&AxisRef>,
@@ -646,7 +706,7 @@ impl BoxTarget {
         &self,
         rect: &impl Fn(&RectRef) -> Result<Rect>,
         project: &impl Fn(
-            &ProjectedPosition,
+            &ProjectedPoint,
             Option<&super::PanelPath>,
             Option<&AxisRef>,
             Option<&AxisRef>,

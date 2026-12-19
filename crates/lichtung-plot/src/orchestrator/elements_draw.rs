@@ -9,6 +9,7 @@
 
 pub(crate) mod empty_notes;
 mod guide;
+mod measurements;
 pub(crate) mod panel_annotation;
 mod path_text;
 mod placement;
@@ -796,8 +797,9 @@ impl AuthoredElementsSnapshot {
                 );
             }
             let selected = captured.select_axes(axes.x.as_ref(), axes.y.as_ref())?;
+            let measured = measurements::authored(&layer, captured, &selected, [true; 2])?;
             return prepare_standalone_authored_projected_layer(
-                &layer,
+                &measured,
                 captured,
                 &captured.projection.0,
                 &selected,
@@ -2510,16 +2512,15 @@ struct StandaloneScientificPlan {
 fn standalone_scientific_layer(
     owned: &PlotDescription,
     projection: &Projection,
-) -> crate::builder::ScientificLayer {
+    captured: &crate::elements::drawn::CapturedPanelProjection,
+    selected: &crate::elements::projection::SelectedPanelAxes<'_>,
+) -> Result<crate::builder::ScientificLayer> {
     let mut sci = crate::builder::ScientificLayer::from_snapshot(owned.clone(), 0);
+    measurements::primary(&mut sci.source, captured, selected)?;
     let kinds = crate::elements::overlay::plot_axis_domain_kinds(&sci.source);
     let ranges = [projection.x_range(), projection.y_range()];
     for side in 0..2 {
-        let category_labels = sci.source.payload_mut().axes[side].category_labels.clone();
-        let mut spec = crate::layout::AuthoredAxisSpec {
-            category_labels,
-            ..crate::layout::AuthoredAxisSpec::default()
-        };
+        let spec = &mut sci.source.payload_mut().axes[side];
         let (lower, upper) = ranges[side];
         if matches!(
             kinds[side],
@@ -2530,9 +2531,8 @@ fn standalone_scientific_layer(
         {
             spec.window = Some(crate::layout::RawWindow::from_pair((lower, upper)));
         }
-        sci.source.payload_mut().axes[side] = spec;
     }
-    sci
+    Ok(sci)
 }
 
 pub(crate) fn validate_projected_axis_domains(
@@ -2585,7 +2585,7 @@ fn prepare_standalone_projected_layer(
         Some(theme) => theme.resolve()?,
         None => crate::Theme::publication().resolve()?,
     };
-    let mut sci = standalone_scientific_layer(owned, &local_projection);
+    let mut sci = standalone_scientific_layer(owned, &local_projection, captured, selected)?;
     sci.source_view = view.cloned();
     let Some(rows) =
         crate::orchestrator::scientific_overlay::build_row_selection(&sci, None, None)?
