@@ -153,6 +153,9 @@ def inspect(path: Path, project: Path, platform: str) -> dict:
         for name in ("Cargo.toml", "Cargo.lock", "bindings/python/Cargo.toml",
                      "crates/lichtung-plot-cli/Cargo.toml", "_build_backend.py"):
             require(name in files, f"missing source input: {name}")
+        probe = "tests/check_publication.py"
+        require(files.get(probe) == (project / probe).read_bytes(),
+                "missing or stale publication acceptance script")
         members = tomllib.loads(files["Cargo.toml"].decode())["workspace"]["members"]
         require(set(members) == {
             "crates/lichtung-plot", "crates/lichtung-plot-ndarray",

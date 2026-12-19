@@ -123,6 +123,38 @@ image="figure.svg"
         png = (root / "composite.png").read_bytes()
         assert png[:8] == b"\x89PNG\r\n\x1a\n"
         assert struct.unpack(">II", png[16:24]) == (660, 410)
+        # Exercise native codecs with the loader environment used after relocation.
+        # Use only local files and the command's own recipe reader.
+        for suffix in ("avif", "jp2"):
+            assert not invoke(
+                "composite", "composite.png", "--overlay", "badge.svg",
+                "--at", "0", "0", "-o", f"plate.{suffix}",
+            )
+        avif = (root / "plate.avif").read_bytes()
+        assert avif[4:12] == b"ftypavif" and b"av1C" in avif
+        jp2 = (root / "plate.jp2").read_bytes()
+        assert jp2[:12] == b"\0\0\0\x0cjP  \r\n\x87\n" and b"jp2c\xffO" in jp2
+        profiles = sources / "profiles.toml"
+        profiles.write_text("""
+recipe_version="0.6.0"
+[bindings.observations]
+path="observations.csv"
+[definitions.profile.plot]
+kind="line"
+size={width=320,height=240}
+input.xy={binding="observations",x="day",y="rain"}
+[frames]
+items=[{use="profile",duration="0.20s"},{use="profile",duration="0.35s"}]
+[output]
+action="animation"
+animation="profiles.mp4"
+""", encoding="utf-8")
+        assert not invoke("run", "inputs/profiles.toml")
+        movie = (sources / "profiles.mp4").read_bytes()
+        assert movie[4:12] == b"ftypisom" and b"avcC" in movie and b"mdat" in movie
+        table = movie.index(b"stts")
+        assert struct.unpack_from(">I", movie, table + 8) == (2,)
+        assert struct.unpack_from(">IIII", movie, table + 12) == (1, 4, 1, 7)
         data.unlink()
         error = invoke("check", "inputs/figure.toml", succeeds=False)
         assert b"observations.csv" in error and b"plot.input.xy.x" in error
@@ -134,6 +166,9 @@ image="figure.svg"
             "svg_sha256": digest(svg),
             "composite_sha256": digest(png),
             "composite_dimensions": [660, 410],
+            "avif_sha256": digest(avif),
+            "jp2_sha256": digest(jp2),
+            "mp4_sha256": digest(movie),
         }
 
 

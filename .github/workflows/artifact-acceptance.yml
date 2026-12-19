@@ -269,6 +269,7 @@ jobs:
             "$executable" -I -B -c 'import platform; assert platform.machine().lower() == "${{ matrix.machine }}"'
             uv pip install --offline --no-index --no-deps --python "$executable" "${wheels[0]}"
             "$executable" -I -B -c 'import importlib.util; assert all(importlib.util.find_spec(n) is None for n in ("numpy", "pandas", "polars", "pyarrow")); import lichtung_plot'
+            "$executable" -I -B bindings/python/tests/check_publication.py --output "$OUTPUT/media-$version" > "$OUTPUT/publication-$version.json"
             if [[ "$version" == 3.10.* ]]; then
               pytest=8.4.2
               pandas=2.3.3
@@ -394,6 +395,8 @@ jobs:
           pip = [python, "-I", "-B", "-m", "pip", "install", "--no-cache-dir", "--no-index", "--find-links", "/work/wheelhouse"]
           subprocess.run([*pip, "--no-deps", str(wheel)], env=env, check=True)
           subprocess.run([python, "-I", "-B", "-c", 'import importlib.util; assert all(importlib.util.find_spec(n) is None for n in ("numpy", "pandas", "polars", "pyarrow")); import lichtung_plot'], env=env, check=True)
+          with (work / "output/publication-3.10.json").open("wb") as receipt:
+              subprocess.run([python, "-I", "-B", str(root / "tests/check_publication.py"), "--output", "/work/output/media-3.10"], env=env, check=True, stdout=receipt)
           subprocess.run([*pip, "pytest==8.4.2"], env=env, check=True)
           subprocess.run([python, "-I", "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", str(root / "tests/test_lifecycle.py")], env=env, check=True)
           subprocess.run([*pip, "numpy==2.2.6", "pandas==2.3.3", "polars==1.41.2", "polars-runtime-32==1.41.2"], env=env, check=True)
@@ -413,6 +416,7 @@ jobs:
           uv venv --offline --python 3.13.11 "$RUNNER_TEMP/acceptance"
           executable="$RUNNER_TEMP/acceptance/bin/python"
           uv pip install --offline --no-index --no-deps --python "$executable" "${wheels[0]}"
+          "$executable" -I -B bindings/python/tests/check_publication.py --output "$OUTPUT/media-3.13" > "$OUTPUT/publication-3.13.json"
           uv pip install --only-binary=:all: --python "$executable" pytest==9.1.1 numpy==2.2.6 pandas==3.1.1 polars==1.41.2 polars-runtime-32==1.41.2 mypy==1.20.2 jsonschema==4.25.1
           export LICHTUNG_PYTHON="$executable"
           "$executable" -I -B -m pytest -q --import-mode=importlib -p no:cacheprovider bindings/python/tests --junitxml="$OUTPUT/runtime-3.13.xml"
