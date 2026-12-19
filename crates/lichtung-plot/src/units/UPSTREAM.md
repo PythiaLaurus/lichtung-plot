@@ -7,7 +7,7 @@ The `resources` section identifies both files and both notices by byte length
 and SHA-256. Neither Pint nor an installed unit database is required at build
 time or at runtime.
 
-Each record identifies its original file and one-based line. `expression`,
+Imported records identify the original file and one-based line. `expression`,
 `parameters`, `aliases` and `symbol` retain the source spelling. These are
 provenance; they do not determine the accepted language of a plot.
 The reviewed coefficients and exponents are derived offline in dependency
@@ -49,11 +49,42 @@ prevents an ambiguous token from being interpreted as a prefix combination.
 `prefix_exceptions` also blocks specific competing splits. The `family` field
 describes the physical quantity; its name alone does not establish equivalence.
 
-Four `reviewed_expression` entries supersede their original source formulas:
+## Measurement identities and conversion conditions
+
+A recognized spelling can be used in its own unit even when a conversion
+requires additional information. `dimension` retains semantic powers:
+`Bd` counts modulation symbols per second; converting it to bit/s would
+require an encoding. Pixels (`px`), printer dots (`dot`) and CSS lengths
+(`CSS_px`) are distinct. One inch is 2.54 cm, so 254 ppi is 100 ppcm.
+A printer's dpi supplies no pixel calibration. The `scientific-1` entries
+`printer_dot`, `dots_per_inch`, `symbol` and `molecule` distinguish concepts
+that the source omits or groups under the same spelling.
+
+A factor listed in `contexts` represents an unresolved positive scale.
+It cancels only against the same identity. For example, `ftHg_32F` and
+`inHg_0C` share the same density, but `inHg_60F` requires a different
+density. The source's approximate decimal values give no exact relation
+to Pa. This rule also covers historical realizations, standard gas flow,
+astronomical periods, X-ray lengths and heat conventions. Calendar intervals
+retain their own identities. Qualified names such as `mil_6400`,
+`US_beer_barrel` and `didot_2660` select specific definitions.
+
+The `reviewed_expression` field gives the known part of a revised formula;
+`symbols` retains all unresolved factors. In particular:
+
+- Planck length retains the identity √(ℏG/c³). Planck time is that length
+  divided by c. Bohr radius uses ℏ/(α mₑ c), with the CODATA 2022 identity
+  for the fine-structure constant α. The atomic electric field uses the
+  Hartree energy divided by elementary charge and Bohr radius.
+- The conventional SI representation of the debye is 10⁻²¹/299792458 C·m.
+  General electrostatic CGS expressions keep a separate charge identity.
+  The explicitly named 1990 electrical units use the conventional Josephson
+  and von Klitzing values 483597.9 GHz/V and 25812.807 Ω
+  ([CIPM Recommendations 1 and 2, 1988](https://www.bipm.org/en/committees/ci/cipm/77-1988)).
 
 - The parsec is exactly 648000 au / π, per [IAU 2015 Resolution B2, note 4](https://www.iau.org/static/resolutions/IAU2015_English.pdf).
   A light-year uses the Julian year of 365.25 days at 86400 seconds per day.
-  Year variants in the table are fixed durations, not calendar arithmetic.
+  The fixed Julian year is distinct from a calendar interval.
 - The conventional SI equivalents of gauss, maxwell and oersted are
   10⁻⁴ T, 10⁻⁸ Wb and 1000/(4π) A/m respectively (NIST SP 811,
   Appendix B). The source Gaussian mechanical dimensions do not establish
@@ -65,7 +96,7 @@ The supporting references for the additional groups are:
   example, ℏ = h/(2π). `measurements` gives [CODATA 2022](https://physics.nist.gov/cuu/Constants/)
   identities, nominal SI values and standard uncertainties for the atomic
   mass constant, electron, neutron and proton masses, Newtonian constant of
-  gravitation and Rydberg constant. A `cancel_only` factor may cancel against
+  gravitation, the Rydberg constant and the fine-structure constant. A `cancel_only` factor may cancel against
   the same identity, never against a coincident decimal approximation.
 - Metric, pressure, mechanical power, CGS and EMU conventions use the
   specified variants in SP 811. Conventional mmHg uses 13595.1 kg/m³ and
