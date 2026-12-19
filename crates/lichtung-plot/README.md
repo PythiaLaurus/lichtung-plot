@@ -1,8 +1,8 @@
 # lichtung-plot
 
 A standalone, strongly typed scientific renderer for owned immutable display
-values. The crate provides 25 scientific plot families, themes, facets, named
-Canvas panels, native layout reports and local image composition. Complete
+values. Combine 25 scientific plot families with drawing and table panels,
+facets, nested canvases, measured math and local images. Complete
 editable Recipe declarations adopt named memory or local file inputs.
 
 It has no dependency on another `lichtung-*` crate. Callers supply native values

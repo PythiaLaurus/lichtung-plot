@@ -1,9 +1,8 @@
 # Lichtung Plot for Python
 
-This package provides all 25 plot families from native Python, NumPy, pandas and
-eager Polars inputs, with exact-family configuration and the reusable
-Plot/Canvas/Output lifecycle, complete native alpha scopes, independent point
-layers and caller-supplied significance results.
+Use Python, NumPy, pandas or eager Polars inputs with 25 scientific plot
+families. Combine plots, drawings and tables in a nested Canvas, add labels
+with native math, and publish an immutable Output in multiple formats.
 
 ```python
 from lichtung_plot import Canvas, Text, Theme, scatter

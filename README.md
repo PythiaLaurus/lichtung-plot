@@ -6,10 +6,9 @@ A standalone scientific renderer for Rust and Python. Build scientific plots fro
 owned immutable values, arrange them in named Canvas panels, and publish a frozen
 scene as outlined SVG, selectable-text SVG, PNG, or pixels.
 
-The current API includes 25 plot families, exact-family configuration, themes and
-text adaptation, native layout reports, local image composition, and portable
-plotting recipes. It keeps scientific data, original identities and presentation
-separate.
+The development version combines 25 scientific plot families with drawing
+and table panels. Arrange them in nested layouts, add labels with native math,
+and reuse the same plotting recipe with new observations.
 
 ## Gallery
 

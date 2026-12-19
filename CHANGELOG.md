@@ -63,6 +63,27 @@
   omit the upper triangle with `corner`, and override individual pairs.
   Customize the joint plot and both margins of a Marginal plot while
   keeping their measurement axes aligned.
+- Add a `Table` from typed columns or hand-written rows. Span cells, keep
+  missing cells distinct from empty strings, and inspect the original row
+  and field when picking a cell. Align table columns with a plot or mount a
+  table beside it.
+- Name panels in a mosaic, add automatic panel tags, collect repeated
+  axes and titles, and link a zoomed panel to its source. Connect two
+  projected positions, frame or repel labels, and position significance
+  brackets using the supplied comparisons.
+- Place a measured `FormulaBox` among text runs. The optional `LocalLatex`
+  workflow uses caller-provided Tectonic 0.15.0, cached resources and
+  Ghostscript 10. Lay out text along a path and extract its drawn outlines.
+- Rebuild nested layouts, independent components and mapped panel edits
+  from Full recipes. Apply a compatible Style while keeping the recipient's
+  data and layout, or save a Canvas Layout with slots to fill later.
+  Full recipes preserve explicit and default themes separately. During
+  preparation a child without an explicit theme inherits its actual parent's
+  effective theme before considering its own default.
+- In a composition recipe, select a drawn fragment again after rebinding
+  its source, or supply an already frozen fragment. A placement can borrow
+  its scientific projection from a different frozen panel while keeping its
+  target on the base figure.
 
 ## 0.4.1 — 2026-12-10
 
