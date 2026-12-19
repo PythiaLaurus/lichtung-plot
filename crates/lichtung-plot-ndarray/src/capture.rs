@@ -250,13 +250,50 @@ impl<'source> Capture<'source> {
         Ok(if rows { value.row_scoped() } else { value })
     }
 
+    fn column_selection(input: &impl sealed::Sealed) -> BindingResult<Selection> {
+        if input.binding_origin().is_none() {
+            if let Some((source, indices)) = input.projected_source() {
+                let origin =
+                    Capture::new(Some(source)).describe(Selection::Columns(Some(indices)), 0)?;
+                return Ok(Selection::Captured(origin));
+            }
+        }
+        Ok(Selection::from_input(input))
+    }
+
+    fn column_units(
+        &self,
+        input: &impl sealed::Sealed,
+    ) -> BindingResult<crate::unit_input::ColumnUnits> {
+        let Some(source) = self.source else {
+            return Ok(input.projected_units());
+        };
+        let Some(map) = source.unit_map() else {
+            return Ok(input.projected_units());
+        };
+        if let Some(indices) = input.selected_columns() {
+            return Ok(indices
+                .iter()
+                .map(|index| map.get(index).cloned())
+                .collect());
+        }
+        if input.all_columns() || input.numeric_only() {
+            let width = source.shape().1;
+            let mut units = crate::snapshot::allocate(width, "column units")?;
+            units.extend((0..width).map(|index| map.get(&index).cloned()));
+            return Ok(units);
+        }
+        Ok(input.projected_units())
+    }
+
     pub(super) fn series(
         &self,
         input: impl NumericSeriesInput,
         role: &'static str,
     ) -> BindingResult<SeriesBinding> {
         let native = input.native_slots();
-        let selection = Selection::from_input(&input);
+        let units = self.column_units(&input)?;
+        let selection = Self::column_selection(&input)?;
         let (mut values, shape) = input.bind_series(self.source, role)?;
         if !native {
             let mut info = self.describe(selection, values.len())?;
@@ -267,26 +304,32 @@ impl<'source> Capture<'source> {
             let field = if shape.is_none() { info.field(0) } else { None };
             values = values.retain(info, 1, field)?;
         }
-        Ok((values, shape))
+        Ok((crate::unit_input::wide(values, units)?, shape))
     }
 
     pub(super) fn columns(
         &self,
         input: impl ColumnsInput,
-    ) -> BindingResult<(Columns, DataSourceInfo)> {
-        let selection = Selection::from_input(&input);
+    ) -> BindingResult<(Columns, DataSourceInfo, crate::unit_input::ColumnUnits)> {
+        let units = self.column_units(&input)?;
+        let selection = Self::column_selection(&input)?;
         let columns = input.bind_columns(self.source)?;
         let info = self.describe(selection, columns.0)?;
-        Ok((columns, info))
+        Ok((columns, info, units))
     }
 
     pub(crate) fn matrix_columns(
         &self,
         input: impl ColumnsInput,
-    ) -> BindingResult<(ResolvedColumns, DataSourceInfo)> {
-        let selection = Selection::from_input(&input);
+    ) -> BindingResult<(
+        ResolvedColumns,
+        DataSourceInfo,
+        crate::unit_input::ColumnUnits,
+    )> {
+        let units = self.column_units(&input)?;
+        let selection = Self::column_selection(&input)?;
         let resolved = input.resolve_columns(self.source)?;
         let info = self.describe(selection, resolved.0)?;
-        Ok((resolved, info))
+        Ok((resolved, info, units))
     }
 }

@@ -13,6 +13,7 @@ mod insets;
 mod labels;
 mod marginal;
 mod matrix;
+mod measurements;
 mod outlines;
 mod pages;
 mod run;

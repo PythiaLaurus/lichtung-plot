@@ -15,12 +15,20 @@ use super::capture::Command;
 use super::paint::{poly, PublicationPaint, PublicationStroke};
 use super::{Mark, Op, Page, PublicationFont, PublicationImage, PublicationPage, PublicationPath};
 
+#[derive(Default, PartialEq)]
+pub(super) enum TextOrder {
+    #[default]
+    Visual,
+    Logical,
+}
+
 #[derive(Default)]
 pub(super) struct Builder {
     base: Option<usize>,
     node: Option<usize>,
     report: Option<crate::output::AccessibilityReport>,
     pub(super) transparent: bool,
+    pub(super) text_order: TextOrder,
     pub(super) items: Vec<Mark>,
     pub(super) fonts: Vec<PublicationFont>,
     pub(super) images: Vec<PublicationImage>,

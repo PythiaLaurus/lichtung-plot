@@ -31,9 +31,44 @@ pub struct ColumnProjection<'columns> {
     source_names: &'columns [&'columns str],
     columns: &'columns [Column],
     origin: Option<&'columns crate::data::DataSourceInfo>,
+    units: std::collections::HashMap<String, crate::units::Unit>,
 }
 
 impl<'columns> ColumnProjection<'columns> {
+    /// Declare units by exact field name. Each key must identify one projected column.
+    /// Reordering the selection preserves the association. This reads no observations.
+    pub fn with_units<S: Into<String>, U: crate::units::IntoUnit>(
+        mut self,
+        units: impl IntoIterator<Item = (S, U)>,
+    ) -> BindingResult<Self> {
+        for (key, unit) in units {
+            let key = key.into();
+            if self
+                .columns
+                .iter()
+                .filter(|column| column.name().as_str() == key)
+                .count()
+                != 1
+            {
+                return Err(binding(
+                    "column units",
+                    format!("expected one projected column for {key:?}"),
+                ));
+            }
+            let unit = unit
+                .into_unit()
+                .map_err(|error| binding("column units", format!("{key:?}: {error}")))?;
+            if self.units.contains_key(&key) {
+                return Err(binding(
+                    "column units",
+                    format!("duplicate declaration for {key:?}"),
+                ));
+            }
+            self.units.insert(key, unit);
+        }
+        Ok(self)
+    }
+
     /// Check selection structure without reading observations or admitting dtypes.
     ///
     /// Names in each namespace/selection must be unique, selected names must
@@ -92,6 +127,7 @@ impl<'columns> ColumnProjection<'columns> {
             source_names,
             columns,
             origin: None,
+            units: std::collections::HashMap::new(),
         })
     }
 
@@ -130,6 +166,7 @@ impl<'columns> ColumnProjection<'columns> {
             source_names,
             columns,
             origin: None,
+            units: std::collections::HashMap::new(),
         })
     }
 
@@ -168,6 +205,16 @@ impl<'columns> ColumnProjection<'columns> {
 }
 
 impl sealed::Sealed for &ColumnProjection<'_> {
+    fn projected_units(&self) -> crate::unit_input::ColumnUnits {
+        if self.units.is_empty() {
+            return Vec::new();
+        }
+        self.columns
+            .iter()
+            .map(|column| self.units.get(column.name().as_str()).cloned())
+            .collect()
+    }
+
     fn direct_fields(&self) -> Option<Vec<crate::data::RawKey>> {
         Some(
             self.columns

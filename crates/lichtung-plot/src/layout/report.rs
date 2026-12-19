@@ -379,6 +379,8 @@ impl InkExtent {
     }
 }
 
+type PanelMeasurements = [Option<(crate::units::Unit, Option<super::RawWindow>)>; 2];
+
 /// One actual assigned owner in the accepted layout.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LayoutNode {
@@ -392,6 +394,7 @@ pub struct LayoutNode {
     pub(crate) children: Vec<Self>,
     tag: Option<std::sync::Arc<crate::Text>>,
     significance: Box<[super::SignificanceComparison]>,
+    measurements: Option<Box<PanelMeasurements>>,
 }
 
 impl LayoutNode {
@@ -412,7 +415,38 @@ impl LayoutNode {
             children: Vec::new(),
             tag: None,
             significance: Box::default(),
+            measurements: None,
         }
+    }
+
+    /// Effective horizontal display unit captured at this scientific panel.
+    #[must_use]
+    pub fn x_unit(&self) -> Option<&crate::units::Unit> {
+        Some(&self.measurements.as_ref()?[0].as_ref()?.0)
+    }
+
+    /// Effective vertical display unit captured at this scientific panel.
+    #[must_use]
+    pub fn y_unit(&self) -> Option<&crate::units::Unit> {
+        Some(&self.measurements.as_ref()?[1].as_ref()?.0)
+    }
+
+    /// Explicit horizontal limits in the frozen horizontal display unit.
+    #[must_use]
+    pub fn x_physical_limits(&self) -> Option<(f64, f64)> {
+        self.measurements.as_ref()?[0]
+            .as_ref()?
+            .1
+            .map(super::RawWindow::pair)
+    }
+
+    /// Explicit vertical limits in the frozen vertical display unit.
+    #[must_use]
+    pub fn y_physical_limits(&self) -> Option<(f64, f64)> {
+        self.measurements.as_ref()?[1]
+            .as_ref()?
+            .1
+            .map(super::RawWindow::pair)
     }
 
     /// Actual native panel address.
@@ -681,6 +715,18 @@ impl LayoutNode {
             allocated,
             Some(RectRef::panel(owner.clone())),
         );
+        if source
+            .payload
+            .axes
+            .iter()
+            .any(|axis| axis.effective_unit().is_some())
+        {
+            node.measurements = Some(Box::new(source.payload.axes.each_ref().map(|axis| {
+                axis.effective_unit()
+                    .cloned()
+                    .map(|unit| (unit, axis.window))
+            })));
+        }
         for (index, (plan, text)) in plot
             .result
             .panel_text

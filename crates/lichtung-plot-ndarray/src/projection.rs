@@ -43,9 +43,37 @@ pub struct ColumnProjection<'columns> {
     columns: &'columns [(usize, &'columns dyn ArraySource)],
     identities: Option<&'columns [(usize, &'columns str)]>,
     origin: Option<&'columns crate::data::DataSourceInfo>,
+    units: std::collections::HashMap<usize, crate::units::Unit>,
 }
 
 impl<'columns> ColumnProjection<'columns> {
+    /// Declare units by original logical index. Each key must identify one projected column.
+    /// Reordering the selection preserves the association. This reads no observations.
+    pub fn with_units<U: crate::units::IntoUnit>(
+        mut self,
+        units: impl IntoIterator<Item = (usize, U)>,
+    ) -> BindingResult<Self> {
+        for (key, unit) in units {
+            if !self.columns.iter().any(|(index, _)| *index == key) {
+                return Err(binding(
+                    "column units",
+                    format!("expected one projected column for {key:?}"),
+                ));
+            }
+            let unit = unit
+                .into_unit()
+                .map_err(|error| binding("column units", format!("{key:?}: {error}")))?;
+            if self.units.contains_key(&key) {
+                return Err(binding(
+                    "column units",
+                    format!("duplicate declaration for {key:?}"),
+                ));
+            }
+            self.units.insert(key, unit);
+        }
+        Ok(self)
+    }
+
     /// Validate and borrow nonempty, unique, in-bounds one-column descriptors.
     ///
     /// Retains original coordinates and positional `Column N` identities without
@@ -60,6 +88,7 @@ impl<'columns> ColumnProjection<'columns> {
             columns,
             identities: None,
             origin: None,
+            units: std::collections::HashMap::new(),
         };
         projection.validate()?;
         Ok(projection)
@@ -83,6 +112,7 @@ impl<'columns> ColumnProjection<'columns> {
             columns: &[],
             identities: Some(identities),
             origin: None,
+            units: std::collections::HashMap::new(),
         };
         projection.validate()?;
         Ok(projection)
@@ -211,6 +241,10 @@ fn original_column(error: AdapterError, index: usize) -> AdapterError {
 }
 
 impl sealed::Sealed for ColumnProjection<'_> {
+    fn unit_map(&self) -> Option<&std::collections::HashMap<usize, crate::units::Unit>> {
+        (!self.units.is_empty()).then_some(&self.units)
+    }
+
     fn binding_origin(&self) -> Option<&crate::data::DataSourceInfo> {
         self.origin
     }
@@ -308,10 +342,14 @@ impl ArraySource for ColumnProjection<'_> {
         match sealed::Sealed::axis_kind(self, index, role)? {
             AxisKind::Numeric => {
                 let values = self.numeric_column(index, role)?;
-                Ok(AxisValues::Numeric(NumericValues::nullable(
+                let values = NumericValues::nullable(
                     crate::source::identity(Some(self), index, role)?,
                     values,
-                )))
+                );
+                Ok(AxisValues::Numeric(crate::unit_input::declare(
+                    values,
+                    self.units.get(&index),
+                )?))
             }
             AxisKind::Category => {
                 let values = self.category_column(index, role)?;
@@ -325,6 +363,22 @@ impl ArraySource for ColumnProjection<'_> {
 }
 
 impl sealed::Sealed for &ColumnProjection<'_> {
+    fn projected_source(&self) -> Option<(&dyn ArraySource, Vec<usize>)> {
+        Some((
+            *self,
+            self.columns.iter().map(|(index, _)| *index).collect(),
+        ))
+    }
+    fn projected_units(&self) -> crate::unit_input::ColumnUnits {
+        if self.units.is_empty() {
+            return Vec::new();
+        }
+        self.columns
+            .iter()
+            .map(|(index, _)| self.units.get(index).cloned())
+            .collect()
+    }
+
     fn binding_origin(&self) -> Option<&crate::data::DataSourceInfo> {
         self.origin
     }

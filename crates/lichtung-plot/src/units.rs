@@ -250,6 +250,19 @@ impl Unit {
     pub fn converter_to_with(&self, target: &Self, equivalency: Equivalency) -> Result<Converter> {
         Converter::new(self, target, Some(equivalency))
     }
+    /// A display axis can contain both values requiring the selected
+    /// physical relation and positions already authored in target units.
+    pub(crate) fn converter_in(
+        &self,
+        target: &Self,
+        relation: Option<Equivalency>,
+    ) -> Result<Converter> {
+        if let Some(relation) = relation.filter(|_| !self.is_compatible(target)) {
+            self.converter_to_with(target, relation)
+        } else {
+            self.converter_to(target)
+        }
+    }
     /// Unit of a difference between readings. Offset temperature points
     /// lose their offset; linear measurements retain their unit.
     pub fn difference(&self) -> Result<Self> {

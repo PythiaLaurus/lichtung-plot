@@ -545,6 +545,7 @@ impl<K: crate::kind::Marker> Plot<K> {
             min.into(),
             max.into(),
         );
+        self.description.capture_axis_config(0);
         self
     }
 
@@ -559,6 +560,7 @@ impl<K: crate::kind::Marker> Plot<K> {
             min.into(),
             max.into(),
         );
+        self.description.capture_axis_config(1);
         self
     }
 
@@ -568,11 +570,9 @@ impl<K: crate::kind::Marker> Plot<K> {
     where
         K: crate::kind::NumericX,
     {
-        set_axis_limits(
-            &mut self.description.payload_mut().axes[0],
-            window.lower.into(),
-            window.upper.into(),
-        );
+        let [lower, upper] = window.into_bounds();
+        set_axis_limits(&mut self.description.payload_mut().axes[0], lower, upper);
+        self.description.capture_axis_config(0);
         self
     }
 
@@ -582,11 +582,9 @@ impl<K: crate::kind::Marker> Plot<K> {
     where
         K: crate::kind::NumericY,
     {
-        set_axis_limits(
-            &mut self.description.payload_mut().axes[1],
-            window.lower.into(),
-            window.upper.into(),
-        );
+        let [lower, upper] = window.into_bounds();
+        set_axis_limits(&mut self.description.payload_mut().axes[1], lower, upper);
+        self.description.capture_axis_config(1);
         self
     }
 
@@ -600,6 +598,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         K: crate::kind::NumericX,
     {
         set_axis_ticks(&mut self.description.payload_mut().axes[0], ticks);
+        self.description.capture_axis_config(0);
         self
     }
 
@@ -613,6 +612,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         K: crate::kind::NumericY,
     {
         set_axis_ticks(&mut self.description.payload_mut().axes[1], ticks);
+        self.description.capture_axis_config(1);
         self
     }
 
@@ -666,6 +666,7 @@ impl<K: crate::kind::Marker> Plot<K> {
             &mut self.description.payload_mut().axes[0],
             generation.into(),
         );
+        self.description.capture_axis_config(0);
         self
     }
 
@@ -717,6 +718,7 @@ impl<K: crate::kind::Marker> Plot<K> {
             &mut self.description.payload_mut().axes[1],
             generation.into(),
         );
+        self.description.capture_axis_config(1);
         self
     }
 
@@ -1372,7 +1374,13 @@ impl<K: crate::kind::NumericX> Plot<K> {
     ) -> crate::Result<Self> {
         let raw: Vec<_> = breaks.into_iter().collect();
         let normalized = crate::coordinates::scale::normalize_breaks(&raw, "x-axis")?;
-        self.description.payload_mut().axes[0].breaks = normalized;
+        let axis = &mut self.description.payload_mut().axes[0];
+        axis.breaks = normalized;
+        if let Some(units) = &mut axis.units {
+            units.breaks = None;
+            units.captured.breaks = None;
+        }
+        self.description.capture_axis_config(0);
         Ok(self)
     }
 
@@ -1443,7 +1451,13 @@ impl<K: crate::kind::NumericY> Plot<K> {
     ) -> crate::Result<Self> {
         let raw: Vec<_> = breaks.into_iter().collect();
         let normalized = crate::coordinates::scale::normalize_breaks(&raw, "y-axis")?;
-        self.description.payload_mut().axes[1].breaks = normalized;
+        let axis = &mut self.description.payload_mut().axes[1];
+        axis.breaks = normalized;
+        if let Some(units) = &mut axis.units {
+            units.breaks = None;
+            units.captured.breaks = None;
+        }
+        self.description.capture_axis_config(1);
         Ok(self)
     }
 
@@ -2645,6 +2659,11 @@ fn set_axis_limits(
     max: crate::coordinates::AxisBound,
 ) {
     use crate::coordinates::{time::TemporalWindow, AxisValue};
+    if min.1.is_some() || max.1.is_some() || axis.units.is_some() {
+        let state = axis.units_mut();
+        state.window = [min.1, max.1];
+        state.captured.window = state.equivalency;
+    }
     axis.window = None;
     axis.temporal_window = None;
     axis.window_type_error = None;
@@ -2686,6 +2705,10 @@ fn axis_generation(axis: &crate::layout::AuthoredAxisSpec) -> AxisTickPolicy {
 }
 
 fn set_axis_generation(axis: &mut crate::layout::AuthoredAxisSpec, policy: AxisTickPolicy) {
+    if let Some(units) = &mut axis.units {
+        units.generation = None;
+        units.captured.generation = None;
+    }
     match policy {
         AxisTickPolicy::Numeric(generation) => {
             axis.generation = generation;

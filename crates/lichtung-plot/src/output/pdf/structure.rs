@@ -122,7 +122,14 @@ impl PageTags {
                 item.alt(TextStr(text));
             }
             if let Some(text) = &node.actual {
-                item.actual_text(TextStr(text));
+                // A structure replacement applies to every linked MCID in
+                // some readers. Embedded runs already carry the selectable
+                // text; retain the semantic label without replacing them.
+                if doc.fonts.is_some() {
+                    item.title(TextStr(text));
+                } else {
+                    item.actual_text(TextStr(text));
+                }
             }
             if let Some(cell) = node.cell {
                 let mut attr = item.insert(Name(b"A")).dict();

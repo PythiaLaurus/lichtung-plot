@@ -14,12 +14,12 @@ use super::{
     source::{expand_path, FileSource, NullValues},
 };
 
-pub(super) fn read<'a>(file: &FileSource, base: &Path) -> Result<BindingObject<'a>> {
+pub(super) fn read<'a>(file: &FileSource, base: &Path, source: &str) -> Result<BindingObject<'a>> {
     let path = expand_path(&file.path, base)?;
-    read_path(file, &path).map_err(|error| error.with_input_path(&path))
+    read_path(file, &path, source).map_err(|error| error.with_input_path(&path))
 }
 
-fn read_path<'a>(file: &FileSource, path: &Path) -> Result<BindingObject<'a>> {
+fn read_path<'a>(file: &FileSource, path: &Path, source: &str) -> Result<BindingObject<'a>> {
     let format = file
         .format
         .as_deref()
@@ -46,5 +46,7 @@ fn read_path<'a>(file: &FileSource, path: &Path) -> Result<BindingObject<'a>> {
         "parquet" => parquet::read(path),
         _ => Err(invalid(format!("unknown local data format {format:?}"))),
     }?;
-    value.map_keys(&file.key_map)
+    value
+        .file_units(source, &file.column_units)?
+        .map_keys(&file.key_map)
 }

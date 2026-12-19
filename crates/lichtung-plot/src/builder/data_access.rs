@@ -775,10 +775,59 @@ impl<'a> RoleInventory<'a> {
     }
 
     fn numeric(&mut self, role: Role, values: &NumericValues) {
+        if let Some(variables) = values.variable_units().filter(|_| !self.for_panel) {
+            let domain = self.domain(
+                DomainSlot::Observations,
+                self.length,
+                vec![DataComponentInfo::numeric(vec![], values)],
+            );
+            let mut domains = vec![domain];
+            domains.extend(
+                variables
+                    .variables()
+                    .iter()
+                    .enumerate()
+                    .map(|(index, variable)| {
+                        self.domain(
+                            DomainSlot::Variable(role, index),
+                            variable.values.len(),
+                            vec![DataComponentInfo::numeric(
+                                vec![
+                                    "variables".into(),
+                                    ComponentPathPart::Key(variable.key.clone()),
+                                    "values".into(),
+                                ],
+                                &variable.values,
+                            )],
+                        )
+                    }),
+            );
+            self.push(
+                role,
+                DataPayload::Variables(variables.clone()),
+                None,
+                Some(values.name()),
+                domains,
+            );
+            return;
+        }
+        let declaration = self.description.and_then(|plot| {
+            (0..2).find_map(|side| {
+                let original = plot.measurement(side)?;
+                if std::ptr::eq(original, values) {
+                    plot.source_unit(side)
+                } else {
+                    None
+                }
+            })
+        });
+        let original =
+            declaration.map_or_else(|| values.clone(), |unit| values.with_default_unit(unit));
+        let component = DataComponentInfo::numeric(vec![], &original);
         self.simple(
             role,
-            DataPayload::Numeric(values.clone()),
-            DataComponentInfo::numeric(vec![], values),
+            DataPayload::Numeric(original),
+            component,
             values.len(),
         );
     }

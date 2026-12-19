@@ -17,6 +17,7 @@ mod frame;
 mod graph;
 pub(crate) mod guide;
 pub(crate) mod keys;
+mod measurements;
 mod occurrences;
 pub(crate) mod panel;
 pub(crate) mod panel_codec;
@@ -33,6 +34,7 @@ mod template;
 pub(crate) mod text;
 pub(crate) mod theme;
 pub(crate) mod tracks;
+pub(crate) mod units;
 
 use std::path::{Path, PathBuf};
 

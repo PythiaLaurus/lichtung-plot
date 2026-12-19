@@ -1939,13 +1939,14 @@ impl PlotDescription {
         policy: Option<&crate::formatting::Labels>,
     ) -> Result<[Option<crate::Text>; 2], Error> {
         let mut labels = [None, None];
-        for ((target, source), authored) in labels
+        for (side, ((target, source), authored)) in labels
             .iter_mut()
             .zip(self.axis_label_sources(self.kind))
             .zip([
                 self.payload.x_label.provided(),
                 self.payload.y_label.provided(),
             ])
+            .enumerate()
         {
             *target = if let Some(text) = authored {
                 text.validate_content("axis title")?;
@@ -1965,6 +1966,17 @@ impl PlotDescription {
                     })
                     .transpose()?
             };
+            if authored.is_none() {
+                if let Some(unit) = self.payload.axes[side].effective_unit() {
+                    let name = target.as_ref().map_or("", crate::Text::as_str);
+                    let symbol = unit.expression();
+                    *target = Some(crate::Text::from(if name.is_empty() {
+                        symbol.to_owned()
+                    } else {
+                        format!("{name} ({symbol})")
+                    }));
+                }
+            }
         }
         Ok(labels)
     }

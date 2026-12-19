@@ -5,4 +5,5 @@ mod support;
 
 use support::render_svg;
 
+mod measurements;
 mod paths;

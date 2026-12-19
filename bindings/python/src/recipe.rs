@@ -22,6 +22,7 @@ use crate::{
     operation::{self, PyCancelToken},
     values::{
         data::{capture_key, exact_integer, source::PyBindingSelector},
+        units::{PyEquivalency, PyUnit, PyUnitTarget},
         PyTheme,
     },
 };
@@ -68,6 +69,42 @@ struct PyBindingRequirement {
 }
 #[pymethods]
 impl PyBindingRequirement {
+    #[getter]
+    fn source_unit(&self) -> Option<PyUnit> {
+        self.native.source_unit().map(Into::into)
+    }
+
+    #[getter]
+    fn target_unit(&self) -> Option<PyUnitTarget> {
+        self.native.target_unit().map(Into::into)
+    }
+
+    #[getter]
+    fn equivalency(&self) -> Option<PyEquivalency> {
+        self.native.equivalency().map(PyEquivalency)
+    }
+
+    #[getter]
+    fn observed_unit(&self) -> Option<PyUnit> {
+        self.native.observed_unit().map(Into::into)
+    }
+
+    #[getter]
+    fn observed_column_units(&self) -> Vec<(PyBindingSelector, PyUnit)> {
+        self.native
+            .observed_column_units()
+            .iter()
+            .map(|(selector, unit)| {
+                (
+                    PyBindingSelector {
+                        native: selector.clone(),
+                    },
+                    unit.into(),
+                )
+            })
+            .collect()
+    }
+
     #[getter]
     fn role(&self) -> &str {
         self.native.role()

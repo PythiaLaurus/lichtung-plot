@@ -39,6 +39,7 @@ mod insets;
 mod marginal;
 mod matrix;
 mod matrix_numbers;
+mod measurements;
 pub(crate) mod mounted;
 mod opacity;
 pub(crate) mod overrides;
@@ -49,6 +50,10 @@ mod point_labels;
 mod significance;
 pub(crate) mod style;
 
+choice!(crate::units::Equivalency {
+    Spectral=>"spectral", PeriodFrequency=>"period_frequency",
+    FrequencyAngularFrequency=>"frequency_angular_frequency", MassEnergy=>"mass_energy"
+});
 choice!(AxisOrder {Direct=>"direct",Transposed=>"transposed"});
 choice!(BarSpacing {Comfort=>"comfort",Compact=>"compact"});
 choice!(RegressionBand {PointwiseMean95=>"pointwise_mean95",Hidden=>"hidden"});
@@ -520,7 +525,25 @@ impl Blueprint {
         let mode = plot_input::collection_mode(root, kind);
         let rectangular = mode.is_some();
         let domain = format!("{path}.{}", if rectangular { "cells" } else { "rows" });
-        let input = plot_input::read(root, kind, path, binding.as_deref(), requirements)?;
+        let coordinates = fields
+            .get("coordinates")
+            .map(crate::coordinates::Coordinates::from_recipe_item)
+            .transpose()?
+            .unwrap_or_else(crate::coordinates::Coordinates::cartesian);
+        let axis_order = admission::read_axis_order(fields, kind, path, &coordinates)?;
+        let axes = fields
+            .get("axes")
+            .map(read_axes)
+            .transpose()?
+            .unwrap_or_default();
+        let input = plot_input::read(
+            root,
+            kind,
+            path,
+            binding.as_deref(),
+            requirements,
+            axis_order.pair(axes.each_ref()),
+        )?;
         let panel_rows = admission::read_row_slots(fields, kind, path)?;
         let group = Group::new(
             item,
@@ -636,12 +659,6 @@ impl Blueprint {
             .transpose()?
             .unwrap_or_default();
         let secondary_axes = read_secondary_axes(fields.get("secondary_axes"))?;
-        let coordinates = fields
-            .get("coordinates")
-            .map(crate::coordinates::Coordinates::from_recipe_item)
-            .transpose()?
-            .unwrap_or_else(crate::coordinates::Coordinates::cartesian);
-        let axis_order = admission::read_axis_order(fields, kind, path, &coordinates)?;
         let (labels, grid_rows) = if let Some(item) = fields.get("labels") {
             read_labels(
                 item,
@@ -653,11 +670,6 @@ impl Blueprint {
         } else {
             Default::default()
         };
-        let axes = fields
-            .get("axes")
-            .map(read_axes)
-            .transpose()?
-            .unwrap_or_default();
         let band = if let Some(band) = fields.get("band") {
             let group = Group::new(
                 band,
@@ -831,6 +843,15 @@ impl Blueprint {
                         ))
                     })
                     .transpose()?;
+                for (side, key) in ["x", "y"].into_iter().enumerate() {
+                    if description.payload.axes[side].units.is_some() {
+                        description
+                            .edit_units(side, |_| {})
+                            .map_err(|e| e.with_prefix(&format!("axes.{key}")))?;
+                    } else {
+                        description.capture_axis_config(side);
+                    }
+                }
                 if let Some(labels) = labels_at {
                     labels.apply(resolver, |values, options| {
                         description.bind_point_labels(values, options)
@@ -1037,6 +1058,10 @@ const EXACT_TICK_FIELDS: &[grammar::Field] = &[
 ];
 
 const AXIS_FIELDS: &[grammar::Field] = &[
+    grammar::custom("source_unit", false, crate::recipe::units::unit_schema),
+    grammar::custom("target_unit", false, crate::recipe::units::target_schema),
+    grammar::optional::<crate::units::Equivalency>("equivalency"),
+    grammar::custom("references", false, measurements::schema),
     grammar::custom("window", false, |ctx| grammar::pair(axis_bound_schema(ctx))),
     grammar::custom("ticks", false, |ctx| {
         grammar::array(grammar::record(ctx, EXACT_TICK_FIELDS))
@@ -1475,6 +1500,7 @@ fn read_axes(item: &Item) -> Result<[AuthoredAxisSpec; 2]> {
             "category_labels",
             Some(crate::coordinates::CategoryLabelSelection::all()),
         )?;
+        measurements::read(fields, axis).map_err(|e| e.with_prefix(&format!("axes.{key}")))?;
         axis.validate(key)?;
     }
     Ok(axes)
@@ -1488,6 +1514,7 @@ fn encode_axes(axes: &[AuthoredAxisSpec; 2], mut writer: Writer<'_>) -> Result<V
     let mut fields = InlineTable::new();
     for (axis, key) in axes.iter().zip(["x", "y"]) {
         let mut value = InlineTable::new();
+        measurements::write(axis, &mut value)?;
         if let Some(window) = axis.window {
             value.insert("window", vec![window.lower, window.upper].encode());
         } else if let Some(window) = &axis.temporal_window {

@@ -20,7 +20,13 @@ pub fn pixel_data_components<G: crate::binding::ColumnsInput>(
     let mut sources = Vec::new();
     for grid in grids {
         let cap = crate::capture::Capture::new(None);
-        let ((rows, cols), info) = cap.columns(grid)?;
+        let ((rows, cols), info, units) = cap.columns(grid)?;
+        if units.iter().any(Option::is_some) {
+            return Err(crate::error::binding(
+                "pixel_data_components",
+                "pixel components cannot retain physical units",
+            ));
+        }
         let width = cols.len();
         let mut flat = Vec::with_capacity(rows.saturating_mul(width));
         for r in 0..rows {

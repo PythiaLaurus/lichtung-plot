@@ -100,7 +100,7 @@ fn distinct_unicode_sequences_can_share_one_design_glyph() -> Result<()> {
 }
 
 #[test]
-fn rtl_clusters_use_logical_byte_ranges_or_fail_before_writing() -> Result<()> {
+fn rtl_clusters_preserve_ligatures_marks_and_mixed_numeric_runs() -> Result<()> {
     if !has_dejavu()? {
         return Ok(());
     }
@@ -110,26 +110,89 @@ fn rtl_clusters_use_logical_byte_ranges_or_fail_before_writing() -> Result<()> {
     for value in ["05E9", "05DC", "05D5", "05DD"] {
         assert!(body.contains(&format!("> <{value}>")));
     }
-    for text in ["سلام", "ABC שלום 123"] {
-        let complex = label(text, false)?;
-        let pages = Pages::new(&[&plain, &complex])?;
-        let mut bytes = b"prefix".to_vec();
-        let error = pages
-            .write_to(&mut bytes, embedded())
-            .unwrap_err()
-            .to_string();
-        for key in [
-            "page 2",
-            "text=embedded",
-            "layer",
-            "face",
-            "source bytes",
-            "RTL",
-        ] {
-            assert!(error.contains(key), "{error}");
+    for text in [
+        "سلام",
+        "ABC שלום 123",
+        "سَلَام",
+        "V = −12.5 m/s² سلام +23 μm H₂O",
+        "سلام −12.5 m/s² +23 μm",
+    ] {
+        let complex = label(text, true)?;
+        let pages = Pages::new(&[&plain, &complex, &complex])?;
+        let mut bytes = Vec::new();
+        pages.write_to(&mut bytes, embedded())?;
+        assert_eq!(pages.encode(embedded())?.as_ref(), bytes);
+        let body = String::from_utf8_lossy(&bytes);
+        assert!(body.contains("/ReversedChars"));
+        if text.contains("سلام") && text.contains('−') {
+            // The reader applies the reversal to Arabic letters only. The
+            // sign, digits and exponent remain in source order.
+            let phrase = if text.starts_with("V =") {
+                "مالس +23"
+            } else {
+                "مالس −12.5 m/s² +23 μm"
+            };
+            let hex = phrase.encode_utf16().fold(String::new(), |mut buf, c| {
+                use std::fmt::Write as _;
+                write!(buf, "{c:04X}").unwrap();
+                buf
+            });
+            assert!(body
+                .to_ascii_uppercase()
+                .contains(&format!("/ACTUALTEXT <FEFF{hex}>")));
         }
-        assert_eq!(bytes, b"prefix");
+        assert!(!body.contains("3 Tr"));
+        assert!(!body.contains("> <>"));
         complex.encode(Format::pdf())?;
+    }
+    Ok(())
+}
+
+#[test]
+fn assembled_math_retains_each_visible_part_and_one_symbol_per_construction() -> Result<()> {
+    if !font_families()?.iter().any(|name| name == "DejaVu Serif") {
+        return Ok(());
+    }
+    let theme = Theme::publication()
+        .customize()
+        .font_stack(FontStack::new([FontFamily::named("DejaVu Serif")?])?)?
+        .build()?;
+    let formula =
+        lichtung_plot::Text::math(r"\left(\begin{matrix}1\\2\\3\\4\\5\\6\\7\\8\end{matrix}\right)");
+    let out = Plot::drawing()
+        .size(480, 320)
+        .theme(theme)
+        .add(Element::text(formula).at((240., 160.), Transform2D::figure_px())?)?
+        .render()?;
+    let mut parts = 0;
+    let mut count = 0;
+    for item in out.publication_page()?.items() {
+        if let PublicationItem::GlyphRun {
+            glyphs,
+            construction_part,
+            ..
+        } = item
+        {
+            count += glyphs.len();
+            if construction_part {
+                parts += glyphs.len();
+            }
+        }
+    }
+    assert!(parts > 4);
+    let tagged = out.encode(embedded().tagged(true))?;
+    assert_eq!(
+        String::from_utf8_lossy(&tagged)
+            .matches("/ActualText ")
+            .count(),
+        2
+    );
+    let pdf = out.encode(embedded())?;
+    let body = String::from_utf8_lossy(&pdf);
+    assert_eq!(body.matches(" Tj\n").count(), count);
+    assert_eq!(body.matches("/ActualText ").count(), 2);
+    for scalar in ["0028", "0029"] {
+        assert_eq!(body.matches(&format!("> <{scalar}>")).count(), 1);
     }
     Ok(())
 }
@@ -171,5 +234,74 @@ fn embedded_text_uses_each_frozen_glyph_matrix_without_a_second_outline_pass() -
     assert_eq!(expected.len(), 2);
     assert_eq!(matrices, expected);
     assert!(!stream.lines().any(|line| line.ends_with(" c")));
+    Ok(())
+}
+
+fn rejected_second_page(first: &Output, second: &Output, cause: &str) -> Result<()> {
+    let pages = Pages::new(&[first, second])?;
+    let mut bytes = b"prefix".to_vec();
+    let error = pages
+        .write_to(&mut bytes, embedded())
+        .unwrap_err()
+        .to_string();
+    for key in ["page 2", "text=embedded", "layer", "source bytes", cause] {
+        assert!(error.contains(key), "{error}");
+    }
+    assert_eq!(bytes, b"prefix");
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("book.pdf");
+    std::fs::write(&path, b"original")?;
+    assert!(pages.save_with(&path, embedded()).is_err());
+    assert_eq!(std::fs::read(path)?, b"original");
+    pages.encode(Format::pdf())?;
+    Ok(())
+}
+
+#[test]
+fn reordered_runs_cannot_cross_distinct_paints_during_embedding() -> Result<()> {
+    use lichtung_plot::{text::TextRunStyle, Color, Text, TextRun};
+    if !has_dejavu()? {
+        return Ok(());
+    }
+    let text = Text::runs(vec![
+        TextRun::from("ABC שלום "),
+        TextRun::from("123").style(TextRunStyle::default().color(Color::rgb(255, 0, 0))),
+    ]);
+    let theme = Theme::publication()
+        .customize()
+        .font_stack(FontStack::new([FontFamily::named("DejaVu Sans")?])?)?
+        .build()?;
+    let out = Plot::drawing()
+        .size(480, 128)
+        .theme(theme)
+        .add(Element::text(text).at((210., 60.), Transform2D::figure_px())?)?
+        .render()?;
+    rejected_second_page(&label("ok", false)?, &out, "paint scopes")
+}
+
+#[test]
+fn rtl_label_keeps_the_sign_and_digits_in_one_selectable_value() -> Result<()> {
+    if !has_dejavu()? {
+        return Ok(());
+    }
+    let theme = Theme::publication()
+        .customize()
+        .font_stack(FontStack::new([FontFamily::named("DejaVu Sans")?])?)?
+        .build()?;
+    let out = Plot::drawing()
+        .size(480, 128)
+        .theme(theme)
+        .add(Element::text("سلام −12.5 kg").at((210., 60.), Transform2D::figure_px())?)?
+        .render()?;
+    for tagged in [false, true] {
+        let pdf = out.encode(embedded().tagged(tagged))?;
+        let body = String::from_utf8_lossy(&pdf);
+        assert_eq!(body.matches("/ActualText ").count(), 2);
+        assert!(body
+            .to_ascii_uppercase()
+            .contains("/ACTUALTEXT <FEFF221200310032002E0035>"));
+        assert_eq!(body.matches("] TJ\n").count(), 2);
+        assert!(!body.contains("3 Tr"));
+    }
     Ok(())
 }

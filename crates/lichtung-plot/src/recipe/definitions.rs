@@ -177,7 +177,7 @@ impl Resolved {
         // Subsequent use-site maps therefore act on references, not field names.
         for requirement in &requirements {
             Self::address(&path, requirement)?
-                .set_reference(&mut item, requirement.reference.encode())?;
+                .set_reference(&mut item, requirement.reference.encode()?)?;
         }
         Ok(Self {
             item,
@@ -222,7 +222,7 @@ impl Resolved {
                     let mut reference = requirement.reference.clone();
                     target.clone_into(&mut reference.binding);
                     Self::address(&self.path, requirement)?
-                        .set_reference(&mut content, reference.encode())?;
+                        .set_reference(&mut content, reference.encode()?)?;
                 }
             }
         }

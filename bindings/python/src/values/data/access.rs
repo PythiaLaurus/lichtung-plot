@@ -1498,6 +1498,18 @@ fn shape_tuple<'py>(
 #[pymethods]
 impl PyDataRoleInfo {
     #[getter]
+    fn unit(&self) -> Option<crate::values::units::PyUnit> {
+        self.native.unit().map(Into::into)
+    }
+
+    #[getter]
+    fn unit_declaration(&self) -> Option<&str> {
+        self.native
+            .unit()
+            .map(lichtung_plot::units::Unit::expression)
+    }
+
+    #[getter]
     fn reference(&self) -> PyDataRoleRef {
         PyDataRoleRef {
             native: self.native.reference().clone(),
@@ -1627,6 +1639,18 @@ impl PyDataDomainInfo {
 
 #[pymethods]
 impl PyDataComponentInfo {
+    #[getter]
+    fn unit(&self) -> Option<crate::values::units::PyUnit> {
+        self.native.unit().map(Into::into)
+    }
+
+    #[getter]
+    fn unit_declaration(&self) -> Option<&str> {
+        self.native
+            .unit()
+            .map(lichtung_plot::units::Unit::expression)
+    }
+
     #[getter]
     fn path<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(
@@ -1946,6 +1970,18 @@ pub(crate) fn axis_object(py: Python<'_>, value: &AxisValues) -> PyResult<Py<PyA
 
 #[pymethods]
 impl PyNamedNumericValues {
+    #[getter]
+    fn unit(&self) -> Option<crate::values::units::PyUnit> {
+        self.native.get_unit().map(Into::into)
+    }
+
+    #[getter]
+    fn unit_declaration(&self) -> Option<&str> {
+        self.native
+            .get_unit()
+            .map(lichtung_plot::units::Unit::expression)
+    }
+
     #[getter]
     fn key(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         key_object(py, &self.native.key)

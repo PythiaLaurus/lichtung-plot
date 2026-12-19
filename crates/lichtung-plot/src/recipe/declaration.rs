@@ -234,7 +234,11 @@ impl BindingRequirement {
         path: &str,
     ) -> Result<Self> {
         let reference = DataReference::read(item, fallback).map_err(|e| e.with_prefix(&role))?;
-        if reference.scope.is_some() || reference.value_name.is_some() || reference.verbatim_label {
+        if reference.scope.is_some()
+            || reference.value_name.is_some()
+            || reference.verbatim_label
+            || reference.measurements.is_some()
+        {
             return Err(invalid(format!(
                 "{role}: table bindings do not use vector names or scopes"
             )));
@@ -274,7 +278,11 @@ impl BindingRequirement {
     ) -> Result<Self> {
         let reference =
             DataReference::read(item, fallback).map_err(|error| error.with_prefix(&role))?;
-        if reference.scope.is_some() || reference.verbatim_label || reference.value_name.is_some() {
+        if reference.scope.is_some()
+            || reference.verbatim_label
+            || reference.value_name.is_some()
+            || reference.measurements.is_some()
+        {
             return Err(invalid(
                 "content bindings do not have vector names or scopes",
             ));
@@ -305,7 +313,11 @@ impl BindingRequirement {
     ) -> Result<Self> {
         let reference =
             DataReference::read(item, fallback).map_err(|error| error.with_prefix(&role))?;
-        if reference.scope.is_some() || reference.verbatim_label || reference.value_name.is_some() {
+        if reference.scope.is_some()
+            || reference.verbatim_label
+            || reference.value_name.is_some()
+            || reference.measurements.is_some()
+        {
             return Err(invalid(
                 "rgba8 pixel bindings do not have vector names or scopes",
             ));
@@ -422,8 +434,10 @@ impl BindingRequirement {
 
     pub(crate) fn context(&self, error: crate::Error) -> crate::Error {
         error.with_prefix(&format!(
-            "{} (binding {:?})",
-            self.role, self.reference.binding
+            "{} (binding {:?}, selector {:?})",
+            self.role,
+            self.reference.binding,
+            self.selector()
         ))
     }
 }
@@ -436,6 +450,10 @@ pub(crate) struct Group<'a, 'r> {
     requirements: &'r mut Vec<BindingRequirement>,
     rectangle: Option<String>,
     generated_columns: bool,
+    axes: Option<(
+        crate::spec::PlotKind,
+        [&'a crate::layout::AuthoredAxisSpec; 2],
+    )>,
 }
 
 impl<'a, 'r> Group<'a, 'r> {
@@ -468,7 +486,17 @@ impl<'a, 'r> Group<'a, 'r> {
             requirements,
             rectangle: None,
             generated_columns: false,
+            axes: None,
         })
+    }
+
+    pub(super) fn input_axes(
+        mut self,
+        kind: crate::spec::PlotKind,
+        axes: [&'a crate::layout::AuthoredAxisSpec; 2],
+    ) -> Self {
+        self.axes = Some((kind, axes));
+        self
     }
 
     pub(crate) fn rectangular(mut self, owner: &str) -> Self {
@@ -658,7 +686,7 @@ impl<'a, 'r> Group<'a, 'r> {
         } else {
             vec![self.domain.clone()]
         };
-        let requirement = BindingRequirement {
+        let mut requirement = BindingRequirement {
             role,
             reference,
             value_type,
@@ -666,6 +694,12 @@ impl<'a, 'r> Group<'a, 'r> {
             shape,
             upstream: Vec::new(),
         };
+        let axis = self.axes.and_then(|(kind, axes)| {
+            super::measurements::input_axis(kind, key).map(|side| axes[side])
+        });
+        requirement
+            .set_measurement_axis(axis)
+            .map_err(|e| requirement.context(e))?;
         self.requirements.push(requirement.clone());
         Ok(Some(requirement))
     }
