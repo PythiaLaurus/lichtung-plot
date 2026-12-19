@@ -119,6 +119,18 @@ impl Note {
         })
     }
 
+    pub(crate) fn text_mut(&mut self) -> Result<&mut crate::Text> {
+        if Arc::get_mut(&mut self.layer).is_none() {
+            self.layer = source_arc(self.layer.try_snapshot()?)?;
+        }
+        Ok(
+            Arc::get_mut(&mut self.layer).expect("unique note").elements[0]
+                .kind
+                .declared_text_mut()
+                .expect("note text"),
+        )
+    }
+
     pub(crate) fn declaration(&self) -> Result<crate::spec::PlotTextAnnotation> {
         let element = self.layer.panel_annotation().expect("panel note");
         crate::spec::PlotTextAnnotation::at(

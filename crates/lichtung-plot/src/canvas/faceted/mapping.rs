@@ -2,6 +2,7 @@
 //! executes an author function. Axis sharing and layout consume native plots.
 
 pub(super) mod recipe;
+pub(super) mod style;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -54,6 +55,7 @@ struct Margin {
 
 // One validated field set per attachment, shared by its actual members.
 // Rows and ID changes are projected from the current parent at execution.
+#[derive(Clone)]
 struct BoundDraw {
     draw: PanelDraw,
     fields: PanelInputs,
@@ -67,6 +69,13 @@ impl BoundDraw {
             draw.bind_inputs(base)?
         };
         source_arc(Self { draw, fields })
+    }
+
+    fn generate(&self, inputs: &PanelInputs, group: &FacetMembers) -> Result<Plot> {
+        self.draw.generate(|| {
+            let path = PanelPath::root().facet(group.cell.try_copy()?);
+            self.fields.project_on(inputs, path, &group.slots)
+        })
     }
 
     fn independent(&self) -> bool {
@@ -137,10 +146,7 @@ impl Mapping {
     }
 
     fn draw(&self, group: &FacetMembers, bound: &BoundDraw) -> Result<Plot> {
-        let plot = bound.draw.generate(|| {
-            let path = PanelPath::root().facet(group.cell.try_copy()?);
-            bound.fields.project_on(&self.inputs, path, &group.slots)
-        })?;
+        let plot = bound.generate(&self.inputs, group)?;
         if bound.independent() {
             return Ok(plot);
         }

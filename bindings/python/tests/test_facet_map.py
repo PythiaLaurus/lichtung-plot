@@ -625,3 +625,93 @@ def test_nested_status_binding_keeps_native_declaration():
     ).get_estimate_status()
     with pytest.raises(lp.DataError, match="expected direct estimate statuses"):
         recipe.build({**inputs, "estimate_status": {"leaf": mapped}})
+
+
+def test_mapped_style_projection_rebind_and_atomic_key_failure(tmp_path):
+    from lichtung_plot.data import PanelRole
+    from lichtung_plot.errors import CancelledError
+    from lichtung_plot.operation import CancelToken
+    from lichtung_plot.recipe import Recipe
+
+    def make(keys, values, theme):
+        data = pd.DataFrame(dict(group=keys, x=[1., 2.], y=values, rid=[31, 32]))
+        template = lp.scatter(data, x="x", y="y").theme(theme)
+        draw = PanelDraw.recipe(template.get_recipe(), bind={"data": PanelRole.DATA})
+        return lp.facet_map(data, row="group", draw=draw)
+
+    source = make(["B", "A"], [1., 2.], lp.Theme.nature())
+    source.theme_in(lp.Theme.science(), facet="B")
+    path = tmp_path / "map-style.toml"
+    source.recipe(path, scope="style")
+    total = PanelPath.root().facet(FacetMargin.total())
+    b = PanelPath.root().facet("B")
+    for style in (path, Recipe.read(path), source.get_recipe().style()):
+        target = make(["A", "B"], [7., 9.], lp.Theme.publication())
+        assert target.apply_style(style) is target
+        target.source_rows("rid").facet_margins(over=["group"])
+        assert target.get_panel(b).get_theme() == lp.Theme.science()
+        assert target.get_panel(total).get_theme() == lp.Theme.nature()
+        assert tuple(target.get_panel(total).data(DataRole.Y)) == (7., 9.)
+        assert target.get_panel(b).data(DataRole.Y).source_rows == (32,)
+
+    token = CancelToken()
+    token.cancel()
+    cancelled = make(["A", "B"], [7., 9.], lp.Theme.publication())
+    with pytest.raises(CancelledError):
+        cancelled.apply_style(path, cancel=token)
+    assert cancelled.get_panel(b).get_theme() == lp.Theme.publication()
+
+    bad = make(["A", "C"], [7., 9.], lp.Theme.publication())
+    with pytest.raises(lp.DataError, match="B"):
+        bad.apply_style(path)
+    bad.source_rows("rid").facet_margins(over=["group"])
+    assert bad.get_panel(total).get_theme() == lp.Theme.publication()
+
+    calls = []
+
+    def factory(panel):
+        calls.append(panel)
+        return lp.scatter(x=[1.], y=[2.])
+
+    opaque = lp.facet_map(pd.DataFrame(dict(group=["A", "B"])), row="group", draw=factory)
+    calls.clear()
+    with pytest.raises(lp.DataError, match=r"map\.draw"):
+        opaque.get_recipe(scope="style")
+    with pytest.raises(lp.DataError, match=r"map\.draw"):
+        opaque.apply_style(path)
+    assert not calls
+
+    source.map_facets(factory, target=b, mode="overlay")
+    calls.clear()
+    with pytest.raises(lp.DataError, match=r"overlay\[0\]"):
+        source.get_recipe(scope="style")
+    with pytest.raises(lp.DataError, match=r"overlay\[0\]"):
+        source.apply_style(path)
+    assert not calls
+
+
+def test_mapped_style_distinguishes_literal_all_from_real_margin():
+    def make(values, theme, alternate):
+        data = pd.DataFrame(dict(group=["all", "B"], rid=[10, 11]))
+        default = lp.line(x=[1., 2.], y=values).default_theme(lp.Theme.publication())
+        if theme is not None:
+            default.theme(theme)
+        root = lp.facet_map(data, row="group", draw=default)
+        margin = lp.scatter(x=[1., 2.], y=values).source_rows([90, 91]).theme(alternate)
+        root.facet_margins(over=["group"], draw=margin)
+        return root
+
+    literal = PanelPath.root().facet("all")
+    total = PanelPath.root().facet(FacetMargin.total())
+    source = make([1., 2.], None, lp.Theme.nature())
+    source.theme_in(lp.Theme.science(), facet="all")
+    target = make([7., 9.], lp.Theme.science(), lp.Theme.publication())
+    target.apply_style(source.get_recipe(scope="style")).source_rows("rid")
+    assert target.get_panel(literal).get_theme() == lp.Theme.science()
+    inherited = target.get_panel(PanelPath.root().facet("B"))
+    assert inherited.get_theme() is None
+    assert inherited.get_default_theme() == lp.Theme.publication()
+    margin = target.get_panel(total)
+    assert margin.get_theme() == lp.Theme.nature()
+    assert tuple(margin.data(DataRole.Y)) == (7., 9.)
+    assert margin.data(DataRole.Y).source_rows == (90, 91)

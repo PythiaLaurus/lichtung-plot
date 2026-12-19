@@ -18,6 +18,9 @@ use super::{
 #[derive(Clone)]
 pub(crate) struct PanelRecipe<T = PanelColumn> {
     pub(crate) recipe: Arc<Recipe>,
+    // Applied after binding, including on future memberships. The Full
+    // declaration keeps its selectors, role substitutions and local defaults.
+    pub(crate) appearance: Option<Arc<toml_edit::Item>>,
     pub(crate) bindings: Vec<(String, PanelRole)>,
     pub(crate) region_plots: Vec<(String, PanelDraw)>,
     pub(super) independent: Vec<(String, T)>,
@@ -109,6 +112,7 @@ impl<T> PanelRecipe<T> {
     pub(crate) fn new(recipe: Recipe) -> Self {
         Self {
             recipe: Arc::new(recipe),
+            appearance: None,
             bindings: Vec::new(),
             independent: Vec::new(),
             region_plots: Vec::new(),
@@ -393,7 +397,14 @@ impl PanelRecipe {
                 inputs.bind(name.as_str(), PanelTable(panel))?
             };
         }
-        self.recipe.build_inner(&inputs)?.into_panel_plot()
+        let plot = self.recipe.build_inner(&inputs)?.into_panel_plot()?;
+        let Some(style) = &self.appearance else {
+            return Ok(plot);
+        };
+        let mut child = plot.into_description();
+        crate::builder::recipe::style::PlotStyle::read(style, "draw.appearance", false)?
+            .apply(&mut child)?;
+        Ok(Plot::from_recipe_description(child))
     }
 }
 

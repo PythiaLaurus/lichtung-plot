@@ -86,7 +86,7 @@ pub(super) fn region<'a>(
     Ok(resolved)
 }
 
-fn region_mut<'a>(
+pub(super) fn region_mut<'a>(
     plot: &'a mut PlotDescription,
     path: &PanelPath,
 ) -> Result<&'a mut PlotDescription> {

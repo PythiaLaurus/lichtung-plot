@@ -244,7 +244,7 @@ at=[0,0]
     assert!(page
         .get_recipe_with_scope(CanvasRecipeScope::Style)
         .is_err());
-    assert!(mapped()?.get_recipe()?.style().is_err());
+    assert!(mapped()?.get_recipe()?.style()?.bindings().is_empty());
     let err = page.get_recipe().unwrap_err().to_string();
     assert!(err.contains("canvas.panels[0].faceted.map.draw"), "{err}");
     assert!(again.build_with([("model", &opaque)]).is_err());
@@ -503,6 +503,281 @@ fn sparse_style_keeps_parent_guide_ownership_and_requires_the_empty_crossing() -
         let layers = replaced.elements(ElementQuery::root().panel(key.clone()))?;
         let guide = replaced.element_ref(ElementQuery::children(&layers[1]))?;
         assert_eq!(replaced.element_properties(&guide)?.line_width()?, Some(4.));
+    }
+    Ok(())
+}
+
+#[test]
+fn empty_notes_and_regional_controls_keep_target_content_and_follow_replacement() -> Result<()> {
+    use lichtung_plot::{
+        layout::{FacetEmpty, MarginalRegion::Joint},
+        recipe::PlotRecipeScope,
+        text::{TextAlignment, TextPosition},
+    };
+    let v = N::new("x", [1., 2.]);
+    let joint = Plot::marginal(v.clone(), v.clone()).joint(Plot::scatter(v.clone(), v))?;
+    let root = Plot::facet_series(
+        [(("N", 1), &joint), (("S", 2), &joint)],
+        FacetLayout::grid(),
+    )?
+    .facet_empty(FacetEmpty::Keep)?;
+    let facet = PanelPath::root().facet(("N", 1));
+    let local = PanelPath::root().marginal(Joint);
+    let panel = facet.prefixed(&local);
+    let note = |text: Text| {
+        Ok::<_, lichtung_plot::Error>(
+            PlotTextAnnotation::at(TextPosition::axes(0.3, 0.6)?, text)?.facet(("S", 1)),
+        )
+    };
+    let source = root
+        .clone()
+        .text_annotation(note(Text::new("old note").alignment(TextAlignment::End))?)?
+        .theme_in(panel.clone(), Theme::nature())?
+        .axis_in(
+            panel.clone(),
+            AxisRef::X,
+            AxisOptions::new()
+                .label(Text::new("source axis").alignment(TextAlignment::End))
+                .limits(0., 5.)?,
+        )?;
+    let target = root
+        .clone()
+        .text_annotation(note(Text::new("target note"))?)?
+        .axis_in(
+            panel,
+            AxisRef::X,
+            AxisOptions::new().label("target axis").limits(0., 9.)?,
+        )?;
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("edited.toml");
+    for style in [
+        source.get_recipe()?.style()?,
+        source.get_recipe_with_scope(PlotRecipeScope::Style)?,
+    ] {
+        assert!(root.clone().apply_style(&style).is_err());
+        let styled = target
+            .clone()
+            .apply_style(&style)?
+            .replace_panel(&facet, &joint)?;
+        let child = styled
+            .get_panel(&facet)?
+            .try_into_family::<kind::MappedMarginal>()?;
+        assert_eq!(child.get_theme_in(&local)?, Some(&Theme::nature()));
+        styled.recipe(&file)?;
+        let text = std::fs::read_to_string(&file)?;
+        assert!(text.contains("target note") && text.contains("target axis"));
+        assert!(!text.contains("source axis") && !text.contains("old note"));
+        assert!(text.matches("alignment = \"end\"").count() >= 2, "{text}");
+    }
+    Ok(())
+}
+
+#[test]
+fn projected_draw_style_survives_rebinding_new_totals_and_full_rebuild() -> Result<()> {
+    use lichtung_plot::recipe::PlotRecipeScope;
+    let template = Plot::scatter(N::new("x", [0.]), N::new("y", [0.]))
+        .theme(Theme::nature())
+        .get_recipe()?;
+    let b = PanelPath::root().facet("B");
+    let source = Plot::facet_map(
+        FacetSpec::column(C::new("site", ["B", "A"])?),
+        PanelInputs::new()
+            .numeric(DataRole::X, N::new("x", [9., 8.]))?
+            .numeric(DataRole::Y, N::new("y", [5., 6.]))?,
+        PanelDraw::recipe(&template)
+            .bind("x", PanelRole::X)?
+            .bind("y", PanelRole::Y)?,
+    )?
+    .theme_in(b.clone(), Theme::science())?;
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("map.toml");
+    source.recipe(&file)?;
+    for style in [
+        Recipe::read(&file)?.style()?,
+        source.get_recipe_with_scope(PlotRecipeScope::Style)?,
+    ] {
+        assert!(style.bindings().is_empty());
+        let styled = mapped()?
+            .default_theme(Theme::chi())
+            .apply_style(&style)?
+            .source_rows(SourceRows::new([31, 32])?)?
+            .facet_margins(["site"])?;
+        let total = PanelPath::root().facet(FacetMargin::total());
+        assert_eq!(styled.get_default_theme(), Some(&Theme::chi()));
+        assert_eq!(styled.get_theme(), Some(&Theme::publication()));
+        assert_eq!(styled.get_panel(&b)?.get_theme(), Some(&Theme::science()));
+        assert_eq!(
+            styled.get_panel(&total)?.get_theme(),
+            Some(&Theme::nature())
+        );
+        assert_eq!(
+            projected_numbers(&styled.get_panel(&total)?.data(DataRole::Y)?.numeric()?),
+            [3., 4.]
+        );
+        styled.recipe(&file)?;
+        let full = Recipe::read(&file)?;
+        assert!(full.style()?.bindings().is_empty());
+        let inputs = Bindings::new()
+            .bind("facet_columns_0", C::new("site", ["B", "C"])?)?
+            .bind("x", N::new("x", [10., 20.]))?
+            .bind("y", N::new("y", [12., 22.]))?
+            .bind("source_rows", SourceRows::new([21, 22])?)?;
+        let rebuilt = faceted(full.build_with(&inputs)?);
+        assert_eq!(rebuilt.get_panel(&b)?.get_theme(), Some(&Theme::science()));
+        assert_eq!(
+            rebuilt
+                .get_panel(&PanelPath::root().facet("C"))?
+                .get_theme(),
+            Some(&Theme::nature())
+        );
+        assert_eq!(
+            rebuilt.get_panel(&total)?.get_theme(),
+            Some(&Theme::nature())
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn mapped_draw_styles_match_real_margins_replacements_and_overlay_roles() -> Result<()> {
+    use lichtung_plot::layout::{FacetMapMode, FacetMarginMode};
+    let b = PanelPath::root().facet("B");
+    let make = |v: f64, source: bool| -> Result<Faceted> {
+        let points = |theme| {
+            let p = Plot::scatter(N::new("x", [1.]), N::new("y", [v])).default_theme(if source {
+                Theme::publication()
+            } else {
+                Theme::chi()
+            });
+            if source {
+                p.theme(theme)
+            } else {
+                p
+            }
+        };
+        mapped()?
+            .map_facets(points(Theme::nature()), b.clone(), FacetMapMode::Replace)?
+            .map_facets(points(Theme::chi()), b.clone(), FacetMapMode::Overlay)?
+            .facet_margins_draw(["site"], FacetMarginMode::Nested, points(Theme::science()))
+    };
+    let source = make(1., true)?;
+    let style = source.get_recipe()?.style()?;
+    let target = make(8., false)?;
+    let styled = target
+        .clone()
+        .apply_style(&style)?
+        .source_rows(SourceRows::new([11, 12])?)?;
+    for (key, theme) in [
+        (&b, Theme::nature()),
+        (
+            &PanelPath::root().facet(FacetMargin::total()),
+            Theme::science(),
+        ),
+    ] {
+        let plot = styled.get_panel(key)?;
+        assert_eq!(plot.get_theme(), Some(&theme));
+        assert_eq!(plot.get_default_theme(), Some(&Theme::chi()));
+        assert_eq!(projected_numbers(&plot.data(DataRole::Y)?.numeric()?), [8.]);
+    }
+    let (draw, _) = styled.mapped_active_overlay_draws(&b)?.next().unwrap();
+    assert_eq!(draw.get_plot().unwrap().get_theme(), Some(&Theme::chi()));
+    assert!(mapped()?
+        .facet_margins(["site"])?
+        .apply_style(&style)
+        .is_err());
+    assert_eq!(target.get_panel(&b)?.get_theme(), None);
+    Ok(())
+}
+
+#[test]
+fn mapped_canvas_slots_keep_independent_keyed_plots_and_reject_late_mismatch() -> Result<()> {
+    let a = PanelPath::root().facet("A");
+    let detached = |v, theme: Option<Theme>| {
+        let line = Plot::line(N::new("x", [1., 2.]), N::new("y", [v, v])).theme(theme);
+        mapped()?.replace_panel(&a, &line)
+    };
+    let page = |left: Faceted, right: Faceted| {
+        Canvas::mosaic([["left", "right"]])?
+            .panel_named("left", left)?
+            .panel_named("right", right)
+    };
+    let source = page(
+        detached(1., Some(Theme::nature()))?,
+        detached(2., Some(Theme::science()))?,
+    )?;
+    let target = page(detached(7., None)?, detached(9., None)?)?;
+    let bad = page(detached(7., None)?, mapped()?)?;
+    for style in [
+        source.get_recipe()?.style()?,
+        source.get_recipe_with_scope(CanvasRecipeScope::Style)?,
+    ] {
+        assert!(bad.clone().apply_style(&style).is_err());
+        assert_eq!(
+            bad.get_panel(&PanelPath::from("left").facet("A"))?
+                .get_theme(),
+            None
+        );
+        let result = target.clone().apply_style(&style)?;
+        for (slot, theme, value) in [
+            ("left", Theme::nature(), 7.),
+            ("right", Theme::science(), 9.),
+        ] {
+            let path = PanelPath::from(slot).facet("A");
+            let child = result.get_panel(&path)?;
+            assert_eq!(child.get_theme(), Some(&theme));
+            assert_eq!(
+                projected_numbers(&child.data(DataRole::Y)?.numeric()?),
+                [value, value]
+            );
+            assert_eq!(
+                Plot::line(N::new("x", [1.]), N::new("y", [1.]))
+                    .apply_style(&style.style_in(&path)?)?
+                    .get_theme(),
+                Some(&theme)
+            );
+        }
+        assert_eq!(
+            binding_roles(&result.get_recipe()?),
+            binding_roles(&target.get_recipe()?)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn projected_regional_snapshot_styles_follow_the_receiver_after_rebinding() -> Result<()> {
+    use lichtung_plot::{data::IntoPanelDraw, layout::MarginalRegion};
+    let make = |value, theme: Option<Theme>| -> Result<Faceted> {
+        let child = Plot::scatter(N::new("x", [0.]), N::new("y", [value])).theme(theme);
+        let inner = Plot::marginal(N::new("x", [1., 2.]), N::new("y", [2., 3.])).get_recipe()?;
+        let draw = PanelDraw::recipe(&inner)
+            .bind("x", PanelRole::X)?
+            .bind("y", PanelRole::Y)?
+            .region_plot("joint", child.into_panel_draw())?;
+        Plot::facet_map(
+            FacetSpec::column(C::new("site", ["B", "B"])?),
+            PanelInputs::new()
+                .numeric(DataRole::X, N::new("x", [1., 2.]))?
+                .numeric(DataRole::Y, N::new("y", [3., 4.]))?,
+            draw,
+        )
+    };
+    let style = make(1., Some(Theme::science()))?.get_recipe()?.style()?;
+    let target = make(8., None)?.apply_style(&style)?;
+    let local = PanelPath::root().marginal(MarginalRegion::Joint);
+    for owner in [
+        target.clone(),
+        target.source_rows(SourceRows::new([11, 12])?)?,
+    ] {
+        let host = owner
+            .get_panel(&PanelPath::root().facet("B"))?
+            .try_into_family::<kind::MappedMarginal>()?;
+        let region = host.get_panel(&local)?;
+        assert_eq!(region.get_theme(), Some(&Theme::science()));
+        assert_eq!(
+            projected_numbers(&region.data(DataRole::Y)?.numeric()?),
+            [8.]
+        );
     }
     Ok(())
 }

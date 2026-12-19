@@ -2303,24 +2303,51 @@ domain `placements[0].faceted.rows`. Independent mounts have independent
 inputs unless the author shares a binding. A Canvas Layout retains the
 external footprint as a refillable slot. Faceted has no Layout scope.
 
-An independent series also accepts `PlotRecipeScope::Style` through
+Independent series and portable maps accept `PlotRecipeScope::Style` through
 `get_recipe_with_scope` and `recipe_with_scope` (Python `scope="style"`).
 The `[faceted]` style root requires `scope="style"` and its effective
-`theme`. Each entry in the nonempty `panels` list pairs an original
+`theme`. For a series, each entry in the nonempty `panels` list pairs an original
 `facet` with a child Plot style. Canvas panels and floating placements use
 the same `faceted` role with an optional explicit child theme. Projecting
 a Full recipe with `style()` needs no data. Selecting a series or ending
 a path with `PanelPath::facet` in `style_in` makes the selected owner a
 style root, resolving its theme through the actual parent chain.
 
-`apply_style` requires the same occupied keys and compatible Plot roles;
+A mapped style uses `map` instead of `panels`. Its `draw` holds exactly
+one child Plot style: `plot` for an independent snapshot or `recipe` for
+a projection. Independent `region_plots` match the actual strip or Matrix
+rule. Match `margins` by the set of original `over` keys, pooling `mode`
+and shared versus alternate draw. A shared margin follows the default.
+Sparse `edits` match occupied original facet keys, distinguishing a
+detached `plot`, a `replace` draw and ordered live `overlay` draws.
+A keyed theme changes the occurrence; `false` requests inheritance.
+A missing or ambiguous role fails the whole operation. Unedited ordinary
+membership may change. Selecting one mapped Plot without inputs requires
+an explicit key and a uniquely determined standalone Plot style; a key
+with occurrence-only controls needs the enclosing mapped style.
+
+Style updates the receiving draw declarations and their installed
+occurrences together. A projected Full draw retains the receiving
+`recipe`, `bind`, collections and input fields. Optional `draw.appearance`
+is a child Plot style of that recipe's kind, applied after binding on
+each generation. This preserves local defaults, scientific inputs and
+new memberships across recapture, row changes and subsequent margins.
+A map style carries no projected rows, bindings, contribution slots,
+layer ordering or deletion commands. An opaque function draw fails at
+its declaration path without executing the function.
+
+For a series, `apply_style` requires the same occupied keys and compatible Plot roles;
 acquisition order, physical positions, track policy and input values may
 differ. It transfers legend policy and composition, explicit child themes
 (including clearing them), and Plot appearance. Optional `empty_panels`
-pairs retained crossing keys with explicit themes. Target text, data,
+pairs retained crossing keys with explicit themes or note styles. Target text, data,
 layout, scale sharing, edit ownership and construction defaults survive.
-Dynamic mapped draws, regional control edits and source annotations on
-empty crossings cannot be projected as independent series styles.
+Retained crossing notes match ordered text roles within the original key;
+their text and positions belong to the receiver. A facet-owned region
+matches the original Matrix pair or Marginal strip. Transfer explicit
+theme sets and clears, and display requests on matching physical axis
+controls. No selector, scientific window, removed layer or draw order
+is installed by those controls.
 Extraction never calls a draw factory. A composition plan with a Faceted
 base has no whole-plan style.
 

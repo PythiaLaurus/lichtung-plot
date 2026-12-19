@@ -1,4 +1,7 @@
-//! Independent series retain scientific owner identities, never grid coordinates.
+//! Facet styles retain drawing roles and original keys, never grid coordinates.
+use super::mapping::style as mapped;
+pub(super) mod controls;
+use crate::recipe::style::ProseStyle;
 use std::{collections::HashSet, sync::Arc};
 
 use toml_edit::{Array, InlineTable, Item, Value};
@@ -19,12 +22,14 @@ use crate::{
 
 const PANEL: &[grammar::Field] = &[
     grammar::mandatory::<FacetCell>("facet"),
+    controls::REGIONS,
     grammar::custom("plot", true, |ctx| plot::schema(ctx, false)),
 ];
 
 const EMPTY: &[grammar::Field] = &[
     grammar::mandatory::<FacetCell>("facet"),
-    grammar::mandatory::<Theme>("theme"),
+    grammar::optional::<Theme>("theme"),
+    grammar::optional::<Vec<ProseStyle>>("annotations"),
 ];
 
 const FIELDS: &[grammar::Field] = &[
@@ -32,7 +37,8 @@ const FIELDS: &[grammar::Field] = &[
     grammar::optional::<Theme>("theme"),
     grammar::optional::<CanvasLegendPolicy>("legend_policy"),
     grammar::optional::<LegendComposition>("legend_composition"),
-    grammar::custom("panels", true, |ctx| {
+    grammar::custom("map", false, mapped::schema),
+    grammar::custom("panels", false, |ctx| {
         grammar::with(
             grammar::array(grammar::record(ctx, PANEL)),
             serde_json::json!({"minItems":1}),
@@ -51,7 +57,10 @@ pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
             "FacetedStyleChild"
         },
         |ctx| {
-            let shape = grammar::record(ctx, FIELDS);
+            let shape = grammar::with(
+                grammar::record(ctx, FIELDS),
+                grammar::exclusive(&["map", "panels"]),
+            );
             if root {
                 grammar::with(shape, grammar::required(&["theme"]))
             } else {
@@ -65,31 +74,48 @@ pub(crate) struct FacetedStyle {
     theme: Option<Arc<Theme>>,
     policy: CanvasLegendPolicy,
     composition: LegendComposition,
-    panels: Vec<(FacetCell, PlotStyle)>,
-    empty: Vec<(FacetCell, Theme)>,
+    map: Option<mapped::Style>,
+    panels: Vec<(FacetCell, PlotStyle, Vec<controls::Region>)>,
+    empty: Vec<EmptyStyle>,
 }
 
-const MAPPED: &str = "Faceted.map: dynamic draws cannot be projected as independent panel styles";
+const MAPPED: &str = "expected matching mapped or independent Faceted roles";
 const REGIONS: &str = "Faceted regions require mounted style declarations";
-const NOTES: &str = "Faceted empty panel annotations cannot be projected reliably";
+struct EmptyStyle {
+    key: FacetCell,
+    theme: Option<Theme>,
+    notes: Vec<ProseStyle>,
+}
 
-fn series(canvas: &Canvas) -> Result<&super::FacetPositions> {
+fn project_empty(items: &Item) -> Result<Value> {
+    let mut entries = Array::new();
+    for item in array_items(items)? {
+        operation::check()?;
+        let row = item
+            .as_table_like()
+            .ok_or_else(|| invalid("missing empty crossing"))?;
+        let mut fields = InlineTable::new();
+        copy_fields(row, &mut fields, &["facet", "theme"])?;
+        if let Some(notes) = row.get("annotations") {
+            let mut styles = Array::new();
+            for note in array_items(notes)? {
+                let note = crate::elements::PlotTextAnnotation::decode(note, None)?;
+                styles.push(ProseStyle::capture(note.get_text())?.try_encode(None)?);
+            }
+            fields.insert("annotations", styles.into());
+        }
+        entries.push(Value::from(fields));
+    }
+    Ok(entries.into())
+}
+
+fn positions(canvas: &Canvas) -> Result<&super::FacetPositions> {
     let positions = canvas
         .placements
         .facets
         .as_deref()
-        .ok_or_else(|| invalid("expected a Faceted series"))?;
-    if positions.mapping.is_some() {
-        return Err(invalid(MAPPED));
-    }
+        .ok_or_else(|| invalid("expected a Faceted owner"))?;
     positions.validate_targets()?;
-    if positions
-        .edits
-        .values()
-        .any(|edit| !edit.regions.is_empty())
-    {
-        return Err(invalid(REGIONS));
-    }
     Ok(positions)
 }
 
@@ -104,40 +130,43 @@ impl FacetedStyle {
         let mut seen = HashSet::new();
         let mut panels = Vec::new();
         let mut grid = None;
-        for (i, panel) in array_items(
-            fields
-                .get("panels")
-                .ok_or_else(|| invalid("missing Faceted style panels"))?,
-        )?
-        .enumerate()
-        {
-            operation::check()?;
-            let fields = grammar::record_fields(panel, PANEL)?;
-            let key: FacetCell = field(fields, "facet", None)?;
-            let crossed = key.grid_levels().is_some();
-            if grid.replace(crossed).is_some_and(|old| old != crossed)
-                || !seen.insert(key.try_copy()?)
-            {
-                return Err(invalid(format!(
-                    "{path}.panels[{i}]: duplicate or incompatible facet {key:?}"
-                )));
-            }
-            let plot = fields
-                .get("plot")
-                .ok_or_else(|| invalid("missing facet plot style"))?;
-            panels.push((
-                key,
-                PlotStyle::read(plot, &format!("{path}.panels[{i}].plot"), false)?,
+        let map = fields.get("map").map(mapped::Style::read).transpose()?;
+        if map.is_some() == fields.contains_key("panels") {
+            return Err(invalid(
+                "Faceted style requires exactly one of map or panels",
             ));
         }
-        if panels.is_empty() {
-            return Err(invalid("Faceted style requires occupied panels"));
+        if let Some(items) = fields.get("panels") {
+            for (i, panel) in array_items(items)?.enumerate() {
+                operation::check()?;
+                let fields = grammar::record_fields(panel, PANEL)?;
+                let key: FacetCell = field(fields, "facet", None)?;
+                let crossed = key.grid_levels().is_some();
+                if grid.replace(crossed).is_some_and(|old| old != crossed)
+                    || !seen.insert(key.try_copy()?)
+                {
+                    return Err(invalid(format!(
+                        "{path}.panels[{i}]: duplicate or incompatible facet {key:?}"
+                    )));
+                }
+                let plot = fields
+                    .get("plot")
+                    .ok_or_else(|| invalid("missing facet plot style"))?;
+                panels.push((
+                    key,
+                    PlotStyle::read(plot, &format!("{path}.panels[{i}].plot"), false)?,
+                    controls::read(fields)?,
+                ));
+            }
+            if panels.is_empty() {
+                return Err(invalid("Faceted style requires occupied panels"));
+            }
         }
         let mut empty = Vec::new();
         if let Some(items) = fields.get("empty_panels") {
             let mut rows = HashSet::new();
             let mut columns = HashSet::new();
-            for (key, _) in &panels {
+            for (key, ..) in &panels {
                 if let Some((r, c)) = key.grid_levels() {
                     rows.insert(r);
                     columns.insert(c);
@@ -149,18 +178,24 @@ impl FacetedStyle {
                 let key: FacetCell = field(fields, "facet", None)?;
                 if !key
                     .grid_levels()
-                    .is_some_and(|(r, c)| rows.contains(r) && columns.contains(c))
+                    .is_some_and(|(r, c)| map.is_some() || rows.contains(r) && columns.contains(c))
                     || !seen.insert(key.try_copy()?)
                 {
                     return Err(invalid(format!(
                         "{path}.empty_panels: invalid crossing {key:?}"
                     )));
                 }
-                empty.push((key, field(fields, "theme", None)?));
+                let theme = field(fields, "theme", Some(None))?;
+                let notes: Vec<ProseStyle> = field(fields, "annotations", Some(Vec::new()))?;
+                if theme.is_none() && notes.is_empty() {
+                    return Err(invalid("empty crossing style requires a theme or notes"));
+                }
+                empty.push(EmptyStyle { key, theme, notes });
             }
         }
         Ok(Self {
             theme,
+            map,
             panels,
             empty,
             policy: field(fields, "legend_policy", Some(CanvasLegendPolicy::PerPlot))?,
@@ -174,13 +209,28 @@ impl FacetedStyle {
 
     pub(crate) fn apply(self, canvas: &mut Canvas) -> Result<()> {
         crate::canvas::recipe::check_descent()?;
-        let positions = series(canvas)?;
-        if positions.authored.len() != self.panels.len() {
+        let positions = positions(canvas)?;
+        if positions.mapping.is_some() != self.map.is_some() {
+            return Err(invalid(MAPPED));
+        }
+        if self.map.is_none() && positions.authored.len() != self.panels.len() {
             return Err(invalid("Faceted style requires matching occupied keys"));
         }
         let edit_empty = !self.empty.is_empty() || !positions.retained.edits.is_empty();
-        let placements = Arc::make_mut(&mut canvas.placements);
-        for (key, style) in self.panels {
+        if let Some(mapping) = self.map {
+            if !self.empty.is_empty() {
+                let levels = super::empty::Levels::new(&canvas.placements)?;
+                for style in &self.empty {
+                    if positions.slots.contains_key(&style.key) || levels.slot(&style.key).is_none()
+                    {
+                        return Err(invalid(format!("missing empty crossing {:?}", style.key)));
+                    }
+                }
+            }
+            mapping.apply(canvas)?;
+        }
+        for (key, style, regions) in self.panels {
+            let placements = Arc::make_mut(&mut canvas.placements);
             operation::check()?;
             let index = *placements
                 .facets
@@ -195,9 +245,12 @@ impl FacetedStyle {
                     Some(&key),
                 )
                 .map_err(|e| e.with_prefix(&format!("facet {key:?}")))?;
+            controls::apply(regions, canvas, index, &key)?;
         }
         if edit_empty {
-            let retained = &mut Arc::make_mut(placements.facets.as_mut().expect("series")).retained;
+            let placements = Arc::make_mut(&mut canvas.placements);
+            let retained =
+                &mut Arc::make_mut(placements.facets.as_mut().expect("faceted")).retained;
             if !self.empty.is_empty() && retained.mode != crate::layout::FacetEmpty::Keep {
                 return Err(invalid("Faceted style requires retained empty crossings"));
             }
@@ -205,10 +258,16 @@ impl FacetedStyle {
             for edit in retained.edits.values_mut() {
                 edit.theme = None;
             }
-            for (key, theme) in self.empty {
+            for EmptyStyle { key, theme, notes } in self.empty {
                 operation::check()?;
                 retained.edit(key, |edit| {
-                    edit.theme = Some(Arc::new(theme));
+                    edit.theme = theme.map(Arc::new);
+                    if !notes.is_empty() && edit.notes.len() != notes.len() {
+                        return Err(invalid("incompatible empty crossing annotation roles"));
+                    }
+                    for (style, note) in notes.iter().zip(&mut edit.notes) {
+                        style.apply(note.text_mut()?, "empty_panels.annotations")?;
+                    }
                     Ok(())
                 })?;
             }
@@ -225,7 +284,7 @@ impl FacetedStyle {
 
 pub(crate) fn capture(canvas: &Canvas, root: bool) -> Result<Value> {
     crate::canvas::recipe::check_descent()?;
-    let positions = series(canvas)?;
+    let positions = positions(canvas)?;
     let mut fields = InlineTable::new();
     fields.insert("scope", "style".into());
     let fallback = Theme::publication();
@@ -244,16 +303,17 @@ pub(crate) fn capture(canvas: &Canvas, root: bool) -> Result<Value> {
     }
     fields.insert("legend_policy", canvas.legend_policy.encode());
     fields.insert("legend_composition", canvas.legend_composition.encode());
-    if positions
-        .retained
-        .edits
-        .values()
-        .any(|edit| !edit.notes.is_empty())
-    {
-        return Err(invalid(NOTES));
+    let mut empty = InlineTable::new();
+    canvas.capture_empty(positions, &mut empty)?;
+    if let Some(items) = empty.remove("empty_panels") {
+        fields.insert("empty_panels", project_empty(&Item::Value(items))?);
     }
-    canvas.capture_empty(positions, &mut fields)?;
-    fields.remove("empty");
+    if let Some(mapping) = &positions.mapping {
+        let mut context = crate::recipe::capture::Capture::new();
+        let full = mapping.capture(canvas, "faceted", &mut context)?;
+        fields.insert("map", mapped::project(&Item::Value(full))?);
+        return Ok(fields.into());
+    }
     let mut panels = Array::new();
     for &index in &positions.authored {
         operation::check()?;
@@ -261,6 +321,11 @@ pub(crate) fn capture(canvas: &Canvas, root: bool) -> Result<Value> {
         let mut panel = InlineTable::new();
         panel.insert("facet", key.portable_value()?);
         let plot = canvas.placements.plot(index).expect("occupied facet");
+        if let Some(owner) = positions.edits.get(&index) {
+            let mut controls = InlineTable::new();
+            super::recipe::regions::capture(owner, plot, false, "faceted", &mut controls)?;
+            controls::project(&controls, &mut panel)?;
+        }
         panel.insert(
             "plot",
             plot.capture_style(false)
@@ -291,12 +356,11 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
         fields.insert("theme", effective_theme(source, parent)?.try_encode(None)?);
     }
     if let Some(items) = source.get("empty_panels") {
-        for item in array_items(items)? {
-            if item.get("annotations").is_some() {
-                return Err(invalid(NOTES));
-            }
-        }
-        copy_fields(source, &mut fields, &["empty_panels"])?;
+        fields.insert("empty_panels", project_empty(items)?);
+    }
+    if let Some(mapping) = source.get("map") {
+        fields.insert("map", mapped::project(mapping)?);
+        return Ok(fields.into());
     }
     let mut panels = Array::new();
     for panel in array_items(source.get("panels").ok_or_else(|| invalid(MAPPED))?)? {
@@ -307,6 +371,7 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
             None,
         )?;
         entry.insert("facet", key.portable_value()?);
+        controls::project(panel.as_table_like().expect("facet panel"), &mut entry)?;
         entry.insert(
             "plot",
             project_panel(panel, None, false)
@@ -319,7 +384,7 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
 }
 
 fn project_panel(panel: &Item, parent: Option<&Theme>, root: bool) -> Result<Value> {
-    if panel.get("regions").is_some() {
+    if root && panel.get("regions").is_some() {
         return Err(invalid(REGIONS));
     }
     plot::project(
@@ -336,6 +401,9 @@ pub(crate) fn select(item: &Item, key: &FacetCell, parent: Option<&Theme>) -> Re
         .as_table_like()
         .ok_or_else(|| invalid("expected Faceted declaration"))?;
     let theme = effective_theme(fields, parent)?;
+    if let Some(map) = fields.get("map") {
+        return mapped::select(map, key, &theme, is_style(item));
+    }
     for panel in array_items(fields.get("panels").ok_or_else(|| invalid(MAPPED))?)? {
         operation::check()?;
         if FacetCell::decode(
@@ -364,7 +432,7 @@ impl Faceted {
         Some((content, components?))
     }
 
-    /// Apply a complete series style by original key.
+    /// Apply compatible drawing and occurrence styles by role and original key.
     pub fn apply_style<'a>(self, source: impl Into<StyleSource<'a>>) -> Result<Self> {
         self.apply_style_with_operation(source, &OperationOptions::default())
     }

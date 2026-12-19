@@ -750,6 +750,9 @@ fn mapped_recipe_repartitions_before_original_key_edits_and_totals() -> Result<(
     let root = root
         .edit_elements([target], [ElementEdit::text("rebound")])?
         .remove_elements([guide])?;
+    let style = root.get_recipe()?.style()?;
+    let root = root.apply_style(&style)?;
+    assert!(root.element_ref(layer(2)).is_err());
     let bindings = Bindings::new()
         .bind("facet_rows_0", C::new("other", ["B", "all", "all"])?)?
         .bind("x", N::new("x", [2., 1., 8.]))?

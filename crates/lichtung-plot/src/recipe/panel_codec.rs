@@ -100,6 +100,9 @@ const INPUTS: &[grammar::Field] = &[
     grammar::role("source_rows", false),
 ];
 const DRAW: &[grammar::Field] = &[
+    grammar::custom("appearance", false, |ctx| {
+        crate::builder::recipe::style::schema(ctx, false)
+    }),
     grammar::custom("recipe", true, |ctx| grammar::record(ctx, INNER)),
     grammar::custom("bind", true, |ctx| {
         grammar::dictionary(grammar::one_of([
@@ -552,6 +555,7 @@ impl DrawBlueprint {
                 }
                 let mut draw = PanelDraw::from_recipe(PanelRecipe {
                     recipe: draw.recipe,
+                    appearance: draw.appearance,
                     bindings: draw.bindings,
                     independent,
                     region_plots: Vec::new(),
@@ -596,6 +600,9 @@ impl DrawBlueprint {
         }
         draw.reject_function(path)?;
         let recipe = draw.panel_recipe().expect("projected draw");
+        if let Some(style) = &recipe.appearance {
+            table.insert("appearance", item_value(style)?);
+        }
         draw.recipe_requirements()
             .map_err(|e| e.with_prefix(path))?;
         let mut bind = InlineTable::new();
@@ -740,6 +747,19 @@ fn read_draw(
         warnings,
     };
     let mut draw = PanelRecipe::new(recipe);
+    if let Some(style) = fields.get("appearance") {
+        crate::builder::recipe::style::PlotStyle::read(
+            style,
+            &format!("{path}.appearance"),
+            false,
+        )?;
+        if style.get("kind").and_then(Item::as_str) != plot.get("kind").and_then(Item::as_str) {
+            return Err(invalid(
+                "appearance requires the declared projected plot kind",
+            ));
+        }
+        draw.appearance = Some(std::sync::Arc::new(style.clone()));
+    }
     let bind = fields
         .get("bind")
         .and_then(Item::as_table_like)

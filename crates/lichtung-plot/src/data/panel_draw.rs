@@ -213,6 +213,53 @@ impl PanelDraw {
         }
     }
 
+    /// Style the declaration itself, leaving role and field bindings intact.
+    pub(crate) fn style_template(
+        &mut self,
+        appearance: Arc<toml_edit::Item>,
+        regions: &[(String, Arc<toml_edit::Item>)],
+        path: &str,
+    ) -> Result<()> {
+        self.reject_function(path)?;
+        let style = crate::builder::recipe::style::PlotStyle::read(&appearance, path, false)?;
+        match &mut self.factory {
+            Factory::Plot(plot) => {
+                let mut child = plot.snapshot().description().clone();
+                style.apply(&mut child)?;
+                *plot = Arc::new(Plot::<crate::kind::Any>::from_recipe_description(child));
+            }
+            Factory::Recipe(rule) => {
+                if rule.recipe.style_kind()?
+                    != appearance
+                        .get("kind")
+                        .and_then(toml_edit::Item::as_str)
+                        .unwrap_or_default()
+                {
+                    return Err(Error::Data(
+                        format!("{path}: incompatible projected Plot kind").into(),
+                    ));
+                }
+                let rule = Arc::make_mut(rule);
+                if rule.region_plots.len() != regions.len() {
+                    return Err(Error::Data(
+                        format!("{path}.region_plots: incompatible region roles").into(),
+                    ));
+                }
+                for (name, draw) in &mut rule.region_plots {
+                    let scope = format!("{path}.region_plots.{name}");
+                    let (_, style) = regions.iter().find(|(n, _)| n == name).ok_or_else(|| {
+                        Error::Data(format!("{scope}: missing region role").into())
+                    })?;
+                    draw.style_template(style.clone(), &[], &scope)?;
+                }
+                rule.appearance = Some(appearance);
+            }
+            Factory::Function(..) => unreachable!("checked function"),
+        }
+        self.declaration = super::InstanceId::new();
+        Ok(())
+    }
+
     /// Original independent snapshot, before any mount-local edits.
     pub fn get_plot(&self) -> Option<&Plot> {
         match &self.factory {

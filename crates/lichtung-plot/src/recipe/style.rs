@@ -270,6 +270,14 @@ impl Recipe {
         Ok(style)
     }
 
+    pub(crate) fn style_kind(&self) -> Result<&str> {
+        self.document
+            .get("plot")
+            .and_then(|p| p.get("kind"))
+            .and_then(Item::as_str)
+            .ok_or_else(|| invalid("expected a declared plot kind"))
+    }
+
     pub(crate) fn style_root(&self, root: &str) -> Result<&Item> {
         self.document
             .get(root)
@@ -386,4 +394,15 @@ impl<K: crate::kind::Marker> crate::Plot<K> {
             Ok(self)
         })
     }
+}
+
+// Occurrence edits use the native mount path to preserve edit ownership.
+// A style has no bindings, external assets or scientific paths to resolve.
+pub(crate) fn with_style_resolver<T>(
+    run: impl FnOnce(&mut super::resolve::Resolver<'_>) -> Result<T>,
+) -> Result<T> {
+    let registry = super::resolve::Registry::read(None)?;
+    let inputs = super::Bindings::new();
+    let mut resolver = super::resolve::Resolver::new(&registry, &inputs, Path::new(""))?;
+    run(&mut resolver)
 }

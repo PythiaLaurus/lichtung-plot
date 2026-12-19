@@ -88,6 +88,14 @@ refreshing earlier snapshots. Display labels do not change
 scientific keys. Matrix and generic faceted plots require standalone publication;
 they cannot be nested inside Canvas.
 
+For `facet_series` and portable `facet_map` owners, use
+`target.apply_style(source.get_recipe(scope="style"))` or
+`target.apply_style(Recipe.read(path).style())`. The latter projects a Full
+recipe without supplying its data. Mapped styles follow the receiving draw
+through `source_rows` and subsequent `facet_margins` calls. Function draws
+raise a declaration-path error without running the callback. See “Faceted
+Full Recipes” in `specs/09_DATA_ADAPTERS.md` for role and key matching.
+
 Faceted controls are live on both `Plot` and `Faceted`:
 `facet_space("equal" | "by_x_span" | "by_y_span" | "by_both")` updates track
 sizing and returns the same receiver, while `get_facet_space()` reads the
