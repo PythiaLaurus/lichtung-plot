@@ -6,7 +6,7 @@ use toml_edit::{InlineTable, Item, TableLike, Value};
 
 use crate::{
     builder::recipe::{
-        overrides::{connector, local},
+        overrides::{connector, declaration, local},
         Blueprint,
     },
     coordinates::axis_recipe,
@@ -35,7 +35,7 @@ use projection::Projection;
 
 pub(crate) const CONTENT_FIELDS: &[&str] = &[
     "plot", "text", "asset", "frozen", "native", "canvas", "faceted", "drawn", "axis", "ticks",
-    "guide", "element",
+    "guide", "element", "layer",
 ];
 pub(crate) const FIXED_FIELDS: &[&str] = &["width", "height", "fit", "position", "image_rendering"];
 
@@ -115,7 +115,8 @@ pub(crate) fn content_properties(ctx: &mut Schema) -> Vec<(&'static str, serde_j
         .iter()
         .map(|&name| {
             let value = match name {
-                "element" => local::schema(ctx),
+                "element" => declaration::element_schema(ctx),
+                "layer" => declaration::schema(ctx),
                 "plot" => crate::builder::recipe::schema(ctx),
                 "canvas" => crate::canvas::recipe::schema(ctx),
                 "faceted" => crate::canvas::faceted::recipe::schema(ctx),
@@ -248,7 +249,7 @@ pub(crate) fn ordinary_schema(ctx: &mut Schema, mount: &[grammar::Field]) -> ser
     grammar::with(
         shape,
         serde_json::json!({"allOf":[
-            {"if":{"anyOf":[{"required":["projection_from"]},{"required":["x_axis"]},{"required":["y_axis"]}]},"then":{"anyOf":[{"required":["native"]},{"required":["use"]},{"required":["element"]}]}},
+            {"if":{"anyOf":[{"required":["projection_from"]},{"required":["x_axis"]},{"required":["y_axis"]}]},"then":{"anyOf":[{"required":["native"]},{"required":["use"]},{"required":["element"]},{"required":["layer"]}]}},
             {"if":{"required":["at"]},"then":{"properties":{"fit":{"const":false},"position":{"const":false}}}},
             {"if":{"anyOf":[{"required":["box"]},{"required":["slot"]}]},"then":{"properties":{"anchor":{"const":false},"width":{"const":false},"height":{"const":false}}}},
             {"if":{"required":["image_rendering"],"properties":{"image_rendering":{"not":{"const":false}}}},"then":{"anyOf":[{"required":["asset"]},{"required":["use"]}]}}
@@ -338,6 +339,7 @@ pub(crate) enum SupplyContent {
     Axis(Box<axis_recipe::Blueprint>),
     Plot(Box<Blueprint>),
     Element(Box<local::Blueprint>),
+    Declaration(Box<declaration::Blueprint>),
     Canvas(Box<crate::canvas::recipe::Blueprint>),
     Faceted(Box<crate::canvas::faceted::recipe::Blueprint>),
     Text(crate::canvas::PanelProse, crate::recipe::boxes::Formulas),
@@ -389,13 +391,20 @@ impl SupplyContent {
             | Self::Text(..)
             | Self::Guide(..) => true,
             Self::Bound(binding) => binding.value_type() == BindingValueType::Native,
-            Self::Asset(_) | Self::Drawn(_) | Self::Axis(_) | Self::Element(_) => false,
+            Self::Asset(_)
+            | Self::Drawn(_)
+            | Self::Axis(_)
+            | Self::Element(_)
+            | Self::Declaration(_) => false,
         }
     }
 
     pub(crate) fn build(self, resolver: &mut Resolver<'_>) -> Result<CompositionSource> {
         match self {
             Self::Element(element) => Ok(element.build(resolver)?.into()),
+            Self::Declaration(layer) => {
+                CompositionSource::from_panel_recipe(layer.build(resolver)?)
+            }
             Self::Plot(plot) => Ok(CompositionSource(
                 Source::Plot(Box::new(plot.build_description(resolver)?)),
                 None,
@@ -428,7 +437,7 @@ impl SupplyContent {
 
     pub(crate) fn permits_plot(&self) -> bool {
         match self {
-            Self::Plot(_) => true,
+            Self::Plot(_) | Self::Declaration(_) => true,
             Self::Bound(binding) => binding.value_type() == BindingValueType::Native,
             _ => false,
         }
@@ -540,6 +549,15 @@ pub(crate) fn read_content(
     }
     let field = format!("{path}.{key}");
     match key {
+        "layer" | "element" if key == "layer" || item.get("layer").is_some() => Ok(
+            SupplyContent::Declaration(Box::new(declaration::Blueprint::read(
+                item,
+                key == "element",
+                &field,
+                fallback,
+                requirements,
+            )?)),
+        ),
         "element" => Ok(SupplyContent::Element(Box::new(local::Blueprint::read(
             item,
             &field,
@@ -675,8 +693,7 @@ pub(crate) fn capture_content(
             )));
         }
         Source::Panel(panel) => {
-            validate_element_snapshot_portability(&panel.snapshot()?, &format!("{path}.native"))?;
-            fields.insert("native", context.independent("native"));
+            declaration::capture(&panel.host, fields, context, path)?;
         }
         Source::Local(source) => {
             fields.insert(
@@ -692,10 +709,10 @@ pub(crate) fn capture_content(
                     fields.insert("element", local::capture(element, context, &field)?);
                     return Ok(());
                 }
-            } else {
-                validate_element_snapshot_portability(snapshot, &format!("{path}.native"))?;
             }
-            fields.insert("native", context.independent("native"));
+            let host = crate::canvas::panel_host((**snapshot).clone(), false)
+                .map_err(|e| e.with_prefix(path))?;
+            declaration::capture(&host, fields, context, path)?;
         }
         Source::Axis(axis) => axis.capture_recipe(fields, context, path)?,
     }
@@ -1078,6 +1095,7 @@ pub(crate) fn read_ordinary(
     if (options.projection_from.is_some() || !options.content_axes.is_empty())
         && !fields.contains_key("native")
         && !fields.contains_key("element")
+        && !fields.contains_key("layer")
     {
         return Err(invalid(format!(
             "{path}: projection_from and content axes require native Element/Layer content"

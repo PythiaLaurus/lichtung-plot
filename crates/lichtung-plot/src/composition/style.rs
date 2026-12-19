@@ -4,7 +4,10 @@ use toml_edit::{InlineTable, Item, TableLike, Value};
 
 use crate::canvas::faceted::style as facets;
 use crate::{
-    builder::recipe::{overrides::local, style::PlotStyle},
+    builder::recipe::{
+        overrides::{declaration, local},
+        style::PlotStyle,
+    },
     canvas::style::{CanvasStyle, TextPanelStyle},
     coordinates::axis_recipe,
     recipe::codec::{field, invalid, table, Codec, Encode},
@@ -42,7 +45,8 @@ pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
                 "text"=>crate::canvas::style::text_panel_schema(ctx),
                 "axis"=>axis_recipe::axis_style_schema(ctx),
                 "ticks"=>axis_recipe::ticks_style_schema(ctx),
-                "element"=>local::style_schema(ctx),
+                "element"=>declaration::element_style_schema(ctx),
+                "layer"=>declaration::style_schema(ctx),
                 "asset"|"frozen"|"native"=>grammar::object([], &[]),
                 _=>unreachable!("current style content"),
             };
@@ -60,7 +64,7 @@ pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
 
 pub(crate) const CONTENT: &[&str] = &[
     "plot", "canvas", "faceted", "text", "asset", "frozen", "native", "axis", "ticks", "guide",
-    "element",
+    "element", "layer",
 ];
 
 pub(crate) struct FixedAppearance {
@@ -107,6 +111,7 @@ enum SourceAppearance {
     Text(TextPanelStyle),
     Guide(GuideStyle),
     Element(Box<local::Style>),
+    Declaration(Box<declaration::Style>),
     Fixed { frozen: bool },
     Native,
 }
@@ -136,6 +141,9 @@ impl SourceAppearance {
                 .map_err(|e| e.with_prefix(&format!("{path}.guide"))),
             "text" => TextPanelStyle::read(item).map(Self::Text),
             "axis" | "ticks" => Ok(Self::Axis(Box::new(axis_recipe::Style::read(kind, item)?))),
+            "layer" | "element" if kind == "layer" || item.get("layer").is_some() => Ok(
+                Self::Declaration(Box::new(declaration::Style::read(item, kind == "element")?)),
+            ),
             "element" => local::Style::read(item).map(Box::new).map(Self::Element),
             "asset" | "frozen" => {
                 table(item, &[])?;
@@ -179,9 +187,15 @@ impl SourceAppearance {
                 {
                     ("element", local::Style::capture(el)?)
                 }
-                _ => ("native", InlineTable::new().into()),
+                _ => {
+                    return declaration::Style::capture(
+                        &crate::canvas::panel_host((**snapshot).clone(), false)?,
+                        fields,
+                    )
+                }
             },
-            Source::Panel(_) | Source::DrawnRef(_) => ("native", InlineTable::new().into()),
+            Source::Panel(panel) => return declaration::Style::capture(&panel.host, fields),
+            Source::DrawnRef(_) => ("native", InlineTable::new().into()),
             Source::Axis(axis) => axis_recipe::Style::capture(axis)?,
         };
         fields.insert(name, value);
@@ -205,6 +219,14 @@ impl SourceAppearance {
                     .map_err(|e| e.with_prefix("guide"))?;
             }
             (Self::Text(style), Source::Text(text)) => style.apply(text)?,
+            (Self::Declaration(style), Source::Panel(panel)) => {
+                style.apply(&mut std::sync::Arc::make_mut(panel).host)?;
+            }
+            (Self::Declaration(style), Source::Element(snapshot)) => {
+                let mut host = crate::canvas::panel_host((**snapshot).clone(), false)?;
+                style.apply(&mut host)?;
+                *source = super::CompositionSource::from_panel_recipe(host)?;
+            }
             (Self::Element(style), Source::Local(local)) => {
                 style.apply(std::sync::Arc::make_mut(local).root_mut())?;
             }
@@ -298,6 +320,8 @@ pub(crate) fn project_placement(item: &Item) -> Result<Value> {
             "canvas",
             crate::canvas::style::project(canvas, None, false)?,
         );
+    } else if declaration::Style::project(source, &mut style)? {
+        // Scientific root already projected.
     } else if let Some(element) = source.get("element") {
         style.insert("element", local::Style::project(element)?);
     } else if let Some(text) = source.get("text") {

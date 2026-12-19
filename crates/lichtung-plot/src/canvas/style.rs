@@ -7,7 +7,10 @@ use toml_edit::{InlineTable, Item, TableLike, Value};
 use crate::canvas::faceted::style as facets;
 use crate::recipe::guide::ContentStyle;
 use crate::{
-    builder::recipe::{overrides::local, style::PlotStyle},
+    builder::recipe::{
+        overrides::{declaration, local},
+        style::PlotStyle,
+    },
     composition::style::{FixedAppearance, PlacementStyle},
     coordinates::axis_recipe,
     operation::{self, OperationOptions},
@@ -34,7 +37,7 @@ const TEXT_PANEL_STYLE: &[grammar::Field] = &[
 ];
 
 const PANEL_ROLES: &[&str] = &[
-    "plot", "canvas", "faceted", "text", "asset", "frozen", "axis", "ticks", "guide", "element",
+    "plot", "canvas", "faceted", "text", "asset", "frozen", "axis", "ticks", "guide", "element", "layer",
 ];
 
 const ADDRESS_FIELDS: &[grammar::Field] = &[
@@ -52,7 +55,8 @@ const ROLE_FIELDS: &[grammar::Field] = &[
     grammar::custom("axis", false, axis_recipe::axis_style_schema),
     grammar::custom("ticks", false, axis_recipe::ticks_style_schema),
     grammar::optional::<GuideStyle>("guide"),
-    grammar::custom("element", false, local::style_schema),
+    grammar::custom("element", false, declaration::element_style_schema),
+    grammar::custom("layer", false, declaration::style_schema),
     grammar::custom("asset", false, crate::composition::style::fixed_schema),
     grammar::custom("frozen", false, crate::composition::style::fixed_schema),
 ];
@@ -151,6 +155,7 @@ enum PanelAppearance {
     Text(TextPanelStyle),
     Guide(GuideStyle),
     Element(Box<local::Style>),
+    Declaration(Box<declaration::Style>),
     Fixed(FixedAppearance),
 }
 
@@ -216,6 +221,12 @@ impl PanelAppearance {
                 &format!("{path}.canvas"),
                 false,
             )?)),
+            "layer" | "element" if kind == "layer" || item.get("layer").is_some() => {
+                PanelAppearance::Declaration(Box::new(declaration::Style::read(
+                    item,
+                    kind == "element",
+                )?))
+            }
             "element" => PanelAppearance::Element(Box::new(
                 local::Style::read(item).map_err(|e| e.with_prefix(&format!("{path}.element")))?,
             )),
@@ -265,6 +276,7 @@ impl PanelStyle {
                     .apply(Arc::make_mut(child))
                     .map_err(|e| e.with_prefix(&format!("{:?}.canvas", self.address)))?;
             }
+            (PanelAppearance::Declaration(style), Payload::Plot(plot)) => style.apply(plot)?,
             (PanelAppearance::Element(style), Payload::Element(source)) => {
                 style
                     .apply(Arc::make_mut(source).root_mut())
@@ -633,7 +645,7 @@ impl Canvas {
     fn capture_panel_style(payload: &Payload, fields: &mut InlineTable, path: &str) -> Result<()> {
         let (kind, appearance) = match payload {
             Payload::Plot(plot) if plot.panel_root.is_some() => {
-                return Err(invalid(format!("{path}: direct Canvas declarations cannot be exported in a portable style recipe")));
+                return declaration::Style::capture(plot, fields).map_err(|e| e.with_prefix(path));
             }
             Payload::Plot(plot) | Payload::Table(plot) => (
                 "plot",
@@ -911,6 +923,8 @@ fn project_contents(source: &dyn TableLike, style: &mut InlineTable) -> Result<(
                     project(canvas, None, false)
                         .map_err(|e| e.with_prefix(&format!("panels[{index}].canvas")))?,
                 );
+            } else if declaration::Style::project(source, &mut style)? {
+                // Scientific root already projected.
             } else if let Some(element) = source.get("element") {
                 style.insert(
                     "element",

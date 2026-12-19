@@ -13,6 +13,41 @@ pub(crate) struct ScientificPanel {
 }
 
 impl ScientificPanel {
+    fn refresh_domain(&mut self) -> Result<()> {
+        let entry = self
+            .host
+            .added_layers_spec()
+            .first()
+            .ok_or_else(|| crate::recipe::codec::invalid("missing scientific declaration"))?;
+        if let Some(layer) = entry.as_authored() {
+            if layer
+                .elements
+                .iter()
+                .any(crate::Element::has_component_layout_in_tree)
+            {
+                return Err(Error::Data(
+                    "responsive Element layout requires a local panel".into(),
+                ));
+            }
+            layer.validate_alignment()?;
+            self.domain = StandaloneDomain::authored(layer)?;
+            self.supports_axes =
+                crate::orchestrator::elements_draw::layer_uses_data_bindings(layer);
+        } else {
+            self.domain = if entry
+                .as_scientific()
+                .is_some_and(|sci| sci.source.primary_visible_spec())
+            {
+                StandaloneDomain::Provider
+            } else {
+                StandaloneDomain::Local
+            };
+            self.supports_axes = true;
+        }
+
+        Ok(())
+    }
+
     // Only for exporting a placement as standalone content again. Canvas
     // measurement and readback use the installed host directly.
     pub(crate) fn snapshot(&self) -> Result<ElementSnapshot> {
@@ -40,6 +75,16 @@ impl ScientificPanel {
 }
 
 impl CompositionSource {
+    pub(crate) fn from_panel_recipe(host: PlotDescription) -> Result<Self> {
+        let mut panel = ScientificPanel {
+            host,
+            domain: StandaloneDomain::Local,
+            supports_axes: false,
+        };
+        panel.refresh_domain()?;
+        Ok(Self(Source::Panel(std::sync::Arc::new(panel)), None))
+    }
+
     pub(super) fn install_scientific(&mut self, component: bool) -> Result<()> {
         // Reattaching a Placement preserves its original domain policy, unlike
         // converting it to a read_element snapshot (which borrows a provider).
@@ -156,7 +201,7 @@ impl Placement {
                 panel.host.set_placement_mount(true)?;
             }
         }
-        let Some(entry) = panel.host.added_layers_spec().first() else {
+        if panel.host.added_layers_spec().is_empty() {
             // Removing the declaration releases its scientific dependencies.
             // The empty mount retains its settings for replace_free_panel.
             let root = panel.host.panel_root.take();
@@ -164,32 +209,8 @@ impl Placement {
             panel.host.panel_root = root;
             panel.domain = StandaloneDomain::Local;
             return Ok(result);
-        };
-        if let Some(layer) = entry.as_authored() {
-            if layer
-                .elements
-                .iter()
-                .any(crate::Element::has_component_layout_in_tree)
-            {
-                return Err(Error::Data(
-                    "responsive Element layout requires a local panel".into(),
-                ));
-            }
-            layer.validate_alignment()?;
-            panel.domain = StandaloneDomain::authored(layer)?;
-            panel.supports_axes =
-                crate::orchestrator::elements_draw::layer_uses_data_bindings(layer);
-        } else {
-            panel.domain = if entry
-                .as_scientific()
-                .is_some_and(|sci| sci.source.primary_visible_spec())
-            {
-                StandaloneDomain::Provider
-            } else {
-                StandaloneDomain::Local
-            };
-            panel.supports_axes = true;
         }
+        panel.refresh_domain()?;
         self.validate()?;
         self.validate_external_content()?;
         Ok(result)

@@ -666,7 +666,43 @@ impl Style {
         self.apply_node(element)
     }
 
-    fn apply_node(self, element: &mut Element) -> Result<()> {
+    pub(super) fn validate_tree(&self, element: &Element) -> Result<()> {
+        nested_element(|| {
+            let children = element.get_elements().unwrap_or_default();
+            if self.role != element.role() || self.children.len() != children.len() {
+                return Err(invalid("incompatible scientific element tree"));
+            }
+            for (node, child) in self.children.iter().zip(children) {
+                node.validate_tree(child)?;
+            }
+            Ok(())
+        })
+    }
+
+    // Scientific nodes can have non-local transforms and mapped channels.
+    // Apply their paint through the same owner as an authored edit.
+    pub(super) fn apply_scientific_paint(
+        &mut self,
+        host: &mut crate::builder::PlotDescription,
+        path: &mut Vec<usize>,
+    ) -> Result<()> {
+        nested_element(|| {
+            if self.edits.is_some() {
+                return Err(invalid("use layer.element_overrides for scientific edits"));
+            }
+            for edit in self.appearance.drain(..) {
+                ops::apply_authored_element_edit(host, 0, path, &edit)?;
+            }
+            for (i, child) in self.children.iter_mut().enumerate() {
+                path.push(i);
+                child.apply_scientific_paint(host, path)?;
+                path.pop();
+            }
+            Ok(())
+        })
+    }
+
+    pub(super) fn apply_node(self, element: &mut Element) -> Result<()> {
         nested_element(|| {
             if element.role() != self.role {
                 return Err(invalid(format!(

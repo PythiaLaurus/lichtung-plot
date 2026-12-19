@@ -2039,12 +2039,13 @@ fn trained_panel_keeps_the_supplied_root_and_its_real_text_rows() -> lichtung_pl
     );
     let text = sheet.element_ref(ElementQuery::children(&root))?;
     assert_eq!(sheet.element_info(&text)?.parent(), Some(&root));
-    assert!(sheet.get_recipe().is_err());
+    sheet.get_recipe()?.style()?;
 
     let page = Canvas::free().size(480, 320).panel_at(
         sheet.read_element(&text)?,
         ("labels", LayoutRect::pixels(10., 10., 360., 220.)?),
     )?;
+    page.get_recipe()?.style()?;
     let item = page.element_ref("caption")?;
     let info = page.element_info(&item)?;
     assert_eq!(

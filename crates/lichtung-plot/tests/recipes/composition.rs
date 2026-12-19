@@ -574,6 +574,16 @@ fn local_element_callbacks_report_the_actual_child_without_running() -> lichtung
         error.contains("canvas.panels[0].element.children[1]") && error.contains("callback"),
         "{error}"
     );
+    let layer = lichtung_plot::Layer::new([group.clone()]);
+    let error = Canvas::grid(1, 1)?
+        .panel(0, 0, layer)?
+        .get_recipe()
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("canvas.panels[0].layer.elements[0].children[1]"),
+        "{error}"
+    );
     let item = Placement::at(group, (0., 0.))?;
     let error = item.get_recipe().unwrap_err().to_string();
     assert!(
@@ -627,6 +637,51 @@ fn local_element_layout_round_trips_nested_flow_and_rejects_programs() -> lichtu
     assert_eq!(
         recipe.composition()?.compose()?.encode(Format::svg())?,
         plan.compose()?.encode(Format::svg())?
+    );
+    Ok(())
+}
+
+#[test]
+fn layer_definition_maps_inputs_for_grid_and_plan() -> lichtung_plot::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("layer.toml");
+    std::fs::write(
+        &path,
+        r#"
+recipe_version="0.5.0"
+[bindings.a]
+[bindings.b]
+[definitions.track.layer]
+elements=[{kind="point"}]
+x={binding="a"}
+y={binding="b"}
+[canvas]
+rows=1
+columns=1
+panels=[{row=0,column=0,use="track"}]
+[base]
+native=true
+[[placements]]
+use="track"
+binding_map={a="b",b="a"}
+box=[40,50,260,200]
+"#,
+    )?;
+    let a = NumericValues::new("a", [0., 1., 2.]);
+    let b = NumericValues::new("b", [1., 3., 1.]);
+    let plan = Recipe::read(&path)?.composition_with([("a", &a), ("b", &b)])?;
+    let full = plan.recipe(&path)?;
+    let mut inputs = Bindings::new();
+    for binding in full.bindings() {
+        let role = binding.requirements()[0].role();
+        assert!(role.contains(".layer."), "{role}");
+        let first = (role.rsplit('.').next() == Some("x")) != role.contains("placements[0]");
+        inputs = inputs.bind(binding.name(), if first { &a } else { &b })?;
+    }
+    let replay = Recipe::read(&path)?.composition_with(&inputs)?;
+    assert_eq!(
+        plan.compose()?.encode(Format::svg())?,
+        replay.compose()?.encode(Format::svg())?
     );
     Ok(())
 }

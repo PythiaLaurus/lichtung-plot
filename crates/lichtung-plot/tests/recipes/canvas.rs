@@ -1073,3 +1073,58 @@ panels=[
     assert!(std::fs::read_to_string(&path)?.contains("1000001"));
     Ok(())
 }
+
+#[test]
+fn scientific_roots_rebind_and_style_without_changing_receiver_rows() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        elements::ElementQuery, layout::LayoutRect, output::Format, Element, Layer,
+    };
+    let x = NumericValues::new("day", [0., 1., 2.]);
+    let y = NumericValues::new("value", [3., 4., 2.]);
+    let make =
+        |x: &NumericValues, y: &NumericValues, opacity: f64| -> lichtung_plot::Result<Canvas> {
+            let layer = Layer::new([Element::point().opacity(opacity)?.name("dot")?])
+                .x(x.clone())?
+                .y(y.clone())?;
+            let grid = Canvas::grid(1, 1)?.panel(0, 0, &layer)?;
+            let snap = grid.read_element(&grid.element_ref(ElementQuery::children(
+                &grid.element_ref(ElementQuery::root())?,
+            ))?)?;
+            grid.panel_at(snap, ("copy", LayoutRect::pixels(20., 30., 180., 160.)?))?
+                .panel_placement(Placement::boxed(layer, (210., 30., 180., 160.))?)
+        };
+    let original = make(&x, &y, 0.4)?;
+    let full = original.get_recipe()?;
+    let xx = NumericValues::new("day", [2., 7., 9., 11.]);
+    let yy = NumericValues::new("value", [3., 4., 1., 2.]);
+    let expected = make(&xx, &yy, 0.4)?;
+    let RecipeFigure::Canvas(rebuilt) = full.build_with(&bind_numeric(&full, &xx, &yy)?)? else {
+        panic!("Canvas")
+    };
+    assert_eq!(
+        rebuilt.encode(Format::svg())?,
+        expected.encode(Format::svg())?
+    );
+    let root = rebuilt.element_ref(ElementQuery::root().panel((0, 0).into()))?;
+    assert!(rebuilt.read_element(&root)?.get_layer().is_some());
+    let element = rebuilt
+        .element_ref(ElementQuery::root().panel(rebuilt.free_panel_path("copy").unwrap()))?;
+    assert!(rebuilt.read_element(&element)?.get_element().is_some());
+    rebuilt.element_info(&element.row_slot(3))?;
+    assert_eq!(
+        rebuilt.get_recipe()?.bindings().len(),
+        full.bindings().len()
+    );
+    for style in [
+        original.get_recipe_with_scope(CanvasRecipeScope::Style)?,
+        full.style()?,
+    ] {
+        assert!(style.bindings().is_empty());
+        let styled = make(&xx, &yy, 0.9)?.apply_style(&style)?;
+        assert_eq!(
+            styled.encode(Format::svg())?,
+            expected.encode(Format::svg())?
+        );
+    }
+    Ok(())
+}

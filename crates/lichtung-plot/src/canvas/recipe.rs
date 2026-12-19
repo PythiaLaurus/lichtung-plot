@@ -3,7 +3,7 @@
 use toml_edit::{InlineTable, Item, Value};
 
 use crate::{
-    builder::recipe::overrides::{connector, local},
+    builder::recipe::overrides::{connector, declaration, local},
     composition::{
         recipe::{
             capture_fixed_panel, read_content, FixedOptions, SupplyContent, CONTENT_FIELDS,
@@ -423,6 +423,7 @@ impl Panels {
                 Some(SupplyContent::Faceted(_)) if matches!(rest, [PanelStep::Facet(_)]) => {
                     return Ok(())
                 }
+                Some(SupplyContent::Declaration(_)) if rest.is_empty() => return Ok(()),
                 Some(SupplyContent::Plot(_)) if matches!(rest, [] | [PanelStep::Facet(_)]) => {
                     return Ok(())
                 }
@@ -479,7 +480,9 @@ impl Panels {
                 Some(SupplyContent::Faceted(_)) if matches!(rest, [PanelStep::Facet(_)]) => {
                     return Ok(())
                 }
-                Some(SupplyContent::Plot(_)) if rest.is_empty() => return Ok(()),
+                Some(SupplyContent::Plot(_) | SupplyContent::Declaration(_)) if rest.is_empty() => {
+                    return Ok(())
+                }
                 Some(source @ SupplyContent::Bound(_)) if source.permits_plot() => {
                     // A native binding can supply the whole child grid or plot.
                     // Only the path grammar is known before that source arrives.
@@ -1241,35 +1244,6 @@ fn capture_slot(slot: &super::PanelSlot) -> InlineTable {
     panel
 }
 
-fn validate_panel_payload(
-    payload: &placement::Payload,
-    origin: Option<&crate::data::DataSourceInfo>,
-    layout: bool,
-    panel_path: &str,
-) -> Result<()> {
-    if let placement::Payload::Plot(plot) = payload {
-        if let Some(root) = &plot.panel_root {
-            if layout || origin.is_none() {
-                if plot.has_element_root() {
-                    if let Some(element) = plot
-                        .added_layers_spec()
-                        .first()
-                        .and_then(|entry| entry.as_authored())
-                        .and_then(|layer| layer.elements.first())
-                    {
-                        local::check_programs(element, &format!("{panel_path}.element"))?;
-                    }
-                }
-                return Err(invalid(format!(
-                    "{panel_path}: direct Canvas {root:?} panels cannot be exported in a portable recipe"
-                )));
-            }
-        }
-    }
-
-    Ok(())
-}
-
 fn capture_panel_payload(
     zoom: Option<(&super::zoom::recipe::SourceGroups, PanelPath)>,
     payload: &placement::Payload,
@@ -1301,6 +1275,9 @@ fn capture_panel_payload(
                     &format!("{panel_path}.native"),
                 )?,
             );
+        }
+        placement::Payload::Plot(plot) if plot.panel_root.is_some() => {
+            declaration::capture(plot, panel, context, panel_path)?;
         }
         placement::Payload::Plot(plot) | placement::Payload::Table(plot) => {
             panel.insert(
@@ -1390,12 +1367,6 @@ impl Canvas {
                         placement.capture_recipe(context, &panel_path)
                     }
                     placement::FreeItem::Layout(layout) => {
-                        validate_panel_payload(
-                            &layout.payload,
-                            owner.content_origin.as_ref(),
-                            false,
-                            &panel_path,
-                        )?;
                         let mut panel = InlineTable::new();
                         panel.insert("rect", layout.rect.encode());
                         capture_panel_payload(
@@ -1477,12 +1448,6 @@ impl Canvas {
             );
             let panel_path = format!("{path}.panels[{}]", panels.len());
             let payload = self.placements.payload(index).expect("actual panel owner");
-            validate_panel_payload(
-                payload,
-                self.placements.content_origin(index),
-                layout,
-                &panel_path,
-            )?;
             let mut panel = capture_slot(&slot);
             if let Some((width, height)) = slot.reservation() {
                 let mut reserved = InlineTable::new();

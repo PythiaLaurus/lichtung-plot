@@ -73,6 +73,7 @@ use super::{path_text, paths};
 
 pub(super) mod channels;
 pub(crate) mod connector;
+pub(crate) mod declaration;
 pub(crate) mod local;
 
 choice!(BracketShape { Curly => "curly", Square => "square" });
@@ -4660,6 +4661,10 @@ fn element_schema_for(ctx: &mut Schema, local: bool) -> serde_json::Value {
 }
 
 pub(super) fn added_layers_schema(ctx: &mut Schema) -> serde_json::Value {
+    grammar::array(grammar::one_of(layer_variants(ctx)))
+}
+
+fn layer_variants(ctx: &mut Schema) -> [serde_json::Value; 2] {
     let domain_use = grammar::choices(&["include", "ignore", "x_only", "y_only"]);
     let scoped_ref = crate::recipe::resolve::DataReference::schema(ctx);
     let vec_ref = crate::recipe::resolve::DataReference::vector_schema(ctx);
@@ -4772,7 +4777,7 @@ pub(super) fn added_layers_schema(ctx: &mut Schema) -> serde_json::Value {
         ],
         &["slot", "elements"],
     );
-    grammar::array(grammar::one_of([sci, authored]))
+    [sci, authored]
 }
 
 impl TryEncode for LayerKey {

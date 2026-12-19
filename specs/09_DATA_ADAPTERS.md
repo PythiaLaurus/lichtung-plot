@@ -2679,6 +2679,16 @@ fail export at their declaration. Full capture keeps sparse `edits` and
 `row_edits` (`row_slot`, `properties`) on their owning elements. A supplied
 `native={binding="model"}` retains the whole-object binding across capture.
 
+A direct scientific `layer` uses the authored `added_layers` fields without
+an attachment `slot`. A scientific `element.layer` has exactly one root
+in `elements`; its bindings belong to that Element. Neither form exposes
+the private training host as a Plot. Use the same content fields for a
+grid cell, rect, Placement or definition. The declaration retains
+`source_rows`, typed coordinates, `from_read_element` and sparse
+`element_overrides`. Placement projection and axis references remain
+on the use site. Style matches ordered element roles and retains the
+receiver's data, projection, geometry and text.
+
 Canvas Style matches the actual `element.role` at each ordered group child.
 It transfers paint, compositing and text appearance, preserving the receiving
 geometry, local transforms, clips, text content, row selections, responsive
