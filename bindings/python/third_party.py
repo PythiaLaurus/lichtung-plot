@@ -392,6 +392,24 @@ def generate(project: Path, cargo_about: str) -> dict[str, bytes]:
             f"  Notice text SHA256: {', '.join(sorted(references[key]))}",
             "",
         ])
+    units = workspace / "crates/lichtung-plot/src/units"
+    definitions = json.loads((units / "definitions.json").read_bytes())
+    if definitions["pint"] != "0.26.2":
+        raise ValueError("review the unit definition sources")
+    lines.extend([
+        "Unit definitions derived from Pint 0.26.2 (BSD-3-Clause).",
+        "https://pypi.org/project/Pint/0.26.2/",
+    ])
+    for filename, expected in (
+        ("LICENSE", "46e43fb463fe2e0e28b32c900bbbdb6f376959df3936e1c134566860a55b2112"),
+        ("AUTHORS", "f4a11fb914899773f93c50af710b242880d37dd3d232d4b79914800c5910d391"),
+    ):
+        data = (units / "pint-0.26.2" / filename).read_bytes()
+        source = definitions["resources"][f"pint-0.26.2.dist-info/licenses/{filename}"]
+        if digest(data) != expected or source != {"bytes": len(data), "sha256": expected}:
+            raise ValueError(f"review Pint 0.26.2 {filename}")
+        add(data, f"Pint 0.26.2 / {filename}", [])
+        lines.append(f"  {filename} SHA256: {expected}")
     cvd = workspace / "crates/lichtung-plot/src/theme/cvd"
     license_text = (cvd / "LICENSE-MIT").read_bytes().replace(b"\r\n", b"\n")
     if digest(license_text) != "f67884433d4d8a3196895ad084abca8456081975842da71a9bb01e7cd5d5c514":

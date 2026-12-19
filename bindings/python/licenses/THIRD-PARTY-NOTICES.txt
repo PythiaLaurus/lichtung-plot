@@ -5,7 +5,7 @@ Cargo manifests SHA256: 46c1f29018d2d41ba64903316abf4b4c78d6f36fd99d8cf41db735bd
 Rust toolchain: 1.96.0
 Rust library notice SHA256: 78c163fcec50e64bfd85fedb850c273595602fafa2b41f30f75d4e410b80ee83
 Notice policy SHA256: cb1fc2fe073f50cbf49009da2fe895b7907b5766fad5fc13f4def5b2458e052e
-Notice generator SHA256: 2f9ffae7793131952f61f3c4f46d2b6ee16812aee579887242a473fe3f93e8cd
+Notice generator SHA256: c120ff9d72fdbbf9b6c5a79deef6c56d8e41c20e9f19da040afc62f15255bace
 
 This is a conservative union for the Python and independent CLI distributions
 on the three targets in about.toml, including
@@ -1953,6 +1953,10 @@ zune-jpeg 0.5.15
   Harvested license families: Zlib
   Notice text SHA256: c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4, d201d14804d3bcd3b944147173175e4abfbd838b7c8069b6bd3452496bf13e6c, d30047bca3b516639339a3c279bb84c3483124fb5a9dafe3c75056a85090e745
 
+Unit definitions derived from Pint 0.26.2 (BSD-3-Clause).
+https://pypi.org/project/Pint/0.26.2/
+  LICENSE SHA256: 46e43fb463fe2e0e28b32c900bbbdb6f376959df3936e1c134566860a55b2112
+  AUTHORS SHA256: f4a11fb914899773f93c50af710b242880d37dd3d232d4b79914800c5910d391
 Machado, Oliveira & Fernandes (2009), doi:10.1109/TVCG.2009.113.
 Matrices from https://github.com/njsmith/colorspacious/blob/v1.1.2/colorspacious/cvd.py
 Copyright (C) 2015 Nathaniel Smith <njs@pobox.com>.
@@ -10619,6 +10623,44 @@ native/vendor/libaom-3.14.1/aom/aom.h
 /*!\file
  * \brief Provides controls common to both the AOM encoder and decoder.
  */
+===== END NOTICE TEXT =====
+
+===== NOTICE TEXT 46e43fb463fe2e0e28b32c900bbbdb6f376959df3936e1c134566860a55b2112 =====
+Pint 0.26.2 / LICENSE
+
+Copyright (c) 2012 by Hernan E. Grecco and contributors.  See AUTHORS
+for more details.
+
+Some rights reserved.
+
+Redistribution and use in source and binary forms of the software as well
+as documentation, with or without modification, are permitted provided
+that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright
+  notice, this list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above
+  copyright notice, this list of conditions and the following
+  disclaimer in the documentation and/or other materials provided
+  with the distribution.
+
+* The names of the contributors may not be used to endorse or
+  promote products derived from this software without specific
+  prior written permission.
+
+THIS SOFTWARE AND DOCUMENTATION IS PROVIDED BY THE COPYRIGHT HOLDERS AND
+CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT
+NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER
+OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE AND DOCUMENTATION, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
+DAMAGE.
 ===== END NOTICE TEXT =====
 
 ===== NOTICE TEXT 46f8880447fbc2068a648c966bde34e9a571515a9dba303e467a096aa05db871 =====
@@ -30254,6 +30296,70 @@ svgtypes 0.16.1 / AUTHORS
 # To see the full list of contributors, see the revision history in
 # source control.
 Yevhenii Reizner
+===== END NOTICE TEXT =====
+
+===== NOTICE TEXT f4a11fb914899773f93c50af710b242880d37dd3d232d4b79914800c5910d391 =====
+Pint 0.26.2 / AUTHORS
+
+Pint was originally written by Hernan E. Grecco <hernan.grecco@gmail.com>.
+
+and is currently maintained, listed alphabetically, by:
+
+* Jules Chéron <me@julescheron.com>
+* Hernan E. Grecco <hernan.grecco@gmail.com>
+* Andrew Savage <andrewgsavage@gmail.com>.
+
+Other contributors, listed alphabetically, are:
+
+* Aaron Coleman
+* Alexander Böhn <fish2000@gmail.com>
+* Ana Krivokapic <akrivokapic1@gmail.com>
+* Andrea Zonca <code@andreazonca.com>
+* Brend Wanders <b.wanders@utwente.nl>
+* choloepus
+* coutinho <coutinho@esrf.fr>
+* Clément Pit-Claudel <clement.pitclaudel@live.com>
+* Daniel Sokolowski <daniel.sokolowski@danols.com>
+* Dave Brooks <dave@bcs.co.nz>
+* David Linke
+* Ed Schofield <ed@pythoncharmers.com>
+* Eduard Bopp <eduard.bopp@aepsil0n.de>
+* Eli <elifab@gmail.com>
+* Felix Hummel <felix@felixhummel.de>
+* Francisco Couzo <franciscouzo@gmail.com>
+* Giel van Schijndel <me@mortis.eu>
+* Guido Imperiale <crusaderky@gmail.com>
+* Ignacio Fdez. Galván <jellby@yahoo.com>
+* James Rowe <jnrowe@gmail.com>
+* Jim Turner <jturner314@gmail.com>
+* Joel B. Mohler <joel@kiwistrawberry.us>
+* John David Reaver <jdreaver@adlerhorst.com>
+* Jonas Olson <jolson@kth.se>
+* Jules Chéron <me@julescheron.com>
+* Kaido Kert <kaidokert@gmail.com>
+* Kenneth D. Mankoff <mankoff@gmail.com>
+* Kevin Davies <kdavies4@gmail.com>
+* Luke Campbell <luke.s.campbell@gmail.com>
+* Lorenz Sieben <sieben@gea.mpg.de>
+* Matthieu Dartiailh <marul@laposte.net>
+* Nate Bogdanowicz <natezb@gmail.com>
+* Peter Grayson <jpgrayson@gmail.com>
+* Richard Barnes <rbarnes@umn.edu>
+* Robert Booth <rob@ishigoya.com>
+* Ryan Dwyer <ryanpdwyer@gmail.com>
+* Ryan Kingsbury <RyanSKingsbury@alumni.unc.edu>
+* Ryan May
+* Sebastian Kosmeier
+* Sigvald Marholm <sigvald@marebakken.com>
+* Sundar Raman <cybertoast@gmail.com>
+* Tiago Coutinho <coutinho@esrf.fr>
+* Thomas Kluyver <takowl@gmail.com>
+* Tom Nicholas <tomnicholas1@gmail.com>
+* Tom Ritchford <tom@swirly.com>
+* Virgil Dupras <virgil.dupras@savoirfairelinux.com>
+* Zebedee Nicholls <zebedee.nicholls@climate-energy-college.org>
+
+(If you think that your name belongs here, please let the maintainer know)
 ===== END NOTICE TEXT =====
 
 ===== NOTICE TEXT f5800c9349cc9605f8db68c17cff6fe4ae58e996eb9020658036ee3afd244562 =====
