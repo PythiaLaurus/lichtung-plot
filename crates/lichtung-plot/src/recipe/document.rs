@@ -647,6 +647,9 @@ fn rebase_element_assets(item: &mut Item, base: &Path) -> Result<()> {
     let Some(fields) = item.as_table_like_mut() else {
         return Ok(());
     };
+    if let Some(layer) = fields.get_mut("layer") {
+        rebase_layer_assets(layer, base)?;
+    }
     if fields.get("kind").and_then(Item::as_str) == Some("image_asset") {
         if let Some(asset) = fields.get_mut("asset") {
             rebase_asset_string(asset, base)?;
@@ -680,7 +683,10 @@ fn rebase_plot_assets(item: &mut Item, base: &Path) -> Result<()> {
         for i in 0..array_count(items)? {
             crate::operation::check()?;
             let rail = &mut items[i];
-            if let Some(placement) = rail.get_mut("placement") {
+            if let Some(placement) = rail
+                .as_table_like_mut()
+                .and_then(|r| r.get_mut("placement"))
+            {
                 rebase_content_assets(placement, base)?;
             } else {
                 rebase_content_assets(rail, base)?;
@@ -693,22 +699,25 @@ fn rebase_plot_assets(item: &mut Item, base: &Path) -> Result<()> {
     if let Some(layers) = fields.get_mut("added_layers") {
         if let Ok(len) = array_count(layers) {
             for index in 0..len {
-                if let Some(layer) = layers.get_mut(index).and_then(Item::as_table_like_mut) {
-                    if let Some(elements) = layer.get_mut("elements") {
-                        if let Ok(elen) = array_count(elements) {
-                            for eidx in 0..elen {
-                                if let Some(el) = elements.get_mut(eidx) {
-                                    rebase_element_assets(el, base)?;
-                                }
-                            }
-                        }
-                    }
-                    if let Some(sub_plot) = layer.get_mut("plot") {
-                        rebase_plot_assets(sub_plot, base)?;
-                    }
-                }
+                rebase_layer_assets(&mut layers[index], base)?;
             }
         }
+    }
+    Ok(())
+}
+
+fn rebase_layer_assets(item: &mut Item, base: &Path) -> Result<()> {
+    let Some(layer) = item.as_table_like_mut() else {
+        return Ok(());
+    };
+    if let Some(elements) = layer.get_mut("elements") {
+        for index in 0..array_count(elements)? {
+            crate::operation::check()?;
+            rebase_element_assets(&mut elements[index], base)?;
+        }
+    }
+    if let Some(sub_plot) = layer.get_mut("plot") {
+        rebase_plot_assets(sub_plot, base)?;
     }
     Ok(())
 }
@@ -722,6 +731,9 @@ fn rebase_content_assets(item: &mut Item, base: &Path) -> Result<()> {
     }
     if let Some(element) = fields.get_mut("element") {
         rebase_element_assets(element, base)?;
+    }
+    if let Some(layer) = fields.get_mut("layer") {
+        rebase_layer_assets(layer, base)?;
     }
     if let Some(plot) = fields.get_mut("plot") {
         rebase_plot_assets(plot, base)?;
@@ -761,7 +773,11 @@ fn rebase_graphic_assets(item: &mut Item, base: &Path, in_runs: bool) -> Result<
     crate::operation::check()?;
     if let Some(fields) = item.as_table_like_mut() {
         if in_runs {
-            if let Some(asset) = fields.get_mut("formula").and_then(|f| f.get_mut("asset")) {
+            if let Some(asset) = fields
+                .get_mut("formula")
+                .and_then(Item::as_table_like_mut)
+                .and_then(|f| f.get_mut("asset"))
+            {
                 rebase_asset_string(asset, base)?;
                 return Ok(());
             }
@@ -812,9 +828,12 @@ fn rebase_document_assets(document: &mut DocumentMut, base: &Path) -> Result<()>
         .and_then(Item::as_table_like_mut)
     {
         for (_, node) in sources.iter_mut() {
-            if let Some(source) = node.get_mut("base") {
+            if let Some(source) = node.as_table_like_mut().and_then(|n| n.get_mut("base")) {
                 rebase_content_assets(source, base)?;
-                if let Some(placements) = node.get_mut("placements") {
+                if let Some(placements) = node
+                    .as_table_like_mut()
+                    .and_then(|n| n.get_mut("placements"))
+                {
                     rebase_placement_assets(placements, base)?;
                 }
             } else {
