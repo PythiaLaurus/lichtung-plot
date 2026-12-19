@@ -356,6 +356,42 @@ the complete `category_order` you supplied. Reversal and label selection
 leave these tick indices intact. Selection accepts the same `every`, `offset`
 and `endpoints` options as `plot.x_category_labels()`.
 
+### Scientific units on plot axes
+
+Use `x_unit` or `y_unit` to declare what the original numbers measure.
+Choose a target to convert measurements on the same axis. Bare limits
+capture the current fixed target or, without one, the source unit.
+
+```python
+from lichtung_plot import line
+from lichtung_plot.data import DataRole
+from lichtung_plot.units import Quantity, Unit, UnitRegistry, UnitTarget
+
+plot = line(x=[0., 1.], y=[10., 20.]).x_unit("s").y_unit("mm")
+plot.y_limits(0, 20).y_target_unit("cm")  # displays 0–2 cm
+assert plot.get_y_target_unit().fixed_unit == Unit("cm")
+assert plot.get_y_physical_limits()[1] == (20, Unit("mm"))
+assert plot.data(DataRole.Y).numeric().unit.expression == "mm"
+plot.overlay(line(x=[0., 1.], y=[1., 2.]).x_unit("s").y_unit("cm"))
+```
+
+Calling `y_limits(0, 20)` after selecting cm would set a 0–20 cm window.
+Use `y_limits(Quantity(0, "mm"), Quantity(20, "mm"))` to make the window
+independent of call order. `UnitTarget.automatic()` uses the training domain;
+`domain="visible"` selects the visible range. Passing `None` to a target
+setter restores inference. Clearing a source declaration preserves units
+attached to the original column. Read the effective unit and explicit limits
+from the rendered panel’s `LayoutNode.y_unit` and `y_physical_limits`.
+Use `NumericValues.converted("cm")` to produce a separate column with its
+original validity mask and source positions.
+
+`UnitRegistry.standard().define("lab_step", Quantity(0.5, "mm"))` returns
+a new scope. Pass its `parse("lab_step")` result directly to the plot to
+retain the definition. For scalar conversions use `Quantity(20, "°C").to("°F")`;
+for repeated conversions use `Unit("°C").converter_to("°F")`. The converter's
+`convert` method accepts exact Python integers as well as floats. Use
+`Unit("°C").delta()` for temperature differences.
+
 ### Numeric and temporal rulers
 
 Pass `values=` for automatic limits, `window=` for an
