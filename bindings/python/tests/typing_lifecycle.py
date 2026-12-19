@@ -22,7 +22,7 @@ from lichtung_plot.guides import (
     LegendRef, LegendSymbol,
 )
 from lichtung_plot.operation import CancelToken
-from lichtung_plot.output import PixelBuffer
+from lichtung_plot.output import PathVerb, PixelBuffer, PublicationItem, PublicationPage
 from lichtung_plot.scales import AlphaMapping, ColorDomain, ContinuousColorScale, ScaleChannel, ScaleRef
 from lichtung_plot.plots import Bar, Heatmap, HeatmapNullRowAnnotation, Line, Raincloud, Scatter, Table, Waterfall, WaterfallLabels
 from lichtung_plot.style import ArrowStyle, Paint, Stroke
@@ -1322,3 +1322,19 @@ def layout_policy_contract() -> None:
     assert_type(collection.kind, AxisCollectionKind)
     assert_type(collection.owner, PanelPath)
     assert_type(collection.members, tuple[PanelPath, ...])
+
+
+def publication_page_contract(output: Output) -> None:
+    page = output.publication_page()
+    assert_type(page, PublicationPage)
+    assert_type(page.items, tuple[PublicationItem, ...])
+    for item in page.items:
+        if item.kind == "fill":
+            assert_type(item.paint.opaque_srgb8, tuple[int, int, int] | None)
+            assert_type(item.path.verbs(), tuple[PathVerb, ...])
+            item.rule = "evenodd"  # type: ignore[misc]
+        elif item.kind == "glyph_run":
+            assert_type(item.font.embedding_bytes, bytes | None)
+            assert_type(item.glyphs[0].cluster, int)
+        elif item.kind == "image":
+            assert_type(item.image.decode_srgba8(), tuple[int, int, bytes])

@@ -1,5 +1,6 @@
 //! Frozen outputs publish through the renderer without retaining Python owners.
 
+pub(crate) mod page;
 pub(crate) mod pixels;
 pub(crate) mod region;
 
@@ -133,6 +134,15 @@ impl PyOutput {
 
 #[pymethods]
 impl PyOutput {
+    /// Read this frozen page without repeating layout, shaping or formatting.
+    fn publication_page(&self, py: Python<'_>) -> PyResult<page::PyPublicationPage> {
+        let output = self.native.clone();
+        let page = py
+            .detach(|| output.publication_page())
+            .map_err(crate::native_error)?;
+        Ok(page::PyPublicationPage::from_native(&page))
+    }
+
     #[pyo3(signature=(path, format, **kwargs))]
     fn save_with(
         slf: &Bound<'_, Self>,
@@ -414,6 +424,7 @@ impl PyOutput {
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyPhysicalSize>()?;
     module.add_class::<PyOutput>()?;
+    page::register(module)?;
     module.add_class::<region::PyExportRegion>()?;
     pixels::register(module)
 }
