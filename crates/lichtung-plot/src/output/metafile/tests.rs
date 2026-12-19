@@ -107,6 +107,76 @@ fn classic_emf_frame_geometric_pens_curves_and_glyphs() -> Result<()> {
 }
 
 #[test]
+fn emf_miter_limits_are_integers_for_closed_and_open_strokes() -> Result<()> {
+    let px = Transform2D::figure_px();
+    let border = Element::rect(8., 8., 368., 272.)?
+        .transform(px.clone())
+        .no_fill()
+        .stroke(Stroke::new(Color::rgb(20, 20, 20), 2.)?);
+    let line = Path2D::from_points([(240., 210.), (300., 248.), (350., 200.)], false)?;
+    let line = Element::path(line)
+        .transform(px)
+        .no_fill()
+        .stroke(Stroke::new(Color::rgb(0, 114, 178), 3.)?.miter_limit(7.)?);
+    let out = Drawing::new()
+        .size(384, 288)
+        .add(border)?
+        .add(line)?
+        .render()?;
+    let Metafile::Emf(file) = strict(&out.encode(Format::emf().graphics(Graphics::VectorOnly))?)
+    else {
+        panic!()
+    };
+    let mut limit = None;
+    let mut strokes = Vec::new();
+    for record in file.records {
+        match record.parse_data().unwrap() {
+            Emr::SetMiterLimit(m) => limit = Some(m.miter_limit),
+            Emr::StrokePath(_) => strokes.push(("path", limit)),
+            Emr::Polyline(_) => strokes.push(("polyline", limit)),
+            _ => {}
+        }
+    }
+    assert_eq!(strokes, [("path", Some(4)), ("polyline", Some(7))]);
+    Ok(())
+}
+
+#[test]
+fn emf_outlines_fractional_and_extreme_miter_limits() -> Result<()> {
+    for limit in [1.5, 10_000_000.] {
+        let pen = Stroke::new(Color::rgb(20, 20, 20), 2.)?.miter_limit(limit)?;
+        let out = Drawing::new()
+            .size(64, 48)
+            .add(
+                Element::rect(8., 8., 48., 32.)?
+                    .transform(Transform2D::figure_px())
+                    .no_fill()
+                    .stroke(pen),
+            )?
+            .render()?;
+        let data = out.encode(
+            Format::emf()
+                .graphics(Graphics::VectorOnly)
+                .transparent(true),
+        )?;
+        let Metafile::Emf(file) = strict(&data) else {
+            panic!()
+        };
+        let records = file
+            .records
+            .iter()
+            .map(|r| r.parse_data().unwrap())
+            .collect::<Vec<_>>();
+        assert!(!records.iter().any(|r| matches!(
+            r,
+            Emr::SetMiterLimit(_) | Emr::ExtCreatePen(_) | Emr::StretchDiBits(_)
+        )));
+        assert!(records.iter().any(|r| matches!(r, Emr::FillPath(_))));
+    }
+    Ok(())
+}
+
+#[test]
 fn placeable_wmf_has_real_null_pen_and_compound_outlines() -> Result<()> {
     let out = sheet()?;
     let data = out.encode(WmfOptions::default().graphics(Graphics::VectorOnly))?;

@@ -277,17 +277,26 @@ impl Device for Emf {
             LineJoin::Miter => 0x2000,
         };
         let pen_style = 0x0001_0000 | cap | join | if style_entries.is_empty() { 0 } else { 7 };
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "GDI miter limits are binary32; check for overflow before writing"
-        )]
-        let limit = style.miter_limit.max(1.) as f32;
-        if !limit.is_finite() {
-            return Err(failure("EMF miter limit exceeds binary32"));
+        let mut margin = style.width * scale;
+        if style.join == LineJoin::Miter {
+            // MS-EMF §2.3.11.21 stores an unsigned integer. GDI+ interprets
+            // FLOAT bits as a huge limit and can drop the entire stroke.
+            // Keep a conservative ceiling for zoomed playback and outline
+            // fractional limits instead of changing the join by rounding.
+            let limit = style.miter_limit;
+            if limit.fract() != 0. || !(1. ..=f64::from(u16::MAX)).contains(&limit) {
+                return Ok(false);
+            }
+            margin *= (limit / 2.).max(1.);
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "checked positive integral limit"
+            )]
+            self.push(&Record::SetMiterLimit(EmrSetMiterLimit {
+                miter_limit: limit as u32,
+            }))?;
         }
-        self.push(&Record::SetMiterLimit(EmrSetMiterLimit {
-            miter_limit: limit.to_bits(),
-        }))?;
         self.push(&Record::ExtCreatePen(EmrExtCreatePen {
             object_index: 1,
             bitmap_info_offset: 0,
@@ -304,7 +313,6 @@ impl Device for Emf {
         }))?;
         self.select(1)?;
         let path = map * path;
-        let margin = style.width * scale * style.miter_limit.max(2.) / 2.;
         let bounds = rect(path.bounding_box().inflate(margin, margin))?;
         self.stroke_geometry(&path, bounds)?;
         self.release(NULL_PEN)?;
