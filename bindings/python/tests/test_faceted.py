@@ -323,3 +323,40 @@ def test_series_style_file_and_projection_keep_receiver_and_reject_late_mismatch
         assert bad.get_theme() is None
     with pytest.raises(lp.DataError):
         source.get_recipe(scope="layout")
+
+
+def test_canvas_series_style_releases_replaced_guides_but_keeps_locator():
+    from lichtung_plot.coordinates import TickGeneration
+    from lichtung_plot.guides import LegendGroup
+    from lichtung_plot.scales import ColorDomain, ContinuousColorScale
+
+    def page(formatter=None, locator=None):
+        scale = ContinuousColorScale.sequential(domain=ColorDomain(0., 1.))
+        fmt = lp.NumericFormat.value_function(formatter) if formatter else lp.NumericFormat()
+        group = LegendGroup.colorbar(scale, format=fmt)
+        child = scatter().component(group, side="top").legend_content(append=group)
+        if locator:
+            child.x_tick_generation(TickGeneration.function(locator))
+        series = lp.facet_series([("A", child), ("B", line())], layout=FacetLayout.row())
+        return lp.Canvas.grid(1, 1).panel(0, 0, series).name_panel(0, 0, "r")
+
+    def format_value(ctx):
+        return ctx.format_builtin()
+
+    def locate(ctx):
+        return [0., 1., 2.]
+
+    replaced, retained = weakref.ref(format_value), weakref.ref(locate)
+    canvas = page(format_value, locate)
+    saved = canvas.copy()
+    del format_value, locate
+    canvas.apply_style(page().get_recipe(scope="style"))
+    gc.collect()
+    assert replaced() is not None
+    del saved
+    gc.collect()
+    assert retained() is not None
+    assert replaced() is None
+    del canvas
+    gc.collect()
+    assert retained() is None

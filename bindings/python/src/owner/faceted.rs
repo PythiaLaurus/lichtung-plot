@@ -404,8 +404,19 @@ impl PyFacetedOwner {
     pub(super) fn snapshot_embed(&self, py: Python<'_>) -> PyResult<(Arc<Faceted>, RootCapture)> {
         let native = self.current_native()?;
         let mut capture = RootCapture::plain(Vec::new(), Vec::new());
+        // Keep each plot's guide slots addressable by its original facet key.
+        // Flattening them into one callback list loses the scope needed by style edits.
+        capture
+            .bindings
+            .try_reserve(self.panels.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
         for (panel, entry) in &self.panels {
-            let child = entry.roots.capture_for_canvas(py)?;
+            let mut roots = PlotRoots::default();
+            entry.roots.clone_into(py, &mut roots)?;
+            let child = super::canvas::PanelBinding::capture(py, roots, entry.inputs.detached(py))?;
+            for (relative, binding) in child.bindings {
+                capture.bindings.push((panel.prefixed(&relative), binding));
+            }
             capture
                 .scoped
                 .try_reserve(child.scoped.len())
