@@ -424,6 +424,7 @@ pub(crate) enum PlotComponentKind {
     },
     Fixed {
         declaration: Box<crate::composition::PlotFixedSource>,
+        origin: Option<crate::data::DataSourceInfo>,
         options: Option<crate::layout::ComponentOptions>,
     },
     Text {
@@ -915,7 +916,8 @@ macro_rules! fixed_component {
             fn try_from(value: $ty) -> crate::Result<Self> {
                 Ok(Self {
                     target: None,
-kind: PlotComponentKind::Fixed {
+                    kind: PlotComponentKind::Fixed {
+                        origin: None,
                         declaration: Box::new(crate::composition::PlotFixedSource::$variant(value)),
                         options: None,
                     },
@@ -1289,6 +1291,7 @@ impl TryFrom<PlotComponentRef<'_>> for PlotComponent {
                 Ok(Self {
                     target: value.target.cloned(),
                     kind: PlotComponentKind::Fixed {
+                        origin: declaration.origin.clone(),
                         declaration: Box::new(declaration.source.clone()),
                         options: Some(options),
                     },
@@ -1390,6 +1393,7 @@ impl std::fmt::Debug for PlotTableComponent {
 
 #[derive(Clone)]
 pub(crate) struct PlotFixedComponent {
+    pub(crate) origin: Option<crate::data::DataSourceInfo>,
     pub(crate) target: Option<PanelTarget>,
     pub(crate) source: crate::composition::PlotFixedSource,
     pub(crate) side: crate::coordinates::AxisSide,

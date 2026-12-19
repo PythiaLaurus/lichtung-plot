@@ -635,7 +635,6 @@ impl Canvas {
                 regions::capture(edits, plot, None, &path, &mut panel)?;
             }
             let plot_path = format!("{path}.plot");
-            plot.validate_recipe_components(&plot_path)?;
             let value = context
                 .owner(&format!("facet_{ordinal}"), |context| {
                     child.capture_recipe(context, &plot_path)

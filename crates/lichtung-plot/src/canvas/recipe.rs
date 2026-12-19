@@ -1265,7 +1265,6 @@ fn validate_panel_payload(
                 )));
             }
         }
-        plot.validate_recipe_components(panel_path)?;
     }
 
     Ok(())

@@ -26,7 +26,7 @@ pub struct ComposeOptions {
 /// One completed, immutable composition, retaining its first coordinate frame.
 #[derive(Debug, Clone)]
 pub struct Composite {
-    output: Output,
+    pub(super) output: Output,
 }
 
 #[derive(Clone)]
@@ -556,12 +556,19 @@ fn prepare_scene<'a>(
 
 impl From<Composite> for CompositionSource {
     fn from(composite: Composite) -> Self {
-        composite.output.into()
+        Self(
+            super::DeclaredContent::Fixed(FixedSource::Frozen {
+                output: composite.output,
+                composite: true,
+                local_origin: (0., 0.),
+            }),
+            None,
+        )
     }
 }
 impl From<&Composite> for CompositionSource {
     fn from(composite: &Composite) -> Self {
-        composite.output().into()
+        composite.clone().into()
     }
 }
 

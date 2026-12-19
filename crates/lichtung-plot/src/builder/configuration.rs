@@ -1728,8 +1728,9 @@ impl<K: crate::kind::Marker> Plot<K> {
             }
             PlotComponentKind::Fixed {
                 declaration,
+                origin,
                 options: Some(options),
-            } => self.attach_fixed_rail(*declaration, options, target),
+            } => self.attach_fixed_rail(*declaration, origin, options, target),
             PlotComponentKind::Fixed { options: None, .. } => Err(missing_side("Fixed")),
             PlotComponentKind::Text {
                 declaration,
@@ -1916,6 +1917,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     fn attach_fixed_rail(
         mut self,
         declaration: crate::composition::PlotFixedSource,
+        origin: Option<crate::data::DataSourceInfo>,
         options: crate::layout::ComponentOptions,
         target: Option<PanelTarget>,
     ) -> crate::Result<Self> {
@@ -1925,6 +1927,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         payload
             .fixed_components
             .push(super::description::PlotFixedComponent {
+                origin,
                 source: declaration,
                 target,
                 side: options.get_side(),

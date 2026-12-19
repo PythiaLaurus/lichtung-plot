@@ -116,6 +116,8 @@ pub(crate) enum FixedSource {
     Image(ImageAsset),
     Frozen {
         output: Output,
+        // Preserve the type of the caller's frozen binding on Plot readback.
+        composite: bool,
         /// Original local CSS point displayed at the frozen viewport's top-left.
         local_origin: (f64, f64),
     },
@@ -154,6 +156,7 @@ impl FixedSource {
     pub(crate) fn frozen(output: Output) -> Self {
         Self::Frozen {
             output,
+            composite: false,
             local_origin: (0.0, 0.0),
         }
     }
@@ -161,6 +164,7 @@ impl FixedSource {
     pub(crate) fn frozen_with_local_origin(output: Output, local_origin: (f64, f64)) -> Self {
         Self::Frozen {
             output,
+            composite: false,
             local_origin,
         }
     }

@@ -774,7 +774,6 @@ impl PlotStyle {
 
 impl PlotDescription {
     pub(crate) fn capture_style(&self, root: bool) -> Result<Value> {
-        self.validate_recipe_components("style")?;
         let mut fields = InlineTable::new();
         fields.insert("scope", "style".into());
         fields.insert("kind", self.kind().name().into());

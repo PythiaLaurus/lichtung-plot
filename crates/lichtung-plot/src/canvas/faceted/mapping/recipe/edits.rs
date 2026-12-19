@@ -394,7 +394,6 @@ pub(super) fn capture(
                 });
                 child.payload_mut().element_overrides.clear();
                 let role = format!("{path}.plot");
-                child.validate_recipe_components(&role)?;
                 edit.insert(
                     "plot",
                     ctx.owner(&format!("facet_{ordinal}"), |ctx| {

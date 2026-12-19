@@ -27,6 +27,7 @@ use crate::{
     Result,
 };
 
+mod fixed;
 mod guides;
 
 use super::{
@@ -63,6 +64,13 @@ const FULL: &[grammar::Field] = &[
     grammar::custom("grid_lines", false, |ctx| grammar::record(ctx, GRID)),
     grammar::custom("plot", false, |ctx| table_schema(super::schema(ctx))),
     grammar::optional::<PanelProse>("text"),
+    grammar::custom("asset", false, placement::asset_schema),
+    grammar::custom(
+        "frozen",
+        false,
+        crate::recipe::resolve::DataReference::content_schema,
+    ),
+    grammar::custom("drawn", false, placement::drawn_source_schema),
     grammar::custom("element", false, local::schema),
     grammar::custom("placement", false, plot_placement_schema),
     grammar::custom("axis", false, axis_recipe::axis_schema),
@@ -77,6 +85,8 @@ const STYLE: &[grammar::Field] = &[
     grammar::custom("grid_lines", false, |ctx| grammar::record(ctx, GRID_STYLE)),
     grammar::custom("plot", false, |ctx| table_schema(style::schema(ctx, false))),
     grammar::custom("text", false, crate::canvas::style::text_panel_schema),
+    grammar::custom("asset", false, |_| grammar::object([], &[])),
+    grammar::custom("frozen", false, |_| grammar::object([], &[])),
     grammar::custom("element", false, local::style_schema),
     grammar::custom("placement", false, appearance::schema),
     grammar::custom("axis", false, axis_recipe::axis_style_schema),
@@ -124,9 +134,13 @@ const KEYS: &[&str] = &[
     "guide",
     "element",
     "placement",
+    "asset",
+    "frozen",
+    "drawn",
 ];
 
 enum Content {
+    Fixed(Box<placement::SupplyContent>),
     Element(Box<local::Blueprint>),
     Placement(placement::SupplyPlacement),
     Grid(Band, Box<axis_recipe::Blueprint>),
@@ -137,6 +151,7 @@ enum Content {
 }
 
 enum Edit {
+    Fixed { image: bool },
     Element(Box<local::Style>),
     Placement(Box<appearance::PlacementStyle>),
     Grid(Band, bool),
@@ -216,6 +231,9 @@ pub(super) fn read(
         };
         let selection = ComponentSelection { rail, target };
         let content = match key {
+            "asset" | "frozen" | "drawn" => Content::Fixed(Box::new(placement::read_content(
+                fields, path, fallback, inputs,
+            )?)),
             "element" => Content::Element(Box::new(local::Blueprint::read(
                 item,
                 &format!("{path}.element"),
@@ -287,6 +305,9 @@ impl Component {
             let plot = Plot::<crate::kind::Any>::from_recipe_description(host);
             let selection = self.selection;
             match self.content {
+                Content::Fixed(source) => {
+                    plot.component_with(source.build_fixed_rail(resolver)?, selection)
+                }
                 Content::Element(source) => plot.component_with(source.build(resolver)?, selection),
                 Content::Placement(source) => {
                     let item = nested(|| resolver.with_nested_plot(|r| source.build(r)))?;
@@ -447,8 +468,10 @@ fn capture_entry(
             row.insert("text", value);
             Some((rail.side, rail.gap))
         }
-        ComponentOrder::Fixed(_) => {
-            return Err(invalid(format!("{path}: unsupported Plot component")))
+        ComponentOrder::Fixed(index) => {
+            let rail = &host.payload.fixed_components[index];
+            fixed::capture(rail, row, path, full)?;
+            Some((rail.side, rail.gap))
         }
     })
 }
@@ -510,7 +533,9 @@ pub(super) fn project(source: &dyn TableLike, style: &mut InlineTable) -> Result
                 &mut row,
                 &["facet", "target", "guide_role"],
             )?;
+            let key = if key == "drawn" { "frozen" } else { key };
             let value = match key {
+                "asset" | "frozen" => InlineTable::new().into(),
                 "grid_lines" => {
                     let grid = grammar::record_fields(item, GRID)?;
                     let visible = grid_axis(grid)?
@@ -538,38 +563,48 @@ pub(super) fn project(source: &dyn TableLike, style: &mut InlineTable) -> Result
     Ok(())
 }
 
+fn read_edit(fields: &dyn TableLike, key: &str, item: &Item, path: &str) -> Result<Edit> {
+    Ok(match key {
+        "asset" | "frozen" => {
+            crate::recipe::codec::table(item, &[])?;
+            Edit::Fixed {
+                image: key == "asset",
+            }
+        }
+        "element" => Edit::Element(Box::new(local::Style::read(item)?)),
+        "placement" => Edit::Placement(Box::new(nested(|| {
+            appearance::PlacementStyle::read(item, &format!("{path}.placement"))
+        })?)),
+        "grid_lines" => {
+            let grid = grammar::record_fields(item, GRID_STYLE)?;
+            Edit::Grid(field(grid, "band", None)?, field(grid, "visible", None)?)
+        }
+        "plot" => Edit::Table(Box::new(style::PlotStyle::read(
+            item,
+            &format!("{path}.plot"),
+            false,
+        )?)),
+        "text" => Edit::Text(TextPanelStyle::read(item)?),
+        "axis" | "ticks" => Edit::Guide(guides::Edit::Ruler(Box::new(axis_recipe::Style::read(
+            key, item,
+        )?))),
+        "guide" => {
+            if item.get("shared").is_some() || item.get("from_panel").is_some() {
+                return Err(invalid("expected authored Plot guide style"));
+            }
+            Edit::Guide(guides::Edit::Legend(
+                guides::role(fields)?,
+                GuideStyle::decode(item, None)?,
+            ))
+        }
+        _ => unreachable!(),
+    })
+}
+
 pub(super) fn read_style(item: Option<&Item>, path: &str) -> Result<style::StyleEdit> {
     let edits = entries(item, path, true, |fields, key, item, path| {
         let target = ViewTarget::decode_annotation(fields, "component")?;
-        let edit = match key {
-            "element" => Edit::Element(Box::new(local::Style::read(item)?)),
-            "placement" => Edit::Placement(Box::new(nested(|| {
-                appearance::PlacementStyle::read(item, &format!("{path}.placement"))
-            })?)),
-            "grid_lines" => {
-                let grid = grammar::record_fields(item, GRID_STYLE)?;
-                Edit::Grid(field(grid, "band", None)?, field(grid, "visible", None)?)
-            }
-            "plot" => Edit::Table(Box::new(style::PlotStyle::read(
-                item,
-                &format!("{path}.plot"),
-                false,
-            )?)),
-            "text" => Edit::Text(TextPanelStyle::read(item)?),
-            "axis" | "ticks" => Edit::Guide(guides::Edit::Ruler(Box::new(
-                axis_recipe::Style::read(key, item)?,
-            ))),
-            "guide" => {
-                if item.get("shared").is_some() || item.get("from_panel").is_some() {
-                    return Err(invalid("expected authored Plot guide style"));
-                }
-                Edit::Guide(guides::Edit::Legend(
-                    guides::role(fields)?,
-                    GuideStyle::decode(item, None)?,
-                ))
-            }
-            _ => unreachable!(),
-        };
+        let edit = read_edit(fields, key, item, path)?;
         Ok((target, edit))
     })?;
     Ok(Box::new(move |host| {
@@ -582,6 +617,11 @@ pub(super) fn read_style(item: Option<&Item>, path: &str) -> Result<style::Style
             crate::operation::check()?;
             let entry = slots.find(|entry| !matches!(*entry, ComponentOrder::Placement(j) if payload.floating_components[j].placement.get_connector().is_some()));
             let apply = || match (entry, edit) {
+                (Some(ComponentOrder::Fixed(index)), Edit::Fixed { image }) => {
+                    let rail = &payload.fixed_components[index];
+                    check_target(rail.target.as_ref(), target.as_ref())?;
+                    fixed::check_role(rail, image)
+                }
                 (Some(ComponentOrder::Element(index)), Edit::Element(style)) => {
                     let rail = &mut payload.element_components[index];
                     check_target(rail.target.as_ref(), target.as_ref())?;

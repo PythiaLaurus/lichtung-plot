@@ -103,6 +103,13 @@ pub(crate) fn source_node_schema(ctx: &mut Schema) -> serde_json::Value {
     })
 }
 
+pub(crate) fn asset_schema(ctx: &mut Schema) -> serde_json::Value {
+    grammar::any_of([
+        ctx.reference::<String>(),
+        crate::recipe::resolve::DataReference::content_schema(ctx),
+    ])
+}
+
 pub(crate) fn content_properties(ctx: &mut Schema) -> Vec<(&'static str, serde_json::Value)> {
     let mut properties = CONTENT_FIELDS
         .iter()
@@ -114,10 +121,7 @@ pub(crate) fn content_properties(ctx: &mut Schema) -> Vec<(&'static str, serde_j
                 "faceted" => crate::canvas::faceted::recipe::schema(ctx),
                 "guide" => ctx.named("GuideSource", super::GuideSource::schema),
                 "text" => ctx.named("TextPanel", crate::canvas::PanelProse::schema),
-                "asset" => grammar::any_of([
-                    ctx.reference::<String>(),
-                    crate::recipe::resolve::DataReference::content_schema(ctx),
-                ]),
+                "asset" => asset_schema(ctx),
                 "frozen" | "native" => crate::recipe::resolve::DataReference::content_schema(ctx),
                 "drawn" => drawn_source_schema(ctx),
                 "axis" => axis_recipe::axis_schema(ctx),
@@ -344,6 +348,34 @@ pub(crate) enum SupplyContent {
 }
 
 impl SupplyContent {
+    pub(crate) fn build_fixed_rail(
+        self,
+        resolver: &mut Resolver<'_>,
+    ) -> Result<crate::layout::PlotComponent> {
+        use super::PlotFixedSource as Rail;
+        use crate::builder::description::PlotComponentKind;
+        let CompositionSource(source, origin) = self.build(resolver)?;
+        let media = match source {
+            Source::Fixed(FixedSource::Image(image)) => Rail::Image(image),
+            Source::Fixed(FixedSource::Frozen {
+                output,
+                composite: true,
+                ..
+            }) => Rail::Composite(super::Composite { output }),
+            Source::Fixed(FixedSource::Frozen { output, .. }) => Rail::Output(output),
+            Source::Drawn(piece) => Rail::Drawn(piece),
+            _ => return Err(invalid("expected an image or frozen rail")),
+        };
+        Ok(crate::layout::PlotComponent {
+            target: None,
+            kind: PlotComponentKind::Fixed {
+                declaration: Box::new(media),
+                origin,
+                options: None,
+            },
+        })
+    }
+
     pub(crate) fn is_flat_asset(&self) -> bool {
         matches!(self, Self::Asset(_))
             || matches!(self, Self::Bound(binding) if binding.value_type() == BindingValueType::Asset)

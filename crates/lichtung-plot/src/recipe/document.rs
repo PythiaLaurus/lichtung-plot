@@ -668,8 +668,8 @@ fn rebase_plot_assets(item: &mut Item, base: &Path) -> Result<()> {
             let rail = &mut items[i];
             if let Some(placement) = rail.get_mut("placement") {
                 rebase_content_assets(placement, base)?;
-            } else if let Some(element) = rail.get_mut("element") {
-                rebase_element_assets(element, base)?;
+            } else {
+                rebase_content_assets(rail, base)?;
             }
         }
     }

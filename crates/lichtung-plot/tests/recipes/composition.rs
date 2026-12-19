@@ -696,3 +696,66 @@ components=[
     );
     Ok(())
 }
+
+#[test]
+fn fixed_rail_rebinding_preserves_media_type_and_selector() -> lichtung_plot::Result<()> {
+    use lichtung_plot::composition::Composite;
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("rails.toml");
+    std::fs::write(
+        &path,
+        r#"
+recipe_version="0.5.0"
+[bindings.media]
+[plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+components=[
+  {side="left",asset={binding="media",key="logo"}},
+  {side="right",frozen={binding="media",key="strip"}},
+]
+"#,
+    )?;
+    let recipe = Recipe::read(path)?;
+    let logo = rectangle(20, 10, "#198264");
+    let strip = Composite::new(&logo, [Placement::at(&logo, (0., 0.))?])?;
+    let media = Bindings::new().bind("logo", &logo)?.bind("strip", &strip)?;
+    let inputs = Bindings::new().bind("media", &media)?;
+    let RecipeFigure::Drawing(chart) = recipe.build_with(&inputs)? else {
+        panic!()
+    };
+    assert!(chart
+        .get_components()
+        .get(0)
+        .unwrap()
+        .get_image_asset()
+        .is_some());
+    assert!(chart
+        .get_components()
+        .get(1)
+        .unwrap()
+        .get_composite()
+        .is_some());
+    let full = chart.get_recipe()?;
+    let substitute = Bindings::new()
+        .bind("logo", &logo)?
+        .bind("strip", strip.output())?;
+    let RecipeFigure::Drawing(rebound) = full.build_with([("media", &substitute)])? else {
+        panic!()
+    };
+    assert!(rebound
+        .get_components()
+        .get(1)
+        .unwrap()
+        .get_output()
+        .is_some());
+    assert_eq!(
+        rebound
+            .apply_style(&full.style()?)?
+            .render()?
+            .encode(Format::svg())?,
+        chart.render()?.encode(Format::svg())?
+    );
+    Ok(())
+}

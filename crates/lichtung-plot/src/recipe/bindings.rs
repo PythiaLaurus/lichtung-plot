@@ -696,6 +696,7 @@ macro_rules! content_inputs {
 }
 content_inputs!(
     crate::composition::ImageAsset,
+    crate::composition::Composite,
     crate::Output,
     crate::Canvas,
     crate::Faceted,
@@ -721,16 +722,7 @@ impl<K: crate::kind::Marker> BindingInput for crate::Plot<K> {
         Ok(BindingObject::content(self.into()))
     }
 }
-impl BindingInput for &crate::composition::Composite {
-    fn binding_object(&self) -> Result<BindingObject<'_>> {
-        Ok(BindingObject::content(self.output().into()))
-    }
-}
-impl BindingInput for crate::composition::Composite {
-    fn binding_object(&self) -> Result<BindingObject<'_>> {
-        Ok(BindingObject::content(self.output().into()))
-    }
-}
+
 fn pixel_buffer_object<'a>(buf: &crate::output::PixelBuffer) -> Result<BindingObject<'a>> {
     let width = usize::try_from(buf.width())
         .map_err(|_| invalid("pixel buffer width exceeds native range"))?;

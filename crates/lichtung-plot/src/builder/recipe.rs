@@ -1595,15 +1595,6 @@ fn nested<T>(visit: impl FnOnce() -> Result<T>) -> Result<T> {
 }
 
 impl PlotDescription {
-    pub(crate) fn validate_recipe_components(&self, path: &str) -> Result<()> {
-        if !self.payload.fixed_components.is_empty() {
-            return Err(invalid(format!(
-                "{path}: Plot fixed components cannot be exported in a portable recipe"
-            )));
-        }
-        Ok(())
-    }
-
     pub(crate) fn capture_recipe(&self, context: &mut Capture, path: &str) -> Result<Value> {
         self.capture_recipe_body(context, path, false)
     }
@@ -1639,7 +1630,6 @@ impl PlotDescription {
         self.validate_recipe_text()?;
         let payload = &self.payload;
         context.begin_plot(payload.panel_rows.as_ref());
-        self.validate_recipe_components(path)?;
         let mut fields = InlineTable::new();
         fields.insert("kind", Value::from(self.kind.name()));
         self.legend_content_spec()

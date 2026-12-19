@@ -2015,8 +2015,8 @@ text = { body = "Counts" }
 ```
 
 Each rail owns exactly one Canvas-compatible `plot` (Table, including
-a standalone Cell), `text` (body with optional title), `axis`, `ticks` or
-`guide`. The child retains its own declarations, theme slots and binding
+a standalone Cell), `text` (body with optional title), `axis`, `ticks`,
+`guide`, `element`, `asset`, `frozen` or `drawn`. The child retains its own declarations, theme slots and binding
 requirements, such as
 `plot.components[0].plot.input.rows`. A Table cannot host components.
 A rail may use a same-document definition of its admitted content type,
@@ -2061,6 +2061,13 @@ axis retains its source path and axis reference for the actual host.
 facet = "B"
 grid_lines = { band = "major", axis = { side = "bottom", options = { window = [0.0, 10.0] } } }
 ```
+
+Use `asset` for a local image path or image binding and `frozen` for
+a binding to an Output, Composite or DrawnElement. The component exposes
+the actual type supplied at build time. A `drawn` source and selector
+resolve to a DrawnElement; a subsequent capture of the built figure uses
+a frozen binding for that fragment. Style matches `asset = {}` or
+`frozen = {}` and keeps the receiver's media.
 
 An `element` rail uses the same standalone local declaration as a Canvas
 panel. A `placement` wraps one ordinary `at` or `box` declaration with the

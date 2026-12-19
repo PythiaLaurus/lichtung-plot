@@ -222,6 +222,12 @@ impl PlotRoots {
                 ComponentRoots::Text
             } else if view.get_text_panel().is_some() {
                 ComponentRoots::TextPanel
+            } else if view.get_output().is_some()
+                || view.get_composite().is_some()
+                || view.get_drawn_element().is_some()
+                || view.get_image_asset().is_some()
+            {
+                ComponentRoots::Fixed(Vec::new())
             } else if view.get_element().is_some() {
                 ComponentRoots::Element(vec![])
             } else if view.get_placement().is_some() {
