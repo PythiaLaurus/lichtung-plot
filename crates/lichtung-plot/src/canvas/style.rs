@@ -37,7 +37,8 @@ const TEXT_PANEL_STYLE: &[grammar::Field] = &[
 ];
 
 const PANEL_ROLES: &[&str] = &[
-    "plot", "canvas", "faceted", "text", "asset", "frozen", "axis", "ticks", "guide", "element", "layer",
+    "plot", "canvas", "faceted", "text", "asset", "frozen", "axis", "ticks", "guide", "element",
+    "layer",
 ];
 
 const ADDRESS_FIELDS: &[grammar::Field] = &[
