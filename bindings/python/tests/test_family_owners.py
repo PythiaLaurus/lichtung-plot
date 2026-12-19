@@ -16,6 +16,7 @@ def test_public_modules_name_the_actual_registered_types():
         value for name in lp.__all__
         if isinstance(value := getattr(lp, name), ModuleType)
     ]
+    assert lp.animation in modules
     for module in modules:
         assert {name for name in vars(module) if not name.startswith("_")} == set(module.__all__)
 

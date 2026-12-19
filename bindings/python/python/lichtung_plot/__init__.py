@@ -1,5 +1,6 @@
 """Scientific plotting owners, common values, and native constructors."""
 
+from . import animation as animation
 from . import coordinates as coordinates
 from . import composition as composition
 from .composition import compose
@@ -80,6 +81,7 @@ __all__ = [
     "RenderError",
     "Text",
     "Theme",
+    "animation",
     "bar",
     "beeswarm",
     "boxplot",
