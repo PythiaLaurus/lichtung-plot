@@ -18,6 +18,8 @@ memchr.workspace = true
 ryu.workspace = true
 fontdb.workspace = true
 num-bigint.workspace = true
+num-rational.workspace = true
+num-traits.workspace = true
 rustybuzz.workspace = true
 sha2.workspace = true
 statrs.workspace = true
@@ -55,7 +57,7 @@ icu_datetime.workspace = true
 icu_locale.workspace = true
 csv.workspace = true
 encoding_rs.workspace = true
-serde.workspace = true
+serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 npyz.workspace = true
 zip.workspace = true
