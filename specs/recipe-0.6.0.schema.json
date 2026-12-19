@@ -10280,13 +10280,6 @@
       },
       "type": "array"
     },
-    "Encoding": {
-      "enum": [
-        "svg",
-        "png",
-        "pdf"
-      ]
-    },
     "EntryStyle": {
       "additionalProperties": false,
       "properties": {
@@ -13018,91 +13011,13 @@
       ]
     },
     "Format": {
-      "additionalProperties": false,
       "allOf": [
-        {
-          "anyOf": [
-            {
-              "oneOf": [
-                {
-                  "required": [
-                    "sizing"
-                  ]
-                },
-                {
-                  "required": [
-                    "dpi"
-                  ]
-                },
-                {
-                  "required": [
-                    "scale"
-                  ]
-                },
-                {
-                  "required": [
-                    "width"
-                  ]
-                },
-                {
-                  "required": [
-                    "height"
-                  ]
-                }
-              ]
-            },
-            {
-              "not": {
-                "anyOf": [
-                  {
-                    "required": [
-                      "sizing"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "dpi"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "scale"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "width"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "height"
-                    ]
-                  }
-                ]
-              }
-            }
-          ]
-        },
         {
           "allOf": [
             {
-              "if": {
-                "properties": {
-                  "device": {
-                    "enum": [
-                      "svg",
-                      "pdf"
-                    ]
-                  }
-                },
-                "required": [
-                  "device"
-                ]
-              },
-              "then": {
-                "not": {
-                  "anyOf": [
+              "anyOf": [
+                {
+                  "oneOf": [
                     {
                       "required": [
                         "sizing"
@@ -13127,54 +13042,11 @@
                       "required": [
                         "height"
                       ]
-                    },
-                    {
-                      "properties": {
-                        "compression": {
-                          "not": {
-                            "const": false
-                          }
-                        }
-                      },
-                      "required": [
-                        "compression"
-                      ]
                     }
                   ]
-                }
-              }
-            },
-            {
-              "if": {
-                "properties": {
-                  "device": {
-                    "enum": [
-                      "png",
-                      "pdf"
-                    ]
-                  }
                 },
-                "required": [
-                  "device"
-                ]
-              },
-              "then": {
-                "not": {
-                  "required": [
-                    "preserve_text"
-                  ]
-                }
-              }
-            },
-            {
-              "not": {
-                "allOf": [
-                  {
-                    "required": [
-                      "preserve_text"
-                    ]
-                  },
-                  {
+                {
+                  "not": {
                     "anyOf": [
                       {
                         "required": [
@@ -13200,51 +13072,11 @@
                         "required": [
                           "height"
                         ]
-                      },
-                      {
-                        "properties": {
-                          "compression": {
-                            "not": {
-                              "const": false
-                            }
-                          }
-                        },
-                        "required": [
-                          "compression"
-                        ]
                       }
                     ]
                   }
-                ]
-              }
-            },
-            {
-              "if": {
-                "properties": {
-                  "device": {
-                    "const": "png"
-                  }
-                },
-                "required": [
-                  "device"
-                ]
-              },
-              "then": {
-                "not": {
-                  "anyOf": [
-                    {
-                      "required": [
-                        "graphics"
-                      ]
-                    },
-                    {
-                      "required": [
-                        "raster_dpi"
-                      ]
-                    }
-                  ]
                 }
-              }
+              ]
             },
             {
               "not": {
@@ -13268,67 +13100,6 @@
             },
             {
               "not": {
-                "allOf": [
-                  {
-                    "anyOf": [
-                      {
-                        "required": [
-                          "graphics"
-                        ]
-                      },
-                      {
-                        "required": [
-                          "raster_dpi"
-                        ]
-                      }
-                    ]
-                  },
-                  {
-                    "anyOf": [
-                      {
-                        "required": [
-                          "sizing"
-                        ]
-                      },
-                      {
-                        "required": [
-                          "dpi"
-                        ]
-                      },
-                      {
-                        "required": [
-                          "scale"
-                        ]
-                      },
-                      {
-                        "required": [
-                          "width"
-                        ]
-                      },
-                      {
-                        "required": [
-                          "height"
-                        ]
-                      },
-                      {
-                        "properties": {
-                          "compression": {
-                            "not": {
-                              "const": false
-                            }
-                          }
-                        },
-                        "required": [
-                          "compression"
-                        ]
-                      }
-                    ]
-                  }
-                ]
-              }
-            },
-            {
-              "not": {
                 "properties": {
                   "region": {
                     "required": [
@@ -13346,52 +13117,244 @@
           ]
         }
       ],
-      "properties": {
-        "compression": {
-          "$ref": "#/$defs/Option_PngCompression"
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "compression": {
+              "const": false
+            },
+            "device": {
+              "const": "svg"
+            },
+            "graphics": {
+              "$ref": "#/$defs/Graphics"
+            },
+            "matte": {
+              "$ref": "#/$defs/Option_OpaqueColor"
+            },
+            "pad": {
+              "$ref": "#/$defs/Padding"
+            },
+            "preserve_text": {
+              "$ref": "#/$defs/bool"
+            },
+            "raster_dpi": {
+              "$ref": "#/$defs/f64"
+            },
+            "region": {
+              "$ref": "#/$defs/ExportRegion"
+            },
+            "transparent": {
+              "$ref": "#/$defs/bool"
+            }
+          },
+          "required": [],
+          "type": "object"
         },
-        "device": {
-          "$ref": "#/$defs/Encoding"
+        {
+          "additionalProperties": false,
+          "properties": {
+            "compression": {
+              "$ref": "#/$defs/Option_PngCompression"
+            },
+            "device": {
+              "const": "png"
+            },
+            "dpi": {
+              "$ref": "#/$defs/f64"
+            },
+            "height": {
+              "$ref": "#/$defs/u32"
+            },
+            "matte": {
+              "$ref": "#/$defs/Option_OpaqueColor"
+            },
+            "pad": {
+              "$ref": "#/$defs/Padding"
+            },
+            "region": {
+              "$ref": "#/$defs/ExportRegion"
+            },
+            "scale": {
+              "$ref": "#/$defs/f64"
+            },
+            "sizing": {
+              "const": "source"
+            },
+            "transparent": {
+              "$ref": "#/$defs/bool"
+            },
+            "width": {
+              "$ref": "#/$defs/u32"
+            }
+          },
+          "required": [],
+          "type": "object"
         },
-        "dpi": {
-          "$ref": "#/$defs/f64"
+        {
+          "additionalProperties": false,
+          "properties": {
+            "compression": {
+              "const": false
+            },
+            "device": {
+              "const": "pdf"
+            },
+            "graphics": {
+              "$ref": "#/$defs/Graphics"
+            },
+            "matte": {
+              "$ref": "#/$defs/Option_OpaqueColor"
+            },
+            "pad": {
+              "$ref": "#/$defs/Padding"
+            },
+            "raster_dpi": {
+              "$ref": "#/$defs/f64"
+            },
+            "region": {
+              "$ref": "#/$defs/ExportRegion"
+            },
+            "transparent": {
+              "$ref": "#/$defs/bool"
+            }
+          },
+          "required": [],
+          "type": "object"
         },
-        "graphics": {
-          "$ref": "#/$defs/Graphics"
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bit_depth": {
+              "enum": [
+                24,
+                32
+              ]
+            },
+            "compression": {
+              "const": false
+            },
+            "device": {
+              "const": "bmp"
+            },
+            "dpi": {
+              "$ref": "#/$defs/f64"
+            },
+            "height": {
+              "$ref": "#/$defs/u32"
+            },
+            "matte": {
+              "$ref": "#/$defs/Option_OpaqueColor"
+            },
+            "pad": {
+              "$ref": "#/$defs/Padding"
+            },
+            "region": {
+              "$ref": "#/$defs/ExportRegion"
+            },
+            "scale": {
+              "$ref": "#/$defs/f64"
+            },
+            "sizing": {
+              "const": "source"
+            },
+            "transparent": {
+              "$ref": "#/$defs/bool"
+            },
+            "width": {
+              "$ref": "#/$defs/u32"
+            }
+          },
+          "required": [],
+          "type": "object"
         },
-        "height": {
-          "$ref": "#/$defs/u32"
+        {
+          "additionalProperties": false,
+          "properties": {
+            "compression": {
+              "const": false
+            },
+            "device": {
+              "const": "ppm"
+            },
+            "encoding": {
+              "$ref": "#/$defs/PpmEncoding"
+            },
+            "height": {
+              "$ref": "#/$defs/u32"
+            },
+            "matte": {
+              "$ref": "#/$defs/Option_OpaqueColor"
+            },
+            "maxval": {
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "pad": {
+              "$ref": "#/$defs/Padding"
+            },
+            "region": {
+              "$ref": "#/$defs/ExportRegion"
+            },
+            "scale": {
+              "$ref": "#/$defs/f64"
+            },
+            "sizing": {
+              "const": "source"
+            },
+            "transfer": {
+              "$ref": "#/$defs/PpmTransfer"
+            },
+            "transparent": {
+              "$ref": "#/$defs/bool"
+            },
+            "width": {
+              "$ref": "#/$defs/u32"
+            }
+          },
+          "required": [],
+          "type": "object"
         },
-        "matte": {
-          "$ref": "#/$defs/Option_OpaqueColor"
-        },
-        "pad": {
-          "$ref": "#/$defs/Padding"
-        },
-        "preserve_text": {
-          "$ref": "#/$defs/bool"
-        },
-        "raster_dpi": {
-          "$ref": "#/$defs/f64"
-        },
-        "region": {
-          "$ref": "#/$defs/ExportRegion"
-        },
-        "scale": {
-          "$ref": "#/$defs/f64"
-        },
-        "sizing": {
-          "const": "source"
-        },
-        "transparent": {
-          "$ref": "#/$defs/bool"
-        },
-        "width": {
-          "$ref": "#/$defs/u32"
+        {
+          "additionalProperties": false,
+          "properties": {
+            "compression": {
+              "$ref": "#/$defs/Option_SgiCompression"
+            },
+            "device": {
+              "const": "sgi"
+            },
+            "height": {
+              "$ref": "#/$defs/u32"
+            },
+            "matte": {
+              "$ref": "#/$defs/Option_OpaqueColor"
+            },
+            "pad": {
+              "$ref": "#/$defs/Padding"
+            },
+            "region": {
+              "$ref": "#/$defs/ExportRegion"
+            },
+            "scale": {
+              "$ref": "#/$defs/f64"
+            },
+            "sizing": {
+              "const": "source"
+            },
+            "transparent": {
+              "$ref": "#/$defs/bool"
+            },
+            "width": {
+              "$ref": "#/$defs/u32"
+            }
+          },
+          "required": [],
+          "type": "object"
         }
-      },
-      "required": [],
-      "type": "object"
+      ]
     },
     "FormulaBox": {
       "oneOf": [
@@ -23940,6 +23903,16 @@
         },
         {
           "$ref": "#/$defs/SequentialGradient"
+        }
+      ]
+    },
+    "Option_SgiCompression": {
+      "anyOf": [
+        {
+          "const": false
+        },
+        {
+          "$ref": "#/$defs/SgiCompression"
         }
       ]
     },
@@ -63339,6 +63312,18 @@
       "required": [],
       "type": "object"
     },
+    "PpmEncoding": {
+      "enum": [
+        "p3",
+        "p6"
+      ]
+    },
+    "PpmTransfer": {
+      "enum": [
+        "bt709",
+        "srgb"
+      ]
+    },
     "ProseStyle": {
       "additionalProperties": false,
       "properties": {
@@ -64546,6 +64531,12 @@
       },
       "required": [],
       "type": "object"
+    },
+    "SgiCompression": {
+      "enum": [
+        "none",
+        "rle"
+      ]
     },
     "SiPrefix": {
       "$ref": "#/$defs/i8"

@@ -78,6 +78,22 @@ fn encode(output: &Output, format: &Format, default: PngSizing) -> Result<Arc<[u
                 format.local_dpi(),
             )
         }
+        Encoding::Bmp(depth) => Ok(super::raster::bmp::encode(
+            &scene.pixels(&format.pixel_options(PngSizing::Source), None)?,
+            depth,
+        )?
+        .into()),
+        Encoding::Ppm(ppm) => {
+            let options = format
+                .pixel_options(PngSizing::Source)
+                .pixel_format(super::PixelFormat::Rgb8);
+            Ok(super::raster::ppm::encode(&scene.pixels(&options, None)?, ppm)?.into())
+        }
+        Encoding::Sgi(compression) => Ok(super::raster::sgi::encode(
+            &scene.pixels(&format.pixel_options(PngSizing::Source), None)?,
+            compression,
+        )?
+        .into()),
         Encoding::Png => Ok(scene
             .encode_png(
                 &format.pixel_options(default),

@@ -7,6 +7,7 @@ mod pages;
 mod pdf;
 mod pixels;
 mod publication;
+mod raster;
 mod region;
 pub(crate) mod value;
 
@@ -15,7 +16,9 @@ pub use device::{
     DeviceCapabilities, DeviceSession, DeviceTarget, JobInfo, NativeTarget, PageInfo, Publication,
     PublicationDevice, PublicationJob,
 };
-pub use format::{Format, Graphics};
+pub use format::{
+    BmpOptions, Format, Graphics, PpmOptions, PpmTransfer, SgiCompression, SgiOptions,
+};
 pub(crate) use page::capture::{Command, Commands};
 pub use page::{
     PathVerb, PublicationFont, PublicationGlyph, PublicationImage, PublicationItem,

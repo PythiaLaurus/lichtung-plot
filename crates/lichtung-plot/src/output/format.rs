@@ -3,6 +3,9 @@
 use super::{ExportRegion, PixelOptions, PngCompression, PngOptions, PngSizing};
 use crate::style::OpaqueColor;
 use crate::{Error, Result};
+mod raster;
+pub(crate) use raster::{BmpDepth, Ppm, PpmEncoding};
+pub use raster::{BmpOptions, PpmOptions, PpmTransfer, SgiCompression, SgiOptions};
 mod recipe;
 #[cfg(test)]
 mod tests;
@@ -12,6 +15,9 @@ pub(crate) enum Encoding {
     Svg,
     Pdf,
     Png,
+    Bmp(BmpDepth),
+    Ppm(Ppm),
+    Sgi(SgiCompression),
 }
 
 /// Representation of graphics in a vector publication.
@@ -24,7 +30,7 @@ pub enum Graphics {
     VectorOnly,
 }
 
-/// One single-image device and its call-local options. An omitted PNG size
+/// One single-image device and its call-local options. An omitted raster size
 /// is resolved by the actual receiver at publication time.
 #[derive(Debug, Clone, PartialEq)]
 #[must_use]
@@ -45,15 +51,56 @@ impl Format {
     /// conventional suffix, independently of the actual output destination.
     pub fn from_path(path: impl AsRef<std::path::Path>) -> Result<Self> {
         let extension = path.as_ref().extension().and_then(std::ffi::OsStr::to_str);
-        match extension {
-            Some(extension) if extension.eq_ignore_ascii_case("svg") => Ok(Self::svg()),
-            Some(extension) if extension.eq_ignore_ascii_case("pdf") => Ok(Self::pdf()),
-            Some(extension) if extension.eq_ignore_ascii_case("png") => Ok(Self::png()),
-            _ => Err(Error::Data(
-                "image output requires an explicit device or an SVG, PDF or PNG filename".into(),
-            )),
-        }
+        extension
+            .and_then(|suffix| {
+                Self::devices()
+                    .into_iter()
+                    .find(|f| f.name().eq_ignore_ascii_case(suffix))
+            })
+            .ok_or_else(|| {
+                Error::Data(
+                    "image output requires an explicit device or a supported filename extension"
+                        .into(),
+                )
+            })
     }
+
+    fn devices() -> [Self; 6] {
+        [
+            Self::svg(),
+            Self::png(),
+            Self::pdf(),
+            Self::bmp(),
+            Self::ppm(),
+            Self::sgi(),
+        ]
+    }
+
+    fn name(&self) -> &'static str {
+        &self.suffix()[1..]
+    }
+
+    /// Source-sized BMP with automatic RGB24 or straight RGBA32 selection.
+    pub const fn bmp() -> Self {
+        let mut format = Self::svg();
+        format.encoding = Encoding::Bmp(BmpDepth::Auto);
+        format
+    }
+
+    /// Source-sized P6 pixmap, Maxval 255, BT.709.
+    pub const fn ppm() -> Self {
+        let mut format = Self::svg();
+        format.encoding = Encoding::Ppm(Ppm::DEFAULT);
+        format
+    }
+
+    /// Source-sized uncompressed SGI Iris RGBA.
+    pub const fn sgi() -> Self {
+        let mut format = Self::svg();
+        format.encoding = Encoding::Sgi(SgiCompression::None);
+        format
+    }
+
     /// Outlined SVG by default.
     pub const fn svg() -> Self {
         Self {
@@ -110,7 +157,7 @@ impl Format {
             .or_else(|| (self.graphics == Some(Graphics::Mixed)).then_some(300.))
     }
 
-    /// Explicit PNG sampling, independent of the receiver's default.
+    /// Explicit raster sampling, independent of the receiver's default.
     pub const fn sizing(mut self, sizing: PngSizing) -> Self {
         self.sizing = Some(sizing);
         self
@@ -157,6 +204,9 @@ impl Format {
             Encoding::Svg => ".svg",
             Encoding::Pdf => ".pdf",
             Encoding::Png => ".png",
+            Encoding::Bmp(_) => ".bmp",
+            Encoding::Ppm(_) => ".ppm",
+            Encoding::Sgi(_) => ".sgi",
         }
     }
 
@@ -166,22 +216,46 @@ impl Format {
             Encoding::Svg => "image/svg+xml",
             Encoding::Pdf => "application/pdf",
             Encoding::Png => "image/png",
+            Encoding::Bmp(_) => "image/bmp",
+            Encoding::Ppm(_) => "image/x-portable-pixmap",
+            Encoding::Sgi(_) => "image/sgi",
         }
     }
 
     /// Validate compatibility of the options with the chosen native device.
     pub fn validate(&self) -> Result<()> {
-        match self.encoding {
-            Encoding::Svg | Encoding::Pdf
-                if self.sizing.is_some() || self.compression.is_some() =>
-            {
-                Err(Error::Data(
-                    "PNG sizing and compression require Format::png()".into(),
-                ))
+        let vector = matches!(self.encoding, Encoding::Svg | Encoding::Pdf);
+        if self.compression.is_some() && self.encoding != Encoding::Png {
+            return Err(Error::Data("PNG compression requires Format::png()".into()));
+        }
+        if !vector && (self.graphics.is_some() || self.raster_dpi.is_some()) {
+            return Err(Error::Data(
+                "graphics and raster_dpi require SVG or PDF".into(),
+            ));
+        }
+        if self.preserve_text.is_some() && self.encoding != Encoding::Svg {
+            return Err(Error::Data("preserve_text requires Format::svg()".into()));
+        }
+        if let Some(sizing) = self.sizing {
+            if vector {
+                return Err(Error::Data("sizing requires a raster device".into()));
             }
-            Encoding::Png if self.graphics.is_some() || self.raster_dpi.is_some() => Err(
-                Error::Data("graphics and raster_dpi require SVG or PDF".into()),
-            ),
+            if let PngSizing::Dpi(dpi) = sizing {
+                match self.encoding {
+                    Encoding::Sgi(_) | Encoding::Ppm(_) => {
+                        return Err(Error::Data(
+                            "PPM and SGI cannot store physical DPI; use scale or dimensions".into(),
+                        ))
+                    }
+                    Encoding::Bmp(_) => {
+                        super::raster::bmp::density(dpi)?;
+                    }
+                    _ => {}
+                }
+            }
+            crate::render::svg_backend::validate_png_sizing(sizing)?;
+        }
+        match self.encoding {
             Encoding::Svg | Encoding::Pdf
                 if self.graphics == Some(Graphics::VectorOnly) && self.raster_dpi.is_some() =>
             {
@@ -195,9 +269,6 @@ impl Format {
                     .is_some_and(|dpi| !dpi.is_finite() || dpi <= 0.) =>
             {
                 Err(Error::Data("raster_dpi must be positive and finite".into()))
-            }
-            Encoding::Png | Encoding::Pdf if self.preserve_text.is_some() => {
-                Err(Error::Data("preserve_text requires Format::svg()".into()))
             }
             _ => Ok(()),
         }

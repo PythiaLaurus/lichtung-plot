@@ -9,10 +9,15 @@ use crate::{
 
 use crate::recipe::schema::{self as grammar, Schema};
 
-use super::{Encoding, Format, Graphics, PngCompression, PngSizing};
+use super::{
+    BmpDepth, Encoding, Format, Graphics, PngCompression, PngSizing, Ppm, PpmEncoding, PpmTransfer,
+    SgiCompression,
+};
 
 choice!(Graphics {Mixed=>"mixed",VectorOnly=>"vector_only"});
-choice!(Encoding {Svg=>"svg",Png=>"png",Pdf=>"pdf"});
+choice!(PpmEncoding {P3=>"p3",P6=>"p6"});
+choice!(PpmTransfer {Bt709=>"bt709",Srgb=>"srgb"});
+choice!(SgiCompression {None=>"none",Rle=>"rle"});
 choice!(PngCompression {None=>"none",Fast=>"fast",Balanced=>"balanced",High=>"high"});
 
 impl std::str::FromStr for Graphics {
@@ -38,17 +43,55 @@ const SIZING_FIELDS: &[grammar::Field] = &[
     grammar::optional::<u32>("width"),
     grammar::optional::<u32>("height"),
 ];
-const FORMAT_FIELDS: &[grammar::Field] = &[
-    grammar::optional::<Encoding>("device"),
-    grammar::optional::<Graphics>("graphics"),
-    grammar::optional::<f64>("raster_dpi"),
-    grammar::optional::<bool>("preserve_text"),
-    grammar::optional::<Option<PngCompression>>("compression"),
-    grammar::optional::<crate::output::ExportRegion>("region"),
-    grammar::custom("pad", false, crate::output::region::pad_schema),
-    grammar::optional::<bool>("transparent"),
-    grammar::optional::<Option<crate::style::OpaqueColor>>("matte"),
-];
+// A missing device can be supplied by the destination at execution.
+// Each alternative admits exactly its own fields, including its compression vocabulary.
+fn device_fields(encoding: Encoding) -> Vec<grammar::Field> {
+    let mut fields = vec![
+        grammar::optional::<String>("device"),
+        grammar::optional::<crate::output::ExportRegion>("region"),
+        grammar::custom("pad", false, crate::output::region::pad_schema),
+        grammar::optional::<bool>("transparent"),
+        grammar::optional::<Option<crate::style::OpaqueColor>>("matte"),
+    ];
+    fields.push(match encoding {
+        Encoding::Png => grammar::optional::<Option<PngCompression>>("compression"),
+        Encoding::Sgi(_) => grammar::optional::<Option<SgiCompression>>("compression"),
+        _ => grammar::custom("compression", false, |_| grammar::literal(false)),
+    });
+    match encoding {
+        Encoding::Svg | Encoding::Pdf => {
+            fields.push(grammar::optional::<Graphics>("graphics"));
+            fields.push(grammar::optional::<f64>("raster_dpi"));
+            if encoding == Encoding::Svg {
+                fields.push(grammar::optional::<bool>("preserve_text"));
+            }
+        }
+        _ => {
+            fields.extend_from_slice(SIZING_FIELDS);
+            if matches!(encoding, Encoding::Sgi(_) | Encoding::Ppm(_)) {
+                fields.retain(|f| f.name != "dpi");
+            }
+        }
+    }
+    match encoding {
+        Encoding::Bmp(_) => fields.push(grammar::custom(
+            "bit_depth",
+            false,
+            |_| serde_json::json!({"enum":[24,32]}),
+        )),
+        Encoding::Ppm(_) => fields.extend([
+            grammar::optional::<PpmEncoding>("encoding"),
+            grammar::optional::<PpmTransfer>("transfer"),
+            grammar::custom(
+                "maxval",
+                false,
+                |_| serde_json::json!({"type":"integer","minimum":1,"maximum":65535}),
+            ),
+        ]),
+        _ => {}
+    }
+    fields
+}
 
 fn sizing(fields: &dyn TableLike) -> Result<Option<PngSizing>> {
     let mut choices = SIZING_FIELDS
@@ -59,7 +102,7 @@ fn sizing(fields: &dyn TableLike) -> Result<Option<PngSizing>> {
     };
     if choices.next().is_some() {
         return Err(invalid(
-            "PNG sizing, dpi, scale, width and height are mutually exclusive",
+            "sizing, dpi, scale, width and height are mutually exclusive",
         ));
     }
     let sizing = match name {
@@ -112,7 +155,24 @@ impl Codec for PngSizing {
 impl Encode for Format {
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
-        fields.insert("device", self.encoding.encode());
+        fields.insert("device", self.name().into());
+        match self.encoding {
+            Encoding::Bmp(BmpDepth::Rgb24) => {
+                fields.insert("bit_depth", 24.into());
+            }
+            Encoding::Bmp(BmpDepth::Rgba32) => {
+                fields.insert("bit_depth", 32.into());
+            }
+            Encoding::Ppm(ppm) => {
+                fields.insert("encoding", ppm.encoding.encode());
+                fields.insert("maxval", i64::from(ppm.maxval).into());
+                fields.insert("transfer", ppm.transfer.encode());
+            }
+            Encoding::Sgi(compression) => {
+                fields.insert("compression", compression.encode());
+            }
+            _ => {}
+        }
         if let Some(graphics) = self.graphics {
             fields.insert("graphics", graphics.encode());
         }
@@ -148,51 +208,76 @@ impl Encode for Format {
 
 impl Codec for Format {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
-        let mut fields = SIZING_FIELDS.to_vec();
-        fields.extend_from_slice(FORMAT_FIELDS);
-        let names = SIZING_FIELDS
-            .iter()
-            .map(|field| field.name)
-            .collect::<Vec<_>>();
-        let shape = grammar::with(grammar::record(ctx, &fields), grammar::at_most_one(&names));
-        let png=names.iter().map(|name|grammar::required(&[name])).chain(std::iter::once(serde_json::json!({"required":["compression"],"properties":{"compression":{"not":{"const":false}}}}))).collect::<Vec<_>>();
+        let devices = grammar::any_of(Self::devices().map(|format| {
+            let mut shape = grammar::record(ctx, &device_fields(format.encoding));
+            shape["properties"]["device"] = grammar::literal(format.name());
+            shape
+        }));
+        let names = SIZING_FIELDS.iter().map(|f| f.name).collect::<Vec<_>>();
         let constraints = serde_json::json!({
             "allOf":[
-                {"if":{"required":["device"],"properties":{"device":{"enum":["svg","pdf"]}}},"then":{"not":{"anyOf":png}}},
-                {"if":{"required":["device"],"properties":{"device":{"enum":["png","pdf"]}}},"then":{"not":{"required":["preserve_text"]}}},
-                {"not":{"allOf":[{"required":["preserve_text"]},{"anyOf":png}]}},
-                {"if":{"required":["device"],"properties":{"device":{"const":"png"}}},"then":{"not":{"anyOf":[{"required":["graphics"]},{"required":["raster_dpi"]}]}}},
+                grammar::at_most_one(&names),
                 {"not":{"required":["graphics","raster_dpi"],"properties":{"graphics":{"const":"vector_only"}}}},
                 {"properties":{"raster_dpi":{"exclusiveMinimum":0}}},
-                {"not":{"allOf":[{"anyOf":[{"required":["graphics"]},{"required":["raster_dpi"]}]},{"anyOf":png}]}},
                 {"not":{"required":["pad","region"],"properties":{"region":{"type":"object","required":["pad"]}}}},
             ]
         });
-        grammar::with(shape, constraints)
+        grammar::with(devices, constraints)
     }
 
     fn decode(item: &Item, base: Option<Self>) -> Result<Self> {
-        let mut allowed = SIZING_FIELDS.to_vec();
-        allowed.extend_from_slice(FORMAT_FIELDS);
-        let fields = grammar::record_fields(item, &allowed)?;
+        let fields = item
+            .as_table_like()
+            .ok_or_else(|| invalid("expected image options table"))?;
+        let device = if let Some(name) = fields.get("device") {
+            Self::devices()
+                .into_iter()
+                .find(|f| Some(f.name()) == name.as_str())
+                .ok_or_else(|| invalid(format!("unknown image device {name}")))?
+        } else if let Some(base) = base {
+            base
+        } else {
+            // Check options without a destination against the same alternatives
+            // as the schema. Execution decodes again with the actual suffix.
+            return Self::devices()
+                .into_iter()
+                .find_map(|device| Self::decode(item, Some(device)).ok())
+                .ok_or_else(|| invalid("image options do not match any supported device"));
+        };
+        let fields = grammar::record_fields(item, &device_fields(device.encoding))?;
         let sampling = sizing(fields)?;
-        let compression = field(fields, "compression", Some(None))?;
         let preserve_text = fields
             .get("preserve_text")
             .map(|item| bool::decode(item, None))
             .transpose()?;
-        // If no filename or device was declared yet, only validate the native
-        // option structure. Execution will supply the actual selected device.
-        let implicit = if sampling.is_some() || compression.is_some() {
-            Encoding::Png
+        let compression = if matches!(device.encoding, Encoding::Sgi(_)) {
+            None
         } else {
-            Encoding::Svg
+            field(fields, "compression", Some(None))?
         };
-        let encoding = field(
-            fields,
-            "device",
-            Some(base.map_or(implicit, |format| format.encoding)),
-        )?;
+        let encoding = match device.encoding {
+            Encoding::Bmp(_) if fields.get("bit_depth").is_some() => {
+                Encoding::Bmp(match field::<u32>(fields, "bit_depth", None)? {
+                    24 => BmpDepth::Rgb24,
+                    32 => BmpDepth::Rgba32,
+                    _ => return Err(invalid("BMP bit_depth must be 24 or 32")),
+                })
+            }
+            Encoding::Ppm(default) => Encoding::Ppm(Ppm {
+                encoding: field(fields, "encoding", Some(default.encoding))?,
+                transfer: field(fields, "transfer", Some(default.transfer))?,
+                maxval: Ppm::checked_maxval(field(
+                    fields,
+                    "maxval",
+                    Some(u32::from(default.maxval)),
+                )?)?,
+            }),
+            Encoding::Sgi(_) => Encoding::Sgi(
+                field::<Option<SgiCompression>>(fields, "compression", Some(None))?
+                    .unwrap_or_default(),
+            ),
+            encoding => encoding,
+        };
         let mut region = field::<crate::output::ExportRegion>(
             fields,
             "region",

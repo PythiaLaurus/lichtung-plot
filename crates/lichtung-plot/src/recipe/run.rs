@@ -219,14 +219,14 @@ impl<'a> Settings<'a> {
         if let Some(options) = self.image_options {
             if options.get("device").is_none() && inferred.is_none() {
                 return Err(invalid(
-                    "image output requires an explicit device or an SVG, PDF or PNG filename",
+                    "image output requires an explicit device or a supported filename extension",
                 ));
             }
             return Format::decode(options, inferred)
                 .map_err(|error| error.with_prefix("image_options"));
         }
         inferred.ok_or_else(|| {
-            invalid("image output requires an explicit device or an SVG, PDF or PNG filename")
+            invalid("image output requires an explicit device or a supported filename extension")
         })
     }
 }
