@@ -779,11 +779,18 @@ def test_table_and_cell_plot_rails_preserve_sources_theme_and_readback() -> None
 
 @pytest.mark.parametrize("nested", [False, True])
 def test_recipe_restores_component_slots_in_plot_and_detached_panel(nested) -> None:
+    from lichtung_plot.coordinates import Axis, GridLines, Ticks
+    from lichtung_plot.guides import Legend, LegendEntry, LegendGroup, LegendSymbol
     from lichtung_plot.layout import PanelPath, PlacePoint, TextPanel
 
     def link(x):
         return lp.Element.connector(PlacePoint.xy(x, 5.), PlacePoint.xy(18., 21.))
 
+    axis = Axis.bottom(window=(0., 10.))
+    symbol = LegendSymbol.line(lp.Color(22, 45, 76))
+    entry = LegendEntry("key", symbol)
+    group = LegendGroup.entries([entry])
+    groups = (group, LegendGroup.swatches(["#335577", "#6699aa"]))
     plot = (
         lp.Drawing()
         .add_connector(link(5.), name="first")
@@ -792,6 +799,13 @@ def test_recipe_restores_component_slots_in_plot_and_detached_panel(nested) -> N
         .component(lp.table(rows=[[1]]), side="left")
         .component(Cell(2), side="bottom")
         .component(TextPanel("Title", "Body"), side="right")
+        .component(axis)
+        .component(GridLines.major(axis))
+        .component(Ticks.major(axis), gap=3.)
+        .component(Legend.groups(groups), side="top")
+        .component(group, side="bottom")
+        .component(entry, side="left")
+        .component(symbol, side="right")
     )
     if nested:
         inner = lp.Canvas.grid(1, 1).panel(0, 0, plot)
@@ -803,7 +817,16 @@ def test_recipe_restores_component_slots_in_plot_and_detached_panel(nested) -> N
     if nested:
         built = built.get_panel(PanelPath.root().panel(0, 0).panel(0, 0))
 
-    first, note, second, table, cell, panel = built.get_components()
+    edited = built.copy().component(lp.Element.text("temporary").name("temp"), side="top")
+    edited.remove_elements(edited.element_ref("temp"))
+    first, note, second, table, cell, panel, ruler, grid, ticks, legend, section, key, glyph = edited.get_components()
+    assert ruler.get_axis().side == "bottom" and grid.get_grid_lines() is not None
+    assert ticks.get_ticks().labels_visible and ticks.gap == 3.
+    assert legend.get_legend().source == groups
+    assert section.get_legend_group() == group
+    assert key.get_legend_entry() == entry
+    assert glyph.get_legend_symbol() == symbol
+    assert built.component(legend).get_components()[-1].get_legend().source == groups
     assert first.get_placement().get_connector().get_name == "first"
     assert note.get_text() == lp.Text("note")
     assert second.get_placement().get_connector().get_name == "second"

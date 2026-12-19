@@ -196,6 +196,24 @@ impl PlotRoots {
         for view in views {
             let slot = if view.get_grid_lines().is_some() {
                 ComponentRoots::GridLines(super::AxisRoots::default())
+            } else if view.get_axis().is_some() {
+                ComponentRoots::Axis(super::AxisRoots::default())
+            } else if view.get_ticks().is_some() {
+                ComponentRoots::Ticks(super::AxisRoots::default())
+            } else if let Some(legend) = view.get_legend() {
+                let lichtung_plot::guides::LegendSource::Groups(groups) = legend.source() else {
+                    return Err(mismatch());
+                };
+                let mut roots = Vec::new();
+                roots.try_reserve(groups.len()).map_err(|e| memory(&e))?;
+                roots.resize_with(groups.len(), Vec::new);
+                ComponentRoots::Legend(roots)
+            } else if view.get_legend_group().is_some() {
+                ComponentRoots::LegendGroup(Vec::new())
+            } else if view.get_legend_entry().is_some() {
+                ComponentRoots::LegendEntry(Vec::new())
+            } else if view.get_legend_symbol().is_some() {
+                ComponentRoots::LegendSymbol(Vec::new())
             } else if view.get_table().is_some() {
                 ComponentRoots::Table(Box::new(TableRoots::empty()))
             } else if view.get_text().is_some() {
