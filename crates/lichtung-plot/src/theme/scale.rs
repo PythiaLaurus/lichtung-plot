@@ -508,6 +508,28 @@ impl ContinuousColors {
         Color::from(rgb).alpha(a)
     }
 
+    /// Alpha is linear in the normalized fraction. Check each monotone
+    /// interval's endpoints separately from the under/over overrides.
+    pub(crate) fn may_paint_interval(&self, low: f64, high: f64) -> Result<bool, Error> {
+        let paints = |v| self.color_rgba(Some(v)).map(|c| c.get_alpha() > 0.);
+        if paints(low)? || paints(high)? {
+            return Ok(true);
+        }
+        let (first, last) = match &self.normalization {
+            Normalization::Cyclic { .. } => {
+                // Distinct inputs may span a full turn even at equal fractions.
+                return Ok(low < high && self.alpha_range.is_none_or(|(a, b)| a > 0. || b > 0.));
+            }
+            Normalization::Binned { boundaries, .. } => {
+                (boundaries[0], boundaries[boundaries.len() - 1])
+            }
+            Normalization::ControlPoints { values, .. } => (values[0], values[values.len() - 1]),
+            _ => self.domain(),
+        };
+        Ok((low < first && first < high && paints(first)?)
+            || (low < last && last < high && paints(last)?))
+    }
+
     /// Evaluate the complete RGBA color for an optional scalar observation,
     /// validating normalization math domain and applying `under` / `over` / `missing` overrides.
     pub(crate) fn color_rgba(&self, value: Option<f64>) -> Result<Color, Error> {

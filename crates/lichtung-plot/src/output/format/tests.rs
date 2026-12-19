@@ -313,3 +313,65 @@ fn vector_only_skips_empty_and_clipped_images_and_reports_the_later_use() -> Res
     assert!(error.to_string().contains("active"));
     Ok(())
 }
+
+#[test]
+fn vector_only_checks_interpolated_values_even_when_the_preview_is_clear() -> Result<()> {
+    let make = |alpha| -> Result<Output> {
+        let scale = ContinuousColorScale::sequential(None, Some(ColorDomain::exact(0.3, 0.7)?))?
+            .extremes(crate::scales::ColorExtremes::with(
+                Some(Color::TRANSPARENT),
+                Some(Color::TRANSPARENT),
+                None,
+            ))
+            .alpha_range(Some((alpha, alpha)))?;
+        let data = PixelData::scalar(2, 1, vec![Some(0.), Some(1.)])?
+            .color_scale(scale)?
+            .extent(0., 2., 0., 1.)?
+            .sampling(ImageSampling::Bilinear)
+            .interpolation_stage(InterpolationStage::Values)?;
+        Drawing::new()
+            .size(96, 48)
+            .add(
+                Element::image(data)
+                    .transform(Transform2D::figure_px())
+                    .name("transition")?,
+            )?
+            .render()
+    };
+    let out = make(1.)?;
+    let clear = make(0.)?;
+    let painted = |format: Format| -> Result<bool> {
+        let images = pngs(&out.encode(format)?);
+        let (_, _, rgba) = decode_raster_rgba8("png", &images[0])?;
+        Ok(rgba.chunks_exact(4).any(|p| p[3] != 0))
+    };
+    assert!(!painted(Format::svg())?);
+    assert!(painted(Format::svg().raster_dpi(288.))?);
+    let mut stream = b"prior".to_vec();
+    for format in [Format::svg(), Format::pdf()] {
+        let strict = format.graphics(Graphics::VectorOnly);
+        clear.encode(strict.clone())?;
+        out.encode(
+            strict
+                .clone()
+                .region(ExportRegion::rect(Rect::new(10., 0., 40., 48.)?)),
+        )?;
+        let err = out.write_to(&mut stream, strict).unwrap_err().to_string();
+        assert!(
+            err.contains("transition") && err.contains("pixel field"),
+            "{err}"
+        );
+        assert_eq!(stream, b"prior");
+    }
+    let pages = crate::output::Pages::new(&[&clear, &out])?;
+    let err = pages
+        .write_to(&mut stream, Format::pdf().graphics(Graphics::VectorOnly))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("page 2") && err.contains("transition"),
+        "{err}"
+    );
+    assert_eq!(stream, b"prior");
+    Ok(())
+}

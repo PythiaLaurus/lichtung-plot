@@ -443,6 +443,89 @@ impl AxisFilter {
 }
 
 impl FrozenPixelImage {
+    /// Bound paint from the frozen source, independently of preview resolution.
+    /// Affine crops retain adjacent bilinear taps; box filters stay inside the
+    /// crop. For nonlinear inverses conservatively include the entire grid.
+    pub(crate) fn may_paint(&self) -> Result<bool> {
+        let (cols, rows) = match self.mapping {
+            FrozenPixelMapping::Affine {
+                u_start,
+                u_span,
+                v_start,
+                v_span,
+                ..
+            } => {
+                let support = |start: f64, span: f64, len: usize| {
+                    let end = start + span;
+                    let extra = if self.sampling == ImageSampling::Nearest {
+                        0.
+                    } else {
+                        0.5
+                    };
+                    #[expect(
+                        clippy::cast_precision_loss,
+                        clippy::cast_possible_truncation,
+                        clippy::cast_sign_loss,
+                        reason = "bounded grid dimensions; saturating casts clamp negative tap indices"
+                    )]
+                    {
+                        let lo = (start.min(end) * len as f64 - extra).floor() as usize;
+                        let hi = (start.max(end) * len as f64 + extra).ceil() as usize;
+                        lo.min(len - 1)..hi.clamp(1, len)
+                    }
+                };
+                (
+                    support(u_start, u_span, self.width),
+                    support(v_start, v_span, self.height),
+                )
+            }
+            FrozenPixelMapping::Nonlinear { .. } => (0..self.width, 0..self.height),
+        };
+        let mut low = f64::INFINITY;
+        let mut high = f64::NEG_INFINITY;
+        for row in rows {
+            let offset = row * self.width;
+            let range = offset + cols.start..offset + cols.end;
+            match &self.source {
+                FrozenPixelSource::Rgba8 { pixels } => {
+                    for chunk in pixels[range.start * 4..range.end * 4].chunks(4096 * 4) {
+                        crate::operation::checkpoint()?;
+                        if chunk.chunks_exact(4).any(|p| p[3] != 0) {
+                            return Ok(true);
+                        }
+                    }
+                }
+                FrozenPixelSource::Scalar {
+                    values, missing, ..
+                } => {
+                    for chunk in values[range].chunks(4096) {
+                        crate::operation::checkpoint()?;
+                        for &value in chunk {
+                            if let Some(v) = value {
+                                low = low.min(v);
+                                high = high.max(v);
+                            } else if missing[3] > 0. {
+                                return Ok(true);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Only Values + bilinear retains scalars. Both filters clamp the
+        // weighted mean to the extrema of their non-missing taps.
+        if let FrozenPixelSource::Scalar {
+            scale: FrozenScalarScale::Continuous(scale),
+            ..
+        } = &self.source
+        {
+            if low <= high {
+                return scale.may_paint_interval(low, high);
+            }
+        }
+        Ok(false)
+    }
+
     /// Sample exact premultiplied binary64 sRGB color at `<image>`-local coordinates `(lx, ly)`
     /// with per-device-pixel local footprint Jacobian `(dlx_dx, dlx_dy, dly_dx, dly_dy)`.
     #[expect(

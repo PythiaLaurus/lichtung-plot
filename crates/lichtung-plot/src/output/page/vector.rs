@@ -140,16 +140,19 @@ fn check_image(
     kind: &str,
     encoding: Encoding,
 ) -> Result<()> {
-    let bitmap = if matches!(encoding, Encoding::Pdf) && image.mime_type() == "image/svg+xml" {
+    let bitmap = if let Some(field) = image.field() {
+        if !field.may_paint()? {
+            return Ok(());
+        }
+        format!("deferred pixel field ({})", image.mime_type())
+    } else if matches!(encoding, Encoding::Pdf) && image.mime_type() == "image/svg+xml" {
         "rendering of an external SVG asset".to_owned()
     } else {
         let Some(mime) = crate::composition::bitmap_paint(image.mime_type(), image.as_bytes())?
         else {
             return Ok(());
         };
-        if image.has_pixel_field() {
-            format!("deferred pixel field ({mime})")
-        } else if image.mime_type() == "image/svg+xml" {
+        if image.mime_type() == "image/svg+xml" {
             format!("embedded {mime} in SVG asset")
         } else {
             mime
