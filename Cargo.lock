@@ -1212,6 +1212,7 @@ dependencies = [
  "bytes",
  "chrono",
  "chrono-tz",
+ "color_quant",
  "csv",
  "data-url",
  "encoding_rs",

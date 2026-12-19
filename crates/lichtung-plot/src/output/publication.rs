@@ -99,6 +99,18 @@ fn encode(output: &Output, format: &Format, default: PngSizing) -> Result<Arc<[u
             operation::checkpoint()?;
             Ok(Arc::from(pixels.as_bytes()))
         }
+        Encoding::Gif => Ok(super::raster::gif::encode(
+            &scene.pixels_checked(
+                &format.pixel_options(default),
+                None,
+                super::raster::gif::dimensions,
+            )?,
+            format
+                .gif
+                .as_deref()
+                .unwrap_or(&super::format::Gif::default()),
+        )?
+        .into()),
         Encoding::Jpeg(quality) => {
             let options = format
                 .pixel_options(default)
@@ -191,6 +203,7 @@ macro_rules! terminals {
             self.save_with(path, Format::svgz())
         }
 
+        image_terminal!(gif, gif_with_options, GifOptions, Output);
         image_terminal!(jpeg, jpeg_with_options, JpegOptions, Output);
         image_terminal!(webp, webp_with_options, WebpOptions, Output);
         image_terminal!(tiff, tiff_with_options, TiffOptions, Output);

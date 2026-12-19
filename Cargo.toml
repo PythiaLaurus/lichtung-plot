@@ -75,6 +75,7 @@ url = "2.5.8"
 percent-encoding = "2.3.2"
 zune-jpeg = "0.5.15"
 gif = "0.14.2"
+color_quant = "1.1.0"
 image-webp = "0.2.5"
 moxcms = { version = "0.8.1", default-features = false, features = ["lut"] }
 tempfile = "3.27.0"

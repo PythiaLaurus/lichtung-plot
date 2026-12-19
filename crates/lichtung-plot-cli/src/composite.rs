@@ -8,8 +8,9 @@ use lichtung_plot::{
     },
     layout::{Anchor, PlacePoint, Rect},
     output::{
-        BmpOptions, Format, Graphics, JpegOptions, PdfText, PngCompression, PngSizing, PpmOptions,
-        PpmTransfer, SgiCompression, SgiOptions, TiffCompression, TiffOptions, WebpOptions,
+        BmpOptions, Format, GifDither, GifOptions, GifPalette, Graphics, JpegOptions, PdfText,
+        PngCompression, PngSizing, PpmOptions, PpmTransfer, SgiCompression, SgiOptions,
+        TiffCompression, TiffOptions, WebpOptions,
     },
     style::OpaqueColor,
 };
@@ -38,7 +39,7 @@ Image sampling:
 
 Whole-image options:
   -o, --output PATH         Required .svg, .svgz/.svg.gz, .pdf, .pict, .png, .jpg/.jpeg,
-                            .webp, .tif/.tiff, .bmp, .ppm, .sgi or .rgba/.raw
+                            .webp, .gif, .tif/.tiff, .bmp, .ppm, .sgi or .rgba/.raw
   --expand-canvas          Expand for actual visible overlay ink
   --preserve-text          SVG/SVGZ text instead of outlines
   --emit-element-ids       Identify named drawing groups in SVG/SVGZ
@@ -50,6 +51,10 @@ Whole-image options:
   --raster-dpi DPI         Local sampling density for mixed graphics
   --dpi DPI | --scale FACTOR | --output-width PX | --output-height PX
                             Choose one raster size (default 1x); DPI for PNG, BMP, JPEG, TIFF, WebP
+  --gif-palette COLORS     auto, exact or a comma-separated list of #RRGGBB
+  --gif-dither MODE        none or floyd_steinberg
+  --gif-threshold N        Alpha below N becomes transparent (0 to 1)
+  --gif-comment TEXT       One UTF-8 comment
   --quality N              JPEG (75) or lossy WebP (80); integer 0 to 100
   --lossless               Lossless WebP, incompatible with --quality
   --tiff-compression MODE   none, deflate (default) or lzw
@@ -184,6 +189,10 @@ struct Publication {
     destination: Option<PathBuf>,
     sizing: Option<PngSizing>,
     quality: Option<u32>,
+    gif_palette: Option<GifPalette>,
+    gif_dither: Option<GifDither>,
+    gif_threshold: Option<f64>,
+    gif_comment: Option<String>,
     lossless: bool,
     tiff_compression: Option<TiffCompression>,
     compression: Option<PngCompression>,
@@ -245,6 +254,22 @@ impl Publication {
             "--ppm-maxval" => once(&mut self.ppm_maxval, args.value(option)?, option)?,
             "--ppm-transfer" => once(&mut self.ppm_transfer, args.value(option)?, option)?,
             "--quality" => once(&mut self.quality, args.value(option)?, option)?,
+            "--gif-palette" => {
+                let text = args.text(option)?;
+                let palette = if text.starts_with('#') {
+                    GifPalette::Supplied(
+                        text.split(',')
+                            .map(OpaqueColor::hex)
+                            .collect::<lichtung_plot::Result<_>>()?,
+                    )
+                } else {
+                    text.parse()?
+                };
+                once(&mut self.gif_palette, palette, option)?;
+            }
+            "--gif-dither" => once(&mut self.gif_dither, args.value(option)?, option)?,
+            "--gif-threshold" => once(&mut self.gif_threshold, args.value(option)?, option)?,
+            "--gif-comment" => once(&mut self.gif_comment, args.text(option)?, option)?,
             "--lossless" => flag(&mut self.lossless, option)?,
             "--tiff-compression" => once(&mut self.tiff_compression, args.value(option)?, option)?,
             "--sgi-compression" => once(&mut self.sgi_compression, args.value(option)?, option)?,
@@ -259,6 +284,13 @@ impl Publication {
         let ppm =
             self.ppm_encoding.is_some() || self.ppm_maxval.is_some() || self.ppm_transfer.is_some();
         for (present, suffix) in [
+            (
+                self.gif_palette.is_some()
+                    || self.gif_dither.is_some()
+                    || self.gif_threshold.is_some()
+                    || self.gif_comment.is_some(),
+                ".gif",
+            ),
             (self.tiff_compression.is_some(), ".tiff"),
             (self.bmp_bit_depth.is_some(), ".bmp"),
             (ppm, ".ppm"),
@@ -286,6 +318,22 @@ impl Publication {
         }
         if self.lossless {
             return Ok(WebpOptions::default().lossless(true).into());
+        }
+        if format.suffix() == ".gif" {
+            let mut options = GifOptions::default();
+            if let Some(palette) = &self.gif_palette {
+                options = options.palette(palette.clone());
+            }
+            if let Some(mode) = self.gif_dither {
+                options = options.dither(mode);
+            }
+            if let Some(k) = self.gif_threshold {
+                options = options.threshold(k);
+            }
+            if let Some(comment) = &self.gif_comment {
+                options = options.comment(comment);
+            }
+            return Ok(options.into());
         }
         if let Some(mode) = self.tiff_compression {
             return Ok(TiffOptions::default().compression(mode).into());

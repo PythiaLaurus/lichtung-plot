@@ -13143,6 +13143,19 @@
             {
               "not": {
                 "properties": {
+                  "matte": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "threshold",
+                  "matte"
+                ]
+              }
+            },
+            {
+              "not": {
+                "properties": {
                   "lossless": {
                     "const": true
                   }
@@ -13415,6 +13428,57 @@
             },
             "transparent": {
               "$ref": "#/$defs/bool"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "comment": {
+              "$ref": "#/$defs/String"
+            },
+            "compression": {
+              "const": false
+            },
+            "device": {
+              "const": "gif"
+            },
+            "dither": {
+              "$ref": "#/$defs/GifDither"
+            },
+            "height": {
+              "$ref": "#/$defs/u32"
+            },
+            "matte": {
+              "$ref": "#/$defs/Option_OpaqueColor"
+            },
+            "pad": {
+              "$ref": "#/$defs/Padding"
+            },
+            "palette": {
+              "$ref": "#/$defs/GifPalette"
+            },
+            "region": {
+              "$ref": "#/$defs/ExportRegion"
+            },
+            "scale": {
+              "$ref": "#/$defs/f64"
+            },
+            "sizing": {
+              "const": "source"
+            },
+            "threshold": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "transparent": {
+              "$ref": "#/$defs/bool"
+            },
+            "width": {
+              "$ref": "#/$defs/u32"
             }
           },
           "required": [],
@@ -13865,6 +13929,31 @@
       },
       "required": [],
       "type": "object"
+    },
+    "GifDither": {
+      "enum": [
+        "none",
+        "floyd_steinberg"
+      ]
+    },
+    "GifPalette": {
+      "anyOf": [
+        {
+          "enum": [
+            "auto",
+            "exact"
+          ]
+        },
+        {
+          "items": {
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": "array"
+        }
+      ]
     },
     "Graphics": {
       "enum": [
@@ -70076,6 +70165,19 @@
                           }
                         }
                       ]
+                    },
+                    {
+                      "not": {
+                        "properties": {
+                          "matte": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "threshold",
+                          "matte"
+                        ]
+                      }
                     },
                     {
                       "not": {

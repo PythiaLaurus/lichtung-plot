@@ -1003,6 +1003,26 @@ Each frame dimension must fit in 1–32767 pixels. For plots with images,
 use mixed output, for example `plot.encode("pict", raster_dpi=300)`.
 Changing the sampling density leaves the frame grid unchanged.
 
+### Reduce a figure to a GIF palette
+
+For a small illustration, start with `palette="auto"`. This keeps exact
+colors if they fit; otherwise the encoder selects a palette. For example,
+to preview a curve at screen resolution:
+
+```python
+import lichtung_plot as lp
+
+curve = lp.line(x=[0, 1, 2, 3], y=[2, 5, 3, 4])
+curve.gif("curve.gif", scale=1, dither="floyd_steinberg", comment="Trial 1")
+```
+
+Use `palette="exact"` to fail if the image needs more than 256 entries,
+or supply a list of opaque colors to match an existing palette. Transparent
+pixels need one entry. For partially transparent edges, choose a background
+with `matte=lp.Color(255, 255, 255)` or set `threshold=0.5` to make pixels
+below half opacity transparent and all others opaque. These two choices
+are mutually exclusive. A single figure produces one image with no loop.
+
 ### Put an SVG in a web page
 
 To identify a layer from a stylesheet or a script, name it when you add it.

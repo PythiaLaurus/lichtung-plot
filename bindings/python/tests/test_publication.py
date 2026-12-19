@@ -326,3 +326,23 @@ def test_notebook_filters_before_layout_and_uses_one_frozen_figure():
             "image/png": frozen.encode("png", scale=1)
         }
     assert calls == expected
+
+
+def test_static_gif_requires_an_explicit_decision_for_partial_alpha(tmp_path):
+    mixed = badge()
+    stream = io.BytesIO()
+    with pytest.raises(lp.DataError, match="alpha"):
+        mixed.write_to(stream, "gif", scale=1)
+    assert not stream.getvalue()
+    colors = [lp.Color(255, 0, 0), lp.Color(0, 0, 255)]
+    settings = dict(scale=1, threshold=0.75, palette=colors, comment="Test α")
+    out = mixed.gif(tmp_path / "tiny", **settings)
+    out.write_to(stream, "gif", **settings)
+    raw = stream.getvalue()
+    assert raw == (tmp_path / "tiny.gif").read_bytes() == mixed.encode("gif", **settings)
+    assert raw.startswith(b"GIF89a") and "Test α".encode() in raw
+    assert b"NETSCAPE" not in raw
+    with pytest.raises(lp.DataError, match="matte"):
+        out.encode("gif", matte=lp.Color(0, 0, 0), **settings)
+    with pytest.raises(lp.DataError):
+        out.encode("gif", dpi=96)

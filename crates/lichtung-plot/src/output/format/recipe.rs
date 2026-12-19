@@ -11,9 +11,54 @@ use crate::{
 use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{
-    continuous::quality, BmpDepth, Encoding, Format, Graphics, PdfText, PngCompression, PngSizing,
-    Ppm, PpmEncoding, PpmTransfer, SgiCompression, TiffCompression, Webp,
+    continuous::quality, BmpDepth, Encoding, Format, Gif, GifDither, GifPalette, Graphics,
+    OpaqueColor, PdfText, PngCompression, PngSizing, Ppm, PpmEncoding, PpmTransfer, SgiCompression,
+    TiffCompression, Webp,
 };
+
+choice!(GifDither {None=>"none", FloydSteinberg=>"floyd_steinberg"});
+
+fn gif_settings(fields: &dyn TableLike) -> Result<Gif> {
+    Ok(Gif {
+        palette: field(fields, "palette", Some(GifPalette::Auto))?,
+        dither: field(fields, "dither", Some(GifDither::None))?,
+        threshold: fields
+            .get("threshold")
+            .map(|i| f64::decode(i, None))
+            .transpose()?,
+        comment: fields
+            .get("comment")
+            .map(|i| String::decode(i, None))
+            .transpose()?,
+    })
+}
+
+impl Encode for GifPalette {
+    fn encode(&self) -> Value {
+        match self {
+            Self::Auto => "auto".into(),
+            Self::Exact => "exact".into(),
+            Self::Supplied(colors) => colors.encode(),
+        }
+    }
+}
+
+impl Codec for GifPalette {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        serde_json::json!({"anyOf":[{"enum":["auto","exact"]},
+            {"type":"array","minItems":1,"maxItems":256,"items":OpaqueColor::schema(ctx)}]})
+    }
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        match item.as_str() {
+            Some("auto") => Ok(Self::Auto),
+            Some("exact") => Ok(Self::Exact),
+            Some(_) => Err(invalid(
+                "GIF palette must be auto, exact or an array of colors",
+            )),
+            None => Ok(Self::Supplied(Vec::<OpaqueColor>::decode(item, None)?)),
+        }
+    }
+}
 
 choice!(TiffCompression {None=>"none",Deflate=>"deflate",Lzw=>"lzw"});
 choice!(PdfText {Outline=>"outline",Embedded=>"embedded"});
@@ -36,6 +81,8 @@ macro_rules! parse_choice {
 }
 
 parse_choice!(
+    GifDither,
+    GifPalette,
     Graphics,
     PdfText,
     TiffCompression,
@@ -99,7 +146,7 @@ fn device_fields(encoding: Encoding) -> Vec<grammar::Field> {
             fields.extend_from_slice(SIZING_FIELDS);
             if matches!(
                 encoding,
-                Encoding::Rgba | Encoding::Sgi(_) | Encoding::Ppm(_)
+                Encoding::Gif | Encoding::Rgba | Encoding::Sgi(_) | Encoding::Ppm(_)
             ) {
                 fields.retain(|f| f.name != "dpi");
             }
@@ -111,6 +158,16 @@ fn device_fields(encoding: Encoding) -> Vec<grammar::Field> {
             false,
             |_| serde_json::json!({"type":"integer","minimum":0,"maximum":9}),
         )),
+        Encoding::Gif => fields.extend([
+            grammar::optional::<GifPalette>("palette"),
+            grammar::optional::<GifDither>("dither"),
+            grammar::optional::<String>("comment"),
+            grammar::custom(
+                "threshold",
+                false,
+                |_| serde_json::json!({"type":"number","minimum":0,"maximum":1}),
+            ),
+        ]),
         Encoding::Bmp(_) => fields.push(grammar::custom(
             "bit_depth",
             false,
@@ -228,6 +285,16 @@ impl Encode for Format {
         if let Some(tagged) = self.tagged {
             fields.insert("tagged", tagged.encode());
         }
+        if let Some(gif) = &self.gif {
+            fields.insert("palette", gif.palette.encode());
+            fields.insert("dither", gif.dither.encode());
+            if let Some(k) = gif.threshold {
+                fields.insert("threshold", k.encode());
+            }
+            if let Some(comment) = &gif.comment {
+                fields.insert("comment", comment.encode());
+            }
+        }
         if let Some(metadata) = &self.metadata {
             fields.insert("metadata", metadata.encode());
         }
@@ -336,6 +403,7 @@ impl Format {
         let constraints = serde_json::json!({
             "allOf":[
                 grammar::at_most_one(&names),
+                {"not":{"required":["threshold","matte"],"properties":{"matte":{"type":"string"}}}},
                 {"not":{"required":["quality","lossless"],"properties":{"lossless":{"const":true}}}},
                 {"not":{"required":["graphics","raster_dpi"],"properties":{"graphics":{"const":"vector_only"}}}},
                 {"properties":{"raster_dpi":{"exclusiveMinimum":0}}},
@@ -406,6 +474,11 @@ impl Codec for Format {
             region = region.read_pad(pad)?;
         }
         let format = Self {
+            gif: if encoding == Encoding::Gif {
+                gif_settings(fields)?.stored()
+            } else {
+                None
+            },
             encoding,
             preserve_text,
             text: fields

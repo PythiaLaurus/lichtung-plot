@@ -9,8 +9,12 @@ mod continuous;
 pub(crate) use continuous::Webp;
 pub use continuous::{JpegOptions, TiffCompression, TiffOptions, WebpOptions};
 mod raster;
+pub(super) use raster::Gif;
 pub(crate) use raster::{BmpDepth, Ppm, PpmEncoding};
-pub use raster::{BmpOptions, PpmOptions, PpmTransfer, SgiCompression, SgiOptions};
+pub use raster::{
+    BmpOptions, GifDither, GifOptions, GifPalette, PpmOptions, PpmTransfer, SgiCompression,
+    SgiOptions,
+};
 mod recipe;
 #[cfg(test)]
 mod tests;
@@ -19,6 +23,7 @@ mod tests;
 pub(crate) enum Encoding {
     Svg,
     Svgz,
+    Gif,
     Rgba,
     Pdf,
     Pict,
@@ -49,6 +54,7 @@ pub struct Format {
     pub(crate) encoding: Encoding,
     preserve_text: Option<bool>,
     pub(super) tagged: Option<bool>,
+    pub(super) gif: Option<std::sync::Arc<Gif>>,
     pub(super) text: Option<PdfText>,
     pub(super) metadata: Option<std::sync::Arc<DocumentMetadata>>,
     pub(super) compression_level: Option<u32>,
@@ -77,7 +83,7 @@ impl Format {
             })
     }
 
-    fn devices() -> [Self; 12] {
+    fn devices() -> [Self; 13] {
         [
             Self::svg(),
             Self::svgz(),
@@ -85,6 +91,7 @@ impl Format {
             Self::png(),
             Self::pdf(),
             Self::pict(),
+            Self::gif(),
             Self::jpeg(),
             Self::webp(),
             Self::tiff(),
@@ -102,6 +109,13 @@ impl Format {
     pub const fn pict() -> Self {
         let mut format = Self::svg();
         format.encoding = Encoding::Pict;
+        format
+    }
+
+    /// One GIF89a image with automatic palette selection and no dithering.
+    pub const fn gif() -> Self {
+        let mut format = Self::svg();
+        format.encoding = Encoding::Gif;
         format
     }
 
@@ -153,6 +167,7 @@ impl Format {
             preserve_text: None,
             tagged: None,
             text: None,
+            gif: None,
             metadata: None,
             compression_level: None,
             emit_element_ids: None,
@@ -285,6 +300,7 @@ impl Format {
             Encoding::Svgz => &[".svgz", ".svg.gz"],
             Encoding::Rgba => &[".rgba", ".raw"],
             Encoding::Pdf => &[".pdf"],
+            Encoding::Gif => &[".gif"],
             Encoding::Pict => &[".pict"],
             Encoding::Png => &[".png"],
             Encoding::Bmp(_) => &[".bmp"],
@@ -307,6 +323,7 @@ impl Format {
             Encoding::Svg | Encoding::Svgz => "image/svg+xml",
             Encoding::Rgba => "application/octet-stream",
             Encoding::Pdf => "application/pdf",
+            Encoding::Gif => "image/gif",
             Encoding::Pict => "image/x-pict",
             Encoding::Png => "image/png",
             Encoding::Jpeg(_) => "image/jpeg",
@@ -320,6 +337,9 @@ impl Format {
 
     /// Validate compatibility of the options with the chosen native device.
     pub fn validate(&self) -> Result<()> {
+        if let Some(gif) = &self.gif {
+            gif.validate(self.matte)?;
+        }
         if self.text.is_some() && self.encoding != Encoding::Pdf {
             return Err(Error::Data("text requires PDF".into()));
         }
@@ -375,7 +395,7 @@ impl Format {
             }
             if let PngSizing::Dpi(dpi) = sizing {
                 match self.encoding {
-                    Encoding::Rgba | Encoding::Sgi(_) | Encoding::Ppm(_) => {
+                    Encoding::Gif | Encoding::Rgba | Encoding::Sgi(_) | Encoding::Ppm(_) => {
                         return Err(Error::Data(
                             "RGBA, PPM and SGI cannot store physical DPI; use scale or dimensions"
                                 .into(),

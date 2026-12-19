@@ -60,6 +60,7 @@ url.workspace = true
 percent-encoding.workspace = true
 zune-jpeg.workspace = true
 gif.workspace = true
+color_quant.workspace = true
 image-webp.workspace = true
 moxcms.workspace = true
 roxmltree.workspace = true

@@ -4,6 +4,7 @@ use crate::{operation, Error, Result};
 
 pub(super) mod bmp;
 pub(super) mod density;
+pub(super) mod gif;
 pub(super) mod jpeg;
 pub(super) mod ppm;
 pub(super) mod sgi;

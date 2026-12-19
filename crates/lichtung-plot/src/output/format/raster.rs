@@ -68,6 +68,14 @@ pub enum SgiCompression {
 
 macro_rules! raster_options {
     ($(#[$attr:meta])* $options:ident, $device:ident, $settings:ty) => {
+        raster_options!(@common $(#[$attr])* $options, $settings);
+        impl From<$options> for Format {
+            fn from(options: $options) -> Self {
+                Self::from_pixels(options.pixels, Encoding::$device(options.settings))
+            }
+        }
+    };
+    (@common $(#[$attr:meta])* $options:ident, $settings:ty) => {
         $(#[$attr])*
         #[derive(Debug, Clone, PartialEq, Default)]
         #[must_use]
@@ -77,7 +85,7 @@ macro_rules! raster_options {
         }
 
         impl $options {
-            /// Sample at the requested size. Defaults to source dimensions.
+            /// Sample at the requested size. Defaults to source dimensions except for GIF.
             pub fn sizing(mut self, sizing: PngSizing) -> Self {
                 self.pixels = self.pixels.sizing(sizing);
                 self
@@ -99,21 +107,21 @@ macro_rules! raster_options {
             }
         }
 
-        impl From<$options> for Format {
-            fn from(options: $options) -> Self {
-                let pixels = options.pixels;
-                Self {
-                    encoding: Encoding::$device(options.settings),
-                    sizing: pixels.sizing,
-                    region: pixels.region,
-                    transparent: pixels.transparent,
-                    matte: pixels.matte,
-                    ..Self::svg()
-                }
-            }
-        }
         impl From<$options> for crate::output::Publication<'_> {
             fn from(options: $options) -> Self { Self::Format(options.into()) }
+        }
+    }
+}
+
+impl Format {
+    fn from_pixels(pixels: PixelOptions, encoding: Encoding) -> Self {
+        Self {
+            encoding,
+            sizing: pixels.sizing,
+            region: pixels.region,
+            transparent: pixels.transparent,
+            matte: pixels.matte,
+            ..Self::svg()
         }
     }
 }
@@ -179,5 +187,101 @@ impl SgiOptions {
     pub fn compression(mut self, compression: SgiCompression) -> Self {
         self.settings = compression;
         self
+    }
+}
+
+/// Visible color selection for GIF images.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum GifPalette {
+    /// Preserve exact colors when possible, otherwise use deterministic NeuQuant.
+    #[default]
+    Auto,
+    /// Fail if visible colors and any transparent index exceed 256 entries.
+    Exact,
+    /// Map to the closest supplied RGB color. Transparency needs an extra entry.
+    Supplied(Vec<OpaqueColor>),
+}
+
+/// Error diffusion when mapping colors to a GIF palette.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GifDither {
+    /// Map samples independently.
+    #[default]
+    None,
+    /// Diffuse RGB errors to neighboring samples in scanline order.
+    FloydSteinberg,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(in crate::output) struct Gif {
+    pub palette: GifPalette,
+    pub dither: GifDither,
+    pub threshold: Option<f64>,
+    pub comment: Option<String>,
+}
+
+impl Gif {
+    pub(super) fn validate(&self, matte: Option<OpaqueColor>) -> Result<()> {
+        if let Some(k) = self.threshold {
+            if !(0.0..=1.0).contains(&k) {
+                return Err(Error::Data("GIF threshold must be finite in 0..=1".into()));
+            }
+            if matte.is_some() {
+                return Err(Error::Data("GIF threshold conflicts with matte".into()));
+            }
+        }
+        if let GifPalette::Supplied(colors) = &self.palette {
+            if !(1..=256).contains(&colors.len()) {
+                return Err(Error::Data(
+                    "GIF palette requires 1..=256 visible colors".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn stored(self) -> Option<std::sync::Arc<Self>> {
+        (self != Self::default()).then(|| self.into())
+    }
+}
+
+raster_options!(@common
+    /// Static GIF89a. Native plots default to 300 DPI sampling without density metadata.
+    GifOptions, Gif
+);
+
+impl GifOptions {
+    /// Select automatic, exact, or supplied visible colors.
+    pub fn palette(mut self, palette: GifPalette) -> Self {
+        self.settings.palette = palette;
+        self
+    }
+
+    /// Choose error diffusion for colors outside the table.
+    pub fn dither(mut self, dither: GifDither) -> Self {
+        self.settings.dither = dither;
+        self
+    }
+
+    /// Treat opacity strictly below this fraction as transparent and the rest
+    /// as opaque. Mutually exclusive with matte.
+    pub fn threshold(mut self, threshold: f64) -> Self {
+        self.settings.threshold = Some(threshold);
+        self
+    }
+
+    /// Include one UTF-8 GIF comment extension.
+    pub fn comment(mut self, comment: impl Into<String>) -> Self {
+        self.settings.comment = Some(comment.into());
+        self
+    }
+}
+
+impl From<GifOptions> for Format {
+    fn from(options: GifOptions) -> Self {
+        Self {
+            gif: options.settings.stored(),
+            ..Self::from_pixels(options.pixels, Encoding::Gif)
+        }
     }
 }

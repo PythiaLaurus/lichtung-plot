@@ -24,8 +24,9 @@ pub use device::{
     PublicationDevice, PublicationJob,
 };
 pub use format::{
-    BmpOptions, DocumentMetadata, Format, Graphics, JpegOptions, PdfOptions, PictOptions,
-    PpmOptions, PpmTransfer, SgiCompression, SgiOptions, TiffCompression, TiffOptions, WebpOptions,
+    BmpOptions, DocumentMetadata, Format, GifDither, GifOptions, GifPalette, Graphics, JpegOptions,
+    PdfOptions, PictOptions, PpmOptions, PpmTransfer, SgiCompression, SgiOptions, TiffCompression,
+    TiffOptions, WebpOptions,
 };
 pub(crate) use page::capture::{Command, Commands};
 pub use page::{

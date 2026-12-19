@@ -1054,6 +1054,16 @@ impl PyComposite {
     }
 
     #[pyo3(signature=(path, **kwargs))]
+    fn gif(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
+    ) -> PyResult<PyOutput> {
+        let format = pyo3::types::PyString::new(slf.py(), "gif");
+        crate::owner::publication::save_with(slf.as_any(), path, format.as_any(), kwargs)
+    }
+
+    #[pyo3(signature=(path, **kwargs))]
     fn jpeg(
         slf: &Bound<'_, Self>,
         path: &Bound<'_, PyAny>,

@@ -1207,6 +1207,20 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         self.plot.tiff_with_options(path, options)
     }
 
+    /// Render a static GIF and return the frozen figure.
+    pub fn gif(&self, path: impl AsRef<Path>) -> crate::Result<Output> {
+        self.plot.gif(path)
+    }
+
+    /// Publish a static GIF with explicit sampling and palette options.
+    pub fn gif_with_options(
+        &self,
+        path: impl AsRef<Path>,
+        options: crate::output::GifOptions,
+    ) -> crate::Result<Output> {
+        self.plot.gif_with_options(path, options)
+    }
+
     /// Render an outlined PDF and return the frozen figure.
     pub fn pdf(&self, path: impl AsRef<Path>) -> crate::Result<Output> {
         self.plot.pdf(path)

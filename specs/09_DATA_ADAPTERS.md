@@ -3366,11 +3366,15 @@ The `svg`, `svgz`, `pdf` and `pict` devices accept `graphics="mixed"` or
 `graphics="vector_only"`. A positive finite `raster_dpi` selects local
 mixed sampling and conflicts with `vector_only`. `preserve_text` and `emit_element_ids`
 belong to SVG and SVGZ. Only SVGZ accepts `compression_level` (0–9).
-JPEG, WebP, TIFF, PNG, BMP, PPM, SGI and RGBA accept at most one of `scale`, `width`, `height`
+GIF, JPEG, WebP, TIFF, PNG, BMP, PPM, SGI and RGBA accept at most one of `scale`, `width`, `height`
 or `sizing="source"`. PNG, BMP, JPEG, WebP and TIFF also accept `dpi` as an alternative
 that records physical density. PNG accepts its own compression presets.
 BMP takes `bit_depth` (24 or 32). PPM takes `encoding` (`p3` or `p6`),
 `transfer` (`bt709` or `srgb`) and `maxval` (1 through 65535).
+GIF accepts `palette` (`"auto"`, `"exact"` or an array of opaque colors),
+`dither` (`"none"` or `"floyd_steinberg"`), an optional UTF-8 `comment`
+and `threshold` from 0 through 1. A threshold and a matte are mutually
+exclusive.
 SGI takes `compression` (`none` or `rle`). JPEG and WebP accept integer
 `quality` from 0 through 100. WebP `lossless=true` conflicts with `quality`.
 TIFF accepts `compression` (`none`, `deflate` or `lzw`). WebP and TIFF do
@@ -3453,7 +3457,7 @@ Composition accepts exactly one `--at X Y` or
 `--fit` and `--position`. `--image-rendering` selects the actual sampling
 request for an image. Coordinates are CSS pixels relative to the original
 base. `--expand-canvas` enlarges the completed viewport for actual visible
-ink. The destination suffix selects SVG, SVGZ, PDF, PICT, PNG, JPEG, WebP, TIFF, BMP, PPM, SGI or RGBA.
+ink. The destination suffix selects SVG, SVGZ, PDF, PICT, PNG, GIF, JPEG, WebP, TIFF, BMP, PPM, SGI or RGBA.
 SVG and SVGZ accept `--preserve-text` and `--emit-element-ids`.
 SVGZ also accepts `--compression-level`. Vector devices accept `--graphics` and
 `--raster-dpi`. Use `--matte "#RRGGBB"` to supply an opaque background,

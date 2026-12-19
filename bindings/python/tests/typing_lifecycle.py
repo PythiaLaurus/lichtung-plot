@@ -1035,6 +1035,7 @@ def owner_contract(destination: str) -> None:
     assert_type(book.tiff(destination, compression="lzw"), None)
     assert_type(output.webp(destination, lossless=True), Output)
     assert_type(composite.jpeg(destination, quality=85), Output)
+    assert_type(composite.gif("image", palette="exact", scale=1), Output)
     assert_type(canvas.write_to(BytesIO(), "tiff", compression="deflate", dpi=144), Output)
     plot.encode("jpeg", lossless=True)  # type: ignore[call-overload]
     book.encode("tiff", compression="rle")  # type: ignore[call-overload]

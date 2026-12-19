@@ -51,6 +51,23 @@ class _SinglePublication:
             transparent=transparent, matte=matte, cancel=cancel,
         )
 
+    def gif(
+        self, path: PathInput, *,
+        palette: Literal["auto", "exact"] | Iterable[OpaqueColor | Color] | None = None,
+        dither: Literal["none", "floyd_steinberg"] | None = None,
+        threshold: float | None = None, comment: str | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> Output:
+        """Save a single GIF with an automatic, exact or supplied palette."""
+        return self.save_with(
+            path, "gif", palette=palette, dither=dither, threshold=threshold, comment=comment,
+            matte=matte, width=width, height=height, scale=scale,
+            region=region, pad=pad, transparent=transparent, cancel=cancel,
+        )
+
     def jpeg(
         self, path: PathInput, *,
         quality: int | None = None, matte: OpaqueColor | Color | None = None,

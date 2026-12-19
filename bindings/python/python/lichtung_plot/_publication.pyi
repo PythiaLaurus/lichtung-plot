@@ -22,6 +22,16 @@ class _SinglePublication:
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output: ...
+    def gif(
+        self, path: _Path, *,
+        palette: Literal["auto", "exact"] | Iterable[OpaqueColor | Color] | None = None,
+        dither: Literal["none", "floyd_steinberg"] | None = None,
+        threshold: float | None = None, comment: str | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> Output: ...
     def jpeg(
         self, path: _Path, *,
         quality: int | None = None, matte: OpaqueColor | Color | None = None,
@@ -99,6 +109,17 @@ class _SinglePublication:
         compression: PngCompression | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["gif"], *,
+        palette: Literal["auto", "exact"] | Iterable[OpaqueColor | Color] | None = None,
+        dither: Literal["none", "floyd_steinberg"] | None = None,
+        threshold: float | None = None, comment: str | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
     ) -> Output: ...
     @overload
     def save_with(
@@ -205,6 +226,17 @@ class _SinglePublication:
     ) -> bytes: ...
     @overload
     def encode(
+        self, format: Literal["gif"], *,
+        palette: Literal["auto", "exact"] | Iterable[OpaqueColor | Color] | None = None,
+        dither: Literal["none", "floyd_steinberg"] | None = None,
+        threshold: float | None = None, comment: str | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
         self, format: Literal["jpeg"], *,
         quality: int | None = None, matte: OpaqueColor | Color | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
@@ -305,6 +337,17 @@ class _SinglePublication:
         compression: PngCompression | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["gif"], *,
+        palette: Literal["auto", "exact"] | Iterable[OpaqueColor | Color] | None = None,
+        dither: Literal["none", "floyd_steinberg"] | None = None,
+        threshold: float | None = None, comment: str | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
     ) -> Output: ...
     @overload
     def write_to(

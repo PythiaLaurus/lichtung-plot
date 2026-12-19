@@ -100,6 +100,10 @@ impl<'py> Kwargs<'_, 'py> {
             "height",
             "scale",
             "compression",
+            "palette",
+            "dither",
+            "threshold",
+            "comment",
             "quality",
             "lossless",
             "bit_depth",
@@ -131,12 +135,43 @@ impl<'py> Kwargs<'_, 'py> {
         Device::new(factory)
     }
 
+    fn gif_format(&self) -> PyResult<Format> {
+        use lichtung_plot::output::{GifOptions, GifPalette};
+        let mut options = GifOptions::default();
+        if let Some(palette) = self.get("palette")? {
+            let selected = if let Ok(name) = palette.cast::<pyo3::types::PyString>() {
+                name.to_str()?.parse().map_err(crate::native_error)?
+            } else {
+                let colors = palette
+                    .try_iter()?
+                    .map(|value| region::matte(&value?))
+                    .collect::<PyResult<Vec<_>>>()?;
+                GifPalette::Supplied(colors)
+            };
+            options = options.palette(selected);
+        }
+        if let Some(mode) = self.value::<String>("dither")? {
+            options = options.dither(mode.parse().map_err(crate::native_error)?);
+        }
+        if let Some(k) = self.number("threshold")? {
+            options = options.threshold(k);
+        }
+        if let Some(comment) = self.value::<String>("comment")? {
+            options = options.comment(comment);
+        }
+        Ok(options.into())
+    }
+
     fn device_format(&self, name: &str) -> PyResult<Format> {
         use lichtung_plot::output::{
             BmpOptions, JpegOptions, PpmOptions, SgiOptions, TiffOptions, WebpOptions,
         };
 
         for (option, device) in [
+            ("palette", "gif"),
+            ("dither", "gif"),
+            ("threshold", "gif"),
+            ("comment", "gif"),
             ("lossless", "webp"),
             ("bit_depth", "bmp"),
             ("encoding", "ppm"),
@@ -152,6 +187,7 @@ impl<'py> Kwargs<'_, 'py> {
             return Err(crate::data_error("quality requires JPEG or WebP"));
         }
         match name {
+            "gif" => self.gif_format(),
             "jpeg" => {
                 let mut options = JpegOptions::default();
                 if let Some(q) = quality {

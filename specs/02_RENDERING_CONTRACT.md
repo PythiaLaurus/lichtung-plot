@@ -1704,6 +1704,20 @@ region with the underlying drawing. Supply an opaque `matte` when that
 region would otherwise remain translucent. Strict vector publication
 rejects marks that need local sampling.
 
+### Static GIF
+
+A `.gif` contains one GIF89a image with no loop extension. Default sampling
+is 300 DPI on native figures or the base resolution of a flat composite.
+Use scale or pixel dimensions for other sizes. GIF has no physical DPI
+field. Each side must fit an unsigned 16-bit integer.
+
+`GifPalette::Auto` uses the exact visible colors when they fit, otherwise
+NeuQuant. `Exact` fails if they cannot all fit. `Supplied` uses the given
+order. Transparency consumes one of the 256 indices. Partial alpha needs
+an explicit opaque matte or a threshold: alpha strictly below the threshold
+becomes transparent, the rest opaque. The two policies cannot be combined.
+Dithering is off by default. Floyd–Steinberg diffusion is optional.
+
 ### JPEG, static WebP and TIFF
 
 These devices share PNG's sizing rules. Native figures default to 300 DPI;
