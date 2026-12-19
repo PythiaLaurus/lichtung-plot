@@ -119,10 +119,22 @@ def test_preflight_resolves_suffix_parent_and_aliases(tmp_path):
         assert first.read_bytes() == alias.read_bytes() == b"old"
 
 
+def assert_sequence_failure(error, installed, failed):
+    effect = error.effect
+    assert isinstance(effect, SequencePartial)
+    assert effect.failed_index == len(installed)
+    assert isinstance(effect.installed, tuple)
+    assert error.context.path == effect.failed_path
+    # Rust may return a verbatim Windows path. Only the parent must exist.
+    for actual, expected in zip((*effect.installed, effect.failed_path), (*installed, failed), strict=True):
+        assert isinstance(actual, Path)
+        assert actual.parent.samefile(expected.parent)
+        assert actual.name == expected.name
+
+
 def test_install_failure_reports_actual_prefix(tmp_path):
     book, pages = sample()
-    root = tmp_path.resolve()
-    paths = [root / name for name in ("first", "second", "third")]
+    paths = [tmp_path / name for name in ("z-first", "a-second", "third")]
     a, b, failed = [path.with_suffix(".svg") for path in paths]
     failed.mkdir()
     (failed / "keep").write_bytes(b"old")
@@ -130,12 +142,7 @@ def test_install_failure_reports_actual_prefix(tmp_path):
         book.write_sequence(paths, "svg")
     error = caught.value
     assert error.phase is OperationPhase.INSTALL
-    effect = error.effect
-    assert isinstance(effect, SequencePartial)
-    assert effect.installed == (a, b)
-    assert effect.failed_index == 2 and effect.failed_path == failed
-    assert isinstance(effect.failed_path, Path)
-    assert error.context.path == failed
+    assert_sequence_failure(error, (a, b), failed)
     assert error.error is error.__cause__ and isinstance(error.error, OSError)
     assert a.read_bytes() == pages[0].encode("svg")
     assert b.read_bytes() == pages[1].encode("svg")
@@ -178,7 +185,8 @@ def test_cancel_bookmarks_and_short_zip_stream(tmp_path):
     assert caught.value.error is cause and prefix == raw[:7]
 
 
-def test_late_image_failure_keeps_named_zip_and_reports_sequence_progress(tmp_path):
+@pytest.mark.parametrize("existing", [False, True])
+def test_late_image_failure_keeps_named_zip_and_reports_sequence_progress(tmp_path, existing):
     plain = lp.Drawing().size(96, 72)
     red = lp.Drawing().size(96, 72).add(
         lp.Element.rect(4, 5, 16, 12).transform("figure_px").fill(lp.Color(220, 20, 20)).stroke(False)
@@ -189,15 +197,17 @@ def test_late_image_failure_keeps_named_zip_and_reports_sequence_progress(tmp_pa
     with pytest.raises(lp.RenderError, match="archive item 2"):
         book.archive(archive, format="pictex", mode="pure")
     assert archive.read_bytes() == b"old"
-    root = tmp_path.resolve()
-    first, second = root / "one.tex", root / "two.tex"
-    second.write_bytes(b"previous")
+    first, second = tmp_path / "one.tex", tmp_path / "two.tex"
+    if existing:
+        second.write_bytes(b"previous")
     with pytest.raises(OperationError) as caught:
-        book.write_sequence([first, second], "pictex", mode="pure")
-    effect = caught.value.effect
-    assert isinstance(effect, SequencePartial)
-    assert effect.installed == (first,) and effect.failed_index == 1 and effect.failed_path == second
+        book.write_sequence([tmp_path / "one", tmp_path / "two"], "pictex", mode="pure")
+    assert_sequence_failure(caught.value, (first,), second)
     assert isinstance(caught.value.error, lp.RenderError)
-    assert second.read_bytes() == b"previous"
+    assert first.read_bytes() == plain.encode("pictex", mode="pure")
+    if existing:
+        assert second.read_bytes() == b"previous"
+    else:
+        assert not second.exists()
     book.archive(archive, format="pictex", mode="color_package")
     assert archive.read_bytes() == book.encode("zip", image="pictex", mode="color_package")
