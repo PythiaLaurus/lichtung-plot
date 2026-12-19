@@ -237,7 +237,7 @@ impl Stream {
                 PublicationItem::PushClip { path, rule } => {
                     stack.push(Scope::Graphics(transform));
                     self.content.save_state();
-                    path::mapped_contours(&mut self.content, path, transform)?;
+                    path::mapped_contours(&mut self.content, path, transform, Some(clip))?;
                     path::clip(&mut self.content, rule);
                 }
                 PublicationItem::PushGroup {
@@ -281,7 +281,7 @@ impl Stream {
                         self.content.restore_state();
                     }
                 },
-                item => self.mark(doc, &item, transform)?,
+                item => self.mark(doc, &item, transform, clip)?,
             }
         }
         if !stack.is_empty() {
@@ -295,6 +295,7 @@ impl Stream {
         doc: &mut Document,
         item: &PublicationItem<'_>,
         transform: Affine2D,
+        clip: Rect,
     ) -> Result<()> {
         self.content.save_state();
         match *item {
@@ -306,7 +307,7 @@ impl Stream {
                 ..
             } => {
                 self.color(doc, solid(paint, layer)?, false)?;
-                path::mapped_contours(&mut self.content, path, transform)?;
+                path::mapped_contours(&mut self.content, path, transform, Some(clip))?;
                 path::fill(&mut self.content, rule);
             }
             PublicationItem::Stroke {

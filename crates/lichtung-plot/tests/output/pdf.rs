@@ -111,6 +111,9 @@ fn pdf_keeps_a_visible_group_when_placement_and_local_coordinates_cancel() -> Re
     // The visible edge is 3+1.5*9 in page CSS space. In the unshifted
     // local space both Form edges round to 32 in binary32 readers.
     assert_eq!(boxes(&data, "/BBox"), [vec![0., 0., 53., 38.]]);
-    assert!(String::from_utf8_lossy(&data).contains("16.5 13.5 m"));
+    let ops = String::from_utf8_lossy(&data);
+    assert!(ops.contains("16.5 13.5 m"));
+    // A very distant opposite edge also moves the first pixel in PDFium.
+    assert!(!ops.contains("704643088.5"));
     Ok(())
 }
