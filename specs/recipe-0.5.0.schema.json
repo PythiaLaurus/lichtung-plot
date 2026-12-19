@@ -11141,6 +11141,520 @@
         }
       ]
     },
+    "FacetMapStyle": {
+      "additionalProperties": false,
+      "properties": {
+        "draw": {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "dependentRequired": {
+                "region_plots": [
+                  "recipe"
+                ]
+              },
+              "oneOf": [
+                {
+                  "required": [
+                    "plot"
+                  ]
+                },
+                {
+                  "required": [
+                    "recipe"
+                  ]
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "plot": {
+              "$ref": "#/$defs/PlotStyleChild"
+            },
+            "recipe": {
+              "$ref": "#/$defs/PlotStyleChild"
+            },
+            "region_plots": {
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "minProperties": 1
+                }
+              ],
+              "properties": {
+                "diagonal": {
+                  "$ref": "#/$defs/PlotStyleChild"
+                },
+                "joint": {
+                  "$ref": "#/$defs/PlotStyleChild"
+                },
+                "lower": {
+                  "$ref": "#/$defs/PlotStyleChild"
+                },
+                "off_diagonal": {
+                  "$ref": "#/$defs/PlotStyleChild"
+                },
+                "right": {
+                  "$ref": "#/$defs/PlotStyleChild"
+                },
+                "top": {
+                  "$ref": "#/$defs/PlotStyleChild"
+                },
+                "upper": {
+                  "$ref": "#/$defs/PlotStyleChild"
+                }
+              },
+              "required": [],
+              "type": "object"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "edits": {
+          "items": {
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "minProperties": 2,
+                "not": {
+                  "required": [
+                    "plot",
+                    "replace"
+                  ]
+                }
+              }
+            ],
+            "properties": {
+              "annotations": {
+                "items": {
+                  "additionalProperties": false,
+                  "allOf": [
+                    {
+                      "oneOf": [
+                        {
+                          "required": [
+                            "guide"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "text"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "tag"
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "properties": {
+                    "guide": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "alpha": {
+                          "$ref": "#/$defs/Option_f64"
+                        },
+                        "color": {
+                          "$ref": "#/$defs/Option_Color"
+                        },
+                        "fill": {
+                          "$ref": "#/$defs/Option_Color"
+                        },
+                        "kind": {
+                          "enum": [
+                            "horizontal",
+                            "vertical",
+                            "segment",
+                            "line",
+                            "x_band",
+                            "y_band"
+                          ]
+                        },
+                        "pattern": {
+                          "$ref": "#/$defs/Option_LinePattern"
+                        },
+                        "width": {
+                          "$ref": "#/$defs/Option_f32"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ],
+                      "type": "object"
+                    },
+                    "tag": {
+                      "$ref": "#/$defs/ProseStyle"
+                    },
+                    "text": {
+                      "$ref": "#/$defs/ProseStyle"
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "axes": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "axis": {
+                      "$ref": "#/$defs/AxisRef"
+                    },
+                    "format": {
+                      "$ref": "#/$defs/NumericFormatStyle"
+                    },
+                    "label": {
+                      "$ref": "#/$defs/ProseStyle"
+                    },
+                    "minor_format": {
+                      "$ref": "#/$defs/NumericFormatStyle"
+                    },
+                    "tick_label": {
+                      "$ref": "#/$defs/ProseStyle"
+                    },
+                    "time": {
+                      "$ref": "#/$defs/TimeTickStyle"
+                    },
+                    "visible": {
+                      "$ref": "#/$defs/bool"
+                    }
+                  },
+                  "required": [
+                    "axis"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "element_overrides": {
+                "$ref": "#/$defs/ElementOverrideStyles"
+              },
+              "facet": {
+                "$ref": "#/$defs/FacetCell"
+              },
+              "overlay": {
+                "items": {
+                  "additionalProperties": false,
+                  "allOf": [
+                    {
+                      "dependentRequired": {
+                        "region_plots": [
+                          "recipe"
+                        ]
+                      },
+                      "oneOf": [
+                        {
+                          "required": [
+                            "plot"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "recipe"
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "properties": {
+                    "plot": {
+                      "$ref": "#/$defs/PlotStyleChild"
+                    },
+                    "recipe": {
+                      "$ref": "#/$defs/PlotStyleChild"
+                    },
+                    "region_plots": {
+                      "additionalProperties": false,
+                      "allOf": [
+                        {
+                          "minProperties": 1
+                        }
+                      ],
+                      "properties": {
+                        "diagonal": {
+                          "$ref": "#/$defs/PlotStyleChild"
+                        },
+                        "joint": {
+                          "$ref": "#/$defs/PlotStyleChild"
+                        },
+                        "lower": {
+                          "$ref": "#/$defs/PlotStyleChild"
+                        },
+                        "off_diagonal": {
+                          "$ref": "#/$defs/PlotStyleChild"
+                        },
+                        "right": {
+                          "$ref": "#/$defs/PlotStyleChild"
+                        },
+                        "top": {
+                          "$ref": "#/$defs/PlotStyleChild"
+                        },
+                        "upper": {
+                          "$ref": "#/$defs/PlotStyleChild"
+                        }
+                      },
+                      "required": [],
+                      "type": "object"
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "plot": {
+                "$ref": "#/$defs/PlotStyleChild"
+              },
+              "regions": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "axes": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "axis": {
+                            "$ref": "#/$defs/AxisRef"
+                          },
+                          "format": {
+                            "$ref": "#/$defs/NumericFormatStyle"
+                          },
+                          "label": {
+                            "$ref": "#/$defs/ProseStyle"
+                          },
+                          "minor_format": {
+                            "$ref": "#/$defs/NumericFormatStyle"
+                          },
+                          "tick_label": {
+                            "$ref": "#/$defs/ProseStyle"
+                          },
+                          "time": {
+                            "$ref": "#/$defs/TimeTickStyle"
+                          },
+                          "visible": {
+                            "$ref": "#/$defs/bool"
+                          }
+                        },
+                        "required": [
+                          "axis"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "element_overrides": {
+                      "$ref": "#/$defs/ElementOverrideStyles"
+                    },
+                    "panel": {
+                      "$ref": "#/$defs/PanelPath",
+                      "allOf": [
+                        {
+                          "items": {
+                            "oneOf": [
+                              {
+                                "required": [
+                                  "matrix"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "marginal"
+                                ]
+                              }
+                            ]
+                          },
+                          "maxItems": 1,
+                          "minItems": 1
+                        }
+                      ]
+                    },
+                    "theme": {
+                      "$ref": "#/$defs/Option_Theme"
+                    }
+                  },
+                  "required": [
+                    "panel"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "replace": {
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "dependentRequired": {
+                      "region_plots": [
+                        "recipe"
+                      ]
+                    },
+                    "oneOf": [
+                      {
+                        "required": [
+                          "plot"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "recipe"
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "properties": {
+                  "plot": {
+                    "$ref": "#/$defs/PlotStyleChild"
+                  },
+                  "recipe": {
+                    "$ref": "#/$defs/PlotStyleChild"
+                  },
+                  "region_plots": {
+                    "additionalProperties": false,
+                    "allOf": [
+                      {
+                        "minProperties": 1
+                      }
+                    ],
+                    "properties": {
+                      "diagonal": {
+                        "$ref": "#/$defs/PlotStyleChild"
+                      },
+                      "joint": {
+                        "$ref": "#/$defs/PlotStyleChild"
+                      },
+                      "lower": {
+                        "$ref": "#/$defs/PlotStyleChild"
+                      },
+                      "off_diagonal": {
+                        "$ref": "#/$defs/PlotStyleChild"
+                      },
+                      "right": {
+                        "$ref": "#/$defs/PlotStyleChild"
+                      },
+                      "top": {
+                        "$ref": "#/$defs/PlotStyleChild"
+                      },
+                      "upper": {
+                        "$ref": "#/$defs/PlotStyleChild"
+                      }
+                    },
+                    "required": [],
+                    "type": "object"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              },
+              "theme": {
+                "$ref": "#/$defs/Option_Theme"
+              }
+            },
+            "required": [
+              "facet"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "margins": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "draw": {
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "dependentRequired": {
+                      "region_plots": [
+                        "recipe"
+                      ]
+                    },
+                    "oneOf": [
+                      {
+                        "required": [
+                          "plot"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "recipe"
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "properties": {
+                  "plot": {
+                    "$ref": "#/$defs/PlotStyleChild"
+                  },
+                  "recipe": {
+                    "$ref": "#/$defs/PlotStyleChild"
+                  },
+                  "region_plots": {
+                    "additionalProperties": false,
+                    "allOf": [
+                      {
+                        "minProperties": 1
+                      }
+                    ],
+                    "properties": {
+                      "diagonal": {
+                        "$ref": "#/$defs/PlotStyleChild"
+                      },
+                      "joint": {
+                        "$ref": "#/$defs/PlotStyleChild"
+                      },
+                      "lower": {
+                        "$ref": "#/$defs/PlotStyleChild"
+                      },
+                      "off_diagonal": {
+                        "$ref": "#/$defs/PlotStyleChild"
+                      },
+                      "right": {
+                        "$ref": "#/$defs/PlotStyleChild"
+                      },
+                      "top": {
+                        "$ref": "#/$defs/PlotStyleChild"
+                      },
+                      "upper": {
+                        "$ref": "#/$defs/PlotStyleChild"
+                      }
+                    },
+                    "required": [],
+                    "type": "object"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              },
+              "mode": {
+                "enum": [
+                  "nested",
+                  "independent"
+                ]
+              },
+              "over": {
+                "$ref": "#/$defs/Vec_RawKey"
+              }
+            },
+            "required": [
+              "over"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "draw"
+      ],
+      "type": "object"
+    },
     "FacetRegions": {
       "allOf": [
         {
@@ -12251,11 +12765,30 @@
     },
     "FacetedStyleChild": {
       "additionalProperties": false,
+      "allOf": [
+        {
+          "oneOf": [
+            {
+              "required": [
+                "map"
+              ]
+            },
+            {
+              "required": [
+                "panels"
+              ]
+            }
+          ]
+        }
+      ],
       "properties": {
         "empty_panels": {
           "items": {
             "additionalProperties": false,
             "properties": {
+              "annotations": {
+                "$ref": "#/$defs/Vec_ProseStyle"
+              },
               "facet": {
                 "$ref": "#/$defs/FacetCell"
               },
@@ -12264,8 +12797,7 @@
               }
             },
             "required": [
-              "facet",
-              "theme"
+              "facet"
             ],
             "type": "object"
           },
@@ -12276,6 +12808,9 @@
         },
         "legend_policy": {
           "$ref": "#/$defs/CanvasLegendPolicy"
+        },
+        "map": {
+          "$ref": "#/$defs/FacetMapStyle"
         },
         "panels": {
           "allOf": [
@@ -12291,6 +12826,80 @@
               },
               "plot": {
                 "$ref": "#/$defs/PlotStyleChild"
+              },
+              "regions": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "axes": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "axis": {
+                            "$ref": "#/$defs/AxisRef"
+                          },
+                          "format": {
+                            "$ref": "#/$defs/NumericFormatStyle"
+                          },
+                          "label": {
+                            "$ref": "#/$defs/ProseStyle"
+                          },
+                          "minor_format": {
+                            "$ref": "#/$defs/NumericFormatStyle"
+                          },
+                          "tick_label": {
+                            "$ref": "#/$defs/ProseStyle"
+                          },
+                          "time": {
+                            "$ref": "#/$defs/TimeTickStyle"
+                          },
+                          "visible": {
+                            "$ref": "#/$defs/bool"
+                          }
+                        },
+                        "required": [
+                          "axis"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "element_overrides": {
+                      "$ref": "#/$defs/ElementOverrideStyles"
+                    },
+                    "panel": {
+                      "$ref": "#/$defs/PanelPath",
+                      "allOf": [
+                        {
+                          "items": {
+                            "oneOf": [
+                              {
+                                "required": [
+                                  "matrix"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "marginal"
+                                ]
+                              }
+                            ]
+                          },
+                          "maxItems": 1,
+                          "minItems": 1
+                        }
+                      ]
+                    },
+                    "theme": {
+                      "$ref": "#/$defs/Option_Theme"
+                    }
+                  },
+                  "required": [
+                    "panel"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
               }
             },
             "required": [
@@ -12309,14 +12918,27 @@
         }
       },
       "required": [
-        "scope",
-        "panels"
+        "scope"
       ],
       "type": "object"
     },
     "FacetedStyleRoot": {
       "additionalProperties": false,
       "allOf": [
+        {
+          "oneOf": [
+            {
+              "required": [
+                "map"
+              ]
+            },
+            {
+              "required": [
+                "panels"
+              ]
+            }
+          ]
+        },
         {
           "required": [
             "theme"
@@ -12328,6 +12950,9 @@
           "items": {
             "additionalProperties": false,
             "properties": {
+              "annotations": {
+                "$ref": "#/$defs/Vec_ProseStyle"
+              },
               "facet": {
                 "$ref": "#/$defs/FacetCell"
               },
@@ -12336,8 +12961,7 @@
               }
             },
             "required": [
-              "facet",
-              "theme"
+              "facet"
             ],
             "type": "object"
           },
@@ -12348,6 +12972,9 @@
         },
         "legend_policy": {
           "$ref": "#/$defs/CanvasLegendPolicy"
+        },
+        "map": {
+          "$ref": "#/$defs/FacetMapStyle"
         },
         "panels": {
           "allOf": [
@@ -12363,6 +12990,80 @@
               },
               "plot": {
                 "$ref": "#/$defs/PlotStyleChild"
+              },
+              "regions": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "axes": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "axis": {
+                            "$ref": "#/$defs/AxisRef"
+                          },
+                          "format": {
+                            "$ref": "#/$defs/NumericFormatStyle"
+                          },
+                          "label": {
+                            "$ref": "#/$defs/ProseStyle"
+                          },
+                          "minor_format": {
+                            "$ref": "#/$defs/NumericFormatStyle"
+                          },
+                          "tick_label": {
+                            "$ref": "#/$defs/ProseStyle"
+                          },
+                          "time": {
+                            "$ref": "#/$defs/TimeTickStyle"
+                          },
+                          "visible": {
+                            "$ref": "#/$defs/bool"
+                          }
+                        },
+                        "required": [
+                          "axis"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "element_overrides": {
+                      "$ref": "#/$defs/ElementOverrideStyles"
+                    },
+                    "panel": {
+                      "$ref": "#/$defs/PanelPath",
+                      "allOf": [
+                        {
+                          "items": {
+                            "oneOf": [
+                              {
+                                "required": [
+                                  "matrix"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "marginal"
+                                ]
+                              }
+                            ]
+                          },
+                          "maxItems": 1,
+                          "minItems": 1
+                        }
+                      ]
+                    },
+                    "theme": {
+                      "$ref": "#/$defs/Option_Theme"
+                    }
+                  },
+                  "required": [
+                    "panel"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
               }
             },
             "required": [
@@ -12381,8 +13082,7 @@
         }
       },
       "required": [
-        "scope",
-        "panels"
+        "scope"
       ],
       "type": "object"
     },
@@ -24254,6 +24954,9 @@
             }
           ],
           "properties": {
+            "appearance": {
+              "$ref": "#/$defs/PlotStyleChild"
+            },
             "bind": {
               "additionalProperties": {
                 "oneOf": [
