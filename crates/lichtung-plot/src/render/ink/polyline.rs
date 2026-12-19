@@ -446,7 +446,10 @@ mod tests {
         let mut stroke = CanonicalSvgStroke {
             paint: crate::render::vector::CanonicalSvgPaint::Solid(crate::Color::rgb(0, 0, 0)),
             width: 1.,
-            dasharray: Some("0.0078125 0.0078125".into()),
+            dasharray: Some(crate::render::vector::FrozenDashes::new(
+                vec![0.007_812_5; 2],
+                "0.0078125 0.0078125".into(),
+            )),
             dashoffset: 0.,
             gap_paint: None,
             cap: LineCap::Round,
@@ -474,7 +477,10 @@ mod tests {
             Ok(())
         });
         // Exactly the device limit, including the long suppressed prefix.
-        stroke.dasharray = Some("0.015625 0.015625".into());
+        stroke.dasharray = Some(crate::render::vector::FrozenDashes::new(
+            vec![0.015_625; 2],
+            "0.015625 0.015625".into(),
+        ));
         let result = operation::run(&options, || outline(&path, &stroke, &cuts));
         assert!(matches!(result, Err(Error::Cancelled)));
         Ok(())

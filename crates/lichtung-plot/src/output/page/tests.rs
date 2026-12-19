@@ -264,3 +264,209 @@ fn tile_keeps_its_own_image_and_translucent_gradient_is_not_solid() -> Result<()
     assert_eq!(paints, ["tile", "fade"]);
     Ok(())
 }
+
+#[test]
+fn sub_millionth_controls_and_clip_survive_frozen_translation() -> Result<()> {
+    let delta = 1. / 4_194_304.;
+    let path = Path2D::new()
+        .move_to(12. + delta, 8.)?
+        .cubic_to(30., 9. + delta, 55. - delta, 40., 61., 18.)?
+        .line_to(60., 50.)?
+        .close();
+    let mask = Path2D::new()
+        .move_to(10., 6. + delta)?
+        .quad_to(80. - delta, 2., 75., 52.)?
+        .line_to(10., 53.)?
+        .close()
+        .fill_rule(FillRule::EvenOdd);
+    let clip = DataClip::path(mask.clone())?.transform(Transform2D::figure_px())?;
+    let plot = Plot::drawing()
+        .size(128, 96)
+        .add_named(black(path.clone()).clip(clip), "ink")?;
+    let out = plot.render()?;
+    let piece = out.drawn_element(&plot.element_ref("ink")?)?;
+    let shifted = Plot::drawing()
+        .size(128, 96)
+        .add(Element::frozen(piece).offset(3., 4.)?)?
+        .render()?;
+    for (output, dx, dy) in [(&out, 0., 0.), (&shifted, 3., 4.)] {
+        let page = output.publication_page()?;
+        let shift = |(x, y)| (x + dx, y + dy);
+        let actual = page
+            .items()
+            .filter_map(|item| match item {
+                PublicationItem::PushClip {
+                    path,
+                    rule: FillRule::EvenOdd,
+                } => Some(path.verbs().collect::<Vec<_>>()),
+                PublicationItem::Fill { path, paint, .. }
+                    if paint.opaque_srgb8() == Some([0; 3]) =>
+                {
+                    Some(path.verbs().collect())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            actual,
+            [
+                mask.map_affine(shift).commands(),
+                path.map_affine(shift).commands()
+            ]
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn scientific_markers_are_inside_the_projected_domain_with_its_hole() -> Result<()> {
+    use crate::coordinates::{CoordinateFrame, Coordinates, Domain2D};
+    let edge = 1. / 3.;
+    let domain = Domain2D::polygon(
+        vec![[0., 0.], [1., 0.], [1., 1.], [0., 1.]],
+        vec![vec![[edge, edge], [edge, 0.6], [0.6, 0.6], [0.6, edge]]],
+    )?;
+    let coords = Coordinates::affine([[1., 0.], [0., 1.]], [0., 0.], Some(domain))?
+        .frame(CoordinateFrame::Domain)
+        .projected_window((0., 1.), (0., 1.))?;
+    let page = Plot::scatter(
+        NumericValues::new("x", [0.1, 0.9]),
+        NumericValues::new("y", [0.2, 0.8]),
+    )
+    .size(503, 371)
+    .coordinates(coords)
+    .render()?
+    .publication_page()?;
+    let mut stack = Vec::new();
+    let mut count = 0;
+    for item in page.items() {
+        match item {
+            PublicationItem::PushClip {
+                path,
+                rule: FillRule::EvenOdd,
+            } => {
+                let starts = path
+                    .verbs()
+                    .filter_map(|v| match v {
+                        PathVerb::MoveTo(x, y) => Some((x, y)),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(starts.len(), 2);
+                let right = path
+                    .verbs()
+                    .filter_map(|v| match v {
+                        PathVerb::LineTo(x, _) => Some(x),
+                        _ => None,
+                    })
+                    .fold(f64::NEG_INFINITY, f64::max);
+                let want = starts[0].0 + (right - starts[0].0) * edge;
+                assert!((starts[1].0 - want).abs() < 1e-10, "{starts:?} {want}");
+                stack.push(true);
+            }
+            PublicationItem::PushTransform(_)
+            | PublicationItem::PushClip { .. }
+            | PublicationItem::PushGroup { .. } => stack.push(false),
+            PublicationItem::Pop => {
+                stack.pop().unwrap();
+            }
+            PublicationItem::Fill { path, .. }
+                if path.verbs().any(|v| matches!(v, PathVerb::Arc(_))) =>
+            {
+                assert!(stack.contains(&true));
+                count += 1;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(count, 2);
+    Ok(())
+}
+
+#[test]
+fn dash_lengths_and_complementary_phase_use_the_scaled_cycle() -> Result<()> {
+    let delta = 1. / 8_388_608.;
+    let pen = Stroke::new(Color::rgb(1, 2, 3), 2.)?.pattern(
+        LinePattern::dashes([1. + delta, 2. - delta], 0.5)?
+            .dash_unit(crate::style::DashUnit::LineWidth)
+            .gap_paint(Color::rgb(3, 2, 1)),
+    );
+    let out = Plot::drawing()
+        .size(128, 96)
+        .add(
+            Element::path(Path2D::new().move_to(5., 6.)?.line_to(90., 20.)?)
+                .transform(Transform2D::figure_px())
+                .no_fill()
+                .stroke(pen),
+        )?
+        .render()?;
+    let page = out.publication_page()?;
+    let pens = page
+        .items()
+        .filter_map(|item| match item {
+            PublicationItem::Stroke { style, .. } => {
+                Some((style.dashes.clone(), style.dash_offset))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let (on, off) = (2. + 2. * delta, 4. - 2. * delta);
+    assert_eq!(pens, [(vec![off, on], 1. + off), (vec![on, off], 1.)]);
+    Ok(())
+}
+
+#[test]
+fn rotated_frame_and_both_decorations_surround_the_glyphs() -> Result<()> {
+    use crate::style::{Paint, StyleOverride};
+    use crate::text::{TextFrame, TextLayout, TextRotation};
+    use crate::{Text, TextRun, TextRunStyle};
+    let ink = Color::rgb(75, 2, 203);
+    let frame = TextFrame::pill()
+        .stroke(StyleOverride::Disabled)
+        .fill(Paint::solid(Color::rgb(42, 190, 87)));
+    let layout = TextLayout::default()
+        .frame(frame)
+        .rotation(TextRotation::degrees(30.)?);
+    let label = Text::runs(vec![TextRun::from("ABC").style(
+        TextRunStyle::default()
+            .color(ink)
+            .underline(true)
+            .strikethrough(true),
+    )])
+    .layout(layout);
+    let page = Plot::drawing()
+        .size(192, 120)
+        .add(Element::text(label).at((80., 60.), Transform2D::figure_px())?)?
+        .render()?
+        .publication_page()?;
+    let mut marks = vec![];
+    for item in page.items() {
+        match item {
+            PublicationItem::Fill { paint, path, .. }
+                if paint.opaque_srgb8() == Some([42, 190, 87]) =>
+            {
+                assert!(path.verbs().any(|v| matches!(v, PathVerb::CubicTo(..))));
+                marks.push("frame");
+            }
+            PublicationItem::GlyphRun { paint, glyphs, .. } if paint == ink => {
+                assert_eq!(glyphs.len(), 3);
+                marks.push("glyphs");
+            }
+            PublicationItem::Fill { paint, path, .. }
+                if paint.opaque_srgb8() == Some([75, 2, 203]) =>
+            {
+                let mut verbs = path.verbs();
+                let (Some(PathVerb::MoveTo(x, y)), Some(PathVerb::LineTo(a, b))) =
+                    (verbs.next(), verbs.next())
+                else {
+                    panic!("missing rule edge")
+                };
+                assert!((b - y).abs() > 0. && (a - x).abs() > 0.);
+                marks.push("rule");
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(marks, ["frame", "glyphs", "rule", "rule"]);
+    Ok(())
+}

@@ -970,7 +970,7 @@ impl<'a> Route<'a> {
         let outline = polyline::outline(printed, stroke, &cuts)?;
         if !outline.is_empty() {
             shapes.push(CanonicalVectorPath {
-                svg_d: outline.to_svg_d(),
+                contour: outline.into(),
                 fill: Some(stroke.paint.clone()),
                 stroke: None,
                 fill_rule: FillRule::NonZero,
@@ -1137,7 +1137,7 @@ fn stroked(
     path: &Path2D,
     stroke: &CanonicalSvgStroke,
     phase: f64,
-    array: Option<String>,
+    array: Option<crate::render::vector::FrozenDashes>,
 ) -> CanonicalVectorPath {
     let mut st = stroke.clone();
     if let Some(array) = array {
@@ -1145,7 +1145,7 @@ fn stroked(
     }
     st.dashoffset = phase;
     CanonicalVectorPath {
-        svg_d: path.to_svg_d(),
+        contour: path.clone().into(),
         fill: None,
         stroke: Some(st),
         fill_rule: FillRule::NonZero,

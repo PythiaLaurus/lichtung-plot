@@ -106,7 +106,7 @@ impl Branches {
                     path = path.extend_path(&rect);
                 }
                 clips.push(DrawOp::BeginPathClip {
-                    svg_d: path.to_svg_d(),
+                    contour: path.into(),
                     fill_rule: FillRule::NonZero,
                 });
             }

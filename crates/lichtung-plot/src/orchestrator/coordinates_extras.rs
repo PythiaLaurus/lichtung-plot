@@ -26,6 +26,7 @@ use crate::render::backend::{
     Point2D, PointStyle, TextAnchor,
 };
 use crate::render::geometry::GeometrySnapshot;
+use crate::render::vector::FrozenPath;
 use crate::scales::{ColorChannel, ScaleChannel};
 use crate::style::LinePattern;
 use crate::text::{
@@ -543,16 +544,16 @@ pub(crate) fn inset_panel_box_for_panel(
     (nx0, nx1, ny0, ny1)
 }
 
-/// Build a top-down SVG clip path `d` (`FillRule::EvenOdd`) representing the projected
+/// Build a top-down clip path (`FillRule::EvenOdd`) representing the projected
 /// boundary loops (including interior holes) of a host `Coordinates` when
 /// `coords.get_frame() == CoordinateFrame::Domain`.
-pub(crate) fn host_domain_clip_svg_d(projection: &Projection, root_height: f64) -> Option<String> {
+pub(crate) fn projected_host_clip(projection: &Projection, root_height: f64) -> Option<FrozenPath> {
     let coords = projection.coordinates()?;
     if coords.get_frame() != CoordinateFrame::Domain {
         return None;
     }
     let dom = coords.domain()?;
-    projected_rings_svg_d(
+    projected_rings(
         dom,
         |uv| {
             let [cx, cy] = coords.forward(uv).ok()?;
@@ -563,14 +564,14 @@ pub(crate) fn host_domain_clip_svg_d(projection: &Projection, root_height: f64) 
     )
 }
 
-fn projected_rings_svg_d(
+fn projected_rings(
     dom: &crate::coordinates::Domain2D,
     map_math: impl Fn([f64; 2]) -> Option<Point2D>,
     root_height: f64,
-) -> Option<String> {
+) -> Option<FrozenPath> {
     use std::fmt::Write as _;
     let mut d = String::new();
-    let mut any_ring = false;
+    let mut native = kurbo::BezPath::new();
     for ring in dom.boundary_loops() {
         let mut pts: Vec<Point2D> = Vec::new();
         for seg in ring.windows(2) {
@@ -594,23 +595,36 @@ fn projected_rings_svg_d(
             }
         }
         if pts.len() >= 3 {
-            any_ring = true;
             for (idx, p) in pts.iter().enumerate() {
                 let sy = root_height - p.y;
                 if idx == 0 {
+                    native.move_to((p.x, sy));
                     let _ = write!(d, "M {:.4} {:.4}", p.x, sy);
                 } else {
+                    native.line_to((p.x, sy));
                     let _ = write!(d, " L {:.4} {:.4}", p.x, sy);
                 }
             }
+            native.close_path();
             d.push_str(" Z ");
         }
     }
-    any_ring.then(|| d.trim_end().to_owned())
+    if native.is_empty() {
+        return None;
+    }
+    let mut path = crate::elements::Path2D::new();
+    path.extend_bez(&native);
+    let round = |v: f64| (v * 1e4).round_ties_even() / 1e4;
+    let printed = path.map_affine(|(x, y)| (round(x), round(y)));
+    Some(FrozenPath::positioned(
+        path,
+        printed,
+        d.trim_end().to_owned(),
+    ))
 }
 
 type StyledPolyline = (Vec<Point2D>, LineStyle);
-type OverlayGridBatch = (Option<String>, Vec<StyledPolyline>);
+type OverlayGridBatch = (Option<FrozenPath>, Vec<StyledPolyline>);
 
 #[expect(
     clippy::too_many_arguments,
@@ -812,12 +826,12 @@ pub(crate) fn safe_axis_reference(
 }
 
 type StyledPolygon = (Vec<Point2D>, FillStyle);
-type ClippedGuideBatch = (String, Vec<StyledPolygon>);
+type ClippedGuideBatch = (FrozenPath, Vec<StyledPolygon>);
 
 #[derive(Debug)]
 pub(crate) struct CoordinateExtrasSnapshot {
     panel_clip: PixelRect,
-    host_domain_clip_d: Option<String>,
+    host_domain_clip: Option<FrozenPath>,
     grid_lines: Vec<StyledPolyline>,
     overlay_grid_batches: Vec<OverlayGridBatch>,
     clipped_lines: Vec<StyledPolyline>,
@@ -941,11 +955,11 @@ impl CoordinateExtrasSnapshot {
         }
 
         let root_height = root_box.height();
-        let host_domain_clip_d = host_domain_clip_svg_d(projection, root_height);
+        let host_domain_clip = projected_host_clip(projection, root_height);
 
         let mut snap = Self {
             panel_clip: projection.panel_box(),
-            host_domain_clip_d,
+            host_domain_clip,
             grid_lines: Vec::new(),
             overlay_grid_batches: Vec::new(),
             clipped_lines: Vec::new(),
@@ -1205,10 +1219,10 @@ impl CoordinateExtrasSnapshot {
         Ok(Some(snap))
     }
 
-    /// Projected host domain clip SVG `d` (`FillRule::EvenOdd`), when `frame == Domain`.
+    /// Projected host domain clip (`FillRule::EvenOdd`), when `frame == Domain`.
     #[must_use]
-    pub(crate) fn host_domain_clip(&self) -> Option<&str> {
-        self.host_domain_clip_d.as_deref()
+    pub(crate) fn host_domain_clip(&self) -> Option<&FrozenPath> {
+        self.host_domain_clip.as_ref()
     }
 
     /// Whether there are coordinate gridlines to draw beneath primary data marks.
@@ -1228,7 +1242,7 @@ impl CoordinateExtrasSnapshot {
         }
         with_clip(backend, self.panel_clip, |backend| {
             if !self.grid_lines.is_empty() {
-                if let Some(d) = &self.host_domain_clip_d {
+                if let Some(d) = &self.host_domain_clip {
                     backend.begin_path_clip(d, crate::style::FillRule::EvenOdd)?;
                     let res: Result<()> = (|| {
                         for (pts, style) in &self.grid_lines {
@@ -1282,7 +1296,7 @@ impl CoordinateExtrasSnapshot {
     pub(crate) fn draw_decorations(&self, backend: &mut dyn Backend) -> Result<()> {
         if !self.clipped_lines.is_empty() {
             with_clip(backend, self.panel_clip, |backend| {
-                if let Some(d) = &self.host_domain_clip_d {
+                if let Some(d) = &self.host_domain_clip {
                     backend.begin_path_clip(d, crate::style::FillRule::EvenOdd)?;
                     let res: Result<()> = (|| {
                         for (pts, style) in &self.clipped_lines {
@@ -1632,7 +1646,7 @@ fn emit_overlay_grid(
                     }
                 }
             }
-            projected_rings_svg_d(dom, map_uv, root_height)
+            projected_rings(dom, map_uv, root_height)
         } else {
             None
         }
@@ -4724,7 +4738,9 @@ fn emit_component_color_block(
                 cx - r,
                 cy_svg
             );
-            snap.clipped_guide_polygons.push((circle_d, circle_polys));
+            let circle = crate::elements::Path2D::circle(cx, cy_svg, r)?;
+            snap.clipped_guide_polygons
+                .push((FrozenPath::exact(circle, circle_d), circle_polys));
         }
         let frame_style = solid_line(Color::rgb(60, 60, 60), 0.9);
         if is_circle {

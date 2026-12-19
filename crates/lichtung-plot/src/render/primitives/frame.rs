@@ -15,7 +15,6 @@ use crate::{
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct PlacedFrame {
-    path: Path2D,
     pub(crate) vector: CanonicalVectorPath,
 }
 
@@ -83,9 +82,10 @@ impl Measured {
     ) -> Result<Box<PlacedFrame>> {
         let tf = Self::transform(center, rotation, anchor, reference)?;
         let path = self.path.map_affine(|p| tf.apply(p));
+        let svg = path.to_kurbo().to_svg();
         let mut vector = CanonicalVectorPath {
-            svg_d: path.to_kurbo().to_svg(),
             fill_rule: path.get_fill_rule(),
+            contour: crate::render::vector::FrozenPath::exact(path, svg),
             fill: self.fill.clone(),
             stroke: self.stroke.clone(),
         };
@@ -118,7 +118,7 @@ impl Measured {
                 place_paint(gap)?;
             }
         }
-        Ok(Box::new(PlacedFrame { path, vector }))
+        Ok(Box::new(PlacedFrame { vector }))
     }
 }
 
@@ -126,7 +126,7 @@ impl PlacedFrame {
     pub(crate) fn ink(&self, clip: Option<Rect>, masks: &[ClipPath]) -> Result<InkExtent> {
         let fill = self.vector.fill.is_some();
         let stroke = self.vector.stroke.as_ref();
-        frame_ink(&self.path, fill, stroke, clip, masks)
+        frame_ink(&self.vector.contour.native, fill, stroke, clip, masks)
     }
 }
 

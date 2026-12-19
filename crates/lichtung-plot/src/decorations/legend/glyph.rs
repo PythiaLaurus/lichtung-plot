@@ -190,7 +190,7 @@ impl BuildGlyph {
         let mut wrapped = Vec::new();
         crate::data::source::reserve_source(&mut wrapped, ops.len() + 4)?;
         wrapped.push(DrawOp::BeginPathClip {
-            svg_d: frame_path.to_svg_d(),
+            contour: frame_path.into(),
             fill_rule: FillRule::NonZero,
         });
         if self.content.clip_to_viewport {
@@ -201,7 +201,7 @@ impl BuildGlyph {
                 object.height(),
             )?;
             wrapped.push(DrawOp::BeginPathClip {
-                svg_d: object_path.to_svg_d(),
+                contour: object_path.into(),
                 fill_rule: FillRule::NonZero,
             });
         }

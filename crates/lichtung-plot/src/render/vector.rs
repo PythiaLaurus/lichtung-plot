@@ -2,8 +2,10 @@
 //! between `orchestrator`, `SvgSerializer`, and exact picking/extraction.
 
 use crate::coordinates::Affine2D;
+use crate::elements::Path2D;
 use crate::style::{ColorStop, FillRule, LineCap, LineJoin, SpreadMode};
 use crate::Color;
+use std::sync::Arc;
 
 /// Resolved top-down SVG paint operand.
 #[derive(Debug, Clone, PartialEq)]
@@ -82,12 +84,64 @@ impl CanonicalSvgPaint {
     }
 }
 
+/// Native dash lengths remain unrounded even when the SVG spelling
+/// collapses two adjacent stations.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FrozenDashes {
+    pub(crate) lengths: Arc<[f64]>,
+    svg: Arc<str>,
+}
+
+impl FrozenDashes {
+    pub(crate) fn resolve(pattern: &crate::style::LinePattern, width: f64) -> (Option<Self>, f64) {
+        let Some((svg, offset)) = pattern.svg_dasharray_for_width(width) else {
+            return (None, 0.);
+        };
+        let (lengths, _) = dash_cycle(pattern, width);
+        (Some(Self::new(lengths, svg)), offset)
+    }
+
+    pub(crate) fn new(lengths: Vec<f64>, svg: String) -> Self {
+        Self {
+            lengths: lengths.into(),
+            svg: svg.into(),
+        }
+    }
+}
+
+impl std::ops::Deref for FrozenDashes {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.svg
+    }
+}
+
+impl std::fmt::Display for FrozenDashes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.svg)
+    }
+}
+
+pub(crate) fn dash_cycle(pattern: &crate::style::LinePattern, width: f64) -> (Vec<f64>, f64) {
+    use crate::style::LinePattern;
+    match pattern {
+        LinePattern::Solid => (Vec::new(), 0.),
+        LinePattern::ShortDash => (vec![3., 2.], 0.),
+        LinePattern::MediumDash => (vec![4., 3.], 0.),
+        LinePattern::Dashed => (vec![5., 3.], 0.),
+        LinePattern::Dashes(p) => {
+            let (lengths, offset) = p.scaled(width);
+            (lengths.collect(), offset)
+        }
+    }
+}
+
 /// Resolved top-down SVG stroke operand.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CanonicalSvgStroke {
     pub(crate) paint: CanonicalSvgPaint,
     pub(crate) width: f64,
-    pub(crate) dasharray: Option<String>,
+    pub(crate) dasharray: Option<FrozenDashes>,
     pub(crate) dashoffset: f64,
     pub(crate) gap_paint: Option<CanonicalSvgPaint>,
     pub(crate) cap: LineCap,
@@ -99,10 +153,80 @@ pub(crate) mod effect;
 mod gap;
 pub(crate) use gap::GapStroke;
 
+/// Projected geometry is the source of truth. Keep the existing SVG spelling
+/// for the writer and its device-specific rounding for ink and hit testing.
+/// Clones across draw ops, clips and the final command stream share the data.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FrozenPath {
+    pub(crate) native: Arc<Path2D>,
+    pub(crate) svg: Arc<str>,
+    printed: Printed,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Printed {
+    Exact,
+    SixDecimals,
+    // A translated fragment rounds before and after translation.
+    Positioned(Arc<Path2D>),
+}
+
+impl From<Path2D> for FrozenPath {
+    fn from(path: Path2D) -> Self {
+        Self {
+            svg: path.to_svg_d().into(),
+            native: Arc::new(path),
+            printed: Printed::SixDecimals,
+        }
+    }
+}
+
+impl FrozenPath {
+    pub(crate) fn exact(path: Path2D, svg: String) -> Self {
+        Self {
+            native: Arc::new(path),
+            svg: svg.into(),
+            printed: Printed::Exact,
+        }
+    }
+
+    pub(crate) fn positioned(path: Path2D, printed: Path2D, svg: String) -> Self {
+        Self {
+            native: Arc::new(path),
+            svg: svg.into(),
+            printed: Printed::Positioned(Arc::new(printed)),
+        }
+    }
+
+    pub(crate) fn printed(&self) -> std::borrow::Cow<'_, Path2D> {
+        use std::borrow::Cow;
+        match &self.printed {
+            Printed::Exact => Cow::Borrowed(&self.native),
+            Printed::SixDecimals => Cow::Owned(rounded(&self.native)),
+            Printed::Positioned(p) => Cow::Borrowed(p),
+        }
+    }
+
+    pub(crate) fn translated(&self, dx: f64, dy: f64) -> Self {
+        if dx == 0. && dy == 0. {
+            return self.clone();
+        }
+        let shift = |(x, y)| (x + dx, y + dy);
+        let native = self.native.map_affine(shift);
+        let printed = self.printed().map_affine(shift);
+        Self::positioned(native, rounded(&printed), printed.to_svg_d())
+    }
+}
+
+fn rounded(path: &Path2D) -> Path2D {
+    use crate::elements::path::fmt_coord;
+    path.map_affine(|(x, y)| (fmt_coord(x), fmt_coord(y)))
+}
+
 /// One resolved top-down CSS-pixel vector path with optional fill and stroke.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CanonicalVectorPath {
-    pub(crate) svg_d: String,
+    pub(crate) contour: FrozenPath,
     pub(crate) fill: Option<CanonicalSvgPaint>,
     pub(crate) fill_rule: FillRule,
     pub(crate) stroke: Option<CanonicalSvgStroke>,
@@ -216,7 +340,10 @@ pub(crate) fn butt_dashes(array: &str) -> Vec<f64> {
 /// Compute the rotated `(gap_dasharray, gap_dashoffset)` matching `SvgSerializer`
 /// `gap_paint` emission so SVG output and exact picking share the identical dash split.
 pub(crate) fn compute_gap_dash(arr: &str, dashoffset: f64) -> Option<(Vec<f64>, f64)> {
-    let parsed = parse_svg_dasharray(arr);
+    gap_cycle(&parse_svg_dasharray(arr), dashoffset)
+}
+
+pub(crate) fn gap_cycle(parsed: &[f64], dashoffset: f64) -> Option<(Vec<f64>, f64)> {
     if parsed.len() < 2 || !parsed.len().is_multiple_of(2) {
         return None;
     }

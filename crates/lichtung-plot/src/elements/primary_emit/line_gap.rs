@@ -90,7 +90,7 @@ impl Gap {
                 let outline = polyline::outline(path, pen, &self.0)?;
                 if !outline.is_empty() {
                     paths.push(CanonicalVectorPath {
-                        svg_d: outline.to_svg_d(),
+                        contour: outline.into(),
                         fill: Some(pen.paint.clone()),
                         fill_rule: FillRule::NonZero,
                         stroke: None,

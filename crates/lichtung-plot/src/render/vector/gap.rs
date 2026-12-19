@@ -58,8 +58,12 @@ impl CanonicalSvgStroke {
             if gap_visible && paint.anchor(bounds)? {
                 let (array, phase) = self
                     .dasharray
-                    .as_deref()
-                    .and_then(|a| gap_dash_svg(a, self.dashoffset))
+                    .as_ref()
+                    .and_then(|a| {
+                        let (svg, phase) = gap_dash_svg(a, self.dashoffset)?;
+                        let (lengths, _) = super::gap_cycle(&a.lengths, self.dashoffset)?;
+                        Some((super::FrozenDashes::new(lengths, svg), phase))
+                    })
                     .ok_or_else(|| {
                         Error::Render(
                             "pathtext gap cannot preserve the complementary dash cycle".into(),

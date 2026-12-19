@@ -9,7 +9,7 @@ use crate::{
     render::{
         backend::{with_clip, Backend},
         geometry::{GeometryBox, GeometrySnapshot},
-        vector::CanonicalVectorPath,
+        vector::{CanonicalVectorPath, FrozenPath},
     },
     style::FillRule,
     Result,
@@ -72,7 +72,13 @@ impl Grid<'_> {
             owner: cell.owner,
             clip: rect,
             path: CanonicalVectorPath {
-                svg_d: format!("M {x0} {top} H {x1} V {bottom} H {x0} Z"),
+                contour: FrozenPath::exact(
+                    crate::elements::Path2D::from_points(
+                        [(x0, top), (x1, top), (x1, bottom), (x0, bottom)],
+                        true,
+                    )?,
+                    format!("M {x0} {top} H {x1} V {bottom} H {x0} Z"),
+                ),
                 fill: Some(fill),
                 stroke: None,
                 fill_rule: FillRule::NonZero,
@@ -87,7 +93,7 @@ impl Grid<'_> {
         let shift = if segment.shared { 0. } else { half };
         // Exposed edges lie within their sole owner. Shared edges sit on
         // the common boundary; their two neighbors have each reserved half.
-        let (clip, svg_d) = match segment.side {
+        let (clip, contour) = match segment.side {
             CellSide::Top | CellSide::Bottom => {
                 let (left, right) = (self.x(segment.start), self.x(segment.end));
                 let y = if segment.side == CellSide::Top {
@@ -97,7 +103,13 @@ impl Grid<'_> {
                 };
                 (
                     PixelRect::new(left, right, y - half, y + half),
-                    format!("M {left} {} H {right}", self.height - y),
+                    FrozenPath::exact(
+                        crate::elements::Path2D::from_points(
+                            [(left, self.height - y), (right, self.height - y)],
+                            false,
+                        )?,
+                        format!("M {left} {} H {right}", self.height - y),
+                    ),
                 )
             }
             CellSide::Left | CellSide::Right => {
@@ -109,7 +121,13 @@ impl Grid<'_> {
                 };
                 (
                     PixelRect::new(x - half, x + half, bottom, top),
-                    format!("M {x} {} V {}", self.height - top, self.height - bottom),
+                    FrozenPath::exact(
+                        crate::elements::Path2D::from_points(
+                            [(x, self.height - top), (x, self.height - bottom)],
+                            false,
+                        )?,
+                        format!("M {x} {} V {}", self.height - top, self.height - bottom),
+                    ),
                 )
             }
         };
@@ -138,7 +156,7 @@ impl Grid<'_> {
             owner: cell.owner,
             clip,
             path: CanonicalVectorPath {
-                svg_d,
+                contour,
                 fill: None,
                 stroke: Some(stroke),
                 fill_rule: FillRule::NonZero,

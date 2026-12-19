@@ -7,13 +7,12 @@ use crate::coordinates::Affine2D;
 use crate::elements::Path2D;
 use crate::font::canonical::{FaceIdentity, FrozenFontRegistry};
 use crate::layout::Rect;
-use crate::render::vector::{parse_svg_dasharray, CanonicalInlineImage};
+use crate::render::vector::{dash_cycle, CanonicalInlineImage};
 use crate::style::{FillRule, LineCap, LineJoin};
 use crate::{Error, Output, Result};
-use kurbo::Shape;
 
 use super::capture::Command;
-use super::paint::{path_data, poly, PublicationPaint, PublicationStroke};
+use super::paint::{poly, PublicationPaint, PublicationStroke};
 use super::{Mark, Op, Page, PublicationFont, PublicationImage, PublicationPage, PublicationPath};
 
 #[derive(Default)]
@@ -256,7 +255,9 @@ impl Builder {
                 }
                 Command::Transform(coeffs) => self.push(Op::Transform(matrix(*coeffs)?))?,
                 Command::Clip(rect) => self.clip(Rect::from_canonical(*rect)?)?,
-                Command::PathClip(d, rule) => self.push(Op::Clip(path_data(d, *rule)?, *rule))?,
+                Command::PathClip(path, rule) => {
+                    self.push(Op::Clip(PublicationPath(path.clone()), *rule))?;
+                }
                 Command::Surface(rect, color) => {
                     self.shape(rect_path(*rect)?, *color, false, None)?;
                 }
@@ -267,10 +268,7 @@ impl Builder {
                 Command::Scatter(scatter) => self.scatter(scatter)?,
                 Command::Gradient(gradient) => self.gradient(gradient)?,
                 Command::Line(points, style) => {
-                    let (dashes, dash_offset) = style
-                        .dash()
-                        .map(|(arr, offset)| (parse_svg_dasharray(&arr), offset))
-                        .unwrap_or_default();
+                    let (dashes, dash_offset) = dash_cycle(&style.pattern, style.width.value());
                     self.push(Op::Stroke(
                         poly(points, false)?,
                         PublicationPaint::Solid(style.color),
@@ -289,14 +287,7 @@ impl Builder {
                     style.crisp_edges,
                     Some((style.stroke, style.stroke_width.value())),
                 )?,
-                Command::Rounded(rounded) => {
-                    self.shape(
-                        rounded_path(rounded)?,
-                        rounded.color,
-                        false,
-                        Some((rounded.stroke, rounded.stroke_width.value())),
-                    )?;
-                }
+                Command::Rounded(rounded) => self.rounded(rounded)?,
                 Command::Bracket(points, color, width) => {
                     let [a, b, c, d] = **points;
                     let mut path = Path2D::new();
@@ -324,20 +315,82 @@ impl Builder {
         }
         Ok(())
     }
+    fn rounded(&mut self, rounded: &crate::render::coordinates::CanonicalRoundedBox) -> Result<()> {
+        let rect = Rect::from_canonical(rounded.bounds)?;
+        // A zero extent disables the entire SVG rectangle, including its pen.
+        if rect.width() == 0. || rect.height() == 0. {
+            return Ok(());
+        }
+        self.shape(
+            rounded_path(rect, rounded.radius.value())?,
+            rounded.color,
+            false,
+            Some((rounded.stroke, rounded.stroke_width.value())),
+        )
+    }
 }
 
-fn rounded_path(
-    rounded: &crate::render::coordinates::CanonicalRoundedBox,
-) -> Result<PublicationPath> {
-    let rect = Rect::from_canonical(rounded.bounds)?;
-    Ok(if rounded.radius.value() == 0. {
-        rect_path(rect)?
-    } else {
-        let shape = kurbo::RoundedRect::from_origin_size(
-            (rect.left(), rect.top()),
-            (rect.width(), rect.height()),
-            rounded.radius.value(),
-        );
-        Path2D::from_bez_checked(&shape.to_path(1e-6), FillRule::NonZero)?.into()
-    })
+// Native rectangles have equal radii. Keep the circular corners and the
+// straight edges joining them, including for subpixel radii.
+fn rounded_path(rect: Rect, radius: f64) -> Result<PublicationPath> {
+    use crate::elements::{AngleUnit, ArcEnd};
+    if radius == 0. {
+        return rect_path(rect);
+    }
+    let left = rect.left();
+    let right = left + rect.width();
+    let top = rect.top();
+    let bottom = top + rect.height();
+    let mut path = Path2D::new().move_to(left + radius, top)?;
+    for (edge, center, start) in [
+        ((right - radius, top), (right - radius, top + radius), -90.),
+        (
+            (right, bottom - radius),
+            (right - radius, bottom - radius),
+            0.,
+        ),
+        (
+            (left + radius, bottom),
+            (left + radius, bottom - radius),
+            90.,
+        ),
+        ((left, top + radius), (left + radius, top + radius), 180.),
+    ] {
+        path = path.line_to(edge.0, edge.1)?.append_arc(
+            center,
+            radius,
+            start,
+            ArcEnd::Sweep(90.),
+            AngleUnit::Degree,
+        )?;
+    }
+    Ok(path.close().into())
+}
+
+#[test]
+fn native_rounded_rectangle_keeps_quarter_arcs_and_ignores_zero_extent() -> Result<()> {
+    use crate::render::backend::FillStyle;
+    use crate::render::coordinates::{canonical_rounded_rect, CanonicalRoundedBox};
+    let style = FillStyle::new(crate::Color::rgb(1, 2, 3), crate::Color::rgb(3, 2, 1), 2.);
+    let mut page = Builder::default();
+    for (width, radius) in [(0., 0.), (10., 0.125)] {
+        let rect = canonical_rounded_rect(1., 2., width, 5., radius)?;
+        page.rounded(&CanonicalRoundedBox::from_bottom_up(rect, &style, 20.)?)?;
+    }
+    let [Mark {
+        op: Op::Fill(path, ..),
+        ..
+    }, Mark {
+        op: Op::Stroke(stroke, ..),
+        ..
+    }] = page.items.as_slice()
+    else {
+        panic!("expected one filled and outlined box")
+    };
+    assert_eq!(path.0, stroke.0);
+    let arcs = path.0.arcs();
+    assert_eq!(arcs.len(), 4);
+    assert_eq!(arcs[0].center(), (10.875, 13.125));
+    assert!(arcs.iter().all(|a| (a.radius(), a.sweep()) == (0.125, 90.)));
+    Ok(())
 }

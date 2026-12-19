@@ -161,23 +161,30 @@ impl DashPattern {
         self.lengths.iter().sum()
     }
 
-    /// Format SVG `stroke-dasharray` and `stroke-dashoffset` in CSS pixels for `stroke_width`.
-    #[must_use]
-    pub fn svg_for_width(&self, stroke_width: f64) -> (String, f64) {
+    pub(crate) fn scaled(&self, stroke_width: f64) -> (impl Iterator<Item = f64> + '_, f64) {
         let scale = match self.unit {
             DashUnit::Px => 1.0,
             DashUnit::LineWidth => stroke_width.max(0.0),
         };
+        (
+            self.lengths.iter().map(move |&len| len * scale),
+            self.offset * scale,
+        )
+    }
+
+    /// Format SVG `stroke-dasharray` and `stroke-dashoffset` in CSS pixels for `stroke_width`.
+    #[must_use]
+    pub fn svg_for_width(&self, stroke_width: f64) -> (String, f64) {
+        let (lengths, offset) = self.scaled(stroke_width);
         let mut s = String::new();
-        for (i, &len) in self.lengths.iter().enumerate() {
+        for (i, scaled) in lengths.enumerate() {
             if i > 0 {
                 s.push(' ');
             }
-            let scaled = len * scale;
             let rounded = (scaled * 1e6).round() / 1e6;
             let _ = write!(s, "{rounded}");
         }
-        (s, self.offset * scale)
+        (s, offset)
     }
 }
 

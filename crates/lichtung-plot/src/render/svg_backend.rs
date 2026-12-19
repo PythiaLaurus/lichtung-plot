@@ -1168,7 +1168,7 @@ svg_backend_methods! {
     fn draw_legend_ops_math(ops: &[crate::orchestrator::elements_draw::DrawOp]);
     fn begin_composite_group(opacity: f64, blend: crate::style::BlendMode, isolation: crate::style::Isolation);
     fn end_composite_group();
-    fn begin_path_clip(svg_d: &str, fill_rule: crate::style::FillRule);
+    fn begin_path_clip(contour: &crate::render::vector::FrozenPath, fill_rule: crate::style::FillRule);
     fn draw_vector_path(path: &super::vector::CanonicalVectorPath);
     fn draw_inline_image(image: &super::vector::CanonicalInlineImage);
     fn draw_canonical_text(text: &CanonicalPlannedText);
@@ -1749,8 +1749,11 @@ impl<S: SvgSink> SvgSerializer<S> {
         for op in &shifted {
             crate::operation::check()?;
             match op {
-                crate::orchestrator::elements_draw::DrawOp::BeginPathClip { svg_d, fill_rule } => {
-                    self.begin_path_clip(svg_d, *fill_rule)?;
+                crate::orchestrator::elements_draw::DrawOp::BeginPathClip {
+                    contour,
+                    fill_rule,
+                } => {
+                    self.begin_path_clip(contour, *fill_rule)?;
                 }
                 crate::orchestrator::elements_draw::DrawOp::EndClip => self.end_clip()?,
                 crate::orchestrator::elements_draw::DrawOp::BeginGroup {
@@ -1816,18 +1819,18 @@ impl<S: SvgSink> SvgSerializer<S> {
 
     pub(crate) fn begin_path_clip(
         &mut self,
-        svg_d: &str,
+        contour: &crate::render::vector::FrozenPath,
         fill_rule: crate::style::FillRule,
     ) -> Result<(), Error> {
         self.ensure_begun("begin_path_clip")?;
-        self.record(|| Command::PathClip(svg_d.to_owned(), fill_rule))?;
+        self.record(|| Command::PathClip(contour.native.clone(), fill_rule))?;
         let id = self.next_clip_id;
         self.next_clip_id = self
             .next_clip_id
             .checked_add(1)
             .ok_or_else(|| Error::Render("SVG clip identifier overflow".into()))?;
         let rule = fill_rule.as_str();
-        let escaped = Self::escape_text(svg_d);
+        let escaped = Self::escape_text(&contour.svg);
         let _ = writeln!(
             self.clip_defs,
             "<clipPath id=\"clip-{id}\"><path d=\"{escaped}\" clip-rule=\"{rule}\" fill-rule=\"{rule}\"/></clipPath>",
@@ -2040,7 +2043,7 @@ impl<S: SvgSink> SvgSerializer<S> {
         &mut self,
         path: &super::vector::CanonicalVectorPath,
     ) -> Result<String, Error> {
-        if path.svg_d.is_empty() || (path.fill.is_none() && path.stroke.is_none()) {
+        if path.contour.svg.is_empty() || (path.fill.is_none() && path.stroke.is_none()) {
             return Ok(String::new());
         }
         let fill_attr = match &path.fill {
@@ -2056,7 +2059,7 @@ impl<S: SvgSink> SvgSerializer<S> {
             None => None,
         };
         let rule = path.fill_rule.as_str();
-        let d = Self::escape_text(&path.svg_d);
+        let d = Self::escape_text(&path.contour.svg);
         let mut out = String::new();
         if let (Some(st), Some(gap_pa)) = (&path.stroke, &gap_attr) {
             if let Some(arr) = &st.dasharray {

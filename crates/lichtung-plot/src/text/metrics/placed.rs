@@ -442,8 +442,8 @@ impl PageInk<'_> {
                     }
                     continue;
                 }
-                ScopeKind::PathClip { svg_d, fill_rule } => {
-                    let path = ClipPath::new(svg_d, *fill_rule)?;
+                ScopeKind::PathClip { contour, fill_rule } => {
+                    let path = ClipPath::new(contour, *fill_rule);
                     let bounds = path.bounds()?;
                     crate::data::source::reserve_source(&mut paths, 1)?;
                     paths.push(path);

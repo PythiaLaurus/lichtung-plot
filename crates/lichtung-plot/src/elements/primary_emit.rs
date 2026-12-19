@@ -681,7 +681,7 @@ pub(crate) struct PrimaryOverrideBackend<'a> {
     child_captures: HashMap<(ElementRole, Option<ElementSide>, PanelPath), ChildCapture>,
     aux_captures: HashMap<(LayerSlot, InstanceId), ChildCapture>,
     pick_owner_cache: HashMap<PrimaryPickOwnerKey, u32>,
-    domain_clip_d: Option<String>,
+    domain_clip: Option<crate::render::vector::FrozenPath>,
     paint_batch_depth: usize,
     /// Active primary root clip/composite wrappers for `PrimaryRoot`-level `opacity`/`blend`/`clip`.
     root_composite_open: bool,
@@ -735,7 +735,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             child_captures: HashMap::new(),
             aux_captures: HashMap::new(),
             pick_owner_cache: HashMap::new(),
-            domain_clip_d: None,
+            domain_clip: None,
             paint_batch_depth: 0,
             root_composite_open: false,
             root_clip_open: false,
@@ -749,8 +749,11 @@ impl<'a> PrimaryOverrideBackend<'a> {
     }
 
     #[must_use]
-    pub(crate) fn with_domain_clip(mut self, svg_d: Option<&str>) -> Self {
-        self.domain_clip_d = svg_d.map(str::to_owned);
+    pub(crate) fn with_domain_clip(
+        mut self,
+        contour: Option<&crate::render::vector::FrozenPath>,
+    ) -> Self {
+        self.domain_clip = contour.cloned();
         self
     }
 
@@ -769,9 +772,9 @@ impl<'a> PrimaryOverrideBackend<'a> {
         }
         let eff_clip = rec.clip.as_ref().or(self.ctx.clip_override.as_ref());
         if let Some(clip) = eff_clip {
-            if let Some((svg_d, rule)) = self.clip_to_svg_path(clip) {
-                self.inner.begin_path_clip(&svg_d, rule)?;
-                self.scope_table.push_path_clip(&svg_d, rule)?;
+            if let Some((contour, rule)) = self.clip_path(clip) {
+                self.inner.begin_path_clip(&contour, rule)?;
+                self.scope_table.push_path_clip(&contour, rule)?;
                 self.root_clip_open = true;
             }
         }
@@ -1399,7 +1402,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
         res
     }
 
-    fn clip_to_svg_path(&self, clip: &DataClip) -> Option<(String, FillRule)> {
+    fn clip_path(&self, clip: &DataClip) -> Option<(crate::render::vector::FrozenPath, FillRule)> {
         match clip {
             DataClip::Panel | DataClip::Visible => None,
             DataClip::Path { shape, transform } => {
@@ -1419,7 +1422,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                         (px, h - py)
                     })
                 };
-                Some((mapped.to_svg_d(), FillRule::EvenOdd))
+                Some((mapped.into(), FillRule::EvenOdd))
             }
         }
     }
@@ -1434,8 +1437,8 @@ impl<'a> PrimaryOverrideBackend<'a> {
         geom_kind: GeometryKind,
     ) -> Result<()> {
         let path_css = apply_path_transform(path_css, rec);
-        let clip_svg = rec.clip.as_ref().and_then(|c| self.clip_to_svg_path(c));
-        if let Some((ref d, rule)) = clip_svg {
+        let path_clip = rec.clip.as_ref().and_then(|c| self.clip_path(c));
+        if let Some((ref d, rule)) = path_clip {
             self.inner.begin_path_clip(d, rule)?;
             self.scope_table.push_path_clip(d, rule)?;
         }
@@ -1498,7 +1501,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     let outlines = gap.outlines(&shifted, st, rec, &mut gap_stroke)?;
                     if pass.fill.is_some() {
                         self.emit_path(CanonicalVectorPath {
-                            svg_d: shifted.to_svg_d(),
+                            contour: shifted.into_owned().into(),
                             fill: pass.fill,
                             fill_rule,
                             stroke: None,
@@ -1509,7 +1512,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     }
                 } else {
                     self.emit_path(CanonicalVectorPath {
-                        svg_d: shifted.to_svg_d(),
+                        contour: shifted.into_owned().into(),
                         fill: pass.fill,
                         fill_rule,
                         stroke: pass.stroke,
@@ -1534,7 +1537,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             self.scope_table.pop()?;
             self.inner.end_composite_group()?;
         }
-        if clip_svg.is_some() {
+        if path_clip.is_some() {
             self.scope_table.pop()?;
             self.inner.end_clip()?;
         }
@@ -1639,13 +1642,8 @@ fn stroke_to_canonical(
     root_size: (f64, f64),
 ) -> CanonicalSvgStroke {
     let paint = paint_to_canonical(stroke.get_paint(), proj, root_size);
-    let (dasharray, dashoffset) = match stroke
-        .get_pattern()
-        .svg_dasharray_for_width(stroke.get_width())
-    {
-        Some((arr, off)) => (Some(arr), off),
-        None => (None, 0.0),
-    };
+    let (dasharray, dashoffset) =
+        crate::render::vector::FrozenDashes::resolve(stroke.get_pattern(), stroke.get_width());
     let gap_paint = stroke
         .get_pattern()
         .get_gap_paint()
@@ -1668,10 +1666,7 @@ fn line_style_to_canonical(
     pattern: &LinePattern,
     ctx: &PrimaryRenderContext,
 ) -> CanonicalSvgStroke {
-    let (dasharray, dashoffset) = match pattern.svg_dasharray_for_width(width) {
-        Some((arr, off)) => (Some(arr), off),
-        None => (None, 0.0),
-    };
+    let (dasharray, dashoffset) = crate::render::vector::FrozenDashes::resolve(pattern, width);
     let gap_paint = pattern
         .get_gap_paint()
         .map(|p| paint_to_canonical(p, &ctx.projection, ctx.root_size));
@@ -1916,9 +1911,13 @@ impl Backend for PrimaryOverrideBackend<'_> {
         self.inner.end_composite_group()
     }
 
-    fn begin_path_clip(&mut self, svg_d: &str, fill_rule: FillRule) -> Result<()> {
-        self.scope_table.push_path_clip(svg_d, fill_rule)?;
-        self.inner.begin_path_clip(svg_d, fill_rule)
+    fn begin_path_clip(
+        &mut self,
+        contour: &crate::render::vector::FrozenPath,
+        fill_rule: FillRule,
+    ) -> Result<()> {
+        self.scope_table.push_path_clip(contour, fill_rule)?;
+        self.inner.begin_path_clip(contour, fill_rule)
     }
 
     fn draw_vector_path(&mut self, path: &CanonicalVectorPath) -> Result<()> {
@@ -1941,7 +1940,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
         let edit = record.as_ref().filter(|_| label);
         let clip = edit
             .and_then(|r| r.clip.as_ref())
-            .and_then(|c| self.clip_to_svg_path(c));
+            .and_then(|c| self.clip_path(c));
         if let Some((ref d, rule)) = clip {
             self.begin_path_clip(d, rule)?;
         }
@@ -2000,9 +1999,10 @@ impl Backend for PrimaryOverrideBackend<'_> {
             if matches!(reference.role(), PaintRole::Primary | PaintRole::Body) {
                 self.begin_primary_root_effects()?;
             }
-            if let Some(svg_d) = &self.domain_clip_d {
-                self.inner.begin_path_clip(svg_d, FillRule::EvenOdd)?;
-                self.scope_table.push_path_clip(svg_d, FillRule::EvenOdd)?;
+            if let Some(contour) = &self.domain_clip {
+                self.inner.begin_path_clip(contour, FillRule::EvenOdd)?;
+                self.scope_table
+                    .push_path_clip(contour, FillRule::EvenOdd)?;
             }
         }
         self.paint_batch_depth += 1;
@@ -2011,7 +2011,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
 
     fn end_paint_batch(&mut self) -> Result<()> {
         self.paint_batch_depth = self.paint_batch_depth.saturating_sub(1);
-        let clip_res = if self.paint_batch_depth == 0 && self.domain_clip_d.is_some() {
+        let clip_res = if self.paint_batch_depth == 0 && self.domain_clip.is_some() {
             self.scope_table.pop()?;
             self.inner.end_clip()
         } else {
@@ -2287,8 +2287,9 @@ impl Backend for PrimaryOverrideBackend<'_> {
             // A theme can supply a second paint even without any edit.
             // Replay the very same quantized operand used for capture.
             let two_paints = stroke.gap_paint.is_some();
+            let svg = path.to_kurbo().to_svg();
             let vector = CanonicalVectorPath {
-                svg_d: path.to_kurbo().to_svg(),
+                contour: crate::render::vector::FrozenPath::exact(path, svg),
                 fill: None,
                 fill_rule: FillRule::NonZero,
                 stroke: Some(stroke),
@@ -2304,7 +2305,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
             let css_pts: Vec<(f64, f64)> = points.iter().map(|p| (p.x, self.y_css(p.y))).collect();
             if let Ok(path) = Path2D::from_points(css_pts, false) {
                 let vp = CanonicalVectorPath {
-                    svg_d: path.to_svg_d(),
+                    contour: path.into(),
                     fill: None,
                     fill_rule: FillRule::NonZero,
                     stroke: Some(line_style_to_canonical(
@@ -2463,7 +2464,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
             let css_pts: Vec<(f64, f64)> = points.iter().map(|p| (p.x, self.y_css(p.y))).collect();
             if let Ok(path) = Path2D::from_points(css_pts, true) {
                 let vp = CanonicalVectorPath {
-                    svg_d: path.to_svg_d(),
+                    contour: path.into(),
                     fill: (modified.color.get_alpha() > 0.0)
                         .then_some(CanonicalSvgPaint::Solid(modified.color)),
                     fill_rule: FillRule::NonZero,
@@ -2487,7 +2488,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
             let css_pts: Vec<(f64, f64)> = points.iter().map(|p| (p.x, self.y_css(p.y))).collect();
             if let Ok(path) = Path2D::from_points(css_pts, true) {
                 let vp = CanonicalVectorPath {
-                    svg_d: path.to_svg_d(),
+                    contour: path.into(),
                     fill: (style.color.get_alpha() > 0.0)
                         .then_some(CanonicalSvgPaint::Solid(style.color)),
                     fill_rule: FillRule::NonZero,
@@ -2621,7 +2622,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
                         })
                     });
                     self.record_drawn_op(DrawOp::Path(CanonicalVectorPath {
-                        svg_d: marker.to_svg_d(),
+                        contour: marker.into(),
                         fill: Some(CanonicalSvgPaint::Solid(modified.color)),
                         fill_rule: FillRule::NonZero,
                         stroke: st,
@@ -2803,7 +2804,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
                 return;
             };
             this.record_drawn_op(DrawOp::Path(CanonicalVectorPath {
-                svg_d: rect.to_svg_d(),
+                contour: rect.into(),
                 fill: Some(CanonicalSvgPaint::Linear {
                     x1: start.x,
                     y1: this.y_css(start.y),
@@ -2969,7 +2970,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
             let needs_group = r.opacity.is_some()
                 || r.blend.is_some_and(|b| b != BlendMode::Normal)
                 || r.isolation == Some(Isolation::Isolate);
-            let clip = r.clip.as_ref().and_then(|c| self.clip_to_svg_path(c));
+            let clip = r.clip.as_ref().and_then(|c| self.clip_path(c));
             if let Some((ref path, rule)) = clip {
                 self.begin_path_clip(path, rule)?;
             }
@@ -3090,7 +3091,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
                 },
             );
             this.record_drawn_op(DrawOp::Path(CanonicalVectorPath {
-                svg_d: path.to_svg_d(),
+                contour: path.into(),
                 fill: (st.color.get_alpha() > 0.0).then_some(CanonicalSvgPaint::Solid(st.color)),
                 fill_rule: FillRule::NonZero,
                 stroke,

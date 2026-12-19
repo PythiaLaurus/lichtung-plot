@@ -2387,12 +2387,10 @@ fn push_canonical_vector_path(
     owner: Option<u32>,
     out: &mut Vec<PickLeaf>,
 ) {
-    if vp.svg_d.is_empty() || (vp.fill.is_none() && vp.stroke.is_none()) {
+    if vp.contour.native.is_empty() || (vp.fill.is_none() && vp.stroke.is_none()) {
         return;
     }
-    let Ok(bez) = BezPath::from_svg(&vp.svg_d) else {
-        return;
-    };
+    let bez = vp.contour.printed().to_kurbo();
     if bez.elements().is_empty() {
         return;
     }
@@ -2621,8 +2619,12 @@ impl Backend for PickSceneBuilder {
         self.begin_canonical_clip(cb)
     }
 
-    fn begin_path_clip(&mut self, svg_d: &str, fill_rule: FillRule) -> Result<()> {
-        let bez = BezPath::from_svg(svg_d).unwrap_or_default();
+    fn begin_path_clip(
+        &mut self,
+        contour: &crate::render::vector::FrozenPath,
+        fill_rule: FillRule,
+    ) -> Result<()> {
+        let bez = contour.printed().to_kurbo();
         self.push_group(
             OpenGroupKind::Clip,
             PickGroup {
@@ -3612,11 +3614,10 @@ mod tests {
         assert!(!open_tri.contains_point((80.0, 80.0), FillRule::NonZero));
 
         // 5. Donut path clip with hole exposes empty interior inside hole.
-        let donut = Path2D::from_svg_d(
-            "M10 10 H90 V90 H10 Z M30 30 H70 V70 H30 Z",
-            FillRule::EvenOdd,
-        )
-        .expect("donut");
+        let donut = Path2D::rect(10., 10., 80., 80.)
+            .unwrap()
+            .extend_path(&Path2D::rect(30., 30., 40., 40.).unwrap())
+            .fill_rule(FillRule::EvenOdd);
         let clipped_fg = Element::rect(0.0, 0.0, 100.0, 100.0)
             .expect("r")
             .fill(Paint::solid(Color::rgb(0, 0, 255)))

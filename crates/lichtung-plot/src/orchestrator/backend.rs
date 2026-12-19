@@ -180,8 +180,8 @@ impl TextReplayPlan {
                 isolation,
             } => backend.begin_composite_group(*opacity, *blend, *isolation)?,
             PlannedCall::EndCompositeGroup => backend.end_composite_group()?,
-            PlannedCall::BeginPathClip { svg_d, fill_rule } => {
-                backend.begin_path_clip(svg_d, *fill_rule)?;
+            PlannedCall::BeginPathClip { contour, fill_rule } => {
+                backend.begin_path_clip(contour, *fill_rule)?;
             }
             PlannedCall::VectorPath(path) => backend.draw_vector_path(path)?,
             PlannedCall::InlineImage(image) => backend.draw_inline_image(image)?,
@@ -272,7 +272,7 @@ enum PlannedCall {
     },
     EndCompositeGroup,
     BeginPathClip {
-        svg_d: String,
+        contour: crate::render::vector::FrozenPath,
         fill_rule: crate::style::FillRule,
     },
     VectorPath(crate::render::vector::CanonicalVectorPath),
@@ -332,8 +332,8 @@ impl PlannedCall {
                 isolation,
             } => serializer.begin_composite_group(*opacity, *blend, *isolation)?,
             Self::EndCompositeGroup => serializer.end_composite_group()?,
-            Self::BeginPathClip { svg_d, fill_rule } => {
-                serializer.begin_path_clip(svg_d, *fill_rule)?;
+            Self::BeginPathClip { contour, fill_rule } => {
+                serializer.begin_path_clip(contour, *fill_rule)?;
             }
             Self::VectorPath(path) => serializer.draw_vector_path(path)?,
             Self::InlineImage(image) => serializer.draw_inline_image(image)?,
@@ -361,8 +361,8 @@ fn layout_scope_kind(calls: &[PlannedCall], scope: &OpenLayoutScope) -> Result<S
     match scope {
         OpenLayoutScope::Rect(rect) => Ok(ScopeKind::RectClip(*rect)),
         OpenLayoutScope::Call(index) => match calls.get(*index) {
-            Some(PlannedCall::BeginPathClip { svg_d, fill_rule }) => Ok(ScopeKind::PathClip {
-                svg_d: std::sync::Arc::from(svg_d.as_str()),
+            Some(PlannedCall::BeginPathClip { contour, fill_rule }) => Ok(ScopeKind::PathClip {
+                contour: contour.clone(),
                 fill_rule: *fill_rule,
             }),
             Some(PlannedCall::BeginCompositeGroup {
@@ -742,14 +742,14 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
     }
     fn begin_path_clip(
         &mut self,
-        svg_d: &str,
+        contour: &crate::render::vector::FrozenPath,
         fill_rule: crate::style::FillRule,
     ) -> Result<(), Error> {
         self.reserve_call()?;
-        let svg_d = self.copy_string(svg_d, "path clip definition")?;
+        let contour = contour.clone();
         let call_index = self.calls.len();
         self.calls
-            .push(PlannedCall::BeginPathClip { svg_d, fill_rule });
+            .push(PlannedCall::BeginPathClip { contour, fill_rule });
         self.open_layout_scope(OpenLayoutScope::Call(call_index))
     }
     fn draw_vector_path(
@@ -1207,7 +1207,7 @@ impl Backend for ValidationRecorder {
     }
     fn begin_path_clip(
         &mut self,
-        _svg_d: &str,
+        _contour: &crate::render::vector::FrozenPath,
         _fill_rule: crate::style::FillRule,
     ) -> Result<(), Error> {
         self.ensure_open("begin_path_clip")?;
@@ -1492,7 +1492,7 @@ null_backend_methods! {
     fn draw_legend_ops_math(ops: &[crate::orchestrator::elements_draw::DrawOp]);
     fn begin_composite_group(opacity: f64, blend: crate::style::BlendMode, isolation: crate::style::Isolation);
     fn end_composite_group();
-    fn begin_path_clip(svg_d: &str, fill_rule: crate::style::FillRule);
+    fn begin_path_clip(contour: &crate::render::vector::FrozenPath, fill_rule: crate::style::FillRule);
     fn draw_vector_path(path: &crate::render::vector::CanonicalVectorPath);
     fn draw_inline_image(image: &crate::render::vector::CanonicalInlineImage);
     fn draw_canonical_text(text: &CanonicalPlannedText);

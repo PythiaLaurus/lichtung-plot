@@ -10593,10 +10593,10 @@ impl Backend for FreePanelBackend<'_> {
 
     fn begin_path_clip(
         &mut self,
-        svg_d: &str,
+        contour: &crate::render::vector::FrozenPath,
         fill_rule: crate::style::FillRule,
     ) -> Result<(), Error> {
-        self.inner.begin_path_clip(svg_d, fill_rule)
+        self.inner.begin_path_clip(contour, fill_rule)
     }
 
     fn draw_vector_path(

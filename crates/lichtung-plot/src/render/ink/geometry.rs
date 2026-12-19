@@ -24,13 +24,11 @@ pub(crate) struct ClipPath {
 }
 
 impl ClipPath {
-    pub(crate) fn new(svg_d: &str, rule: FillRule) -> Result<Self> {
-        let path = BezPath::from_svg(svg_d)
-            .map_err(|_| crate::Error::Render("invalid native clip path".into()))?;
-        Ok(Self {
-            path: close_for_fill(&path),
+    pub(crate) fn new(contour: &crate::render::vector::FrozenPath, rule: FillRule) -> Self {
+        Self {
+            path: close_for_fill(&contour.printed().to_kurbo()),
             rule,
-        })
+        }
     }
 
     pub(crate) fn bounds(&self) -> Result<Rect> {

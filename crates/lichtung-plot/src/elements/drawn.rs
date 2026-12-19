@@ -17,7 +17,7 @@ use crate::data::{GroupKey, InstanceId};
 use crate::elements::drawn_store::HiddenMember;
 use crate::elements::projection::{CapturedSecondaryProjection, PanelProjectionMetadata};
 use crate::elements::{
-    ElementRef, ElementRole, ElementSelection, ElementSide, LayerSlot, MemberKey, Path2D,
+    ElementRef, ElementRole, ElementSelection, ElementSide, LayerSlot, MemberKey,
 };
 use crate::font::canonical::FrozenFontRegistry;
 use crate::layout::{InkExtent, PanelPath, PixelRect, Projection, Rect};
@@ -641,8 +641,8 @@ fn emit_fragment(
                 let adjusted = PixelRect::new(r.x0, r.x1, r.y0 + y_shift, r.y1 + y_shift);
                 backend.begin_clip(adjusted)?;
             }
-            DrawOp::BeginPathClip { svg_d, fill_rule } => {
-                backend.begin_path_clip(svg_d, *fill_rule)?;
+            DrawOp::BeginPathClip { contour, fill_rule } => {
+                backend.begin_path_clip(contour, *fill_rule)?;
             }
             DrawOp::EndClip => backend.end_clip()?,
             DrawOp::BeginGroup {
@@ -2681,8 +2681,8 @@ fn clipped_ink_bounds_inner(
             DrawOp::BeginRectClip(_) => {
                 clip_stack.push((clip_op_rect(op, source_root_height), true, paths.len()));
             }
-            DrawOp::BeginPathClip { svg_d, fill_rule } => {
-                let path = ClipPath::new(svg_d, *fill_rule)?;
+            DrawOp::BeginPathClip { contour, fill_rule } => {
+                let path = ClipPath::new(contour, *fill_rule);
                 let rect = path.bounds()?;
                 let active = (rect.width() > 0. && rect.height() > 0.).then_some(rect);
                 clip_stack.push((active, false, paths.len()));
@@ -2703,8 +2703,7 @@ fn clipped_ink_bounds_inner(
                 if !has_fill && stroke_pad.is_none() {
                     continue;
                 }
-                let path = Path2D::from_svg_d(&vp.svg_d, vp.fill_rule)
-                    .ok_or_else(|| Error::Render("invalid frozen vector path".into()))?;
+                let path = vp.contour.printed().into_owned().fill_rule(vp.fill_rule);
                 let Some(clip) = current_clip(&clip_stack) else {
                     continue;
                 };
@@ -2987,8 +2986,8 @@ pub(crate) fn clip_op_rect(op: &DrawOp, source_root_height: f64) -> Option<Rect>
                 .then(|| Rect::new(r.x0, top, w, h).ok())
                 .flatten()
         }
-        DrawOp::BeginPathClip { svg_d, fill_rule } => ClipPath::new(svg_d, *fill_rule)
-            .and_then(|path| path.bounds())
+        DrawOp::BeginPathClip { contour, fill_rule } => ClipPath::new(contour, *fill_rule)
+            .bounds()
             .ok()
             .filter(|r| r.width() > 0. && r.height() > 0.),
         _ => None,

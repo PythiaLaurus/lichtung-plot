@@ -3,7 +3,7 @@
 //! Replaces eager per-member `Vec<DrawOp>` duplication and fixed row-count cutoffs with:
 //! - a shared parent-linked [`ScopeTable`] reconstructing full nested clip and composite stacks on demand;
 //! - [`CompactScatterBatch`] retaining already-projected pixel points + compact index arrays (~28 B/pt)
-//!   without constructing `Path2D` or `svg_d: String` during ordinary `Output` renders;
+//!   without constructing `Path2D` or `FrozenPath` during ordinary `Output` renders;
 //! - [`MemberSpan`] recording one-pass op index ranges into a single shared `Arc<[DrawOp]>`, preserving
 //!   exact pass-major `PathEffect` order with zero quadratic re-emission and zero callback re-invocation.
 
@@ -30,7 +30,7 @@ use crate::{Error, Result};
 pub(crate) enum ScopeKind {
     RectClip(PixelRect),
     PathClip {
-        svg_d: Arc<str>,
+        contour: crate::render::vector::FrozenPath,
         fill_rule: FillRule,
     },
     Group {
@@ -82,12 +82,16 @@ impl ScopeTable {
         self.push(ScopeKind::RectClip(rect))
     }
 
-    pub(crate) fn push_path_clip(&mut self, svg_d: &str, fill_rule: FillRule) -> Result<u32> {
+    pub(crate) fn push_path_clip(
+        &mut self,
+        contour: &crate::render::vector::FrozenPath,
+        fill_rule: FillRule,
+    ) -> Result<u32> {
         let id = self.reserve_push("scope table path clip")?;
         self.append(
             id,
             ScopeKind::PathClip {
-                svg_d: Arc::from(svg_d),
+                contour: contour.clone(),
                 fill_rule,
             },
         );
@@ -130,8 +134,8 @@ impl ScopeTable {
                 DrawOp::BeginRectClip(r) => {
                     table.push_rect_clip(*r)?;
                 }
-                DrawOp::BeginPathClip { svg_d, fill_rule } => {
-                    table.push_path_clip(svg_d, *fill_rule)?;
+                DrawOp::BeginPathClip { contour, fill_rule } => {
+                    table.push_path_clip(contour, *fill_rule)?;
                 }
                 DrawOp::BeginGroup {
                     opacity,
@@ -473,7 +477,7 @@ impl ScatterRows {
 }
 
 /// Compact already-projected scatter batch retaining pixel centers and compact index arrays
-/// without allocating `Path2D` or `svg_d: String` during ordinary `Output` renders.
+/// without allocating `Path2D` or `FrozenPath` during ordinary `Output` renders.
 #[derive(Debug, Clone)]
 pub(crate) struct CompactScatterBatch {
     /// Insertion boundary in the shared operation arena. A supplemental
@@ -974,8 +978,8 @@ fn scope_chain(scopes: &[ScopeNode], head: Option<u32>, out: &mut Vec<u32>) {
 fn push_scope_open(out: &mut Vec<DrawOp>, kind: &ScopeKind) {
     match kind {
         ScopeKind::RectClip(r) => out.push(DrawOp::BeginRectClip(*r)),
-        ScopeKind::PathClip { svg_d, fill_rule } => out.push(DrawOp::BeginPathClip {
-            svg_d: svg_d.to_string(),
+        ScopeKind::PathClip { contour, fill_rule } => out.push(DrawOp::BeginPathClip {
+            contour: contour.clone(),
             fill_rule: *fill_rule,
         }),
         ScopeKind::Group {
@@ -1113,7 +1117,7 @@ fn scatter_point_to_draw_op_cached(
         crate::elements::primary_emit::build_marker_css(&style.shape, cx, cy, radius_f, None)
             .ok()?;
     Some(DrawOp::Path(CanonicalVectorPath {
-        svg_d: marker.to_svg_d(),
+        contour: marker.into(),
         fill: Some(CanonicalSvgPaint::Solid(style.color)),
         fill_rule: FillRule::NonZero,
         stroke: outline.cloned(),
@@ -1146,11 +1150,11 @@ pub(crate) fn draw_op_eq(a: &DrawOp, b: &DrawOp) -> bool {
         }
         (
             DrawOp::BeginPathClip {
-                svg_d: d1,
+                contour: d1,
                 fill_rule: f1,
             },
             DrawOp::BeginPathClip {
-                svg_d: d2,
+                contour: d2,
                 fill_rule: f2,
             },
         ) => d1 == d2 && f1 == f2,
@@ -1187,7 +1191,7 @@ pub(crate) fn draw_op_eq(a: &DrawOp, b: &DrawOp) -> bool {
 }
 
 fn vector_path_eq(a: &CanonicalVectorPath, b: &CanonicalVectorPath) -> bool {
-    a.svg_d == b.svg_d
+    a.contour == b.contour
         && a.fill_rule == b.fill_rule
         && match (&a.fill, &b.fill) {
             (None, None) => true,

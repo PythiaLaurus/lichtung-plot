@@ -63,6 +63,7 @@ impl Raster {
 
 struct Sequence {
     array: String,
+    lengths: Vec<f64>,
     raster: Raster,
     entries: u32,
     period: f32,
@@ -76,6 +77,8 @@ impl Sequence {
             .entries
             .checked_add(1)
             .ok_or_else(|| Error::Render("dash sequence length overflow".into()))?;
+        crate::layout::fit::reserve_growth(&mut self.lengths, 1, "dash lengths")?;
+        self.lengths.push(width);
         self.array
             .try_reserve(64)
             .map_err(|e| Error::Render(format!("dash sequence reservation: {e}").into()))?;
@@ -164,7 +167,7 @@ pub(super) fn plan(
     cycle: &[f64],
     offset: f64,
     holes: &[(f64, f64)],
-) -> Result<(String, f64)> {
+) -> Result<(crate::render::vector::FrozenDashes, f64)> {
     // Check the original demand before expanding anything. A fully
     // suppressed contour is removed by the caller without a dash plan.
     check_dash_capacity(dash_demand(length, cycle))?;
@@ -181,6 +184,7 @@ pub(super) fn plan(
     }
     let mut seq = Sequence {
         array: String::new(),
+        lengths: Vec::new(),
         raster: Raster {
             offset: device(phase),
             distance: 0.,
@@ -233,7 +237,10 @@ pub(super) fn plan(
     }
     let demand = device(length) * device(f64::from(seq.entries / 2)) / seq.period;
     check_dash_capacity(f64::from(demand).ceil())?;
-    Ok((seq.array, phase))
+    Ok((
+        crate::render::vector::FrozenDashes::new(seq.lengths, seq.array),
+        phase,
+    ))
 }
 
 #[cfg(test)]

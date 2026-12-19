@@ -63,7 +63,7 @@ impl Retained {
             }
         }
         Ok((!outline.is_empty()).then(|| CanonicalVectorPath {
-            svg_d: outline.to_svg_d(),
+            contour: outline.into(),
             fill: Some(stroke.paint.clone()),
             stroke: None,
             fill_rule: FillRule::NonZero,

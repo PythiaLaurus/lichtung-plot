@@ -434,14 +434,6 @@ impl Path2D {
         Ok(())
     }
 
-    /// Parse a canonical SVG `d` string emitted by the renderer back into a [`Path2D`] for exact picking.
-    #[must_use]
-    pub(crate) fn from_svg_d(d: &str, fill_rule: FillRule) -> Option<Self> {
-        let mut path = Self::new().fill_rule(fill_rule);
-        path.extend_bez(&kurbo::BezPath::from_svg(d).ok()?);
-        Some(path)
-    }
-
     pub(crate) fn from_bez_checked(bez: &BezPath, fill_rule: FillRule) -> Result<Self> {
         let mut commands = Vec::new();
         crate::data::source::reserve_source(&mut commands, bez.elements().len())?;

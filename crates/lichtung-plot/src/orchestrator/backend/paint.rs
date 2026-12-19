@@ -163,7 +163,7 @@ fn vector_path_extent(
     clip: Rect,
     masks: &[crate::render::ink::geometry::ClipPath],
 ) -> Result<InkExtent> {
-    if path.svg_d.is_empty() {
+    if path.contour.native.is_empty() {
         return Ok(InkExtent::Empty);
     }
     let has_fill = path.fill.as_ref().is_some_and(paint_has_ink);
@@ -176,9 +176,11 @@ fn vector_path_extent(
     if !has_fill && stroke.is_none() {
         return Ok(InkExtent::Empty);
     }
-    let Some(path) = crate::elements::Path2D::from_svg_d(&path.svg_d, path.fill_rule) else {
-        return Ok(InkExtent::Unknown);
-    };
+    let path = path
+        .contour
+        .printed()
+        .into_owned()
+        .fill_rule(path.fill_rule);
     if masks.is_empty() {
         crate::render::ink::frozen_path(&path, has_fill, stroke, Some(clip))
     } else {
@@ -397,9 +399,9 @@ fn batch_geometry(calls: &[PlannedCall], viewport: Rect) -> Result<(InkExtent, V
                 crate::data::source::reserve_source(&mut stack, 1)?;
                 stack.push((effective, masks.len()));
             }
-            PlannedCall::BeginPathClip { svg_d, fill_rule } => {
+            PlannedCall::BeginPathClip { contour, fill_rule } => {
                 let prior = stack.last().and_then(|(prior, _)| *prior);
-                let mask = crate::render::ink::geometry::ClipPath::new(svg_d, *fill_rule)?;
+                let mask = crate::render::ink::geometry::ClipPath::new(contour, *fill_rule);
                 let bounds = mask.bounds()?;
                 let effective = prior
                     .filter(|_| bounds.width() > 0.0 && bounds.height() > 0.0)

@@ -17,7 +17,7 @@ pub(crate) enum Command {
     Group(f64, BlendMode, Isolation),
     Transform([f64; 6]),
     Clip(CanonicalBox),
-    PathClip(String, FillRule),
+    PathClip(std::sync::Arc<crate::elements::Path2D>, FillRule),
     End,
     Surface(crate::layout::Rect, Color),
     Path(Box<CanonicalVectorPath>),

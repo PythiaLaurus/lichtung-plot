@@ -65,7 +65,7 @@ use std::rc::Rc;
 pub(crate) enum DrawOp {
     BeginRectClip(PixelRect),
     BeginPathClip {
-        svg_d: String,
+        contour: crate::render::vector::FrozenPath,
         fill_rule: FillRule,
     },
     EndClip,
@@ -3223,8 +3223,8 @@ fn replay(ops: &[DrawOp], backend: &mut dyn Backend, annotation: Option<usize>) 
     for op in ops {
         match op {
             DrawOp::BeginRectClip(rect) => backend.begin_clip(*rect)?,
-            DrawOp::BeginPathClip { svg_d, fill_rule } => {
-                backend.begin_path_clip(svg_d, *fill_rule)?;
+            DrawOp::BeginPathClip { contour, fill_rule } => {
+                backend.begin_path_clip(contour, *fill_rule)?;
             }
             DrawOp::EndClip => backend.end_clip()?,
             DrawOp::BeginGroup {
@@ -5035,12 +5035,12 @@ fn push_clip(
         DataClip::Panel => {
             if let Some(proj) = frame.projection {
                 ops.push(DrawOp::BeginRectClip(panel_clip));
-                if let Some(svg_d) = crate::orchestrator::coordinates_extras::host_domain_clip_svg_d(
+                if let Some(contour) = crate::orchestrator::coordinates_extras::projected_host_clip(
                     proj,
                     frame.figure_height,
                 ) {
                     ops.push(DrawOp::BeginPathClip {
-                        svg_d,
+                        contour,
                         fill_rule: FillRule::EvenOdd,
                     });
                     2
@@ -5054,14 +5054,14 @@ fn push_clip(
         DataClip::Path { shape, transform } => {
             let tf = transform.as_ref().unwrap_or(default_tf);
             let mapped = project_path(&shape.to_path2d(), tf, frame);
-            let svg_d = if mapped.is_empty() {
+            let contour = if mapped.is_empty() {
                 // Explicit empty clip produces zero ink everywhere.
-                "M 0 0 Z".to_owned()
+                crate::render::vector::FrozenPath::exact(mapped, "M 0 0 Z".to_owned())
             } else {
-                mapped.to_svg_d()
+                mapped.into()
             };
             ops.push(DrawOp::BeginPathClip {
-                svg_d,
+                contour,
                 fill_rule: shape.fill_rule(),
             });
             1
@@ -5779,10 +5779,12 @@ fn emit_leaf_element(
                                 // Mapping replaces the resolved CSS width. Scale
                                 // both the period and phase before splitting paints.
                                 if let StyleOverride::Set(source) = &el.stroke {
-                                    if let Some(pattern) = source.get_pattern().dash_pattern() {
-                                        let (array, phase) = pattern.svg_for_width(w);
-                                        st.dasharray = Some(array);
-                                        st.dashoffset = phase;
+                                    if source.get_pattern().dash_pattern().is_some() {
+                                        (st.dasharray, st.dashoffset) =
+                                            crate::render::vector::FrozenDashes::resolve(
+                                                source.get_pattern(),
+                                                w,
+                                            );
                                     }
                                 }
                             }
@@ -6219,28 +6221,17 @@ fn emit_leaf_element(
                                         r.y1 + y_shift - dy,
                                     )));
                                 }
-                                DrawOp::BeginPathClip { svg_d, fill_rule } => {
-                                    let shifted = if dx == 0.0 && dy == 0.0 {
-                                        svg_d.clone()
-                                    } else {
-                                        Path2D::from_svg_d(svg_d, *fill_rule).map_or_else(
-                                            || svg_d.clone(),
-                                            |p| p.map_affine(|(x, y)| (x + dx, y + dy)).to_svg_d(),
-                                        )
-                                    };
+                                DrawOp::BeginPathClip { contour, fill_rule } => {
+                                    let shifted = contour.translated(dx, dy);
                                     ops.push(DrawOp::BeginPathClip {
-                                        svg_d: shifted,
+                                        contour: shifted,
                                         fill_rule: *fill_rule,
                                     });
                                 }
                                 DrawOp::Path(vp) => {
                                     let mut next = vp.clone();
                                     if dx != 0.0 || dy != 0.0 {
-                                        if let Some(p) = Path2D::from_svg_d(&vp.svg_d, vp.fill_rule)
-                                        {
-                                            next.svg_d =
-                                                p.map_affine(|(x, y)| (x + dx, y + dy)).to_svg_d();
-                                        }
+                                        next.contour = vp.contour.translated(dx, dy);
                                         if let Some(ref mut f) = next.fill {
                                             translate_canonical_paint(f, dx, dy);
                                         }
@@ -6705,7 +6696,10 @@ fn emit_shapes_pass_major(
             };
             ops.extend_from_slice(clips);
             let offset = fx.get_offset();
-            let svg_d = || effect::shifted(s.path_css.original(), offset).map(|p| p.to_svg_d());
+            let contour = || {
+                effect::shifted(s.path_css.original(), offset)
+                    .map(|p| crate::render::vector::FrozenPath::from(p.into_owned()))
+            };
             if let Some(opacity) = pass.shadow_opacity {
                 ops.push(DrawOp::BeginGroup {
                     opacity,
@@ -6716,7 +6710,7 @@ fn emit_shapes_pass_major(
             if pass.fill.is_some() && pass.stroke.is_some() && (cut.is_some() || outline.is_some())
             {
                 ops.push(DrawOp::Path(CanonicalVectorPath {
-                    svg_d: svg_d()?,
+                    contour: contour()?,
                     fill: pass.fill.take(),
                     fill_rule: s.fill_rule,
                     stroke: None,
@@ -6728,11 +6722,11 @@ fn emit_shapes_pass_major(
                     .map_err(|e| cut.context(e))?;
             } else {
                 ops.push(DrawOp::Path(CanonicalVectorPath {
-                    svg_d: match outline {
+                    contour: match outline {
                         Some(path) if pass.stroke.is_some() => {
-                            effect::shifted(path, offset)?.to_svg_d()
+                            effect::shifted(path, offset)?.into_owned().into()
                         }
-                        _ => svg_d()?,
+                        _ => contour()?,
                     },
                     fill: pass.fill,
                     fill_rule: s.fill_rule,
@@ -6894,13 +6888,8 @@ fn resolve_stroke_simple(stroke: &Stroke) -> Option<CanonicalSvgStroke> {
         Paint::Solid(c) => CanonicalSvgPaint::Solid(*c),
         _ => return None,
     };
-    let (dasharray, dashoffset) = match stroke
-        .get_pattern()
-        .svg_dasharray_for_width(stroke.get_width())
-    {
-        Some((arr, off)) => (Some(arr), off),
-        None => (None, 0.0),
-    };
+    let (dasharray, dashoffset) =
+        crate::render::vector::FrozenDashes::resolve(stroke.get_pattern(), stroke.get_width());
     let gap_paint = stroke
         .get_pattern()
         .get_gap_paint()
@@ -6956,10 +6945,8 @@ pub(crate) fn resolve_stroke(
             }
         }
     }
-    let (dasharray, dashoffset) = match stroke.get_pattern().svg_dasharray_for_width(width) {
-        Some((arr, off)) => (Some(arr), off),
-        None => (None, 0.0),
-    };
+    let (dasharray, dashoffset) =
+        crate::render::vector::FrozenDashes::resolve(stroke.get_pattern(), width);
     let gap_paint = stroke
         .get_pattern()
         .get_gap_paint()
@@ -7192,7 +7179,7 @@ fn collect_tile_leaf(
             }
         }
         out.push(CanonicalVectorPath {
-            svg_d: mapped.to_svg_d(),
+            contour: mapped.into(),
             fill: f,
             fill_rule,
             stroke: st,
@@ -7263,9 +7250,9 @@ fn collect_tile_leaf(
                         apply_opacity(&mut s.paint);
                     }
                     out.push(CanonicalVectorPath {
-                        svg_d: marker.to_svg_d(),
-                        fill: f,
                         fill_rule: el.fill_rule.unwrap_or_else(|| marker.get_fill_rule()),
+                        contour: marker.into(),
+                        fill: f,
                         stroke: st,
                     });
                 }
@@ -7460,17 +7447,10 @@ pub(crate) fn translate_legend_draw_ops(ops: &[DrawOp], dx: f64, dy: f64) -> Res
                 isolation: *isolation,
             }),
             DrawOp::EndGroup => out.push(DrawOp::EndGroup),
-            DrawOp::BeginPathClip { svg_d, fill_rule } => {
-                let shifted = if dx == 0.0 && dy == 0.0 {
-                    svg_d.clone()
-                } else {
-                    let path = Path2D::from_svg_d(svg_d, *fill_rule).ok_or_else(|| {
-                        Error::Render("legend draw op has invalid canonical path data".into())
-                    })?;
-                    path.map_affine(|(x, y)| (x + dx, y + dy)).to_svg_d()
-                };
+            DrawOp::BeginPathClip { contour, fill_rule } => {
+                let shifted = contour.translated(dx, dy);
                 out.push(DrawOp::BeginPathClip {
-                    svg_d: shifted,
+                    contour: shifted,
                     fill_rule: *fill_rule,
                 });
             }
@@ -7478,11 +7458,7 @@ pub(crate) fn translate_legend_draw_ops(ops: &[DrawOp], dx: f64, dy: f64) -> Res
             DrawOp::Path(path) => {
                 let mut next = path.clone();
                 if dx != 0.0 || dy != 0.0 {
-                    let source =
-                        Path2D::from_svg_d(&path.svg_d, path.fill_rule).ok_or_else(|| {
-                            Error::Render("legend draw op has invalid canonical path data".into())
-                        })?;
-                    next.svg_d = source.map_affine(|(x, y)| (x + dx, y + dy)).to_svg_d();
+                    next.contour = path.contour.translated(dx, dy);
                     if let Some(fill) = next.fill.as_mut() {
                         translate_canonical_paint(fill, dx, dy);
                     }

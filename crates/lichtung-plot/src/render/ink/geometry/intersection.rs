@@ -123,9 +123,12 @@ pub(crate) fn intersect_fill(
 fn oblique_cut_and_ancestor_bound_the_same_curved_fill() -> Result<()> {
     // x² <= y <= 2x+3 and x >= 1, so the last ink is at (3, 9).
     let path = BezPath::from_svg("M0 0 Q2 0 4 16 H0 Z").unwrap();
+    let oblique =
+        crate::elements::Path2D::from_points([(0., 0.), (4., 0.), (4., 11.), (0., 3.)], true)?;
+    let right = crate::elements::Path2D::rect(1., 0., 3., 16.)?;
     let masks = [
-        ClipPath::new("M0 0 H4 V11 L0 3 Z", FillRule::NonZero)?,
-        ClipPath::new("M1 0 H4 V16 H1 Z", FillRule::EvenOdd)?,
+        ClipPath::new(&oblique.into(), FillRule::NonZero),
+        ClipPath::new(&right.into(), FillRule::EvenOdd),
     ];
     let clip = Rect::new(0., 0., 4., 16.)?;
     let InkExtent::Bounds(b) = intersect_fill(&path, FillRule::NonZero, clip, &masks)? else {

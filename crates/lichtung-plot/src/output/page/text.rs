@@ -161,18 +161,23 @@ impl Builder {
             let masked = self.mask(text.travel_clip(line))?;
             let mut images = placed.images.iter().peekable();
             let mut rules = placed.rules.iter().peekable();
-            for index in 0..=placed.runs.len() {
-                while let Some(image) = images.next_if(|image| image.before_run <= index) {
+            for index in 0..placed.runs.len() {
+                while let Some(image) = images.next_if(|image| image.before_run == index) {
                     self.graphic(text, image)?;
                 }
-                while let Some(rule) = rules.next_if(|rule| rule.before_run <= index) {
+                while let Some(rule) = rules.next_if(|rule| rule.before_run == index) {
                     self.rule(text, rule)?;
                 }
-                if index < placed.runs.len() {
-                    let fonts = fonts
-                        .ok_or_else(|| Error::Render("missing frozen publication fonts".into()))?;
-                    self.run(text, fonts, &source, line, index)?;
-                }
+                let fonts = fonts
+                    .ok_or_else(|| Error::Render("missing frozen publication fonts".into()))?;
+                self.run(text, fonts, &source, line, index)?;
+            }
+            // Trailing graphics and rules also occur on lines with no runs.
+            for image in images {
+                self.graphic(text, image)?;
+            }
+            for rule in rules {
+                self.rule(text, rule)?;
             }
             if masked {
                 self.push(Op::Pop)?;

@@ -251,7 +251,7 @@ fn vector(
         .cap(LineCap::Round)
         .join(LineJoin::Round);
     Ok(DrawOp::Path(CanonicalVectorPath {
-        svg_d: path.to_svg_d(),
+        contour: path.clone().into(),
         fill: fill.map(CanonicalSvgPaint::Solid),
         fill_rule: FillRule::NonZero,
         stroke: Some(resolve_stroke(
@@ -296,7 +296,7 @@ fn break_clips(projection: &Projection, height: f64, ops: &mut Vec<DrawOp>) -> R
                 .close();
         }
         ops.push(DrawOp::BeginPathClip {
-            svg_d: path.to_svg_d(),
+            contour: path.into(),
             fill_rule: FillRule::NonZero,
         });
         count += 1;

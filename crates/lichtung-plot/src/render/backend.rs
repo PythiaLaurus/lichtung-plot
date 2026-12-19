@@ -564,7 +564,7 @@ pub trait Backend {
     #[doc(hidden)]
     fn begin_path_clip(
         &mut self,
-        _svg_d: &str,
+        _contour: &crate::render::vector::FrozenPath,
         _fill_rule: crate::style::FillRule,
     ) -> Result<(), Error> {
         Ok(())

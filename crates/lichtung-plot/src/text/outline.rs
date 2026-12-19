@@ -176,8 +176,8 @@ fn collect_clips(
             }
             // Transparent ancestor groups still own a real repaintable outline.
             ScopeKind::Group { .. } => {}
-            ScopeKind::PathClip { svg_d, fill_rule } => {
-                let clip = ClipPath::new(svg_d, *fill_rule)?;
+            ScopeKind::PathClip { contour, fill_rule } => {
+                let clip = ClipPath::new(contour, *fill_rule);
                 let Some(bounds) = control_rect(&clip.path)? else {
                     return Ok(None);
                 };

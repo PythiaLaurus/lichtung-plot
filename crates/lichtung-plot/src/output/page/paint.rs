@@ -5,11 +5,9 @@ use crate::layout::Rect;
 use crate::render::backend::POLYGON_MITER_LIMIT;
 use crate::render::coordinates::CanonicalPoint;
 use crate::render::primitives::{CanonicalGradientFill, CanonicalMarkers, CanonicalScatter};
-use crate::render::vector::{
-    compute_gap_dash, parse_svg_dasharray, CanonicalSvgPaint, CanonicalVectorPath,
-};
+use crate::render::vector::{gap_cycle, CanonicalSvgPaint, CanonicalVectorPath};
 use crate::style::{ColorStop, FillRule, LineCap, LineJoin, SpreadMode};
-use crate::{Color, Error, Result};
+use crate::{Color, Result};
 
 use super::build::Builder;
 use super::{Mark, Op, PublicationItem, PublicationPath};
@@ -146,13 +144,6 @@ impl PublicationStroke {
     }
 }
 
-pub(super) fn path_data(d: &str, rule: FillRule) -> Result<PublicationPath> {
-    // The canonical operand is path data, never the surrounding SVG document.
-    Path2D::from_svg_d(d, rule)
-        .map(Into::into)
-        .ok_or_else(|| Error::Render("invalid frozen publication path".into()))
-}
-
 pub(super) fn poly(points: &[CanonicalPoint], closed: bool) -> Result<PublicationPath> {
     Path2D::from_points(points.iter().map(|p| (p.x.value(), p.y.value())), closed).map(Into::into)
 }
@@ -247,10 +238,10 @@ impl Builder {
     }
 
     pub(super) fn vector(&mut self, vector: &CanonicalVectorPath) -> Result<()> {
-        if vector.svg_d.is_empty() || (vector.fill.is_none() && vector.stroke.is_none()) {
+        if vector.contour.native.is_empty() || (vector.fill.is_none() && vector.stroke.is_none()) {
             return Ok(());
         }
-        let path = path_data(&vector.svg_d, vector.fill_rule)?;
+        let path = PublicationPath(vector.contour.native.clone());
         if let Some(paint) = &vector.fill {
             let paint = self.paint(paint)?;
             self.push(Op::Fill(path.clone(), paint, vector.fill_rule, false))?;
@@ -267,7 +258,7 @@ impl Builder {
             if let Some(arr) = &pen.dasharray {
                 if let Some(gap) = &pen.gap_paint {
                     let (dashes, dash_offset) =
-                        compute_gap_dash(arr, pen.dashoffset).unwrap_or_default();
+                        gap_cycle(&arr.lengths, pen.dashoffset).unwrap_or_default();
                     let paint = self.paint(gap)?;
                     self.push(Op::Stroke(
                         path.clone(),
@@ -280,7 +271,7 @@ impl Builder {
                         },
                     ))?;
                 }
-                style.dashes = parse_svg_dasharray(arr);
+                style.dashes = arr.lengths.to_vec();
             }
             let paint = self.paint(&pen.paint)?;
             self.push(Op::Stroke(path, paint, style))?;
