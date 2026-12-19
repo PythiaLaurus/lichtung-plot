@@ -413,6 +413,26 @@ fn overlay_split_rebind_routes_original_rows_by_the_overlay_site() -> lichtung_p
 }
 
 #[test]
+fn color_log_recipe_keeps_reciprocal_base_and_rejects_folded_symlog() -> lichtung_plot::Result<()> {
+    use lichtung_plot::scales::{ColorChannel, ContinuousColorScale, Normalization};
+
+    let scale =
+        ContinuousColorScale::sequential(None, None)?.normalization(Normalization::log(0.5)?)?;
+    let plot = Plot::scatter(
+        NumericValues::new("x", [1., 2.]),
+        NumericValues::new("y", [3., 4.]),
+    )
+    .point_color(ColorChannel::numeric(NumericValues::new("z", [0.25, 4.])))
+    .continuous_color_scale(scale);
+    let toml = recipe_toml(&plot.get_recipe()?);
+    let loaded = read_toml(&toml)?;
+    assert!(recipe_toml(&loaded).contains("base = 0.5"));
+    let folded = toml.replace("kind = \"log\"", "kind = \"symlog\", linthresh = 1.0");
+    assert!(read_toml(&folded).is_err());
+    Ok(())
+}
+
+#[test]
 fn scalar_grid_rebind_retrains_only_the_automatic_color_domain() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         elements::PixelData,
