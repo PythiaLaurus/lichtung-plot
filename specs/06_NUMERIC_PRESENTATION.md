@@ -558,6 +558,24 @@ integer days or Unix nanoseconds, never rounded screen coordinates or a
 machine-local clock. Formatting cannot move fixed positions. Automatic density
 may depend on label size. An empty set has no note.
 
+Calendar locators enumerate aligned local clock readings and return distinct
+instants in ascending UTC order within the closed nanosecond window. Count
+only retained positions against the 4096 limit. Exceeding it is an error.
+Neither a skipped date nor an off-window occurrence may truncate the set.
+Automatic calendar candidates use the same defaults. Keep actual zone,
+offset and fold on captured instants. The options below belong to the
+locator; full recipes retain them, style recipes leave them alone.
+
+- `ambiguous` (`CalendarAmbiguous`): `both` by default; `earlier` or `later`
+  selects the corresponding occurrence before window clipping. `error`
+  rejects a repeated reading if either occurrence would be in view.
+- `nonexistent` (`CalendarNonexistent`): `skip` by default for second, minute
+  and hour. Day and coarser units default to `next_valid`, which takes the
+  first real instant after the gap on that same local date. A missing date
+  contributes nothing. Shifted and aligned ticks at the same instant count
+  once. `error` rejects a missing reading when the transition into valid
+  time is in view. These choices never change source timestamp resolution.
+
 Select one `TimeGranularity` for the set: `Year`, `Month`, `Day`, `Hour`,
 `Minute`, `Second` or `Subsecond` (lowercase keys in Python and recipes).
 The calendar unit sets a minimum precision, with Quarter mapped to Month and

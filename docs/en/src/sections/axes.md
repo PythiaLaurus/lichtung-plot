@@ -195,6 +195,37 @@ comes from `data`). Otherwise a common explicit source zone is inherited;
 mixed or missing zones use UTC. Dates and durations reject zone overrides.
 Local input must resolve DST folds and gaps; naive datetimes are rejected.
 
+**Repeated and missing times.** A calendar locator keeps both occurrences
+of a repeated reading in UTC order. For New York on 2024-11-03, a 15-minute
+grid over 06:00–06:45 UTC contains four ticks, all in the second 01:00 hour.
+Use `TimeFormat.concise()` to show the UTC offsets. For a schedule that
+uses only the later occurrence and rejects missing readings, write:
+
+```python
+from lichtung_plot.coordinates import TimeTicks
+from lichtung_plot.data import TimeZone
+
+ticks = TimeTicks.calendar("minute", step=15, zone=TimeZone.iana("America/New_York"),
+                           ambiguous="later", nonexistent="error")
+```
+
+In Rust, chain `.ambiguous(CalendarAmbiguous::Later)?` and
+`.nonexistent(CalendarNonexistent::Error)?` on the calendar policy.
+Both enums live in `coordinates`. Full recipes use the Python spellings:
+
+```toml
+[plot.axes.x]
+time_generation = { kind = "calendar", unit = "minute", step = 15, zone = "America/New_York", ambiguous = "later", nonexistent = "error" }
+```
+
+`ambiguous` accepts `both` (default), `earlier`, `later` or `error`.
+The choice applies before clipping to the window. `nonexistent` accepts
+`skip` (default for seconds, minutes and hours), `next_valid` (default for
+days and larger units) or `error`. `next_valid` moves to the first valid
+time on the same date, even if midnight advances by only 15 minutes.
+A skipped date contributes no tick, and coincident ticks count once.
+Use `elapsed` for constant spacing in UTC.
+
 **Exact positions.** Use typed dates or instants, including on ndarray and
 Polars lines. Integers alone do not select a time axis. Projection uses exact
 integer differences. The formatter reads the ordered ticks from `automatic`,

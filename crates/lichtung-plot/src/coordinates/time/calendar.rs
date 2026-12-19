@@ -10,7 +10,105 @@ use crate::{operation, Error, Result};
 
 const DAY: i64 = 86_400;
 
+/// Which occurrences of a repeated local calendar tick to retain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CalendarAmbiguous {
+    /// Keep both occurrences in UTC order (default).
+    Both,
+    /// Choose the first occurrence, before clipping to the window.
+    Earlier,
+    /// Choose the second occurrence, before clipping to the window.
+    Later,
+    /// Fail if either occurrence is in the window.
+    Error,
+}
+
+impl CalendarAmbiguous {
+    /// Canonical recipe and Python spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Both => "both",
+            Self::Earlier => "earlier",
+            Self::Later => "later",
+            Self::Error => "error",
+        }
+    }
+
+    /// Parse a canonical recipe or Python name.
+    pub fn parse(name: &str) -> Result<Self> {
+        match name {
+            "both" => Ok(Self::Both),
+            "earlier" => Ok(Self::Earlier),
+            "later" => Ok(Self::Later),
+            "error" => Ok(Self::Error),
+            _ => Err(Error::Data(
+                format!("calendar ambiguous must be both, earlier, later or error; got {name:?}")
+                    .into(),
+            )),
+        }
+    }
+}
+
+/// How to handle a local calendar tick in a clock gap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CalendarNonexistent {
+    /// Omit missing readings (default for seconds, minutes and hours).
+    Skip,
+    /// Use the first valid instant after the gap on the same local date.
+    /// Default for days and larger units. Omit entirely missing dates.
+    NextValid,
+    /// Fail if a missing tick's transition instant is in the window.
+    Error,
+}
+
+impl CalendarNonexistent {
+    /// Canonical recipe and Python spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Skip => "skip",
+            Self::NextValid => "next_valid",
+            Self::Error => "error",
+        }
+    }
+
+    /// Parse a canonical recipe or Python name.
+    pub fn parse(name: &str) -> Result<Self> {
+        match name {
+            "skip" => Ok(Self::Skip),
+            "next_valid" => Ok(Self::NextValid),
+            "error" => Ok(Self::Error),
+            _ => Err(Error::Data(
+                format!("calendar nonexistent must be skip, next_valid or error; got {name:?}")
+                    .into(),
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct CalendarPolicy {
+    pub(super) ambiguous: CalendarAmbiguous,
+    pub(super) nonexistent: CalendarNonexistent,
+}
+
+impl CalendarPolicy {
+    pub(super) const fn for_unit(unit: CalendarUnit) -> Self {
+        Self {
+            ambiguous: CalendarAmbiguous::Both,
+            nonexistent: match unit {
+                CalendarUnit::Hour | CalendarUnit::Minute | CalendarUnit::Second => {
+                    CalendarNonexistent::Skip
+                }
+                _ => CalendarNonexistent::NextValid,
+            },
+        }
+    }
+}
+
 struct Positions {
+    policy: CalendarPolicy,
     lo: i128,
     hi: i128,
     values: BTreeSet<i128>,
@@ -38,30 +136,45 @@ pub(super) fn calendar_positions(
     step: u32,
     zone: Option<&TimeZone>,
 ) -> Result<Vec<i128>> {
-    let mut out = Positions {
-        lo,
-        hi,
-        values: BTreeSet::new(),
-    };
-    let step = i64::from(step);
-    match kind {
-        TemporalKind::Date => {
-            let lo = day_number(lo)?;
-            visit_dates(lo, day_number(hi)?, lo, unit, step, |day| {
-                out.insert(i128::from(day))
-            })?;
+    CalendarPolicy::for_unit(unit).positions(kind, lo, hi, unit, step, zone)
+}
+
+impl CalendarPolicy {
+    pub(super) fn positions(
+        self,
+        kind: TemporalKind,
+        lo: i128,
+        hi: i128,
+        unit: CalendarUnit,
+        step: u32,
+        zone: Option<&TimeZone>,
+    ) -> Result<Vec<i128>> {
+        let mut out = Positions {
+            policy: self,
+            lo,
+            hi,
+            values: BTreeSet::new(),
+        };
+        let step = i64::from(step);
+        match kind {
+            TemporalKind::Date => {
+                let lo = day_number(lo)?;
+                visit_dates(lo, day_number(hi)?, lo, unit, step, |day| {
+                    out.insert(i128::from(day))
+                })?;
+            }
+            TemporalKind::Instant => {
+                let zone = zone.unwrap_or(&TimeZone::utc()).resolve_zone()?;
+                visit_instants(&mut out, zone, unit, step)?;
+            }
+            TemporalKind::Duration => {
+                return Err(Error::Data(
+                    "calendar stepping is not valid on a duration axis".into(),
+                ))
+            }
         }
-        TemporalKind::Instant => {
-            let zone = zone.unwrap_or(&TimeZone::utc()).resolve_zone()?;
-            visit_instants(&mut out, zone, unit, step)?;
-        }
-        TemporalKind::Duration => {
-            return Err(Error::Data(
-                "calendar stepping is not valid on a duration axis".into(),
-            ))
-        }
+        Ok(out.values.into_iter().collect())
     }
-    Ok(out.values.into_iter().collect())
 }
 
 fn day_number(raw: i128) -> Result<i64> {
@@ -134,6 +247,17 @@ fn local_endpoint(zone: ResolvedZone, ns: i128, lower: bool) -> Result<(i64, i64
     let offset = tz.offset_from_utc_datetime(&utc_time).fix();
     let local = utc + i64::from(offset.local_minus_utc());
     let wall = wall_time(local)?;
+    // A gap may end exactly at the inclusive lower bound. Include the
+    // missing readings so next_valid and error see that transition.
+    if lower && ns.rem_euclid(NS_PER_SEC) == 0 {
+        if let Some((begin, _)) = wall
+            .checked_sub_signed(chrono::Duration::seconds(1))
+            .and_then(|previous| chrono_tz::GapInfo::new(&previous, &tz))
+            .and_then(|gap| gap.begin)
+        {
+            return Ok((local, begin.and_utc().timestamp()));
+        }
+    }
     let bound = match tz.from_local_datetime(&wall) {
         LocalResult::Ambiguous(early, late) => {
             let other = if lower { late } else { early };
@@ -167,14 +291,14 @@ fn visit_instants(
                 anchor.div_euclid(DAY),
                 unit,
                 step,
-                |day| resolve(out, zone, day * DAY, true).map(|_| ()),
+                |day| resolve(out, zone, day * DAY).map(|_| ()),
             );
         }
     };
     let mut cur = lo + (phase - lo).rem_euclid(stride);
     while cur <= hi {
         operation::checkpoint()?;
-        if let Some(end) = resolve(out, zone, cur, false)? {
+        if let Some(end) = resolve(out, zone, cur)? {
             // Jump across the whole gap while retaining the original phase.
             cur = end + (phase - end).rem_euclid(stride);
         } else {
@@ -185,37 +309,62 @@ fn visit_instants(
 }
 
 // Return the first valid wall second after a gap, if one was encountered.
-fn resolve(
-    out: &mut Positions,
-    zone: ResolvedZone,
-    seconds: i64,
-    midnight: bool,
-) -> Result<Option<i64>> {
-    let mut emit = |utc: i64| out.insert(i128::from(utc) * NS_PER_SEC);
-    match zone {
-        ResolvedZone::Fixed(offset) => emit(seconds - i64::from(offset.local_minus_utc()))?,
-        ResolvedZone::Iana(tz) => {
-            let wall = wall_time(seconds)?;
-            match tz.from_local_datetime(&wall) {
-                LocalResult::Single(dt) => emit(dt.timestamp())?,
-                LocalResult::Ambiguous(early, late) => {
-                    emit(early.timestamp())?;
-                    emit(late.timestamp())?;
-                }
-                LocalResult::None => {
-                    let end = chrono_tz::GapInfo::new(&wall, &tz)
-                        .and_then(|gap| gap.end)
-                        .ok_or_else(|| {
-                            Error::Data(
-                                format!("cannot resolve calendar tick {wall} in {tz}").into(),
-                            )
-                        })?;
-                    if midnight && end.date_naive() == wall.date() {
-                        emit(end.timestamp())?;
-                    }
-                    return Ok(Some(end.naive_local().and_utc().timestamp()));
+fn resolve(out: &mut Positions, zone: ResolvedZone, seconds: i64) -> Result<Option<i64>> {
+    let tz = match zone {
+        ResolvedZone::Fixed(offset) => {
+            out.insert(i128::from(seconds - i64::from(offset.local_minus_utc())) * NS_PER_SEC)?;
+            return Ok(None);
+        }
+        ResolvedZone::Iana(tz) => tz,
+    };
+    let wall = wall_time(seconds)?;
+    let ns = |dt: DateTime<chrono_tz::Tz>| i128::from(dt.timestamp()) * NS_PER_SEC;
+    let window = out.lo..=out.hi;
+    match tz.from_local_datetime(&wall) {
+        LocalResult::Single(dt) => out.insert(ns(dt))?,
+        LocalResult::Ambiguous(early, late) => match out.policy.ambiguous {
+            CalendarAmbiguous::Both => {
+                out.insert(ns(early))?;
+                out.insert(ns(late))?;
+            }
+            CalendarAmbiguous::Earlier => out.insert(ns(early))?,
+            CalendarAmbiguous::Later => out.insert(ns(late))?,
+            CalendarAmbiguous::Error => {
+                if window.contains(&ns(early)) || window.contains(&ns(late)) {
+                    return Err(Error::Data(
+                        format!("ambiguous calendar tick {wall} in {tz}").into(),
+                    ));
                 }
             }
+        },
+        LocalResult::None => {
+            let end = chrono_tz::GapInfo::new(&wall, &tz)
+                .and_then(|gap| gap.end)
+                .ok_or_else(|| {
+                    Error::Data(format!("cannot resolve calendar tick {wall} in {tz}").into())
+                })?;
+            match out.policy.nonexistent {
+                CalendarNonexistent::Skip => {}
+                CalendarNonexistent::NextValid => {
+                    if end.date_naive() == wall.date() {
+                        out.insert(ns(end))?;
+                    } else {
+                        // A gap can straddle midnight. Readings on its last
+                        // date may still shift to a valid time on that date.
+                        return Ok(Some(
+                            end.naive_local().and_utc().timestamp().div_euclid(DAY) * DAY,
+                        ));
+                    }
+                }
+                CalendarNonexistent::Error => {
+                    if window.contains(&ns(end)) {
+                        return Err(Error::Data(
+                            format!("nonexistent calendar tick {wall} in {tz}").into(),
+                        ));
+                    }
+                }
+            }
+            return Ok(Some(end.naive_local().and_utc().timestamp()));
         }
     }
     Ok(None)

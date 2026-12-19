@@ -239,3 +239,120 @@ fn calendar_large_steps_at_date_limits_and_irregular_clock_phase() -> Result<()>
     );
     Ok(())
 }
+
+#[test]
+fn calendar_fold_choices_filter_before_clipping_and_reject_only_visible_readings() -> Result<()> {
+    use CalendarAmbiguous::{Earlier, Error, Later};
+    let zone = "America/New_York";
+    let start = "2024-11-03T05:00:00Z";
+    let end = "2024-11-03T06:00:00Z";
+    let ticks = TimeTicks::calendar(CalendarUnit::Hour);
+    for (rule, instant) in [(Earlier, start), (Later, end)] {
+        assert_eq!(
+            positions(zone, start, end, &ticks.clone().ambiguous(rule)?)?,
+            [utc(instant)]
+        );
+    }
+    assert!(positions(
+        zone,
+        end,
+        "2024-11-03T06:45:00Z",
+        &ticks.clone().ambiguous(Earlier)?
+    )?
+    .is_empty());
+    let strict = ticks.ambiguous(Error)?;
+    assert!(positions(zone, end, "2024-11-03T06:45:00Z", &strict)
+        .unwrap_err()
+        .to_string()
+        .contains("ambiguous"));
+    assert!(positions(
+        zone,
+        "2024-11-03T05:01:00Z",
+        "2024-11-03T05:59:00Z",
+        &strict
+    )?
+    .is_empty());
+    Ok(())
+}
+
+#[test]
+fn calendar_gap_choices_handle_transition_at_window_edge_and_coincident_ticks() -> Result<()> {
+    use CalendarNonexistent::{Error, NextValid, Skip};
+    let zone = "Australia/Lord_Howe";
+    let start = "2024-10-05T15:30:00Z"; // 02:00 jumps to 02:30.
+    let end = "2024-10-05T16:00:00Z";
+    let hourly = TimeTicks::calendar(CalendarUnit::Hour);
+    assert_eq!(positions(zone, start, end, &hourly)?, [utc(end)]);
+    assert_eq!(
+        positions(zone, start, end, &hourly.clone().nonexistent(NextValid)?)?,
+        [utc(start), utc(end)]
+    );
+    let strict = hourly.nonexistent(Error)?;
+    assert!(positions(zone, start, end, &strict)
+        .unwrap_err()
+        .to_string()
+        .contains("nonexistent"));
+    assert_eq!(
+        positions(zone, "2024-10-05T15:30:01Z", end, &strict)?,
+        [utc(end)]
+    );
+    let step = TimeTicks::calendar(CalendarUnit::Minute)
+        .step(15)?
+        .nonexistent(NextValid)?;
+    assert_eq!(
+        positions(zone, start, end, &step)?,
+        [utc(start), utc(start) + 15 * NS_PER_MIN, utc(end)]
+    );
+    let day = TimeTicks::calendar(CalendarUnit::Day);
+    assert!(positions(
+        "Asia/Kathmandu",
+        "1985-12-31T18:00:00Z",
+        "1985-12-31T21:00:00Z",
+        &day.clone().nonexistent(Skip)?
+    )?
+    .is_empty());
+    let lo = "2011-12-29T10:00:00Z";
+    let hi = "2011-12-31T09:59:00Z";
+    assert_eq!(
+        positions("Pacific/Apia", lo, hi, &day)?,
+        [utc(lo), utc(lo) + NS_PER_DAY]
+    );
+    assert!(positions("Pacific/Apia", lo, hi, &day.nonexistent(Error)?).is_err());
+    Ok(())
+}
+
+#[test]
+fn calendar_recipe_preserves_choices_and_rejects_unrelated_locators() -> Result<()> {
+    let defaults = TimeTicks::calendar(CalendarUnit::Minute);
+    let recipe = defaults.recipe_value()?.to_string();
+    assert!(!recipe.contains("ambiguous") && !recipe.contains("nonexistent"));
+    let policy = defaults
+        .clone()
+        .step(15)?
+        .ambiguous(CalendarAmbiguous::Later)?
+        .nonexistent(CalendarNonexistent::NextValid)?
+        .zone(TimeZone::iana("America/New_York")?)?;
+    let item = toml_edit::Item::Value(policy.recipe_value()?);
+    assert_eq!(TimeTicks::from_recipe_value(&item)?, policy);
+    let mut shared = defaults.clone();
+    assert!(shared
+        .merge_shared(&defaults.ambiguous(CalendarAmbiguous::Earlier)?, "shared")
+        .is_err());
+    for invalid in [
+        "kind='automatic', ambiguous='later'",
+        "kind='elapsed', elapsed_ns='60', nonexistent='skip'",
+        "kind='calendar', unit='day', ambiguous='first'",
+        "kind='calendar', unit='day', nonexistent='later'",
+        "kind='calendar', unit='day', ambiguous=0",
+        "kind='calendar', unit='day', nonexistent=false",
+    ] {
+        let doc = format!("ticks = {{ {invalid} }}")
+            .parse::<toml_edit::DocumentMut>()
+            .unwrap();
+        assert!(
+            TimeTicks::from_recipe_value(&doc["ticks"]).is_err(),
+            "{invalid}"
+        );
+    }
+    Ok(())
+}

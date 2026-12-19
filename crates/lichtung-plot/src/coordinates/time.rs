@@ -13,7 +13,8 @@ mod calendar;
 mod calendar_tests;
 mod concise;
 
-use calendar::calendar_positions;
+use calendar::{calendar_positions, CalendarPolicy};
+pub use calendar::{CalendarAmbiguous, CalendarNonexistent};
 
 pub use concise::TimeGranularity;
 use concise::{
@@ -1055,7 +1056,11 @@ impl fmt::Debug for TimeLocator {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum TimeTickKind {
     Automatic,
-    Calendar { unit: CalendarUnit, step: u32 },
+    Calendar {
+        unit: CalendarUnit,
+        step: u32,
+        policy: CalendarPolicy,
+    },
     Elapsed(Duration),
     Function(TimeLocator),
 }
@@ -1086,10 +1091,17 @@ impl TimeTicks {
     }
 
     /// Calendar-aligned stepping with default `step = 1`, effective axis zone and default format.
+    /// Repeated readings retain both instants. Missing readings are skipped for sub-day
+    /// units; a missing midnight moves to the first valid time on the same date.
+    /// See [`Self::ambiguous`] and [`Self::nonexistent`] for overrides.
     #[must_use]
     pub const fn calendar(unit: CalendarUnit) -> Self {
         Self {
-            kind: TimeTickKind::Calendar { unit, step: 1 },
+            kind: TimeTickKind::Calendar {
+                unit,
+                step: 1,
+                policy: CalendarPolicy::for_unit(unit),
+            },
             zone: None,
             format: None,
         }
@@ -1137,6 +1149,28 @@ impl TimeTicks {
                 "step applies only to calendar TimeTicks".into(),
             )),
         }
+    }
+
+    /// Set how [`Self::calendar`] handles repeated wall times on instant axes.
+    pub fn ambiguous(mut self, choice: CalendarAmbiguous) -> Result<Self> {
+        let TimeTickKind::Calendar { policy, .. } = &mut self.kind else {
+            return Err(Error::Data(
+                "ambiguous applies only to calendar TimeTicks".into(),
+            ));
+        };
+        policy.ambiguous = choice;
+        Ok(self)
+    }
+
+    /// Set how [`Self::calendar`] handles missing wall times on instant axes.
+    pub fn nonexistent(mut self, choice: CalendarNonexistent) -> Result<Self> {
+        let TimeTickKind::Calendar { policy, .. } = &mut self.kind else {
+            return Err(Error::Data(
+                "nonexistent applies only to calendar TimeTicks".into(),
+            ));
+        };
+        policy.nonexistent = choice;
+        Ok(self)
     }
 
     /// Override the display timezone used by both locator and formatter on instant axes.
@@ -1206,6 +1240,24 @@ impl TimeTicks {
         }
     }
 
+    /// Effective repeated-time rule for a calendar locator.
+    #[must_use]
+    pub const fn get_ambiguous(&self) -> Option<CalendarAmbiguous> {
+        match self.kind {
+            TimeTickKind::Calendar { policy, .. } => Some(policy.ambiguous),
+            _ => None,
+        }
+    }
+
+    /// Effective missing-time rule for a calendar locator.
+    #[must_use]
+    pub const fn get_nonexistent(&self) -> Option<CalendarNonexistent> {
+        match self.kind {
+            TimeTickKind::Calendar { policy, .. } => Some(policy.nonexistent),
+            _ => None,
+        }
+    }
+
     /// Elapsed duration step if configured via [`Self::elapsed`].
     #[must_use]
     pub const fn get_elapsed(&self) -> Option<Duration> {
@@ -1245,10 +1297,12 @@ impl TimeTicks {
     ) -> Result<()> {
         match &self.kind {
             TimeTickKind::Automatic => round.observe_count(0)?,
-            TimeTickKind::Calendar { unit, step } => {
+            TimeTickKind::Calendar { unit, step, policy } => {
                 round.observe_count(1)?;
                 round.observe_count(*unit as usize)?;
                 round.observe_count(*step as usize)?;
+                round.observe_count(policy.ambiguous as usize)?;
+                round.observe_count(policy.nonexistent as usize)?;
             }
             TimeTickKind::Elapsed(duration) => {
                 round.observe_count(2)?;
@@ -1351,11 +1405,15 @@ impl TimeTicks {
             "properties": {
                 "kind": { "type": "string", "enum": ["automatic", "calendar", "elapsed"] },
                 "unit": { "type": "string", "enum": units },
-                "step": { "type": "integer", "minimum": 1 },
+                "step": { "type": "integer", "minimum": 1, "maximum": u32::MAX },
+                "ambiguous": { "enum": ["both", "earlier", "later", "error"] },
+                "nonexistent": { "enum": ["skip", "next_valid", "error"] },
                 "elapsed_ns": { "type": "string", "pattern": "^[1-9][0-9]*$" },
                 "zone": zone_schema,
                 "format": TimeFormat::schema()
-            }
+            },
+            "if": {"anyOf": [{"required": ["ambiguous"]}, {"required": ["nonexistent"]}]},
+            "then": {"required": ["kind", "unit"], "properties": {"kind": {"const": "calendar"}}}
         })
     }
 
@@ -1365,11 +1423,24 @@ impl TimeTicks {
             TimeTickKind::Automatic => {
                 table.insert("kind", toml_edit::Value::from("automatic"));
             }
-            TimeTickKind::Calendar { unit, step } => {
+            TimeTickKind::Calendar { unit, step, policy } => {
                 table.insert("kind", toml_edit::Value::from("calendar"));
                 table.insert("unit", toml_edit::Value::from(unit.as_str()));
                 if *step != 1 {
                     table.insert("step", toml_edit::Value::from(i64::from(*step)));
+                }
+                let defaults = CalendarPolicy::for_unit(*unit);
+                if policy.ambiguous != defaults.ambiguous {
+                    table.insert(
+                        "ambiguous",
+                        toml_edit::Value::from(policy.ambiguous.as_str()),
+                    );
+                }
+                if policy.nonexistent != defaults.nonexistent {
+                    table.insert(
+                        "nonexistent",
+                        toml_edit::Value::from(policy.nonexistent.as_str()),
+                    );
                 }
             }
             TimeTickKind::Elapsed(duration) => {
@@ -1402,6 +1473,40 @@ impl TimeTicks {
         Ok(toml_edit::Value::InlineTable(table))
     }
 
+    fn calendar_from_recipe(table: &dyn toml_edit::TableLike) -> Result<Self> {
+        if table.get("elapsed_ns").is_some() {
+            return Err(Error::Data(
+                "calendar time ticks do not accept elapsed_ns".into(),
+            ));
+        }
+        let unit_name = table
+            .get("unit")
+            .and_then(toml_edit::Item::as_str)
+            .ok_or_else(|| Error::Data("calendar time ticks require unit".into()))?;
+        let mut ticks = Self::calendar(CalendarUnit::parse(unit_name)?);
+        if let Some(step_item) = table.get("step") {
+            let step_raw = step_item
+                .as_integer()
+                .ok_or_else(|| Error::Data("calendar tick step must be an integer".into()))?;
+            let step = u32::try_from(step_raw)
+                .map_err(|_| Error::Data("calendar tick step out of range".into()))?;
+            ticks = ticks.step(step)?;
+        }
+        if let Some(item) = table.get("ambiguous") {
+            let name = item
+                .as_str()
+                .ok_or_else(|| Error::Data("calendar ambiguous must be a string".into()))?;
+            ticks = ticks.ambiguous(CalendarAmbiguous::parse(name)?)?;
+        }
+        if let Some(item) = table.get("nonexistent") {
+            let name = item
+                .as_str()
+                .ok_or_else(|| Error::Data("calendar nonexistent must be a string".into()))?;
+            ticks = ticks.nonexistent(CalendarNonexistent::parse(name)?)?;
+        }
+        Ok(ticks)
+    }
+
     pub(crate) fn from_recipe_value(item: &toml_edit::Item) -> Result<Self> {
         let table = item
             .as_table_like()
@@ -1409,7 +1514,14 @@ impl TimeTicks {
         for (key, _) in table.iter() {
             if !matches!(
                 key,
-                "kind" | "unit" | "step" | "elapsed_ns" | "zone" | "format"
+                "kind"
+                    | "unit"
+                    | "step"
+                    | "elapsed_ns"
+                    | "zone"
+                    | "format"
+                    | "ambiguous"
+                    | "nonexistent"
             ) {
                 return Err(Error::Data(
                     format!("unknown time tick generation field {key:?}").into(),
@@ -1421,6 +1533,13 @@ impl TimeTicks {
                 .as_str()
                 .ok_or_else(|| Error::Data("time tick kind must be a string".into()))
         })?;
+        if kind != "calendar"
+            && (table.contains_key("ambiguous") || table.contains_key("nonexistent"))
+        {
+            return Err(Error::Data(
+                "ambiguous and nonexistent apply only to calendar time ticks".into(),
+            ));
+        }
         let mut ticks = match kind {
             "automatic" => {
                 if table.get("unit").is_some()
@@ -1433,27 +1552,7 @@ impl TimeTicks {
                 }
                 Self::automatic()
             }
-            "calendar" => {
-                if table.get("elapsed_ns").is_some() {
-                    return Err(Error::Data(
-                        "calendar time ticks do not accept elapsed_ns".into(),
-                    ));
-                }
-                let unit_name = table
-                    .get("unit")
-                    .and_then(toml_edit::Item::as_str)
-                    .ok_or_else(|| Error::Data("calendar time ticks require unit".into()))?;
-                let mut t = Self::calendar(CalendarUnit::parse(unit_name)?);
-                if let Some(step_item) = table.get("step") {
-                    let step_raw = step_item.as_integer().ok_or_else(|| {
-                        Error::Data("calendar tick step must be an integer".into())
-                    })?;
-                    let step = u32::try_from(step_raw)
-                        .map_err(|_| Error::Data("calendar tick step out of range".into()))?;
-                    t = t.step(step)?;
-                }
-                t
-            }
+            "calendar" => Self::calendar_from_recipe(table)?,
             "elapsed" => {
                 if table.get("unit").is_some() || table.get("step").is_some() {
                     return Err(Error::Data(
@@ -1951,7 +2050,11 @@ impl PreparedTemporalAxis {
 
     fn fixed_positions(&self, policy: Option<&TimeTicks>) -> Result<Option<Vec<i128>>> {
         let positions = match policy.map(|p| &p.kind) {
-            Some(TimeTickKind::Calendar { unit, step }) => calendar_positions(
+            Some(TimeTickKind::Calendar {
+                unit,
+                step,
+                policy: calendar,
+            }) => calendar.positions(
                 self.kind,
                 self.lower,
                 self.upper,
