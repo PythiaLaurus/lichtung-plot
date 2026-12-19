@@ -25,7 +25,7 @@ mod style;
 pub(crate) use style::{axis_style_schema, ticks_style_schema, Style};
 
 #[derive(Clone, Copy, PartialEq)]
-enum Band {
+pub(crate) enum Band {
     Major,
     Minor,
 }
@@ -184,10 +184,10 @@ impl AxisSource {
         path: &str,
     ) -> Result<()> {
         let path = format!("{path}.{}axis", if self.ticks_only { "ticks." } else { "" });
-        let axis = boxes::capture(context, |context, writer| {
-            self.declaration.capture(context, &path, writer)
-        })
-        .map_err(|error| error.with_prefix(&path))?;
+        let axis = self
+            .declaration
+            .capture_recipe_axis(context, &path)
+            .map_err(|error| error.with_prefix(&path))?;
         let (key, value) = self.wrap(axis);
         fields.insert(key, value);
         Ok(())
@@ -195,6 +195,12 @@ impl AxisSource {
 }
 
 impl Axis {
+    pub(crate) fn capture_recipe_axis(&self, context: &mut Capture, path: &str) -> Result<Value> {
+        boxes::capture(context, |context, writer| {
+            self.capture(context, path, writer)
+        })
+    }
+
     fn capture(&self, context: &mut Capture, path: &str, mut writer: Writer<'_>) -> Result<Value> {
         let mut fields = InlineTable::new();
         self.parts.capture(&mut fields);
@@ -437,7 +443,15 @@ impl Blueprint {
         })
     }
 
-    pub(crate) fn build(self, resolver: &mut Resolver<'_>) -> Result<AxisSource> {
+    pub(crate) fn build(mut self, resolver: &mut Resolver<'_>) -> Result<AxisSource> {
+        let band = self.band;
+        let path = std::mem::take(&mut self.path);
+        self.build_axis(resolver)?
+            .admit_band(band)
+            .map_err(|e| e.with_prefix(&path))
+    }
+
+    pub(crate) fn build_axis(self, resolver: &mut Resolver<'_>) -> Result<Axis> {
         self.formulas.resolve(resolver)?;
         let mut axis = match self.origin {
             Origin::Panel(path, axis) => Axis::from_panel(path, axis),
@@ -462,8 +476,6 @@ impl Blueprint {
             axis = categories.apply(axis)?;
         }
         axis.parts = self.parts;
-        axis.options(self.options)
-            .admit_band(self.band)
-            .map_err(|e| e.with_prefix(&self.path))
+        Ok(axis.options(self.options))
     }
 }

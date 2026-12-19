@@ -468,7 +468,7 @@ pub(crate) struct Blueprint {
     panel_rows: Option<std::sync::Arc<crate::data::PanelRows>>,
     configure: ConfigurePlot,
     connectors: Vec<connector::Connector>,
-    components: Vec<components::Rail>,
+    components: Vec<components::Component>,
     strips: Vec<marginal::Strip>,
     insets: insets::Plan,
     matrix: Option<Box<matrix::Plan>>,
@@ -925,18 +925,20 @@ impl Blueprint {
         self.insets.install(&mut description, resolver)?;
         // Both kinds need the rebound facets. Install in public declaration
         // order while retaining each list's own indices for diagnostics.
-        let mut rails = self.components.into_iter().peekable();
+        let mut components = self.components.into_iter().peekable();
         for (index, link) in self.connectors.into_iter().enumerate() {
-            while let Some(rail) = rails.next_if(|rail| rail.after_connectors == index) {
-                description = rail.install(description, resolver)?;
+            while let Some(component) =
+                components.next_if(|component| component.after_connectors == index)
+            {
+                description = component.install(description, resolver)?;
             }
             let plot = Plot::<crate::kind::Any>::from_recipe_description(description);
             description = link
                 .install(resolver, |link| plot.add_connector(link))?
                 .into_description();
         }
-        for rail in rails {
-            description = rail.install(description, resolver)?;
+        for component in components {
+            description = component.install(description, resolver)?;
         }
         description.validate_mounted_configuration(self.kind, cell)?;
         Ok(description)
@@ -1596,9 +1598,7 @@ impl PlotDescription {
 
     pub(crate) fn validate_recipe_components(&self, path: &str) -> Result<()> {
         let payload = &self.payload;
-        let kind = if payload.grid_lines.is_some() {
-            "GridLines"
-        } else if !payload.element_components.is_empty() {
+        let kind = if !payload.element_components.is_empty() {
             "Element"
         } else if self.has_ordinary_floats() {
             "floating placement"

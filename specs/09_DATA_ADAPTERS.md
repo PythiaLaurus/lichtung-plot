@@ -1993,7 +1993,7 @@ The same fields and constraints apply to a Table panel in a Canvas.
 
 ### Measured Plot components
 
-Full `plot.components` is an ordered array of measured rails. Each entry
+Full `plot.components` orders measured rails and gridlines together. Each rail
 requires a physical `side` and accepts a finite nonnegative `gap` in CSS px
 (default zero). Use the same local destinations as Plot annotations:
 `facet` selects one original key, `target = "all"` broadcasts, and a
@@ -2014,24 +2014,40 @@ target = "all"
 text = { body = "Counts" }
 ```
 
-Each entry owns exactly one Canvas-compatible `plot` (Table, including
+Each rail owns exactly one Canvas-compatible `plot` (Table, including
 a standalone Cell) or `text` (body with optional title). The child retains
 its own declarations, theme slots and binding requirements, such as
 `plot.components[0].plot.input.rows`. A Table cannot host components.
+A grid entry instead owns `grid_lines`, with a required `band` (`major` or
+`minor`) and the same `axis` as a Canvas tick band. It accepts the same
+local destinations as a rail and forbids `side` and `gap`. Independent
+values bind at `plot.components[i].grid_lines.axis.values`. A borrowed
+axis retains its source path and axis reference for the actual host.
+
+```toml
+[[plot.components]]
+facet = "B"
+grid_lines = { band = "major", axis = { side = "bottom", options = { window = [0.0, 10.0] } } }
+```
+
 Floating positions and other payloads are unsupported. Dual-target
 connectors remain in `plot.connectors` and consume no rail index.
 
-Full `after_connectors` counts the connectors preceding this rail in
+Full `after_connectors` counts the connectors preceding this entry in
 `Plot::get_components()` declaration order. It defaults to zero and capture
 omits zero. Counts must be nondecreasing and at most the length of
 `plot.connectors`. For counts `[1, 1, 2]`, install the first connector,
-the first two rails, the second connector and the third rail, then any
+the first two entries, the second connector and the third entry, then any
 remaining connectors. TOML field order has no effect. Binding paths and
 diagnostics use the original indices within each list.
 
-Style addresses each measured rail by its ordered slot, original facet
+Style addresses each entry by its ordered slot, original facet
 selection and content role. Both direct capture and projection from Full
-use child Plot Style or panel text Style. Applying a style preserves the
+use child Plot Style or panel text Style for rails. For grids they store
+`grid_lines = { band = "major", visible = false }` (or the corresponding
+minor band and visibility). The band must match. Only visibility transfers;
+the receiving axis, supplier, tick positions and target remain in place.
+Applying a style preserves the
 receiving side, gap, selection, scientific inputs, table geometry and text
 content. Style excludes `after_connectors` and preserves the receiver's
 connector declarations and order. Missing or incompatible roles fail the

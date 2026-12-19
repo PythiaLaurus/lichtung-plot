@@ -5031,6 +5031,12 @@ component rails. A kept empty cell cannot receive or supply a grid.
 `get_components()` entry exposes `get_target()` and carries that target on
 reattachment unless explicitly retargeted.
 
+Full Plot recipes retain each grid's axis declaration, band and original
+target in component order. Rebuilding installs the grid on the rebound
+Plot. Checking a Canvas resolves borrowed panels within that Canvas;
+checking a standalone Plot requires its suppliers to be local. See
+`09_DATA_ADAPTERS.md` for the component and Style fields.
+
 Only selected declarations replace default grids, validate borrowed axes
 (including hidden grids) or request tick positions in a panel. A skipped
 declaration cannot shift another grid's breaks or non-numeric input.
