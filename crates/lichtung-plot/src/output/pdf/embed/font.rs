@@ -121,7 +121,9 @@ impl UsedFace {
             let mut cmap = UnicodeCmap::<u16>::new(Name(cmap_name.as_bytes()), system(b"UCS"));
             for (&code, text) in &map.unicode {
                 crate::operation::check()?;
-                cmap.pair_with_multiple(code, text.chars());
+                if !text.is_empty() {
+                    cmap.pair_with_multiple(code, text.chars());
+                }
             }
             let cmap = cmap.finish();
             doc.pdf.cmap(to_unicode, data(cmap.as_slice())?).finish();

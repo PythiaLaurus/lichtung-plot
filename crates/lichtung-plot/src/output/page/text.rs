@@ -162,7 +162,9 @@ impl Builder {
             let masked = self.mask(text.travel_clip(line))?;
             let mut images = placed.images.iter().peekable();
             let mut rules = placed.rules.iter().peekable();
-            for index in 0..placed.runs.len() {
+            let start = self.items.len();
+            let mut index = 0;
+            while index < placed.runs.len() {
                 while let Some(image) = images.next_if(|image| image.before_run == index) {
                     self.graphic(text, image)?;
                 }
@@ -171,7 +173,16 @@ impl Builder {
                 }
                 let fonts = fonts
                     .ok_or_else(|| Error::Render("missing frozen publication fonts".into()))?;
-                self.run(text, fonts, &source, line, index)?;
+                let end = if self.text_order == super::build::TextOrder::Logical {
+                    construction_end(text, line, index)?
+                } else {
+                    index + 1
+                };
+                self.run(text, fonts, &source, line, index..end)?;
+                index = end;
+            }
+            if self.text_order == super::build::TextOrder::Logical {
+                order_prose(&mut self.items[start..], &source)?;
             }
             // Trailing graphics and rules also occur on lines with no runs.
             for image in images {
@@ -193,10 +204,11 @@ impl Builder {
         fonts: &FrozenFontRegistry,
         source: &Arc<str>,
         line_index: usize,
-        index: usize,
+        indices: Range<usize>,
     ) -> Result<()> {
         let line = &text.text.lines[line_index];
-        let geometry = &text.lines[line_index].runs[index];
+        let pieces = &text.lines[line_index].runs[indices];
+        let geometry = &pieces[0];
         let run = geometry.shaped(line);
         if geometry.glyphs.is_empty() {
             return Ok(());
@@ -213,8 +225,18 @@ impl Builder {
             };
         let scale = geometry.font_size / f64::from(run.units_per_em);
         let mut glyphs = Vec::new();
-        crate::data::source::reserve_source(&mut glyphs, geometry.glyphs.len())?;
-        for (glyph, origin) in geometry.glyph_slice(line).iter().zip(&geometry.glyphs) {
+        crate::data::source::reserve_source(
+            &mut glyphs,
+            if pieces.len() > 1 {
+                pieces.len()
+            } else {
+                geometry.glyphs.len()
+            },
+        )?;
+        for (glyph, origin) in pieces
+            .iter()
+            .flat_map(|piece| piece.glyph_slice(line).iter().zip(&piece.glyphs))
+        {
             crate::operation::check()?;
             let outline = match self.glyphs.entry((glyph.face, glyph.glyph_id)) {
                 Entry::Occupied(entry) => {
@@ -247,18 +269,27 @@ impl Builder {
             });
         }
         let fragment = geometry.fragment(line);
-        let source =
+        let mut source =
             fragment.map_or_else(|| source.clone(), |f| Arc::from(f.source.display.as_str()));
         let construction_part = fragment.is_some_and(|f| {
             f.construction
                 .is_some_and(|origin| matches!(origin.record, Record::Part(_)))
         });
+        let mut span = geometry.span.start_byte as usize..geometry.span.end_byte as usize;
+        if self.text_order == super::build::TextOrder::Logical {
+            if let Some(origin) = fragment.and_then(|f| f.construction) {
+                // The selected spelling can be mirrored or a font-specific
+                // accent. Construction glyphs all address the same scalar.
+                source = Arc::from(origin.character.to_string());
+                span = 0..source.len();
+            }
+        }
         let masked = self.mask(text.unit_clip(geometry.unit))?;
         self.push(Op::GlyphRun(Box::new(Run {
             font,
             glyphs,
             source,
-            span: geometry.span.start_byte as usize..geometry.span.end_byte as usize,
+            span,
             font_size: geometry.font_size,
             paint: run
                 .style
@@ -273,4 +304,89 @@ impl Builder {
         }
         Ok(())
     }
+}
+
+// Reorder only within one line and one paint scope. Equal-colour text
+// commutes even where glyphs overlap. Do not move a mark across a mask,
+// decoration, inline object or change of paint.
+fn order_prose(items: &mut [super::Mark], source: &Arc<str>) -> Result<()> {
+    let prose = |m: &super::Mark| match &m.op {
+        Op::GlyphRun(r) if Arc::ptr_eq(&r.source, source) => Some((r.paint, r.span.start)),
+        _ => None,
+    };
+    let mut last = 0;
+    for group in items
+        .chunk_by_mut(|a, b| matches!((prose(a),prose(b)), (Some((l,_)),Some((r,_))) if l == r))
+    {
+        if prose(&group[0]).is_none() {
+            continue;
+        }
+        group.sort_unstable_by_key(|m| prose(m).unwrap().1);
+        for mark in group {
+            let Op::GlyphRun(r) = &mark.op else {
+                unreachable!()
+            };
+            if r.span.start < last {
+                return Err(Error::Render(format!(
+                    "PDF text=embedded, layer {}, face {:02x?}#{}, source bytes {:?}: cannot restore logical order across paint scopes",
+                    mark.layer.as_deref().unwrap_or("<unnamed>"), &r.font.file_digest()[..6],r.font.face_index(),r.span
+                ).into()));
+            }
+            last = r.span.end;
+        }
+    }
+    Ok(())
+}
+
+// A MATH construction owns one selected scalar and an ordered list of
+// parts. The same extender can occur many times. Neither its glyph ID nor
+// the displayed spelling identifies the construction.
+fn construction_end(text: &CanonicalTextPayload, line: usize, index: usize) -> Result<usize> {
+    let plan = &text.text.lines[line];
+    let runs = &text.lines[line].runs;
+    let first = &runs[index];
+    let Some(fragment) = first.fragment(plan) else {
+        return Ok(index + 1);
+    };
+    let Some(origin) = fragment
+        .construction
+        .filter(|c| matches!(c.record, Record::Part(_)))
+    else {
+        return Ok(index + 1);
+    };
+    let invalid = || {
+        Error::Render(
+            format!(
+                "PDF text=embedded, source bytes {}..{}: incomplete assembly for {:?}",
+                first.span.start_byte, first.span.end_byte, origin.character
+            )
+            .into(),
+        )
+    };
+    let mut offset = 0;
+    for (i, run) in runs.iter().enumerate().skip(index) {
+        crate::operation::check()?;
+        let part = run.fragment(plan).ok_or_else(invalid)?;
+        let record = part.construction.ok_or_else(invalid)?;
+        if !Arc::ptr_eq(&fragment.source, &part.source)
+            || part.node != fragment.node
+            || first.unit != run.unit
+            || run.glyphs.len() != 1
+            || part.run.face != fragment.run.face
+            || !matches!(record.record, Record::Part(_))
+            || record.character != origin.character
+            || record.extent != origin.extent
+            || record.offset != offset - i64::from(record.overlap)
+        {
+            return Err(invalid());
+        }
+        offset = record
+            .offset
+            .checked_add(i64::from(record.length))
+            .ok_or_else(invalid)?;
+        if offset == origin.extent {
+            return Ok(i + 1);
+        }
+    }
+    Err(invalid())
 }

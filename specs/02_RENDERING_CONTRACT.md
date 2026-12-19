@@ -1612,11 +1612,25 @@ font program and a Unicode map. No auxiliary text layer is added.
 The same face can share a subset across pages. Font permissions apply to
 the exact face, including the selected index in a collection. If subsetting
 is forbidden, a permitted standalone TrueType face can be embedded whole.
-Unsupported faces (including variable fonts and CFF2), ambiguous cluster
-mappings, mixed-direction runs that cannot be put back in logical order,
-and assembled symbol parts fail before delivery. The diagnostic identifies
-the page and affected text. No font substitution or fallback to outlines
-is implicit.
+Use the actual UTF-8 shaping buffer, byte span, monotone clusters and
+resolved level of each selected run. Within one line and compatible
+paint scope, publish runs in logical order at their frozen positions.
+Readers apply bidi to visually ordered RTL letters, including those in
+a ligature. Keep signs, numbers, units and scripts in source order. Use
+`ReversedChars` for visual RTL segments and `ActualText` for a continuous
+mixed-direction sequence or a multi-glyph cluster. A substitution need
+not have a one-to-one character map. A cluster without independently
+mapped components owns its text once. A complete OpenType MATH assembly
+retains every visible part and maps once to its original scalar, including
+when the selected display glyph was mirrored. Neither accessibility
+descriptions nor source markup supply extra selectable characters.
+
+Invalid or incomplete source spans, broken assemblies, reordering across
+incompatible paint scopes, unsupported faces (including variable fonts
+and CFF2), and prohibited embedding fail before delivery. The diagnostic
+identifies the page and affected text. No font substitution or fallback
+to outlines is implicit. Reader support for marked content, bidi and
+geometry-based word or line breaks varies.
 
 A `Pages` bookmark has a zero-based page index and an authored `Text`.
 The index selects an occurrence even if the same frozen figure appears
