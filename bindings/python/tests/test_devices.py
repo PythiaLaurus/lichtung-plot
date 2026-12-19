@@ -161,3 +161,81 @@ def test_short_writer_reentry_and_unknown_host_prefix():
     assert printer.events[-1] == "abort"
     with pytest.raises(RuntimeError):
         printer.writer.write_all(b"expired")
+
+
+def test_recording_distinguishes_preparation_from_irreversible_host_access():
+    error = OSError("recording")
+
+    class Recorder(Printer):
+        touch = False
+
+        def begin(self, target, job):
+            self.contact = target.defer()
+            self.target = target
+            return super().begin(target, job)
+
+        def end_page(self):
+            with pytest.raises(RuntimeError):
+                self.target.defer()
+            if self.touch:
+                self.contact()
+                with pytest.raises(RuntimeError):
+                    self.contact()
+            raise error
+
+    p = drawing(96).render()
+    recorder = Recorder()
+    recorder.native = True
+    with pytest.raises(OSError) as preparation:
+        p.draw_to(recorder)
+    assert preparation.value is error
+    stale = recorder.contact
+    with pytest.raises(RuntimeError):
+        stale()
+    recorder.touch = True
+    with pytest.raises(OperationError) as after:
+        p.draw_to(recorder)
+    assert after.value.error is error
+    assert after.value.phase is OperationPhase.END_PAGE
+    assert isinstance(after.value.effect, DevicePartial)
+    assert after.value.effect.active_page == 0
+    assert recorder.events.count("abort") == 2
+    with pytest.raises(RuntimeError):
+        recorder.contact()
+
+
+def test_pages_keep_snapshot_callbacks_until_the_book_is_released():
+    seen = []
+
+    class Labels:
+        def __call__(self, context):
+            seen.append(tuple(context.values))
+            return [f"frozen {i}" for i in range(len(context.values))]
+
+    class Inspect(Printer):
+        def capabilities(self):
+            return DeviceCapabilities.native_pages()
+
+        def check(self, job):
+            assert len(job.pages) == 1
+
+        def draw_items(self, items):
+            pass
+
+    callback = Labels()
+    ref = weakref.ref(callback)
+    plot = lp.scatter(x=[0, 1], y=[2, 3]).x_tick_format(lp.NumericFormat.set_function(callback))
+    book = Pages([plot])
+    assert not seen
+    plot.x_tick_format(lp.NumericFormat())
+    del callback, plot
+    gc.collect()
+    assert ref() is not None
+    book.draw_to(Inspect())
+    assert seen
+    # Cyclic ownership via a callback must also be visible to Python's GC.
+    ref().book = book
+    book_ref = weakref.ref(book)
+    del book
+    gc.collect()
+    assert book_ref() is None and ref() is None

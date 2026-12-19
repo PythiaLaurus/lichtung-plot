@@ -1,4 +1,5 @@
 //! Bind the native device lifecycle to a synchronous Python device and session.
+mod host;
 mod writer;
 
 use std::io;
@@ -74,6 +75,7 @@ impl PyCapabilities {
 struct PyTarget {
     #[pyo3(get)]
     writer: Option<Py<PyDeviceWriter>>,
+    contact: Option<Py<host::Contact>>,
 }
 
 #[pyclass(frozen, name = "PublicationJob", module = "lichtung_plot.output")]
@@ -156,12 +158,13 @@ impl PublicationDevice for Device {
         job: &JobInfo,
     ) -> Result<Box<dyn DeviceSession + 'a>> {
         let session = Python::attach(|py| -> PyResult<_> {
-            let mut sink = match target {
-                DeviceTarget::Writer(w) => Some(Sink::new(py, w)?),
-                DeviceTarget::Native(_) => None,
+            let (mut sink, host) = match target {
+                DeviceTarget::Writer(w) => (Some(Sink::new(py, w)?), None),
+                DeviceTarget::Native(native) => (None, Some(host::Host::new(py, native)?)),
             };
             let target = PyTarget {
                 writer: sink.as_ref().map(|s| s.proxy(py)),
+                contact: host.as_ref().map(|h| h.proxy(py)),
             };
             let info = PyJobInfo {
                 page_count: job.page_count(),
@@ -177,10 +180,17 @@ impl PublicationDevice for Device {
             } else {
                 begin()
             }?;
+            if let Some(h) = &host {
+                h.end_begin();
+            }
             if object.is_none(py) {
                 return Err(PyTypeError::new_err("device.begin must return a session"));
             }
-            Ok(Session { object, sink })
+            Ok(Session {
+                object,
+                sink,
+                _host: host,
+            })
         })
         .map_err(original)?;
         Ok(Box::new(session))
@@ -190,6 +200,7 @@ impl PublicationDevice for Device {
 struct Session<'a> {
     object: Py<PyAny>,
     sink: Option<Sink<'a>>,
+    _host: Option<host::Host<'a>>,
 }
 
 impl Session<'_> {
