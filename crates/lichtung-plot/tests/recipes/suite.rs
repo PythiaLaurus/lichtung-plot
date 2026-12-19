@@ -16,6 +16,7 @@ mod matrix;
 mod outlines;
 mod run;
 mod significance;
+mod source_view;
 mod theme;
 
 mod style;

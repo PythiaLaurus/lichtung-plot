@@ -1846,6 +1846,7 @@ pub(crate) fn measure_scientific_layer(
 /// Prepare one standalone scientific layer under a new operation without a host Plot.
 pub(crate) fn prepare_standalone_scientific_layer<'src>(
     sci: &'src ScientificLayer,
+    rows: RowSelection,
     temporal_axes: &[Option<crate::coordinates::time::PreparedTemporalAxis>; 2],
     appearance: ResolvedTheme,
     operation: &OperationContext,
@@ -1868,7 +1869,7 @@ pub(crate) fn prepare_standalone_scientific_layer<'src>(
         sci,
         vec![PanelPath::root()],
         appearance,
-        RowSelection::Full,
+        rows,
         operation,
     )
 }

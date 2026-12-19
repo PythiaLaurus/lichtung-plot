@@ -821,7 +821,7 @@ fn validate_element_snapshot_portability(
                     )));
                 }
             }
-            crate::elements::LayerDeclaration::Primary(desc, _) => {
+            crate::elements::LayerDeclaration::Primary(desc, ..) => {
                 let mut probe = Capture::new();
                 let value = desc.capture_recipe(&mut probe, path)?;
                 let recipe = crate::recipe::Recipe::from_capture("plot", value, probe)?;

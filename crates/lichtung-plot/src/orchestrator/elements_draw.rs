@@ -698,12 +698,14 @@ impl AuthoredElementsSnapshot {
         let entry = host.map(|host| &host.added_layers_spec()[0]);
         let primary = match &snapshot {
             Some(ElementSnapshot::Layer(layer)) => match &layer.declaration {
-                LayerDeclaration::Primary(desc, _) => Some(desc),
+                LayerDeclaration::Primary(desc, _, view) => Some((desc, view.as_ref())),
                 _ => None,
             },
-            _ => entry.and_then(|e| e.as_scientific()).map(|sci| &sci.source),
+            _ => entry
+                .and_then(|e| e.as_scientific())
+                .map(|sci| (&sci.source, sci.source_view.as_ref())),
         };
-        if let Some(desc) = primary {
+        if let Some((desc, view)) = primary {
             if !desc.primary_visible_spec() {
                 return Ok(StandaloneOutput::Empty);
             }
@@ -718,6 +720,7 @@ impl AuthoredElementsSnapshot {
                 let selected = captured.select_axes(axes.x.as_ref(), axes.y.as_ref())?;
                 return prepare_standalone_projected_layer(
                     desc,
+                    view,
                     captured,
                     &selected,
                     parent_theme,
@@ -1248,7 +1251,7 @@ impl StandaloneDomain {
                 false
             }
             ElementSnapshot::Layer(layer) => match &layer.declaration {
-                LayerDeclaration::Primary(desc, _) => desc.primary_visible_spec(),
+                LayerDeclaration::Primary(desc, ..) => desc.primary_visible_spec(),
                 LayerDeclaration::Points(_) => true,
                 LayerDeclaration::BarPoints(_) => false, // rejected by into_authored
                 LayerDeclaration::Authored(layer) => return Self::authored(layer),
@@ -2555,6 +2558,7 @@ pub(crate) fn validate_projected_axis_domains(
 )]
 fn prepare_standalone_projected_layer(
     owned: &PlotDescription,
+    view: Option<&crate::layout::FacetCell>,
     captured: &crate::elements::drawn::CapturedPanelProjection,
     selected: &crate::elements::projection::SelectedPanelAxes<'_>,
     parent_theme: Option<&crate::Theme>,
@@ -2581,6 +2585,12 @@ fn prepare_standalone_projected_layer(
         None => crate::Theme::publication().resolve()?,
     };
     let mut sci = standalone_scientific_layer(owned, &local_projection);
+    sci.source_view = view.cloned();
+    let Some(rows) =
+        crate::orchestrator::scientific_overlay::build_row_selection(&sci, None, None)?
+    else {
+        return Ok(StandaloneOutput::Empty);
+    };
     if let Some(installed) = installation
         .as_ref()
         .and_then(|site| site.host.added_layers_spec()[0].as_scientific())
@@ -2606,6 +2616,7 @@ fn prepare_standalone_projected_layer(
             let mut overlay =
                 crate::orchestrator::scientific_overlay::prepare_standalone_scientific_layer(
                     &sci,
+                    rows,
                     &temporal_axes,
                     appearance.clone(),
                     &operation,
@@ -9212,7 +9223,7 @@ pub(crate) fn external_projection_transform_ids(
     let mut collector = ExternalProjectionCollector::new(captured, selected);
     match snapshot {
         crate::elements::ElementSnapshot::Layer(layer) => match &layer.declaration {
-            crate::elements::LayerDeclaration::Primary(description, _) => {
+            crate::elements::LayerDeclaration::Primary(description, ..) => {
                 collector.add_primary_layer(description)?;
             }
             crate::elements::LayerDeclaration::Authored(authored) => {

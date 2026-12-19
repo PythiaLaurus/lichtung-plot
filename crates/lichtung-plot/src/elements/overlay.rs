@@ -1,5 +1,7 @@
 //! Targeted plot overlays, original-key facet routing, broadcast, split, and axis targeting (`B04` / `B08`).
 
+mod rows;
+pub(crate) use rows::{RetainedRows, SourceFilter};
 mod transfer;
 pub(crate) use transfer::{validate_filtered_route, OverlayBatch};
 

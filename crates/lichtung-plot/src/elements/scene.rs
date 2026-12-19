@@ -2723,19 +2723,14 @@ impl Element {
         }
     }
 
-    pub(crate) fn label_collection(&self) -> Option<&crate::builder::PlotDescription> {
-        Some(
-            self.closed_env
-                .as_ref()?
-                .label_collection
-                .as_ref()?
-                .source(),
-        )
+    pub(crate) fn label_collection(&self) -> Option<&super::point_labels::LabelCollection> {
+        self.closed_env.as_ref()?.label_collection.as_ref()
     }
 
     /// Original display options of a bound observation label declaration.
     pub fn get_point_labels(&self) -> Option<&crate::elements::PointLabels> {
         self.label_collection()?
+            .source()
             .payload
             .point_labels
             .as_ref()
@@ -3558,7 +3553,7 @@ pub(crate) struct AuthoredLayer {
     pub(crate) split: Option<CategoryValues>,
     pub(crate) split_col: Option<CategoryValues>,
     /// Original input slots retained when a source facet was installed.
-    pub(crate) overlay_row_mask: Option<Arc<[bool]>>,
+    pub(crate) overlay_row_mask: Option<crate::elements::overlay::RetainedRows>,
     pub(crate) domain_use: crate::elements::DomainUse,
     pub(crate) layer_key: crate::elements::LayerKey,
     pub(crate) from_read_element: bool,

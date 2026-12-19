@@ -2717,8 +2717,21 @@ receiver's data, projection, geometry and text. Each marker matches one
 local `symbol` prototype. A reference guide matches its geometry kind;
 a bracket retains its endpoints and label content.
 
+When a source facet consumes a child layer's split, Full stores each
+predicate under `source_filters` on that layer. Each entry has the original
+`cell` and its own key bindings `split` and (for a grid) `split_col`. Apply
+their intersection to the rebound observation domain before destination
+routing. An empty match is valid. The source facet's own columns and a
+child's split columns may have entirely different row domains. Never use
+a previous mask, display labels, coordinates or row IDs as a proxy for
+these keys. `source_rows` continues to identify the original observations.
+
 For a primary snapshot, `layer.kind="scientific"` carries the selected
-family and its inputs under `layer.plot`. Its own projection seeds the
+family and its inputs under `layer.plot`. A selected primary or label
+collection keeps `layer.source_view` and validates the original cell against
+the rebound plot facet. A detached identity mark retains that facet's
+key columns as a further `source_filters` entry. Its only remaining owner
+is the mark's own layer. The primary's own projection seeds the
 panel; a Placement can still name a provider. Sibling attachments are
 excluded. An `element.layer` of this kind draws only the `labels_at`
 collection on its original anchors. An independently placeable PointLayer

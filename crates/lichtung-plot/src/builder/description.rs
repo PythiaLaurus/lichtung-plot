@@ -1791,7 +1791,7 @@ pub(crate) struct SharedPayload {
     pub(crate) strips: [Option<Box<crate::plots::marginal::StripPanel>>; 3],
     /// A split already consumed by selecting an enclosing overlay's source
     /// facet. Indexed by original input slot, independent of the new host.
-    pub(crate) overlay_row_mask: Option<Arc<[bool]>>,
+    pub(crate) overlay_row_mask: Option<crate::elements::overlay::RetainedRows>,
     pub(crate) series: Option<CategoryValues>,
     pub(crate) hue: Option<CategoryValues>,
     pub(crate) group: Option<CategoryValues>,

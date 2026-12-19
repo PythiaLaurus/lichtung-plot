@@ -1188,7 +1188,7 @@ impl<K: crate::kind::Marker> Plot<K> {
                         "source_view requires a faceted source layer".into(),
                     ));
                 }
-            } else if sci.source.facet_spec().is_some() {
+            } else if sci.source_view.is_none() && sci.source.facet_spec().is_some() {
                 return Err(crate::Error::Data(
                     "adding a faceted primary layer requires explicit source_view specifying one original facet cell".into(),
                 ));

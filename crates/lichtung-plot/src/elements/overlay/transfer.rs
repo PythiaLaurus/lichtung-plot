@@ -92,19 +92,13 @@ impl OverlayBatch {
                         }
                     }
                     if let Some(cell) = &options.source_view {
-                        if layer.split.is_some()
-                            && authored_declarations(&layer.elements).any(|el| {
-                                record::leaf(el)
-                                    || matches!(el.kind, ElementKind::Line { .. })
-                                    || el.kind.layer_xy_guide()
-                            })
-                        {
-                            let mask = layer.row_mask(Some(cell)).ok_or_else(|| Error::Data(
-                                "overlay: native carrier split does not match the selected source facet".into(),
-                            ))?;
-                            layer.overlay_row_mask = Some(mask.into());
-                            layer.split = None;
-                            layer.split_col = None;
+                        if let Some(split) = layer.split.take() {
+                            layer.overlay_row_mask = super::RetainedRows::append(
+                                layer.overlay_row_mask.as_ref(),
+                                cell,
+                                split,
+                                layer.split_col.take(),
+                            )?;
                         }
                     }
                     layer.refresh_identity(|old, new| {
@@ -467,26 +461,16 @@ fn native_axis<'a>(
 /// A child's split belongs to the source plot, not to a future host with
 /// coincident facet keys. Keep the slot predicate alongside its source view.
 fn retain_split(sci: &mut super::ScientificLayer, cell: &super::FacetCell) -> Result<()> {
-    if sci.split.is_none()
-        || !matches!(
-            sci.source.kind(),
-            super::PlotKind::Line | super::PlotKind::LinePath
-        )
-    {
+    let Some(split) = sci.split.take() else {
         return Ok(());
-    }
-    let mut mask = super::split_mask_for_cols(sci.split.as_ref(), sci.split_col.as_ref(), cell)
-        .ok_or_else(|| {
-            Error::Data("overlay: split does not match the selected source facet".into())
-        })?;
-    if let Some(previous) = &sci.source.payload.overlay_row_mask {
-        for (i, keep) in mask.iter_mut().enumerate() {
-            *keep &= previous.get(i) == Some(&true);
-        }
-    }
-    sci.source.payload_mut().overlay_row_mask = Some(mask.into());
-    sci.split = None;
-    sci.split_col = None;
+    };
+    let retained = super::RetainedRows::append(
+        sci.source.payload.overlay_row_mask.as_ref(),
+        cell,
+        split,
+        sci.split_col.take(),
+    )?;
+    sci.source.payload_mut().overlay_row_mask = retained;
     Ok(())
 }
 

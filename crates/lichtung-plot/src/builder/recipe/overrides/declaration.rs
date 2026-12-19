@@ -26,6 +26,8 @@ const PRIMARY_FIELDS: &[&str] = &[
     "name",
     "binding",
     "visible",
+    "source_view",
+    "source_filters",
     "from_read_element",
     "element_overrides",
 ];
@@ -142,6 +144,13 @@ impl Blueprint {
         let mut entry = self.layer.build(resolver)?;
         let mut host = PlotDescription::training_host();
         if let Some(primary) = entry.as_scientific_mut() {
+            if let Some(cell) = &primary.source_view {
+                let spec = primary
+                    .source
+                    .facet_spec()
+                    .ok_or_else(|| invalid("source_view requires a faceted source layer"))?;
+                crate::elements::overlay::validate_facet_cell_exists(spec, cell, "source_view")?;
+            }
             let source = &mut primary.source;
             if !source.added_layers_spec().is_empty()
                 || !source.payload.point_layers.is_empty()
@@ -216,11 +225,6 @@ pub(crate) fn capture(
     // wrapper restores the labels-only drawing policy on admission.
     let mut labels;
     let entry = if let Some(primary) = entry.as_scientific() {
-        if primary.source.payload.overlay_row_mask.is_some() {
-            return Err(invalid(format!(
-                "{path}: filtered source_view needs the original selection"
-            )));
-        }
         if primary.source.is_label_collection() {
             labels = entry.clone();
             let source = &mut labels.as_scientific_mut().expect("scientific").source;
@@ -247,11 +251,6 @@ pub(crate) fn capture(
                 format!("{path}.elements[{i}]")
             };
             local::check_programs(el, &site)?;
-        }
-        if layer.overlay_row_mask.is_some() {
-            return Err(invalid(format!(
-                "{path}: filtered source_view needs the original selection"
-            )));
         }
     }
     let value = boxes::capture(context, |context, mut writer| {

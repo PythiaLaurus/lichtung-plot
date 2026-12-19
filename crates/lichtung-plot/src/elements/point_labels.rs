@@ -71,15 +71,19 @@ impl PointLabels {
 // As with TextFrame, check Send + Sync once at the boundary: a retained
 // scientific description can itself own text with Element-based paint.
 #[derive(Clone)]
-pub(crate) struct LabelCollection(
-    std::sync::Arc<dyn std::borrow::Borrow<crate::builder::PlotDescription> + Send + Sync>,
-);
+pub(crate) struct LabelCollection {
+    source: std::sync::Arc<dyn std::borrow::Borrow<crate::builder::PlotDescription> + Send + Sync>,
+    pub(crate) view: Option<crate::layout::FacetCell>,
+}
 impl LabelCollection {
     pub(crate) fn new(source: crate::builder::PlotDescription) -> Self {
-        Self(std::sync::Arc::new(source))
+        Self {
+            source: std::sync::Arc::new(source),
+            view: None,
+        }
     }
     pub(crate) fn source(&self) -> &crate::builder::PlotDescription {
-        self.0.as_ref().borrow()
+        self.source.as_ref().borrow()
     }
 }
 

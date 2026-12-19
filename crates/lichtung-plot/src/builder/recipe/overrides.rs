@@ -75,6 +75,7 @@ pub(super) mod channels;
 pub(crate) mod connector;
 pub(crate) mod declaration;
 pub(crate) mod local;
+mod source_filters;
 pub(in crate::builder) mod structure;
 
 choice!(BracketShape { Curly => "curly", Square => "square" });
@@ -4667,6 +4668,7 @@ fn layer_variants(ctx: &mut Schema) -> [serde_json::Value; 2] {
             "split": scoped_ref.clone(),
             "split_col": scoped_ref,
             "source_view": ctx.reference::<FacetCell>(),
+            "source_filters": source_filters::schema(ctx),
             "source_region": ctx.reference::<PanelPath>(),
             "x_axis": ctx.reference::<AxisRef>(),
             "y_axis": ctx.reference::<AxisRef>(),
@@ -4755,6 +4757,7 @@ fn layer_variants(ctx: &mut Schema) -> [serde_json::Value; 2] {
             ("facet_target", view_target_schema(ctx)),
             ("split", vec_ref.clone()),
             ("split_col", vec_ref),
+            ("source_filters", source_filters::schema(ctx)),
             ("domain_use", domain_use),
             ("layer_key", ctx.reference::<LayerKey>()),
             ("from_read_element", grammar::primitive("boolean")),
@@ -4820,6 +4823,7 @@ const SCIENTIFIC_LAYER_FIELDS: &[&str] = &[
     "facet_target",
     "split",
     "split_col",
+    "source_filters",
     "source_view",
     "source_region",
     "x_axis",
@@ -4879,6 +4883,7 @@ const AUTHORED_LAYER_FIELDS: &[&str] = &[
     "facet_target",
     "split",
     "split_col",
+    "source_filters",
     "domain_use",
     "layer_key",
     "from_read_element",
@@ -4892,6 +4897,7 @@ struct PendingScientificLayer {
     facet_target: Option<ViewTarget>,
     split: Option<BindingRequirement>,
     split_col: Option<BindingRequirement>,
+    source_filters: Vec<source_filters::Pending>,
     source_view: Option<crate::layout::FacetCell>,
     source_region: Option<PanelPath>,
     x_axis: Option<AxisRef>,
@@ -4937,6 +4943,7 @@ struct PendingAuthoredLayer {
     facet_target: Option<ViewTarget>,
     split: Option<BindingRequirement>,
     split_col: Option<BindingRequirement>,
+    source_filters: Vec<source_filters::Pending>,
     domain_use: DomainUse,
     layer_key: LayerKey,
     from_read_element: bool,
@@ -4952,6 +4959,7 @@ impl PendingAddedLayer {
         match self {
             Self::Authored(boxed) => {
                 let PendingAuthoredLayer {
+                    source_filters,
                     slot,
                     name,
                     elements,
@@ -5033,6 +5041,8 @@ impl PendingAddedLayer {
                     layer.domain_use = domain_use;
                     layer.layer_key = layer_key;
                     layer.from_read_element = from_read_element;
+                    layer.overlay_row_mask =
+                        source_filters::resolve(source_filters, layer.row_count(), res)?;
                     layer.validate_alignment()?;
                     Ok(layer)
                 })?;
@@ -5040,6 +5050,7 @@ impl PendingAddedLayer {
             }
             Self::Scientific(boxed) => {
                 let PendingScientificLayer {
+                    source_filters,
                     slot,
                     plot,
                     name,
@@ -5059,6 +5070,11 @@ impl PendingAddedLayer {
                 } = *boxed;
                 let (source, split, split_col) = resolver.with_nested_plot(|res| {
                     let mut source = plot.build_description(res)?;
+                    if !source_filters.is_empty() {
+                        let rows = source.input_ref().len();
+                        source.payload_mut().overlay_row_mask =
+                            source_filters::resolve(source_filters, Some(rows), res)?;
+                    }
                     let split = split.map(|req| req.category(res)).transpose()?;
                     let split_col = split_col.map(|req| req.category(res)).transpose()?;
                     let extra_labels = res.take_captured_labels();
@@ -5116,6 +5132,12 @@ fn encode_added_layer(
                 let plot_val =
                     sci.source
                         .capture_recipe_body(cap, &plot_path, sci.key_from_overlay)?;
+                source_filters::capture(
+                    sci.source.payload.overlay_row_mask.as_ref(),
+                    &mut t,
+                    cap,
+                    path,
+                )?;
                 let split_val = sci
                     .split
                     .as_ref()
@@ -5175,16 +5197,6 @@ fn encode_added_layer(
         return Ok(Value::from(t));
     }
     let l = entry.as_authored().expect("authored added layer");
-    // A source_view transfer can leave only a selection on the old rows,
-    // with no split declaration to replay against replacement coordinates.
-    if l.overlay_row_mask.is_some()
-        && crate::elements::ops::authored_declarations(&l.elements)
-            .any(|el| el.kind.layer_xy_guide())
-    {
-        return Err(invalid(format!(
-            "{path}: cannot capture LayerXY after source_view filtering; bind the selected track directly"
-        )));
-    }
     let mut t = InlineTable::new();
     t.insert("slot", entry.slot.encode());
     if let Some(n) = &l.name {
@@ -5340,6 +5352,7 @@ fn encode_added_layer(
                 wt.insert("scale", encode_width_scale(sc));
                 t.insert("line_width", Value::from(wt));
             }
+            source_filters::capture(l.overlay_row_mask.as_ref(), &mut t, cap, path)?;
             if let Some(sp) = &l.split {
                 t.insert("split", cap.category(sp, "split", &format!("{path}.split"))?);
             }
@@ -5483,6 +5496,13 @@ fn decode_added_layer(
             return Ok(PendingAddedLayer::Scientific(Box::new(
                 PendingScientificLayer {
                     slot,
+                    source_filters: source_filters::read(
+                        item,
+                        path,
+                        &sci_domain,
+                        split_fallback,
+                        requirements,
+                    )?,
                     plot: Box::new(plot),
                     name,
                     visible,
@@ -5683,6 +5703,13 @@ fn decode_added_layer(
     let from_read_element = field(t, "from_read_element", Some(false))?;
     Ok(PendingAddedLayer::Authored(Box::new(
         PendingAuthoredLayer {
+            source_filters: source_filters::read(
+                item,
+                path,
+                &domain,
+                layer_fallback.as_deref(),
+                requirements,
+            )?,
             slot,
             name,
             elements,
@@ -7390,32 +7417,12 @@ impl PortableSelector {
                 "a carrier must be a declaration, not a panel occurrence",
             ));
         }
-        let (element_path, masked) = match target {
-            ops::ResolvedTarget::AuthoredElement {
-                vec_index, path, ..
-            } => {
-                let layer = plot.added_layers_spec()[vec_index]
-                    .as_authored()
-                    .expect("resolved native layer");
-                (path, layer.overlay_row_mask.is_some())
-            }
-            ops::ResolvedTarget::ScientificChild { vec_index, .. } => {
-                let source = &plot.added_layers_spec()[vec_index]
-                    .as_scientific()
-                    .expect("resolved scientific layer")
-                    .source;
-                (Vec::new(), source.payload.overlay_row_mask.is_some())
-            }
-            ops::ResolvedTarget::PrimaryChild { .. } => {
-                (Vec::new(), plot.payload.overlay_row_mask.is_some())
-            }
+        let element_path = match target {
+            ops::ResolvedTarget::AuthoredElement { path, .. } => path,
+            ops::ResolvedTarget::ScientificChild { .. }
+            | ops::ResolvedTarget::PrimaryChild { .. } => Vec::new(),
             _ => return Err(invalid("pathtext carrier must be a terminal leaf")),
         };
-        if masked {
-            return Err(invalid(
-                "cannot replay a carrier filtered by a source_view row mask",
-            ));
-        }
         Ok(Self {
             layer: match reference.scientific_slot()? {
                 LayerSlot::Primary => LayerAddress::Primary,

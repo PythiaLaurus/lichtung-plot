@@ -785,7 +785,11 @@ impl<T: crate::layers::SupplementalLayer> PointLayerSnapshot<T> {
 #[derive(Clone)]
 pub(crate) enum LayerDeclaration {
     // An attached primary snapshot can have a name independent of the source Plot.
-    Primary(PlotDescription, Option<String>),
+    Primary(
+        PlotDescription,
+        Option<String>,
+        Option<crate::layout::FacetCell>,
+    ),
     Points(PointLayerSnapshot<super::PointLayer>),
     BarPoints(PointLayerSnapshot<super::BarPointLayer>),
     Authored(Box<super::AuthoredLayer>),
@@ -867,7 +871,7 @@ impl Layer {
         Option<&crate::scales::ContinuousColorScale>,
     ) {
         match &self.declaration {
-            LayerDeclaration::Primary(desc, _) => {
+            LayerDeclaration::Primary(desc, ..) => {
                 (desc.point_color_spec(), desc.continuous_color_scale_spec())
             }
             LayerDeclaration::Authored(layer) => (
@@ -884,7 +888,7 @@ impl Layer {
         &self,
     ) -> impl Iterator<Item = &crate::coordinates::ProjectionTransformId> {
         let desc = match &self.declaration {
-            LayerDeclaration::Primary(desc, _) => Some(desc),
+            LayerDeclaration::Primary(desc, ..) => Some(desc),
             _ => None,
         };
         desc.into_iter().flat_map(|source| {
@@ -914,7 +918,7 @@ impl Layer {
     pub fn get_name(&self) -> Option<&str> {
         match &self.declaration {
             LayerDeclaration::Authored(a) => a.name.as_deref(),
-            LayerDeclaration::Primary(_, name) => name.as_deref(),
+            LayerDeclaration::Primary(_, name, _) => name.as_deref(),
             _ => None,
         }
     }
@@ -1210,8 +1214,9 @@ impl Layer {
         color_offset: usize,
     ) -> Result<crate::builder::AddedLayerContent> {
         match self.declaration {
-            LayerDeclaration::Primary(desc, _) => {
-                let sci = crate::builder::ScientificLayer::from_snapshot(desc, color_offset);
+            LayerDeclaration::Primary(desc, _, view) => {
+                let mut sci = crate::builder::ScientificLayer::from_snapshot(desc, color_offset);
+                sci.source_view = view;
                 Ok(crate::builder::AddedLayerContent::Scientific(Box::new(sci)))
             }
             other => {
@@ -1240,7 +1245,7 @@ impl Layer {
                 }
                 Ok(*a)
             }
-            LayerDeclaration::Primary(desc, _) => Err(crate::Error::Data(
+            LayerDeclaration::Primary(desc, ..) => Err(crate::Error::Data(
                 format!(
                     "primary {} layer requires native scientific layer attachment rather than authored-only conversion",
                     desc.kind().name()
@@ -1326,7 +1331,7 @@ impl Layer {
     /// Inspect the declaring layer's local pairwise bracket policy.
     pub fn get_significance_layout(&self) -> Option<crate::elements::SignificanceLayout> {
         match &self.declaration {
-            LayerDeclaration::Primary(description, _) => description.payload.significance_layout,
+            LayerDeclaration::Primary(description, ..) => description.payload.significance_layout,
             _ => None,
         }
     }
@@ -1334,7 +1339,7 @@ impl Layer {
     /// Inspect the actual original significance annotations of this declaring layer.
     pub fn get_significance(&self) -> Option<&[crate::elements::SignificanceAnnotation]> {
         match &self.declaration {
-            LayerDeclaration::Primary(description, _) => {
+            LayerDeclaration::Primary(description, ..) => {
                 let annotations = description.significance_annotations();
                 (!annotations.is_empty()).then_some(annotations)
             }
@@ -1351,7 +1356,7 @@ impl Layer {
     pub(crate) fn data_values(&self) -> Vec<DataValue> {
         let owner = self.reference.declaration();
         match &self.declaration {
-            LayerDeclaration::Primary(description, _) => description.primary_layer_data(&owner),
+            LayerDeclaration::Primary(description, ..) => description.primary_layer_data(&owner),
             LayerDeclaration::Points(snapshot) => {
                 crate::builder::data_access::point_layer_data(&snapshot.layer, &owner)
             }
@@ -1493,9 +1498,12 @@ impl ElementSnapshot {
             ));
         }
         if let Self::Element(el) = &self {
-            if let Some(source) = el.label_collection() {
-                let layer =
-                    crate::builder::ScientificLayer::from_snapshot(source.clone(), color_offset);
+            if let Some(labels) = el.label_collection() {
+                let mut layer = crate::builder::ScientificLayer::from_snapshot(
+                    labels.source().clone(),
+                    color_offset,
+                );
+                layer.source_view.clone_from(&labels.view);
                 return Ok(crate::builder::AddedLayerContent::Scientific(Box::new(
                     layer,
                 )));

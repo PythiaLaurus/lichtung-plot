@@ -2871,7 +2871,7 @@ fn authored_root_properties(
 
 pub(crate) fn layer_properties(layer: &Layer) -> ElementProperties {
     match &layer.declaration {
-        LayerDeclaration::Primary(desc, _) => {
+        LayerDeclaration::Primary(desc, ..) => {
             primary_root_properties(desc, layer.reference.placement_id())
         }
         LayerDeclaration::Points(snapshot) => {
@@ -4191,6 +4191,7 @@ fn build_closed_primary_child(
     let observation_layer = || {
         let mut layer = AuthoredLayer::new(Vec::new());
         layer.source_rows = desc.source_row_map().cloned();
+        layer.overlay_row_mask.clone_from(&p.overlay_row_mask);
         layer
     };
     match (p.input.as_ref(), role) {
@@ -4394,7 +4395,7 @@ pub(crate) fn read_element(
         resolve_ref(desc, root, ancestors, placement, declaring_panel, reference)?;
     let snapshot: Result<_> = match target {
         ResolvedTarget::PrimaryRoot => Ok(ElementSnapshot::Layer(Layer {
-            declaration: LayerDeclaration::Primary(desc.primary_snapshot(placement), None),
+            declaration: LayerDeclaration::Primary(desc.primary_snapshot(placement), None, None),
             reference: canonical,
         })),
         ResolvedTarget::PointLayer { vec_index, .. } => {
@@ -4552,7 +4553,11 @@ pub(crate) fn read_element(
                     .or((!sci.visible).then_some(false)),
             );
             Ok(ElementSnapshot::Layer(Layer {
-                declaration: LayerDeclaration::Primary(cloned, sci.name.clone()),
+                declaration: LayerDeclaration::Primary(
+                    cloned,
+                    sci.name.clone(),
+                    sci.source_view.clone(),
+                ),
                 reference: canonical,
             }))
         }
@@ -4589,7 +4594,21 @@ pub(crate) fn read_element(
             let rec = primary_child_record(&sci.source, role, side, instance);
             let (mut el, authored_layer, dependency_error) =
                 match build_closed_primary_child(&sci.source, role, side) {
-                    Ok((el, layer)) => (el, Some(Arc::new(layer)), None),
+                    Ok((el, mut layer)) => {
+                        if let Some(cell) = &sci.source_view {
+                            let spec = sci.source.facet_spec().ok_or_else(|| {
+                                Error::Data(
+                                    "source_view requires its original facet columns".into(),
+                                )
+                            })?;
+                            layer.overlay_row_mask = super::overlay::RetainedRows::with_facet(
+                                layer.overlay_row_mask.as_ref(),
+                                spec,
+                                cell,
+                            )?;
+                        }
+                        (el, Some(Arc::new(layer)), None)
+                    }
                     Err(dep_msg) => {
                         let placeholder = match role {
                             ElementRole::Line
@@ -4620,7 +4639,10 @@ pub(crate) fn read_element(
             el.closed_env = Some(Arc::new(ClosedElementEnv {
                 data_values,
                 properties: props,
-                label_collection: sci.source.label_collection(role, sid),
+                label_collection: sci.source.label_collection(role, sid).map(|mut labels| {
+                    labels.view.clone_from(&sci.source_view);
+                    labels
+                }),
                 authored_layer,
                 role_override: Some(role),
                 dependency_error,
