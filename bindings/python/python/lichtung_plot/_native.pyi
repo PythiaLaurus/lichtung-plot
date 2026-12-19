@@ -3636,6 +3636,7 @@ class Recipe:
     def set_output(
         self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['jp2'], lossless: bool | None = None,
         ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        dpi: float | None = None,
         matte: OpaqueColor | Color | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False,
@@ -3818,6 +3819,7 @@ class Recipe:
     def set_output(
         self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['jp2'], lossless: bool | None = None,
         ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        dpi: float | None = None,
         matte: OpaqueColor | Color | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False,
@@ -8969,6 +8971,7 @@ class Frames:
     def encode(
         self, format: Literal["zip"], *, image: Literal['jp2'], lossless: bool | None = None,
         ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        dpi: float | None = None,
         matte: OpaqueColor | Color | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
@@ -9299,6 +9302,7 @@ class Frames:
         self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['jp2'],
         lossless: bool | None = None, ratio: float | None = None, alpha: bool = True,
         icc: bytes | None = None, matte: OpaqueColor | Color | None = None,
+        dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -9630,6 +9634,7 @@ class Frames:
         self, path: _Path, format: Literal["zip"], *, image: Literal['jp2'],
         lossless: bool | None = None, ratio: float | None = None, alpha: bool = True,
         icc: bytes | None = None, matte: OpaqueColor | Color | None = None,
+        dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -9959,6 +9964,7 @@ class Frames:
     def archive(
         self, path: _Path, *, format: Literal['jp2'], lossless: bool | None = None,
         ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        dpi: float | None = None,
         matte: OpaqueColor | Color | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
@@ -10141,6 +10147,7 @@ class Frames:
     def write_sequence(
         self, paths: Iterable[_Path], format: Literal['jp2'], *, lossless: bool | None = None,
         ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        dpi: float | None = None,
         matte: OpaqueColor | Color | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
@@ -10327,6 +10334,7 @@ class Pages:
     def write_sequence(
         self, paths: Iterable[_Path], format: Literal['jp2'], *, lossless: bool | None = None,
         ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        dpi: float | None = None,
         matte: OpaqueColor | Color | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
@@ -10510,6 +10518,7 @@ class Pages:
     def archive(
         self, path: _Path, *, format: Literal['jp2'], lossless: bool | None = None,
         ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        dpi: float | None = None,
         matte: OpaqueColor | Color | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
@@ -10724,6 +10733,7 @@ class Pages:
     def encode(
         self, format: Literal["zip"], *, image: Literal['jp2'], lossless: bool | None = None,
         ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        dpi: float | None = None,
         matte: OpaqueColor | Color | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
@@ -10946,6 +10956,7 @@ class Pages:
         self, path: _Path, format: Literal["zip"], *, image: Literal['jp2'],
         lossless: bool | None = None, ratio: float | None = None, alpha: bool = True,
         icc: bytes | None = None, matte: OpaqueColor | Color | None = None,
+        dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -11169,6 +11180,7 @@ class Pages:
         self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['jp2'],
         lossless: bool | None = None, ratio: float | None = None, alpha: bool = True,
         icc: bytes | None = None, matte: OpaqueColor | Color | None = None,
+        dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,

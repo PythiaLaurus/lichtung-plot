@@ -3277,7 +3277,7 @@ once within one operation.
 
 The `.avif` and `.jp2` suffixes select `avif` and `jp2`. Both devices
 default to source size and accept at most one of `sizing="source"`,
-`width`, `height` or `scale`. AVIF also accepts `dpi` as an alternative.
+`width`, `height`, `scale` or `dpi`.
 Both keep alpha by default. With `alpha=false`, supply an opaque `matte`
 if any transparency remains. `icc` is a complete RGB profile describing
 the sRGB samples. Encode `icc` and AVIF `exif` as standard base64 strings
@@ -3297,7 +3297,9 @@ in the document. AVIF `xmp` is UTF-8 XML text.
   page sizes and order without durations. Remove bookmarks before export.
 * JP2 accepts one image. Omitting `ratio` selects lossless coding.
   A finite `ratio` greater than one selects lossy coding. An explicit
-  `lossless` must agree with that choice. JP2 rejects `quality` and `dpi`.
+  `lossless` must agree with that choice. JP2 rejects `quality`. Explicit
+  `dpi` must round-trip through the JP2 resolution fields (see the
+  rendering contract). This also applies to independent images in ZIPs.
 
 For example, this output declaration keeps full chroma resolution in a
 resized AVIF preview:
@@ -3309,8 +3311,8 @@ image = "preview.avif"
 image_options = { width = 960, quality = 85, chroma = "444" }
 ```
 
-For `composite`, `.avif` and `.jp2` accept `--lossless`, `--no-alpha`
-and `--icc FILE`. AVIF also accepts `--quality`, `--dpi`, `--avif-speed`,
+For `composite`, `.avif` and `.jp2` accept `--lossless`, `--no-alpha`,
+`--dpi` and `--icc FILE`. AVIF also accepts `--quality`, `--avif-speed`,
 `--avif-chroma`, `--avif-limited-range`, `--avif-pasp H V`,
 `--avif-exif FILE` and `--avif-xmp FILE`. Supply binary ICC and Exif
 files and UTF-8 XMP. Use `--jp2-ratio N` for lossy JP2.
@@ -3664,7 +3666,7 @@ SVGZ also accepts `--compression-level`. Vector devices other than PiCTeX accept
 `--raster-dpi`. Use `--matte "#RRGGBB"` to supply an opaque background,
 for example when expanding a canvas for PPM. For raster output, a flat composite uses source dimensions
 unless given one of `--scale`, `--output-width`, `--output-height` or
-(PNG, BMP, JPEG, WebP and TIFF only) `--dpi`. Use `--quality` for JPEG or
+(PNG, BMP, JPEG, WebP, TIFF, AVIF, JP2 and PSD) `--dpi`. Use `--quality` for JPEG or
 lossy WebP, `--lossless` for WebP and `--tiff-compression` for TIFF.
 Other device-specific options are `--png-compression`,
 `--bmp-bit-depth`, `--ppm-encoding`, `--ppm-transfer`, `--ppm-maxval` and

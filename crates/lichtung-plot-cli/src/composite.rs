@@ -58,7 +58,7 @@ Whole-image options:
   --graphics MODE          mixed or vector_only for SVG, SVGZ, HTML, PGF, PGF bundles, PDF, PS, EPS, EMF, WMF and PICT
   --raster-dpi DPI         Positive local sampling density; conflicts with vector_only
   --dpi DPI | --scale FACTOR | --output-width PX | --output-height PX
-                            Choose one raster size (default 1x); DPI for PNG, BMP, JPEG, TIFF, WebP, AVIF, PSD
+                            Choose one raster size (default 1x); DPI for PNG, BMP, JPEG, TIFF, WebP, AVIF, JP2, PSD
   --gif-palette COLORS     auto, exact or a comma-separated list of #RRGGBB
   --gif-dither MODE        none or floyd_steinberg
   --gif-threshold N        Alpha below N becomes transparent (0 to 1)

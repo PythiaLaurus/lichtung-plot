@@ -1517,6 +1517,9 @@
                 "device": {
                   "const": "jp2"
                 },
+                "dpi": {
+                  "$ref": "#/$defs/f64"
+                },
                 "height": {
                   "$ref": "#/$defs/u32"
                 },
@@ -15203,6 +15206,9 @@
             },
             "device": {
               "const": "jp2"
+            },
+            "dpi": {
+              "$ref": "#/$defs/f64"
             },
             "height": {
               "$ref": "#/$defs/u32"
@@ -74354,6 +74360,9 @@
                             },
                             "device": {
                               "const": "jp2"
+                            },
+                            "dpi": {
+                              "$ref": "#/$defs/f64"
                             },
                             "height": {
                               "$ref": "#/$defs/u32"

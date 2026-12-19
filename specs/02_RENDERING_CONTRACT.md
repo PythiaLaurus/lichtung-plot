@@ -1895,7 +1895,14 @@ JP2 accepts one image. `Jp2Options::lossless()` uses the reversible 5/3
 transform and preserves RGB and straight opacity exactly. `lossy_ratio`
 selects the irreversible 9/7 transform with a finite target compression
 ratio greater than one. Lossy coding can also change opacity. JP2 uses
-enumerated sRGB unless an ICC profile is supplied. It rejects DPI.
+enumerated sRGB unless an ICC profile is supplied. Explicit DPI sets both
+the sampling grid and the intended display size. Record equal horizontal
+and vertical resolution in the JP2 header's `res ` box, in both `resc`
+(capture) and `resd` (default display). Each axis records samples per
+metre as a positive 16-bit numerator and denominator times a signed
+8-bit power of ten. Conversion back to DPI using 127/5000 metres per inch
+must round to the requested binary64 value. Reject an unrepresentable
+density before publication. Other sizing modes omit the resolution box.
 
 ### Windows metafiles
 

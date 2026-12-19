@@ -182,6 +182,11 @@ WebP 和 TIFF 默认保留透明度。用 `transparent=True, matte=Color(255, 25
 可将纸面换成米黄色；动画 WebP 的每一帧和多页 TIFF 的每一页都使用同一底色。
 需要 WebP 精确保留颜色时，指定 `lossless=True`。
 
+JPEG 2000（`.jp2`）默认使用源尺寸。用 `out.encode("jp2", dpi=300)`
+或 Rust 的 `Format::jp2().sizing(PngSizing::Dpi(300.))`，一英寸见方的画面会
+输出为 300 × 300 像素，并记录采样和显示分辨率。若 JP2 字段无法还原请求的
+密度，导出会报错。只需指定像素尺寸时，可选宽度、高度或缩放比例。
+
 ### 尺寸与目的地
 
 Plot／Canvas 默认按内容推导尺寸。`width(600)` 指定完整外部 CSS 宽度并推导高度；

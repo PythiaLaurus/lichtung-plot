@@ -588,9 +588,7 @@ impl Format {
                         ))
                     }
                     Encoding::Jp2(_) => {
-                        return Err(Error::Data(
-                            "JP2 cannot store physical DPI; use scale or dimensions".into(),
-                        ))
+                        super::raster::images::jp2::resolution(dpi)?;
                     }
                     Encoding::Avif(_) => {
                         self.avif_exif(dpi)?;

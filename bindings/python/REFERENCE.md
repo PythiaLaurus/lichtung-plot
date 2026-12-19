@@ -1308,7 +1308,10 @@ Both formats start at source size and keep transparency. Use
 opaque pixels; the example fills any transparent areas with white.
 JP2 saves one image losslessly by default. A finite `ratio` above 1
 requests lossy compression, which can affect opacity too. JP2 rejects
-`quality` and `dpi`. If you pass `lossless=False`, supply `ratio` too.
+`quality`. If you pass `lossless=False`, supply `ratio` too. Use
+`out.encode("jp2", dpi=300)` to sample at 300 DPI and record the capture
+and display resolution. A density that cannot round-trip through the JP2
+fields raises `DataError`. Width, height and scale omit physical density.
 
 AVIF defaults to `quality=75` (0–100), `speed=6` (0–10), `full_range=True` and
 `chroma="420"`. Choose `"444"` for fine colored lines, `"422"` for half

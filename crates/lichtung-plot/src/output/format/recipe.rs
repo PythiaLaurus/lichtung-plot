@@ -184,7 +184,7 @@ fn device_fields(encoding: Encoding, pages: bool) -> Vec<grammar::Field> {
         fields.extend_from_slice(SIZING_FIELDS);
         if matches!(
             encoding,
-            Encoding::Gif | Encoding::Rgba | Encoding::Sgi(_) | Encoding::Ppm(_) | Encoding::Jp2(_)
+            Encoding::Gif | Encoding::Rgba | Encoding::Sgi(_) | Encoding::Ppm(_)
         ) {
             fields.retain(|f| f.name != "dpi");
         }

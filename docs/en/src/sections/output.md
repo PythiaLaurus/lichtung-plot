@@ -205,6 +205,12 @@ a cream background, use `transparent=True, matte=Color(255, 250, 230)`.
 The same background applies to every animated WebP frame or TIFF page.
 Use `lossless=True` for exact WebP colors.
 
+JPEG 2000 (`.jp2`) uses the source size by default. To publish a
+one-inch square as 300 × 300 pixels, use `out.encode("jp2", dpi=300)`
+or Rust `Format::jp2().sizing(PngSizing::Dpi(300.))`. This records
+capture and display resolution. JP2 rejects a density it cannot store
+and recover. For pixel dimensions alone, choose width, height or scale.
+
 ### Dimensions and destinations
 
 Plot/Canvas derive size from content by default. `width(600)` sets exact outer CSS
