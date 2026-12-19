@@ -449,3 +449,68 @@ fn automatic_measurement_uses_both_edges_of_a_supplied_bin() -> Result<()> {
     check(result.geometry().get_bins().bin_height(), &[0.5], "1/mm");
     Ok(())
 }
+
+#[test]
+fn scott_profiles_match_across_authored_metres_and_nanometres() -> Result<()> {
+    let group = CategoryValues::new("group", ["a"; 3])?;
+    let metres = NumericValues::new("length", [0., 1e-9, 2e-9]).unit("m")?;
+    let nanometres = NumericValues::new("length", [0., 1., 2.]).unit("nm")?;
+    let reference = Plot::violin(group.clone(), nanometres).stat_result()?;
+    let violin = Plot::violin(group.clone(), metres.clone())
+        .y_target_unit("nm")?
+        .stat_result()?;
+    let rain = Plot::raincloud(RaincloudInput::samples(group, metres.clone()))
+        .y_target_unit("nm")?
+        .stat_result()?;
+    let density = Plot::density(metres.clone())
+        .x_target_unit("nm")?
+        .stat_result()?;
+    let histogram = Plot::histogram(HistogramInput::samples(metres))
+        .bins(HistogramBins::Count(2))
+        .stat(HistogramStat::Density)
+        .composite(HistogramComposite::KdeAndRug(HistogramKde::Internal))
+        .x_target_unit("nm")?
+        .stat_result()?;
+
+    // Sample standard deviation is exactly one nanometre.
+    let bandwidth = 3_f64.powf(-0.2);
+    close(density.bandwidth().unwrap(), bandwidth);
+    close(histogram.kde_bandwidth().unwrap(), bandwidth);
+    for profile in [&violin, rain.get_profiles().unwrap()] {
+        close(profile.bandwidth().get(0).flatten().unwrap(), bandwidth);
+        for (actual, expected, unit) in [
+            (profile.coordinate(), reference.coordinate(), "nm"),
+            (profile.density(), reference.density(), "1/nm"),
+            (
+                profile.normalized_width(),
+                reference.normalized_width(),
+                "1",
+            ),
+        ] {
+            check(actual, &expected.iter().flatten().collect::<Vec<_>>(), unit);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn constant_groups_and_singletons_keep_their_display_bandwidth() -> Result<()> {
+    let groups = CategoryValues::new("group", ["single", "constant", "constant"])?;
+    let values = NumericValues::new("length", [0., 1., 1.]).unit("m")?;
+    let violin = Plot::violin(groups.clone(), values.clone()).stat_result()?;
+    let rain = Plot::raincloud(RaincloudInput::samples(groups.clone(), values)).stat_result()?;
+    for profile in [&violin, rain.get_profiles().unwrap()] {
+        let widths = profile.bandwidth();
+        assert!(!widths.is_empty());
+        check(widths, &vec![1e-6; widths.len()], "m");
+    }
+    // A completely constant dataset still has no categorical distribution.
+    let flat = NumericValues::new("length", [1.; 3]).unit("m")?;
+    assert!(Plot::violin(groups.clone(), flat.clone())
+        .stat_result()
+        .is_err());
+    assert!(Plot::raincloud(RaincloudInput::samples(groups, flat))
+        .stat_result()
+        .is_err());
+    Ok(())
+}

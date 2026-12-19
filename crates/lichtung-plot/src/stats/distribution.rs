@@ -11,7 +11,8 @@
 /// point in `grid_points` and returns the density values
 /// (one per grid point). The bandwidth is computed from
 /// `samples` via Scott's rule (`h = n^(-1/5) * std(samples)`);
-/// all grid points share the same bandwidth.
+/// all grid points share the same bandwidth. A singleton or a constant
+/// sample has no positive Scott bandwidth and uses `1e-6` in sample units.
 ///
 /// # Errors
 ///
@@ -143,17 +144,18 @@ pub(crate) fn strict_scott_bandwidth(samples: &[f64]) -> Result<f64, crate::Erro
     scott_bandwidth(samples, true)
 }
 
-/// Display distributions retain the original positive bandwidth floor.
+/// Public KDE and individual violin/raincloud groups admit zero spread.
+/// The fallback applies only when all finite observations coincide.
 pub(crate) fn kde_bandwidth(samples: &[f64]) -> Result<f64, crate::Error> {
     scott_bandwidth(samples, false)
 }
 
 #[allow(clippy::cast_precision_loss)]
-fn scott_bandwidth(samples: &[f64], strict: bool) -> Result<f64, crate::Error> {
+fn scott_bandwidth(samples: &[f64], reject_degenerate: bool) -> Result<f64, crate::Error> {
     use crate::Error;
-    if samples.is_empty() || (strict && samples.len() < 2) {
+    if samples.is_empty() || (reject_degenerate && samples.len() < 2) {
         return Err(Error::Data(
-            if strict {
+            if reject_degenerate {
                 "requires at least 2 observations for Scott bandwidth"
             } else {
                 "kde: samples is empty; bandwidth is undefined"
@@ -174,7 +176,7 @@ fn scott_bandwidth(samples: &[f64], strict: bool) -> Result<f64, crate::Error> {
         }
     }
     if minimum >= maximum {
-        return if strict {
+        return if reject_degenerate {
             Err(Error::Data(
                 "has constant values; Scott bandwidth requires nonzero scale".into(),
             ))
@@ -201,16 +203,12 @@ fn scott_bandwidth(samples: &[f64], strict: bool) -> Result<f64, crate::Error> {
     }
     let variance = sum_squared_deviations / (samples.len() - 1) as f64;
     let bandwidth = variance.sqrt() * (samples.len() as f64).powf(-0.2) * scale;
-    if !bandwidth.is_finite() || (strict && bandwidth <= 0.0) {
+    if !bandwidth.is_finite() || bandwidth <= 0.0 {
         return Err(Error::Data(
             "has nonzero scale but Scott bandwidth is not representable".into(),
         ));
     }
-    Ok(if strict {
-        bandwidth
-    } else {
-        bandwidth.max(1e-6)
-    })
+    Ok(bandwidth)
 }
 
 /// Union KDE support for one or more sample groups.
@@ -240,7 +238,8 @@ pub(crate) fn kde_support_range<'a>(
     if !(lo.is_finite() && hi.is_finite()) {
         return Ok(None);
     }
-    Ok(Some(if (hi - lo).abs() < f64::EPSILON {
+    // A positive span can be arbitrarily small in the chosen sample unit.
+    Ok(Some(if lo >= hi {
         (lo - 1.0, hi + 1.0)
     } else {
         (lo, hi)
@@ -513,9 +512,37 @@ mod tests {
     }
 
     #[test]
-    fn strict_scott_bandwidth_rejects_small_and_constant_samples() {
-        assert!(strict_scott_bandwidth(&[1.0]).is_err());
-        assert!(strict_scott_bandwidth(&[2.0, 2.0]).is_err());
+    fn kde_and_support_follow_the_scale_of_nonconstant_samples() {
+        let grid = [-1., 0., 1., 2., 3.];
+        let reference = kde(&[0., 1., 2.], &grid).unwrap();
+        let h = 3_f64.powf(-0.2);
+        for scale in [1e-9, 1e-18] {
+            let samples = [0., scale, 2. * scale];
+            let scaled = kde(&samples, &grid.map(|x| x * scale)).unwrap();
+            for (value, expected) in scaled.iter().zip(&reference) {
+                assert!((value * scale - expected).abs() < 1e-14);
+            }
+            let (lo, hi) = kde_support_range([samples.as_slice()], 2.)
+                .unwrap()
+                .unwrap();
+            assert!((lo / scale + 2. * h).abs() < 1e-14);
+            assert!((hi / scale - (2. + 2. * h)).abs() < 1e-14);
+        }
+    }
+
+    #[test]
+    fn only_singletons_and_constant_samples_use_the_display_fallback() {
+        for samples in [&[1.][..], &[2., 2.], &[-0., 0.]] {
+            assert_eq!(
+                kde_bandwidth(samples).unwrap().to_bits(),
+                1e-6_f64.to_bits()
+            );
+            assert!(strict_scott_bandwidth(samples).is_err());
+        }
+        assert!(kde_bandwidth(&[]).is_err());
+        assert!(kde_bandwidth(&[f64::NAN]).is_err());
+        // The nonzero spread is real, but its Scott bandwidth rounds to zero.
+        assert!(kde_bandwidth(&[0., 0., f64::from_bits(1)]).is_err());
     }
 
     #[test]
