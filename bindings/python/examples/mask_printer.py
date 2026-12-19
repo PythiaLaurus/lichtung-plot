@@ -28,8 +28,8 @@ class MaskPrinter:
         )
 
     def check(self, job: PublicationJob) -> None:
-        for n, page in enumerate(job.pages, 1):
-            if page.size_css_px[0] > 192:
+        for n, page in enumerate(job.page_info, 1):
+            if page.point_frame().page_box[2] > 144:
                 raise RenderError(f"page {n} exceeds 2 inches")
 
     def begin(self, target: DeviceTarget, job: JobInfo) -> "Sheets":
@@ -49,10 +49,11 @@ class Sheets:
 
     def begin_page(self, page: PageInfo) -> None:
         # Map top-left CSS pixels (96/in) to bottom-left points (72/in).
-        width, height = page.size_css_px
-        w_pt, h_pt = width * 0.75, height * 0.75
+        frame = page.point_frame()
+        _, _, w_pt, h_pt = frame.page_box
+        matrix = " ".join(str(v) for v in frame.css_to_pt)
         self.line(f"<< /PageSize [{w_pt} {h_pt}] >> setpagedevice")
-        self.line(f"gsave 0 {h_pt} translate .75 -.75 scale")
+        self.line(f"gsave [{matrix}] concat")
 
     def draw_items(self, items: tuple[PublicationItem, ...]) -> None:
         for item in items:

@@ -3292,13 +3292,18 @@ semantic references have the corresponding Recipe structure.
 
 `output.image` and `output.layout` specify independent destinations.
 `output.image_options` specifies the device and the native publication
-options; a declared SVG/PNG suffix selects the device if it has not
+options; a declared SVG, PNG or PDF suffix selects the device if it has not
 been explicitly selected. An output override does not rewrite the
 document or change the declared encoder. Local declared paths keep
 their base directory when the recipe is written elsewhere.
 `set_output` sets the requested action's declaration while preserving
 the other one's settings. API output paths passed at execution time
 are relative to the caller.
+
+The `svg` and `pdf` devices accept `graphics="mixed"` or
+`graphics="vector_only"`. A positive finite `raster_dpi` selects local
+mixed sampling and conflicts with `vector_only`. Page sizing and
+compression belong to PNG; `preserve_text` belongs to SVG.
 
 Region declarations use `region="tight"`, a four-field CSS rectangle,
 a semantic rectangle reference, or a structured region with

@@ -440,6 +440,21 @@ image_options={scale=1}
             .unwrap()
             .as_ref()
     );
+    let mut print = recipe.clone();
+    let format = Format::pdf().graphics(lichtung_plot::output::Graphics::VectorOnly);
+    print
+        .set_output(lichtung_plot::recipe::OutputDeclaration::image(
+            root.join("proof"),
+            format.clone(),
+        ))
+        .unwrap();
+    let proof = root.join("print.toml");
+    print.write(&proof).unwrap();
+    assert!(success(&["run", path(&proof), "-o", path(&target)]).is_empty());
+    assert_eq!(
+        std::fs::read(target.with_extension("pdf")).unwrap(),
+        expected.encode(format).unwrap().as_ref()
+    );
     std::fs::remove_file(&data).unwrap();
     let (status, output, error) = command(&["check", path(&recipe_path)]);
     assert_ne!(status, 0);

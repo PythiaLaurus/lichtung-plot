@@ -15,6 +15,14 @@ choice!(Graphics {Mixed=>"mixed",VectorOnly=>"vector_only"});
 choice!(Encoding {Svg=>"svg",Png=>"png",Pdf=>"pdf"});
 choice!(PngCompression {None=>"none",Fast=>"fast",Balanced=>"balanced",High=>"high"});
 
+impl std::str::FromStr for Graphics {
+    type Err = crate::Error;
+
+    fn from_str(value: &str) -> Result<Self> {
+        Self::decode(&Item::Value(value.into()), None)
+    }
+}
+
 impl std::str::FromStr for PngCompression {
     type Err = crate::Error;
 

@@ -239,3 +239,51 @@ def test_pages_keep_snapshot_callbacks_until_the_book_is_released():
     del book
     gc.collect()
     assert book_ref() is None and ref() is None
+
+
+def test_point_frame_is_shared_by_pdf_and_application_devices(tmp_path):
+    class PrintSheet(Printer):
+        def capabilities(self):
+            return DeviceCapabilities.native_pages()
+
+        def check(self, job):
+            self.sheets = [p.point_frame() for p in job.page_info]
+
+        def begin_page(self, page):
+            super().begin_page(page)
+            sheet = page.point_frame()
+            assert sheet.page_box == self.sheets[page.index].page_box
+            assert sheet.css_to_pt == self.sheets[page.index].css_to_pt
+            assert sheet.clip_css_px.width == page.size_css_px[0]
+
+        def draw_items(self, items):
+            pass
+
+    a = drawing(96)
+    b = lp.Drawing().size(210, 297, unit="mm").render()
+    book = Pages([a, b, a])
+    device = PrintSheet()
+    book.draw_to(device)
+    assert device.sheets[1].page_box == (0, 0, 75600 / 127, 106920 / 127)
+    assert device.sheets[1].css_to_pt == (0.75, 0, 0, -0.75, 0, 106920 / 127)
+    assert device.sheets[0].page_box == device.sheets[2].page_box == (0, 0, 72, 72)
+
+    data = book.encode("pdf")
+    assert data == book.encode("pdf", graphics="vector_only")
+    with pytest.raises(lp.DataError):
+        book.encode("pdf", graphics="vector_only", raster_dpi=192)
+    first_svg = a.svg(tmp_path / "mark", graphics="mixed", raster_dpi=192)
+    assert first_svg.encode("svg", raster_dpi=192) == (tmp_path / "mark.svg").read_bytes()
+    assert data.startswith(b"%PDF-")
+    sink = io.BytesIO()
+    book.write_to(sink, "pdf")
+    assert book.pdf(tmp_path / "book") is None
+    assert data == sink.getvalue() == (tmp_path / "book.pdf").read_bytes()
+    assert b"595.2755905511812" in data
+    first = a.pdf(tmp_path / "figure")
+    assert first.encode("pdf") == (tmp_path / "figure.pdf").read_bytes()
+    first.pdf(tmp_path / "framed", pad=4)
+    assert (tmp_path / "framed.pdf").read_bytes() == first.encode("pdf", pad=4)
+    with pytest.raises(lp.DataError):
+        book.write_to(sink, "png")
+    assert sink.getvalue() == data

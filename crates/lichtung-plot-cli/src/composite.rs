@@ -7,7 +7,7 @@ use lichtung_plot::{
         ComposeOptions, Composite, ImageAsset, ImageRendering, ObjectFit, ObjectPosition, Placement,
     },
     layout::{Anchor, PlacePoint, Rect},
-    output::{Format, PngCompression, PngSizing},
+    output::{Format, Graphics, PngCompression, PngSizing},
 };
 
 use super::{
@@ -36,6 +36,8 @@ Whole-image options:
   -o, --output PATH         Required .svg, .pdf or .png destination
   --expand-canvas          Expand for actual visible overlay ink
   --preserve-text          SVG text instead of outlines
+  --graphics MODE          mixed or vector_only for SVG and PDF
+  --raster-dpi DPI         Local sampling density for mixed graphics
   --dpi DPI | --scale FACTOR | --output-width PX | --output-height PX
                             Exclusive PNG size options; default is 1x
   --png-compression LEVEL  none, fast, balanced (default), high
@@ -158,6 +160,8 @@ struct Publication {
     sizing: Option<PngSizing>,
     compression: Option<PngCompression>,
     preserve_text: bool,
+    graphics: Option<Graphics>,
+    raster_dpi: Option<f64>,
     expand_canvas: bool,
 }
 
@@ -167,6 +171,8 @@ impl Publication {
             "-o" | "--output" => once(&mut self.destination, args.path(option)?, option)?,
             "--expand-canvas" => flag(&mut self.expand_canvas, option)?,
             "--preserve-text" => flag(&mut self.preserve_text, option)?,
+            "--graphics" => once(&mut self.graphics, args.value(option)?, option)?,
+            "--raster-dpi" => once(&mut self.raster_dpi, args.value(option)?, option)?,
             "--dpi" => once(
                 &mut self.sizing,
                 PngSizing::Dpi(args.value(option)?),
@@ -198,6 +204,12 @@ impl Publication {
             .destination
             .ok_or_else(|| usage("composite requires -o OUT"))?;
         let mut format = Format::from_path(&destination)?;
+        if let Some(graphics) = self.graphics {
+            format = format.graphics(graphics);
+        }
+        if let Some(dpi) = self.raster_dpi {
+            format = format.raster_dpi(dpi);
+        }
         if let Some(sizing) = self.sizing {
             format = format.sizing(sizing);
         }

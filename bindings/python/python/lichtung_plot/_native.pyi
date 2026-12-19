@@ -30,7 +30,7 @@ from .data import (GroupDimension, ArrayElementType, DurationUnit, EstimateStatu
     DataRole, DataSelector, DataValueType, AxisValueType, DataScalar, NativeDataValue, MemberAddressKind, ComponentPathKind)
 from .layout import AxisCollectionKind, CollectAxes, ComponentLayout, GridCellState, LabelHideReason, LayoutRole, MarginalRegion, PaintRole, ReadingDirection, TagNesting
 from .composition import ObjectFit, ImageRendering, PositionInput
-from .output import PathVerb, PublicationItem, PublicationPaint, BinaryWriter, FormatName, PublicationDevice, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
+from .output import PathVerb, PublicationItem, PublicationPaint, BinaryWriter, FormatName, Graphics, PublicationDevice, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
 from .elements import (
     CellRole,
     ElementAttachment,
@@ -145,6 +145,7 @@ __all__: list[str] = [
     "DeviceWriter",
     "JobInfo",
     "PageInfo",
+    "PointFrame",
     "Pages",
     "PublicationJob",
     "PixelBuffer",
@@ -3344,7 +3345,7 @@ class Recipe:
     ) -> Output | LayoutReport: ...
     def set_output(
         self, *, action: Literal["image", "layout"], output: _Path | None = None,
-        device: FormatName | None = None, preserve_text: bool | None = None,
+        device: FormatName | None = None, preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
         region: RegionInput = None, pad: Padding = None,
@@ -7912,19 +7913,42 @@ class PageInfo:
     def index(self) -> int: ...
     @property
     def size_css_px(self) -> tuple[float, float]: ...
+    def point_frame(self) -> PointFrame: ...
+
+@final
+class PointFrame:
+    def __new__(cls, _unavailable: NoReturn, /) -> PointFrame: ...
+    @property
+    def page_box(self) -> tuple[float, float, float, float]: ...
+    @property
+    def css_to_pt(self) -> tuple[float, float, float, float, float, float]: ...
+    @property
+    def clip_css_px(self) -> Rect | None: ...
 
 @final
 class PublicationJob:
     def __new__(cls, _unavailable: NoReturn, /) -> PublicationJob: ...
     @property
     def pages(self) -> tuple[PublicationPage, ...]: ...
+    @property
+    def page_info(self) -> tuple[PageInfo, ...]: ...
 
 @final
 class Pages:
     def __new__(cls, pages: Iterable[_Plot | _Canvas | _Faceted | Output | Composite], /) -> Pages: ...
+    def pdf(self, path: _Path, *, graphics: Graphics | None = None, raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None) -> None: ...
+    @overload
     def encode(self, format: PublicationDevice, *, cancel: CancelToken | None = None) -> bytes: ...
+    @overload
+    def encode(self, format: Literal["pdf"], *, graphics: Graphics | None = None, raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None) -> bytes: ...
+    @overload
     def save_with(self, path: _Path, format: PublicationDevice, *, cancel: CancelToken | None = None) -> None: ...
+    @overload
+    def save_with(self, path: _Path, format: Literal["pdf"], *, graphics: Graphics | None = None, raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None) -> None: ...
+    @overload
     def write_to(self, writer: BinaryWriter, format: PublicationDevice, *, cancel: CancelToken | None = None) -> None: ...
+    @overload
+    def write_to(self, writer: BinaryWriter, format: Literal["pdf"], *, graphics: Graphics | None = None, raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None) -> None: ...
     def draw_to(self, device: PublicationDevice, *, cancel: CancelToken | None = None) -> None: ...
 
 @final
@@ -7951,9 +7975,10 @@ class PixelBuffer:
 class Composite:
     def __new__(cls, _unavailable: NoReturn, /) -> Composite: ...
     def draw_to(self, device: PublicationDevice, *, cancel: CancelToken | None = None) -> Output: ...
+    def pdf(self, path: _Path, *, graphics: Graphics | None = None, raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None) -> Output: ...
     def save_with(
         self, path: _Path, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, dpi: float | None = None,
+        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -7962,7 +7987,7 @@ class Composite:
 
     def encode(
         self, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, dpi: float | None = None,
+        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -7971,7 +7996,7 @@ class Composite:
 
     def write_to(
         self, writer: BinaryWriter, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, dpi: float | None = None,
+        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -8004,7 +8029,7 @@ class Composite:
     def output(self) -> Output: ...
     def layout_report(self) -> LayoutReport: ...
     def svg(
-        self, path: _Path, *, preserve_text: bool = False,
+        self, path: _Path, *, preserve_text: bool = False, graphics: Graphics | None = None, raster_dpi: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output: ...
@@ -8104,9 +8129,10 @@ class Output:
     def __new__(cls, _unavailable: NoReturn, /) -> Output: ...
     def publication_page(self) -> PublicationPage: ...
     def draw_to(self, device: PublicationDevice, *, cancel: CancelToken | None = None) -> Output: ...
+    def pdf(self, path: _Path, *, graphics: Graphics | None = None, raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None) -> Output: ...
     def save_with(
         self, path: _Path, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, dpi: float | None = None,
+        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -8115,7 +8141,7 @@ class Output:
 
     def encode(
         self, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, dpi: float | None = None,
+        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -8124,7 +8150,7 @@ class Output:
 
     def write_to(
         self, writer: BinaryWriter, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, dpi: float | None = None,
+        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -8178,7 +8204,7 @@ class Output:
     def layout_report(self) -> LayoutReport: ...
     def image_font_substitutions(self) -> list[ImageFontSubstitution]: ...
     def svg(
-        self, path: _Path, *, preserve_text: bool = False,
+        self, path: _Path, *, preserve_text: bool = False, graphics: Graphics | None = None, raster_dpi: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output: ...
@@ -9112,7 +9138,7 @@ class _PlotOwner:
     def render(self, *, cancel: CancelToken | None = None) -> Output: ...
     def render_with_results(self, *, cancel: CancelToken | None = None) -> RenderWithResults: ...
     def svg(
-        self, path: _Path, *, preserve_text: bool = False,
+        self, path: _Path, *, preserve_text: bool = False, graphics: Graphics | None = None, raster_dpi: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output: ...
@@ -9300,7 +9326,7 @@ class _FacetedOwner:
     ) -> Recipe: ...
     def apply_style(self, source: Recipe | _Path, *, cancel: CancelToken | None = None) -> None: ...
     def svg(
-        self, path: _Path, *, preserve_text: bool = False,
+        self, path: _Path, *, preserve_text: bool = False, graphics: Graphics | None = None, raster_dpi: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output: ...
@@ -9585,7 +9611,7 @@ class _CanvasOwner:
     def render(self, *, cancel: CancelToken | None = None) -> Output: ...
     def render_with_results(self, *, cancel: CancelToken | None = None) -> RenderWithResults: ...
     def svg(
-        self, path: _Path, *, preserve_text: bool = False,
+        self, path: _Path, *, preserve_text: bool = False, graphics: Graphics | None = None, raster_dpi: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output: ...
@@ -9609,7 +9635,7 @@ class _CanvasOwner:
 
 def _save_with(
     receiver: _PlotOwner | _CanvasOwner | _FacetedOwner, path: _Path, format: FormatName | PublicationDevice, *,
-    preserve_text: bool | None = None, dpi: float | None = None,
+    preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
     width: int | None = None, height: int | None = None,
     scale: float | None = None, compression: PngCompression | None = None,
     region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -9618,7 +9644,7 @@ def _save_with(
 
 def _encode(
     receiver: _PlotOwner | _CanvasOwner | _FacetedOwner, format: FormatName | PublicationDevice, *,
-    preserve_text: bool | None = None, dpi: float | None = None,
+    preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
     width: int | None = None, height: int | None = None,
     scale: float | None = None, compression: PngCompression | None = None,
     region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -9627,7 +9653,7 @@ def _encode(
 
 def _write_to(
     receiver: _PlotOwner | _CanvasOwner | _FacetedOwner, writer: BinaryWriter, format: FormatName | PublicationDevice, *,
-    preserve_text: bool | None = None, dpi: float | None = None,
+    preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
     width: int | None = None, height: int | None = None,
     scale: float | None = None, compression: PngCompression | None = None,
     region: RegionInput = None, pad: Padding = None, transparent: bool = False,

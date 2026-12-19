@@ -26,7 +26,7 @@ inspection retains its bare name.
 | Numeric common factor/unit content | NumericFormat unit/explanation and the complete semantic set | Required measured owner slot; ordinary numeric-role Text appearance, not a data conversion or literal-affix inference |
 | Explanatory content | Prepared source bindings and LegendComposition | Guide chrome cannot infer mappings or choose representative rows |
 | Layout, clipping, orientation, draw order and feedback | Private renderer | Not Theme fields or application callbacks |
-| SVG/PNG publication options | Terminal call | No sticky Plot/Canvas/Output format state |
+| SVG, PNG and PDF publication options | Terminal call | No sticky Plot/Canvas/Output format state |
 
 [Theme construction](03_THEME_SYSTEM.md), [layout](05_LAYOUT_SYSTEM.md),
 [numbers](06_NUMERIC_PRESENTATION.md) and [guides](08_GUIDE_SYSTEM.md) define the

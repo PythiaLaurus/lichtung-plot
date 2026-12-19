@@ -57,7 +57,7 @@ from .guides import (
 )
 from .layout import AlignmentGroup, BoundaryRef, CollectAxes, FacetCell, FacetKey, FacetLayout, FacetVars, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSelection, PanelSlot, PanelTagSequence, PlotComponent, PositionComponent, TextPanel, TrackSize, ZoomRegion
 from .operation import CancelToken
-from .output import BinaryWriter, FormatName, PublicationDevice, PixelBuffer, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
+from .output import BinaryWriter, FormatName, Graphics, PublicationDevice, PixelBuffer, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
 from .style import (
     ArrowStyle,
     BlendValue,
@@ -1345,44 +1345,55 @@ class Plot(_Handle):
         """Freeze the figure and retain its scientific values from the same preparation."""
         return self._owner.render_with_results(cancel=cancel)
 
+    def pdf(
+        self, path: PathInput, *, graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> Output:
+        """Write a PDF with outlined glyphs and return the frozen figure."""
+        return self.save_with(path, "pdf", graphics=graphics, raster_dpi=raster_dpi,
+                              region=region, pad=pad, transparent=transparent,
+                              matte=matte, cancel=cancel)
+
     def save_with(
         self, path: PathInput, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, dpi: float | None = None,
+        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output:
         return _native._save_with(
-            self._owner, path, format, preserve_text=preserve_text, dpi=dpi,
+            self._owner, path, format, preserve_text=preserve_text, graphics=graphics, raster_dpi=raster_dpi, dpi=dpi,
             width=width, height=height, scale=scale, compression=compression,
             region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
         )
 
     def encode(
         self, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, dpi: float | None = None,
+        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> bytes:
         return _native._encode(
-            self._owner, format, preserve_text=preserve_text, dpi=dpi,
+            self._owner, format, preserve_text=preserve_text, graphics=graphics, raster_dpi=raster_dpi, dpi=dpi,
             width=width, height=height, scale=scale, compression=compression,
             region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
         )
 
     def write_to(
         self, writer: BinaryWriter, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, dpi: float | None = None,
+        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output:
         return _native._write_to(
-            self._owner, writer, format, preserve_text=preserve_text, dpi=dpi,
+            self._owner, writer, format, preserve_text=preserve_text, graphics=graphics, raster_dpi=raster_dpi, dpi=dpi,
             width=width, height=height, scale=scale, compression=compression,
             region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
         )
@@ -1417,12 +1428,12 @@ class Plot(_Handle):
             transparent=transparent, matte=matte, cancel=cancel,
         )
     def svg(
-        self, path: PathInput, *, preserve_text: bool = False,
+        self, path: PathInput, *, preserve_text: bool = False, graphics: Graphics | None = None, raster_dpi: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output:
         return self._owner.svg(
-            path, preserve_text=preserve_text, region=region, pad=pad,
+            path, preserve_text=preserve_text, graphics=graphics, raster_dpi=raster_dpi, region=region, pad=pad,
             transparent=transparent, matte=matte, cancel=cancel,
         )
 
@@ -5280,44 +5291,55 @@ class Canvas(_Elements):
         """Freeze the figure and retain its scientific values from the same preparation."""
         return self._owner.render_with_results(cancel=cancel)
 
+    def pdf(
+        self, path: PathInput, *, graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> Output:
+        """Write a PDF with outlined glyphs and return the frozen figure."""
+        return self.save_with(path, "pdf", graphics=graphics, raster_dpi=raster_dpi,
+                              region=region, pad=pad, transparent=transparent,
+                              matte=matte, cancel=cancel)
+
     def save_with(
         self, path: PathInput, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, dpi: float | None = None,
+        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output:
         return _native._save_with(
-            self._owner, path, format, preserve_text=preserve_text, dpi=dpi,
+            self._owner, path, format, preserve_text=preserve_text, graphics=graphics, raster_dpi=raster_dpi, dpi=dpi,
             width=width, height=height, scale=scale, compression=compression,
             region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
         )
 
     def encode(
         self, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, dpi: float | None = None,
+        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> bytes:
         return _native._encode(
-            self._owner, format, preserve_text=preserve_text, dpi=dpi,
+            self._owner, format, preserve_text=preserve_text, graphics=graphics, raster_dpi=raster_dpi, dpi=dpi,
             width=width, height=height, scale=scale, compression=compression,
             region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
         )
 
     def write_to(
         self, writer: BinaryWriter, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, dpi: float | None = None,
+        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output:
         return _native._write_to(
-            self._owner, writer, format, preserve_text=preserve_text, dpi=dpi,
+            self._owner, writer, format, preserve_text=preserve_text, graphics=graphics, raster_dpi=raster_dpi, dpi=dpi,
             width=width, height=height, scale=scale, compression=compression,
             region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
         )
@@ -5352,12 +5374,12 @@ class Canvas(_Elements):
             transparent=transparent, matte=matte, cancel=cancel,
         )
     def svg(
-        self, path: PathInput, *, preserve_text: bool = False,
+        self, path: PathInput, *, preserve_text: bool = False, graphics: Graphics | None = None, raster_dpi: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output:
         return self._owner.svg(
-            path, preserve_text=preserve_text, region=region, pad=pad,
+            path, preserve_text=preserve_text, graphics=graphics, raster_dpi=raster_dpi, region=region, pad=pad,
             transparent=transparent, matte=matte, cancel=cancel,
         )
 
@@ -5621,44 +5643,55 @@ class Faceted(_Elements, _Guides, _Annotations, _LocalAxes):
     ) -> RenderWithResults:
         return self._owner.render_with_results(cancel=cancel)
 
+    def pdf(
+        self, path: PathInput, *, graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> Output:
+        """Write a PDF with outlined glyphs and return the frozen figure."""
+        return self.save_with(path, "pdf", graphics=graphics, raster_dpi=raster_dpi,
+                              region=region, pad=pad, transparent=transparent,
+                              matte=matte, cancel=cancel)
+
     def save_with(
         self, path: PathInput, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, dpi: float | None = None,
+        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output:
         return _native._save_with(
-            self._owner, path, format, preserve_text=preserve_text, dpi=dpi,
+            self._owner, path, format, preserve_text=preserve_text, graphics=graphics, raster_dpi=raster_dpi, dpi=dpi,
             width=width, height=height, scale=scale, compression=compression,
             region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
         )
 
     def encode(
         self, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, dpi: float | None = None,
+        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> bytes:
         return _native._encode(
-            self._owner, format, preserve_text=preserve_text, dpi=dpi,
+            self._owner, format, preserve_text=preserve_text, graphics=graphics, raster_dpi=raster_dpi, dpi=dpi,
             width=width, height=height, scale=scale, compression=compression,
             region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
         )
 
     def write_to(
         self, writer: BinaryWriter, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, dpi: float | None = None,
+        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output:
         return _native._write_to(
-            self._owner, writer, format, preserve_text=preserve_text, dpi=dpi,
+            self._owner, writer, format, preserve_text=preserve_text, graphics=graphics, raster_dpi=raster_dpi, dpi=dpi,
             width=width, height=height, scale=scale, compression=compression,
             region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
         )
@@ -5694,12 +5727,12 @@ class Faceted(_Elements, _Guides, _Annotations, _LocalAxes):
         )
 
     def svg(
-        self, path: PathInput, *, preserve_text: bool = False,
+        self, path: PathInput, *, preserve_text: bool = False, graphics: Graphics | None = None, raster_dpi: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output:
         return self._owner.svg(
-            path, preserve_text=preserve_text, region=region, pad=pad,
+            path, preserve_text=preserve_text, graphics=graphics, raster_dpi=raster_dpi, region=region, pad=pad,
             transparent=transparent, matte=matte, cancel=cancel,
         )
 

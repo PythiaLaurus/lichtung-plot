@@ -1452,7 +1452,7 @@ boundaries. See
 [placed text metrics](05_LAYOUT_SYSTEM.md#placed-text-metrics) for coordinates.
 
 `save_with`, `encode` and `write_to` select the same actual device and options
-as the named SVG/PNG terminals. A direct Plot or Canvas call freezes once
+as the named SVG, PNG and PDF terminals. A direct Plot or Canvas call freezes once
 within the publication operation. Output and Composite calls reuse their
 complete frozen scenes. File and stream success return the full Output;
 encoding returns immutable owned bytes. Native SVG bytes and the successful
@@ -1548,7 +1548,35 @@ omitting all of them selects 300 DPI, and `scale=1` selects canonical sampling
 without density metadata. `png_preview(path)` remains the source-size shortcut.
 Fixed local assets can contribute raster image elements to canonical SVG.
 They use sealed source resources and the fixed sizing rules in the layout contract.
-PDF conversion belongs outside the current SVG/PNG output contract.
+### Vector publication and print sheets
+
+SVG and PDF accept `graphics="mixed"` or `"vector_only"` and a positive
+finite `raster_dpi`. Strict vector delivery rejects a painted bitmap with
+the page and layer before writing any bytes. Explicit local DPI implies
+mixed graphics and conflicts with strict delivery. For a deferred pixel
+field, sample the frozen field at the final lengths of its two local axes.
+A 96 by 48 CSS pixel field at 192 DPI yields 192 by 96 samples, independent
+of the surrounding paper. Supplied photographs keep their original sample
+dimensions. Explicit mixed delivery uses 300 DPI by default. SVG with both
+options omitted retains the frozen preview. PDF uses mixed delivery at
+300 DPI by default.
+
+`pdf` consumes the native paint sequence, with outlined glyphs and an
+independent graphics state for each isolated group. PDF `MediaBox` and
+`CropBox`, the CSS-to-point transform, and the effective clip derive from
+one `PointFrame`. One inch is 72 points. Compute physical page dimensions
+from the original measured length and unit before rounding. Keep binary64
+precision when writing PDF operands, including in Form XObjects. Reject
+unrepresentable pages before delivery. The PDF 1.7 device uses a default
+user unit of one point with sides between 3 and 14,400 points.
+
+`Pages` takes a snapshot when each figure is added. An existing Output
+retains its prepared scene. Occurrences keep order, repetitions and
+individual dimensions. The same PDF job is available as owned bytes, one
+stream, or one file. An application device can inspect every occurrence
+through `PublicationJob` before `begin`. `PageInfo` offers the same point
+frame during preflight and page drawing. A device that owns only a
+borrowed current page does not accept a book, including a one-page book.
 
 ### Owned pixel samples and borrowed targets
 
@@ -1620,7 +1648,7 @@ and its clipping, and uses an opaque underlay for the same policy.
 
 Python exposes `region=None|Rect|RectRef|ExportRegion|"tight"`, `pad` (CSS-pixel
 number, absolute Insets, or `"layout"`), `transparent` and `matte` on both
-named and generic SVG/PNG terminals and pixel reads/writes. A region with its
+named and generic SVG, PNG and PDF terminals and pixel reads/writes. A region with its
 own padding rejects a second `pad` keyword. Bare four-tuples are not regions.
 ### Fixed sources and device-local conversion
 
@@ -1905,7 +1933,7 @@ inside external dependencies.
 ## Artifact Publication
 
 After complete byte derivation succeeds, SVG methods complete the native filename
-with `.svg`, PNG methods with `.png`. If it already ends in the entire expected
+with `.svg`, PNG methods with `.png`, and PDF methods with `.pdf`. If it already ends in the entire expected
 ASCII suffix under ASCII case-insensitive comparison, preserve the path exactly;
 otherwise append lowercase suffix to the leaf. Do not infer format, replace
 extension text, normalize or reject contradictory names. Thus chart.v1 becomes

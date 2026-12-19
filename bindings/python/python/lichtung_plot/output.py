@@ -9,7 +9,7 @@ winding. Font embedding flags do not replace the publisher's licence checks."""
 from typing import Literal as _Literal, Protocol as _Protocol, TypeAlias as _TypeAlias
 
 from ._native import (
-    DeviceCapabilities, DeviceWriter, DeviceTarget, JobInfo, PageInfo, Pages, PublicationJob,
+    DeviceCapabilities, DeviceWriter, DeviceTarget, JobInfo, PageInfo, PointFrame, Pages, PublicationJob,
     ExportRegion,
     PixelBuffer,
     PublicationPage,
@@ -59,7 +59,8 @@ PublicationItem: _TypeAlias = (
     | PublicationGlyphRun
 )
 
-FormatName: _TypeAlias = _Literal["svg", "png"]
+Graphics: _TypeAlias = _Literal["mixed", "vector_only"]
+FormatName: _TypeAlias = _Literal["svg", "png", "pdf"]
 PngCompression: _TypeAlias = _Literal["none", "fast", "balanced", "high"]
 PixelFormat: _TypeAlias = _Literal["rgba8", "rgb8", "premultiplied_rgba8", "premultiplied_bgra8"]
 RowOrder: _TypeAlias = _Literal["top_down", "bottom_up"]
@@ -91,8 +92,8 @@ class PublicationDevice(_Protocol):
 
 __all__ = [
     "DeviceCapabilities", "DeviceWriter", "DeviceTarget", "DeviceSession",
-    "JobInfo", "PageInfo", "Pages", "PublicationDevice", "PublicationJob",
-    "FormatName",
+    "JobInfo", "PageInfo", "PointFrame", "Pages", "PublicationDevice", "PublicationJob",
+    "FormatName", "Graphics",
     "PngCompression",
     "PixelBuffer",
     "PixelFormat",

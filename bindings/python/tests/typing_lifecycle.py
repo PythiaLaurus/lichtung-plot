@@ -22,7 +22,7 @@ from lichtung_plot.guides import (
     LegendRef, LegendSymbol,
 )
 from lichtung_plot.operation import CancelToken
-from lichtung_plot.output import PathVerb, PixelBuffer, PublicationItem, PublicationPage
+from lichtung_plot.output import Pages, PathVerb, PixelBuffer, PublicationItem, PublicationPage
 from lichtung_plot.scales import AlphaMapping, ColorDomain, ContinuousColorScale, ScaleChannel, ScaleRef
 from lichtung_plot.plots import Bar, Heatmap, HeatmapNullRowAnnotation, Line, Raincloud, Scatter, Table, Waterfall, WaterfallLabels
 from lichtung_plot.style import ArrowStyle, Paint, Stroke
@@ -999,6 +999,14 @@ def owner_contract(destination: str) -> None:
     assert_type(plot.compose(asset, at=(0., 0.)), Composite)
     assert_type(plot.encode("svg", preserve_text=True), bytes)
     assert_type(output.save_with(destination, "png", width=480), Output)
+    assert_type(output.pdf(destination, graphics="vector_only"), Output)
+    assert_type(canvas.svg(destination, graphics="mixed", raster_dpi=192), Output)
+    assert_type(composite.encode("pdf", raster_dpi=192), bytes)
+    book = Pages([plot, output, composite, canvas])
+    assert_type(book.encode("pdf", graphics="mixed"), bytes)
+    assert_type(book.write_to(BytesIO(), "pdf"), None)
+    assert_type(book.pdf(destination), None)
+    book.encode("png")  # type: ignore[call-overload]
     assert_type(composite.write_to(BytesIO(), "svg"), Output)
     assert_type(canvas.pixels(), PixelBuffer)
     pixels = composite.pixels(pixel_format="premultiplied_rgba8")

@@ -87,6 +87,8 @@ impl<'py> Kwargs<'_, 'py> {
     fn device(&self, factory: &Bound<'_, PyAny>) -> PyResult<Device> {
         self.validate(&[
             "preserve_text",
+            "graphics",
+            "raster_dpi",
             "dpi",
             "width",
             "height",
@@ -116,6 +118,8 @@ impl<'py> Kwargs<'_, 'py> {
     fn format(&self, name: &str) -> PyResult<Format> {
         self.validate(&[
             "preserve_text",
+            "graphics",
+            "raster_dpi",
             "dpi",
             "width",
             "height",
@@ -129,12 +133,18 @@ impl<'py> Kwargs<'_, 'py> {
         let mut format = match name {
             "svg" => Format::svg(),
             "png" => Format::png(),
+            "pdf" => Format::pdf(),
             _ => {
                 return Err(crate::data_error(format!(
                     "unsupported publication format {name:?}"
                 )))
             }
         };
+        format = vector_options(
+            format,
+            self.value::<String>("graphics")?.as_deref(),
+            self.number("raster_dpi")?,
+        )?;
         if let Some(value) = self.value::<bool>("preserve_text")? {
             format = format.preserve_text(value);
         }
@@ -229,6 +239,20 @@ impl<'py> Kwargs<'_, 'py> {
             order,
         )
     }
+}
+
+pub(crate) fn vector_options(
+    mut format: Format,
+    graphics: Option<&str>,
+    raster_dpi: Option<f64>,
+) -> PyResult<Format> {
+    if let Some(mode) = graphics {
+        format = format.graphics(mode.parse().map_err(crate::native_error)?);
+    }
+    if let Some(dpi) = raster_dpi {
+        format = format.raster_dpi(dpi);
+    }
+    Ok(format)
 }
 
 pub(crate) fn declared_format(name: &str, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Format> {

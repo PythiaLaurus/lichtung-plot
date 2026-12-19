@@ -1965,7 +1965,7 @@ impl PyFacetedOwner {
         crate::recipe::PyRecipe::extracted(slf.py(), declaration)
     }
 
-    #[pyo3(signature = (path, *, preserve_text = false, region = None, pad = None, transparent = false, matte = None, cancel = None))]
+    #[pyo3(signature = (path, *, preserve_text = false, graphics=None,raster_dpi=None, region = None, pad = None, transparent = false, matte = None, cancel = None))]
     #[expect(
         clippy::too_many_arguments,
         reason = "explicit publication keywords are public"
@@ -1974,6 +1974,8 @@ impl PyFacetedOwner {
         slf: &Bound<'_, Self>,
         path: &Bound<'_, PyAny>,
         preserve_text: bool,
+        graphics: Option<&str>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] raster_dpi: Option<f64>,
         region: Option<&Bound<'_, PyAny>>,
         pad: Option<&Bound<'_, PyAny>>,
         transparent: bool,
@@ -1984,7 +1986,11 @@ impl PyFacetedOwner {
             slf.as_any(),
             path,
             crate::output::region::format_frame(
-                core::output::Format::svg().preserve_text(preserve_text),
+                crate::owner::publication::vector_options(
+                    core::output::Format::svg().preserve_text(preserve_text),
+                    graphics,
+                    raster_dpi,
+                )?,
                 region,
                 pad,
                 transparent,

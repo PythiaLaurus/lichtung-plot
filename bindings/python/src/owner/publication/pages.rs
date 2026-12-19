@@ -3,13 +3,18 @@ use std::sync::Arc;
 
 use lichtung_plot::{
     operation::OperationOptions,
-    output::{PageSnapshot, PageSource, Pages},
+    output::{PageSnapshot, PageSource, Pages, Publication},
 };
-use pyo3::{exceptions::PyTypeError, prelude::*, types::PyBytes, PyTraverseError, PyVisit};
+use pyo3::{
+    exceptions::PyTypeError,
+    prelude::*,
+    types::{PyBytes, PyDict, PyString},
+    PyTraverseError, PyVisit,
+};
 
 use super::{
-    device::Device, NativePlot, PyCanvasOwner, PyComposite, PyFacetedOwner, PyOutput, PyPlotOwner,
-    PyWriter,
+    device::Device, Kwargs, NativePlot, PyCanvasOwner, PyComposite, PyFacetedOwner, PyOutput,
+    PyPlotOwner, PyWriter,
 };
 use crate::{
     callbacks::{self, CallbackRoots},
@@ -66,9 +71,8 @@ pub(super) struct PyPages {
 impl PyPages {
     fn run<T: Send>(
         slf: &Bound<'_, Self>,
-        factory: &Bound<'_, PyAny>,
         options: OperationOptions,
-        action: impl FnOnce(&Pages, &mut Device, &OperationOptions) -> lichtung_plot::Result<T> + Send,
+        action: impl FnOnce(&Pages, &OperationOptions) -> lichtung_plot::Result<T> + Send,
     ) -> PyResult<T> {
         let py = slf.py();
         let (pages, pins) = {
@@ -78,15 +82,36 @@ impl PyPages {
                 callbacks::clone_live_roots(py, &guard.roots)?,
             )
         };
-        let mut device = Device::new(factory)?;
         let context = lichtung_plot::errors::ErrorContext::new();
         callbacks::with_operation(
             py,
             pins,
             Some((slf.as_ptr() as usize, context)),
             options,
-            move |op| action(&pages, &mut device, op),
+            move |op| action(&pages, op),
         )
+    }
+
+    fn deliver<T: Send>(
+        slf: &Bound<'_, Self>,
+        factory: &Bound<'_, PyAny>,
+        kwargs: Option<&Bound<'_, PyDict>>,
+        action: impl FnOnce(&Pages, Publication<'_>, &OperationOptions) -> lichtung_plot::Result<T>
+            + Send,
+    ) -> PyResult<T> {
+        let kwargs = Kwargs(kwargs);
+        let options = kwargs.operation()?;
+        if let Ok(name) = factory.cast::<PyString>() {
+            let format = kwargs.format(name.to_str()?)?;
+            Self::run(slf, options, move |pages, op| {
+                action(pages, format.into(), op)
+            })
+        } else {
+            let mut device = kwargs.device(factory)?;
+            Self::run(slf, options, move |pages, op| {
+                action(pages, (&mut device).into(), op)
+            })
+        }
     }
 }
 
@@ -107,47 +132,50 @@ impl PyPages {
         })
     }
 
-    #[pyo3(signature=(format,*,cancel=None))]
+    #[pyo3(signature=(path,**kwargs))]
+    fn pdf(
+        slf: &Bound<'_, Self>,
+        path: std::path::PathBuf,
+        kwargs: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<()> {
+        Self::save_with(slf, path, PyString::new(slf.py(), "pdf").as_any(), kwargs)
+    }
+
+    #[pyo3(signature=(format,**kwargs))]
     fn encode<'py>(
         slf: &Bound<'py, Self>,
         format: &Bound<'_, PyAny>,
-        cancel: Option<PyRef<'_, PyCancelToken>>,
+        kwargs: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Bound<'py, PyBytes>> {
-        let bytes = Self::run(slf, format, operation::options(cancel), |pages, d, op| {
+        let bytes = Self::deliver(slf, format, kwargs, |pages, d, op| {
             pages.encode_with_operation(d, op)
         })?;
         owned_bytes(slf.py(), &bytes)
     }
 
-    #[pyo3(signature=(path,format,*,cancel=None))]
+    #[pyo3(signature=(path,format,**kwargs))]
     fn save_with(
         slf: &Bound<'_, Self>,
         path: std::path::PathBuf,
         format: &Bound<'_, PyAny>,
-        cancel: Option<PyRef<'_, PyCancelToken>>,
+        kwargs: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<()> {
-        Self::run(
-            slf,
-            format,
-            operation::options(cancel),
-            move |pages, d, op| pages.save_with_operation(path, d, op),
-        )
+        Self::deliver(slf, format, kwargs, move |pages, d, op| {
+            pages.save_with_operation(path, d, op)
+        })
     }
 
-    #[pyo3(signature=(writer,format,*,cancel=None))]
+    #[pyo3(signature=(writer,format,**kwargs))]
     fn write_to(
         slf: &Bound<'_, Self>,
         writer: &Bound<'_, PyAny>,
         format: &Bound<'_, PyAny>,
-        cancel: Option<PyRef<'_, PyCancelToken>>,
+        kwargs: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<()> {
         let mut stream = PyWriter::new(writer)?;
-        Self::run(
-            slf,
-            format,
-            operation::options(cancel),
-            move |pages, d, op| pages.write_to_with_operation(&mut stream, d, op),
-        )
+        Self::deliver(slf, format, kwargs, move |pages, d, op| {
+            pages.write_to_with_operation(&mut stream, d, op)
+        })
     }
 
     #[pyo3(signature=(device,*,cancel=None))]
@@ -156,8 +184,9 @@ impl PyPages {
         device: &Bound<'_, PyAny>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<()> {
-        Self::run(slf, device, operation::options(cancel), |pages, d, op| {
-            pages.draw_to_with_operation(d, op)
+        let mut device = Device::new(device)?;
+        Self::run(slf, operation::options(cancel), move |pages, op| {
+            pages.draw_to_with_operation(&mut device, op)
         })
     }
 

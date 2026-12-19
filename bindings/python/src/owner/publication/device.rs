@@ -82,6 +82,8 @@ struct PyTarget {
 struct PyJob {
     #[pyo3(get)]
     pages: Py<PyTuple>,
+    #[pyo3(get)]
+    page_info: Py<PyTuple>,
 }
 
 #[pyclass(frozen, name = "JobInfo", module = "lichtung_plot.output")]
@@ -91,11 +93,49 @@ struct PyJobInfo {
 }
 
 #[pyclass(frozen, name = "PageInfo", module = "lichtung_plot.output")]
-struct PyPageInfo {
-    #[pyo3(get)]
-    index: usize,
-    #[pyo3(get)]
-    size_css_px: (f64, f64),
+struct PyPageInfo(PageInfo);
+
+#[pymethods]
+impl PyPageInfo {
+    #[getter]
+    fn index(&self) -> usize {
+        self.0.index()
+    }
+
+    #[getter]
+    fn size_css_px(&self) -> (f64, f64) {
+        self.0.size_css_px()
+    }
+
+    fn point_frame(&self) -> PyResult<PyPointFrame> {
+        self.0
+            .point_frame()
+            .map(PyPointFrame)
+            .map_err(crate::native_error)
+    }
+}
+
+#[pyclass(frozen, name = "PointFrame", module = "lichtung_plot.output")]
+struct PyPointFrame(lichtung_plot::output::PointFrame);
+
+#[pymethods]
+impl PyPointFrame {
+    #[getter]
+    fn page_box(&self) -> (f64, f64, f64, f64) {
+        self.0.page_box.into()
+    }
+
+    #[getter]
+    fn css_to_pt(&self) -> (f64, f64, f64, f64, f64, f64) {
+        self.0.css_to_pt.into()
+    }
+
+    #[getter]
+    fn clip_css_px(&self) -> Option<crate::values::layout_report::PyRect> {
+        self.0
+            .clip_css_px
+            .map(|native| crate::values::layout_report::PyRect { native })
+    }
 }
 
 pub(super) struct Device {
@@ -143,7 +183,12 @@ impl PublicationDevice for Device {
                         )
                     })
                     .collect::<PyResult<Vec<_>>>()?;
+                let page_info = job
+                    .page_info()
+                    .map(|page| Py::new(py, PyPageInfo(page)))
+                    .collect::<PyResult<Vec<_>>>()?;
                 check.call1((PyJob {
+                    page_info: PyTuple::new(py, page_info)?.unbind(),
                     pages: PyTuple::new(py, pages)?.unbind(),
                 },))?;
             }
@@ -218,10 +263,7 @@ impl Session<'_> {
 impl DeviceSession for Session<'_> {
     fn begin_page(&mut self, info: &PageInfo) -> Result<()> {
         self.invoke(|session| {
-            let page = PyPageInfo {
-                index: info.index(),
-                size_css_px: info.size_css_px(),
-            };
+            let page = PyPageInfo(*info);
             session.call_method1("begin_page", (page,))?;
             Ok(())
         })
@@ -262,5 +304,6 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyTarget>()?;
     module.add_class::<PyJob>()?;
     module.add_class::<PyJobInfo>()?;
+    module.add_class::<PyPointFrame>()?;
     module.add_class::<PyPageInfo>()
 }
