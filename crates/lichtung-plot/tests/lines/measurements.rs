@@ -48,6 +48,7 @@ fn coaxes_use_the_same_positions_and_keep_the_original_measurements() -> Result<
     assert_eq!(shared.get_y_unit_declaration(), Some("mm"));
     assert!(a.clone().overlay(b).and_then(|p| p.render()).is_err());
     assert!(a.clone().y_target_unit("s").is_err());
+    assert!(a.clone().y_unit("cm").is_err());
     assert!(distance([1., 2.]).y_target_unit("cm")?.render().is_err());
     let bare = distance([10., 20.]).x_unit("s")?;
     assert!(a.overlay(bare)?.render().is_ok());
@@ -275,5 +276,66 @@ fn canvas_domain_is_shared_in_physical_coordinates_and_ticks_use_one_target() ->
         measured_panel(&shared)?.y_unit().unwrap().expression(),
         "km"
     );
+    Ok(())
+}
+
+#[test]
+fn spectral_axis_reorders_endpoints_and_keeps_the_selected_relation_local() -> Result<()> {
+    use lichtung_plot::{
+        recipe::{Recipe, RecipeFigure},
+        units::Equivalency,
+    };
+    let relation = Equivalency::spectral();
+    let x = NumericValues::new("time", [0., 1.]);
+    let y = NumericValues::new("wavelength", [500., 600.]);
+    let observed = Plot::line(x.clone(), y.clone()).y_unit("nm")?;
+    assert!(observed.clone().y_target_unit("Hz").is_err());
+    let display = observed
+        .clone()
+        .y_limits(400., 800.)
+        .y_ticks(vec![
+            (500., lichtung_plot::Text::from("green")),
+            (600., lichtung_plot::Text::from("orange")),
+        ])
+        .y_target_unit_with("Hz", relation)?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("spectral.toml");
+    display.get_recipe()?.write(&path)?;
+    let RecipeFigure::Line(rebuilt) = Recipe::read(&path)?.build_with([("x", &x), ("y", &y)])?
+    else {
+        panic!("expected line")
+    };
+    assert_eq!(rebuilt.get_y_equivalency(), Some(relation));
+    let output = rebuilt.render()?;
+    let expected = Some((374_740_572_500_000., 749_481_145_000_000.));
+    assert_eq!(measured_panel(&output)?.y_physical_limits(), expected);
+    let frequency_window = rebuilt
+        .clone()
+        .y_limits(374_740_572_500_000., 749_481_145_000_000.)
+        .clear_y_target_unit()?;
+    frequency_window.get_recipe()?.write(&path)?;
+    let RecipeFigure::Line(reloaded) = Recipe::read(&path)?.build_with([("x", &x), ("y", &y)])?
+    else {
+        panic!("expected line")
+    };
+    assert_eq!(reloaded.get_y_equivalency(), None);
+    assert_eq!(
+        measured_panel(&reloaded.render()?)?.y_physical_limits(),
+        Some((400., 800.))
+    );
+    let restored = rebuilt.clear_y_target_unit()?;
+    assert_eq!(restored.get_y_equivalency(), None);
+    assert_eq!(
+        measured_panel(&restored.render()?)?.y_physical_limits(),
+        Some((400., 800.))
+    );
+    let snapshot = y.unit("nm")?.converted_with("Hz", relation)?;
+    assert_eq!(snapshot.get(0), Some(Some(599_584_916_000_000.)));
+    assert!(distance([0., 500.])
+        .y_unit("nm")?
+        .y_target_unit_with("Hz", relation)?
+        .render()
+        .is_err());
+    assert!(observed.y_target_unit_with("s", relation).is_err());
     Ok(())
 }
