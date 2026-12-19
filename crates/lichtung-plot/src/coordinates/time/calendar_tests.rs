@@ -1,0 +1,241 @@
+use super::*;
+
+fn utc(value: &str) -> i128 {
+    i128::from(
+        value
+            .parse::<chrono::DateTime<chrono::Utc>>()
+            .unwrap()
+            .timestamp(),
+    ) * NS_PER_SEC
+}
+
+fn positions(zone: &str, start: &str, end: &str, ticks: &TimeTicks) -> Result<Vec<i128>> {
+    let axis = PreparedTemporalAxis::new(
+        TemporalKind::Instant,
+        None,
+        Some((utc(start), utc(end))),
+        Some(TimeZone::iana(zone)?),
+        None,
+    )?;
+    Ok(axis.fixed_positions(Some(ticks))?.unwrap())
+}
+
+#[test]
+fn calendar_second_fold_and_crossing_windows() -> Result<()> {
+    let ticks = TimeTicks::calendar(CalendarUnit::Minute).step(15)?;
+    for (zone, lo, hi, count) in [
+        (
+            "America/New_York",
+            "2024-11-03T06:00:00Z",
+            "2024-11-03T06:45:00Z",
+            4,
+        ),
+        (
+            "America/New_York",
+            "2024-11-03T05:45:00Z",
+            "2024-11-03T06:15:00Z",
+            3,
+        ),
+        (
+            "America/New_York",
+            "2024-11-03T05:00:00Z",
+            "2024-11-03T07:00:00Z",
+            9,
+        ),
+        (
+            "Australia/Lord_Howe",
+            "2024-04-06T15:00:00Z",
+            "2024-04-06T15:15:00Z",
+            2,
+        ),
+        (
+            "Australia/Lord_Howe",
+            "2024-04-06T14:45:00Z",
+            "2024-04-06T15:15:00Z",
+            3,
+        ),
+    ] {
+        let actual = positions(zone, lo, hi, &ticks)?;
+        assert_eq!(
+            actual,
+            (0..count)
+                .map(|i| utc(lo) + i * 15 * NS_PER_MIN)
+                .collect::<Vec<_>>(),
+            "{zone} {lo}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn calendar_apia_skipped_day_does_not_consume_capacity() -> Result<()> {
+    let lo = "2011-12-29T10:00:00Z";
+    let hi = "2011-12-31T09:59:00Z";
+    let ticks = positions(
+        "Pacific/Apia",
+        lo,
+        hi,
+        &TimeTicks::calendar(CalendarUnit::Minute),
+    )?;
+    assert_eq!(ticks.len(), 2880);
+    assert_eq!(ticks.last(), Some(&utc(hi)));
+    assert!(ticks.windows(2).all(|pair| pair[1] - pair[0] == NS_PER_MIN));
+    Ok(())
+}
+
+#[test]
+fn calendar_midnight_gap_uses_real_start_of_day() -> Result<()> {
+    for (zone, start, end, first) in [
+        (
+            "Asia/Kathmandu",
+            "1985-12-31T18:00:00Z",
+            "1985-12-31T21:00:00Z",
+            "1985-12-31T18:30:00Z",
+        ),
+        (
+            "Antarctica/Casey",
+            "2016-10-21T15:00:00Z",
+            "2016-10-21T17:00:00Z",
+            "2016-10-21T16:00:00Z",
+        ),
+    ] {
+        assert_eq!(
+            positions(zone, start, end, &TimeTicks::calendar(CalendarUnit::Day))?,
+            [utc(first)],
+            "{zone}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn calendar_capacity_counts_only_unique_in_window_instants() -> Result<()> {
+    let lo = utc("2011-12-29T10:00:00Z");
+    let zone = TimeZone::iana("Pacific/Apia")?;
+    let generate = |minutes: i128| {
+        calendar_positions(
+            TemporalKind::Instant,
+            lo,
+            lo + minutes * NS_PER_MIN,
+            CalendarUnit::Minute,
+            1,
+            Some(&zone),
+        )
+    };
+    assert_eq!(generate(4095)?.len(), MAX_GENERATED_TIME_TICKS);
+    assert!(generate(4096).unwrap_err().to_string().contains("4096"));
+    let ny = TimeZone::iana("America/New_York")?;
+    let lo = utc("2024-11-03T05:00:00Z");
+    let hi = utc("2024-11-03T06:00:00Z");
+    let ticks = calendar_positions(
+        TemporalKind::Instant,
+        lo + 1,
+        hi - 1,
+        CalendarUnit::Minute,
+        15,
+        Some(&ny),
+    )?;
+    assert_eq!(
+        ticks,
+        [
+            lo + 15 * NS_PER_MIN,
+            lo + 30 * NS_PER_MIN,
+            lo + 45 * NS_PER_MIN
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn calendar_generated_values_retain_both_offsets_and_folds() -> Result<()> {
+    let ny = TimeZone::iana("America/New_York")?;
+    let lo = utc("2024-11-03T05:00:00Z");
+    let hi = utc("2024-11-03T06:00:00Z");
+    let axis = PreparedTemporalAxis::new(
+        TemporalKind::Instant,
+        None,
+        Some((lo, hi)),
+        Some(ny.clone()),
+        None,
+    )?;
+    let policy = TimeTicks::calendar(CalendarUnit::Hour).format(TimeFormat::concise());
+    let ticks = axis.fixed_positions(Some(&policy))?.unwrap();
+    assert_eq!(ticks, [lo, hi]);
+    let values = axis.maybe_axis_values(&ticks, Some(&policy), true)?;
+    for (value, expected, offset, fold) in
+        [(&values[0], lo, -14_400, 0), (&values[1], hi, -18_000, 1)]
+    {
+        let instant = value.as_instant().unwrap();
+        assert_eq!(instant.unix_ns(), expected);
+        assert_eq!(instant.zone(), Some(&ny));
+        assert_eq!(instant.offset_seconds(), Some(offset));
+        assert_eq!(instant.fold(), Some(fold));
+    }
+    Ok(())
+}
+
+#[test]
+fn calendar_interrupt_propagates_from_fixed_and_automatic_walks() -> Result<()> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let lo = utc("2024-11-03T05:00:00Z");
+    let hi = utc("2024-11-03T06:00:00Z");
+    let zone = TimeZone::iana("America/New_York")?;
+    for automatic in [false, true] {
+        let calls = AtomicUsize::new(0);
+        let options =
+            crate::operation::OperationOptions::default().with_interrupt_check(move |_| {
+                if calls.fetch_add(1, Ordering::Relaxed) == 2 {
+                    return Err(Error::Cancelled);
+                }
+                Ok(())
+            });
+        let result = crate::operation::run(&options, || {
+            if automatic {
+                automatic_positions(TemporalKind::Instant, lo, hi, Some(&zone), 4)
+            } else {
+                calendar_positions(
+                    TemporalKind::Instant,
+                    lo,
+                    hi,
+                    CalendarUnit::Minute,
+                    1,
+                    Some(&zone),
+                )
+            }
+        });
+        assert!(matches!(result, Err(Error::Cancelled)));
+    }
+    Ok(())
+}
+
+#[test]
+fn calendar_large_steps_at_date_limits_and_irregular_clock_phase() -> Result<()> {
+    for year in [i32::MIN, i32::MAX] {
+        let lo = i128::from(Date::new(year, 1, 1)?.days_since_epoch());
+        let hi = i128::from(Date::new(year, 12, 31)?.days_since_epoch());
+        for unit in [
+            CalendarUnit::Year,
+            CalendarUnit::Quarter,
+            CalendarUnit::Month,
+        ] {
+            let ticks = calendar_positions(TemporalKind::Date, lo, hi, unit, 1, None)?;
+            assert_eq!(ticks.first(), Some(&lo));
+            assert!(
+                calendar_positions(TemporalKind::Date, lo, hi, unit, u32::MAX, None)?.len() <= 1
+            );
+        }
+    }
+    let zone = TimeZone::fixed_offset(30)?;
+    assert_eq!(
+        calendar_positions(
+            TemporalKind::Instant,
+            0,
+            15 * NS_PER_SEC,
+            CalendarUnit::Second,
+            7,
+            Some(&zone)
+        )?,
+        [0, 7 * NS_PER_SEC, 14 * NS_PER_SEC]
+    );
+    Ok(())
+}

@@ -3,16 +3,17 @@
 use std::fmt;
 use std::sync::Arc;
 
-use chrono::{Duration as ChronoDuration, NaiveDate, NaiveDateTime, NaiveTime};
-
 use crate::coordinates::{AxisRef, TickGeneration};
-use crate::data::{
-    AxisValueType, Date, Duration, DurationUnit, LocalTimestamp, TimeZone, Timestamp,
-};
+use crate::data::{AxisValueType, Date, Duration, DurationUnit, TimeZone, Timestamp};
 use crate::formatting::NumericOwner;
 use crate::{Error, Result};
 
+mod calendar;
+#[cfg(test)]
+mod calendar_tests;
 mod concise;
+
+use calendar::calendar_positions;
 
 pub use concise::TimeGranularity;
 use concise::{
@@ -2319,230 +2320,6 @@ fn elapsed_positions(kind: TemporalKind, lo: i128, hi: i128, step_ns: i128) -> R
 
 #[expect(
     clippy::too_many_lines,
-    reason = "single calendar tick walker across date and zone-aware instant units"
-)]
-fn calendar_positions(
-    kind: TemporalKind,
-    lo: i128,
-    hi: i128,
-    unit: CalendarUnit,
-    step: u32,
-    zone: Option<&TimeZone>,
-) -> Result<Vec<i128>> {
-    let step_i32 = i32::try_from(step)
-        .map_err(|_| Error::Data("calendar tick step exceeds signed 32-bit range".into()))?;
-    match kind {
-        TemporalKind::Date => {
-            let lo_days = i64::try_from(lo)
-                .map_err(|_| Error::Data("date lower bound exceeds day range".into()))?;
-            let hi_days = i64::try_from(hi)
-                .map_err(|_| Error::Data("date upper bound exceeds day range".into()))?;
-            let start = Date::from_days_since_epoch(lo_days)?;
-            let mut cur = align_date(start, unit, step_i32)?;
-            let mut out = Vec::new();
-            while cur.days_since_epoch() <= hi_days {
-                let d = cur.days_since_epoch();
-                if d >= lo_days {
-                    if out.len() >= MAX_GENERATED_TIME_TICKS {
-                        return Err(Error::Data(
-                            "calendar tick step produces too many ticks for the axis window".into(),
-                        ));
-                    }
-                    out.push(i128::from(d));
-                }
-                cur = advance_date(cur, unit, step_i32)?;
-            }
-            Ok(out)
-        }
-        TemporalKind::Instant => {
-            let tz = zone.cloned().unwrap_or_else(TimeZone::utc);
-            match unit {
-                CalendarUnit::Second => {
-                    elapsed_positions(kind, lo, hi, i128::from(step) * NS_PER_SEC)
-                }
-                CalendarUnit::Minute => {
-                    let start_ts = Timestamp::from_unix_ns(lo)?;
-                    let (local, _, _) = tz.to_local(&start_ts)?;
-                    let base_date = local.date().to_naive_date()?;
-                    let aligned_min = (u32::from(local.minute()) / step) * step;
-                    let mut cur = NaiveDateTime::new(
-                        base_date,
-                        NaiveTime::from_hms_opt(u32::from(local.hour()), aligned_min.min(59), 0)
-                            .expect("valid minute"),
-                    );
-                    let mut out = Vec::new();
-                    let delta = ChronoDuration::minutes(i64::from(step));
-                    for _ in 0..(MAX_GENERATED_TIME_TICKS + 120) {
-                        let local_ts = LocalTimestamp::from_naive(cur)?;
-                        if let Ok(ts) = tz.resolve_local(local_ts, Some(0)) {
-                            let ns = ts.unix_ns();
-                            if ns > hi {
-                                break;
-                            }
-                            if ns >= lo && out.last().copied() != Some(ns) {
-                                if out.len() >= MAX_GENERATED_TIME_TICKS {
-                                    return Err(Error::Data(
-                                        "calendar minute ticks exceed limit for window".into(),
-                                    ));
-                                }
-                                out.push(ns);
-                            }
-                        }
-                        cur += delta;
-                    }
-                    Ok(out)
-                }
-                CalendarUnit::Hour => {
-                    // Step in wall-clock / UTC hours respecting DST transitions when fixed offset or IANA.
-                    let start_ts = Timestamp::from_unix_ns(lo)?;
-                    let (local, _, _) = tz.to_local(&start_ts)?;
-                    let base_date = local.date().to_naive_date()?;
-                    let aligned_hour = (u32::from(local.hour()) / step) * step;
-                    let mut cur = NaiveDateTime::new(
-                        base_date,
-                        NaiveTime::from_hms_opt(aligned_hour.min(23), 0, 0).expect("valid hour"),
-                    );
-                    let mut out = Vec::new();
-                    let delta = ChronoDuration::hours(i64::from(step));
-                    // Walk at most MAX_GENERATED_TIME_TICKS + 48 wall-clock steps.
-                    for _ in 0..(MAX_GENERATED_TIME_TICKS + 48) {
-                        let local_ts = LocalTimestamp::from_naive(cur)?;
-                        // During DST fall-back, emit the first (fold 0) occurrence; skip spring-forward gaps.
-                        if let Ok(ts) = tz.resolve_local(local_ts, Some(0)) {
-                            let ns = ts.unix_ns();
-                            if ns > hi {
-                                break;
-                            }
-                            if ns >= lo && out.last().copied() != Some(ns) {
-                                if out.len() >= MAX_GENERATED_TIME_TICKS {
-                                    return Err(Error::Data(
-                                        "calendar hour ticks exceed limit for window".into(),
-                                    ));
-                                }
-                                out.push(ns);
-                            }
-                        }
-                        cur += delta;
-                    }
-                    Ok(out)
-                }
-                CalendarUnit::Day
-                | CalendarUnit::Week
-                | CalendarUnit::Month
-                | CalendarUnit::Quarter
-                | CalendarUnit::Year => {
-                    let start_ts = Timestamp::from_unix_ns(lo)?;
-                    let (local, _, _) = tz.to_local(&start_ts)?;
-                    let mut cur = align_date(local.date(), unit, step_i32)?;
-                    let mut out = Vec::new();
-                    for _ in 0..(MAX_GENERATED_TIME_TICKS + 8) {
-                        let midnight = LocalTimestamp::new(cur, 0, 0, 0, 0)?;
-                        let resolved = tz.resolve_local(midnight, Some(0)).or_else(|_| {
-                            // Some zones spring forward at 00:00 -> advance 1 hour to 01:00.
-                            tz.resolve_local(LocalTimestamp::new(cur, 1, 0, 0, 0)?, Some(0))
-                        });
-                        if let Ok(ts) = resolved {
-                            let ns = ts.unix_ns();
-                            if ns > hi {
-                                break;
-                            }
-                            if ns >= lo {
-                                if out.len() >= MAX_GENERATED_TIME_TICKS {
-                                    return Err(Error::Data(
-                                        "calendar ticks exceed limit for window".into(),
-                                    ));
-                                }
-                                out.push(ns);
-                            }
-                        }
-                        cur = advance_date(cur, unit, step_i32)?;
-                    }
-                    Ok(out)
-                }
-            }
-        }
-        TemporalKind::Duration => Err(Error::Data(
-            "calendar stepping is not valid on a duration axis".into(),
-        )),
-    }
-}
-
-fn align_date(date: Date, unit: CalendarUnit, step: i32) -> Result<Date> {
-    match unit {
-        CalendarUnit::Year => {
-            let y = date.year().div_euclid(step) * step;
-            Date::new(y, 1, 1)
-        }
-        CalendarUnit::Quarter => {
-            let q = (i32::from(date.month()) - 1) / 3;
-            let total_q = date.year() * 4 + q;
-            let aligned = total_q.div_euclid(step) * step;
-            let y = aligned.div_euclid(4);
-            let m = u8::try_from(aligned.rem_euclid(4) * 3 + 1)
-                .expect("quarter start month is in 1..=10");
-            Date::new(y, m, 1)
-        }
-        CalendarUnit::Month => {
-            let total_m = date.year() * 12 + (i32::from(date.month()) - 1);
-            let aligned = total_m.div_euclid(step) * step;
-            let y = aligned.div_euclid(12);
-            let m = u8::try_from(aligned.rem_euclid(12) + 1).expect("calendar month is in 1..=12");
-            Date::new(y, m, 1)
-        }
-        CalendarUnit::Week => {
-            // Monday-aligned: 1970-01-01 was Thursday (offset +3 from Monday 1969-12-29).
-            let days = date.days_since_epoch();
-            let monday_offset = (days + 3).rem_euclid(7);
-            Date::from_days_since_epoch(days - monday_offset)
-        }
-        CalendarUnit::Day => {
-            let days = date.days_since_epoch();
-            let step64 = i64::from(step);
-            Date::from_days_since_epoch(days.div_euclid(step64) * step64)
-        }
-        CalendarUnit::Hour | CalendarUnit::Minute | CalendarUnit::Second => {
-            Err(Error::Data("sub-day calendar unit invalid for date".into()))
-        }
-    }
-}
-
-fn advance_date(date: Date, unit: CalendarUnit, step: i32) -> Result<Date> {
-    match unit {
-        CalendarUnit::Year => {
-            let y = date
-                .year()
-                .checked_add(step)
-                .ok_or_else(|| Error::Data("calendar year overflow".into()))?;
-            Date::new(y, 1, 1)
-        }
-        CalendarUnit::Quarter => advance_months(date, step.saturating_mul(3)),
-        CalendarUnit::Month => advance_months(date, step),
-        CalendarUnit::Week => Date::from_days_since_epoch(
-            date.days_since_epoch()
-                .checked_add(i64::from(step) * 7)
-                .ok_or_else(|| Error::Data("calendar week overflow".into()))?,
-        ),
-        CalendarUnit::Day => Date::from_days_since_epoch(
-            date.days_since_epoch()
-                .checked_add(i64::from(step))
-                .ok_or_else(|| Error::Data("calendar day overflow".into()))?,
-        ),
-        CalendarUnit::Hour | CalendarUnit::Minute | CalendarUnit::Second => {
-            Err(Error::Data("sub-day calendar unit invalid for date".into()))
-        }
-    }
-}
-
-fn advance_months(date: Date, months: i32) -> Result<Date> {
-    let total = i64::from(date.year()) * 12 + i64::from(date.month() - 1) + i64::from(months);
-    let y = i32::try_from(total.div_euclid(12))
-        .map_err(|_| Error::Data("calendar year overflow".into()))?;
-    let m = u8::try_from(total.rem_euclid(12) + 1).expect("calendar month is in 1..=12");
-    Date::new(y, m, 1)
-}
-
-#[expect(
-    clippy::too_many_lines,
     reason = "single automatic temporal step table covering dates, instants and durations"
 )]
 fn automatic_positions(
@@ -2640,10 +2417,9 @@ fn automatic_positions(
             let approx = (span / target_i).max(1);
             for &(unit, step, est) in candidates {
                 if est >= approx {
-                    if let Ok(ticks) = calendar_positions(kind, lo, hi, unit, step, zone) {
-                        if ticks.len() >= 2 {
-                            return Ok(ticks);
-                        }
+                    let ticks = calendar_positions(kind, lo, hi, unit, step, zone)?;
+                    if ticks.len() >= 2 {
+                        return Ok(ticks);
                     }
                 }
             }
@@ -2956,12 +2732,10 @@ fn format_duration_auto(raw: i128, span: i128, hint: Option<DurationUnit>) -> St
     }
 }
 
-/// Suppress unused import warnings when compiling without extra date helpers.
-const _: fn() -> Option<NaiveDate> = || NaiveDate::from_ymd_opt(1970, 1, 1);
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::LocalTimestamp;
 
     #[test]
     fn date_hinnant_round_trips_negative_leap_and_epoch() {

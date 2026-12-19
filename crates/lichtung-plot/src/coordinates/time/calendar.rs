@@ -1,0 +1,222 @@
+//! Calendar lattices are in wall time. The limit and final order are in exact axis units.
+
+use std::collections::BTreeSet;
+
+use chrono::{DateTime, LocalResult, NaiveDateTime, Offset, TimeZone as _, Utc};
+
+use super::{CalendarUnit, TemporalKind, MAX_GENERATED_TIME_TICKS, NS_PER_SEC};
+use crate::data::{Date, ResolvedZone, TimeZone};
+use crate::{operation, Error, Result};
+
+const DAY: i64 = 86_400;
+
+struct Positions {
+    lo: i128,
+    hi: i128,
+    values: BTreeSet<i128>,
+}
+
+impl Positions {
+    fn insert(&mut self, value: i128) -> Result<()> {
+        if (self.lo..=self.hi).contains(&value)
+            && self.values.insert(value)
+            && self.values.len() > MAX_GENERATED_TIME_TICKS
+        {
+            return Err(Error::Data(
+                format!("calendar tick step exceeds limit of {MAX_GENERATED_TIME_TICKS} ticks for the axis window").into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn calendar_positions(
+    kind: TemporalKind,
+    lo: i128,
+    hi: i128,
+    unit: CalendarUnit,
+    step: u32,
+    zone: Option<&TimeZone>,
+) -> Result<Vec<i128>> {
+    let mut out = Positions {
+        lo,
+        hi,
+        values: BTreeSet::new(),
+    };
+    let step = i64::from(step);
+    match kind {
+        TemporalKind::Date => {
+            let lo = day_number(lo)?;
+            visit_dates(lo, day_number(hi)?, lo, unit, step, |day| {
+                out.insert(i128::from(day))
+            })?;
+        }
+        TemporalKind::Instant => {
+            let zone = zone.unwrap_or(&TimeZone::utc()).resolve_zone()?;
+            visit_instants(&mut out, zone, unit, step)?;
+        }
+        TemporalKind::Duration => {
+            return Err(Error::Data(
+                "calendar stepping is not valid on a duration axis".into(),
+            ))
+        }
+    }
+    Ok(out.values.into_iter().collect())
+}
+
+fn day_number(raw: i128) -> Result<i64> {
+    i64::try_from(raw).map_err(|_| Error::Data("date bound exceeds day range".into()))
+}
+
+// All indices are i64: even the full i32 year range fits in days and months.
+// Start inside the bounds, so a large step never requires an out-of-range Date.
+fn visit_dates(
+    lo: i64,
+    hi: i64,
+    anchor: i64,
+    unit: CalendarUnit,
+    step: i64,
+    mut visit: impl FnMut(i64) -> Result<()>,
+) -> Result<()> {
+    let month = |day| -> Result<i64> {
+        let date = Date::from_days_since_epoch(day)?;
+        Ok(i64::from(date.year()) * 12 + i64::from(date.month() - 1))
+    };
+    let (start, end, phase, stride) = match unit {
+        CalendarUnit::Year => (month(lo)?, month(hi)?, 0, step * 12),
+        CalendarUnit::Quarter => (month(lo)?, month(hi)?, 0, step * 3),
+        CalendarUnit::Month => (month(lo)?, month(hi)?, 0, step),
+        // Preserve the Monday of the window's opening week as the first week.
+        CalendarUnit::Week => (lo, hi, anchor - (anchor + 3).rem_euclid(7), step * 7),
+        CalendarUnit::Day => (lo, hi, 0, step),
+        _ => return Err(Error::Data("sub-day calendar unit invalid for date".into())),
+    };
+    let mut index = start + (phase - start).rem_euclid(stride);
+    while index <= end {
+        operation::checkpoint()?;
+        let day = match unit {
+            CalendarUnit::Week | CalendarUnit::Day => index,
+            _ => {
+                let year = i32::try_from(index.div_euclid(12))
+                    .map_err(|_| Error::Data("calendar year overflow".into()))?;
+                let month = u8::try_from(index.rem_euclid(12) + 1).expect("month fits in u8");
+                Date::new(year, month, 1)?.days_since_epoch()
+            }
+        };
+        if day >= lo {
+            visit(day)?;
+        }
+        index += stride;
+    }
+    Ok(())
+}
+
+fn wall_time(seconds: i64) -> Result<NaiveDateTime> {
+    DateTime::<Utc>::from_timestamp(seconds, 0)
+        .map(|dt| dt.naive_utc())
+        .ok_or_else(|| Error::Data("calendar tick exceeds timezone conversion range".into()))
+}
+
+// A rollback can place the lowest wall time *after* the lower endpoint, or
+// the highest *before* the upper endpoint. Include the whole repeated interval
+// at either edge, even when the local endpoints are in descending order.
+fn local_endpoint(zone: ResolvedZone, ns: i128, lower: bool) -> Result<(i64, i64)> {
+    let utc = i64::try_from(ns.div_euclid(NS_PER_SEC))
+        .map_err(|_| Error::Data("calendar tick exceeds timestamp range".into()))?;
+    let utc_time = wall_time(utc)?;
+    let tz = match zone {
+        ResolvedZone::Fixed(offset) => {
+            let local = utc + i64::from(offset.local_minus_utc());
+            return Ok((local, local));
+        }
+        ResolvedZone::Iana(tz) => tz,
+    };
+    let offset = tz.offset_from_utc_datetime(&utc_time).fix();
+    let local = utc + i64::from(offset.local_minus_utc());
+    let wall = wall_time(local)?;
+    let bound = match tz.from_local_datetime(&wall) {
+        LocalResult::Ambiguous(early, late) => {
+            let other = if lower { late } else { early };
+            local + (utc - other.timestamp())
+        }
+        _ => local,
+    };
+    Ok((local, bound))
+}
+
+fn visit_instants(
+    out: &mut Positions,
+    zone: ResolvedZone,
+    unit: CalendarUnit,
+    step: i64,
+) -> Result<()> {
+    let (anchor, lo) = local_endpoint(zone, out.lo, true)?;
+    let (_, hi) = local_endpoint(zone, out.hi, false)?;
+    let (phase, stride) = match unit {
+        // Keep the existing UTC epoch phase in the opening offset.
+        CalendarUnit::Second => (
+            anchor - i64::try_from(out.lo.div_euclid(NS_PER_SEC)).expect("checked endpoint"),
+            step,
+        ),
+        CalendarUnit::Minute => (anchor.div_euclid(3600) * 3600, step * 60),
+        CalendarUnit::Hour => (anchor.div_euclid(DAY) * DAY, step * 3600),
+        _ => {
+            return visit_dates(
+                lo.div_euclid(DAY),
+                hi.div_euclid(DAY),
+                anchor.div_euclid(DAY),
+                unit,
+                step,
+                |day| resolve(out, zone, day * DAY, true).map(|_| ()),
+            );
+        }
+    };
+    let mut cur = lo + (phase - lo).rem_euclid(stride);
+    while cur <= hi {
+        operation::checkpoint()?;
+        if let Some(end) = resolve(out, zone, cur, false)? {
+            // Jump across the whole gap while retaining the original phase.
+            cur = end + (phase - end).rem_euclid(stride);
+        } else {
+            cur += stride;
+        }
+    }
+    Ok(())
+}
+
+// Return the first valid wall second after a gap, if one was encountered.
+fn resolve(
+    out: &mut Positions,
+    zone: ResolvedZone,
+    seconds: i64,
+    midnight: bool,
+) -> Result<Option<i64>> {
+    let mut emit = |utc: i64| out.insert(i128::from(utc) * NS_PER_SEC);
+    match zone {
+        ResolvedZone::Fixed(offset) => emit(seconds - i64::from(offset.local_minus_utc()))?,
+        ResolvedZone::Iana(tz) => {
+            let wall = wall_time(seconds)?;
+            match tz.from_local_datetime(&wall) {
+                LocalResult::Single(dt) => emit(dt.timestamp())?,
+                LocalResult::Ambiguous(early, late) => {
+                    emit(early.timestamp())?;
+                    emit(late.timestamp())?;
+                }
+                LocalResult::None => {
+                    let end = chrono_tz::GapInfo::new(&wall, &tz)
+                        .and_then(|gap| gap.end)
+                        .ok_or_else(|| {
+                            Error::Data(
+                                format!("cannot resolve calendar tick {wall} in {tz}").into(),
+                            )
+                        })?;
+                    if midnight && end.date_naive() == wall.date() {
+                        emit(end.timestamp())?;
+                    }
+                    return Ok(Some(end.naive_local().and_utc().timestamp()));
+                }
+            }
+        }
+    }
+    Ok(None)
+}
