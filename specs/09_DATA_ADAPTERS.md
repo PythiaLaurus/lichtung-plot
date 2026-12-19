@@ -2689,6 +2689,14 @@ grid cell, rect, Placement or definition. The declaration retains
 on the use site. Style matches ordered element roles and retains the
 receiver's data, projection, geometry and text.
 
+For a primary snapshot, `layer.kind="scientific"` carries the selected
+family and its inputs under `layer.plot`. Its own projection seeds the
+panel; a Placement can still name a provider. Sibling attachments are
+excluded. An `element.layer` of this kind draws only the `labels_at`
+collection on its original anchors. An independently placeable PointLayer
+uses the point declaration installed by the native snapshot conversion.
+Routed point layers and BarPointLayer still require their parent geometry.
+
 Canvas Style matches the actual `element.role` at each ordered group child.
 It transfers paint, compositing and text appearance, preserving the receiving
 geometry, local transforms, clips, text content, row selections, responsive

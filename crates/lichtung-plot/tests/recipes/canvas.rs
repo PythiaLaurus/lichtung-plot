@@ -1128,3 +1128,77 @@ fn scientific_roots_rebind_and_style_without_changing_receiver_rows() -> lichtun
     }
     Ok(())
 }
+
+#[test]
+fn primary_and_point_snapshots_rebind_only_the_selected_declarations() -> lichtung_plot::Result<()>
+{
+    use lichtung_plot::{
+        data::SourceRows,
+        elements::{ElementQuery, ElementRole, LayerSlot, PointLayer},
+        output::Format,
+        recipe::Bindings,
+    };
+    let make = |x: &NumericValues,
+                y: &NumericValues,
+                ids: SourceRows,
+                radius: u32|
+     -> lichtung_plot::Result<Canvas> {
+        let plot = Plot::line(x.clone(), y.clone())
+            .x_scale(lichtung_plot::coordinates::AxisScale::Log10)
+            .source_rows(ids)
+            .point_layer(PointLayer::new(x.clone(), y.clone()).radius(radius)?);
+        let primary = plot.read_element(&plot.element_ref(LayerSlot::Primary)?)?;
+        let points = plot.read_element(&plot.element_ref(LayerSlot::Added(0))?)?;
+        Canvas::grid(1, 1)?.panel(0, 0, primary)?.panel_placement((
+            "points",
+            Placement::boxed(points, (10., 10., 300., 200.))?
+                .projection_from(lichtung_plot::layout::PanelPath::from((0, 0))),
+        ))
+    };
+    let x = NumericValues::new("x", [1., 2., 3.]);
+    let y = NumericValues::new("y", [2., 4., 3.]);
+    let original = make(&x, &y, SourceRows::new([11, 21, 31])?, 7)?;
+    let full = original.get_recipe()?;
+    let xx = NumericValues::new("x", [1., 10., 100., 1000.]);
+    let yy = NumericValues::new("y", [4., 2., 8., 9.]);
+    let rows = SourceRows::new([1, 99, 8, 10])?;
+    let mut inputs = Bindings::new();
+    for binding in full.bindings() {
+        let role = binding.requirements()[0].role();
+        inputs = match role.rsplit('.').next().unwrap() {
+            "x" => inputs.bind(binding.name(), &xx)?,
+            "y" => inputs.bind(binding.name(), &yy)?,
+            "source_rows" => inputs.bind(binding.name(), rows.clone())?,
+            _ => panic!("unexpected binding {role}"),
+        };
+    }
+    let RecipeFigure::Canvas(rebuilt) = full.build_with(&inputs)? else {
+        panic!("Canvas")
+    };
+    let root = rebuilt.element_ref(ElementQuery::root().panel((0, 0).into()))?;
+    let line = rebuilt.element_ref(ElementQuery::children(&root).role(ElementRole::Line))?;
+    rebuilt.element_info(&line.row_id(99))?;
+    let expected = make(&xx, &yy, rows.clone(), 7)?.encode(Format::svg())?;
+    assert_eq!(rebuilt.encode(Format::svg())?, expected);
+    let points = rebuilt.element_ref(ElementQuery::root().panel("points".into()))?;
+    let point = rebuilt.element_ref(ElementQuery::children(&points))?;
+    let changed = rebuilt.edit_elements(
+        [point.row_slot(2)],
+        lichtung_plot::elements::ElementEdit::point_size(14.)?,
+    )?;
+    let RecipeFigure::Canvas(recaptured) = changed.get_recipe()?.build_with(&inputs)? else {
+        panic!("Canvas")
+    };
+    let edited = changed.encode(Format::svg())?;
+    assert_ne!(edited, expected);
+    assert_eq!(recaptured.encode(Format::svg())?, edited);
+    for style in [
+        original.get_recipe_with_scope(CanvasRecipeScope::Style)?,
+        full.style()?,
+    ] {
+        assert!(style.bindings().is_empty());
+        let styled = make(&xx, &yy, rows.clone(), 2)?.apply_style(&style)?;
+        assert_eq!(styled.encode(Format::svg())?, expected);
+    }
+    Ok(())
+}

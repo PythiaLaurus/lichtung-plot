@@ -177,3 +177,61 @@ fn theme_label_leader_roundtrips_both_roles_and_slots() -> Result<()> {
     assert_eq!(styled.get_theme(), Some(&custom));
     Ok(())
 }
+
+#[test]
+fn detached_labels_rebind_their_anchors_without_reintroducing_points() -> Result<()> {
+    use lichtung_plot::{
+        elements::{ElementQuery, ElementRole},
+        output::Format,
+        recipe::CanvasRecipeScope,
+        Canvas, CategoryValues,
+    };
+    let make = |labels: [&str; 2]| -> Result<Canvas> {
+        let plot = Plot::scatter(
+            NumericValues::new("x", [1., 2.]),
+            NumericValues::new("y", [2., 1.]),
+        )
+        .labels_at(labels, PointLabels::default())?;
+        let root = plot.element_ref(ElementQuery::root())?;
+        let child = plot.element_ref(ElementQuery::children(&root).role(ElementRole::DataLabel))?;
+        Canvas::grid(1, 1)?.panel(0, 0, plot.read_element(&child)?)
+    };
+    let original = make(["first", "second"])?;
+    let full = original.get_recipe()?;
+    let mut inputs = Bindings::new();
+    for binding in full.bindings() {
+        let role = binding.requirements()[0].role();
+        inputs = match role.rsplit('.').next().unwrap() {
+            "x" => inputs.bind(binding.name(), NumericValues::new("x", [1., 2.]))?,
+            "y" => inputs.bind(binding.name(), NumericValues::new("y", [2., 1.]))?,
+            "values" => inputs.bind(
+                binding.name(),
+                CategoryValues::new("labels", ["new", "values"])?,
+            )?,
+            _ => panic!("unexpected binding {role}"),
+        };
+    }
+    let RecipeFigure::Canvas(page) = full.build_with(&inputs)? else {
+        panic!("Canvas")
+    };
+    assert!(page
+        .elements(ElementQuery::root().role(ElementRole::Point))?
+        .is_empty());
+    let label = page.element_ref(ElementQuery::root().role(ElementRole::DataLabel))?;
+    assert!(page.read_element(&label)?.get_element().is_some());
+    let receiver = make(["new", "values"])?;
+    let svg = Format::svg().preserve_text(true);
+    let expected = receiver.encode(svg.clone())?;
+    assert_eq!(page.encode(svg.clone())?, expected);
+    for style in [
+        original.get_recipe_with_scope(CanvasRecipeScope::Style)?,
+        full.style()?,
+    ] {
+        assert_eq!(
+            receiver.clone().apply_style(&style)?.encode(svg.clone())?,
+            expected
+        );
+    }
+    page.get_recipe()?.build_with(&inputs)?;
+    Ok(())
+}
