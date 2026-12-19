@@ -15,6 +15,21 @@ fn axis_name(side: usize) -> &'static str {
     ["x", "y"][side]
 }
 
+fn include_extent(
+    domain: &mut (f64, f64),
+    from: &Unit,
+    to: &Unit,
+    (lo, hi): (f64, f64),
+) -> Result<()> {
+    if lo <= hi {
+        let converter = from.converter_to(to)?;
+        let (lo, hi) = converter.convert_interval((lo, hi))?;
+        domain.0 = domain.0.min(lo);
+        domain.1 = domain.1.max(hi);
+    }
+    Ok(())
+}
+
 fn primary(axis: Option<&AxisRef>) -> bool {
     !matches!(axis, Some(AxisRef::Secondary { .. }))
 }
@@ -54,17 +69,28 @@ impl PlotDescription {
         side: usize,
         mut visit: impl FnMut(Option<&'a Unit>, &'a NumericValues) -> Result<()>,
     ) -> Result<()> {
+        self.visit_axis_inputs(side, |source, column| {
+            if let Some(variables) = column.variable_units() {
+                for field in variables.columns() {
+                    visit(field.get_unit().or(source), field)?;
+                }
+                Ok(())
+            } else {
+                visit(source, column)
+            }
+        })
+    }
+
+    fn visit_axis_inputs<'a>(
+        &'a self,
+        side: usize,
+        mut visit: impl FnMut(Option<&'a Unit>, &'a NumericValues) -> Result<()>,
+    ) -> Result<()> {
         let host = self.source_unit(side);
         for plot in std::iter::once(self).chain(self.measured_layers(side)) {
             let source = plot.source_unit(side).or(host);
             if let Some(column) = plot.measurement(side) {
-                if let Some(variables) = column.variable_units() {
-                    for field in variables.columns() {
-                        visit(field.get_unit().or(source), field)?;
-                    }
-                } else {
-                    visit(source, column)?;
-                }
+                visit(source, column)?;
             }
             for points in &plot.payload.point_layers {
                 let values = [&points.x, &points.y][side];
@@ -231,15 +257,39 @@ impl PlotDescription {
                     continue;
                 }
             }
-            plot.visit_measurements(side, |unit, column| {
-                let convert = unit
-                    .expect("every observation has a reference")
-                    .converter_to(source)?;
-                for value in column.iter().flatten().filter(|v| v.is_finite()) {
-                    crate::operation::check()?;
-                    let measured = convert.convert(value)?;
-                    domain.0 = domain.0.min(measured);
-                    domain.1 = domain.1.max(measured);
+            plot.visit_axis_inputs(side, |unit, column| {
+                // A gathered rectangle still refers to the original field
+                // directory. Only its selected logical slots train this axis.
+                if let Some(fields) = column.variable_units() {
+                    let mut ranges =
+                        crate::data::source::collect_source(fields.columns().map(|field| {
+                            let from = field.get_unit().or(unit).ok_or_else(|| {
+                                Error::Data("automatic target requires measured fields".into())
+                            })?;
+                            Ok((from, f64::INFINITY, f64::NEG_INFINITY))
+                        }))?;
+                    if ranges.is_empty() {
+                        return Ok(());
+                    }
+                    for (i, value) in column.iter().enumerate() {
+                        crate::operation::check()?;
+                        if let Some(value) = value.filter(|v| v.is_finite()) {
+                            let index = column.vector_source().slot(i) % ranges.len();
+                            ranges[index].1 = ranges[index].1.min(value);
+                            ranges[index].2 = ranges[index].2.max(value);
+                        }
+                    }
+                    for (from, lo, hi) in ranges {
+                        include_extent(&mut domain, from, source, (lo, hi))?;
+                    }
+                } else if let Some(from) = unit {
+                    let mut extent = (f64::INFINITY, f64::NEG_INFINITY);
+                    for value in column.iter().flatten().filter(|v| v.is_finite()) {
+                        crate::operation::check()?;
+                        extent.0 = extent.0.min(value);
+                        extent.1 = extent.1.max(value);
+                    }
+                    include_extent(&mut domain, from, source, extent)?;
                 }
                 Ok(())
             })?;

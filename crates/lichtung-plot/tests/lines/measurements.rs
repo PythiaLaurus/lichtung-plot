@@ -339,3 +339,38 @@ fn spectral_axis_reorders_endpoints_and_keeps_the_selected_relation_local() -> R
     assert!(observed.y_target_unit_with("s", relation).is_err());
     Ok(())
 }
+
+#[test]
+fn automatic_display_uses_the_current_selection_and_visible_physical_range() -> Result<()> {
+    use lichtung_plot::{
+        data::DataSourceInfo,
+        units::{Unit, UnitTarget, UnitTargetDomain},
+    };
+    let fields = NumericValues::new("length", [1., 2., 1e9, 2e9])
+        .with_source(DataSourceInfo::direct_fields(vec![2, 2], None))?
+        .with_column_units(vec![Some(Unit::parse("mm")?), Some(Unit::parse("cm")?)])?;
+    let selected = Plot::line(
+        NumericValues::new("step", [0., 1.]),
+        fields.select(&[0, 1])?,
+    )
+    .y_target_unit(UnitTarget::automatic())?
+    .render()?;
+    assert_eq!(
+        measured_panel(&selected)?.y_unit().unwrap().expression(),
+        "mm"
+    );
+    let base = distance([0.001, 2500.]).y_unit("m")?.y_limits(0.001, 0.003);
+    let full = base
+        .clone()
+        .y_target_unit(UnitTarget::automatic())?
+        .render()?;
+    let visible = base
+        .y_target_unit(UnitTarget::automatic().domain(UnitTargetDomain::Visible))?
+        .render()?;
+    assert_eq!(measured_panel(&full)?.y_unit().unwrap().expression(), "km");
+    assert_eq!(
+        measured_panel(&visible)?.y_unit().unwrap().expression(),
+        "mm"
+    );
+    Ok(())
+}
