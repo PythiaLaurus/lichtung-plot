@@ -1,5 +1,7 @@
 //! Each isolated group owns its resource dictionary and is painted once.
 //! All nesting is represented on an explicit stack.
+mod gradient;
+
 use super::{
     numbers, path,
     writer::{writers::Resources, Content, Finish, Name, Ref},
@@ -63,19 +65,6 @@ enum Scope {
     Group(Group),
 }
 
-fn solid(paint: &PublicationPaint, layer: Option<&str>) -> Result<Color> {
-    match paint {
-        PublicationPaint::Solid(color) => Ok(*color),
-        _ => Err(Error::Render(
-            format!(
-                "PDF layer {} needs a gradient or pattern",
-                layer.unwrap_or("<unnamed>")
-            )
-            .into(),
-        )),
-    }
-}
-
 // The sampled resource covers only this mark. Its final local axes
 // determine density; the surrounding page and supplied photos stay intact.
 fn samples(
@@ -129,13 +118,17 @@ impl Stream {
         self.content.x_object(Name(format!("X{n}").as_bytes()));
     }
 
+    fn apply_state(&mut self, id: Ref) {
+        let n = self.resources.states.len();
+        self.resources.states.push(id);
+        self.content
+            .set_parameters(Name(format!("S{n}").as_bytes()));
+    }
+
     fn state(&mut self, doc: &mut Document, alpha: f64, blend: BlendMode) -> Result<()> {
         if alpha < 1. || blend != BlendMode::Normal {
             let id = doc.state(alpha, blend)?;
-            let n = self.resources.states.len();
-            self.resources.states.push(id);
-            self.content
-                .set_parameters(Name(format!("S{n}").as_bytes()));
+            self.apply_state(id);
         }
         Ok(())
     }
@@ -306,9 +299,14 @@ impl Stream {
                 layer,
                 ..
             } => {
-                self.color(doc, solid(paint, layer)?, false)?;
-                path::mapped_contours(&mut self.content, path, transform, Some(clip))?;
-                path::fill(&mut self.content, rule);
+                if let PublicationPaint::Solid(color) = paint {
+                    self.color(doc, *color, false)?;
+                    path::mapped_contours(&mut self.content, path, transform, Some(clip))?;
+                    path::fill(&mut self.content, rule);
+                } else {
+                    self.content.op("cm").operands(numbers(transform.coeffs())?);
+                    self.paint_path(doc, path, paint, gradient::Pass::Fill(rule), layer)?;
+                }
             }
             PublicationItem::Stroke {
                 path,
@@ -316,12 +314,9 @@ impl Stream {
                 style,
                 layer,
             } => {
-                self.color(doc, solid(paint, layer)?, true)?;
-                // Keep the pen in its original coordinate system.
+                // Both the original pen and any shading use local coordinates.
                 self.content.op("cm").operands(numbers(transform.coeffs())?);
-                path::pen(&mut self.content, style)?;
-                path::contours(&mut self.content, path)?;
-                self.content.stroke();
+                self.paint_path(doc, path, paint, gradient::Pass::Stroke(style), layer)?;
             }
             PublicationItem::GlyphRun { glyphs, paint, .. } => {
                 self.color(doc, paint, false)?;

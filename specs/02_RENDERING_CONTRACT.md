@@ -1561,8 +1561,16 @@ dimensions. Explicit mixed delivery uses 300 DPI by default. SVG with both
 options omitted retains the frozen preview. PDF uses mixed delivery at
 300 DPI by default.
 
-`pdf` consumes the native paint sequence, with outlined glyphs and an
-independent graphics state for each isolated group. PDF `MediaBox` and
+The PDF device consumes the native paint sequence, with outlined glyphs
+and an independent graphics state for each isolated group. It keeps axial
+and radial gradients as native shadings. Object-relative gradients derive
+from the unstroked bounds; user-space gradients retain the original axes.
+A colour jump uses adjacent intervals with distinct limits at a shared stop.
+Variable opacity uses a separate grayscale soft mask. An external sealed
+SVG asset currently requires local sampling in PDF. Strict PDF delivery
+rejects such a visible placement before writing the document.
+
+PDF `MediaBox` and
 `CropBox`, the CSS-to-point transform, and the effective clip derive from
 one `PointFrame`. One inch is 72 points. Compute physical page dimensions
 from the original measured length and unit before rounding. Keep binary64
