@@ -28,7 +28,7 @@ share the full executable gallery and equivalent code walkthroughs.
 
 ## Install
 
-These examples use the [0.5.0 release](https://github.com/PythiaLaurus/lichtung-plot/releases/tag/v0.5.0).
+The commands below install [0.5.0](https://github.com/PythiaLaurus/lichtung-plot/releases/tag/v0.5.0).
 Install the matching version from [crates.io](https://crates.io/crates/lichtung-plot/0.5.0)
 or [PyPI](https://pypi.org/project/lichtung-plot/0.5.0/).
 The renderer and two adapters are separate Rust packages; a core-only
@@ -79,15 +79,17 @@ fn main() -> lichtung_plot::Result<()> {
 }
 ```
 
-Python, with named composition and reusable publication:
+Python: reserve space for notes and fill it by name. The grid `name=`
+keyword is new in 0.6.0. With 0.5.0, name each slot after placing it,
+for example `page.name_panel(0, 0, "trend")`.
 
 ```python
 from lichtung_plot import Canvas, line
 from lichtung_plot.layout import RectRef
 
 trend = line(x=[0., 5., 20.], y=[1., 2., 3.]).title("Response")
-page = Canvas.grid(1, 2).panel(0, 0, trend).name_panel(0, 0, "trend")
-page.reserve(0, 1, min_width=160, min_height=96).name_panel(0, 1, "notes")
+page = Canvas.grid(1, 2).panel(0, 0, trend, name="trend")
+page.reserve(0, 1, min_width=160, min_height=96, name="notes")
 page.panel("notes", title="Observations", body="Three measurement times.")
 
 out = page.render()

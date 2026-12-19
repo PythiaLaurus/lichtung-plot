@@ -28,6 +28,35 @@ def _scale(calls: list[float] | None = None):
     return AxisScale.function(fwd, inv), weakref.ref(fwd)
 
 
+def test_grid_naming_commits_content_and_callback_lifetime_together():
+    scale, callback = _scale()
+    page = Canvas.grid(1, 3).panel(
+        0, 0, scatter(x=[1., 2.], y=[1., 2.]).x_scale(scale), name="trend"
+    )
+    del scale
+    with pytest.raises(DataError, match="already belongs"):
+        page.reserve(0, 1, min_width=160, min_height=96, name="trend")
+    with pytest.raises(DataError, match="must not be empty"):
+        page.panel(0, 1, Text("unused"), name="")
+    with pytest.raises(TypeError, match="panel name"):
+        page.panel(0, 1, Text("unused"), name=42)
+    assert page.reserve(0, 1, min_width=160, min_height=96, column_span=2, name="notes") is page
+    with pytest.raises(DataError, match="already belongs"):
+        page.panel(0, 0, Text("unused"), overwrite=True, name="notes")
+    with pytest.raises(TypeError, match="name="):
+        page.panel("notes", Text("unused"), name="new")
+    gc.collect()
+    assert callback() is not None
+    assert [(s.name, s.is_filled, s.column_span) for s in page.slots()] == [
+        ("trend", True, 1), ("notes", False, 2),
+    ]
+    page.panel("notes", title="Observations", body="Two measurements.")
+    assert page.slots()[1].column_span == 2
+    page.panel("trend", Text("replacement"), overwrite=True)
+    gc.collect()
+    assert callback() is None
+
+
 def test_nested_slot_fill_keeps_sibling_callbacks_until_mount_retires():
     child = Canvas.mosaic([["a", "b"]])
     page = Canvas.mosaic([["group"]]).panel("group", child)

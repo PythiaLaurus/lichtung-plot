@@ -3582,7 +3582,12 @@ projection, font requirements or drawing of its own. A vacant template slot
 retains its declared footprint without a reservation minimum or the previous
 content's measurements. `name_panel` changes only
 the name of an existing anchor; naming a covered cell reports its actual
-anchor. `slots()` lists declared anchors in row-major order with name, row,
+anchor. In Python, numeric grid `panel` and `reserve` accept a keyword-only
+`name`. A string applies `name_panel` to the resulting anchor in the same
+edit. An invalid or duplicate name leaves all previous content, spans, names
+and callbacks intact. Omission or `None` performs no naming operation.
+A name or `PanelPath` used as a destination cannot also take `name=`.
+`slots()` lists declared anchors in row-major order with name, row,
 column, both spans, `is_filled` and optional reservation dimensions. Ordinary
 holes and coverage cells are not additional anchors. Strict insertion at the
 anchor of a reservation or vacant slot fills that entire declared span; an

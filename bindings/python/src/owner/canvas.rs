@@ -147,6 +147,7 @@ fn parse_panel_name(name: Option<&Bound<'_, PyAny>>) -> PyResult<Option<String>>
 
 enum PanelTarget {
     Grid {
+        name: Option<String>,
         row: usize,
         column: usize,
         row_span: usize,
@@ -178,13 +179,14 @@ impl PanelTarget {
             }
             return Ok(Self::Slot(path.native.clone()));
         }
-        let pair = target.cast::<PyTuple>()?;
-        if pair.len() != 2 {
-            return Err(PyTypeError::new_err("a grid panel requires row and column"));
+        let grid = target.cast::<PyTuple>()?;
+        if grid.len() != 3 {
+            return Err(PyTypeError::new_err("expected (row, column, name)"));
         }
         Ok(Self::Grid {
-            row: crate::input::numeric_argument(&pair.get_item(0)?)?,
-            column: crate::input::numeric_argument(&pair.get_item(1)?)?,
+            row: crate::input::numeric_argument(&grid.get_item(0)?)?,
+            column: crate::input::numeric_argument(&grid.get_item(1)?)?,
+            name: parse_panel_name(Some(&grid.get_item(2)?))?,
             row_span,
             column_span,
         })
@@ -207,12 +209,28 @@ impl PanelTarget {
     ) -> lichtung_plot::Result<PanelAnchor> {
         match self {
             Self::Grid {
+                name,
                 row,
                 column,
                 row_span,
                 column_span,
             } => {
-                canvas.place_panel(row, column, row_span, column_span, content, overwrite)?;
+                if let Some(name) = name {
+                    // Naming can fail after an overwrite. Commit both edits before
+                    // retiring any callback roots from the previous occupants.
+                    let mut candidate = canvas.clone();
+                    candidate.place_panel(
+                        row,
+                        column,
+                        row_span,
+                        column_span,
+                        content,
+                        overwrite,
+                    )?;
+                    *canvas = candidate.name_panel(row, column, &name)?;
+                } else {
+                    canvas.place_panel(row, column, row_span, column_span, content, overwrite)?;
+                }
                 Ok(PanelAnchor::Grid(row, column))
             }
             Self::Named(name) => {
@@ -2285,20 +2303,29 @@ impl PyCanvasOwner {
         )
     }
 
-    #[pyo3(signature = (row, column, *, min_width, min_height, row_span=1, column_span=1))]
+    #[pyo3(signature = (row, column, *, min_width, min_height, name=None, row_span=1, column_span=1))]
+    #[expect(clippy::too_many_arguments, reason = "Canvas.reserve keywords")]
     fn reserve(
         slf: &Bound<'_, Self>,
         #[pyo3(from_py_with = crate::input::numeric_argument)] row: usize,
         #[pyo3(from_py_with = crate::input::numeric_argument)] column: usize,
         #[pyo3(from_py_with = crate::input::numeric_argument)] min_width: f64,
         #[pyo3(from_py_with = crate::input::numeric_argument)] min_height: f64,
+        name: Option<&Bound<'_, PyAny>>,
         #[pyo3(from_py_with = crate::input::numeric_argument)] row_span: usize,
         #[pyo3(from_py_with = crate::input::numeric_argument)] column_span: usize,
     ) -> PyResult<()> {
         let reservation = ReservedSlot::at_least(min_width, min_height)
             .and_then(|slot| slot.span(row_span, column_span))
             .map_err(crate::native_error)?;
-        Self::update(slf, |canvas| canvas.reserve(row, column, reservation))
+        let name = parse_panel_name(name)?;
+        Self::update(slf, |canvas| {
+            let canvas = canvas.reserve(row, column, reservation)?;
+            match name {
+                Some(name) => canvas.name_panel(row, column, &name),
+                None => Ok(canvas),
+            }
+        })
     }
 
     fn get_column_track(

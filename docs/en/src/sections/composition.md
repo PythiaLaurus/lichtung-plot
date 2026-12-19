@@ -364,14 +364,15 @@ Canvas after an error and avoids copying an unshared growing owner set. The
 consuming placement builders use that same mutation path. Exports borrow
 configuration and render anew on every call.
 
-Name existing grid anchors with `name_panel(row, column, name)` and read them
-with `slots()`. A name selects the same whole footprint as its numeric anchor.
+In Python, pass `name=` when placing a panel or reserving space. Use
+`name_panel(row, column, name)` to name an existing panel, and `slots()` to
+inspect the grid. A name selects the same whole footprint as its numeric anchor.
 Reserve deliberate blank space with `reserve`; its minimum size participates in
 the normal grid allocation. For example, given a Plot `trend` in Python:
 
 ```python
-page = Canvas.grid(1, 2).panel(0, 0, trend).name_panel(0, 0, "overview")
-page.reserve(0, 1, min_width=160, min_height=96).name_panel(0, 1, "notes")
+page = Canvas.grid(1, 2).panel(0, 0, trend, name="overview")
+page.reserve(0, 1, min_width=160, min_height=96, name="notes")
 page.panel("notes", title="Observations", body="Retained observations.")
 ```
 
@@ -549,7 +550,7 @@ from lichtung_plot import compose
 from lichtung_plot.composition import Placement
 from lichtung_plot.layout import PlacePoint, RectRef
 
-page = Canvas.grid(1, 2).panel(0, 0, trend).name_panel(0, 0, "overview")
+page = Canvas.grid(1, 2).panel(0, 0, trend, name="overview")
 page.reserve(0, 1, min_width=320, min_height=240)
 out = page.render()
 comp = compose(out, [
@@ -866,8 +867,8 @@ residuals = scatter(
 ).size(420, 140)
 page = (
     Canvas.grid(2, 1).size(520, 400)
-    .panel(0, 0, spectrum).name_panel(0, 0, "spectrum")
-    .panel(1, 0, residuals).name_panel(1, 0, "residuals")
+    .panel(0, 0, spectrum, name="spectrum")
+    .panel(1, 0, residuals, name="residuals")
 )
 base = page.render()
 root = PanelPath.root()
@@ -1118,7 +1119,7 @@ next_month = Recipe.read("trend.toml").build(
 ).title("February")
 next_month.apply_style(trend.get_recipe(scope="style"))
 
-page = Canvas.grid(1, 1).panel(0, 0, trend).name_panel(0, 0, "trend")
+page = Canvas.grid(1, 1).panel(0, 0, trend, name="trend")
 layout = page.get_recipe(scope="layout")
 filled = layout.build().panel("trend", next_month)
 filled.svg("report")

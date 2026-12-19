@@ -287,7 +287,7 @@ def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap,
     panel = TextPanel("heading", text)
     assert_type(panel.get_body(), Text)
     canvas = Canvas.grid(2, 2).panel(0, 0, panel)
-    assert_type(canvas.panel(0, 1, text, row_span=2), Canvas)
+    assert_type(canvas.panel(0, 1, text, row_span=2, name="note"), Canvas)
     assert_type(canvas.name_panel(0, 1, "note").panel("note", text, overwrite=True), Canvas)
     canvas.panel(0, 1, text, fit="cover")  # type: ignore[call-overload]
     assert_type(canvas.x_label("Time").get_x_label(), Text | None)
@@ -756,11 +756,11 @@ def owner_contract(destination: str) -> None:
     assert_type(PositionComponent.fraction(0.5).get_fraction(), float)
     assert_type(PositionComponent.fraction(0.5).get_offset(), float)
     assert_type(
-        canvas.panel(0, 0, plot, row_span=1, column_span=1, overwrite=True),
+        canvas.panel(0, 0, plot, name="overview", row_span=1, column_span=1, overwrite=True),
         Canvas,
     )
     assert_type(canvas.copy(), Canvas)
-    assert_type(canvas.name_panel(0, 0, "overview"), Canvas)
+    canvas.panel("overview", plot, name="other")  # type: ignore[call-overload]
     assert_type(canvas.slots(), tuple[PanelSlot, ...])
     assert_type(PanelPath.root().panel("overview"), PanelPath)
     class PanelIndex:
@@ -831,7 +831,7 @@ def owner_contract(destination: str) -> None:
     free.panel(child, rect=fraction, overwrite=True)  # type: ignore[call-overload]
     free.panel(child, rect=fraction, width=20.0)  # type: ignore[call-overload]
     assert_type(canvas.panel(0, 1, title="Notes", body="Text"), Canvas)
-    assert_type(canvas.reserve(0, 1, min_width=160., min_height=96.), Canvas)
+    assert_type(canvas.reserve(0, 1, min_width=160., min_height=96., name="notes"), Canvas)
     class TrackIndex:
         def __index__(self) -> int:
             return 0

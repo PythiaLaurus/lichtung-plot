@@ -9411,7 +9411,7 @@ class _CanvasOwner:
     def labels(self, labels: Labels) -> None: ...
     def panel(
         self,
-        target: tuple[int, int] | str | PanelPath,
+        target: tuple[int, int, str | None] | str | PanelPath,
         plot: _PlotOwner,
         *,
         row_span: int = 1,
@@ -9420,7 +9420,7 @@ class _CanvasOwner:
     ) -> None: ...
     def panel_canvas(
         self,
-        target: tuple[int, int] | str | PanelPath,
+        target: tuple[int, int, str | None] | str | PanelPath,
         canvas: _CanvasOwner,
         *,
         row_span: int,
@@ -9429,7 +9429,7 @@ class _CanvasOwner:
     ) -> None: ...
     def panel_faceted(
         self,
-        target: tuple[int, int] | str | PanelPath,
+        target: tuple[int, int, str | None] | str | PanelPath,
         faceted: _FacetedOwner,
         *,
         row_span: int,
@@ -9437,12 +9437,12 @@ class _CanvasOwner:
         overwrite: bool = False,
     ) -> None: ...
     def panel_text(
-        self, target: tuple[int, int] | str | PanelPath, title: _Text, body: _Text, unset: object, *,
+        self, target: tuple[int, int, str | None] | str | PanelPath, title: _Text, body: _Text, unset: object, *,
         row_span: int = 1, column_span: int = 1, overwrite: bool = False,
     ) -> None: ...
     def panel_native_content(
         self,
-        target: tuple[int, int] | str | PanelPath,
+        target: tuple[int, int, str | None] | str | PanelPath,
         content: _NativePanelInput,
         *,
         row_span: int = 1,
@@ -9450,7 +9450,7 @@ class _CanvasOwner:
         overwrite: bool = False,
     ) -> None: ...
     def panel_fixed(
-        self, target: tuple[int, int] | str | PanelPath, source: ImageAsset | Output | Composite | _Path, *,
+        self, target: tuple[int, int, str | None] | str | PanelPath, source: ImageAsset | Output | Composite | _Path, *,
         width: float | None = None, height: float | None = None,
         fit: ObjectFit, position: PositionInput, image_rendering: ImageRendering,
         row_span: int = 1, column_span: int = 1, overwrite: bool = False,
@@ -9511,7 +9511,7 @@ class _CanvasOwner:
         self, path: PanelPath | str, source: ImageAsset | Output | Composite | _Path, /,
     ) -> None: ...
     def reserve(self, row: int, column: int, *, min_width: float, min_height: float,
-                row_span: int = 1, column_span: int = 1) -> None: ...
+                name: str | None = None, row_span: int = 1, column_span: int = 1) -> None: ...
     def get_column_track(self, index: SupportsIndex) -> TrackSize | None: ...
     def column_track(self, index: SupportsIndex, size: TrackSize) -> None: ...
     def clear_column_track(self, index: SupportsIndex) -> None: ...

@@ -4452,7 +4452,7 @@ class Canvas(_Elements):
     @overload
     def panel(
         self, row: int, column: int, plot: Plot | Canvas | Faceted | _NativePanelInput, *,
-        row_span: int = 1, column_span: int = 1, overwrite: bool = False,
+        name: str | None = None, row_span: int = 1, column_span: int = 1, overwrite: bool = False,
     ) -> Canvas: ...
 
     @overload
@@ -4467,7 +4467,7 @@ class Canvas(_Elements):
         width: float | None = None, height: float | None = None,
         fit: ObjectFit = "contain", position: PositionInput = "center",
         image_rendering: ImageRendering = "auto",
-        row_span: int = 1, column_span: int = 1, overwrite: bool = False,
+        name: str | None = None, row_span: int = 1, column_span: int = 1, overwrite: bool = False,
     ) -> Canvas: ...
 
     @overload
@@ -4489,7 +4489,7 @@ class Canvas(_Elements):
     @overload
     def panel(
         self, row: int, column: int, *, title: TextInput, body: TextInput,
-        row_span: int = 1, column_span: int = 1, overwrite: bool = False,
+        name: str | None = None, row_span: int = 1, column_span: int = 1, overwrite: bool = False,
     ) -> Canvas: ...
 
     @overload
@@ -4567,7 +4567,9 @@ class Canvas(_Elements):
     ) -> Canvas:
         """Place native content, a nested Canvas, a fixed source or a user panel.
 
-        Grid placement uses row/column or a named anchor. A ``PanelPath``
+        Use ``panel(0, 0, plot, name="trend")`` to place and name a grid
+        panel in one edit. Use ``panel("trend", plot, overwrite=True)`` to
+        replace its content without repeating the coordinates. A ``PanelPath``
         fills a vacant slot through nested grids without replacing a mount.
         Free placement uses
         ``Canvas.panel(item, rect=...)`` with a fractional four-tuple or an
@@ -4668,15 +4670,15 @@ class Canvas(_Elements):
             else:
                 raise TypeError("panel requires content or both title and body")
             return self
-        if _is_set(name):
-            raise TypeError("panel name= requires a free placement target")
         if any(_is_set(value) for value in (anchor, projection_from, x_axis, y_axis, boundary)):
             raise TypeError("placement options require at= or box= free placement")
         row_span_value = row_span if _is_set(row_span) else 1
         column_span_value = column_span if _is_set(column_span) else 1
         overwrite_value = overwrite if _is_set(overwrite) else False
-        target: tuple[int, int] | str | PanelPath
+        target: tuple[int, int, str | None] | str | PanelPath
         if isinstance(row, (str, PanelPath)):
+            if _is_set(name):
+                raise TypeError("name= cannot be combined with a named panel or PanelPath")
             target = row
             if column is not None:
                 if plot is not None or isinstance(column, int):
@@ -4685,7 +4687,7 @@ class Canvas(_Elements):
         else:
             if column is None or isinstance(column, (Plot, Canvas)):
                 raise TypeError("a grid panel requires row and column")
-            target = (cast(int, row), cast(int, column))
+            target = (cast(int, row), cast(int, column), name_value)
         if title is not _UNSET or body is not _UNSET:
             if plot is not None or title is _UNSET or body is _UNSET:
                 raise TypeError("panel requires either content or both title and body")
@@ -4752,7 +4754,7 @@ class Canvas(_Elements):
         if not isinstance(canvas, Canvas):
             raise TypeError("subgrid() expects a Canvas instance")
         self._owner.panel_canvas(
-            (row, column),
+            (row, column, None),
             canvas._owner,
             row_span=row_span,
             column_span=column_span,
@@ -4830,11 +4832,11 @@ class Canvas(_Elements):
 
     def reserve(
         self, row: int, column: int, *, min_width: float, min_height: float,
-        row_span: int = 1, column_span: int = 1,
+        name: str | None = None, row_span: int = 1, column_span: int = 1,
     ) -> Canvas:
-        """Reserve a blank grid slot with a minimum CSS size."""
+        """Reserve space in CSS pixels. Set name to fill it later with panel(name, item)."""
         self._owner.reserve(
-            row, column, min_width=min_width, min_height=min_height,
+            row, column, min_width=min_width, min_height=min_height, name=name,
             row_span=row_span, column_span=column_span,
         )
         return self

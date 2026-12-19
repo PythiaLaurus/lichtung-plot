@@ -25,7 +25,7 @@ Canvas 面板组版，再将定稿发布为轮廓 SVG、保留文字的 SVG、PN
 
 ## 安装
 
-下文示例使用 [0.5.0 版本](https://github.com/PythiaLaurus/lichtung-plot/releases/tag/v0.5.0)。
+以下命令安装 [0.5.0 版本](https://github.com/PythiaLaurus/lichtung-plot/releases/tag/v0.5.0)。
 请从 [crates.io](https://crates.io/crates/lichtung-plot/0.5.0) 或
 [PyPI](https://pypi.org/project/lichtung-plot/0.5.0/) 安装对应版本。
 Rust 核心与两个适配器分别打包；
@@ -74,15 +74,17 @@ fn main() -> lichtung_plot::Result<()> {
 }
 ```
 
-Python：具名组版及定稿复用。
+Python：为说明文字留出位置，稍后按名称填入。网格的 `name=` 参数从 0.6.0
+开始支持。使用 0.5.0 时，请在放置或预留后单独命名，例如
+`page.name_panel(0, 0, "trend")`。
 
 ```python
 from lichtung_plot import Canvas, line
 from lichtung_plot.layout import RectRef
 
 trend = line(x=[0., 5., 20.], y=[1., 2., 3.]).title("Response")
-page = Canvas.grid(1, 2).panel(0, 0, trend).name_panel(0, 0, "trend")
-page.reserve(0, 1, min_width=160, min_height=96).name_panel(0, 1, "notes")
+page = Canvas.grid(1, 2).panel(0, 0, trend, name="trend")
+page.reserve(0, 1, min_width=160, min_height=96, name="notes")
 page.panel("notes", title="Observations", body="Three measurement times.")
 
 out = page.render()
