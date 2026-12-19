@@ -255,6 +255,9 @@ impl Frames {
     }
 
     /// Atomically publish the complete animation or collection.
+    /// The parent directory must exist. A matching suffix or alias is kept
+    /// regardless of ASCII case; otherwise the default suffix is appended.
+    /// Use [`FrameFormat::from_path`] to infer the device before saving.
     pub fn save_with(&self, path: impl AsRef<Path>, format: impl Into<FrameFormat>) -> Result<()> {
         self.save_with_operation(path, format, &OperationOptions::default())
     }

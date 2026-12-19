@@ -13,8 +13,10 @@ late responses.
 
 ## Plot every other column
 
+Use Rust 1.96+ and the renderer’s [native build tools](https://github.com/PythiaLaurus/lichtung-plot/blob/main/docs/codec-distribution.md#building-from-source).
+
 ```sh
-cargo add lichtung-plot-ndarray ndarray@0.17
+cargo add lichtung-plot-ndarray@0.6.0 ndarray@0.17
 ```
 
 ```rust

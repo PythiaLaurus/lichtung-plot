@@ -2655,7 +2655,7 @@ class Scatter(
     _NumericX, _NumericY, _Hue, _Facet, _SeriesKey, _Guides, _Annotations, _Outline,
     _CategoricalScale, _ContinuousColor, _PointAlpha, Plot,
 ):
-    """Numeric Scatter with exact native capabilities."""
+    """Scatter plot with numeric or temporal coordinates."""
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
@@ -3382,7 +3382,7 @@ class Drawing(
     _CategoricalScale, _Hue, _Group, _Facet, _Guides, _Annotations, _Outline,
     _PointAlpha, _LineAlpha, _FillAlpha, Plot,
 ):
-    """Blank or converted exact-plot vector drawing container (`01`)."""
+    """Create a blank drawing or use plot.as_drawing() to keep the primary layer."""
     __module__ = "lichtung_plot"
     __slots__ = ()
 
@@ -4183,7 +4183,7 @@ def matrix(
     diagonal: _MatrixDiagonal | None = None, lower: _MatrixMark | None = None,
     upper: _MatrixMark | None = None, off_diagonal: _MatrixMark | None = None,
 ) -> Matrix:
-    """Select one square directory or two ordered column selectors for a rectangular grid."""
+    """Use one set of variables for a square grid or x_vars and y_vars for a rectangle."""
     plot = Matrix._from_owner(_native._PlotOwner.matrix(
         data, variables=variables, hue=hue, group=group,
         numeric_only=numeric_only, x_vars=x_vars, y_vars=y_vars, corner=corner, unset=_UNSET,
@@ -4348,7 +4348,7 @@ class Canvas(_Elements):
 
     @staticmethod
     def free() -> Canvas:
-        """Create a gridless canvas that places panels by explicit LayoutRect."""
+        """Create a gridless canvas. Place panels with rect=, at=, box= or a Placement."""
         return Canvas._from_owner(_native._CanvasOwner.free())
 
     @staticmethod
@@ -4371,7 +4371,7 @@ class Canvas(_Elements):
 
     def get_recipe(self, *, scope: Literal["full", "style", "layout"] = "full",
                    cancel: CancelToken | None = None) -> _native.Recipe:
-        """Extract this complete grid, visual requests or a fillable layout."""
+        """Extract the complete canvas, its style or a fillable layout."""
         return self._owner.get_recipe(scope=scope, cancel=cancel)
 
     def recipe(self, path: str | PathLike[str] | PathLike[bytes], *,
@@ -4525,8 +4525,8 @@ class Canvas(_Elements):
         registered directly with ``Canvas.panel(placement, name=...)``. Pass a
         child ``Canvas`` to nest a subgrid or free canvas (captured at insertion
         without a live alias). Pass Text for a body alone, or TextPanel or both
-        title= and body= for two roles. Use coordinates.Axis for a numeric or
-        time axis, coordinates.Ticks for a major or minor tick band,
+        title= and body= for two roles. Use coordinates.Axis for a numeric,
+        temporal or categorical axis, coordinates.Ticks for a tick band,
         guides.Legend to move a legend, guides.LegendGroup for independent keys,
         or guides.LegendEntry / guides.LegendSymbol for one authored key or
         symbol. A Cell fills one allocation with its own value, optional

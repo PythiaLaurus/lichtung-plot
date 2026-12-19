@@ -45,7 +45,7 @@ class LayerSlot(_Enum):
 
 
 class ElementRole(_Enum):
-    """Active 0.4.0 semantic roles of declared layers, groups, and marks."""
+    """Semantic roles of declared layers, groups and marks."""
 
     LAYER = "layer"
     GROUP = "group"
@@ -139,7 +139,7 @@ class ElementSelectionKind(_Enum):
 
 
 class MemberKind(_Enum):
-    """Active 0.4.0 scientific member key categories."""
+    """Scientific member key categories."""
 
     CELL = "cell"
     AGGREGATE = "aggregate"
@@ -153,7 +153,7 @@ class MemberKind(_Enum):
 
 
 class ElementEditField(_Enum):
-    """Complete 53 editable keywords accepted by edit_elements in normative order."""
+    """Keywords accepted by edit_elements."""
 
     POINT_COLOR = "point_color"
     POINT_SIZE = "point_size"

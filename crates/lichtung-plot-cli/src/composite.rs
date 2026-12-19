@@ -25,6 +25,8 @@ mod images;
 const HELP: &str = "\
 Usage: lichtung-plot composite BASE --overlay FILE [PLACEMENT OPTIONS] ... -o OUT
 
+BASE and each overlay must be local PNG or static SVG files. This command
+writes one still image or a PGF bundle. For timed output use run with a frames recipe.
 Every --overlay starts a separate ordered item. Supply exactly one of:
   --at X Y                  Point placement in original-base CSS pixels
   --box LEFT TOP WIDTH HEIGHT
@@ -46,7 +48,7 @@ Whole-image options:
   --preserve-text          SVG/SVGZ text instead of outlines
   --emit-element-ids       Identify named drawing groups in SVG/SVGZ
   --compression-level N    SVGZ gzip compression, 0 through 9
-  --matte COLOR            Composite over opaque #RRGGBB before encoding
+  --matte COLOR            Composite over opaque #RRGGBB; unavailable for TIFF and WebP
   --tagged                 Request PDF document structure
   --pictex-mode MODE       .tex: pure (default) or color_package; requires xcolor for RGB
   --text MODE              PDF, PS or EPS glyphs: outline (default) or embedded
@@ -54,7 +56,7 @@ Whole-image options:
                             EMF and WMF: outline only
                             PiCTeX: document (default); visible image assets are unsupported
   --graphics MODE          mixed or vector_only for SVG, SVGZ, HTML, PGF, PGF bundles, PDF, PS, EPS, EMF, WMF and PICT
-  --raster-dpi DPI         Local sampling density for mixed graphics
+  --raster-dpi DPI         Positive local sampling density; conflicts with vector_only
   --dpi DPI | --scale FACTOR | --output-width PX | --output-height PX
                             Choose one raster size (default 1x); DPI for PNG, BMP, JPEG, TIFF, WebP, AVIF, PSD
   --gif-palette COLORS     auto, exact or a comma-separated list of #RRGGBB

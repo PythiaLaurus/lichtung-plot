@@ -4,6 +4,9 @@
 //! constructors bind foreign inputs eagerly; only `from_data` retains a read-only
 //! source context for later logical-column lookup. `.into()` hands off an owned
 //! native plot and releases that context. Validity pairs use **true = present**.
+//!
+//! Use `output::Pages::new(&[&adapter])` or `frames.push(&adapter, duration)?` to capture
+//! the native configuration without retaining the data source.
 //! [`PlotAdapter::into_parts`] preserves source-free [`binding::BindingMetadata`] alongside
 //! the native Plot; restore the matching pair with [`PlotAdapter::from_parts`] or
 //! [`PlotAdapter::from_parts_with_data`] without reconstructing its configuration.

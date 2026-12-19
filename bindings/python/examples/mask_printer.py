@@ -1,4 +1,7 @@
-"""Print a triangle and a perforated frame with a custom PostScript device."""
+"""Print a triangle and a perforated frame with a custom PostScript device.
+
+Pass an output directory or use the current directory. The device writes
+mask-pair.ps and mask-triangle.ps."""
 
 from io import BytesIO
 from pathlib import Path

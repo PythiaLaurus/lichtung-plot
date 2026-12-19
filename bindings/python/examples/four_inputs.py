@@ -1,4 +1,7 @@
-"""Synthetic observations through four routes and one native publication path."""
+"""Synthetic observations through four routes and one native publication path.
+
+Requires NumPy, pandas, polars==1.41.2 and polars-runtime-32==1.41.2.
+Pass an output directory or use the current directory."""
 
 # ANCHOR: example
 from __future__ import annotations

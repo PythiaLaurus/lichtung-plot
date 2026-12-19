@@ -8,10 +8,8 @@ another plotting implementation or reused stale images. Thumbnails jump straight
 to twelve scientific walkthroughs covering [all 25 families](#families).
 [Numeric policies](#numeric-policies), [text layout](#text-layout), [ndarray](#ndarray),
 [Polars](#polars) and the four [Python examples](#python) are eight technical
-references, making twenty executables. Multi-panel programs retain their
-separate family consumers; six new Rust programs are not a claim of only six
-independent scenarios. Outlined SVG is the first display artifact. Where offered,
-preserve-text SVG and PNG replay the same frozen Output, not a second render.
+references, making twenty executables. The gallery displays outlined SVG.
+Where available, selectable-text SVG and PNG previews come from the same render.
 
 Each showcase has meaningful variables, units or an explicit reference, with a
 common example-local theme and readable figure proportions. Synthetic data and
@@ -23,7 +21,8 @@ establish visual quality. Never crop away labels or data to improve a thumbnail.
 
 Use the preinstalled official `mdbook` 0.5.4 CLI, the Rust toolchain and cached
 dependencies. The Python references additionally need an environment with the
-already-built project wheel installed, as described under [installation](#installation).
+matching wheel installed. The `four_inputs.py` example also needs NumPy,
+pandas and the Polars packages listed under [installation](#installation).
 Select its interpreter with an explicit absolute path, then run from the workspace root:
 
 ```sh
@@ -32,8 +31,8 @@ just book-check
 just book
 ```
 
-The first command checks both editions' tutorial anchors, image-to-code links,
-peer navigation and semantic source includes without rendering. The second runs
+`just book-check` checks both editions' tutorial anchors, image-to-code links,
+peer navigation and semantic source includes without rendering. `just book` runs
 each of the twenty gallery programs once into fresh isolated directories, shares
 those artifacts between the two single-page guides, then calls official
 `mdbook build`. The finished site is

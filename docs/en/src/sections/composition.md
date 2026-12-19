@@ -339,6 +339,8 @@ fn reading() -> lichtung_plot::Result<Canvas> {
 Python uses the same explicit allocated target:
 
 ```python
+from lichtung_plot import Canvas, Text
+
 page = (Canvas.grid(1, 2).size(540, 260)
     .panel(0, 0, Text("Reading"))
     .panel(0, 1, Text.math(r"\frac{8}{3}")))
@@ -368,9 +370,12 @@ In Python, pass `name=` when placing a panel or reserving space. Use
 `name_panel(row, column, name)` to name an existing panel, and `slots()` to
 inspect the grid. A name selects the same whole footprint as its numeric anchor.
 Reserve deliberate blank space with `reserve`; its minimum size participates in
-the normal grid allocation. For example, given a Plot `trend` in Python:
+the normal grid allocation. For example, reserve a column for notes beside a trend:
 
 ```python
+from lichtung_plot import Canvas, line
+
+trend = line(x=[0, 5, 20], y=[1, 2, 3])
 page = Canvas.grid(1, 2).panel(0, 0, trend, name="overview")
 page.reserve(0, 1, min_width=160, min_height=96, name="notes")
 page.panel("notes", title="Observations", body="Retained observations.")
@@ -397,16 +402,17 @@ not grow with content preferences or absorb surplus. Declarations are immutable
 native values; setters and clears return the same `Canvas`:
 
 ```python
+from lichtung_plot import Canvas
 from lichtung_plot.layout import TrackSize
 
-page = (Canvas.grid(2, 2)
+tracks = (Canvas.grid(2, 2)
     .column_track(0, TrackSize.weight(1))
     .column_track(1, TrackSize.weight(3))
     .row_track(0, TrackSize.fixed(80))
     .row_track(1, TrackSize.minmax(40, 160)))
 
-assert page.get_column_track(1) == TrackSize.weight(3)
-page.clear_row_track(0)  # restore ordinary allocation
+assert tracks.get_column_track(1) == TrackSize.weight(3)
+tracks.clear_row_track(0)  # restore ordinary allocation
 ```
 
 Copies share declarations until an edit separates them; invalid indices, values
@@ -414,7 +420,8 @@ and split conflicts raise the native errors. Rust uses the same `TrackSize`
 factories and consuming `Canvas` methods; recipe capture rejects declarations it
 cannot represent.
 
-Read the actual accepted allocation from a frozen output. In Python:
+Return to `page` with its `overview` and `notes` panels. Read their actual
+bounds from the rendered figure:
 
 ```python
 from lichtung_plot.layout import RectRef
@@ -505,6 +512,9 @@ assert not updated.cell_by_key(20, "cost").is_valid
 
 Use fixed image content alongside scientific panels. A local source is captured
 when placed, including an SVG file's local drawing dependencies.
+
+Reuse `trend` from the named panel example. Put `sample.png` in the working
+directory and add `logo.png` for the final composition example.
 
 ```python
 from lichtung_plot.composition import ImageAsset

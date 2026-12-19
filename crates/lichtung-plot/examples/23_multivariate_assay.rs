@@ -31,7 +31,7 @@ fn main() -> lichtung_plot::Result<()> {
 
     // ANCHOR: assay-matrix
     // Matrix owns its full 4 x 4 layout, ticks and named-variable labels.
-    // It is neither a generic facet nor an admissible Canvas child.
+    // When placed in a Canvas, the whole matrix occupies one panel.
     Plot::matrix(vec![
         NumericValues::new("Activity (U/mL)", activities),
         NumericValues::new("Titer (mg/L)", titers),

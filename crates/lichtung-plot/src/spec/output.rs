@@ -1,6 +1,6 @@
 //! Call-local PNG publication options.
 
-/// PNG export options for rasterizing the canonical SVG scene.
+/// PNG export options. Defaults to 300 DPI and balanced compression.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PngOptions {
     /// How the output PNG pixel dimensions are chosen.
@@ -18,15 +18,15 @@ impl Default for PngOptions {
     }
 }
 
-/// Mutually exclusive PNG sizing modes.
+/// Mutually exclusive sampling modes for raster images, pixels and frames.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PngSizing {
-    /// Preserve the SVG canvas pixel dimensions.
+    /// Use the source dimensions at one sample per CSS pixel.
     Source,
-    /// Render at a print-oriented DPI, treating SVG CSS pixels as 96 DPI.
-    /// Also writes matching DPI metadata to the PNG file.
+    /// Sample at the requested DPI using 96 CSS pixels per inch.
+    /// Still PNG files also store the density. Device support varies.
     Dpi(f64),
-    /// Multiply SVG canvas width and height by this scale factor.
+    /// Multiply the source width and height by this scale factor.
     Scale(f64),
     /// Set the output width in pixels and preserve aspect ratio.
     Width(u32),

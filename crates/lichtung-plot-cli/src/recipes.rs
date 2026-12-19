@@ -15,16 +15,28 @@ use super::{
 const RUN_HELP: &str = "\
 Usage: lichtung-plot run FILE [--action image|pages|animation|layout] [-o PATH]
 
-Execute one explicit recipe action. The file's own action and corresponding
-destination are used when omitted here. Layout without a destination writes
-the native indented JSON report to stdout.
+Choose --action or set output.action in the recipe. Use -o PATH or --output PATH
+to override that action's destination relative to the working directory.
+A declared encoder or recognized recipe suffix takes precedence over the
+override suffix. Publication appends the device suffix if none matches.
+
+  image      One figure or composition (.zip selects a PGF bundle).
+  pages      A pages document: .pdf, .ps, .tif/.tiff, .avif, .tex or .zip.
+  animation  A frames document with positive durations such as \"0.2s\":
+             .apng/.png, .gif, .webp, .avif/.avifs, .mp4, .webm, .mkv,
+             .mov, .html/.htm or .zip. Options: output.animation_options.
+  layout     Native layout as indented JSON, sent to stdout without a path.
+             For a collection, set output.layout_target in TOML to select
+             an editable item by name or zero-based index, e.g. {frame = 0}
+             or {page = 0}.
 ";
 
 const CHECK_HELP: &str = "\
 Usage: lichtung-plot check FILE
 
-Check the native declaration and actual adopted inputs, without drawing or
-preparing a measured layout.
+Check the declaration and required inputs without publishing a file.
+Drawn selectors and text outlines may require rendering source figures.
+A successful check does not guarantee layout or encoding will succeed.
 ";
 
 fn read(path: &Path) -> Result<Recipe> {

@@ -12,6 +12,21 @@ For examples of naming panels, formatting axes and moving legends, see
 `bindings/python/REFERENCE.md`. Your editor can show the options available
 for each plot type as you work.
 
+Start with three observations. Save this as `trend.py`, run `python trend.py`
+in the environment where you installed the package, then open `trend.svg`
+in the working directory with a browser.
+
+```python
+from lichtung_plot import line
+
+trend = line(x=[0, 5, 20], y=[1, 2, 3]).title("Response over time")
+out = trend.svg("trend.svg")
+out.pdf("trend.pdf")
+```
+
+In a uv project, run `uv run python trend.py`. The PDF reuses the figure
+returned by the SVG export. See [output](#output) for more formats and animation.
+
 ### Select variables
 
 The four routes are native Python lists/tuples, NumPy arrays (including
@@ -94,13 +109,21 @@ rectangle. Existing grid panel calls, named templates and image options remain,
 while mixed or invalid forms fail explicitly.
 
 ```python
+from lichtung_plot import Canvas, Text, line
+from lichtung_plot.composition import Placement
+from lichtung_plot.layout import LayoutRect, PlacePoint, RectRef
+
+left = line(x=[1, 2, 3], y=[2, 4, 3])
+right = line(x=[1, 2, 3], y=[3, 5, 4])
+updated_plot = left.copy().title("Spring")
+badge = Text("A")
 board = (Canvas.free().size(1280, 720)
     .panel(left, rect=LayoutRect.fraction(0.0, 0.0, 0.55, 1.0), name="left")
     .panel(right, rect=LayoutRect.fraction(0.55, 0.0, 0.45, 1.0), name="right")
-    .panel(badge, at=PlacePoint.on(RectRef.viewport(), "top_left"), anchor="center", name="mark"))
+    .panel(badge, at=PlacePoint.on(RectRef.viewport(), "top_left"), anchor="top_left", name="mark"))
 assert board.move_free_panels("right", before="left") is board
 board.replace_free_panel("left", updated_plot)  # keeps path, name and rect
-board.replace_free_panel("mark", Placement(badge, box=(20, 20, 80, 40)))
+board.replace_free_panel("mark", Placement(badge, at=(20, 20)))
 board.remove_free_panels("right")                # retires right's callback roots
 ```
 

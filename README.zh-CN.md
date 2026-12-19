@@ -6,7 +6,7 @@
 或 PDF。你可以把多张图合成带书签的报告，也可以为 LaTeX 论文准备插图。
 各类文件的导出设置见 [Python 示例](bindings/python/REFERENCE.md)。
 
-0.5.0 提供 25 个科学图族，并可搭配绘图板和表格。你可以嵌套组版、为标注加入
+0.6.0 提供 25 个科学图族，并可搭配绘图板和表格。你可以嵌套组版、为标注加入
 原生数学公式，也可以换一批观测数据复用绘图配方。
 
 ## 示例图库
@@ -21,32 +21,36 @@
 
 **Canvas · 校准与残差。** 在同一张图中安排各自独立的科学视图。
 
-[中文指南](docs/zh-CN/src/index.md)与 [English guide](docs/en/src/index.md)
-共用完整可执行图库，两版有等价的代码讲解。
+查看原图：[响应曲线](docs/readme-images/time-response.svg) ·
+[分布](docs/readme-images/distributions.svg) ·
+[校准与残差](docs/readme-images/calibration.svg)。
+
+[中文指南](docs/zh-CN/src/sections)与 [English guide](docs/en/src/sections)
+链接到指南源码。要查看带图片和代码讲解的完整图库，请[在本地构建指南](docs/README.md)。
 
 ## 安装
 
-以下命令安装 [0.5.0 版本](https://github.com/PythiaLaurus/lichtung-plot/releases/tag/v0.5.0)。
-请从 [crates.io](https://crates.io/crates/lichtung-plot/0.5.0) 或
-[PyPI](https://pypi.org/project/lichtung-plot/0.5.0/) 安装对应版本。
+以下安装说明适用于 [0.6.0 版本](https://github.com/PythiaLaurus/lichtung-plot/releases/tag/v0.6.0)。
+请从 [crates.io](https://crates.io/crates/lichtung-plot/0.6.0) 或
+[PyPI](https://pypi.org/project/lichtung-plot/0.6.0/) 安装对应版本。
 Rust 核心与两个适配器分别打包；
 仅依赖核心不会引入适配器或命令包。
 
 ```sh
-cargo add lichtung-plot@0.5.0
-python -m pip install lichtung-plot==0.5.0
+cargo add lichtung-plot@0.6.0
+python -m pip install lichtung-plot==0.6.0
 ```
 
-从 0.3.0 起，普通 Python 安装同时提供 `lichtung-plot` 命令。也可通过
-uv 隔离工具、uv 项目或 Rust 源码安装同一命令：
+pip 安装已包含 `lichtung-plot` 命令。以下方式任选其一：仅需命令时用
+`uv tool install`；项目还要导入 Python 包时用 `uv add`；也可用 Cargo 编译命令：
 
 ```sh
-uv tool install lichtung-plot==0.5.0
+uv tool install lichtung-plot==0.6.0
 # 在 uv 项目中：
-uv add lichtung-plot==0.5.0
+uv add lichtung-plot==0.6.0
 uv run lichtung-plot --help
 # Rust 原生命令：
-cargo install lichtung-plot-cli --version 0.5.0 --locked
+cargo install lichtung-plot-cli --version 0.6.0 --locked
 ```
 
 [发行页](https://github.com/PythiaLaurus/lichtung-plot/releases)列出实际可用版本、
@@ -54,11 +58,12 @@ cargo install lichtung-plot-cli --version 0.5.0 --locked
 `cargo install --locked --path crates/lichtung-plot-cli`。
 
 Rust 使用 1.96；兼容 Python wheel 采用从 CPython 3.10 开始的稳定 ABI。
-仅在使用可选数据提供库时才需额外安装。绘图生成使用已安装系统字体；
+Python 列表和元组无需额外安装数据提供库。绘图生成使用已安装系统字体；
 绘图器不会下载字体或数据。
 
-**从本仓库源码构建。** 原生编码器需要 C/C++ 工具链、CMake 3.24 或更高版本及
-Perl。x86-64 的 OpenH264 可选用 NASM。预编译 wheel 和独立命令无需执行这些
+**从源码构建。** Rust 包和 Python 源码包都需要 Rust 1.96 或更新版本、C11 和
+C++17 编译器、CMake 3.24+、Make 或 Ninja 等构建工具及 Perl 5。
+视频编码无需另装 FFmpeg。x86-64 的 OpenH264 可选用 NASM。预编译 wheel 和独立命令无需执行这些
 构建步骤。MP4 使用自行编译的 OpenH264。再分发前请查阅
 [构建和分发说明](docs/codec-distribution.md)，本项目不主张享有 Cisco 针对
 其二进制模块所述的专利许可安排。
@@ -81,9 +86,7 @@ fn main() -> lichtung_plot::Result<()> {
 }
 ```
 
-Python：为说明文字留出位置，稍后按名称填入。网格的 `name=` 参数从 0.6.0
-开始支持。使用 0.5.0 时，请在放置或预留后单独命名，例如
-`page.name_panel(0, 0, "trend")`。
+Python：为说明文字留出位置，稍后按名称填入。
 
 ```python
 from lichtung_plot import Canvas, line
@@ -133,7 +136,7 @@ lichtung-plot run trend.toml --action layout
 ## 文档与开发
 
 - [Rust API 文档](https://docs.rs/lichtung-plot)
-- [简体中文指南](docs/zh-CN/src/index.md) · [English guide](docs/en/src/index.md)
+- [简体中文指南](docs/zh-CN/src/sections) · [English guide](docs/en/src/sections)
 - [指南及图库构建说明](docs/README.md)
 - [变更记录与 0.x 迁移](CHANGELOG.md)
 
@@ -141,7 +144,7 @@ lichtung-plot run trend.toml --action layout
 `crates/lichtung-plot-cli`、以及 `bindings/python` 中的 Python 绑定。
 `specs/` 是架构的唯一事实来源。开发专用的 `docs/book-helper` 执行现有示例。
 
-在工作区根运行：
+在工作区根运行。首次使用时，先用 `cargo fetch --locked` 为离线命令缓存依赖：
 
 ```sh
 cargo run --locked --offline -p lichtung-plot --example 01_quick_start
@@ -149,7 +152,8 @@ just book-check
 just lint
 ```
 
-`just book` 使用已安装的 mdBook 0.5.4 及包含匹配 wheel 的指定 Python 环境，
+`just book` 使用已安装的 mdBook 0.5.4，以及包含匹配 wheel、NumPy、pandas 和
+[指定版本 Polars](docs/README.md) 的 Python 环境，
 生成新图库及两种语言指南。打包和定向验证命令见 `Justfile`。1.0 前，不兼容
 变更按对应 minor 版本记入变更记录，提供具体迁移方式。
 

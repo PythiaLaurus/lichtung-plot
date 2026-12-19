@@ -31,6 +31,10 @@ Python 使用 `svg(path, preserve_text=True)` 保留可选择文字，并通过
 
 ```python
 import io
+from lichtung_plot import Canvas, line
+
+trend = line(x=[1, 2, 3], y=[8, 11, 14])
+out = Canvas.grid(1, 1).panel(0, 0, trend, name="survey").render()
 attachment = out.encode("png", width=960)
 stream = io.BytesIO()
 out.write_to(stream, "png", width=960)
@@ -105,8 +109,8 @@ svg_zip = plates.encode("zip", image="svg", preserve_text=True)
 使用论文字体排版，宽度可能变化。混合模式默认以 300 DPI 对局部栅格内容采样；
 纯矢量模式须省略 `raster_dpi`。
 
-使用 PiCTeX 的稿件先加载 `pictexwd`。白纸黑墨、标签只用可打印 ASCII 时，
-用 `out.save_with("plate.tex", "pictex")` 导出，再写 `\input{plate.tex}`。
+使用 PiCTeX 的稿件先加载 `pictexwd`。另备一张白纸黑墨、标签只用可打印 ASCII 的图 `plate`，
+用 `plate.save_with("plate.tex", "pictex")` 导出，再写 `\input{plate.tex}`。
 彩色或用白色覆盖已有内容时，还需加载 `xcolor` 并传入 `mode="color_package"`。
 用 `Pages` 导出时各图依次排放，图间不会自动分页。
 
@@ -144,7 +148,8 @@ frames.archive("river.zip", format="png", scale=1)
 
 ### 出版区域与背景
 
-导出单图时可选当前输出的矩形、真实版面引用，或实际紧边：
+继续使用本节开头带有 `survey` 面板的 `out`。可以按矩形、面板的实际绘图区或
+内容边界导出：
 
 ```python
 from lichtung_plot.layout import Rect, RectRef, Insets, Length
@@ -207,5 +212,5 @@ DejaVu Sans、Liberation Sans、Arial、sans-serif。缺少可见字形或匹配
 向外传播，不会转到另一个绘图器或减少内容重试。确定性依赖相同来源、配置、依赖版本
 和字体环境，不保证跨版本、操作系统或字体安装的字节一致性。
 
-[图库](#gallery)会在适用时链接同一示例的轮廓和保留
-文字输出，不维护完整图形的黄金哈希或自动面板坐标。
+在[文字排版示例](#text-layout)中，可以下载同一张图的轮廓版和可选择文字版 SVG，
+比较它们在本机浏览器中的显示效果。

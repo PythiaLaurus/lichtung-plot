@@ -16,8 +16,10 @@ shows how to keep the original sample IDs with these synthetic observations.
 Use Polars 0.55 types with this adapter. If you already use the matching
 Polars crate, you can keep your existing frame.
 
+Use Rust 1.96+ and the renderer’s [native build tools](https://github.com/PythiaLaurus/lichtung-plot/blob/main/docs/codec-distribution.md#building-from-source).
+
 ```sh
-cargo add lichtung-plot-polars polars-core@0.55
+cargo add lichtung-plot-polars@0.6.0 polars-core@0.55
 ```
 
 ```rust

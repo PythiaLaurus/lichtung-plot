@@ -133,6 +133,7 @@ ndarray 适配器的原生类型完全相同，两个适配器互不依赖。绑
 无需输出参数；可用一个目录重定向 SVG，目录不存在时由示例创建。适配器不启用
 主包的输入输出或延迟查询功能，但上游 `polars-core` 仍包含 Tokio 和异步支持依赖，不能宣称依赖图
 不含运行时。
+[可选择文字的 SVG](gallery/polars/grouped_observations_text.svg) ·
 [完整源码](examples/lichtung-plot-polars/grouped_observations.rs) ·
 [绘图接口文档](https://docs.rs/lichtung-plot-polars/latest/lichtung_plot_polars/index.html) ·
 [返回原生数据](#data)

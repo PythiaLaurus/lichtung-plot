@@ -10,6 +10,20 @@
 面板命名、坐标轴格式和图例摆放的示例见 `bindings/python/REFERENCE.md`。
 编辑器会根据当前图形的类型提示可用选项。
 
+先用三次观测画一条折线。将以下代码保存为 `trend.py`，在安装包的环境中运行
+`python trend.py`，然后用浏览器打开当前目录中的 `trend.svg`。
+
+```python
+from lichtung_plot import line
+
+trend = line(x=[0, 5, 20], y=[1, 2, 3]).title("Response over time")
+out = trend.svg("trend.svg")
+out.pdf("trend.pdf")
+```
+
+在 uv 项目中用 `uv run python trend.py`。PDF 复用 SVG 导出时返回的定稿。
+更多格式和动画示例见[输出](#output)。
+
 ### 选择变量
 
 四条输入路线是原生 Python list／tuple、NumPy 数组（含 MaskedArray）、
@@ -72,13 +86,21 @@ Canvas。`move_free_panels(targets, /, *, before=None, after=None, to=None)` 按
 具名模板和图片选项保持不变，混用或非法输入会明确报错。
 
 ```python
+from lichtung_plot import Canvas, Text, line
+from lichtung_plot.composition import Placement
+from lichtung_plot.layout import LayoutRect, PlacePoint, RectRef
+
+left = line(x=[1, 2, 3], y=[2, 4, 3])
+right = line(x=[1, 2, 3], y=[3, 5, 4])
+updated_plot = left.copy().title("Spring")
+badge = Text("A")
 board = (Canvas.free().size(1280, 720)
     .panel(left, rect=LayoutRect.fraction(0.0, 0.0, 0.55, 1.0), name="left")
     .panel(right, rect=LayoutRect.fraction(0.55, 0.0, 0.45, 1.0), name="right")
-    .panel(badge, at=PlacePoint.on(RectRef.viewport(), "top_left"), anchor="center", name="mark"))
+    .panel(badge, at=PlacePoint.on(RectRef.viewport(), "top_left"), anchor="top_left", name="mark"))
 assert board.move_free_panels("right", before="left") is board
 board.replace_free_panel("left", updated_plot)  # 保留路径、名称和声明矩形
-board.replace_free_panel("mark", Placement(badge, box=(20, 20, 80, 40)))
+board.replace_free_panel("mark", Placement(badge, at=(20, 20)))
 board.remove_free_panels("right")                # 释放 right 的回调根
 ```
 

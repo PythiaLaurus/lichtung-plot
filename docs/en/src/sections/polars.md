@@ -170,6 +170,7 @@ Run `cargo run --locked --offline -p lichtung-plot-polars --example grouped_obse
 No output argument is required; one optional directory redirects the SVGs and is
 created if needed. The adapter requests no facade IO/lazy features, but upstream
 polars-core still includes Tokio/async dependencies; it is not a runtime-free graph.
+[Selectable-text SVG](gallery/polars/grouped_observations_text.svg) ·
 [Complete source](examples/lichtung-plot-polars/grouped_observations.rs) ·
 [Plotting API](https://docs.rs/lichtung-plot-polars/latest/lichtung_plot_polars/index.html) ·
 [Back to native data](#data)

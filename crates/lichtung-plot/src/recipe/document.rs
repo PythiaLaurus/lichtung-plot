@@ -116,6 +116,7 @@ impl Recipe {
     }
 
     /// Restore the native figure from the declared default sources.
+    /// For `pages` or `frames`, use [`Self::build_document`].
     pub fn build(&self) -> Result<RecipeFigure> {
         self.build_with(&Bindings::new())
     }

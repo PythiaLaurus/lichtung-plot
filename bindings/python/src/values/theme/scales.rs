@@ -584,8 +584,8 @@ impl PyDivergingGradient {
         }
     }
 
-    /// Truncate to `[lo, hi]`, returning `DivergingGradient` ONLY when the neutral `0.5`
-    /// stop remains at `0.5`; off-center slices return `SequentialGradient` (`22`).
+    /// Truncate to `[lo, hi]`. A slice symmetric about `0.5` returns a
+    /// `DivergingGradient`; other slices return a `SequentialGradient`.
     fn truncated(&self, py: Python<'_>, lo: f64, hi: f64) -> PyResult<Py<PyAny>> {
         if core::scales::DivergingGradient::is_symmetric_slice(lo, hi) {
             let native = self

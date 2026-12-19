@@ -5,7 +5,7 @@
 
 `lichtung-plot` is a standalone scientific renderer for owned immutable display
 values. It owns display statistics, validation, text, layout and publication
-of images and multi-page documents. Applications own scientific analysis and inferential decisions.
+of images, multi-page documents and animations. Applications own scientific analysis and inferential decisions.
 There is no network access, font provisioning, or application runtime.
 
 Start with [installation and a first plot](#installation), then learn
@@ -27,9 +27,7 @@ specification here. Gallery excerpts come from the owning package's executable
 examples, not independent plotting implementations; run the complete linked
 example rather than treating an excerpt as a standalone doctest.
 
-The content inventory has twelve scientific showcase programs and eight technical
-reference programs, twenty executables in total. The six additional Rust
-showcases contain eighteen family panels. Executable, panel, publication and
-independent scientific scenario counts are different; this inventory is not a
-test-budget certificate. Gallery execution, visual review, source archives,
-same-source cost observations and overall plan acceptance have separate evidence.
+To run a Rust gallery example, use the `cargo run` command below the
+figure from the repository root. “Complete source” opens the example's
+main file. If it imports modules from `support/`, keep those files with it.
+For Python, see the instructions just above [the four input routes](#python-inputs).

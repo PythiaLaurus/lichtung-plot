@@ -1,7 +1,9 @@
 # Python reference
 
-Start with [your first figure](README.md) or browse the [complete examples](examples/).
-Use the topics below to find a particular task.
+This reference covers `lichtung-plot` 0.6.0. Use a matching wheel for your
+platform and standard CPython 3.10 or later. Install it in the environment
+that runs your Python code. Start with [your first figure](README.md) or
+browse the [complete examples](examples/).
 
 - [Select columns and preserve row identity](#select-columns-and-preserve-row-identity)
 - [Add observations and supplied comparisons](#add-observations-and-supplied-comparisons)
@@ -16,11 +18,17 @@ Use the topics below to find a particular task.
 - [Read guide hits](#read-guide-hits)
 - [Customize themes and measure text](#customize-themes-and-measure-text)
 - [Reuse recipes and rendered figures](#reuse-recipes-and-rendered-figures)
+- [Describe a figure and inspect reading order](#describe-a-figure-and-inspect-reading-order)
+- [Files, streams and filename suffixes](#send-a-figure-to-a-file-or-a-stream)
+- [Multipage reports](#change-one-page-in-a-saved-report), [image archives](#send-independent-pages-as-images) and [AVIF collections](#choose-a-cover-for-an-avif-collection)
+- [Frames and animated images](#compare-measurements-over-time-with-frames), [offline playback](#share-an-offline-player-or-an-animated-image) and [video](#export-a-silent-video)
+- [Static HTML](#share-a-single-offline-page), [layered PSD](#hand-a-figure-to-a-designer), [LaTeX](#include-a-figure-in-a-latex-paper) and [PDF metadata](#describe-a-pdf-in-a-document-library)
 
 ## Select columns and preserve row identity
 
-Pass a table as the first argument and each variable by keyword. You can mix
-column selectors and direct vectors in a single call:
+Pass a table as the first argument and each variable by keyword. Here
+`frame` is a pandas or eager Polars DataFrame with three numeric columns
+named `Time`, `Control` and `Treated`.
 
 ```python
 from lichtung_plot import col, cols, scatter
@@ -29,8 +37,8 @@ plot = scatter(frame, x=col["Time"], y=cols["Control", "Treated"])
 plot.x_label("Time (hours)")
 ```
 
-`frame` can be a pandas or eager Polars DataFrame; a two-dimensional NumPy source
-uses positional columns, for example `col[0]` and `cols[1, 2]`. `col[...]` selects
+You can mix selectors and direct vectors in a single call. A two-dimensional
+NumPy source uses positional columns, for example `col[0]` and `cols[1, 2]`. `col[...]` selects
 one variable; `cols[...]` selects a nonempty ordered collection, even with one
 column. Positional selectors admit negative indices and signed-step slices, but
 never clip out-of-range bounds. pandas keys are exact complete hashable labels,
@@ -63,7 +71,10 @@ merely because they belong to a source.
 Each binding takes a snapshot. Changing the table leaves existing x and y
 values untouched, but a later `.hue(col["group"])` or `.source_rows(...)`
 looks up the current column in the retained main table. A Series passed on
-its own gives no access to its parent table. See `examples/four_inputs.py`.
+its own gives no access to its parent table. See
+[the four input routes](examples/four_inputs.py). That example needs NumPy,
+pandas, `polars==1.41.2` and `polars-runtime-32==1.41.2`. Direct lists and
+tuples need no data provider.
 
 Use explicit axis titles for pandas variables. `Labels(aliases=...)` expects
 an ordered sequence of pairs addressing raw identities, independent of pandas
@@ -86,7 +97,7 @@ variable or a matching rectangle; true adds a highlight outline and keeps the
 underlying value visible.
 
 `annotations(False)` on a heatmap hides cell values while retaining their
-format and the color guide. See `examples/scientific_composition.py`.
+format and the color guide. See [scientific_composition.py](examples/scientific_composition.py).
 
 ## Add observations and supplied comparisons
 
@@ -105,7 +116,7 @@ accept color, width and pattern overrides. They leave data limits intact.
 Scatter `labels_at(values, *, layout=None, color=None, alpha=None, syntax=None,
 repel=None)` accepts a column selector or a list/tuple of strings, Text and
 missing entries. Only an explicit syntax parses strings. On Line, use
-`point_layer(..., labels_at=col["equation"], label_syntax="math")` or the
+`point_layer(x=[1], y=[2], labels_at=["x_1"], label_syntax="math")` or the
 original `labels=` for literal categories. Read `DataRole.LABELS` on the owning
 layer; mixed sequences return `lichtung_plot.data.TextValues`.
 
@@ -137,8 +148,11 @@ ordinary length-one variables stay vectors. Targets and facets use raw levels,
 not display aliases.
 
 ```python
+from lichtung_plot import bar
 from lichtung_plot.elements import SignificanceLayout
 
+plot = bar(category=["Control", "Treated"], estimate=[1.0, 1.6])
+plot.significance_pairwise(left=["Control"], right=["Treated"], marks=[0.04])
 brackets = SignificanceLayout(
     placement="outside", order="span_ascending", hide_ns=True,
 )
@@ -149,7 +163,7 @@ This reserves a band on the increasing value edge. `hide_ns=True` hides
 supplied `ns` marks while preserving the records. `step_px` and
 `tick_height_px` override theme spacing. Use `plot.significance_layout(None)`
 to reset. Each layout node's `significance` records retain the original
-`source_index`, level, line and tips. See `examples/supplied_results.py`.
+`source_index`, level, line and tips. See [supplied_results.py](examples/supplied_results.py).
 
 ## Map opacity to data
 
@@ -171,7 +185,7 @@ Pick one mapping with `linear`, `log10`, `threshold`, `continuous` or
 `categories`. Reuse the result of `get_point_alpha()` or the corresponding
 line or fill getter. Mapped values retain the inputs and evaluated mapping;
 `get_keyed()` and `get_bins()` expose supplied keys and bounds.
-See `examples/alpha_mappings.py`.
+See [alpha_mappings.py](examples/alpha_mappings.py).
 
 For a standalone alpha legend, construct a validated `AlphaMapping` with
 `linear(domain, range)`, `log10(domain, range)`, `categorical(entries)`,
@@ -247,7 +261,8 @@ restore ordinary allocation.
 `Canvas.split(x_cuts=..., y_cuts=...)` uses ordered CSS-pixel numbers or
 `layout.PositionComponent` values. Cuts must stay in bounds and strictly
 increasing. Inspect `get_x_cuts()` and `get_y_cuts()` for fractions and
-offsets. Split canvases support Style recipes only.
+offsets. Both `page.get_recipe()` and `page.get_recipe(scope="layout")`
+preserve the cuts of a split canvas.
 
 For facets, `facet_space` accepts `"equal"`, `"by_x_span"`, `"by_y_span"`
 or `"by_both"`. `facet_empty("keep")` preserves unobserved grid crossings;
@@ -466,7 +481,7 @@ returns, since its context expires then.
 
 Exact ticks take precedence over generation. `get_x_tick_generation()` and
 `get_y_tick_generation()` still return the underlying policy, which you can
-reuse on another plot. See `examples/complete_numeric.py`.
+reuse on another plot. See [complete_numeric.py](examples/complete_numeric.py).
 
 `TimeFormat.concise()` shares common date and zone information in an axis
 note. Set `show_context=False` to keep the necessary fields on the ticks.
@@ -741,7 +756,7 @@ Use `guide.kind` to select the applicable fields:
 | --- | --- |
 | `"swatch"` | `color` is the original RGBA `Color`. |
 | `"symbol"` | `part` is the zero-based position in the flattened key, including transparent parts. `color` is the fill or line RGBA and `outline` is the outline RGBA or `None`. |
-| `"custom"` | `part` is the zero-based position in the flattened key; `color` and `outline` are `None`. |
+| `"image"`, `"custom"` | `part` is the zero-based position in the flattened key; `color` and `outline` are `None`. |
 | `"colorbar_tick"` | `value` is the original float, before scaling or label formatting. |
 | `"colorbar_bin"` | `lower` and `upper` are the original boundaries, `closed` identifies the included endpoints, and `color` is the bin's RGBA `Color` before compositing. |
 | `"axis_tick"` | `section` is `None`. Read `axis`, `is_minor`, `index`, `value`, `numeric_operand` or `category_key`. |
@@ -900,8 +915,9 @@ inputs replace the corresponding default file source.
 
 To apply appearance alone, use `target.apply_style(Recipe.read(path).style())`.
 This also works for `facet_series` and portable `facet_map` draws. Function
-draws cannot supply portable styles. Insets, floating components and routed
-legend placements also limit recipe export.
+draws cannot supply portable styles. A full recipe can capture plot insets,
+floating components and legend routes such as `Legend.from_panel("trend")`.
+Use `recipe.bindings()` to see which inputs you need to supply when rebuilding.
 
 ### Describe a figure and inspect reading order
 
@@ -931,9 +947,10 @@ in aggregate. With `render_with_results().output`, series summaries give each
 requested result domain's shape, group and statistic, including histogram
 `bin_stat`. Domain sizes can overlap and should not be added as row counts.
 
-`output.publication_page().accessibility()` reads the same report.
-For each index in `page.items`, `page.item_node(index)` returns the owning
-node index or `None` for operations without a semantic owner.
+Set `page = output.publication_page()` to inspect the drawing operations.
+`page.accessibility()` reads the same report. For each `index, item` in
+`enumerate(page.items)`, `page.item_node(index)` returns the owning node
+index or `None` for operations without a semantic owner.
 
 To carry that description into a publication, use the same frozen output:
 
@@ -950,10 +967,29 @@ reader before making a PDF/UA conformance claim.
 ### Send a figure to a file or a stream
 
 `preflight()` validates a configuration. `render()` freezes one scene. Direct
-SVG and PNG calls on the plot each render again, so publish the same `Output`
-for consistent callback results across formats. Choose one PNG sizing option:
-`dpi`, `width`, `height` or `scale`. The default is 300 DPI. `png_preview`
-uses source dimensions without density metadata.
+publication calls on a plot each render again, so reuse one `Output` for
+consistent callback results across formats. Choose one PNG sizing option:
+`dpi`, `width`, `height` or `scale`. Plots and their frozen outputs default
+to 300 DPI. A `Composite` built on a flat image defaults to source size.
+`png_preview` uses source dimensions without density metadata.
+
+`out.save_with(path, format)` selects a device explicitly. A matching suffix
+is kept, ignoring case. Otherwise the default suffix is appended:
+`out.save_with("trial.v2", "pdf")` writes `trial.v2.pdf`. Use the same
+format names with `encode` and `write_to`.
+
+| Format | Default suffix | Also accepted |
+| --- | --- | --- |
+| `jpeg` | `.jpeg` | `.jpg` |
+| `tiff` | `.tiff` | `.tif` |
+| `svgz` | `.svgz` | `.svg.gz` |
+| `rgba` | `.rgba` | `.raw` |
+| `html` | `.html` | `.htm` |
+| `pictex` | `.tex` | |
+| `pgf_bundle` | `.zip` | |
+
+For other built-in single-figure formats the suffix is a dot followed by the format
+name. `Pages` and `Frames` use `zip` for an ordered image archive.
 
 For example, you can save a PDF for print and send the same figure to
 an image processing program as a portable pixmap:
@@ -975,7 +1011,16 @@ PPM needs an opaque background. It uses BT.709 by default. Select
 32-bit bitmap when needed. `out.encode("sgi", compression="rle")` returns
 the four color and alpha planes in a single SGI file. These three formats
 start at source size. Use `width`, `height` or `scale` to resample.
-BMP also accepts `dpi` to record print density.
+BMP also accepts `dpi` to set the sampling resolution and record print density.
+
+For a notebook, `lichtung_plot.output.mime_bundle(out, include=["image/png"],
+png_scale=2)` returns display data and metadata at twice the pixel density.
+When both SVG and PNG are allowed, the notebook display uses SVG up to
+2 MiB and PNG above that size.
+
+For a custom device, see [the PostScript mask printer](examples/mask_printer.py)
+for a byte writer and [the borrowed Cairo context](examples/borrowed_cairo.py)
+for `draw_to`. Only the Cairo example requires `cairocffi` and a local Cairo library.
 
 ### Change one page in a saved report
 
@@ -1120,9 +1165,9 @@ frames = Frames([first, second])
 ```
 
 Each pair gives a figure and a positive display time. You can also append
-an existing `ConfiguredFrame` or `TimedOutput` with `frames.push(first)`.
-It already carries its duration. Integers and floats
-denote seconds; floats round to nanoseconds. Use `Duration` for an exact
+an existing `ConfiguredFrame` or `TimedOutput` without passing another duration.
+For example, `Frames([first]).push(second)` builds a new two-frame sequence.
+Integers and floats denote seconds; floats round to nanoseconds. Use `Duration` for an exact
 integer number of nanoseconds. A time that rounds to zero fails. Here the
 picture cuts directly to February at 0.2 s and stays there for 0.35 s.
 
@@ -1153,6 +1198,9 @@ frames.gif("river.gif", loop_count=0)
 frames.webp("river.webp", lossless=True)
 frames.avif("river.avif", lossless=True)
 ```
+
+`frames.apng` accepts `.apng` (the default) or `.png`. Animated AVIF
+accepts `.avif` (the default) or `.avifs`.
 
 Open either HTML file directly in a browser. The player starts paused and
 includes its media, playback controls and script. The default `"frames"`
@@ -1320,7 +1368,9 @@ curve = lp.line(x=[0, 1, 2, 3], y=[2, 5, 3, 4])
 curve.gif("curve.gif", scale=1, dither="floyd_steinberg", comment="Trial 1")
 ```
 
-GIF uses source size and no dithering by default. It does not store DPI.
+For a static GIF, a plot defaults to 300 DPI sampling with no dithering.
+Use `scale=1` for source size, as above. Animated GIFs from `Frames` default
+to source size. GIF files do not store DPI.
 Use `palette="exact"` to fail if the image needs more than 256 entries,
 or supply 1–256 opaque colors to match an existing palette. With
 transparent pixels, reserve one entry for transparency. Choose a finite
@@ -1342,7 +1392,7 @@ Pages([out, b]).ps("papers.ps")
 ```
 
 EPS accepts one figure. PS preserves page order and individual sizes.
-`book.clear_bookmarks()` removes all bookmarks from the same Python object.
+For a book named `book`, `book.clear_bookmarks()` removes all bookmarks in place.
 Save the bookmarked PDF first, or create a separate `Pages` for PS.
 Both outline text by default. Use `text="embedded"` for Type 3 fonts
 when the font permits printable subsets. Embedding fails if glyphs

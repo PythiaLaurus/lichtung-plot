@@ -117,6 +117,7 @@ Right 挂载在物理 `(statistic, value)` 轴上。投影画法在修改 `sourc
 运行 `cargo run --locked --offline -p lichtung-plot-ndarray --example strided_heatmap`。
 无需输出参数；可用一个目录重定向输出，目录不存在时由示例创建。轮廓／保留文字两份 SVG
 复用同一份冻结的原生输出对象。
+[可选择文字的 SVG](gallery/ndarray/strided_heatmap_text.svg) ·
 [完整源码](examples/lichtung-plot-ndarray/strided_heatmap.rs) ·
 [绘图接口文档](https://docs.rs/lichtung-plot-ndarray/latest/lichtung_plot_ndarray/index.html) ·
 [返回原生数据](#data)

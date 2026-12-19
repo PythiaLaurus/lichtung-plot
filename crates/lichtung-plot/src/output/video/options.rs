@@ -44,7 +44,8 @@ macro_rules! video_options {
             }
 
             /// Sample the source at k/fps, starting at zero, while k/fps is
-            /// less than the total duration. See [`VideoOptions::timing`].
+            /// less than the total duration. Short holds may be skipped and the
+            /// last sample may extend past the source end. See [`VideoOptions::timing`].
             pub const fn fps(mut self, fps: u32) -> Self {
                 self.fps = Some(fps);
                 self
@@ -85,6 +86,8 @@ macro_rules! video_options {
 
 video_options!(
     /// MP4 with H.264, limited-range 4:2:0. Requires opaque, even-sized frames.
+    /// Both sides must be at least 16 pixels; the shorter side may be at most
+    /// 2160 pixels and the longer at most 3840.
     Mp4Options, Mp4, h264,
 );
 

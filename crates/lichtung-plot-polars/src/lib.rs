@@ -6,6 +6,9 @@
 //! unchanged, including [`Plot`], [`Error`] and [`Result`]. An explicit `.into()`
 //! moves a configured [`PlotAdapter`] into its exact-family native Plot and ends
 //! source-bound chaining. Single-image output needs no explicit conversion.
+//!
+//! Use `output::Pages::new(&[&adapter])` or `frames.push(&adapter, duration)?` to capture
+//! the native configuration without retaining the data source.
 //! [`PlotAdapter::into_parts`] instead preserves source-free [`binding::BindingMetadata`]
 //! for restoring the paired configuration with or without a fresh lookup source.
 //! Live references from [`PlotAdapter::element_ref`] can be passed directly to

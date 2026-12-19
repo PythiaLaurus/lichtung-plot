@@ -11,6 +11,11 @@ mod recipe;
 
 /// A complete delivery of a finite set of frames. Unlike a single-image
 /// [`Format`], the device receives the duration of every occurrence.
+///
+/// Timed images and videos sample a common region at source size by default.
+/// A ZIP stores independent images and exact durations in `manifest.json`.
+/// Its default PNGs use 300 DPI; for source resolution pass
+/// `ArchiveOptions::images(Format::png().sizing(PngSizing::Source))`.
 #[derive(Debug, Clone, PartialEq)]
 #[must_use]
 pub struct FrameFormat(pub(super) Device);
@@ -80,19 +85,23 @@ macro_rules! timed {
 }
 
 timed!(
-    /// Animated PNG. Accepts both `.apng` and `.png`.
+    /// Animated PNG. Accepts both `.apng` and `.png`. Each delay in
+    /// seconds must reduce to a fraction with two positive 16-bit terms.
     ApngOptions, PngOptions, png
 );
 timed!(
-    /// Animated GIF. Construct from [`GifOptions`] to set palette, dithering and threshold.
+    /// Animated GIF. Each delay must be 1–65535 whole centiseconds.
+    /// At most 65536 total plays. Construct from [`GifOptions`] to set palette, dithering and threshold.
     GifAnimationOptions, GifOptions, gif
 );
 timed!(
-    /// Animated WebP. Construct from [`WebpOptions`] to select quality or lossless coding.
+    /// Animated WebP. Each delay must be 1–16777215 whole milliseconds.
+    /// At most 65535 total plays. Construct from [`WebpOptions`] to select quality or lossless coding.
     WebpAnimationOptions, WebpOptions, webp
 );
 timed!(
-    /// A timed AVIF sequence. Construct from [`AvifOptions`] to select the encoder settings.
+    /// A timed AVIF sequence (`.avif` or `.avifs`), up to 2147483648 plays.
+    /// Construct from [`AvifOptions`] to select the encoder settings.
     AvifAnimationOptions, AvifOptions, avif
 );
 
@@ -178,8 +187,10 @@ impl FrameFormat {
         Ok(())
     }
 
-    /// Select the timed device by filename. A `.png` on a frame collection
-    /// selects APNG. An extension never changes the receiver's time semantics.
+    /// Infer a device from the final suffix, ignoring ASCII case:
+    /// `.apng` or `.png` (APNG), `.gif`, `.webp`, `.avif` or `.avifs`,
+    /// `.mp4`, `.webm`, `.mkv`, `.mov`, `.zip` (PNG archive), or
+    /// `.html` or `.htm` (offline player with embedded PNGs).
     pub fn from_path(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         [

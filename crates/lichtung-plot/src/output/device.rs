@@ -17,7 +17,8 @@ use super::{
 pub enum Publication<'a> {
     /// One of the renderer's built-in byte formats.
     Format(Format),
-    /// A ZIP of the images in a page or frame collection.
+    /// A ZIP of independent pages. For timed frames, pass
+    /// [`crate::output::ArchiveOptions`] directly to [`crate::animation::Frames::save_with`].
     Archive(super::ArchiveOptions),
     /// An application-supplied device.
     Device(&'a mut dyn PublicationDevice),

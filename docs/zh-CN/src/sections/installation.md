@@ -3,10 +3,10 @@
 
 [English](../en/index.html#installation)
 
-本指南介绍开发版 0.6.0 的 Rust 和 Python API。Rust 使用 1.96.0。
+本指南介绍 0.6.0 的 Rust 和 Python API。Rust 使用 1.96.0。
 绘图核心、[ndarray 适配器](#ndarray)、[Polars 适配器](#polars)
-与 `lichtung-plot-cli` 命令分别打包。用 `cargo add lichtung-plot@0.5.0`
-或 `python -m pip install lichtung-plot==0.5.0` 安装绘图核心。
+与 `lichtung-plot-cli` 命令分别打包。用 `cargo add lichtung-plot@0.6.0`
+或 `python -m pip install lichtung-plot==0.6.0` 安装绘图核心。
 使用本地源码时，相邻 Rust 项目可直接引用成员路径：
 
 ```toml
@@ -23,18 +23,20 @@ python -m pip install --no-index --no-deps /absolute/path/to/lichtung_plot-0.6.0
 ```
 
 上面的文件名仅示意本地 Linux 构建，不代表便携 manylinux 发行物或平台支持承诺。
-安装兼容 wheel 无需 Rust 编译器；从源码构建则需要 Rust 1.96 及文档规定的构建工具。
+兼容 wheel 无需编译。若 pip 找不到匹配的 wheel，可能会尝试从源码构建。
+Rust 包和 Python 源码包都需要 Rust 1.96 或更新版本、C11 和 C++17 编译器、
+CMake 3.24+、Make 或 Ninja 等构建工具及 Perl 5。视频编码无需另装 FFmpeg。
 
-这条命令安装本地产物，不从 PyPI 获取包。原生 Python list／tuple 无需数据提供库；
+原生 Python list／tuple 无需数据提供库；
 使用 NumPy、pandas 或 eager Polars 时，再在同一环境中单独安装相应的可选依赖。
 当前 Polars 桥要求 `polars==1.41.2` 和 `polars-runtime-32==1.41.2`，不要求 PyArrow。
 第一张图的示例见 `bindings/python/README.md`。选取数据列和处理缺失值的方法见
 `bindings/python/REFERENCE.md`。
 
-从 0.3.0 起，普通 wheel 同时提供 `lichtung-plot` 命令。
-`uv tool install lichtung-plot==0.5.0` 安装隔离命令；uv 项目可用
-`uv add lichtung-plot==0.5.0` 和 `uv run lichtung-plot --help`。
-Rust 包通过 `cargo install lichtung-plot-cli --version 0.5.0 --locked` 安装同一命令。
+pip 安装已包含 `lichtung-plot` 命令。只需命令时，用
+`uv tool install lichtung-plot==0.6.0` 隔离安装；需要在项目中导入包时，用
+`uv add lichtung-plot==0.6.0` 添加依赖，再用 `uv run lichtung-plot --help` 查看帮助。
+Rust 包通过 `cargo install lichtung-plot-cli --version 0.6.0 --locked` 安装同一命令。
 本地开发仓库使用 `cargo install --locked --path crates/lichtung-plot-cli`。
 [发行页](https://github.com/PythiaLaurus/lichtung-plot/releases)列出实际匹配的包、
 独立可执行程序、平台验收结果及制品校验值。
@@ -72,7 +74,8 @@ sans-serif。选定字体栈必须真正覆盖可见文字，详见[输出与字
 {{#include ../../../../crates/lichtung-plot/examples/support/gallery.rs:gallery-theme}}
 ```
 
-可以无参数运行精确的示例源码，无需自己拼接摘录。从工作区根目录运行：
+可以无参数运行精确的示例源码，无需自己拼接摘录。首次使用时在工作区根目录运行 `cargo fetch --locked`
+缓存离线命令所需的依赖，然后运行：
 
 ```sh
 cargo run --locked --offline -p lichtung-plot --example 01_quick_start
@@ -81,7 +84,7 @@ cargo run --locked --offline -p lichtung-plot --example 01_quick_start
 每个示例都可以无参数直接运行。此示例默认向当前工作目录写入 `quick_start.svg`，
 并报告冻结后的图形尺寸。有需要时可追加 `-- <directory>` 重定向输出；该可选目录会在
 不存在时创建，相对路径以当前工作目录为基准。图库构建会自动安排隔离目录，
-不要求用户手动提供。`--offline` 要求 Rust 依赖已经缓存。
+不要求用户手动提供。
 
 `.svg` 发布轮廓 SVG。终端渲染返回不透明的 `Output`，后续可发布其他格式而不重新渲染。
 [原生数据](#data)解释构造函数所接收的数据。

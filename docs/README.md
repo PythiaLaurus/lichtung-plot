@@ -1,7 +1,7 @@
 # User Guides
 
-- [English guide source](en/src/index.md)
-- [Chinese guide source](zh-CN/src/index.md)
+- [English guide sections](en/src/sections)
+- [Chinese guide sections](zh-CN/src/sections)
 
 These are peer editions with equivalent scope, not an original and a translation.
 
@@ -17,7 +17,10 @@ Install mdBook as an ordinary developer CLI:
 cargo install mdbook --version 0.5.4 --locked
 ```
 
-From the workspace root:
+Install the matching wheel, NumPy, pandas, `polars==1.41.2` and
+`polars-runtime-32==1.41.2` in the selected Python environment for the
+full gallery. From the workspace root, cache dependencies for the offline
+recipes with `cargo fetch --locked` on first use:
 
 ```sh
 just book-check

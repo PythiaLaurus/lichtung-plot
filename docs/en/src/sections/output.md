@@ -37,6 +37,10 @@ For the same frozen Output, choose a destination independently of the format:
 
 ```python
 import io
+from lichtung_plot import Canvas, line
+
+trend = line(x=[1, 2, 3], y=[8, 11, 14])
+out = Canvas.grid(1, 1).panel(0, 0, trend, name="survey").render()
 attachment = out.encode("png", width=960)
 stream = io.BytesIO()
 out.write_to(stream, "png", width=960)
@@ -119,8 +123,8 @@ whole ZIP beside the paper and use `\input{figure.pgf}`. The document fonts
 can change label widths at the saved positions. Mixed mode samples local
 raster content at 300 DPI by default. Omit `raster_dpi` in vector-only mode.
 
-For a PiCTeX manuscript, load `pictexwd`. With black ink on white paper and
-printable ASCII labels, use `out.save_with("plate.tex", "pictex")` and
+For a PiCTeX manuscript, load `pictexwd`. For a separate black-on-white
+drawing `plate` with printable ASCII labels, use `plate.save_with("plate.tex", "pictex")` and
 `\input{plate.tex}`. For color or white overpainting, also load `xcolor`
 and pass `mode="color_package"`. `Pages` places pictures consecutively
 without inserting page breaks.
@@ -162,8 +166,8 @@ name and `duration_seconds`, here `"1/5"` and `"7/20"`.
 
 ### Publication regions and backgrounds
 
-Use a current-output rectangle, an actual layout reference, or a tight region
-when exporting a figure:
+Reuse `out` with the named `survey` panel from the first Python example in
+this section. Export a rectangle, the actual plot area or a tight crop:
 
 ```python
 from lichtung_plot.layout import Rect, RectRef, Insets, Length
@@ -241,5 +245,5 @@ and fit errors propagate; there is no alternate renderer or reduced-content retr
 Deterministic behavior requires matching source, configuration, dependencies and
 font environment. Do not expect cross-revision/OS/font-installation byte equality.
 
-The [gallery](#gallery) links outlined and preserve-text outputs of the same example
-where relevant, without retaining golden hashes or automatic panel coordinates.
+Download both SVG versions of the [text layout example](#text-layout) to
+compare outlined and selectable text in your browser.

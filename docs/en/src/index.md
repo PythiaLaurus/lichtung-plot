@@ -45,9 +45,10 @@ results. Use the [family catalog](#families) to find a figure by scientific gram
 <li><a href="#numeric-policies">Numeric walkthrough</a></li>
 <li><a href="#axes">Axes and numbers</a></li>
 <li><a href="#themes">Themes and guides</a></li>
+<li><a href="#text">Text and annotations</a></li>
 <li><a href="#text-layout">Text walkthrough</a></li>
 <li><a href="#composition">Facets and Canvas</a></li>
-<li><a href="#output">Output and errors</a></li>
+<li><a href="#output">Images, reports and animations</a></li>
 <li><a href="#about">About this guide</a></li>
 <li><a href="#build-docs">Build documentation</a></li>
 </ul>

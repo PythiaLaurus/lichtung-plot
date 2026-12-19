@@ -32,7 +32,7 @@ pub enum RunAction {
     Image,
     /// Publish the whole ordered page collection.
     Pages,
-    /// Publish one finite sequence, preserving its frame durations.
+    /// Publish a finite frame sequence. An explicit video fps resamples time.
     Animation,
     /// Prepare the editable native base's actual layout.
     Layout,
@@ -444,7 +444,7 @@ fn declared_path(path: &Path, base: &Path) -> Result<Item> {
 }
 
 impl Recipe {
-    /// Set an explicit output declaration, retaining the other action's settings.
+    /// Set an explicit output declaration, retaining the other actions' settings.
     pub fn set_output(&mut self, declaration: OutputDeclaration) -> Result<()> {
         let directory = std::env::current_dir()?;
         let mut document = self.document.clone();

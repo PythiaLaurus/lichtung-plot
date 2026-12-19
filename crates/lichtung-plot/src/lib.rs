@@ -1,4 +1,11 @@
-//! A strongly typed scientific plotting and SVG rendering library.
+//! Strongly typed scientific plotting, composition and publication.
+//!
+//! Render a [`Plot`] or [`Canvas`] once to reuse its frozen [`Output`] across
+//! formats. For independent pages use [`output::Pages`]; for timed figures
+//! start with the example in [`animation`]. [`output::Format`] selects a
+//! still image or supported page format; [`output::FrameFormat`] selects
+//! animation output. Text measurement needs compatible local fonts.
+//! See [`recipe::Recipe`] for versioned TOML declarations.
 //!
 //! Complete immutable theme values and their built-in constructors are available
 //! from the crate root:

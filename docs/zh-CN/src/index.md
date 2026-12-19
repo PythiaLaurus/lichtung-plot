@@ -44,9 +44,10 @@ Rust 适配器及 [Python](#python)。数据均为合成演示或调用者给定
 <li><a href="#numeric-policies">数值案例讲解</a></li>
 <li><a href="#axes">坐标轴与数值</a></li>
 <li><a href="#themes">主题与图例</a></li>
+<li><a href="#text">文本与注释</a></li>
 <li><a href="#text-layout">文本案例讲解</a></li>
 <li><a href="#composition">分面与 Canvas</a></li>
-<li><a href="#output">输出与错误</a></li>
+<li><a href="#output">导出图片、报告和动画</a></li>
 <li><a href="#about">关于本指南</a></li>
 <li><a href="#build-docs">构建文档</a></li>
 </ul>

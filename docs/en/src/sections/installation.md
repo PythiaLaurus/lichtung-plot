@@ -3,10 +3,10 @@
 
 [简体中文](../zh-CN/index.html#installation)
 
-This guide covers the Rust and Python APIs under development for 0.6.0. Rust uses 1.96.0.
+This guide covers the Rust and Python APIs for 0.6.0. Rust uses 1.96.0.
 The renderer, [ndarray](#ndarray) adapter, [Polars](#polars) adapter and
 `lichtung-plot-cli` command are separate Rust packages. Install the renderer
-with `cargo add lichtung-plot@0.5.0` or `python -m pip install lichtung-plot==0.5.0`.
+with `cargo add lichtung-plot@0.6.0` or `python -m pip install lichtung-plot==0.6.0`.
 For a local checkout, a neighboring Rust project can use the member path:
 
 ```toml
@@ -25,18 +25,20 @@ python -m pip install --no-index --no-deps /absolute/path/to/lichtung_plot-0.6.0
 
 The filename above illustrates a local Linux build, not a portable manylinux
 release or a promise of platform support. A compatible wheel needs no Rust
-compiler; source builds require Rust 1.96 and the documented build tools.
+compiler. If no wheel matches, pip may try a source build. Rust packages and
+Python source distributions need Rust 1.96+, C11 and C++17 compilers,
+CMake 3.24+, a build tool such as Make or Ninja, and Perl 5. Video encoding
+needs no external FFmpeg executable.
 
-This installs a local artifact, not a package fetched from PyPI. Native Python
-lists/tuples need no data provider. Install optional NumPy, pandas or eager Polars
-separately in that environment when using them. The current Polars bridge requires
+Python lists and tuples need no data provider. Install NumPy, pandas or eager Polars
+separately in that environment when using them. The Polars bridge requires
 `polars==1.41.2` and `polars-runtime-32==1.41.2`, not PyArrow. See `bindings/python/README.md` for a first figure and
 `bindings/python/REFERENCE.md` for selecting columns and handling missing values.
 
-Since 0.3.0 the ordinary wheel has included the `lichtung-plot` command.
-`uv tool install lichtung-plot==0.5.0` provides the isolated command; a uv project
-can use `uv add lichtung-plot==0.5.0` and `uv run lichtung-plot --help`.
-The Rust package installs it with `cargo install lichtung-plot-cli --version 0.5.0 --locked`.
+A pip install includes the `lichtung-plot` command. For the command alone,
+`uv tool install lichtung-plot==0.6.0` installs it in isolation. For imports and
+the command in a uv project, use `uv add lichtung-plot==0.6.0` and `uv run lichtung-plot --help`.
+The Rust package installs it with `cargo install lichtung-plot-cli --version 0.6.0 --locked`.
 For this checkout use `cargo install --locked --path crates/lichtung-plot-cli`.
 The [release page](https://github.com/PythiaLaurus/lichtung-plot/releases)
 lists actual matching packages and independent executables, platform
@@ -81,7 +83,8 @@ default. The shared theme is ordinary public-API configuration:
 ```
 
 To try the exact source rather than reconstructing a snippet, run it with no arguments.
-From the workspace root:
+From the workspace root, cache dependencies once with `cargo fetch --locked`.
+Then run:
 
 ```sh
 cargo run --locked --offline -p lichtung-plot --example 01_quick_start
@@ -91,7 +94,7 @@ Every example runs without arguments. This example writes `quick_start.svg` to
 the working directory and reports its frozen dimensions. If needed, append
 `-- <directory>` to redirect output; that optional directory is created if absent
 and relative paths are resolved from the working directory. Gallery builds choose
-their isolated directories automatically. `--offline` requires cached Rust dependencies.
+their isolated directories automatically.
 
 `.svg` publishes outlined SVG. A terminal render returns an opaque `Output` that
 can publish more formats without rendering again. [Native data](#data) explains

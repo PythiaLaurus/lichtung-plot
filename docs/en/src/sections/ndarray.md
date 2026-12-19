@@ -147,6 +147,7 @@ at the adapter root and `coordinates::AxisWindow2D` supplies typed source window
 Run `cargo run --locked --offline -p lichtung-plot-ndarray --example strided_heatmap`.
 No output argument is required; one optional directory redirects the SVGs and is
 created if needed. Both SVG publications reuse the same frozen native Output.
+[Selectable-text SVG](gallery/ndarray/strided_heatmap_text.svg) ·
 [Complete source](examples/lichtung-plot-ndarray/strided_heatmap.rs) ·
 [Plotting API](https://docs.rs/lichtung-plot-ndarray/latest/lichtung_plot_ndarray/index.html) ·
 [Back to native data](#data)

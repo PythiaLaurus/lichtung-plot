@@ -16,11 +16,13 @@ its runnable Rust example. The examples use synthetic data.
 With Rust 1.96 or later, add the renderer to your project:
 
 ```sh
-cargo add lichtung-plot
+cargo add lichtung-plot@0.6.0
 ```
 
-Source builds use a C/C++ toolchain, CMake 3.24 or newer and Perl. MP4
-uses OpenH264 built from source. Before redistribution, see the
+Source builds require Rust 1.96+, C11 and C++17 compilers, CMake 3.24+,
+a build tool such as Make or Ninja, and Perl 5. Video encoding needs no
+external FFmpeg executable. MP4 uses OpenH264 built from source.
+Before redistribution, see the
 [build and distribution notes](https://github.com/PythiaLaurus/lichtung-plot/blob/main/docs/codec-distribution.md)
 and [Cisco's FAQ](https://www.openh264.org/faq.html).
 
@@ -51,6 +53,8 @@ lettering. Use `encode` for bytes or `write_to` for a writer.
 | --- | --- |
 | [![Three time courses with shaded envelopes](https://raw.githubusercontent.com/PythiaLaurus/lichtung-plot/main/docs/readme-images/time-response.svg)](https://github.com/PythiaLaurus/lichtung-plot/blob/main/crates/lichtung-plot/examples/16_time_response.rs) | [![Raincloud plot with a density, summary and individual points for each group](https://raw.githubusercontent.com/PythiaLaurus/lichtung-plot/main/docs/readme-images/distributions.svg)](https://github.com/PythiaLaurus/lichtung-plot/blob/main/crates/lichtung-plot/examples/13_distributions.rs) |
 | Compare curves and the bounds you supply. | Read the shape and the individual samples together. |
+
+For the axis labels at full size, open the [response curves](https://raw.githubusercontent.com/PythiaLaurus/lichtung-plot/main/docs/readme-images/time-response.svg) or the [distributions](https://raw.githubusercontent.com/PythiaLaurus/lichtung-plot/main/docs/readme-images/distributions.svg).
 
 Run the calibration example from a checkout with
 `cargo run -p lichtung-plot --example 17_calibration`. It writes to the current

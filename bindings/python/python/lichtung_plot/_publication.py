@@ -63,7 +63,7 @@ class _SinglePublication:
         region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> Output:
-        """Save one AV1 image with optional Exif, XMP and an RGB profile."""
+        """Save one AVIF image with optional Exif, XMP and an RGB profile."""
         return self.save_with(
             path, "avif", quality=quality, lossless=lossless, speed=speed, chroma=chroma,
             full_range=full_range, pasp=pasp, exif=exif, xmp=xmp, dpi=dpi, alpha=alpha,
@@ -187,7 +187,11 @@ class _SinglePublication:
         transparent: bool = False, matte: OpaqueColor | Color | None = None,
         cancel: CancelToken | None = None,
     ) -> Output:
-        """Write a PDF with outlined glyphs and return the frozen figure."""
+        """Write a PDF and return the frozen figure.
+
+        Text defaults to outlines. Use text="embedded" for searchable text
+        and tagged=True for a reading order.
+        """
         return self.save_with(path, "pdf", text=text, metadata=metadata, tagged=tagged, graphics=graphics, raster_dpi=raster_dpi,
                               region=region, pad=pad, transparent=transparent,
                               matte=matte, cancel=cancel)

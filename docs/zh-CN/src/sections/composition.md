@@ -284,6 +284,8 @@ fn reading() -> lichtung_plot::Result<Canvas> {
 Python 明确使用相同的 allocated 目标：
 
 ```python
+from lichtung_plot import Canvas, Text
+
 page = (Canvas.grid(1, 2).size(540, 260)
     .panel(0, 0, Text("Reading"))
     .panel(0, 1, Text.math(r"\frac{8}{3}")))
@@ -306,12 +308,15 @@ allocated 框：X、`"plot_area"` 及没有真实水平基线的成员都由原�
 Python 中，放置面板或预留空间时可以直接传入 `name=`。已有面板也可以用
 `name_panel(row, column, name)` 命名。用 `slots()` 查看网格中的槽位。
 名称与数字锚点选择同一完整跨度。用 `reserve` 刻意留出空白，其最小尺寸参加网格
-分配。例如，Python 中已有图 `trend`：
+分配。例如，给趋势图预留一栏说明文字：
 
 ```python
+from lichtung_plot import Canvas, line
+
+trend = line(x=[0, 5, 20], y=[1, 2, 3])
 page = Canvas.grid(1, 2).panel(0, 0, trend, name="overview")
 page.reserve(0, 1, min_width=160, min_height=96, name="notes")
-page.panel("notes", title="观察", body="保留的观察记录。")
+page.panel("notes", title="Observations", body="Retained observations.")
 ```
 
 按名填入会占用整个预留跨度。替换已有内容须指定 `overwrite=True`。
@@ -329,22 +334,23 @@ Rust 用 `panel_named(name,item)`、`set_panel_named(name,item)` 和
 余量。声明是不可变原生值；设置和清除返回同一 `Canvas`：
 
 ```python
+from lichtung_plot import Canvas
 from lichtung_plot.layout import TrackSize
 
-page = (Canvas.grid(2, 2)
+tracks = (Canvas.grid(2, 2)
     .column_track(0, TrackSize.weight(1))
     .column_track(1, TrackSize.weight(3))
     .row_track(0, TrackSize.fixed(80))
     .row_track(1, TrackSize.minmax(40, 160)))
 
-assert page.get_column_track(1) == TrackSize.weight(3)
-page.clear_row_track(0)  # 恢复普通轨道分配
+assert tracks.get_column_track(1) == TrackSize.weight(3)
+tracks.clear_row_track(0)  # 恢复普通轨道分配
 ```
 
 副本在编辑分离前共享声明；非法索引、数值和切分冲突报告原生错误。Rust 使用同一套
 `TrackSize` 工厂与消费式 `Canvas` 方法；配方捕获拒绝无法表示的声明。
 
-实际分配框可从定稿直接读回。例如 Python：
+回到上面有 `overview` 和 `notes` 两个面板的 `page`，从定稿读取实际分配框：
 
 ```python
 from lichtung_plot.layout import RectRef
@@ -353,6 +359,17 @@ out = page.render()
 report = out.layout_report()
 area = report.rect(RectRef.plot_area("overview"))
 notes_box = report.rect(RectRef.panel("notes"))
+```
+
+若要把说明换成中文，先用 `lichtung-plot fonts list` 找到覆盖所需汉字的本机字体。
+例如，已安装 Microsoft YaHei 时可以这样重新绘制：
+
+```python
+from lichtung_plot import Theme
+
+page.theme(Theme.nature().with_font_family(["Microsoft YaHei", "DejaVu Sans"]))
+page.panel("notes", title="观察", body="共三个观测时间点。", overwrite=True)
+page.svg("observations.svg")
 ```
 
 报告使用输出左上原点的 CSS 像素。`grid_cells` 区分普通空格、预留、待填模板槽、
@@ -426,6 +443,8 @@ assert not updated.cell_by_key(20, "cost").is_valid
 
 可以直接把固定图像与科学图排在同一 Canvas。放置本地素材时固定其资源，
 包括 SVG 文件实际引用的本地绘制资源。
+
+下面的示例沿用前面的 `trend`。请在当前目录准备 `sample.png`，后面的合成示例还需要 `logo.png`。
 
 ```python
 from lichtung_plot.composition import ImageAsset

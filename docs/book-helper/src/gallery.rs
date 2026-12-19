@@ -36,14 +36,14 @@ pub fn cards(cases: &[Case], language: usize) -> Result<String> {
 }
 
 pub fn landing(cases: &[Case]) -> Result<String> {
-    let mut html = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>lichtung-plot — Gallery · 图库</title><link rel=\"stylesheet\" href=\"guide.css\"></head><body class=\"gallery-home\"><main><header><p class=\"gallery-eyebrow\">SCIENTIFIC FIGURES · 科学绘图</p><h1>lichtung-plot</h1><p class=\"gallery-intro\">Relationships. Distributions. Uncertainty.<br><span lang=\"zh-CN\">从关系、分布到不确定性，用完整图形理解数据。</span></p><nav><a href=\"en/index.html#gallery\" lang=\"en\">English guide →</a> · <a href=\"zh-CN/index.html#gallery\" lang=\"zh-CN\">中文指南 →</a></nav></header><section id=\"gallery\"><h2>Gallery · 图库</h2><p>Choose a figure, then explore its code. All datasets below are synthetic demonstrations.<br><span lang=\"zh-CN\">选择一张图，进入对应代码讲解。下列数据均为合成演示，不是研究结果。</span></p><div class=\"gallery-grid\">\n".to_owned();
+    let mut html = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>lichtung-plot — Gallery · 图库</title><link rel=\"stylesheet\" href=\"guide.css\"></head><body class=\"gallery-home\"><main><header><p class=\"gallery-eyebrow\">SCIENTIFIC FIGURES · 科学绘图</p><h1>lichtung-plot</h1><p class=\"gallery-intro\">Relationships. Distributions. Uncertainty.<br><span lang=\"zh-CN\">从关系、分布到不确定性，用完整图形理解数据。</span></p><nav><a href=\"en/index.html#gallery\" lang=\"en\">English guide →</a> · <a href=\"zh-CN/index.html#gallery\" lang=\"zh-CN\">中文指南 →</a></nav></header><section id=\"gallery\"><h2>Gallery · 图库</h2><p>Choose a language below a figure to open its code walkthrough. All datasets below are synthetic demonstrations.<br><span lang=\"zh-CN\">点击图下方的语言链接，查看对应的代码讲解。下列数据均为合成演示，不是研究结果。</span></p><div class=\"gallery-grid\">\n".to_owned();
     for case in cases.iter().filter(|case| case.featured) {
         writeln!(html, "<article class=\"gallery-card\"><img src=\"gallery/{}/{}\" alt=\"{} · {}\" loading=\"lazy\"><div class=\"gallery-caption\"><h3><span lang=\"en\">{}</span><br><span lang=\"zh-CN\">{}</span></h3><p><a href=\"en/index.html#{}\" lang=\"en\">Code walkthrough</a> · <a href=\"zh-CN/index.html#{}\" lang=\"zh-CN\">代码讲解</a></p></div></article>",
             case.id, case.artifacts[0], escape(&case.titles[0]), escape(&case.titles[1]), escape(&case.titles[0]), escape(&case.titles[1]), case.target, case.target)?;
     }
     let featured = cases.iter().filter(|case| case.featured).count();
     let references = cases.iter().filter(|case| !case.featured).count();
-    writeln!(html, "</div><p>{featured} scientific composition showcases. The guides include {references} reference workflows with runnable source and declared outputs.<br><span lang=\"zh-CN\">这里展示 {featured} 个科学合成绘图场景；指南另含 {references} 个参考流程，均提供可运行源码与声明的输出。</span></p></section></main></body></html>")?;
+    writeln!(html, "</div><p>{featured} scientific examples. The guides include {references} more examples with source code and output files.<br><span lang=\"zh-CN\">这里展示 {featured} 个科学绘图示例。指南另有 {references} 个示例，附源码和输出文件。</span></p></section></main></body></html>")?;
     Ok(html)
 }
 

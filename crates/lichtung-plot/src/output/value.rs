@@ -14,8 +14,8 @@ use crate::{
 
 /// Opaque handle to one scene that has already been rendered.
 ///
-/// Each output method borrows this handle, publishes its requested file immediately
-/// and returns a shared handle to the same frozen scene for chaining. Publication
+/// File publication methods borrow this handle and return a shared handle
+/// to the same scene for chaining. [`Output::encode`] returns bytes. Publication
 /// failure leaves the original handle usable; cloning never renders again.
 ///
 /// Terminal methods complete the final native filename with their conventional

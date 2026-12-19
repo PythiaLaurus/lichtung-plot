@@ -1,5 +1,55 @@
 # Changelog
 
+## 0.6.0 — 2026-12-20
+
+### Breaking changes
+
+- Update existing 0.5.0 recipes to `recipe_version = "0.6.0"` and use
+  `specs/recipe-0.6.0.schema.json` for editor validation. Run
+  `lichtung-plot check figure.toml` to check the updated file.
+- Building the Rust core, CLI or Python package from source now requires
+  C11 and C++17 compilers, CMake 3.24 or newer, a compatible build tool,
+  and Perl 5. The prebuilt wheels and CLI include the encoders. See
+  [source builds and video distribution](docs/codec-distribution.md)
+  for platform requirements and the OpenH264 licensing notes.
+
+### Added
+
+- Export a figure as PDF, PostScript, EPS, PGF or PiCTeX. Keep the exact
+  paper dimensions, crop and padding when changing formats. Use outlined
+  text by default in PDF, or request embedded, searchable text for supported
+  fonts and scripts. Add document metadata, bookmarks, descriptions and
+  structural tags to a PDF.
+- Choose vector-only delivery to detect bitmap content before writing.
+  Mixed output keeps vector marks and samples deferred fields locally at
+  300 DPI by default. Set `raster_dpi` to change that resolution. A PGF
+  bundle packages `figure.pgf` with its image resources in one ZIP.
+- Export compressed SVG (`svgz`), JPEG, WebP, TIFF, GIF, AVIF, JPEG 2000
+  (`jp2`), BMP, PPM, SGI, raw RGBA, PSD, EMF, WMF and PICT. Choose a merged
+  PSD or retain editable visibility for pixel layers and groups.
+- Collect figures with `Pages` to write a report, a multipage TIFF or
+  an untimed AVIF image collection with a chosen cover. Each occurrence
+  captures its source when added. Keep repeats, replace a page by name or
+  index, or publish separate images with a ZIP manifest.
+- Give each figure a display duration in `Frames`. Share axis ranges and
+  align panels across configurations, or replay already rendered outputs.
+  Export APNG, animated GIF, WebP or AVIF, and silent MP4, WebM, MKV or MOV.
+  Keep the original timing or request a fixed video frame rate.
+- Share a static figure as a self-contained HTML document, or a finite
+  sequence as an offline player with pause, seek and replay controls.
+  Notebook display chooses SVG or PNG from one rendering.
+- Store page and frame collections, named occurrences, layout targets and
+  device settings in recipes. The CLI and Python `Recipe.run` accept
+  `pages` and `animation` actions alongside `image` and `layout`.
+- Inspect frozen paint order and resources with `publication_page()`,
+  and send a job to a caller-supplied device. Inspect stream progress or
+  which files were written when a delivery fails.
+- Review sampled palettes with color-vision simulations, perceptual
+  distances and contrast checks. Preview a simulation on a frozen figure.
+- In Python, pass `name=` to `Canvas.panel` or `Canvas.reserve` when
+  addressing a grid cell by row and column. `name_panel` remains available
+  for cells that already exist.
+
 ## 0.5.0 — 2026-12-19
 
 ### Breaking changes

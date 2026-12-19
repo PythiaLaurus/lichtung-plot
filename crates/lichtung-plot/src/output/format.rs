@@ -66,8 +66,11 @@ pub enum Graphics {
     VectorOnly,
 }
 
-/// One single-image device and its call-local options. An omitted raster size
-/// is resolved by the actual receiver at publication time.
+/// A built-in encoder and its call-local options. The receiver supplies any
+/// omitted raster size. [`crate::output::Pages`] accepts PDF, PS, TIFF, untimed AVIF
+/// and PiCTeX. For a page ZIP pass [`crate::output::ArchiveOptions`] directly;
+/// [`Format::from_path`] interprets a `.zip` as a PGF bundle.
+/// For timed output use [`crate::output::FrameFormat`].
 #[derive(Debug, Clone, PartialEq)]
 #[must_use]
 pub struct Format {

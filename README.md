@@ -7,13 +7,13 @@ and publish the same rendering as SVG, PNG or PDF. Combine figures in a
 bookmarked report or prepare them for a LaTeX paper. See the
 [Python examples](bindings/python/REFERENCE.md) for export settings and file formats.
 
-Version 0.5.0 combines 25 scientific plot families with drawing
+Version 0.6.0 combines 25 scientific plot families with drawing
 and table panels. Arrange them in nested layouts, add labels with native math,
 and reuse the same plotting recipe with new observations.
 
 ## Gallery
 
-These figures use synthetic demonstrations. Select a figure to open its complete
+These figures use synthetic data. Select a figure to open its complete
 runnable Rust example.
 
 | Response curves and supplied envelopes | Distribution, summary and observations |
@@ -24,33 +24,38 @@ runnable Rust example.
 
 **Canvas · Calibration and residuals.** Arrange distinct scientific views in one figure.
 
-The [English guide](docs/en/src/index.md) and [中文指南](docs/zh-CN/src/index.md)
-share the full executable gallery and equivalent code walkthroughs.
+Full-size figures: [response curves](docs/readme-images/time-response.svg) ·
+[distributions](docs/readme-images/distributions.svg) ·
+[calibration](docs/readme-images/calibration.svg).
+
+Browse the [English](docs/en/src/sections) or [Chinese](docs/zh-CN/src/sections)
+guide source. [Build the guides locally](docs/README.md) to see the
+full gallery with its code walkthroughs.
 
 ## Install
 
-The commands below install [0.5.0](https://github.com/PythiaLaurus/lichtung-plot/releases/tag/v0.5.0).
-Install the matching version from [crates.io](https://crates.io/crates/lichtung-plot/0.5.0)
-or [PyPI](https://pypi.org/project/lichtung-plot/0.5.0/).
+These instructions target [0.6.0](https://github.com/PythiaLaurus/lichtung-plot/releases/tag/v0.6.0).
+Install the matching version from [crates.io](https://crates.io/crates/lichtung-plot/0.6.0)
+or [PyPI](https://pypi.org/project/lichtung-plot/0.6.0/).
 The renderer and two adapters are separate Rust packages; a core-only
 dependency needs neither adapter nor the command package.
 
 ```sh
-cargo add lichtung-plot@0.5.0
-python -m pip install lichtung-plot==0.5.0
+cargo add lichtung-plot@0.6.0
+python -m pip install lichtung-plot==0.6.0
 ```
 
-The `lichtung-plot` command is included in the ordinary Python distribution
-starting with 0.3.0. Install it as an isolated uv tool, use it inside a uv
-project, or build the native command from Rust source:
+The pip install already includes the `lichtung-plot` command. Alternatively,
+choose one route below. Use `uv tool install` for the command alone or
+`uv add` to import the package and run the command in your project.
 
 ```sh
-uv tool install lichtung-plot==0.5.0
+uv tool install lichtung-plot==0.6.0
 # Inside a uv project:
-uv add lichtung-plot==0.5.0
+uv add lichtung-plot==0.6.0
 uv run lichtung-plot --help
 # Native Rust installation:
-cargo install lichtung-plot-cli --version 0.5.0 --locked
+cargo install lichtung-plot-cli --version 0.6.0 --locked
 ```
 
 See [releases](https://github.com/PythiaLaurus/lichtung-plot/releases) for exact
@@ -59,11 +64,13 @@ verification and checksums. To build directly from this checkout, run
 `cargo install --locked --path crates/lichtung-plot-cli`.
 
 Rust uses 1.96; compatible Python wheels use CPython's stable ABI starting at
-3.10. Only optional input providers need a separate installation. Generation
+3.10. Lists and tuples need no additional Python packages. Generation
 uses installed system fonts; the renderer does not download fonts or data.
 
-**Building this checkout from source.** The native codecs use a C/C++ toolchain,
-CMake 3.24 or newer and Perl. NASM is optional for x86-64 OpenH264. Prebuilt
+**Building from source.** Rust packages and Python source distributions need
+Rust 1.96+, C11 and C++17 compilers, CMake 3.24+, a build tool such as Make
+or Ninja, and Perl 5. Video encoding needs no external FFmpeg executable.
+NASM is optional for x86-64 OpenH264. Prebuilt
 wheels and standalone commands do not run these build steps. MP4 uses
 source-built OpenH264. Review the [build and distribution notes](docs/codec-distribution.md)
 before redistributing a build; no Cisco binary patent coverage is asserted.
@@ -86,9 +93,7 @@ fn main() -> lichtung_plot::Result<()> {
 }
 ```
 
-Python: reserve space for notes and fill it by name. The grid `name=`
-keyword is new in 0.6.0. With 0.5.0, name each slot after placing it,
-for example `page.name_panel(0, 0, "trend")`.
+Python: reserve space for notes and fill it by name.
 
 ```python
 from lichtung_plot import Canvas, line
@@ -140,7 +145,7 @@ describe the actual supported fields and modes.
 ## Documentation and development
 
 - [Rust API documentation](https://docs.rs/lichtung-plot)
-- [English guide](docs/en/src/index.md) · [简体中文指南](docs/zh-CN/src/index.md)
+- [English guide](docs/en/src/sections) · [简体中文指南](docs/zh-CN/src/sections)
 - [Book and gallery build instructions](docs/README.md)
 - [Changelog and 0.x migrations](CHANGELOG.md)
 
@@ -149,7 +154,8 @@ the ndarray and Polars adapters, `crates/lichtung-plot-cli`, and the Python
 bindings in `bindings/python`. The architectural source of truth is `specs/`.
 The nonpublished `docs/book-helper` executes the existing examples.
 
-From the workspace root:
+From the workspace root, run `cargo fetch --locked` once to cache dependencies
+for the offline commands below:
 
 ```sh
 cargo run --locked --offline -p lichtung-plot --example 01_quick_start
@@ -159,7 +165,8 @@ just lint
 
 `just book` generates fresh gallery outputs and the two language guides using
 installed mdBook 0.5.4 and a selected Python environment containing the matching
-wheel. See `Justfile` for package and focused verification commands. Before 1.0,
+wheel, NumPy, pandas and the [supported Polars packages](docs/README.md).
+See `Justfile` for package and focused verification commands. Before 1.0,
 incompatible changes are documented in the corresponding minor-version
 changelog with migration guidance.
 

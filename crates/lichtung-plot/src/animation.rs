@@ -1,5 +1,9 @@
 //! Ordered native figure snapshots and timed, frozen outputs.
 //!
+//! Give each figure a positive duration. Configured figures share compatible
+//! domains and use a fixed layout by default. Mixing them with frozen outputs
+//! requires both [`FrameDomains::PerFrame`] and [`FrameLayout::PerFrame`].
+//!
 //! ```
 //! use lichtung_plot::{animation::Frames, NumericValues, Plot};
 //! use std::time::Duration;
@@ -13,6 +17,10 @@
 //! ])?;
 //! let timed = frames.render()?;
 //! assert_eq!(timed[1].duration().as_nanos(), 350_000_000);
+//! // Reuse the frozen scenes to encode an animation in memory.
+//! let frozen = Frames::from_outputs(timed);
+//! let bytes = frozen.encode(lichtung_plot::output::ApngOptions::default())?;
+//! # let _ = bytes;
 //! # Ok::<(), lichtung_plot::Error>(())
 //! ```
 

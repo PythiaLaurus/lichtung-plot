@@ -1,7 +1,9 @@
 """Borrow a cairocffi context to print solid polygon masks on a host page.
 
-Run with an existing cairocffi installation. The host sets up its own
-coordinate system (one user unit per CSS pixel), clip and page lifetime.
+Requires cairocffi and the Cairo shared library. Pass a PDF filename in an
+existing directory, or omit it to write borrowed.pdf in the current directory.
+The host controls the coordinate system (one user unit per CSS pixel), clip
+and page lifetime.
 """
 from __future__ import annotations
 
