@@ -3962,6 +3962,9 @@
         {
           "additionalProperties": false,
           "properties": {
+            "column_units": {
+              "$ref": "#/$defs/ColumnUnits"
+            },
             "delimiter": {
               "$ref": "#/$defs/Option_String"
             },
@@ -7622,6 +7625,40 @@
                   }
                 }
               ]
+            },
+            {
+              "anyOf": [
+                {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "observed_unit"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "observed_column_units"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "observed_unit"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "observed_column_units"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
             }
           ],
           "properties": {
@@ -7661,6 +7698,12 @@
             },
             "numeric_only": {
               "const": true
+            },
+            "observed_column_units": {
+              "$ref": "#/$defs/ColumnUnits"
+            },
+            "observed_unit": {
+              "$ref": "#/$defs/ScientificUnit"
             },
             "scope": {
               "const": false
@@ -7901,6 +7944,68 @@
             "required": [
               "index",
               "key"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      ]
+    },
+    "ColumnUnits": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/ScientificUnit"
+          },
+          "type": "object"
+        },
+        {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "source": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/String"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "allOf": [
+                      {
+                        "oneOf": [
+                          {
+                            "required": [
+                              "key"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "index"
+                            ]
+                          }
+                        ]
+                      }
+                    ],
+                    "properties": {
+                      "index": {
+                        "$ref": "#/$defs/isize"
+                      },
+                      "key": {
+                        "$ref": "#/$defs/RawKey"
+                      }
+                    },
+                    "required": [],
+                    "type": "object"
+                  }
+                ]
+              },
+              "unit": {
+                "$ref": "#/$defs/ScientificUnit"
+              }
+            },
+            "required": [
+              "source",
+              "unit"
             ],
             "type": "object"
           },
@@ -8701,6 +8806,40 @@
                   }
                 }
               ]
+            },
+            {
+              "anyOf": [
+                {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "observed_unit"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "observed_column_units"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "observed_unit"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "observed_column_units"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
             }
           ],
           "properties": {
@@ -8740,6 +8879,12 @@
             },
             "numeric_only": {
               "const": true
+            },
+            "observed_column_units": {
+              "$ref": "#/$defs/ColumnUnits"
+            },
+            "observed_unit": {
+              "$ref": "#/$defs/ScientificUnit"
             },
             "scope": {
               "$ref": "#/$defs/Option_ValueScope"
@@ -72484,6 +72629,40 @@
                   }
                 }
               ]
+            },
+            {
+              "anyOf": [
+                {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "observed_unit"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "observed_column_units"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "observed_unit"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "observed_column_units"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
             }
           ],
           "properties": {
@@ -72495,6 +72674,10 @@
             },
             "key": {
               "$ref": "#/$defs/RawKey"
+            },
+            "observed_column_units": false,
+            "observed_unit": {
+              "$ref": "#/$defs/ScientificUnit"
             },
             "scope": {
               "const": false
@@ -73263,6 +73446,9 @@
             {
               "additionalProperties": false,
               "properties": {
+                "column_units": {
+                  "$ref": "#/$defs/ColumnUnits"
+                },
                 "delimiter": {
                   "$ref": "#/$defs/Option_String"
                 },
