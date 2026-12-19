@@ -571,6 +571,22 @@
         }
       ]
     },
+    "AlphaTarget": {
+      "enum": [
+        "point",
+        "line",
+        "fill"
+      ]
+    },
+    "AlphaUnitKind": {
+      "enum": [
+        "observation",
+        "series",
+        "aggregate",
+        "bin",
+        "single"
+      ]
+    },
     "Anchor": {
       "anyOf": [
         {
@@ -3167,6 +3183,9 @@
             "legend_composition": {
               "$ref": "#/$defs/LegendComposition"
             },
+            "legend_content": {
+              "$ref": "#/$defs/LegendContent"
+            },
             "legend_policy": {
               "$ref": "#/$defs/CanvasLegendPolicy"
             },
@@ -4604,6 +4623,9 @@
         "legend_composition": {
           "$ref": "#/$defs/LegendComposition"
         },
+        "legend_content": {
+          "$ref": "#/$defs/ContentStyle"
+        },
         "legend_policy": {
           "$ref": "#/$defs/CanvasLegendPolicy"
         },
@@ -4987,6 +5009,9 @@
         },
         "legend_composition": {
           "$ref": "#/$defs/LegendComposition"
+        },
+        "legend_content": {
+          "$ref": "#/$defs/ContentStyle"
         },
         "legend_policy": {
           "$ref": "#/$defs/CanvasLegendPolicy"
@@ -6164,6 +6189,75 @@
         }
       ]
     },
+    "ContentStyle": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "replace": {
+              "allOf": [
+                {
+                  "minItems": 1
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/Referenced_GroupStyle"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "replace"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "minProperties": 1
+            }
+          ],
+          "properties": {
+            "append": {
+              "allOf": [
+                {
+                  "minItems": 1
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/GroupStyle"
+              },
+              "type": "array"
+            },
+            "edit": {
+              "allOf": [
+                {
+                  "minItems": 1
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/EditStyle"
+              },
+              "type": "array"
+            },
+            "prepend": {
+              "allOf": [
+                {
+                  "minItems": 1
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/GroupStyle"
+              },
+              "type": "array"
+            }
+          },
+          "required": [],
+          "type": "object"
+        }
+      ]
+    },
     "ContinuousColorScale": {
       "oneOf": [
         {
@@ -6889,6 +6983,73 @@
         "selector"
       ],
       "type": "object"
+    },
+    "EditStyle": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "insert": {
+              "$ref": "#/$defs/LegendAnchor"
+            },
+            "items": {
+              "allOf": [
+                {
+                  "minItems": 1
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/ItemStyle"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "insert",
+            "items"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "item": {
+              "$ref": "#/$defs/ItemStyle"
+            },
+            "replace": {
+              "$ref": "#/$defs/LegendRef"
+            }
+          },
+          "required": [
+            "replace",
+            "item"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "minProperties": 2
+            }
+          ],
+          "properties": {
+            "label": {
+              "$ref": "#/$defs/ProseStyle"
+            },
+            "symbol": {
+              "$ref": "#/$defs/SymbolStyle"
+            },
+            "update": {
+              "$ref": "#/$defs/LegendRef"
+            }
+          },
+          "required": [
+            "update"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "Element": {
       "oneOf": [
@@ -14479,6 +14640,34 @@
         "neither"
       ]
     },
+    "ItemStyle": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "group": {
+              "$ref": "#/$defs/Referenced_GroupStyle"
+            }
+          },
+          "required": [
+            "group"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "entry": {
+              "$ref": "#/$defs/Referenced_EntryStyle"
+            }
+          },
+          "required": [
+            "entry"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "KeySize": {
       "oneOf": [
         {
@@ -15067,10 +15256,461 @@
         }
       ]
     },
+    "LegendAnchor": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "before": {
+              "$ref": "#/$defs/LegendRef"
+            }
+          },
+          "required": [
+            "before"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "after": {
+              "$ref": "#/$defs/LegendRef"
+            }
+          },
+          "required": [
+            "after"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "LegendComposition": {
       "enum": [
         "combined",
         "separate"
+      ]
+    },
+    "LegendContent": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "replace": {
+              "allOf": [
+                {
+                  "minItems": 1
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/LegendGroup"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "replace"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "minProperties": 1
+            }
+          ],
+          "properties": {
+            "append": {
+              "allOf": [
+                {
+                  "minItems": 1
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/AuthoredLegendGroup"
+              },
+              "type": "array"
+            },
+            "edit": {
+              "allOf": [
+                {
+                  "minItems": 1
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/LegendEdit"
+              },
+              "type": "array"
+            },
+            "prepend": {
+              "allOf": [
+                {
+                  "minItems": 1
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/AuthoredLegendGroup"
+              },
+              "type": "array"
+            }
+          },
+          "required": [],
+          "type": "object"
+        }
+      ]
+    },
+    "LegendEdit": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "insert": {
+              "$ref": "#/$defs/LegendAnchor"
+            },
+            "items": {
+              "allOf": [
+                {
+                  "minItems": 1
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/LegendEditItem"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "insert",
+            "items"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "item": {
+              "$ref": "#/$defs/LegendEditItem"
+            },
+            "replace": {
+              "$ref": "#/$defs/LegendRef"
+            }
+          },
+          "required": [
+            "replace",
+            "item"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "minProperties": 2
+            }
+          ],
+          "properties": {
+            "label": {
+              "$ref": "#/$defs/TextContent"
+            },
+            "symbol": {
+              "$ref": "#/$defs/LegendSymbol"
+            },
+            "update": {
+              "$ref": "#/$defs/LegendRef"
+            }
+          },
+          "required": [
+            "update"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "remove": {
+              "$ref": "#/$defs/LegendRef"
+            }
+          },
+          "required": [
+            "remove"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "move": {
+              "$ref": "#/$defs/LegendRef"
+            },
+            "to": {
+              "$ref": "#/$defs/LegendAnchor"
+            }
+          },
+          "required": [
+            "move",
+            "to"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "LegendEditItem": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "group": {
+              "$ref": "#/$defs/LegendGroup"
+            }
+          },
+          "required": [
+            "group"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "entry": {
+              "$ref": "#/$defs/LegendEntry"
+            }
+          },
+          "required": [
+            "entry"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "LegendEntry": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "$ref": "#/$defs/TextContent"
+            },
+            "symbol": {
+              "$ref": "#/$defs/LegendSymbol"
+            }
+          },
+          "required": [
+            "label",
+            "symbol"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reference": {
+              "$ref": "#/$defs/LegendRef"
+            }
+          },
+          "required": [
+            "reference"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "LegendGroup": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "properties": {
+                "orientation": {
+                  "const": "vertical"
+                }
+              }
+            }
+          ],
+          "properties": {
+            "entries": {
+              "allOf": [
+                {
+                  "minItems": 1
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/LegendEntry"
+              },
+              "type": "array"
+            },
+            "orientation": {
+              "$ref": "#/$defs/Orientation"
+            },
+            "title": {
+              "$ref": "#/$defs/TextContent"
+            }
+          },
+          "required": [
+            "entries"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "cell_size": {
+              "$ref": "#/$defs/f64"
+            },
+            "labels": {
+              "allOf": [
+                {
+                  "minItems": 1
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/TextContent"
+              },
+              "type": "array"
+            },
+            "orientation": {
+              "$ref": "#/$defs/Orientation"
+            },
+            "swatches": {
+              "allOf": [
+                {
+                  "minItems": 1
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/Color"
+              },
+              "type": "array"
+            },
+            "title": {
+              "$ref": "#/$defs/TextContent"
+            }
+          },
+          "required": [
+            "swatches"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "colorbar": {
+              "$ref": "#/$defs/ContinuousColorScale",
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "kind": {
+                        "enum": [
+                          "sequential",
+                          "diverging"
+                        ]
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "domain": {
+                        "not": {
+                          "const": false
+                        }
+                      }
+                    },
+                    "required": [
+                      "domain"
+                    ]
+                  }
+                }
+              ]
+            },
+            "format": {
+              "$ref": "#/$defs/NumericFormat"
+            },
+            "orientation": {
+              "$ref": "#/$defs/Orientation"
+            },
+            "title": {
+              "$ref": "#/$defs/TextContent"
+            }
+          },
+          "required": [
+            "colorbar"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "properties": {
+                "orientation": {
+                  "const": "vertical"
+                }
+              }
+            }
+          ],
+          "properties": {
+            "alpha": {
+              "$ref": "#/$defs/AlphaMapping",
+              "allOf": [
+                {
+                  "type": "object"
+                }
+              ]
+            },
+            "component": {
+              "$ref": "#/$defs/usize"
+            },
+            "examples": {
+              "allOf": [
+                {
+                  "minItems": 1
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "type": "array"
+            },
+            "format": {
+              "$ref": "#/$defs/NumericFormat"
+            },
+            "orientation": {
+              "$ref": "#/$defs/Orientation"
+            },
+            "symbol": {
+              "$ref": "#/$defs/LegendSymbol"
+            },
+            "title": {
+              "$ref": "#/$defs/TextContent"
+            }
+          },
+          "required": [
+            "alpha",
+            "symbol"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reference": {
+              "$ref": "#/$defs/LegendRef"
+            }
+          },
+          "required": [
+            "reference"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "LegendGroupKind": {
+      "enum": [
+        "entries",
+        "swatches",
+        "colorbar",
+        "alpha"
       ]
     },
     "LegendPolicy": {
@@ -15114,6 +15754,169 @@
         "outside_left",
         "outside_left_bottom"
       ]
+    },
+    "LegendRef": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "required": [
+                    "entry"
+                  ]
+                },
+                {
+                  "required": [
+                    "entry_pair"
+                  ]
+                },
+                {
+                  "required": [
+                    "alpha_sample"
+                  ]
+                },
+                {
+                  "required": [
+                    "alpha_interval"
+                  ]
+                }
+              ]
+            },
+            {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "entry"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "entry_pair"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "alpha_sample"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "alpha_interval"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "required": [
+                    "field"
+                  ]
+                },
+                {
+                  "required": [
+                    "fields"
+                  ]
+                }
+              ]
+            },
+            {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "field"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "fields"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "properties": {
+        "alpha_interval": {
+          "items": {
+            "$ref": "#/$defs/Option_f64"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "alpha_sample": {
+          "$ref": "#/$defs/RawKey"
+        },
+        "channel": {
+          "$ref": "#/$defs/ScaleChannel"
+        },
+        "domain": {
+          "items": {
+            "$ref": "#/$defs/f64"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "entry": {
+          "$ref": "#/$defs/RawKey"
+        },
+        "entry_pair": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/RawKey"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "field": {
+          "$ref": "#/$defs/RawKey"
+        },
+        "fields": {
+          "allOf": [
+            {
+              "minItems": 1
+            }
+          ],
+          "items": {
+            "$ref": "#/$defs/RawKey"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/LegendGroupKind"
+        },
+        "owner": {
+          "$ref": "#/$defs/PanelPath"
+        },
+        "target": {
+          "$ref": "#/$defs/AlphaTarget"
+        },
+        "unit": {
+          "$ref": "#/$defs/AlphaUnitKind"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
     },
     "LegendSymbol": {
       "allOf": [
@@ -42998,6 +43801,7 @@
                         "interaction_connectors",
                         "point_outline_visible",
                         "legend",
+                        "legend_content",
                         "legend_composition",
                         "heatmap_layout",
                         "category_order",
@@ -46573,6 +47377,9 @@
         },
         "legend_composition": {
           "$ref": "#/$defs/LegendComposition"
+        },
+        "legend_content": {
+          "$ref": "#/$defs/LegendContent"
         },
         "line_alpha": {
           "$ref": "#/$defs/AlphaDeclaration"
@@ -51939,6 +52746,7 @@
                         "line_path_style",
                         "interaction_connectors",
                         "legend",
+                        "legend_content",
                         "legend_composition",
                         "bar_spacing",
                         "point_outline_visible",
@@ -52601,6 +53409,9 @@
         },
         "legend_composition": {
           "$ref": "#/$defs/LegendComposition"
+        },
+        "legend_content": {
+          "$ref": "#/$defs/ContentStyle"
         },
         "line_alpha": {
           "$ref": "#/$defs/AlphaStyle"
@@ -56240,6 +57051,7 @@
                         "line_path_style",
                         "interaction_connectors",
                         "legend",
+                        "legend_content",
                         "legend_composition",
                         "bar_spacing",
                         "point_outline_visible",
@@ -56902,6 +57714,9 @@
         },
         "legend_composition": {
           "$ref": "#/$defs/LegendComposition"
+        },
+        "legend_content": {
+          "$ref": "#/$defs/ContentStyle"
         },
         "line_alpha": {
           "$ref": "#/$defs/AlphaStyle"
@@ -58385,6 +59200,201 @@
         }
       ]
     },
+    "Referenced_EntryStyle": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/EntryStyle"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reference": {
+              "$ref": "#/$defs/LegendRef"
+            }
+          },
+          "required": [
+            "reference"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Referenced_GroupStyle": {
+      "oneOf": [
+        {
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "properties": {
+                    "orientation": {
+                      "const": "vertical"
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "entries": {
+                  "allOf": [
+                    {
+                      "minItems": 1
+                    }
+                  ],
+                  "items": {
+                    "$ref": "#/$defs/Referenced_EntryStyle"
+                  },
+                  "type": "array"
+                },
+                "orientation": {
+                  "$ref": "#/$defs/Orientation"
+                },
+                "title": {
+                  "$ref": "#/$defs/ProseStyle"
+                }
+              },
+              "required": [
+                "entries"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "cell_size": {
+                  "$ref": "#/$defs/f64"
+                },
+                "labels": {
+                  "$ref": "#/$defs/Vec_ProseStyle"
+                },
+                "orientation": {
+                  "$ref": "#/$defs/Orientation"
+                },
+                "swatches": {
+                  "allOf": [
+                    {
+                      "minItems": 1
+                    }
+                  ],
+                  "items": {
+                    "$ref": "#/$defs/Color"
+                  },
+                  "type": "array"
+                },
+                "title": {
+                  "$ref": "#/$defs/ProseStyle"
+                }
+              },
+              "required": [
+                "swatches"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "colorbar": {
+                  "$ref": "#/$defs/ContinuousColorScale",
+                  "allOf": [
+                    {
+                      "if": {
+                        "properties": {
+                          "kind": {
+                            "enum": [
+                              "sequential",
+                              "diverging"
+                            ]
+                          }
+                        }
+                      },
+                      "then": {
+                        "properties": {
+                          "domain": {
+                            "not": {
+                              "const": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "domain"
+                        ]
+                      }
+                    }
+                  ]
+                },
+                "format": {
+                  "$ref": "#/$defs/NumericFormatStyle"
+                },
+                "orientation": {
+                  "$ref": "#/$defs/Orientation"
+                },
+                "title": {
+                  "$ref": "#/$defs/ProseStyle"
+                }
+              },
+              "required": [
+                "colorbar"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "properties": {
+                    "orientation": {
+                      "const": "vertical"
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "alpha": {
+                  "$ref": "#/$defs/AlphaMapping",
+                  "allOf": [
+                    {
+                      "type": "object"
+                    }
+                  ]
+                },
+                "component": {
+                  "$ref": "#/$defs/usize"
+                },
+                "format": {
+                  "$ref": "#/$defs/NumericFormatStyle"
+                },
+                "orientation": {
+                  "$ref": "#/$defs/Orientation"
+                },
+                "symbol": {
+                  "$ref": "#/$defs/SymbolStyle"
+                },
+                "title": {
+                  "$ref": "#/$defs/ProseStyle"
+                }
+              },
+              "required": [
+                "alpha",
+                "symbol"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reference": {
+              "$ref": "#/$defs/LegendRef"
+            }
+          },
+          "required": [
+            "reference"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "RegionTarget": {
       "oneOf": [
         {
@@ -58788,6 +59798,23 @@
       "enum": [
         "image",
         "layout"
+      ]
+    },
+    "ScaleChannel": {
+      "enum": [
+        "color",
+        "point_color",
+        "line_color",
+        "fill_color",
+        "edge_color",
+        "text_color",
+        "size",
+        "point_size",
+        "width",
+        "line_width",
+        "point_alpha",
+        "line_alpha",
+        "fill_alpha"
       ]
     },
     "ScaleRef": {

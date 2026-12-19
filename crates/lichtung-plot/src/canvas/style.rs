@@ -4,6 +4,7 @@ use std::{collections::HashSet, sync::Arc};
 
 use toml_edit::{InlineTable, Item, TableLike, Value};
 
+use crate::recipe::guide::ContentStyle;
 use crate::{
     builder::recipe::{overrides::local, style::PlotStyle},
     composition::style::{FixedAppearance, PlacementStyle},
@@ -353,6 +354,7 @@ fn read_config(fields: &dyn TableLike) -> Result<CanvasStyleEdit> {
     let caption = ProseStyle::read(fields, "caption")?;
     let x_label = ProseStyle::read(fields, "x_label")?;
     let y_label = ProseStyle::read(fields, "y_label")?;
+    let content = ContentStyle::read(fields)?;
     let legend = field(fields, "legend_policy", Some(CanvasLegendPolicy::PerPlot))?;
     let composition = field(
         fields,
@@ -377,6 +379,9 @@ fn read_config(fields: &dyn TableLike) -> Result<CanvasStyleEdit> {
         x_label.apply(&mut canvas.x_label, "x_label")?;
         y_label.apply(&mut canvas.y_label, "y_label")?;
         canvas.legend_policy = legend;
+        if let Some(style) = content {
+            style.apply(&mut canvas.legend_content)?;
+        }
         canvas.legend_composition = composition;
         canvas.panel_title_alignment = panel_title;
         canvas.panel_subtitle_alignment = panel_subtitle;
@@ -428,6 +433,7 @@ const FIELDS: &[grammar::Field] = &[
     grammar::optional::<ProseStyle>("x_label"),
     grammar::optional::<ProseStyle>("y_label"),
     grammar::optional::<CanvasLegendPolicy>("legend_policy"),
+    grammar::optional::<ContentStyle>("legend_content"),
     grammar::optional::<LegendComposition>("legend_composition"),
     grammar::optional::<Option<TextAlignment>>("panel_title_alignment"),
     grammar::optional::<Option<TextAlignment>>("panel_subtitle_alignment"),
@@ -701,6 +707,7 @@ impl Canvas {
         ] {
             ProseStyle::insert(fields, name, text)?;
         }
+        self.legend_content.capture_content_style(fields)?;
         fields.insert("legend_policy", self.legend_policy.encode());
         fields.insert("legend_composition", self.legend_composition.encode());
         if let Some(alignment) = self.panel_title_alignment {
@@ -783,6 +790,7 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
             "panel_subtitle_alignment",
         ],
     )?;
+    ContentStyle::project(source, &mut style)?;
     capture_guides(&mut style, &read_guides(source)?)?;
     for name in ["row_headers", "column_headers", "row_titles"] {
         if let Some(item) = source.get(name) {

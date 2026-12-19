@@ -1554,7 +1554,11 @@ impl PyCanvasOwner {
                     "Canvas changed during style preparation; the stale edit was not committed",
                 ));
             }
-            owner.native.replace(Arc::new(prepared))
+            let legend = owner.legend_content_roots.retire_styled(
+                Some(expected.get_legend_content()),
+                Some(prepared.get_legend_content()),
+            );
+            (owner.native.replace(Arc::new(prepared)), legend)
         };
         drop(retired);
         Ok(())

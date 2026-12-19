@@ -2456,6 +2456,46 @@ receiver, then apply incoming overrides to their matching keys and roles.
 A child without an explicit theme inherits from its actual parent at
 each use, including a mounted drawing or a themed facet.
 
+### Legend content plans
+
+`plot.legend_content` and `canvas.legend_content` describe the owning
+legend's requests against its automatic baseline. Omit the field for
+automatic generation. `replace` takes a nonempty list of groups and
+excludes every other field. Otherwise supply one or more of `prepend`,
+`append` and `edit`, each a nonempty ordered list.
+
+```toml
+[plot.legend_content]
+edit = [
+  { update = {kind="entries", field="site", entry="A"}, label = "North" },
+  { move = {kind="entries", field="site", entry="B"}, to = {before={kind="entries", field="site", entry="A"}} },
+]
+```
+
+`prepend` and `append` use independent authored groups. `replace` and
+edit items also accept native groups or entries as `{reference=...}`.
+A reference carries its original keys and optional owner, field, channel,
+unit and domain selectors. It resolves on the rebound baseline when
+the owner is active. A hidden or dormant plan still round-trips.
+
+Each `edit` row uses one of these forms:
+
+- `insert` names a gap (`{before=...}` or `{after=...}`) and `items`
+  supplies a nonempty sequence of `{group=...}` or `{entry=...}` records.
+- `remove` names a native target. `move` names a target and `to` a gap.
+- `update` names a target and supplies `label`, `symbol` or both.
+- `replace` names a target and `item` supplies one matching record.
+
+All references address the unedited baseline. The order of adjacent
+insertions survives capture. Group and entry bodies share the native
+guide codecs, including image and formula bindings. See
+`08_GUIDE_SYSTEM.md` for selection, conflict and routing rules.
+
+Style matches authored groups and the ordered insert, update and replace
+roles by section, selector and item kind. It transfers appearance while
+keeping the receiver's text, image inputs, samples, references, moves and
+removals. Omitted content style leaves the receiver's plan intact. Canvas
+Layout drops the plan with the old content.
 ### Canvas Recipes
 
 Complete Canvas declarations retain actual named anchors, footprints, independent

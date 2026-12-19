@@ -5749,7 +5749,8 @@ owner_api! {
                 return Err(PyRuntimeError::new_err("plot changed during style preparation; the stale edit was not committed"));
             }
             let retired_roots = owner.roots.take_style_replaced(&expected, &prepared);
-            (owner.native.replace(Arc::new(prepared)), retired_roots)
+            let legend = owner.roots.root.legend_content.retire_styled(expected.legend_content(), prepared.legend_content());
+            (owner.native.replace(Arc::new(prepared)), retired_roots, legend)
         };
         drop(retired);
         Ok(())

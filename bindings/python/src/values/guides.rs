@@ -432,7 +432,8 @@ impl LegendEditRoots {
     fn item_roots(&self) -> &[CallbackRoots] {
         match self {
             Self::Items(items) => items.as_slice(),
-            Self::None | Self::Single(_) => {
+            Self::None => &[],
+            Self::Single(_) => {
                 debug_assert!(
                     false,
                     "expected per-item callback root sets for insert edit"
@@ -710,11 +711,12 @@ impl PyLegendEdit {
             return Ok(None);
         };
         let item_roots = self.roots.item_roots();
-        debug_assert_eq!(items.len(), item_roots.len());
+        debug_assert!(item_roots.is_empty() || items.len() == item_roots.len());
         let mut out = Vec::new();
         out.try_reserve(items.len())
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        for (item, roots) in items.iter().zip(item_roots) {
+        for (i, item) in items.iter().enumerate() {
+            let roots = item_roots.get(i).map_or(&[][..], Vec::as_slice);
             out.push(legend_edit_item_object(py, item, roots)?);
         }
         Ok(Some(PyTuple::new(py, out)?.into_any().unbind()))
@@ -921,6 +923,18 @@ pub(crate) struct LegendContentRoots {
 }
 
 impl LegendContentRoots {
+    // A successful content style matches every authored group and update.
+    // All programmable formatters and scales in those roles are replaced;
+    // callback-built symbols cannot match a declarative symbol style.
+    pub(crate) fn retire_styled(
+        &mut self,
+        before: Option<&LegendContent>,
+        after: Option<&LegendContent>,
+    ) -> Option<Self> {
+        (self.iter().any(|roots| !roots.is_empty()) && before != after)
+            .then(|| std::mem::take(self))
+    }
+
     pub(crate) fn iter(&self) -> impl Iterator<Item = &CallbackRoots> {
         self.prepend
             .iter()
@@ -1282,12 +1296,14 @@ impl PyLegendContent {
         groups: &[LegendGroup],
         roots: &[CallbackRoots],
     ) -> PyResult<Py<PyAny>> {
-        debug_assert_eq!(groups.len(), roots.len());
+        // A portable recipe has native declarations without Python callback slots.
+        debug_assert!(roots.is_empty() || groups.len() == roots.len());
         let mut items: Vec<Py<PyAny>> = Vec::new();
         items
             .try_reserve(groups.len())
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        for (group, roots) in groups.iter().zip(roots) {
+        for (i, group) in groups.iter().enumerate() {
+            let roots = roots.get(i).map_or(&[][..], Vec::as_slice);
             if let Some(reference) = group.native_ref() {
                 debug_assert!(roots.is_empty());
                 items.push(
@@ -1326,25 +1342,24 @@ impl PyLegendContent {
 
     #[getter]
     fn prepend_groups(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        debug_assert_eq!(self.native.prepend_groups().len(), self.roots.prepend.len());
         Self::groups_tuple(py, self.native.prepend_groups(), &self.roots.prepend)
     }
 
     #[getter]
     fn append_groups(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        debug_assert_eq!(self.native.append_groups().len(), self.roots.append.len());
         Self::groups_tuple(py, self.native.append_groups(), &self.roots.append)
     }
 
     #[getter]
     fn edits(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let edits = self.native.edits();
-        debug_assert_eq!(edits.len(), self.roots.edits.len());
+        debug_assert!(self.roots.edits.is_empty() || edits.len() == self.roots.edits.len());
         let mut items = Vec::new();
         items
             .try_reserve(edits.len())
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        for (edit, roots) in edits.iter().zip(&self.roots.edits) {
+        for (i, edit) in edits.iter().enumerate() {
+            let roots = self.roots.edits.get(i).unwrap_or(&LegendEditRoots::None);
             roots.ensure_live(py)?;
             let edit = PyLegendEdit {
                 native: edit.clone(),
@@ -1361,7 +1376,6 @@ impl PyLegendContent {
             None => Ok(None),
             Some(groups) => {
                 let roots = self.roots.replace.as_deref().unwrap_or(&[]);
-                debug_assert_eq!(groups.len(), roots.len());
                 Self::groups_tuple(py, groups, roots).map(Some)
             }
         }

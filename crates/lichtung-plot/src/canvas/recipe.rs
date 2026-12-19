@@ -511,6 +511,7 @@ const FIELDS: &[grammar::Field] = &[
     grammar::optional::<crate::Text>("x_label"),
     grammar::optional::<crate::Text>("y_label"),
     grammar::optional::<CanvasLegendPolicy>("legend_policy"),
+    grammar::optional::<crate::guides::LegendContent>("legend_content"),
     grammar::optional::<LegendComposition>("legend_composition"),
     grammar::custom(
         "labels",
@@ -600,6 +601,7 @@ pub(crate) fn guide_layouts_schema(ctx: &mut Schema) -> serde_json::Value {
 }
 
 const LAYOUT_REMOVED: &[&str] = &[
+    "legend_content",
     "connectors",
     "title",
     "subtitle",
@@ -968,6 +970,11 @@ fn read_configuration(
             )));
         }
     }
+    canvas.legend_content = field(
+        fields,
+        "legend_content",
+        Some(crate::guides::LegendContent::default()),
+    )?;
     canvas.title = field(fields, "title", Some(crate::Text::UNSET))?;
     canvas.subtitle = field(fields, "subtitle", Some(crate::Text::UNSET))?;
     canvas.caption = field(fields, "caption", Some(crate::Text::UNSET))?;
@@ -1516,11 +1523,8 @@ impl Canvas {
             fields.insert("guide_text_layouts", guides.into());
         }
         if !layout {
-            if !self.legend_content.is_auto() {
-                return Err(invalid(format!(
-                    "{path}.legend_content: LegendContent recipes are unsupported"
-                )));
-            }
+            self.legend_content
+                .capture_content(&mut fields, writer.as_deref_mut(), path)?;
             for (key, value) in [
                 ("title", &self.title),
                 ("subtitle", &self.subtitle),

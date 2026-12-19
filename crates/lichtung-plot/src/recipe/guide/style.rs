@@ -1,5 +1,6 @@
 //! Match section, label and glyph roles in declaration order. Routes and
 //! image inputs stay with the receiver, as do prose and numeric examples.
+use super::content::style::Referenced;
 use super::{
     field, g, group_schema, group_value, indexed, invalid, nonempty, optional, read_group,
     symbol_value, table, Codec, Guide, GuideSource, InlineTable, Item, Legend, LegendBody,
@@ -20,14 +21,14 @@ pub(super) struct EntryStyle {
     label: ProseStyle,
     symbol: SymbolStyle,
 }
-struct GroupStyle {
+pub(super) struct GroupStyle {
     title: Option<ProseStyle>,
     orientation: Orientation,
     format: Option<NumericFormatStyle>,
     body: Body,
 }
 enum Body {
-    Entries(Vec<EntryStyle>),
+    Entries(Vec<Referenced<EntryStyle>>),
     Swatches(LegendGroup, Vec<ProseStyle>),
     Colorbar(LegendGroup),
     Alpha(LegendGroup),
@@ -53,7 +54,7 @@ impl Codec for EntryStyle {
 }
 
 impl EntryStyle {
-    fn apply(self, target: &mut LegendEntry) -> Result<()> {
+    pub(super) fn apply(self, target: &mut LegendEntry) -> Result<()> {
         let LegendEntryContent::Authored { label, symbol } = &mut target.content else {
             return Err(invalid("expected an authored legend entry"));
         };
@@ -67,7 +68,12 @@ impl Codec for GroupStyle {
         group_schema(ctx, Scope::Style)
     }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let (kind, t) = read_group(item, Scope::Style)?;
+        Self::read(item, Scope::Style)
+    }
+}
+impl GroupStyle {
+    pub(super) fn read(item: &Item, scope: Scope) -> Result<Self> {
+        let (kind, t) = read_group(item, scope)?;
         let default = if kind == "swatches" {
             Orientation::Horizontal
         } else {
@@ -88,7 +94,14 @@ impl Codec for GroupStyle {
         };
         let body = match kind {
             "entries" => {
-                let entries: Vec<EntryStyle> = field(t, "entries", None)?;
+                let entries: Vec<_> = if matches!(scope, Scope::ContentStyle) {
+                    field(t, "entries", None)?
+                } else {
+                    field::<Vec<EntryStyle>>(t, "entries", None)?
+                        .into_iter()
+                        .map(Referenced::Authored)
+                        .collect()
+                };
                 if entries.is_empty() || orientation != Orientation::Vertical {
                     return Err(invalid("expected nonempty vertical legend entries"));
                 }
@@ -129,7 +142,7 @@ impl Codec for GroupStyle {
     }
 }
 
-fn apply_roles<S, T>(
+pub(super) fn apply_roles<S, T>(
     styles: Vec<S>,
     targets: &mut [T],
     role: &str,
@@ -170,7 +183,7 @@ fn matched_mapping(style: &AlphaMapping, receiver: &AlphaMapping) -> Result<Alph
 }
 
 impl GroupStyle {
-    fn apply(self, target: &mut LegendGroup) -> Result<()> {
+    pub(super) fn apply(self, target: &mut LegendGroup) -> Result<()> {
         match (self.title, &mut target.title) {
             (Some(style), Some(title)) => style.apply(Arc::make_mut(title), "title")?,
             (None, None) => {}
@@ -185,7 +198,12 @@ impl GroupStyle {
         let format = NumericFormat::apply_recipe_style(self.format, old)?;
         match (self.body, &mut target.body) {
             (Body::Entries(styles), LegendBody::Entries(entries)) => {
-                apply_roles(styles, Arc::make_mut(entries), "entries", EntryStyle::apply)?;
+                apply_roles(
+                    styles,
+                    Arc::make_mut(entries),
+                    "entries",
+                    Referenced::<EntryStyle>::apply,
+                )?;
             }
             (Body::Swatches(group, labels), LegendBody::Swatches(strip)) => {
                 let LegendBody::Swatches(style) = group.body else {

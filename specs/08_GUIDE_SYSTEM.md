@@ -979,11 +979,11 @@ scientific marks, scale domains, or `Shared` compatibility checks.
   authored legends. Edit resolution and ordered-gap planning are skipped on the
   unreferenced automatic/extend-only paths; when edits are present, references
   resolve once, original gaps batch into one ordered assembly pass with exact
-  checked reservations and no full entry scan per edit. Non-auto
-  `LegendContent` (including edits and combined incremental plans) is rejected
-  by `PlotRecipeScope::Full` and `CanvasRecipeScope::Full`; `Default`
-  restores full recipe capture, and `Style`/`Layout` recipes succeed while
-  `apply_style` preserves the receiver's declared `LegendContent`.
+  checked reservations and no full entry scan per edit.
+  Full recipes retain the owner's complete declarative plan, including
+  dormant requests. Style matches existing visual roles without replacing
+  the receiver's structural operations. Canvas Layout omits the plan.
+  See `09_DATA_ADAPTERS.md`, “Legend content plans”.
 
 ### Colorbar picking in Canvas panels
 

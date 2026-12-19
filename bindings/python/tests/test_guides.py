@@ -479,3 +479,29 @@ def test_legend_edits_reentrant_sequence_and_length_errors():
     with pytest.raises(RuntimeError, match="stale"):
         page.legend_content(edit=Reentrant([op]))
     assert page.get_legend_content().replace_groups == (group,)
+
+
+def test_recipe_legend_readback_keeps_native_slots_and_retires_replaced_formatters():
+    ref = LegendRef.group("entries", field="site").entry("A")
+    entry = LegendEntry("extra", LegendSymbol.line(Color(16, 32, 48)))
+    edit = LegendEdit.insert(LegendAnchor.after(ref), [entry, ref])
+    scale = ContinuousColorScale.sequential(domain=ColorDomain(0, 1))
+    source = Canvas.grid(1, 1).legend_content(append=LegendGroup.colorbar(scale), edit=edit)
+    loaded = source.get_recipe().build().get_legend_content()
+    assert loaded.append_groups == source.get_legend_content().append_groups
+    assert loaded.edits[0].items == (entry, ref)
+
+    def format_value(ctx):
+        return ctx.format_builtin()
+
+    formatter = weakref.ref(format_value)
+    group = LegendGroup.colorbar(scale, format=NumericFormat.value_function(format_value))
+    receiver = Canvas.grid(1, 1).legend_content(append=group, edit=edit)
+    copied = receiver.copy()
+    del group, format_value
+    receiver.apply_style(source.get_recipe().style())
+    assert receiver.get_legend_content().edits == (edit,)
+    assert formatter() is not None
+    del copied
+    gc.collect()
+    assert formatter() is None

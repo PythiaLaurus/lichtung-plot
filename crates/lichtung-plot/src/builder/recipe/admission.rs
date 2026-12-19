@@ -245,7 +245,10 @@ fn capability_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])
             &["panel_text_annotations", "panel_tags"],
         ),
         (Cap::PointOutline, &["point_outline_visible"]),
-        (Cap::Legend, &["legend", "legend_composition"]),
+        (
+            Cap::Legend,
+            &["legend", "legend_composition", "legend_content"],
+        ),
         (
             Cap::PointAlpha,
             &["point_alpha", "point_alpha_label_format"],

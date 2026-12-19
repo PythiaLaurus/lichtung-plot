@@ -436,3 +436,63 @@ fn image_style_uses_the_receivers_intrinsic_size_and_rejects_missing_dimensions(
     }
     Ok(())
 }
+
+#[test]
+fn dormant_legend_plan_matches_native_keys_and_keeps_receiver_actions() -> Result<()> {
+    use lichtung_plot::guides::{
+        LegendAnchor, LegendContent, LegendEdit, LegendGroupKind, LegendRef,
+    };
+
+    let member = |key: &str| {
+        LegendRef::group(LegendGroupKind::Entries)
+            .field("group")
+            .entry(key)
+    };
+    let canvas = |label: &str, ink: Color, structural: LegendEdit, key: &str| -> Result<Canvas> {
+        let note = LegendEntry::new(label, LegendSymbol::line(ink));
+        let section = LegendGroup::entries([note.clone()])?;
+        let plan = LegendContent::extend_with_edits(
+            [section],
+            [],
+            [
+                LegendEdit::insert(LegendAnchor::before(member("b")), [note.clone()])?,
+                structural,
+                LegendEdit::update(member(key))
+                    .label(label)
+                    .symbol(LegendSymbol::fill(ink))
+                    .into(),
+                LegendEdit::replace(member("d"), note),
+            ],
+        )?;
+        Ok(Canvas::grid(1, 1)?
+            .panel(0, 0, Text::new("no baseline"))?
+            .legend_content(plan))
+    };
+    let ink = Color::rgb(11, 54, 85);
+    let source = canvas("first", ink, LegendEdit::remove(member("c")), "a")?;
+    let full = source.get_recipe()?;
+    let RecipeFigure::Canvas(copy) = full.build()? else {
+        panic!("expected a canvas")
+    };
+    assert_eq!(copy.get_legend_content(), source.get_legend_content());
+    copy.render()?;
+    let RecipeFigure::Canvas(blank) = source
+        .get_recipe_with_scope(CanvasRecipeScope::Layout)?
+        .build()?
+    else {
+        panic!("expected a layout")
+    };
+    assert!(blank.get_legend_content().is_auto());
+    let movement = || LegendEdit::move_to(member("c"), LegendAnchor::after(member("a")));
+    let expected = canvas("second", ink, movement(), "a")?;
+    let receiver = |key| canvas("second", Color::rgb(91, 29, 14), movement(), key);
+    for style in [
+        full.style()?,
+        source.get_recipe_with_scope(CanvasRecipeScope::Style)?,
+    ] {
+        let styled = receiver("a")?.apply_style(&style)?;
+        assert_eq!(styled.get_legend_content(), expected.get_legend_content());
+        assert!(receiver("A")?.apply_style(&style).is_err());
+    }
+    Ok(())
+}

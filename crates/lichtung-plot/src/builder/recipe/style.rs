@@ -1,5 +1,6 @@
 //! The visual part of an actual Plot owner. Applying it never rebuilds input.
 
+use crate::recipe::guide::ContentStyle;
 use std::sync::Arc;
 
 use toml_edit::{InlineTable, Item, TableLike, Value};
@@ -63,6 +64,7 @@ const FIELDS: &[&str] = &[
     "line_path_style",
     "interaction_connectors",
     "legend",
+    "legend_content",
     "legend_composition",
     "bar_spacing",
     "point_outline_visible",
@@ -139,6 +141,7 @@ fn capture_prose(description: &PlotDescription, fields: &mut InlineTable) -> Res
 
 fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Result<()> {
     let payload = &description.payload;
+    payload.legend_content.capture_content_style(fields)?;
     authored(
         fields,
         "raw_overlay",
@@ -528,6 +531,7 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         "legend_composition",
         Some(LegendComposition::default()),
     )?;
+    let content = ContentStyle::read(fields)?;
     let legend = field(fields, "legend", Some(LegendPolicy::Automatic))?;
     let bar_spacing = field(fields, "bar_spacing", Some(BarSpacing::default()))?;
     let outline = field(fields, "point_outline_visible", Some(true))?;
@@ -581,6 +585,9 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         description.significance_mark_style = significance;
         let payload = description.payload_mut();
         payload.legend_policy = legend;
+        if let Some(style) = content {
+            style.apply(&mut payload.legend_content)?;
+        }
         payload.bar_spacing = bar_spacing;
         payload.markers_visible = markers;
         payload.color_by_sign = color_by_sign;
@@ -607,6 +614,7 @@ pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
             .map(|&field| {
                 let shape = match field {
                     "scope" => grammar::literal("style"),
+                    "legend_content" => ctx.reference::<ContentStyle>(),
                     "components" => components::schema(ctx, true),
                     "insets" => super::insets::style_schema(ctx),
                     "inset_edits" => super::insets::style_edits_schema(ctx),
@@ -925,6 +933,7 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
         crate::recipe::table::project(source, &mut style)?;
         return Ok(style.into());
     }
+    ContentStyle::project(source, &mut style)?;
     components::project(source, &mut style)?;
     super::insets::project(source, &mut style)?;
     project_fixed_channels(source, kind, &mut style)?;

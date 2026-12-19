@@ -1,8 +1,10 @@
 //! Portable native guides. Grid slots and composition content use the same
 //! declarations; only a host with an automatic baseline can admit references.
+mod content;
 mod reference;
 mod style;
 mod symbol;
+pub(crate) use content::style::ContentStyle;
 pub(crate) use style::GuideStyle;
 
 use crate::{
@@ -123,10 +125,11 @@ enum Scope {
     Independent,
     Referenced,
     Style,
+    ContentStyle,
 }
 
 fn group_fields(kind: &str, scope: Scope) -> Result<Vec<g::Field>> {
-    let style = matches!(scope, Scope::Style);
+    let style = matches!(scope, Scope::Style | Scope::ContentStyle);
     let mut fields = vec![
         if style {
             g::optional::<ProseStyle>("title")
@@ -152,6 +155,9 @@ fn group_fields(kind: &str, scope: Scope) -> Result<Vec<g::Field>> {
                 nonempty(ctx.reference::<LegendEntry>())
             }),
             Scope::Independent => g::custom("entries", true, |ctx| nonempty(g::record(ctx, ENTRY))),
+            Scope::ContentStyle => g::custom("entries", true, |ctx| {
+                nonempty(ctx.reference::<content::style::Referenced<style::EntryStyle>>())
+            }),
             Scope::Style => g::custom("entries", true, |ctx| {
                 nonempty(ctx.reference::<style::EntryStyle>())
             }),

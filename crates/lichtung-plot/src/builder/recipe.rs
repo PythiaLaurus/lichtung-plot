@@ -365,6 +365,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<bool>("interaction_connectors"),
     grammar::optional::<bool>("point_outline_visible"),
     grammar::optional::<LegendPolicy>("legend"),
+    grammar::optional::<crate::guides::LegendContent>("legend_content"),
     grammar::optional::<LegendComposition>("legend_composition"),
     grammar::optional::<HeatmapLayout>("heatmap_layout"),
     grammar::optional::<CategoryOrder>("category_order"),
@@ -609,6 +610,11 @@ impl Blueprint {
         let histogram_stat = field(fields, "histogram_stat", Some(None::<HistogramStat>))?;
         let qq_line = field(fields, "qq_line", Some(QqLine::default()))?;
         let point_outline_visible = field(fields, "point_outline_visible", Some(true))?;
+        let legend_content = field(
+            fields,
+            "legend_content",
+            Some(crate::guides::LegendContent::default()),
+        )?;
         let legend_policy = field(fields, "legend", Some(LegendPolicy::Automatic))?;
         let heatmap_layout = field(fields, "heatmap_layout", Some(HeatmapLayout::default()))?;
         let category_order = field(fields, "category_order", Some(CategoryOrder::default()))?;
@@ -765,6 +771,7 @@ impl Blueprint {
                 payload.qq_line = qq_line;
                 payload.point_outline_visible = point_outline_visible;
                 payload.legend_policy = legend_policy;
+                payload.legend_content = legend_content;
                 payload.heatmap_layout = heatmap_layout;
                 payload.category_orders = super::CategoryOrders {
                     primary: category_order,
@@ -1641,16 +1648,13 @@ impl PlotDescription {
         key_from_overlay: bool,
     ) -> Result<Value> {
         self.validate_recipe_text()?;
-        if !self.legend_content_spec().is_auto() {
-            return Err(invalid(format!(
-                "{path}.legend_content: LegendContent recipes are unsupported"
-            )));
-        }
         let payload = &self.payload;
         context.begin_plot(payload.panel_rows.as_ref());
         self.validate_recipe_components(path)?;
         let mut fields = InlineTable::new();
         fields.insert("kind", Value::from(self.kind.name()));
+        self.legend_content_spec()
+            .capture_content(&mut fields, writer.as_deref_mut(), path)?;
         connector::capture_list(
             &mut fields,
             context,
