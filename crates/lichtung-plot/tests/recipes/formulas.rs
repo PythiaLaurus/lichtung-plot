@@ -344,7 +344,7 @@ columns=1
 panels=[{row=0,column=0,element={kind="rect",box=[0,0,35,20],fill={kind="tile",size=[10,6],asset="pattern.svg"}}}]
 [[placements]]
 at=[10,10]
-element={kind="rect",box=[0,0,35,20],fill={kind="tile",size=[10,6],element={kind="image_asset",asset="other.svg",width=10,height=6}}}
+element={kind="rect",box=[0,0,35,20],fill={kind="tile",size=[10,6],element={kind="rect",x=0,y=0,width=10,height=6,fill={kind="tile",size=[10,6],asset="other.svg"}}}}
 "#,
     )?;
     let full = Recipe::read(&path)?;
@@ -363,14 +363,24 @@ element={kind="rect",box=[0,0,35,20],fill={kind="tile",size=[10,6],element={kind
         .render()?
         .encode(lichtung_plot::output::Format::svg())?;
     assert!(moved_full.placements().is_err());
-    fs::write(dir.path().join("other.svg"), SVG)?;
+    fs::write(
+        dir.path().join("other.svg"),
+        br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="6"><rect width="8" height="4"/></svg>"#,
+    )?;
     let items = moved_full.placements()?;
     assert_eq!(items.len(), 1);
     let composed = canvas
         .render()?
         .compose(items.clone())?
         .encode(lichtung_plot::output::Format::svg())?;
-    assert_ne!(composed, expected);
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&composed).unwrap()).unwrap();
+    let images: std::collections::HashSet<_> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("image"))
+        .filter_map(|n| n.attribute("href"))
+        .collect();
+    assert_eq!(images.len(), 2);
+    assert!(images.iter().all(|s| s.starts_with("data:image/")));
     let styled = canvas
         .apply_style(&style)?
         .apply_style(moved.path().join("style.toml"))?;

@@ -12,6 +12,10 @@
   and Perl 5. The prebuilt wheels and CLI include the encoders. See
   [source builds and video distribution](docs/codec-distribution.md)
   for platform requirements and the OpenH264 licensing notes.
+- Element tiles now reject visible content that would be lost, including
+  embedded images, live text and child clips. For an image cell, use
+  `Paint::tile_image` in Rust, pass an `ImageAsset` to `Paint.tile` in Python,
+  or set `asset` directly on the tile in a recipe.
 
 ### Added
 
