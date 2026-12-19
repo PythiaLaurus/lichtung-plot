@@ -104,6 +104,7 @@ impl Changes {
                     Replacement::Added(decode_added_layer(
                         &mut changes.links,
                         item,
+                        super::LayerSite::Attached,
                         &format!("{path}.layer"),
                         fallback,
                         inputs,

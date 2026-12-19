@@ -20,7 +20,7 @@ use crate::{
 use serde_json::{json, Value as Json};
 use std::sync::Arc;
 
-const PRIMARY_FIELDS: &[&str] = &[
+pub(super) const PRIMARY_FIELDS: &[&str] = &[
     "kind",
     "plot",
     "name",
@@ -94,18 +94,15 @@ impl Blueprint {
         };
         let formulas = boxes::ReadScope::begin();
         let mut links = path_text::Links::default();
-        let mut row = item.clone();
-        let fields = row
-            .as_table_like_mut()
+        let fields = item
+            .as_table_like()
             .ok_or_else(|| invalid(format!("{path}: expected a layer declaration")))?;
         if fields.contains_key("slot") {
             return Err(invalid(format!(
                 "{path}: standalone layers do not declare a slot"
             )));
         }
-        if fields.get("kind").and_then(Item::as_str) == Some("scientific") {
-            table(item, PRIMARY_FIELDS)?;
-        } else {
+        if fields.get("kind").and_then(Item::as_str) != Some("scientific") {
             let count = fields
                 .get("elements")
                 .map(super::array_items)
@@ -115,12 +112,17 @@ impl Blueprint {
                 return Err(invalid(format!("{path}.elements: a Layer requires content and an Element requires exactly one root")));
             }
         }
-        let overrides = fields.remove("element_overrides");
-        fields.insert("slot", toml_edit::value(0));
-        let layer = decode_added_layer(&mut links, &row, &path, fallback, inputs)
-            .map_err(|e| e.with_prefix(&path))?;
-        let overrides = overrides
-            .as_ref()
+        let layer = decode_added_layer(
+            &mut links,
+            item,
+            super::LayerSite::Standalone,
+            &path,
+            fallback,
+            inputs,
+        )
+        .map_err(|e| e.with_prefix(&path))?;
+        let overrides = fields
+            .get("element_overrides")
             .map(|rows| read_overrides(rows, false, &path, inputs))
             .transpose()?
             .unwrap_or_default();

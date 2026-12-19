@@ -5395,9 +5395,16 @@ fn encode_added_layer(
     Ok(Value::from(t))
 }
 
+#[derive(Clone, Copy)]
+enum LayerSite {
+    Attached,
+    Standalone,
+}
+
 fn decode_added_layer(
     links: &mut path_text::Links,
     item: &Item,
+    site: LayerSite,
     path: &str,
     fallback: Option<&str>,
     requirements: &mut Inputs,
@@ -5412,10 +5419,38 @@ fn decode_added_layer(
                 .ok_or_else(|| invalid("added_layer kind must be a string"))?,
         ),
     };
+    // Read the original table. Deferred graphics are registered against
+    // the actual TOML leaves walked at the end of this blueprint.
+    let scientific = kind_opt == Some("scientific");
+    let standalone;
+    let (allowed, slot) = match site {
+        LayerSite::Attached => (
+            if scientific {
+                SCIENTIFIC_LAYER_FIELDS
+            } else {
+                AUTHORED_LAYER_FIELDS
+            },
+            field::<usize>(raw, "slot", None)?,
+        ),
+        LayerSite::Standalone if scientific => (declaration::PRIMARY_FIELDS, 0),
+        LayerSite::Standalone => {
+            standalone = AUTHORED_LAYER_FIELDS
+                .iter()
+                .copied()
+                .map(|key| {
+                    if key == "slot" {
+                        "element_overrides"
+                    } else {
+                        key
+                    }
+                })
+                .collect::<Vec<_>>();
+            (standalone.as_slice(), 0)
+        }
+    };
     match kind_opt {
         Some("scientific") => {
-            let t = table(item, SCIENTIFIC_LAYER_FIELDS)?;
-            let slot: usize = field(t, "slot", None)?;
+            let t = table(item, allowed)?;
             let layer_binding = t
                 .get("binding")
                 .map(|b| {
@@ -5440,7 +5475,7 @@ fn decode_added_layer(
             let split_fallback = layer_binding.or_else(|| plot.binding()).or(fallback);
             let group = Group::new(
                 item,
-                SCIENTIFIC_LAYER_FIELDS,
+                allowed,
                 path,
                 &sci_domain,
                 split_fallback,
@@ -5529,7 +5564,7 @@ fn decode_added_layer(
     let domain = format!("{path}.rows");
     let mut layer_group = Group::new(
         item,
-        AUTHORED_LAYER_FIELDS,
+        allowed,
         path,
         &domain,
         fallback,
@@ -5537,7 +5572,6 @@ fn decode_added_layer(
     )?;
     let layer_fallback = layer_group.binding().map(str::to_owned);
     let t = layer_group.fields;
-    let slot: usize = field(t, "slot", None)?;
     let name: Option<String> = t.get("name").map(|v| String::decode(v, None)).transpose()?;
     let x = PendingAxis::read_optional(&mut layer_group, "x", "x_type", "x_duration_unit")?;
     let y = PendingAxis::read_optional(&mut layer_group, "y", "y_type", "y_duration_unit")?;
@@ -5556,7 +5590,6 @@ fn decode_added_layer(
     let arc_end = layer_group.optional("arc_end", BindingValueType::Numeric)?;
     let split = layer_group.optional("split", BindingValueType::Category)?;
     let split_col = layer_group.optional("split_col", BindingValueType::Category)?;
-    let t = table(item, AUTHORED_LAYER_FIELDS)?;
     let endpoint_count = [x0.is_some(), y0.is_some(), x1.is_some(), y1.is_some()]
         .into_iter()
         .filter(|present| *present)
@@ -9187,7 +9220,14 @@ pub(crate) fn read_plot_v04(
                 .enumerate()
                 .map(|(idx, item)| {
                     let layer_path = format!("{path}.added_layers[{idx}]");
-                    decode_added_layer(&mut links, item, &layer_path, root_fallback, requirements)
+                    decode_added_layer(
+                        &mut links,
+                        item,
+                        LayerSite::Attached,
+                        &layer_path,
+                        root_fallback,
+                        requirements,
+                    )
                 })
                 .collect::<Result<Vec<_>>>()
         })

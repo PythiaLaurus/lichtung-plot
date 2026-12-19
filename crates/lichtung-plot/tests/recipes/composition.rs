@@ -652,7 +652,7 @@ recipe_version="0.5.0"
 [bindings.a]
 [bindings.b]
 [definitions.track.layer]
-elements=[{kind="point"}]
+elements=[{kind="point",fill={kind="tile",size=[8,8],asset="dot.svg"}}]
 x={binding="a"}
 y={binding="b"}
 [canvas]
@@ -669,7 +669,9 @@ box=[40,50,260,200]
     )?;
     let a = NumericValues::new("a", [0., 1., 2.]);
     let b = NumericValues::new("b", [1., 3., 1.]);
-    let plan = Recipe::read(&path)?.composition_with([("a", &a), ("b", &b)])?;
+    let declaration = Recipe::read(&path)?;
+    std::fs::write(dir.path().join("dot.svg"),br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><circle cx="4" cy="4" r="3"/></svg>"#)?;
+    let plan = declaration.composition_with([("a", &a), ("b", &b)])?;
     let full = plan.recipe(&path)?;
     let mut inputs = Bindings::new();
     for binding in full.bindings() {
