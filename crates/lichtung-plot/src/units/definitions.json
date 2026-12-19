@@ -39,12 +39,49 @@
         "dB (20 μPa)",
         "dB (20 uPa)"
       ]
+    },
+    "dBu_audio": {
+      "base": "10",
+      "factor": "20",
+      "reference": "775 mV",
+      "role": "rms_voltage",
+      "spellings": [
+        "dBu_audio",
+        "dB(775 mV)",
+        "dB (775 mV)",
+        "dB re 775 mV",
+        "dB re 0.775 V"
+      ]
+    },
+    "dBu_field": {
+      "base": "10",
+      "factor": "20",
+      "reference": "1 µV/m",
+      "role": "electric_field_strength",
+      "spellings": [
+        "dBu_field",
+        "dBµV/m",
+        "dBμV/m",
+        "dBuV/m",
+        "dB re 1 µV/m"
+      ]
+    },
+    "dBµV": {
+      "base": "10",
+      "factor": "20",
+      "reference": "1 µV",
+      "role": "rms_voltage",
+      "spellings": [
+        "dBµV",
+        "dBμV",
+        "dBuV",
+        "dB re 1 µV"
+      ]
     }
   },
   "contexts": {
     "context:US_international_ohm": "Historical resistance realization.",
     "context:US_international_volt": "Historical voltage realization.",
-    "context:US_therm": "Heat unit requiring the specified convention or jurisdiction.",
     "context:angstrom_star": "Measured historical X-ray length; no exact angstrom ratio.",
     "context:boiler_horsepower": "Power rating requiring a heat convention.",
     "context:british_thermal_unit": "Heat unit requiring the specified convention or jurisdiction.",
@@ -70,6 +107,146 @@
     "context:x_unit_Mo": "Measured historical X-ray length; no exact angstrom ratio."
   },
   "definitions": {
+    "EC_therm": {
+      "aliases": [],
+      "basis": "SP811",
+      "dependencies": [
+        "joule"
+      ],
+      "dimension": {
+        "kg": 1,
+        "m": 2,
+        "s": -2
+      },
+      "expression": "105506000 * joule",
+      "family": "energy",
+      "kind": "energy",
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "105506000",
+      "source": "scientific-1",
+      "spellings": [
+        "EC_therm"
+      ],
+      "symbol": "EC_therm",
+      "symbols": {}
+    },
+    "FDA_cup": {
+      "aliases": [],
+      "basis": "FDA-label",
+      "dependencies": [
+        "liter"
+      ],
+      "dimension": {
+        "m": 3
+      },
+      "expression": "6/25 * liter",
+      "family": "volume",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "3/12500",
+      "source": "scientific-1",
+      "spellings": [
+        "FDA_cup"
+      ],
+      "symbol": "FDA_cup",
+      "symbols": {}
+    },
+    "FDA_fluid_ounce": {
+      "aliases": [],
+      "basis": "FDA-label",
+      "dependencies": [
+        "liter"
+      ],
+      "dimension": {
+        "m": 3
+      },
+      "expression": "3/100 * liter",
+      "family": "volume",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "3/100000",
+      "source": "scientific-1",
+      "spellings": [
+        "FDA_fluid_ounce"
+      ],
+      "symbol": "FDA_fluid_ounce",
+      "symbols": {}
+    },
+    "FDA_ounce": {
+      "aliases": [],
+      "basis": "FDA-label",
+      "dependencies": [
+        "gram"
+      ],
+      "dimension": {
+        "kg": 1
+      },
+      "expression": "28 * gram",
+      "family": "mass",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "7/250",
+      "source": "scientific-1",
+      "spellings": [
+        "FDA_ounce"
+      ],
+      "symbol": "FDA_ounce",
+      "symbols": {}
+    },
+    "FDA_tablespoon": {
+      "aliases": [],
+      "basis": "FDA-label",
+      "dependencies": [
+        "liter"
+      ],
+      "dimension": {
+        "m": 3
+      },
+      "expression": "3/200 * liter",
+      "family": "volume",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "3/200000",
+      "source": "scientific-1",
+      "spellings": [
+        "FDA_tablespoon"
+      ],
+      "symbol": "FDA_tablespoon",
+      "symbols": {}
+    },
+    "FDA_teaspoon": {
+      "aliases": [],
+      "basis": "FDA-label",
+      "dependencies": [
+        "liter"
+      ],
+      "dimension": {
+        "m": 3
+      },
+      "expression": "1/200 * liter",
+      "family": "volume",
+      "kind": null,
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {},
+      "scale": "1/200000",
+      "source": "scientific-1",
+      "spellings": [
+        "FDA_teaspoon"
+      ],
+      "symbol": "FDA_teaspoon",
+      "symbols": {}
+    },
     "LMH": {
       "aliases": [],
       "basis": "metric-convention",
@@ -350,7 +527,7 @@
     },
     "US_therm": {
       "aliases": [],
-      "basis": "conditional",
+      "basis": "named-convention",
       "dependencies": [
         "joule"
       ],
@@ -365,16 +542,13 @@
       "offset": "0",
       "parameters": {},
       "prefix_forms": {},
-      "reviewed_expression": "joule",
-      "scale": "1",
+      "scale": "105480400",
       "source": "pint/default_en.txt:284",
       "spellings": [
         "US_therm"
       ],
       "symbol": null,
-      "symbols": {
-        "context:US_therm": 1
-      }
+      "symbols": {}
     },
     "US_ton": {
       "aliases": [],
@@ -13237,7 +13411,6 @@
   "reserved": [
     "AU",
     "Btu_iso",
-    "EC_therm",
     "Gb",
     "R_∞",
     "a",
