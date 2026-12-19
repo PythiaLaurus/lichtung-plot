@@ -36,7 +36,8 @@ impl Write for Stream<'_> {
             return Err(io::Error::other("stream position exceeds u64"));
         }
         let chunk = &bytes[..bytes.len().min(64 * 1024).min(remaining)];
-        let count = operation::external(|| self.writer.write(chunk))?;
+        let count = operation::external(|| self.writer.write(chunk))
+            .map_err(|error| self.writer_error(error))?;
         if count > chunk.len() {
             self.uncertain = true;
             return Err(io::Error::new(
@@ -56,23 +57,26 @@ impl Write for Stream<'_> {
 }
 
 impl Stream<'_> {
+    // Record uncertainty before the device can translate an exception or
+    // attach its own context. Return the original cause to the device.
+    fn writer_error(&mut self, error: io::Error) -> io::Error {
+        if !error
+            .get_ref()
+            .is_some_and(<dyn std::error::Error + Send + Sync>::is::<UnconfirmedWrite>)
+        {
+            return error;
+        }
+        self.uncertain = true;
+        error
+            .into_inner()
+            .expect("checked host I/O cause")
+            .downcast::<UnconfirmedWrite>()
+            .expect("checked host write failure")
+            .0
+    }
+
     fn failure(&self, cause: Error) -> Error {
-        let (cause, uncertain) = match cause {
-            Error::Io(error)
-                if error
-                    .get_ref()
-                    .is_some_and(<dyn std::error::Error + Send + Sync>::is::<UnconfirmedWrite>) =>
-            {
-                let cause = error
-                    .into_inner()
-                    .expect("checked host I/O cause")
-                    .downcast::<UnconfirmedWrite>()
-                    .expect("checked host write failure");
-                (Error::Io(cause.0), true)
-            }
-            other => (other, self.uncertain),
-        };
-        if self.confirmed == 0 && !uncertain {
+        if self.confirmed == 0 && !self.uncertain {
             return cause;
         }
         let phase = operation::current_phase().unwrap_or(OperationPhase::Write);
@@ -81,7 +85,7 @@ impl Stream<'_> {
             ErrorContext::new().with_operation(phase),
             OperationEffect::StreamPrefix {
                 confirmed_bytes: self.confirmed,
-                may_have_more: uncertain,
+                may_have_more: self.uncertain,
             },
             cause,
         )))
@@ -118,6 +122,34 @@ pub(crate) fn write_stream(writer: &mut dyn Write, mut bytes: &[u8]) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn device_translation_preserves_uncertainty_even_before_first_confirmation() {
+        struct Foreign;
+        impl Write for Foreign {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(unconfirmed_stream_write(io::Error::from_raw_os_error(28)))
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                unreachable!()
+            }
+        }
+        let Err(Error::Operation(failure)) = with_stream(&mut Foreign, |stream| {
+            let cause = stream.write_all(b"header").unwrap_err();
+            assert_eq!(cause.raw_os_error(), Some(28));
+            Err::<(), _>(Error::Render("device header failed".into()))
+        }) else {
+            panic!("a translated exception must not erase the possible write")
+        };
+        assert_eq!(
+            failure.effect(),
+            &OperationEffect::StreamPrefix {
+                confirmed_bytes: 0,
+                may_have_more: true
+            }
+        );
+        assert!(matches!(failure.cause(), Error::Render(_)));
+    }
 
     #[test]
     fn trailer_failure_reports_all_writes_in_the_finishing_phase() {
