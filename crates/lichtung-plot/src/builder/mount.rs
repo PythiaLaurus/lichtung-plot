@@ -6,10 +6,11 @@ pub(crate) mod structure;
 use super::PlotDescription;
 use crate::{
     coordinates::Orientation,
-    data::InstanceId,
+    data::{DomainSlot, InstanceId},
     elements::{
         model::{LocalEditRecord, OverrideKey},
-        ElementEdit, ElementEditField, ElementRef, ElementRole, LayerSlot, Overlay, ViewTarget,
+        ElementEdit, ElementEditField, ElementRef, ElementRole, ElementSelection, LayerSlot,
+        Overlay, ViewTarget,
     },
     Error, Result,
 };
@@ -195,9 +196,45 @@ pub(crate) struct MountProperties {
     pub(crate) slot: LayerSlot,
     pub(crate) values: LocalEditRecord,
     pub(crate) producer: Vec<ElementEditField>,
+    row_revision: Option<InstanceId>,
 }
 
 impl MountProperties {
+    // Mirror prune_source_row_overrides. A channel change can drop or
+    // restore the projected rows without changing the layer identity.
+    // Only explicit source IDs survive that change of observation domain.
+    fn row_revision<'a>(
+        child: &'a PlotDescription,
+        slot: LayerSlot,
+        key: &OverrideKey,
+    ) -> Option<&'a InstanceId> {
+        let selection = key.selection.as_ref()?;
+        let source = match slot {
+            LayerSlot::Primary => child,
+            LayerSlot::Added(slot) => {
+                &child
+                    .added_layers_spec()
+                    .iter()
+                    .find(|e| e.slot == slot)?
+                    .as_scientific()?
+                    .source
+            }
+        };
+        match selection {
+            ElementSelection::RowSlot(_) => {}
+            ElementSelection::RowId(_) if source.payload.source_rows.is_none() => {}
+            _ => return None,
+        }
+        source
+            .payload
+            .domain_revisions
+            .get(&DomainSlot::Observations)
+    }
+
+    fn current_row(&self, child: &PlotDescription, key: &OverrideKey) -> bool {
+        Self::row_revision(child, self.slot, key) == self.row_revision.as_ref()
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.producer.is_empty() && self.values.is_empty()
     }
@@ -274,14 +311,16 @@ impl MountEdits {
                             selection: r.selection().cloned(),
                         };
                         self.track_input(child, slot, &key, edit);
-                        let record =
-                            self.properties
-                                .entry(key.clone())
-                                .or_insert_with(|| MountProperties {
-                                    slot,
-                                    values: LocalEditRecord::default(),
-                                    producer: Vec::new(),
-                                });
+                        let fresh = || MountProperties {
+                            slot,
+                            values: LocalEditRecord::default(),
+                            producer: Vec::new(),
+                            row_revision: MountProperties::row_revision(child, slot, &key).cloned(),
+                        };
+                        let record = self.properties.entry(key.clone()).or_insert_with(fresh);
+                        if !record.current_row(child, &key) {
+                            *record = fresh();
+                        }
                         record.apply(&before.record, edit);
                         if record.is_empty() {
                             self.properties.remove(&key);

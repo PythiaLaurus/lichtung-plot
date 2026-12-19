@@ -32,7 +32,11 @@ impl<D> MountedPanel<D> {
             plan,
         )?;
         let current = self.edits.current(&self.child);
-        for (key, record) in &current.properties {
+        // Compare membership only after restoring the observation channels.
+        let properties = &current.properties;
+        let declarations = properties.iter().filter(|(key, _)| key.selection.is_none());
+        let members = properties.iter().filter(|(key, _)| key.selection.is_some());
+        for (key, record) in declarations.chain(members) {
             let slot = &record.slot;
             if key.occurrence.is_some()
                 || record.is_empty()

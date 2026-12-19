@@ -2,10 +2,12 @@ use lichtung_plot::{
     coordinates::{AxisOptions, AxisRef},
     data::{DataRole, PanelData, PanelDraw, PanelRole, SourceRows},
     elements::{ElementEdit, ElementQuery, GuideSpec, LayerSlot, Overlay},
+    kind::MappedMarginal,
     layout::{MarginalRegion, PanelPath},
     plots::PlotKind,
     recipe::{Bindings, Recipe, RecipeFigure},
-    NumericValues as N, Plot, Result, Theme,
+    scales::{AlphaEncoding, AlphaValues, ColorChannel},
+    CategoryValues, NumericValues as N, Plot, Result, Theme,
 };
 
 #[test]
@@ -29,11 +31,10 @@ fn right_projects_paired_y_and_extra_field_but_top_keeps_its_own_domain() -> Res
             AxisOptions::new().limits(0., 1.)?,
         )?
         .theme_in(path.clone(), Theme::science())?;
-    let point = original.element_ref(
-        ElementQuery::root()
-            .panel(path.clone())
-            .slot(LayerSlot::Primary),
-    )?;
+    let query = ElementQuery::root()
+        .panel(path.clone())
+        .slot(LayerSlot::Primary);
+    let point = original.element_ref(query.clone())?;
     let dir = tempfile::tempdir()?;
     let file = dir.path().join("paired.toml");
     original
@@ -83,6 +84,52 @@ fn right_projects_paired_y_and_extra_field_but_top_keeps_its_own_domain() -> Res
         .iter()
         .any(|hit| hit.panel() == &path
             && hit.source_rows().is_some_and(|ids| ids.as_slice() == [23])));
+
+    check_rebound_rows(plot, query, bindings)
+}
+
+fn check_rebound_rows(
+    plot: Plot<MappedMarginal>,
+    query: ElementQuery,
+    bindings: Bindings<'_>,
+) -> Result<()> {
+    // An independent channel changes the projected slots [0, 2, 3] to
+    // dense slots [0, 1, 2]. Only the later selection belongs to that domain.
+    let before = plot.element_ref(query.clone())?;
+    let color = ColorChannel::numeric(N::new("strength", [2., 5., 9.]));
+    let alpha = AlphaEncoding::observations(AlphaValues::new("a", [0.82, 0.26, 0.61])?);
+    let plot = plot
+        .edit_elements(
+            [before.row_slot(2), before.row_slot(3)],
+            ElementEdit::visible(false),
+        )?
+        .edit_elements(
+            [before.clone()],
+            [
+                ElementEdit::point_color(color),
+                ElementEdit::point_alpha(Some(alpha)),
+            ],
+        )?;
+    assert!(plot.element_info(&before.row_slot(2)).is_err());
+    let current = plot.element_ref(query.clone())?;
+    let plot = plot
+        .edit_elements([current.row_slot(1)], ElementEdit::visible(false))?
+        .edit_elements([current.row_slot(2)], ElementEdit::point_size(4.)?)?;
+    let recipe = plot.get_recipe()?;
+    let bindings = bindings
+        .bind("right_point_color", N::new("strength", [2., 7., 11.]))?
+        .bind("right_point_alpha", N::new("a", [0.09, 0.72, 0.3]))?;
+    recipe.check_with(&bindings)?;
+    let RecipeFigure::MappedMarginal(rebuilt) = recipe.build_with(&bindings)? else {
+        panic!()
+    };
+    let rebuilt = rebuilt.hue(CategoryValues::new("h", ["X"; 4])?)?;
+    let layer = rebuilt.element_ref(query)?;
+    let first = rebuilt.element_properties(&layer.row_slot(1))?;
+    let next = rebuilt.element_properties(&layer.row_slot(2))?;
+    assert_eq!(first.visible()?, Some(false));
+    assert_eq!(next.visible()?, None);
+    assert_eq!(next.point_size()?, Some(4.));
     Ok(())
 }
 

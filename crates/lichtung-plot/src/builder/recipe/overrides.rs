@@ -9487,9 +9487,15 @@ pub(crate) fn apply_mount_edits(
         return Ok(());
     }
     resolve_paths(&mut entries, resolver)?;
-    let original = crate::Plot::<crate::kind::Any>::from_recipe_description(host.clone());
+    let mut plot = crate::Plot::<crate::kind::Any>::from_recipe_description(host.clone());
     let mut seen = std::collections::HashSet::new();
-    for (index, mut entry) in entries.into_iter().enumerate() {
+    // Whole-declaration channels can change the row domain. Resolve each
+    // member against the finished declarations, retaining its input index.
+    let (declarations, members): (Vec<_>, Vec<_>) = entries
+        .into_iter()
+        .enumerate()
+        .partition(|(_, entry)| entry.selector.selection.is_none());
+    for (index, mut entry) in declarations.into_iter().chain(members) {
         let label = entry.channels.first().map_or_else(
             || format!("element_overrides[{index}]"),
             |(row, _)| format!("channels[{row}]"),
@@ -9504,7 +9510,7 @@ pub(crate) fn apply_mount_edits(
         } else {
             None
         };
-        let target = mounted_target(path, &entry.selector, |q| original.elements(q))
+        let target = mounted_target(path, &entry.selector, |q| plot.elements(q))
             .map_err(|e| e.with_prefix(&label))?;
         if guard.is_some_and(|role| role != target.role()) {
             return Err(invalid(format!(
@@ -9519,7 +9525,8 @@ pub(crate) fn apply_mount_edits(
         }
         let edits = crate::data::source::collect_source(entry.mounted_edits())?;
         let change = MountEdit::Properties(std::slice::from_ref(&target), &edits);
-        let child = host
+        let child = plot
+            .description
             .inset_child_mut(path, change)
             .map_err(|e| e.with_prefix(&label))?;
         for edit in &edits {
@@ -9542,6 +9549,7 @@ pub(crate) fn apply_mount_edits(
             .and_then(|()| ops::restore_properties(child, &target, &edits))
             .map_err(|e| e.with_prefix(&label))?;
     }
+    *host = plot.into_description();
     Ok(())
 }
 

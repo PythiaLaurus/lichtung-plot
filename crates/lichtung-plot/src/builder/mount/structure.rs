@@ -228,7 +228,12 @@ impl MountEdits {
     // belong outside that declaration. Prune retired descendants, including
     // delegated member records retired by the native structural operation.
     pub(crate) fn current<'a>(&'a self, plot: &PlotDescription) -> std::borrow::Cow<'a, Self> {
-        if self.structure.is_empty() {
+        if self.structure.is_empty()
+            && self
+                .properties
+                .iter()
+                .all(|(key, state)| state.current_row(plot, key))
+        {
             return std::borrow::Cow::Borrowed(self);
         }
         let mut current = self.clone();
@@ -282,6 +287,9 @@ impl MountEdits {
             }
         }
         current.properties.retain(|key, state| {
+            if !state.current_row(plot, key) {
+                return false;
+            }
             let LayerSlot::Added(slot) = state.slot else {
                 return true;
             };
@@ -306,6 +314,7 @@ impl MountEdits {
                     slot: LayerSlot::Added(slot),
                     values: values.clone(),
                     producer: Vec::new(),
+                    row_revision: None,
                 });
         }
         std::borrow::Cow::Owned(current)
