@@ -212,7 +212,9 @@ jobs:
           root = pathlib.Path(os.environ["SOURCE"])
           receipt = json.loads((root / "sdist.json").read_text())
           assert receipt["source_commit"] == "${{ github.sha }}" and not receipt["source_dirty"]
-          assert hashlib.sha256((root / receipt["filename"]).read_bytes()).hexdigest() == receipt["sha256"]
+          sdist, = root.glob("*.tar.gz")
+          assert sdist.name == receipt["filename"]
+          assert hashlib.sha256(sdist.read_bytes()).hexdigest() == receipt["sha256"]
           with tarfile.open(sdist) as archive:
               archive.extractall(pathlib.Path(os.environ["RUNNER_TEMP"]) / "unpacked", filter="data")
           PY
