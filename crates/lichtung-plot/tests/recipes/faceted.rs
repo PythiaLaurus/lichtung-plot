@@ -462,7 +462,7 @@ fn native_composition_recaptures_the_ordered_base_and_picks_rebound_points() -> 
 }
 
 #[test]
-fn faceted_placement_keeps_the_series_and_rejects_style_and_frozen_base_reads() -> Result<()> {
+fn faceted_placement_accepts_style_while_the_composition_restricts_base_reads() -> Result<()> {
     use lichtung_plot::{
         composition::{CompositionPlan, Placement},
         recipe::PlotRecipeScope,
@@ -490,10 +490,16 @@ fn faceted_placement_keeps_the_series_and_rejects_style_and_frozen_base_reads() 
         .any(|e| e.placement_index() == Some(0)
             && e.panel() == &key
             && e.data_position() == Some(&point)));
-    assert!(plot
-        .component(item)?
-        .get_recipe_with_scope(PlotRecipeScope::Style)
-        .is_err());
+    let host = plot.component(item)?;
+    let full = host.get_recipe()?;
+    for style in [
+        host.get_recipe_with_scope(PlotRecipeScope::Style)?,
+        full.style()?,
+    ] {
+        assert!(style.bindings().is_empty());
+        let styled = host.clone().apply_style(&style)?;
+        assert_eq!(binding_roles(&styled.get_recipe()?), binding_roles(&full));
+    }
     let dir = tempfile::tempdir()?;
     let file = dir.path().join("source.toml");
     let recipe = CompositionPlan::new(&root, [])?.recipe(&file)?;
