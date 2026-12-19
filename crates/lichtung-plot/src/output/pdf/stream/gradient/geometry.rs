@@ -55,6 +55,35 @@ impl Axis {
         (from.0 + t * (to.0 - from.0), from.1 + t * (to.1 - from.1))
     }
 
+    // MuPDF tessellates a concentric radial shading starting on the
+    // horizontal diameter. At some zooms its last sector misses a whole
+    // scanline there. Choose the vertical diameter as the seam instead.
+    // Rotation by an exact quarter-turn needs only swaps and sign changes:
+    // (x, y) -> (-y, x), with the inverse absorbed by the pattern matrix.
+    // Both the colour and opacity shadings use this same basis.
+    fn shading_frame(self, matrix: [f64; 6]) -> (Self, [f64; 6]) {
+        if let Self::Radial {
+            center,
+            focus,
+            radius,
+        } = self
+        {
+            if center == focus {
+                let center = (-center.1, center.0);
+                let [xx, yx, xy, yy, tx, ty] = matrix;
+                return (
+                    Self::Radial {
+                        center,
+                        focus: center,
+                        radius,
+                    },
+                    [-xy, -yy, xx, yx, tx, ty],
+                );
+            }
+        }
+        (self, matrix)
+    }
+
     fn parameter(self, point: Point) -> f64 {
         match self {
             Self::Linear { start, end } => {
@@ -138,10 +167,11 @@ impl Geometry {
         } else {
             periods(axis, inverse, bounds)?
         };
+        let (axis, matrix) = axis.shading_frame(numbers(map.coeffs())?);
         Ok(Self {
             axis,
             bounds,
-            matrix: numbers(map.coeffs())?,
+            matrix,
             domain,
         })
     }

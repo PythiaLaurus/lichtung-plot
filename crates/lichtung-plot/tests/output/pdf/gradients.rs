@@ -119,7 +119,14 @@ fn axial_padding_keeps_endpoint_jumps_and_reflection_reverses_negative_periods()
     let repeated = Paint::radial((0.5, 0.5), 0.2, ends)?.spread(SpreadMode::Repeat)?;
     let pdf = encode(block(repeated)?)?;
     assert_eq!(boxes(&pdf, "/Bounds"), [vec![1., 2., 3.]]);
-    assert_eq!(boxes(&pdf, "/Coords"), [vec![0.5, 0.5, 0., 0.5, 0.5, 0.8]]);
+    // A quarter-turn puts the sector join on the vertical diameter.
+    // The inverse in the matrix keeps the centre at (100, 50) and the
+    // outer radii at (128, 64) in the original page coordinates.
+    assert_eq!(
+        boxes(&pdf, "/Coords"),
+        [vec![-0.5, 0.5, 0., -0.5, 0.5, 0.8]]
+    );
+    assert_eq!(boxes(&pdf, "/Matrix"), [vec![0., -80., 160., 0., 20., 10.]]);
     Ok(())
 }
 
