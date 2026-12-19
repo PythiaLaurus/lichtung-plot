@@ -792,6 +792,25 @@ fn projected_points_follow_frozen_nonlinear_projection() -> lichtung_plot::Resul
     Ok(())
 }
 
+fn bind_placed_point<'a>(
+    recipe: &lichtung_plot::recipe::Recipe,
+    x: f64,
+    y: f64,
+) -> lichtung_plot::Result<Bindings<'a>> {
+    let mut inputs = Bindings::new();
+    for binding in recipe.bindings() {
+        let role = binding.requirements()[0].role();
+        let (name, value) = match role {
+            "placements[0].layer.x" => ("x", x),
+            "placements[0].layer.y" => ("y", y),
+            "placements[0].projection_from.frozen" => continue,
+            _ => panic!("unexpected point input {role}"),
+        };
+        inputs = inputs.bind(binding.name(), NumericValues::new(name, [value]))?;
+    }
+    Ok(inputs)
+}
+
 #[test]
 fn external_output_projection_supplier_preserves_named_reversed_scale_and_recipe_boundary(
 ) -> lichtung_plot::Result<()> {
@@ -825,7 +844,7 @@ fn external_output_projection_supplier_preserves_named_reversed_scale_and_recipe
         .projection_from((&supplier, path))
         .fit(ObjectFit::Fill);
     let recipe = placement.get_recipe()?;
-    let bindings = Bindings::new().bind("placement_0_native", &layer)?;
+    let bindings = bind_placed_point(&recipe, 2., 20.)?;
     let err = recipe
         .placements_with(&bindings)
         .expect_err("supplier is required")
@@ -1172,9 +1191,8 @@ fn projected_authored_layer_uses_selected_frozen_axis_without_unused_axis_callba
             AxisSide::Top,
             0,
         ))?;
-    let items = placement
-        .get_recipe()?
-        .placements_with([("placement_0_native", &layer)])?;
+    let recipe = placement.get_recipe()?;
+    let items = recipe.placements_with(&bind_placed_point(&recipe, 11., 0.5)?)?;
     let pixels = base.compose(items)?.pixels()?;
     assert!(calls.lock().unwrap().is_empty());
     let expected = (
