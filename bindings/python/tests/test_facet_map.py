@@ -532,7 +532,7 @@ def test_temporal_recipe_and_rebuild_keep_backend_exactness(tmp_path):
     changed = pd.DataFrame({
         "g": ["S", "N", "N"], "rid": [20, 21, 22],
         "t": pd.to_datetime([t0 + 10, t0 + 11, t0 + 12], unit="ns", utc=True),
-        "lag": pd.Series([6, 10, 12], dtype="timedelta64[ms]"),
+        "lag": pd.to_timedelta([6, 10, 12], unit="ms").as_unit("ms"),
     })
     north = PanelPath.root().facet("N")
     root = lp.facet_map(frame, row="g", draw=draw).source_rows("rid")

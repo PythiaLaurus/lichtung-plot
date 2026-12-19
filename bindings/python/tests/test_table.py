@@ -402,12 +402,12 @@ def test_named_columns_preserve_pandas_temporal_category_and_retained_row_ids() 
 
     frame = pd.DataFrame({
         "id": pd.Series([10, 20], dtype="UInt64"),
-        "when": pd.Series([
+        "when": pd.DatetimeIndex([
             datetime(2024, 1, 2, 3, 4, 5, 123456, tzinfo=timezone(timedelta(hours=2))),
             None,
-        ]),
-        "naive": pd.Series([datetime(2024, 1, 2, 3, 4, 5, 123456), None]),
-        "elapsed": pd.Series([timedelta(microseconds=-5), None]),
+        ]).as_unit("us"),
+        "naive": pd.DatetimeIndex([datetime(2024, 1, 2, 3, 4, 5, 123456), None]).as_unit("us"),
+        "elapsed": pd.TimedeltaIndex([timedelta(microseconds=-5), None]).as_unit("us"),
         "amount": pd.Series([Decimal("1.20"), None], dtype=object),
         "label": pd.Series(["A", None], dtype="category"),
         "mixed": pd.Series([float("nan"), None], dtype=object),
