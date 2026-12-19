@@ -748,7 +748,9 @@ fn mapped_canvas_slots_keep_independent_keyed_plots_and_reject_late_mismatch() -
 fn projected_regional_snapshot_styles_follow_the_receiver_after_rebinding() -> Result<()> {
     use lichtung_plot::{data::IntoPanelDraw, layout::MarginalRegion};
     let make = |value, theme: Option<Theme>| -> Result<Faceted> {
-        let child = Plot::scatter(N::new("x", [0.]), N::new("y", [value])).theme(theme);
+        let child = Plot::scatter(N::new("x", [0.]), N::new("y", [value]))
+            .theme(theme)
+            .title("joint");
         let inner = Plot::marginal(N::new("x", [1., 2.]), N::new("y", [2., 3.])).get_recipe()?;
         let draw = PanelDraw::recipe(&inner)
             .bind("x", PanelRole::X)?
@@ -763,7 +765,45 @@ fn projected_regional_snapshot_styles_follow_the_receiver_after_rebinding() -> R
         )
     };
     let style = make(1., Some(Theme::science()))?.get_recipe()?.style()?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("style.toml");
+    style.write(&path)?;
+    let mut doc = std::fs::read_to_string(&path)?
+        .parse::<toml_edit::DocumentMut>()
+        .unwrap();
+    let title = toml_edit::value(
+        r#"{layout={frame={fill={kind="tile",size=[10,6],asset="tile.svg"}}}}"#
+            .parse::<toml_edit::Value>()
+            .unwrap(),
+    );
+    doc["faceted"]["map"]["draw"]["region_plots"]["joint"]["title"] = title.clone();
+    std::fs::write(&path, doc.to_string())?;
+    let style = Recipe::read(&path)?;
+    let asset = dir.path().join("tile.svg");
+    std::fs::write(
+        &asset,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="6"><circle cx="3" cy="3" r="2"/></svg>"#,
+    )?;
     let target = make(8., None)?.apply_style(&style)?;
+    std::fs::remove_file(asset)?;
+    // Only the independent regional snapshot can adopt a file. Neither
+    // projected styles nor persisted Full appearances may introduce one.
+    doc["faceted"]["map"]["draw"]["recipe"]["title"] = title.clone();
+    std::fs::write(&path, doc.to_string())?;
+    assert!(Recipe::read(&path)
+        .unwrap_err()
+        .to_string()
+        .contains("local asset file"));
+    target.recipe(&path)?;
+    let mut full = std::fs::read_to_string(&path)?
+        .parse::<toml_edit::DocumentMut>()
+        .unwrap();
+    full["faceted"]["map"]["draw"]["appearance"]["title"] = title;
+    std::fs::write(&path, full.to_string())?;
+    assert!(Recipe::read(&path)
+        .unwrap_err()
+        .to_string()
+        .contains("local asset file"));
     let local = PanelPath::root().marginal(MarginalRegion::Joint);
     for owner in [
         target.clone(),
@@ -773,6 +813,9 @@ fn projected_regional_snapshot_styles_follow_the_receiver_after_rebinding() -> R
             .get_panel(&PanelPath::root().facet("B"))?
             .try_into_family::<kind::MappedMarginal>()?;
         let region = host.get_panel(&local)?;
+        region
+            .render()?
+            .encode(lichtung_plot::output::Format::svg())?;
         assert_eq!(region.get_theme(), Some(&Theme::science()));
         assert_eq!(
             projected_numbers(&region.data(DataRole::Y)?.numeric()?),

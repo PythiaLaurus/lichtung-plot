@@ -601,6 +601,7 @@ impl DrawBlueprint {
         draw.reject_function(path)?;
         let recipe = draw.panel_recipe().expect("projected draw");
         if let Some(style) = &recipe.appearance {
+            check_assets(style).map_err(|e| e.with_prefix(&format!("{path}.appearance")))?;
             table.insert("appearance", item_value(style)?);
         }
         draw.recipe_requirements()
@@ -748,6 +749,7 @@ fn read_draw(
     };
     let mut draw = PanelRecipe::new(recipe);
     if let Some(style) = fields.get("appearance") {
+        check_assets(style).map_err(|e| e.with_prefix(&format!("{path}.appearance")))?;
         crate::builder::recipe::style::PlotStyle::read(
             style,
             &format!("{path}.appearance"),
@@ -805,7 +807,7 @@ fn read_draw(
 }
 
 // Assets embedded in Plot configuration bypass the binding registry.
-fn check_assets(plot: &Item) -> Result<()> {
+pub(crate) fn check_assets(plot: &Item) -> Result<()> {
     let mut pending = vec![plot];
     while let Some(item) = pending.pop() {
         crate::operation::check()?;

@@ -391,3 +391,70 @@ element={kind="rect",box=[0,0,35,20],fill={kind="tile",size=[10,6],element={kind
     );
     Ok(())
 }
+
+#[test]
+fn mapped_tiles_survive_adoption_and_new_margins() -> Result<()> {
+    use lichtung_plot::{
+        data::SourceRows,
+        elements::PointLabels,
+        layout::{FacetMapMode, FacetMargin, FacetSpec, PanelPath},
+        output::Format,
+        style::Paint,
+        text::{TextFrame, TextLayout},
+        CategoryValues, NumericValues as N,
+    };
+    let dir = tempfile::tempdir()?;
+    let asset = dir.path().join("pattern.svg");
+    fs::write(&asset, SVG)?;
+    let paint = Paint::tile_image(ImageAsset::from_path(&asset)?, (10., 6.))?;
+    let title =
+        Text::new("receiver").layout(TextLayout::default().frame(TextFrame::square().fill(paint)));
+    let make = |text: Text| {
+        let overlay = Plot::scatter(N::new("x", [1., 2.]), N::new("y", [3., 2.])).labels_at(
+            ["one", "two"],
+            PointLabels::default().layout(text.get_layout().cloned().unwrap_or_default()),
+        )?;
+        let plot = Plot::scatter(N::new("x", [1., 2.]), N::new("y", [2., 3.])).title(text);
+        Plot::facet_map(
+            FacetSpec::row(CategoryValues::new("site", ["A", "B"])?),
+            [N::new("v", [1., 2.])],
+            &plot,
+        )?
+        .replace_panel(&PanelPath::root().facet("B"), &plot)?
+        .map_facets(overlay, PanelPath::root().facet("B"), FacetMapMode::Overlay)
+    };
+    let donor = make(title)?;
+    let target = make(Text::new("receiver"))?;
+    let path = dir.path().join("map.toml");
+    donor.recipe(&path)?;
+    let mut doc = fs::read_to_string(&path)?
+        .parse::<toml_edit::DocumentMut>()
+        .unwrap();
+    let map = &mut doc["faceted"]["map"];
+    map["draw"]["plot"]["title"]["layout"]["frame"]["fill"]["asset"] =
+        toml_edit::value("pattern.svg");
+    map["edits"][0]["plot"]["title"]["layout"]["frame"]["fill"]["asset"] =
+        toml_edit::value("pattern.svg");
+    fs::write(&path, doc.to_string())?;
+    fs::remove_file(&asset)?;
+    let style = Recipe::read(&path)?.style()?;
+    assert!(target.clone().apply_style(&style).is_err());
+    fs::write(&asset, SVG)?;
+    let styled = target.apply_style(&style)?;
+    fs::remove_file(&asset)?;
+    let rebind = |root: lichtung_plot::Faceted| {
+        root.source_rows(SourceRows::new([11, 12])?)?
+            .facet_margins(["site"])
+    };
+    let render = |owner: &lichtung_plot::Faceted| owner.render()?.encode(Format::svg());
+    assert!(render(&styled)? == render(&donor)?);
+    let actual = rebind(styled)?;
+    let expected = rebind(donor)?;
+    let total = PanelPath::root().facet(FacetMargin::total());
+    assert_eq!(
+        actual.get_panel(&total)?.get_title(),
+        actual.get_panel(&PanelPath::root().facet("A"))?.get_title()
+    );
+    assert!(render(&actual)? == render(&expected)?);
+    Ok(())
+}

@@ -1,11 +1,11 @@
 //! Independent regional declarations on a projected Matrix or Marginal.
 //! Match effective Matrix cells through the receiver's rule selection.
 use super::{
-    grammar, invalid, plot, table, Arc, InlineTable, Item, PlotStyle, Result, Schema, Value,
+    grammar, invalid, plot, table, InlineTable, Item, Result, Schema, StyleTemplate, Value,
 };
 use crate::{builder::PlotDescription, data::PanelDraw, plots::MatrixMark};
 
-type Requests = Vec<(String, Arc<Item>)>;
+pub(super) type Requests = Vec<(String, StyleTemplate)>;
 const NAMES: [&str; 7] = [
     "joint",
     "top",
@@ -45,8 +45,7 @@ pub(super) fn read(item: Option<&Item>, host: &Item) -> Result<Requests> {
         if !names.contains(&name) {
             return Err(invalid(format!("invalid region_plots.{name}")));
         }
-        PlotStyle::read(style, name, false)?;
-        result.push((name.to_owned(), Arc::new(style.clone())));
+        result.push((name.to_owned(), StyleTemplate::read(style, name)?));
     }
     if result.is_empty() {
         return Err(invalid("empty region_plots style"));
@@ -54,20 +53,20 @@ pub(super) fn read(item: Option<&Item>, host: &Item) -> Result<Requests> {
     Ok(result)
 }
 
-pub(super) fn apply(host: &mut PlotDescription, draw: &PanelDraw) -> Result<()> {
+pub(super) fn apply(
+    host: &mut PlotDescription,
+    draw: &PanelDraw,
+    requests: &[(String, StyleTemplate)],
+) -> Result<()> {
     let Some(recipe) = draw.panel_recipe() else {
         return Ok(());
     };
     for (name, styled) in &recipe.region_plots {
-        let appearance = Item::Value(
-            styled
-                .get_plot()
-                .expect("independent region")
-                .description()
-                .capture_style(false)?,
-        );
-        let apply =
-            |child: &mut PlotDescription| PlotStyle::read(&appearance, name, false)?.apply(child);
+        let (_, appearance) = requests
+            .iter()
+            .find(|(role, _)| role == name)
+            .ok_or_else(|| invalid(format!("missing region_plots.{name}")))?;
+        let apply = |child: &mut PlotDescription| appearance.plot(name)?.apply(child);
         if let Some(panel) = host
             .payload_mut()
             .strips

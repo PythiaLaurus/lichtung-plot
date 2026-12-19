@@ -104,7 +104,7 @@ enum Note {
 
 #[derive(Default)]
 pub(super) struct Edit {
-    plot: Option<Arc<Item>>,
+    plot: Option<(Item, Box<PlotStyle>)>,
     replace: Option<Draw>,
     overlays: Vec<Draw>,
     theme: ThemeEdit,
@@ -124,8 +124,10 @@ impl Edit {
         let plot = row
             .get("plot")
             .map(|p| {
-                PlotStyle::read(p, "map.edits.plot", false)?;
-                Ok::<_, crate::Error>(Arc::new(p.clone()))
+                Ok::<_, crate::Error>((
+                    p.clone(),
+                    Box::new(PlotStyle::read(p, "map.edits.plot", false)?),
+                ))
             })
             .transpose()?;
         let replace = row
@@ -189,7 +191,7 @@ impl Edit {
                 "map.edits: occurrence controls require the mapped style owner",
             ));
         }
-        let style = if let Some(plot) = &self.plot {
+        let style = if let Some((plot, _)) = &self.plot {
             plot
         } else {
             let total = |k: &crate::layout::FacetKey| {
@@ -219,7 +221,7 @@ impl Edit {
                     "map.edits: regional draws require the mapped owner",
                 ));
             }
-            &draw.appearance
+            draw.appearance.item().as_ref()
         };
         let mut fields = project_existing_style(style, None, false)?;
         if let ThemeEdit::Set(theme) = &self.theme {
@@ -242,15 +244,15 @@ impl Edit {
         let (old, new, default) = rule;
         let key = &member.group.cell;
         let path = format!("faceted.map.edits[{key:?}]");
-        let primary = match (&mut member.primary, self.plot, self.replace) {
-            (None, Some(style), None) => PlotStyle::read(&style, &path, false)?,
+        let (primary, regions) = match (&mut member.primary, self.plot, &self.replace) {
+            (None, Some((_, style)), None) => (*style, [].as_slice()),
             (Some(rule), None, None) if Arc::ptr_eq(rule, old) => {
                 rule.clone_from(new);
-                default.plot()?
+                (default.plot()?, default.regions.as_slice())
             }
             (Some(rule), None, Some(style)) if !Arc::ptr_eq(rule, old) => {
                 style.apply_primary(rule, &format!("{path}.replace"), inputs, &member.group)?;
-                style.plot()?
+                (style.plot()?, style.regions.as_slice())
             }
             _ => {
                 return Err(invalid(
@@ -262,7 +264,7 @@ impl Edit {
         let (plot, owner) = placements.facet_edit(index);
         primary.apply_mounted(plot, Some(key))?;
         if let Some(rule) = &member.primary {
-            super::regions::apply(plot, &rule.draw)?;
+            super::regions::apply(plot, &rule.draw, regions)?;
         }
         if let ThemeEdit::Set(theme) = self.theme {
             owner.root.set_theme(plot, theme);
@@ -282,7 +284,7 @@ impl Edit {
                 .ok_or_else(|| invalid("missing mapped overlay style"))?;
             let scope = format!("{path}.overlay[{i}]");
             style.apply(&mut overlay.draw, &scope)?;
-            apply_overlay(plot, &member.group, inputs, overlay)
+            apply_overlay(plot, &member.group, inputs, overlay, &style.appearance)
                 .map_err(|e| e.with_prefix(&scope))?;
         }
         if styles.next().is_some() {
@@ -332,6 +334,7 @@ fn apply_overlay(
     group: &crate::spec::FacetMembers,
     inputs: &crate::data::PanelInputs,
     overlay: &super::super::Append,
+    template: &super::StyleTemplate,
 ) -> Result<()> {
     use crate::builder::AddedLayerContent;
     let bound = &overlay.draw;
@@ -346,7 +349,7 @@ fn apply_overlay(
     if batch.items.len() != overlay.slots.len() {
         return Err(invalid("mapped overlay changed its contribution count"));
     }
-    for (&slot, (content, _)) in overlay.slots.iter().zip(batch.items) {
+    for (&slot, (content, primary)) in overlay.slots.iter().zip(batch.items) {
         operation::check()?;
         let Some(entry) = plot
             .payload_mut()
@@ -359,7 +362,9 @@ fn apply_overlay(
         match (content, &mut entry.content) {
             (AddedLayerContent::Scientific(source), AddedLayerContent::Scientific(target)) => {
                 let appearance = Item::Value(source.source.capture_style(false)?);
-                PlotStyle::read(&appearance, "map.overlay", false)?.apply(&mut target.source)?;
+                template
+                    .overlay(&appearance, primary)?
+                    .apply(&mut target.source)?;
                 target.visible = target.source.primary_visible_spec();
             }
             (AddedLayerContent::Authored(source), AddedLayerContent::Authored(target)) => {

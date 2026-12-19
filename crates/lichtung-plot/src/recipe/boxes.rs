@@ -257,6 +257,7 @@ impl Formulas {
 enum Reading {
     Full(HashMap<*const Item, Leaf>),
     Projection,
+    Replay(HashMap<*const Item, ImageAsset>),
 }
 thread_local! {
     static READING: RefCell<Option<Reading>> = const { RefCell::new(None) };
@@ -302,6 +303,98 @@ impl ReadScope {
         }
         Ok(formulas)
     }
+}
+
+// A mapped draw is decoded once per occurrence. Keep the same native tile
+// slots as the enclosing reader, indexed by node identity in the immutable
+// copy. Only the enclosing ReadScope resolves them, against its own base.
+pub(crate) struct StyleTemplate {
+    item: std::sync::Arc<Item>,
+    tiles: HashMap<*const Item, ImageAsset>,
+}
+
+impl StyleTemplate {
+    pub(crate) fn read(item: &Item, path: &str) -> Result<Self> {
+        crate::builder::recipe::style::PlotStyle::read(item, path, false)?;
+        let mut template = Self {
+            item: std::sync::Arc::new(item.clone()),
+            tiles: HashMap::new(),
+        };
+        READING.with_borrow(|scope| {
+            if let Some(Reading::Full(pending)) = scope {
+                if !pending.is_empty() {
+                    copy_slots(
+                        item,
+                        &template.item,
+                        &|node| match &pending.get(&node)?.graphic {
+                            Graphic::Tile(slot, _) => Some(slot.clone()),
+                            _ => None,
+                        },
+                        &mut template.tiles,
+                    )?;
+                }
+            }
+            Ok(template)
+        })
+    }
+
+    pub(crate) fn item(&self) -> &std::sync::Arc<Item> {
+        &self.item
+    }
+
+    // An overlay's scientific primary retains a subset of the draw's
+    // roles. Reuse only corresponding nodes, never a file-name lookup.
+    pub(crate) fn overlay(
+        &self,
+        item: &Item,
+        primary: bool,
+    ) -> Result<crate::builder::recipe::style::PlotStyle> {
+        let mut slots = HashMap::new();
+        if primary && !self.tiles.is_empty() {
+            copy_slots(
+                &self.item,
+                item,
+                &|node| self.tiles.get(&node).cloned(),
+                &mut slots,
+            )?;
+        }
+        let _scope = ReadScope(READING.replace(Some(Reading::Replay(slots))));
+        crate::builder::recipe::style::PlotStyle::read(item, "map.overlay", false)
+    }
+
+    pub(crate) fn plot(&self, path: &str) -> Result<crate::builder::recipe::style::PlotStyle> {
+        let _scope = ReadScope(READING.replace(Some(Reading::Replay(self.tiles.clone()))));
+        crate::builder::recipe::style::PlotStyle::read(&self.item, path, false)
+    }
+}
+
+fn copy_slots(
+    original: &Item,
+    copy: &Item,
+    lookup: &impl Fn(*const Item) -> Option<ImageAsset>,
+    tiles: &mut HashMap<*const Item, ImageAsset>,
+) -> Result<()> {
+    crate::operation::check()?;
+    if let Some(slot) = lookup(std::ptr::from_ref(original)) {
+        tiles.insert(std::ptr::from_ref(copy), slot);
+    } else if let Some(fields) = original.as_table_like() {
+        for (key, child) in fields.iter() {
+            if let Some(target) = copy.get(key) {
+                copy_slots(child, target, lookup, tiles)?;
+            }
+        }
+    } else if (original.is_array() || original.is_array_of_tables())
+        && (copy.is_array() || copy.is_array_of_tables())
+    {
+        let source = array_items(original)?;
+        let target = array_items(copy)?;
+        if source.len() == target.len() {
+            for (child, to) in source.zip(target) {
+                copy_slots(child, to, lookup, tiles)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 impl Formulas {
@@ -372,6 +465,12 @@ pub(crate) fn tile(item: &Item) -> Result<ImageAsset> {
             .ok_or_else(|| invalid("tile image requires a local path"))?,
     );
     READING.with_borrow_mut(|scope| {
+        if let Some(Reading::Replay(tiles)) = scope {
+            return tiles
+                .get(&std::ptr::from_ref(item))
+                .cloned()
+                .ok_or_else(|| invalid("tile outside its style template"));
+        }
         let Some(Reading::Full(pending)) = scope else {
             // A projection can re-encode the declaration, without opening it.
             return Ok(ImageAsset::pending_tile(path));

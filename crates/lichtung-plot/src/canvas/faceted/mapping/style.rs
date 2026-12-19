@@ -8,6 +8,7 @@ use crate::{
     builder::recipe::style::{self as plot, PlotStyle},
     operation,
     recipe::{
+        boxes::StyleTemplate,
         codec::{array_items, field, invalid, Codec, TryEncode},
         schema::{self as grammar, Schema},
         style::{copy_fields, project_existing_style},
@@ -125,8 +126,8 @@ pub(in crate::canvas::faceted) fn project(map: &Item) -> Result<Value> {
 
 struct Draw {
     projected: bool,
-    appearance: Arc<Item>,
-    regions: Vec<(String, Arc<Item>)>,
+    appearance: StyleTemplate,
+    regions: regions::Requests,
 }
 impl Draw {
     fn read(item: &Item, path: &str) -> Result<Self> {
@@ -136,14 +137,16 @@ impl Draw {
             (None, Some(v)) => (true, v),
             _ => return Err(invalid(format!("{path}: expected one draw role"))),
         };
-        PlotStyle::read(style, path, false)?;
+        if projected {
+            crate::recipe::panel_codec::check_assets(style).map_err(|e| e.with_prefix(path))?;
+        }
         if !projected && fields.contains_key("region_plots") {
             return Err(invalid("region_plots requires projected draw"));
         }
         Ok(Self {
             regions: regions::read(fields.get("region_plots"), style)?,
             projected,
-            appearance: Arc::new(style.clone()),
+            appearance: StyleTemplate::read(style, path)?,
         })
     }
     fn apply(&self, target: &mut Arc<BoundDraw>, path: &str) -> Result<()> {
@@ -155,7 +158,7 @@ impl Draw {
         }
         Arc::make_mut(target)
             .draw
-            .style_template(self.appearance.clone(), &self.regions, path)
+            .style_template(&self.appearance, &self.regions, path)
             .map_err(|e| e.with_prefix(path))
     }
     // Validate a projected template against its own receiver before local
@@ -177,7 +180,7 @@ impl Draw {
     }
 
     fn plot(&self) -> Result<PlotStyle> {
-        PlotStyle::read(&self.appearance, "map.draw", false)
+        self.appearance.plot("map.draw")
     }
 }
 
