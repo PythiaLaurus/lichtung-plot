@@ -1,4 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="800" height="480" viewBox="0 0 800 480" role="img">
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="480" viewBox="0 0 800 480" role="img" aria-labelledby="lichtung-title" aria-describedby="lichtung-desc">
+<title id="lichtung-title">Observational response by condition</title>
+<desc id="lichtung-desc">Concentration (µM)
+Response (a.u.)
+Condition
+Synthetic illustration · one response missing · no inferred fit or significance</desc>
+
 <style>line,path,polyline,polygon,circle{vector-effect:non-scaling-stroke}</style>
 <defs>
 <clipPath id="clip-0"><rect x="100" y="51" width="572.900390625" height="335"/></clipPath>

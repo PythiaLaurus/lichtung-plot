@@ -1,4 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="960" viewBox="0 0 1280 960" role="img">
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="960" viewBox="0 0 1280 960" role="img" aria-labelledby="lichtung-title" aria-describedby="lichtung-desc">
+<title id="lichtung-title">Scientific views from native snapshots</title>
+<desc id="lichtung-desc">Paired synthetic trends
+Time (hours)
+Response (arbitrary units)
+Variable
+Supplied illustrative intervals
+Condition
+Response (arbitrary units)
+Explicitly unavailable estimate
+Ratio (logarithmic scale)
+Outcome
+Supplied cell values
+Value
+Time point
+Process
+Synthetic values; supplied bounds are illustrative, not inferential results.</desc>
+
 <style>line,path,polyline,polygon,circle{vector-effect:non-scaling-stroke}</style>
 <defs>
 <linearGradient id="linear-gradient-0" gradientUnits="userSpaceOnUse" x1="1223.3447265625" y1="792.314453125" x2="1223.3447265625" y2="632.314453125">

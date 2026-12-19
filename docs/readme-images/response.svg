@@ -1,4 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="669" height="532" viewBox="0 0 669 532" role="img">
+<svg xmlns="http://www.w3.org/2000/svg" width="669" height="532" viewBox="0 0 669 532" role="img" aria-labelledby="lichtung-title" aria-describedby="lichtung-desc">
+<title id="lichtung-title">Response after a single dose</title>
+<desc id="lichtung-desc">Time (h)
+Response (%)</desc>
+
 <style>line,path,polyline,polygon,circle{vector-effect:non-scaling-stroke}</style>
 <defs>
 <clipPath id="clip-0"><rect x="96" y="51" width="552" height="414"/></clipPath>

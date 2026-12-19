@@ -1,4 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="780" height="480" viewBox="0 0 780 480" role="img">
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="480" viewBox="0 0 780 480" role="img" aria-labelledby="lichtung-title" aria-describedby="lichtung-desc">
+<title id="lichtung-title">Response programs from a strided assay matrix</title>
+<desc id="lichtung-desc">Response (log2 fold change)
+Time after stimulus
+Response program
+Synthetic illustration · alternate source columns · one missing cell · no inferred clustering</desc>
+
 <style>line,path,polyline,polygon,circle{vector-effect:non-scaling-stroke}</style>
 <defs>
 <linearGradient id="linear-gradient-0" gradientUnits="userSpaceOnUse" x1="584.6513671875" y1="301.048828125" x2="584.6513671875" y2="141.048828125">
