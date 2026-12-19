@@ -647,9 +647,14 @@ impl Field {
                 }
                 table.column(index)?.recipe_vector(&self.name)
             }
-            Source::Numpy { .. } => source
-                .numpy_column(index, Role::Numeric)?
-                .recipe_vector(&self.name),
+            Source::Numpy { object, .. } => {
+                if let Some(axis) = super::columns::numpy_date_column(object, index, &self.name)? {
+                    return axis_binding_object(object.py(), axis);
+                }
+                source
+                    .numpy_column(index, Role::Numeric)?
+                    .recipe_vector(&self.name)
+            }
             Source::Polars { object, .. } => {
                 let series = object.call_method1("to_series", (index,))?;
                 if let Some(axis) =

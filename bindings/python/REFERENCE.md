@@ -62,8 +62,9 @@ NumPy strided/reversed views and MaskedArray inputs retain logical order and
 validity; a true NumPy mask means missing. pandas nullable columns retain their
 available null/NaN distinction. Dates, timezone-aware datetimes and durations
 bind as exact temporal coordinates from native Python values and NumPy, pandas or
-Polars data; naive datetimes, including NumPy `datetime64`, are rejected rather
-than assigned a zone. Decimal/nested observations and NumPy object arrays require
+Polars data. NumPy `datetime64[D]` and `datetime64[W]` arrays supply calendar
+dates; `NaT` and masked entries are missing. Sub-day `datetime64` columns
+carry no timezone and cannot supply instants. Decimal/nested observations and NumPy object arrays require
 an explicit upstream projection. pandas object columns are admitted only as
 string/null categories. Unbound columns are not materialized
 merely because they belong to a source.

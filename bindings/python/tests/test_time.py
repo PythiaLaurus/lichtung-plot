@@ -110,3 +110,30 @@ def test_naive_datetime_and_numeric_format_rejected_on_temporal_axes() -> None:
     naive_pd = pd.DataFrame({"t": pd.to_datetime(["2024-01-01", "2024-01-02"]), "y": [1.0, 2.0]})
     with pytest.raises(TypeError):
         lp.scatter(naive_pd, x="t", y="y")
+
+
+def test_numpy_calendar_days_keep_selection_mask_and_exact_recipe_values(tmp_path) -> None:
+    from lichtung_plot.data import DataRole
+
+    ticks = np.array([2, 1, np.iinfo("i8").min, -1], dtype=">i8").view(">M8[D]")
+    days = np.ma.array(ticks, mask=[False, True, False, False])[::-1]
+    expected = [dt.date(1969, 12, 31), None, None, dt.date(1970, 1, 3)]
+    source = days[:, None]
+    table = lp.table(source)
+    assert [table.cell(i, 0).value for i in range(4)] == expected
+    y = [1., 2., 3., 4.]
+    selected = lp.scatter(source, x=0, y=y)
+    assert selected.data(DataRole.X).info.selector.index == 0
+    direct = lp.scatter(x=days, y=y)
+    for plot in (direct, selected, selected.get_recipe().build({"data": source, "y": y})):
+        assert list(plot.data(DataRole.X).axis().get_date()) == expected
+
+    path = tmp_path / "days.npy"
+    np.save(path, days.filled(np.datetime64("NaT")))
+    recipe = direct.get_recipe().set_binding_source("x", path)
+    rebuilt = recipe.build({"y": y})
+    assert list(rebuilt.data(DataRole.X).axis().get_date()) == expected
+    weeks = np.array([-1, 0, 1, 2], dtype="datetime64[2W]")
+    assert list(recipe.build({"x": weeks, "y": y}).data(DataRole.X).axis().get_date()) == [
+        dt.date(1970, 1, 1) + dt.timedelta(weeks=2 * n) for n in range(-1, 3)
+    ]
