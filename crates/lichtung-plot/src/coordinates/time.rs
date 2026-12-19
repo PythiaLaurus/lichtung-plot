@@ -1526,8 +1526,8 @@ pub(crate) struct PreparedTemporalAxis {
     pub(crate) kind: TemporalKind,
     /// Reference origin subtracted in exact `i128` before converting to `f64`.
     pub(crate) origin: i128,
-    /// `1.0` when span <= `2^53` (bit-for-bit exact `f64`), else exact positive scale divisor.
-    pub(crate) divisor: f64,
+    /// One for spans up to `2^53`; otherwise the exact positive span.
+    pub(crate) divisor: u128,
     /// Exact prepared domain lower bound (after explicit window or auto range).
     pub(crate) lower: i128,
     /// Exact prepared domain upper bound (strictly greater than `lower`).
@@ -1541,10 +1541,6 @@ pub(crate) struct PreparedTemporalAxis {
 const MAX_EXACT_F64_INT: i128 = 1_i128 << 53;
 
 impl PreparedTemporalAxis {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "divisor is only > 1.0 when span exceeds 2^53, after exact i128 subtraction"
-    )]
     pub(crate) fn new(
         kind: TemporalKind,
         data_bounds: Option<(i128, i128)>,
@@ -1602,9 +1598,9 @@ impl PreparedTemporalAxis {
             Error::Data(format!("{} axis span overflows exact integer range", kind.label()).into())
         })?;
         let divisor = if span <= MAX_EXACT_F64_INT {
-            1.0
+            1
         } else {
-            span as f64
+            span.unsigned_abs()
         };
         Ok(Self {
             kind,
@@ -1617,36 +1613,24 @@ impl PreparedTemporalAxis {
         })
     }
 
-    /// Convert an exact temporal coordinate to its relative display `f64` using
-    /// exact integer subtraction first (never converting absolute timestamps to `f64`).
+    /// Round the origin-relative ratio only after both operands are exact.
     #[expect(
         clippy::cast_precision_loss,
-        reason = "integer difference relative to origin is taken first in i128"
+        reason = "unscaled integer differences round only once at the display boundary"
     )]
     pub(crate) fn to_display(&self, value: i128) -> Result<f64> {
-        let diff = if let Some(d) = value.checked_sub(self.origin) {
-            d as f64
-        } else {
-            // Extreme signed i128 duration difference outside i128: compute in BigInt-free halves.
-            let half = (value / 2) - (self.origin / 2);
-            let rem = (value % 2) - (self.origin % 2);
-            (half as f64) * 2.0 + (rem as f64)
-        };
-        let out = if self.divisor.to_bits() == 1.0_f64.to_bits() {
-            diff
-        } else {
-            diff / self.divisor
-        };
-        if !out.is_finite() {
-            return Err(Error::Data(
-                format!(
-                    "{} axis coordinate overflows display projection",
-                    self.kind.label()
-                )
-                .into(),
-            ));
+        if self.divisor == 1 {
+            let magnitude = value.abs_diff(self.origin) as f64;
+            return Ok(if value < self.origin {
+                -magnitude
+            } else {
+                magnitude
+            });
         }
-        Ok(out)
+        crate::numeric::binary::signed_ratio(
+            num_bigint::BigInt::from(value) - self.origin,
+            self.divisor.into(),
+        )
     }
 
     pub(crate) fn display_extent(&self) -> Result<(f64, f64)> {
@@ -1701,11 +1685,6 @@ impl PreparedTemporalAxis {
 
     /// Invert a relative display `f64` coordinate back to the nearest exact `i128` temporal unit
     /// (`days_since_epoch` for `Date`, `unix_ns` for `Instant`, `nanoseconds` for `Duration`).
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_precision_loss,
-        reason = "rounds finite relative offset back to nearest exact integer step after origin rebase"
-    )]
     pub(crate) fn display_to_nearest_exact(&self, display: f64) -> Option<i128> {
         if !display.is_finite() {
             return None;
@@ -1721,19 +1700,11 @@ impl PreparedTemporalAxis {
                 return Some(self.upper);
             }
         }
-        let scaled = if self.divisor.to_bits() == 1.0_f64.to_bits() {
-            display
-        } else {
-            display * self.divisor
-        };
-        if !scaled.is_finite() {
-            return None;
-        }
-        let rounded = scaled.round();
-        if rounded < (i128::MIN as f64) || rounded >= 1.701_411_834_604_692_3e38_f64 {
-            return None;
-        }
-        self.origin.checked_add(rounded as i128)
+        // Preserve the locator's established ties-away rule, with no intermediate
+        // binary64 multiplication or cancellation at the origin.
+        let scaled = num_rational::BigRational::from_float(display)?
+            * num_bigint::BigInt::from(self.divisor);
+        (scaled.round().to_integer() + self.origin).try_into().ok()
     }
 }
 
@@ -2967,17 +2938,21 @@ fn format_duration_auto(raw: i128, span: i128, hint: Option<DurationUnit>) -> St
     };
     let whole = abs / divisor;
     let rem = abs % divisor;
-    if rem == 0 {
-        format!("{sign}{whole}{suffix}")
-    } else {
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "fractional display formatting only when non-integral"
-        )]
-        let value = (abs as f64) / (divisor as f64);
-        let text = format!("{value:.3}");
-        let trimmed = text.trim_end_matches('0').trim_end_matches('.');
-        format!("{sign}{trimmed}{suffix}")
+    // Round only the remainder to three decimal places. Even the largest
+    // divisor (one week) leaves room for the extra decimal digits.
+    let thousandths = rem * 1000;
+    let mut fraction = thousandths / divisor;
+    let twice = 2 * (thousandths % divisor);
+    if twice > divisor || (twice == divisor && !fraction.is_multiple_of(2)) {
+        fraction += 1;
+    }
+    match fraction {
+        0 => format!("{sign}{whole}{suffix}"),
+        1000 => format!("{sign}{}{suffix}", whole + 1),
+        _ => {
+            let digits = format!("{fraction:03}");
+            format!("{sign}{whole}.{}{suffix}", digits.trim_end_matches('0'))
+        }
     }
 }
 
@@ -3032,6 +3007,24 @@ mod tests {
         let gap = LocalTimestamp::new(Date::new(2024, 3, 10).unwrap(), 2, 30, 0, 0).unwrap();
         assert!(ny.resolve_local(gap, None).is_err());
         assert!(ny.resolve_local(gap, Some(0)).is_err());
+    }
+
+    #[test]
+    fn wide_temporal_projection_uses_the_exact_span_and_elapsed_labels() -> Result<()> {
+        let span = (1_i128 << 53) + 1;
+        let axis =
+            PreparedTemporalAxis::new(TemporalKind::Duration, None, Some((0, span)), None, None)?;
+        assert_eq!(
+            axis.to_display(1)?.to_bits(),
+            2_f64.powi(-53).next_down().to_bits()
+        );
+        assert_eq!(axis.display_to_nearest_exact(0.5), Some((span + 1) / 2));
+        assert_eq!(
+            format_duration_auto(1_800_000_000_000_500_001, NS_PER_SEC, None),
+            "1800000000.001s"
+        );
+        assert_eq!(format_duration_auto(-999_500_000, NS_PER_SEC, None), "-1s");
+        Ok(())
     }
 
     #[test]
