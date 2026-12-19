@@ -3275,6 +3275,44 @@ declarations and their local path bases. Each ordinary use constructs
 its own native owner, while an intentionally shared binding is resolved
 once within one operation.
 
+The `.avif` and `.jp2` suffixes select `avif` and `jp2`. Both devices
+default to source size and accept at most one of `sizing="source"`,
+`width`, `height` or `scale`. AVIF also accepts `dpi` as an alternative.
+Both keep alpha by default. With `alpha=false`, supply an opaque `matte`
+if any transparency remains. `icc` is a complete RGB profile describing
+the sRGB samples. Encode `icc` and AVIF `exif` as standard base64 strings
+in the document. AVIF `xmp` is UTF-8 XML text.
+
+* AVIF defaults to `lossless=false`, integer `quality=75` (0–100),
+  integer `speed=6` (0–10), `full_range=true` and `chroma="420"`.
+  Other choices are `"422"`, `"444"` and monochrome `"400"`.
+  `lossless=true` selects `"444"`, requires full range and excludes
+  `quality`. `pasp=[4, 3]` records horizontal and vertical pixel spacings;
+  both must be positive 32-bit unsigned integers. `exif` requires TIFF
+  data with orientation absent or 1 and conflicts with `dpi`.
+* For AVIF page collections only, `primary` selects the zero-based cover
+  occurrence (default 0). It must exist. The collection keeps repetitions,
+  page sizes and order without durations. Remove bookmarks before export.
+* JP2 accepts one image. Omitting `ratio` selects lossless coding.
+  A finite `ratio` greater than one selects lossy coding. An explicit
+  `lossless` must agree with that choice. JP2 rejects `quality` and `dpi`.
+
+For example, this output declaration keeps full chroma resolution in a
+resized AVIF preview:
+
+```toml
+[output]
+action = "image"
+image = "preview.avif"
+image_options = { width = 960, quality = 85, chroma = "444" }
+```
+
+For `composite`, `.avif` and `.jp2` accept `--lossless`, `--no-alpha`
+and `--icc FILE`. AVIF also accepts `--quality`, `--dpi`, `--avif-speed`,
+`--avif-chroma`, `--avif-limited-range`, `--avif-pasp H V`,
+`--avif-exif FILE` and `--avif-xmp FILE`. Supply binary ICC and Exif
+files and UTF-8 XMP. Use `--jp2-ratio N` for lossy JP2.
+
 Use `device="ps"` for PostScript or `device="eps"` for a single
 encapsulated figure in `output.image_options`. The suffixes `.ps` and
 `.eps` also select these devices. Both accept the vector `graphics` and

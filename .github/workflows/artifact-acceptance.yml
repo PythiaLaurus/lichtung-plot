@@ -78,6 +78,9 @@ jobs:
       - name: Prepare explicit build tools and Cargo cache
         run: |
           rustup toolchain install 1.96.0 --profile minimal --component rustfmt --component clippy --component rust-docs
+          python -m pip install --only-binary=:all: cmake==3.31.10
+          cmake --version
+          perl -MGetopt::Long -e 'use 5.010; print "$^V\n"'
           cargo install just --version 1.56.0 --locked
           cargo fetch --locked
           python - <<'PY'
@@ -194,6 +197,9 @@ jobs:
         run: |
           python -c 'import platform; assert platform.machine().lower() == "${{ matrix.machine }}"'
           rustup toolchain install 1.96.0 --profile minimal
+          python -m pip install --only-binary=:all: cmake==3.31.10
+          cmake --version
+          perl -MGetopt::Long -e 'use 5.010; print "$^V\n"'
           rustc -vV | grep "host: ${{ matrix.target }}"
           cargo install just --version 1.56.0 --locked
           cargo fetch --locked
@@ -332,7 +338,18 @@ jobs:
           cargo fetch --locked
           mkdir -p "$WORK/wheelhouse" "$OUTPUT"
           docker pull "$IMAGE"
-          docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp --mount "type=bind,src=$WORK/wheelhouse,dst=/wheelhouse" "$IMAGE" /opt/python/cp310-cp310/bin/python -m pip download --no-cache-dir --only-binary=:all: --dest /wheelhouse uv==0.9.28 maturin==1.16.0 tomli==2.5.0 pytest==8.4.2 numpy==2.2.6 pandas==2.3.3 polars==1.41.2 polars-runtime-32==1.41.2
+          # The pinned base can omit Perl modules used by the portable AV1
+          # build. Provision tools before isolating the source build.
+          if ! docker run --rm "$IMAGE" perl -MGetopt::Long -e 'use 5.010'; then
+            docker build --build-arg BASE="$IMAGE" -t lichtung-manylinux:tools - <<'DOCKERFILE'
+          ARG BASE
+          FROM ${BASE}
+          RUN dnf install -y perl-interpreter perl-Getopt-Long && perl -MGetopt::Long -e 'use 5.010'
+          DOCKERFILE
+            IMAGE=$(docker image inspect lichtung-manylinux:tools --format='{{.Id}}')
+            echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          fi
+          docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp --mount "type=bind,src=$WORK/wheelhouse,dst=/wheelhouse" "$IMAGE" /opt/python/cp310-cp310/bin/python -m pip download --no-cache-dir --only-binary=:all: --dest /wheelhouse cmake==3.31.10 uv==0.9.28 maturin==1.16.0 tomli==2.5.0 pytest==8.4.2 numpy==2.2.6 pandas==2.3.3 polars==1.41.2 polars-runtime-32==1.41.2
       - name: Offline build, audit and glibc-baseline acceptance
         run: |
           python -c 'import json, os; assert json.load(open(os.path.join(os.environ["SOURCE"], "sdist.json")))["source_commit"] == "${{ github.sha }}"'
@@ -362,7 +379,7 @@ jobs:
           subprocess.run([sys.executable, "-m", "venv", "/tmp/build"], env=env, check=True)
           python = "/tmp/build/bin/python"
           pip = [python, "-I", "-B", "-m", "pip", "install", "--no-cache-dir", "--no-index", "--find-links", "/work/wheelhouse"]
-          subprocess.run([*pip, "uv==0.9.28", "maturin==1.16.0", "tomli==2.5.0"], env=env, check=True)
+          subprocess.run([*pip, "cmake==3.31.10", "uv==0.9.28", "maturin==1.16.0", "tomli==2.5.0"], env=env, check=True)
           env["PATH"] = "/opt/rust/bin:/tmp/build/bin:" + env["PATH"]
           subprocess.run(["uv", "build", "--offline", "--no-cache", "--no-build-isolation", "--wheel", "--no-create-gitignore", "--python", python, "--out-dir", "/work/output", "-C", "build-args=--locked --offline --compatibility manylinux_2_28 --auditwheel check"], cwd=root, env=env, check=True)
           subprocess.run(["cargo", "build", "--locked", "--offline", "--release", "-p", "lichtung-plot-cli", "--bin", "lichtung-plot"], cwd=root, env=env, check=True)

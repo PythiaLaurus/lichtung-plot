@@ -140,6 +140,11 @@ fn encode(output: &Output, format: &Format, default: PngSizing) -> Result<Arc<[u
         Encoding::Tiff(mode) => {
             Ok(super::raster::tiff::encode([(output, default)], format, mode)?.into())
         }
+        Encoding::Avif(_) => {
+            let pixels = scene.pixels(&format.pixel_options(PngSizing::Source), None)?;
+            super::raster::images::avif(&[pixels], format, super::raster::images::Mode::Still)
+        }
+        Encoding::Jp2(_) => super::raster::images::jp2(output, format),
         Encoding::Bmp(depth) => Ok(super::raster::bmp::encode(
             &scene.pixels(&format.pixel_options(PngSizing::Source), None)?,
             depth,
@@ -170,7 +175,7 @@ pub(crate) fn save_inner(
     path: impl AsRef<Path>,
     format: &Format,
 ) -> Result<Output> {
-    format.validate()?;
+    format.validate_single()?;
     let output = source.frozen()?;
     let bytes = encode(&output, format, source.png_default())?;
     install(path, format.suffixes(), &bytes)?;
@@ -240,6 +245,20 @@ macro_rules! terminals {
             self.save_with(path, options.eps())
         }
 
+        /// Write a still AVIF and return the same frozen figure.
+        pub fn avif(&self, path: impl AsRef<Path>) -> Result<Output> {
+            self.save_with(path, Format::avif())
+        }
+
+        /// Write a still AVIF with explicit colour, sampling and metadata options.
+        pub fn avif_with_options(
+            &self,
+            path: impl AsRef<Path>,
+            options: super::AvifOptions,
+        ) -> Result<Output> {
+            self.save_with(path, options)
+        }
+
         /// Write an outlined PDF and return the same frozen figure.
         pub fn pdf(&self, path: impl AsRef<Path>) -> Result<Output> {
             self.save_with(path, Format::pdf())
@@ -300,7 +319,7 @@ macro_rules! terminals {
             let format = format.into();
             operation::run(options, || match format {
                 Publication::Format(format) => {
-                    format.validate()?;
+                    format.validate_single()?;
                     encode(&self.frozen()?, &format, self.png_default())
                 }
                 Publication::Device(device) => {
@@ -329,7 +348,7 @@ macro_rules! terminals {
             let format = format.into();
             operation::run(options, || {
                 if let Publication::Format(format) = &format {
-                    format.validate()?;
+                    format.validate_single()?;
                 }
                 let output = self.frozen()?;
                 match format {
@@ -457,6 +476,20 @@ impl Pages {
         self.save_with(path, options.ps())
     }
 
+    /// Write an untimed AVIF collection in publication order.
+    pub fn avif(&self, path: impl AsRef<Path>) -> Result<()> {
+        self.save_with(path, Format::avif())
+    }
+
+    /// Write an untimed AVIF collection with a selected primary occurrence.
+    pub fn avif_with_options(
+        &self,
+        path: impl AsRef<Path>,
+        options: super::AvifCollectionOptions,
+    ) -> Result<()> {
+        self.save_with(path, options)
+    }
+
     /// Write all occurrences as one outlined PDF document.
     pub fn pdf(&self, path: impl AsRef<Path>) -> Result<()> {
         self.save_with(path, Format::pdf())
@@ -480,9 +513,14 @@ impl Pages {
                     ));
                 }
                 format.validate_pages()?;
+                if let Encoding::Avif(settings) = format.encoding {
+                    settings.primary(self.snapshots().len())?;
+                }
                 let pages = self.freeze()?;
                 operation::phase(OperationPhase::Write)?;
-                let bytes = if format.encoding == Encoding::Ps {
+                let bytes = if matches!(format.encoding, Encoding::Avif(_)) {
+                    super::raster::images::collection(&pages, &format)?
+                } else if format.encoding == Encoding::Ps {
                     super::postscript::encode(&pages, &format)?
                 } else if let Encoding::Tiff(mode) = format.encoding {
                     super::raster::tiff::encode(

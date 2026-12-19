@@ -1,6 +1,7 @@
 //! Recipe encoding of the actual publication device and its native options.
 
 mod document;
+mod images;
 use toml_edit::{InlineTable, Item, TableLike, Value};
 
 use crate::{
@@ -11,9 +12,9 @@ use crate::{
 use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{
-    continuous::quality, BmpDepth, Encoding, Format, Gif, GifDither, GifPalette, Graphics,
-    OpaqueColor, PdfText, PngCompression, PngSizing, Ppm, PpmEncoding, PpmTransfer, PrintText,
-    SgiCompression, TiffCompression, Webp,
+    continuous::quality, AvifChroma, BmpDepth, Encoding, Format, Gif, GifDither, GifPalette,
+    Graphics, OpaqueColor, PdfText, PngCompression, PngSizing, Ppm, PpmEncoding, PpmTransfer,
+    PrintText, SgiCompression, TiffCompression, Webp,
 };
 
 choice!(GifDither {None=>"none", FloydSteinberg=>"floyd_steinberg"});
@@ -62,6 +63,7 @@ impl Codec for GifPalette {
 
 choice!(TiffCompression {None=>"none",Deflate=>"deflate",Lzw=>"lzw"});
 choice!(PrintText {Outline=>"outline",Embedded=>"embedded"});
+choice!(AvifChroma {Yuv444=>"444",Yuv422=>"422",Yuv420=>"420",Yuv400=>"400"});
 choice!(PdfText {Outline=>"outline",Embedded=>"embedded"});
 choice!(Graphics {Mixed=>"mixed",VectorOnly=>"vector_only"});
 choice!(PpmEncoding {P3=>"p3",P6=>"p6"});
@@ -82,6 +84,7 @@ macro_rules! parse_choice {
 }
 
 parse_choice!(
+    AvifChroma,
     PrintText,
     GifDither,
     GifPalette,
@@ -102,7 +105,7 @@ const SIZING_FIELDS: &[grammar::Field] = &[
 ];
 // A missing device can be supplied by the destination at execution.
 // Each alternative admits exactly its own fields, including its compression vocabulary.
-fn device_fields(encoding: Encoding) -> Vec<grammar::Field> {
+fn device_fields(encoding: Encoding, pages: bool) -> Vec<grammar::Field> {
     let mut fields = vec![
         grammar::optional::<String>("device"),
         grammar::optional::<crate::output::ExportRegion>("region"),
@@ -123,7 +126,10 @@ fn device_fields(encoding: Encoding) -> Vec<grammar::Field> {
     if matches!(encoding, Encoding::Webp(_)) {
         fields.push(grammar::optional::<bool>("lossless"));
     }
-    if !matches!(encoding, Encoding::Jpeg(_) | Encoding::Webp(_)) {
+    if !matches!(
+        encoding,
+        Encoding::Jpeg(_) | Encoding::Webp(_) | Encoding::Avif(_) | Encoding::Jp2(_)
+    ) {
         fields.push(match encoding {
             Encoding::Tiff(_) => grammar::optional::<TiffCompression>("compression"),
             Encoding::Png => grammar::optional::<Option<PngCompression>>("compression"),
@@ -156,13 +162,23 @@ fn device_fields(encoding: Encoding) -> Vec<grammar::Field> {
             fields.extend_from_slice(SIZING_FIELDS);
             if matches!(
                 encoding,
-                Encoding::Gif | Encoding::Rgba | Encoding::Sgi(_) | Encoding::Ppm(_)
+                Encoding::Gif
+                    | Encoding::Rgba
+                    | Encoding::Sgi(_)
+                    | Encoding::Ppm(_)
+                    | Encoding::Jp2(_)
             ) {
                 fields.retain(|f| f.name != "dpi");
             }
         }
     }
     match encoding {
+        Encoding::Avif(_) | Encoding::Jp2(_) => {
+            fields.extend(images::fields(encoding));
+            if pages && matches!(encoding, Encoding::Avif(_)) {
+                fields.push(grammar::optional::<usize>("primary"));
+            }
+        }
         Encoding::Svgz => fields.push(grammar::custom(
             "compression_level",
             false,
@@ -264,6 +280,9 @@ impl Encode for Format {
             Encoding::Jpeg(q) => {
                 fields.insert("quality", i64::from(q).into());
             }
+            Encoding::Avif(_) | Encoding::Jp2(_) => {
+                images::encode(&mut fields, self.encoding, self.image_metadata.as_deref())
+            }
             Encoding::Webp(webp) => {
                 fields.insert("lossless", webp.lossless.into());
                 if let Some(q) = webp.quality {
@@ -355,6 +374,8 @@ fn decode_encoding(device: Encoding, fields: &dyn TableLike) -> Result<Encoding>
         Encoding::Jpeg(q) => {
             Encoding::Jpeg(quality(field(fields, "quality", Some(u32::from(q)))?)?)
         }
+        Encoding::Avif(_) => Encoding::Avif(images::avif(fields)?),
+        Encoding::Jp2(_) => Encoding::Jp2(images::jp2(fields)?),
         Encoding::Webp(default) => Encoding::Webp(Webp {
             lossless: field(fields, "lossless", Some(default.lossless))?,
             quality: fields
@@ -386,7 +407,7 @@ impl Format {
     fn supports_pages(&self) -> bool {
         matches!(
             self.encoding,
-            Encoding::Pdf | Encoding::Ps | Encoding::Tiff(_)
+            Encoding::Pdf | Encoding::Ps | Encoding::Tiff(_) | Encoding::Avif(_)
         )
     }
 
@@ -406,14 +427,19 @@ impl Format {
         Self::device_schema(
             ctx,
             Self::devices().into_iter().filter(Self::supports_pages),
+            true,
         )
     }
 
-    fn device_schema(ctx: &mut Schema, devices: impl Iterator<Item = Self>) -> serde_json::Value {
+    fn device_schema(
+        ctx: &mut Schema,
+        devices: impl Iterator<Item = Self>,
+        pages: bool,
+    ) -> serde_json::Value {
         let devices = grammar::any_of(devices.map(|format| {
-            let mut shape = grammar::record(ctx, &device_fields(format.encoding));
+            let mut shape = grammar::record(ctx, &device_fields(format.encoding, pages));
             shape["properties"]["device"] = grammar::literal(format.name());
-            shape
+            images::constrain(shape, format.encoding)
         }));
         let names = SIZING_FIELDS.iter().map(|f| f.name).collect::<Vec<_>>();
         let constraints = serde_json::json!({
@@ -430,27 +456,22 @@ impl Format {
     }
 
     pub(crate) fn decode_pages(item: &Item, base: Option<Self>) -> Result<Self> {
-        let format = if item.get("device").is_some() || base.is_some() {
-            Self::decode(item, base)?
-        } else {
-            // A call-local path can supply the device later.
-            Self::devices()
-                .into_iter()
-                .filter(Self::supports_pages)
-                .find_map(|device| Self::decode(item, Some(device)).ok())
-                .ok_or_else(|| invalid("options do not match any supported page device"))?
-        };
-        format.validate_pages()?;
-        Ok(format)
+        Self::decode_device(item, base, true)
     }
 }
 
 impl Codec for Format {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
-        Self::device_schema(ctx, Self::devices().into_iter())
+        Self::device_schema(ctx, Self::devices().into_iter(), false)
     }
 
     fn decode(item: &Item, base: Option<Self>) -> Result<Self> {
+        Self::decode_device(item, base, false)
+    }
+}
+
+impl Format {
+    fn decode_device(item: &Item, base: Option<Self>, pages: bool) -> Result<Self> {
         let fields = item
             .as_table_like()
             .ok_or_else(|| invalid("expected image options table"))?;
@@ -466,10 +487,11 @@ impl Codec for Format {
             // as the schema. Execution decodes again with the actual suffix.
             return Self::devices()
                 .into_iter()
-                .find_map(|device| Self::decode(item, Some(device)).ok())
+                .filter(|device| !pages || device.supports_pages())
+                .find_map(|device| Self::decode_device(item, Some(device), pages).ok())
                 .ok_or_else(|| invalid("image options do not match any supported device"));
         };
-        let fields = grammar::record_fields(item, &device_fields(device.encoding))?;
+        let fields = grammar::record_fields(item, &device_fields(device.encoding, pages))?;
         let sampling = sizing(fields)?;
         let preserve_text = fields
             .get("preserve_text")
@@ -490,6 +512,7 @@ impl Codec for Format {
             region = region.read_pad(pad)?;
         }
         let format = Self {
+            image_metadata: images::metadata(fields)?,
             gif: if encoding == Encoding::Gif {
                 gif_settings(fields)?.stored()
             } else {
@@ -537,7 +560,11 @@ impl Codec for Format {
                 .map(|item| f64::decode(item, None))
                 .transpose()?,
         };
-        format.validate()?;
+        if pages {
+            format.validate_pages()?;
+        } else {
+            format.validate_single()?;
+        }
         format.region.validate()?;
         Ok(format)
     }

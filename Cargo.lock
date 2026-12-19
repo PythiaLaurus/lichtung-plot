@@ -1210,6 +1210,7 @@ dependencies = [
  "base64 0.22.1",
  "bitflags",
  "bytes",
+ "cc",
  "chrono",
  "chrono-tz",
  "color_quant",

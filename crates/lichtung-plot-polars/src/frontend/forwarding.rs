@@ -1249,6 +1249,20 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         self.plot.eps_with_options(path, options)
     }
 
+    /// Publish AVIF and return the frozen figure.
+    pub fn avif(&self, path: impl AsRef<Path>) -> crate::Result<Output> {
+        self.plot.avif(path)
+    }
+
+    /// Publish AVIF with explicit sampling and encoder options.
+    pub fn avif_with_options(
+        &self,
+        path: impl AsRef<Path>,
+        options: crate::output::AvifOptions,
+    ) -> crate::Result<Output> {
+        self.plot.avif_with_options(path, options)
+    }
+
     /// Render an outlined PDF and return the frozen figure.
     pub fn pdf(&self, path: impl AsRef<Path>) -> crate::Result<Output> {
         self.plot.pdf(path)

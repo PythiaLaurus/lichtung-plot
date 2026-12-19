@@ -174,6 +174,18 @@ def inspect(path: Path, project: Path, platform: str) -> dict:
         for name in cli_paths:
             require(files[name] == (workspace / name).read_bytes(),
                     f"CLI source differs: {name}")
+        core = "crates/lichtung-plot/"
+        native = (core + "build.rs", core + "native/")
+        inputs = set(subprocess.check_output(
+            ["git", "ls-files", "-z", "--", *native], cwd=workspace, text=True,
+        ).strip("\0").split("\0"))
+        require(core + "build.rs" in inputs and len(inputs) > 1,
+                "missing native build inputs in checkout")
+        require({name for name in files if name.startswith(native)} == inputs,
+                "sdist native build inputs differ from checkout")
+        for name in inputs:
+            require(files[name] == (workspace / name).read_bytes(),
+                    f"native build input differs: {name}")
     info = BytesParser(policy=default).parsebytes(files[metadata_name])
     for key, expected in (
         ("Name", config["name"]), ("Version", version),

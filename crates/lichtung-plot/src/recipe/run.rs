@@ -354,7 +354,7 @@ impl Recipe {
             .expect("validated output table");
         let action = match declaration {
             OutputDeclaration::Image { path, format } => {
-                format.validate()?;
+                format.validate_single()?;
                 fields.insert("image", declared_path(&path, &directory)?);
                 fields.insert("image_options", Item::Value(format.encode()));
                 RunAction::Image

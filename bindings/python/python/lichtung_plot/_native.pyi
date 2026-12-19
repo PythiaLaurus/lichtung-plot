@@ -3360,6 +3360,11 @@ class Recipe:
     def set_output(
         self, *, action: Literal["image", "pages", "layout"], output: _Path | None = None,
         layout_target: LayoutTarget | None = None,
+        primary: int | None = None, speed: int | None = None,
+        chroma: Literal["444", "422", "420", "400"] | None = None,
+        full_range: bool | None = None, pasp: tuple[int, int] | None = None,
+        exif: bytes | None = None, xmp: str | None = None,
+        alpha: bool | None = None, icc: bytes | None = None, ratio: float | None = None,
         device: FormatName | None = None, text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None, tagged: bool | None = None,
         emit_element_ids: bool | None = None, compression_level: int | None = None,
         preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None,
@@ -8099,10 +8104,35 @@ class Pages:
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> None: ...
+    def avif(self, path: _Path, *,
+        primary: int | None = None,
+        quality: int | None = None, lossless: bool = False, speed: int | None = None,
+        chroma: Literal["444", "422", "420", "400"] | None = None,
+        full_range: bool = True, pasp: tuple[int, int] | None = None,
+        exif: bytes | None = None, xmp: str | None = None, dpi: float | None = None,
+        alpha: bool = True, icc: bytes | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
     def ps(self, path: _Path, *, text: Literal["outline", "embedded"] | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None) -> None: ...
     def pdf(self, path: _Path, *, text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None, tagged: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None) -> None: ...
     @overload
     def encode(self, format: PublicationDevice, *, cancel: CancelToken | None = None) -> bytes: ...
+    @overload
+    def encode(self, format: Literal["avif"], *,
+        primary: int | None = None,
+        quality: int | None = None, lossless: bool = False, speed: int | None = None,
+        chroma: Literal["444", "422", "420", "400"] | None = None,
+        full_range: bool = True, pasp: tuple[int, int] | None = None,
+        exif: bytes | None = None, xmp: str | None = None, dpi: float | None = None,
+        alpha: bool = True, icc: bytes | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> bytes: ...
     @overload
     def encode(self, format: Literal["ps"], *, text: Literal["outline", "embedded"] | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None) -> bytes: ...
     @overload
@@ -8118,6 +8148,19 @@ class Pages:
     @overload
     def save_with(self, path: _Path, format: PublicationDevice, *, cancel: CancelToken | None = None) -> None: ...
     @overload
+    def save_with(self, path: _Path, format: Literal["avif"], *,
+        primary: int | None = None,
+        quality: int | None = None, lossless: bool = False, speed: int | None = None,
+        chroma: Literal["444", "422", "420", "400"] | None = None,
+        full_range: bool = True, pasp: tuple[int, int] | None = None,
+        exif: bytes | None = None, xmp: str | None = None, dpi: float | None = None,
+        alpha: bool = True, icc: bytes | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
     def save_with(self, path: _Path, format: Literal["ps"], *, text: Literal["outline", "embedded"] | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None) -> None: ...
     @overload
     def save_with(self, path: _Path, format: Literal["pdf"], *, text: Literal["outline", "embedded"] | None = None, metadata: DocumentMetadata | None = None, tagged: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None) -> None: ...
@@ -8131,6 +8174,19 @@ class Pages:
     ) -> None: ...
     @overload
     def write_to(self, writer: BinaryWriter, format: PublicationDevice, *, cancel: CancelToken | None = None) -> None: ...
+    @overload
+    def write_to(self, writer: BinaryWriter, format: Literal["avif"], *,
+        primary: int | None = None,
+        quality: int | None = None, lossless: bool = False, speed: int | None = None,
+        chroma: Literal["444", "422", "420", "400"] | None = None,
+        full_range: bool = True, pasp: tuple[int, int] | None = None,
+        exif: bytes | None = None, xmp: str | None = None, dpi: float | None = None,
+        alpha: bool = True, icc: bytes | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
     @overload
     def write_to(self, writer: BinaryWriter, format: Literal["ps"], *, text: Literal["outline", "embedded"] | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None) -> None: ...
     @overload

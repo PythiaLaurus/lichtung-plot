@@ -104,6 +104,16 @@ impl<'py> Kwargs<'_, 'py> {
             "dither",
             "threshold",
             "comment",
+            "alpha",
+            "icc",
+            "primary",
+            "speed",
+            "pasp",
+            "chroma",
+            "full_range",
+            "exif",
+            "xmp",
+            "ratio",
             "quality",
             "lossless",
             "bit_depth",
@@ -133,6 +143,79 @@ impl<'py> Kwargs<'_, 'py> {
             }
         }
         Device::new(factory)
+    }
+
+    fn binary_metadata(&self, key: &str) -> PyResult<Option<std::sync::Arc<[u8]>>> {
+        self.get(key)?
+            .map(|value| {
+                Ok(std::sync::Arc::from(
+                    value.cast::<pyo3::types::PyBytes>()?.as_bytes(),
+                ))
+            })
+            .transpose()
+    }
+
+    fn modern_image(&self, name: &str) -> PyResult<Format> {
+        use lichtung_plot::output::{AvifCollectionOptions, AvifOptions, Jp2Options};
+        let alpha = self.value::<bool>("alpha")?.unwrap_or(true);
+        let lossless = self.value::<bool>("lossless")?;
+        let icc = self.binary_metadata("icc")?;
+        if name == "jp2" {
+            if self.get("quality")?.is_some() {
+                return Err(crate::data_error("JP2 uses ratio for lossy compression"));
+            }
+            let ratio = self.number::<f32>("ratio")?;
+            if lossless == Some(ratio.is_some()) {
+                return Err(crate::data_error(
+                    "lossy JP2 requires a ratio; lossless JP2 excludes it",
+                ));
+            }
+            let mut options = match ratio {
+                Some(ratio) => Jp2Options::lossy_ratio(ratio).map_err(crate::native_error)?,
+                None => Jp2Options::lossless(),
+            }
+            .alpha(alpha);
+            if let Some(bytes) = icc {
+                options = options.icc(bytes);
+            }
+            return Ok(options.into());
+        }
+        let mut options = AvifOptions::default()
+            .alpha(alpha)
+            .lossless(lossless.unwrap_or(false));
+        if let Some(bytes) = icc {
+            options = options.icc(bytes);
+        }
+        if let Some(bytes) = self.binary_metadata("exif")? {
+            options = options.exif(bytes);
+        }
+        if let Some(xml) = self.value::<String>("xmp")? {
+            options = options.xmp(xml);
+        }
+        if let Some(q) = self.number("quality")? {
+            options = options.quality(q);
+        }
+        if let Some(v) = self.number("speed")? {
+            options = options.speed(v);
+        }
+        if let Some(mode) = self.value::<String>("chroma")? {
+            options = options.chroma(mode.parse().map_err(crate::native_error)?);
+        }
+        if let Some(full) = self.value("full_range")? {
+            options = options.full_range(full);
+        }
+        if let Some(pair) = self.get("pasp")? {
+            let (h, v) = pair.extract::<(Bound<'_, PyAny>, Bound<'_, PyAny>)>()?;
+            options = options.pasp(
+                crate::input::numeric_argument(&h)?,
+                crate::input::numeric_argument(&v)?,
+            );
+        }
+        Ok(if let Some(index) = self.number("primary")? {
+            AvifCollectionOptions::from(options).primary(index).into()
+        } else {
+            options.into()
+        })
     }
 
     fn gif_format(&self) -> PyResult<Format> {
@@ -172,7 +255,14 @@ impl<'py> Kwargs<'_, 'py> {
             ("dither", "gif"),
             ("threshold", "gif"),
             ("comment", "gif"),
-            ("lossless", "webp"),
+            ("speed", "avif"),
+            ("primary", "avif"),
+            ("pasp", "avif"),
+            ("chroma", "avif"),
+            ("full_range", "avif"),
+            ("exif", "avif"),
+            ("xmp", "avif"),
+            ("ratio", "jp2"),
             ("bit_depth", "bmp"),
             ("encoding", "ppm"),
             ("maxval", "ppm"),
@@ -182,9 +272,18 @@ impl<'py> Kwargs<'_, 'py> {
                 return Err(crate::data_error(format!("{option} requires {device}")));
             }
         }
+        if matches!(name, "avif" | "jp2") {
+            return self.modern_image(name);
+        }
+        if self.get("icc")?.is_some() || self.get("alpha")?.is_some() {
+            return Err(crate::data_error("icc and alpha require AVIF or JP2"));
+        }
+        if name != "webp" && self.get("lossless")?.is_some() {
+            return Err(crate::data_error("lossless requires WebP, AVIF or JP2"));
+        }
         let quality = self.number("quality")?;
         if quality.is_some() && !matches!(name, "jpeg" | "webp") {
-            return Err(crate::data_error("quality requires JPEG or WebP"));
+            return Err(crate::data_error("quality requires JPEG, WebP or AVIF"));
         }
         match name {
             "gif" => self.gif_format(),

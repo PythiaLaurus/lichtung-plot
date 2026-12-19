@@ -989,6 +989,47 @@ them on white. WebP and TIFF preserve transparency. A lossless WebP takes
 no quality setting. TIFF compression changes the file size without changing
 the samples.
 
+### Choose a cover for an AVIF collection
+
+A viewer that opens just one image can show the cover. Here the second
+plot is the cover, and the first plot appears twice in the collection.
+
+```python
+from lichtung_plot import Color, line
+from lichtung_plot.output import Pages
+
+before = line(x=[0, 1, 2], y=[2, 5, 3]).title("Before")
+after = line(x=[0, 1, 2], y=[3, 4, 4]).title("After")
+out = before.avif("preview.avif", width=640, quality=85, chroma="444")
+Pages([out, after, out]).avif("comparison.avif", primary=1, lossless=True)
+out.save_with("archive.jp2", "jp2", alpha=False, matte=Color(255, 255, 255))
+smaller = out.encode("jp2", ratio=8.0)
+```
+
+`primary` counts from zero and defaults to the first occurrence. Choosing
+a cover keeps the original order. Pages can differ in size and have no
+durations. An invalid index, bookmarks or `primary` on a single figure
+raises an error.
+
+Both formats start at source size and keep transparency. Use
+`transparent=True` to remove the figure paper. `alpha=False` requires
+opaque pixels; the example fills any transparent areas with white.
+JP2 saves one image losslessly by default. A finite `ratio` above 1
+requests lossy compression, which can affect opacity too. JP2 rejects
+`quality` and `dpi`.
+
+AVIF defaults to `quality=75` (0–100), `speed=6` (0–10), full range and
+`chroma="420"`. Choose `"444"` for fine colored lines, `"422"` for half
+horizontal chroma resolution or `"400"` for monochrome. `lossless=True`
+selects full-range `"444"` and rules out `quality`. AVIF keeps alpha
+lossless even with lossy color.
+
+Pass `icc` as RGB profile bytes describing the existing sRGB colors.
+AVIF also accepts `xmp` as XML text and `exif` as TIFF bytes with
+orientation absent or 1. Use `dpi` to generate Exif density or supply
+your own `exif` separately. `pasp=(4, 3)` records positive horizontal
+and vertical pixel spacings independently of DPI.
+
 ### QuickDraw PICT
 
 ```python

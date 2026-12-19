@@ -20,6 +20,8 @@ use super::{
     context, usage, Result,
 };
 
+mod images;
+
 const HELP: &str = "\
 Usage: lichtung-plot composite BASE --overlay FILE [PLACEMENT OPTIONS] ... -o OUT
 
@@ -39,7 +41,7 @@ Image sampling:
 
 Whole-image options:
   -o, --output PATH         Required .svg, .svgz/.svg.gz, .pdf, .ps, .eps, .pict, .png, .jpg/.jpeg,
-                            .webp, .gif, .tif/.tiff, .bmp, .ppm, .sgi or .rgba/.raw
+                            .webp, .gif, .avif, .jp2, .tif/.tiff, .bmp, .ppm, .sgi or .rgba/.raw
   --expand-canvas          Expand for actual visible overlay ink
   --preserve-text          SVG/SVGZ text instead of outlines
   --emit-element-ids       Identify named drawing groups in SVG/SVGZ
@@ -55,8 +57,17 @@ Whole-image options:
   --gif-dither MODE        none or floyd_steinberg
   --gif-threshold N        Alpha below N becomes transparent (0 to 1)
   --gif-comment TEXT       One UTF-8 comment
-  --quality N              JPEG (75) or lossy WebP (80); integer 0 to 100
-  --lossless               Lossless WebP, incompatible with --quality
+  --quality N              JPEG/AVIF (75), WebP (80); 0 to 100
+  --lossless               Lossless WebP, AVIF or JP2; excludes --quality
+  --avif-speed N           Encoding speed: 0 to 10 (default 6)
+  --avif-chroma MODE       444, 422, 420 or 400 (monochrome)
+  --avif-limited-range     Use limited YUV range
+  --avif-pasp H V          Horizontal and vertical pixel spacing
+  --avif-exif FILE         Exif TIFF payload; excludes --dpi
+  --avif-xmp FILE          UTF-8 XMP packet
+  --jp2-ratio N            Lossy compression ratio greater than one
+  --no-alpha               Require opaque AVIF or JP2
+  --icc FILE               RGB profile for AVIF or JP2
   --tiff-compression MODE   none, deflate (default) or lzw
   --bmp-bit-depth BITS     24 or 32 (default based on transparency)
   --ppm-encoding MODE      p3 (plain) or p6 (binary, default)
@@ -189,6 +200,7 @@ struct Publication {
     destination: Option<PathBuf>,
     sizing: Option<PngSizing>,
     quality: Option<u32>,
+    images: images::ImageSettings,
     gif_palette: Option<GifPalette>,
     gif_dither: Option<GifDither>,
     gif_threshold: Option<f64>,
@@ -274,7 +286,7 @@ impl Publication {
             "--tiff-compression" => once(&mut self.tiff_compression, args.value(option)?, option)?,
             "--sgi-compression" => once(&mut self.sgi_compression, args.value(option)?, option)?,
             "--png-compression" => once(&mut self.compression, args.value(option)?, option)?,
-            _ => return Ok(false),
+            _ => return self.images.option(option, args),
         }
         Ok(true)
     }
@@ -303,8 +315,14 @@ impl Publication {
                 )));
             }
         }
+        if let Some(device) = self
+            .images
+            .format(format.suffix(), self.quality, self.lossless)?
+        {
+            return Ok(device);
+        }
         if self.lossless && format.suffix() != ".webp" {
-            return Err(usage("--lossless requires WebP output"));
+            return Err(usage("--lossless requires AVIF, WebP or JP2 output"));
         }
         if let Some(q) = self.quality {
             return match format.suffix() {
@@ -313,7 +331,7 @@ impl Publication {
                     .lossless(self.lossless)
                     .quality(q)?
                     .into()),
-                _ => Err(usage("--quality requires JPEG or WebP output")),
+                _ => Err(usage("--quality requires JPEG, WebP or AVIF output")),
             };
         }
         if self.lossless {

@@ -22,6 +22,18 @@ class _SinglePublication:
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output: ...
+    def avif(
+        self, path: _Path, *,
+        quality: int | None = None, lossless: bool = False, speed: int | None = None,
+        chroma: Literal["444", "422", "420", "400"] | None = None,
+        full_range: bool = True, pasp: tuple[int, int] | None = None,
+        exif: bytes | None = None, xmp: str | None = None, dpi: float | None = None,
+        alpha: bool = True, icc: bytes | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> Output: ...
     def gif(
         self, path: _Path, *,
         palette: Literal["auto", "exact"] | Iterable[OpaqueColor | Color] | None = None,
@@ -138,6 +150,29 @@ class _SinglePublication:
         compression: PngCompression | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["avif"], *,
+        quality: int | None = None, lossless: bool = False, speed: int | None = None,
+        chroma: Literal["444", "422", "420", "400"] | None = None,
+        full_range: bool = True, pasp: tuple[int, int] | None = None,
+        exif: bytes | None = None, xmp: str | None = None, dpi: float | None = None,
+        alpha: bool = True, icc: bytes | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["jp2"], *,
+        lossless: bool | None = None, ratio: float | None = None,
+        alpha: bool = True, icc: bytes | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
     ) -> Output: ...
     @overload
     def save_with(
@@ -270,6 +305,29 @@ class _SinglePublication:
     ) -> bytes: ...
     @overload
     def encode(
+        self, format: Literal["avif"], *,
+        quality: int | None = None, lossless: bool = False, speed: int | None = None,
+        chroma: Literal["444", "422", "420", "400"] | None = None,
+        full_range: bool = True, pasp: tuple[int, int] | None = None,
+        exif: bytes | None = None, xmp: str | None = None, dpi: float | None = None,
+        alpha: bool = True, icc: bytes | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["jp2"], *,
+        lossless: bool | None = None, ratio: float | None = None,
+        alpha: bool = True, icc: bytes | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
         self, format: Literal["gif"], *,
         palette: Literal["auto", "exact"] | Iterable[OpaqueColor | Color] | None = None,
         dither: Literal["none", "floyd_steinberg"] | None = None,
@@ -396,6 +454,29 @@ class _SinglePublication:
         compression: PngCompression | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["avif"], *,
+        quality: int | None = None, lossless: bool = False, speed: int | None = None,
+        chroma: Literal["444", "422", "420", "400"] | None = None,
+        full_range: bool = True, pasp: tuple[int, int] | None = None,
+        exif: bytes | None = None, xmp: str | None = None, dpi: float | None = None,
+        alpha: bool = True, icc: bytes | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["jp2"], *,
+        lossless: bool | None = None, ratio: float | None = None,
+        alpha: bool = True, icc: bytes | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
     ) -> Output: ...
     @overload
     def write_to(

@@ -24,7 +24,7 @@ pub(crate) fn rational(dpi: f64) -> Result<(u32, u32)> {
     }
 }
 
-pub(super) fn exif(dpi: f64) -> Result<Vec<u8>> {
+pub(in crate::output) fn exif(dpi: f64) -> Result<Vec<u8>> {
     let (n, d) = rational(dpi)?;
     // Little endian TIFF, one IFD at 8, three entries, no thumbnail.
     let mut bytes = b"II\x2a\0\x08\0\0\0\x03\0".to_vec();

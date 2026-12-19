@@ -51,6 +51,26 @@ class _SinglePublication:
             transparent=transparent, matte=matte, cancel=cancel,
         )
 
+    def avif(
+        self, path: PathInput, *,
+        quality: int | None = None, lossless: bool = False, speed: int | None = None,
+        chroma: Literal["444", "422", "420", "400"] | None = None,
+        full_range: bool = True, pasp: tuple[int, int] | None = None,
+        exif: bytes | None = None, xmp: str | None = None, dpi: float | None = None,
+        alpha: bool = True, icc: bytes | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> Output:
+        """Save one AV1 image with optional Exif, XMP and an RGB profile."""
+        return self.save_with(
+            path, "avif", quality=quality, lossless=lossless, speed=speed, chroma=chroma,
+            full_range=full_range, pasp=pasp, exif=exif, xmp=xmp, dpi=dpi, alpha=alpha,
+            icc=icc, matte=matte, width=width, height=height, scale=scale, region=region,
+            pad=pad, transparent=transparent, cancel=cancel,
+        )
+
     def gif(
         self, path: PathInput, *,
         palette: Literal["auto", "exact"] | Iterable[OpaqueColor | Color] | None = None,

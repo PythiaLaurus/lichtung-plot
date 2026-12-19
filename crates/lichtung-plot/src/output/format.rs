@@ -3,6 +3,10 @@
 use super::{ExportRegion, PdfText, PixelOptions, PngCompression, PngOptions, PngSizing};
 use crate::style::OpaqueColor;
 use crate::{Error, Result};
+mod images;
+pub(super) use images::ImageMetadata;
+pub(crate) use images::{Avif, Jp2};
+pub use images::{AvifChroma, AvifCollectionOptions, AvifOptions, Jp2Options};
 mod document;
 pub use document::{DocumentMetadata, PdfOptions, PictOptions, PrintOptions, PrintText};
 mod continuous;
@@ -19,8 +23,10 @@ mod recipe;
 #[cfg(test)]
 mod tests;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Encoding {
+    Avif(Avif),
+    Jp2(Jp2),
     Svg,
     Svgz,
     Html,
@@ -60,6 +66,7 @@ pub struct Format {
     pub(super) gif: Option<std::sync::Arc<Gif>>,
     pub(super) text: Option<PdfText>,
     pub(super) print_text: Option<PrintText>,
+    pub(super) image_metadata: Option<std::sync::Arc<ImageMetadata>>,
     pub(super) metadata: Option<std::sync::Arc<DocumentMetadata>>,
     pub(super) compression_level: Option<u32>,
     pub(super) emit_element_ids: Option<bool>,
@@ -87,7 +94,7 @@ impl Format {
             })
     }
 
-    fn devices() -> [Self; 16] {
+    fn devices() -> [Self; 18] {
         [
             Self::svg(),
             Self::svgz(),
@@ -99,6 +106,8 @@ impl Format {
             Self::ps(),
             Self::eps(),
             Self::gif(),
+            Self::avif(),
+            Self::jp2(),
             Self::jpeg(),
             Self::webp(),
             Self::tiff(),
@@ -153,6 +162,20 @@ impl Format {
         format
     }
 
+    /// Source-sized AVIF with lossy 4:2:0 colour and exact alpha.
+    pub const fn avif() -> Self {
+        let mut format = Self::svg();
+        format.encoding = Encoding::Avif(Avif::DEFAULT);
+        format
+    }
+
+    /// Source-sized JPEG 2000 in a JP2 container with reversible RGB(A) samples.
+    pub const fn jp2() -> Self {
+        let mut format = Self::svg();
+        format.encoding = Encoding::Jp2(Jp2::DEFAULT);
+        format
+    }
+
     /// Gzip-compressed SVG with the same drawing policy as [`Self::svg`].
     pub const fn svgz() -> Self {
         let mut format = Self::svg();
@@ -204,6 +227,7 @@ impl Format {
             print_text: None,
             gif: None,
             metadata: None,
+            image_metadata: None,
             compression_level: None,
             emit_element_ids: None,
             graphics: None,
@@ -336,6 +360,8 @@ impl Format {
             Encoding::Svgz => &[".svgz", ".svg.gz"],
             Encoding::Rgba => &[".rgba", ".raw"],
             Encoding::Pdf => &[".pdf"],
+            Encoding::Avif(_) => &[".avif"],
+            Encoding::Jp2(_) => &[".jp2"],
             Encoding::Ps => &[".ps"],
             Encoding::Eps => &[".eps"],
             Encoding::Gif => &[".gif"],
@@ -362,6 +388,8 @@ impl Format {
             Encoding::Svg | Encoding::Svgz => "image/svg+xml",
             Encoding::Rgba => "application/octet-stream",
             Encoding::Pdf => "application/pdf",
+            Encoding::Avif(_) => "image/avif",
+            Encoding::Jp2(_) => "image/jp2",
             Encoding::Ps | Encoding::Eps => "application/postscript",
             Encoding::Gif => "image/gif",
             Encoding::Pict => "image/x-pict",
@@ -377,6 +405,7 @@ impl Format {
 
     /// Validate compatibility of the options with the chosen native device.
     pub fn validate(&self) -> Result<()> {
+        self.validate_images()?;
         if let Some(gif) = &self.gif {
             gif.validate(self.matte)?;
         }
@@ -449,6 +478,14 @@ impl Format {
                                 .into(),
                         ))
                     }
+                    Encoding::Jp2(_) => {
+                        return Err(Error::Data(
+                            "JP2 cannot store physical DPI; use scale or dimensions".into(),
+                        ))
+                    }
+                    Encoding::Avif(_) => {
+                        self.avif_exif(dpi)?;
+                    }
                     Encoding::Jpeg(_) | Encoding::Webp(_) | Encoding::Tiff(_) => {
                         super::raster::density::rational(dpi)?;
                     }
@@ -469,6 +506,20 @@ impl Format {
             if !dpi.is_finite() || dpi <= 0. {
                 return Err(Error::Data("raster_dpi must be positive and finite".into()));
             }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate_single(&self) -> Result<()> {
+        self.validate()?;
+        if matches!(
+            self.encoding,
+            Encoding::Avif(Avif {
+                primary: Some(_),
+                ..
+            })
+        ) {
+            return Err(Error::Data("AVIF collection options require Pages".into()));
         }
         Ok(())
     }

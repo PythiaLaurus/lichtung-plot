@@ -39,6 +39,9 @@ jobs:
       - name: Prepare explicit build tools
         run: |
           rustup toolchain install 1.96.0 --profile minimal --component clippy
+          python -m pip install --only-binary=:all: cmake==3.31.10
+          cmake --version
+          perl -MGetopt::Long -e 'use 5.010; print "$^V\n"'
           cargo install just --version 1.56.0 --locked
       - name: Check the declared policy, then resolve the newest compatible releases
         run: |

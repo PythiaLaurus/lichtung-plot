@@ -75,6 +75,9 @@ fontconfig-parser.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
 
+[build-dependencies]
+cc.workspace = true
+
 [dev-dependencies]
 # Assert the actual tables shared with rustybuzz, not only its package version.
 unicode-ccc.workspace = true

@@ -393,3 +393,29 @@ def test_static_html_preserves_the_frozen_svg_and_escapes_its_title(tmp_path):
     assert page.elements.count("svg") == 1 and "script" not in page.elements
     with pytest.raises(TypeError):
         output.html(tmp_path / "interactive", actions=("select",))
+
+
+def test_avif_collection_preserves_occurrences_without_video_timing(tmp_path):
+    from lichtung_plot.output import Pages
+    from lichtung_plot.recipe import Recipe
+
+    a = lp.Drawing().size(96, 120)
+    b = lp.Drawing().size(120, 96)
+    book = Pages([a, b, a])
+    settings = dict(primary=1, lossless=True, speed=10)
+    raw = book.encode("avif", **settings)
+    assert b"slid" in raw and b"moov" not in raw
+    source = tmp_path / "plates.toml"
+    recipe = book.get_recipe()
+    recipe.set_output(action="pages", output=tmp_path / "plates.avif", **settings)
+    recipe.write(source)
+    Recipe.read(source).run()
+    assert raw == (tmp_path / "plates.avif").read_bytes()
+    stream = io.BytesIO()
+    with pytest.raises(lp.DataError, match="primary"):
+        book.write_to(stream, "avif", primary=3)
+    with pytest.raises(lp.DataError, match="Pages"):
+        a.write_to(stream, "avif", **settings)
+    with pytest.raises(lp.DataError):
+        a.write_to(stream, "jp2", ratio=1)
+    assert not stream.getvalue()

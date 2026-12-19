@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 import subprocess
 import tarfile
@@ -17,6 +18,33 @@ except ModuleNotFoundError:
 
 def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def codec_notices(vendor: Path) -> dict[str, bytes]:
+    """Retain the vendored licenses and source-specific attributions."""
+    notices = {}
+    for source in sorted(vendor.rglob("*")):
+        if not source.is_file():
+            continue
+        name = source.relative_to(vendor).as_posix()
+        data = source.read_bytes().replace(b"\r\n", b"\n")
+        if source.name in ("LICENSE", "PATENTS"):
+            notices[name] = data
+            continue
+        # File-level terms and contributor lists are not always present
+        # in the top-level LICENSE. Retain the original comment in full.
+        if source.suffix in (".c", ".h", ".cc", ".asm", ".inc"):
+            comments = re.match(rb"(?:\s+|/\*.*?\*/|(?://|;)[^\n]*\n)+", data, re.S)
+            rest = data[comments.end() if comments else 0:]
+            if re.search(rb"(?i)copyright[^\n]*(?:\d{4}|\(c\))", rest):
+                raise ValueError(f"review additional copyright in {name}")
+        elif source.suffix in (".cmake", ".pl") or source.name == "CMakeLists.txt":
+            comments = re.match(rb"(?:\s+|#[^\n]*\n)+", data)
+        else:
+            continue
+        if comments and b"copyright" in comments[0].lower():
+            notices[name] = comments[0].strip() + b"\n"
+    return notices
 
 
 def generate(project: Path, cargo_about: str) -> dict[str, bytes]:
@@ -256,6 +284,23 @@ def generate(project: Path, cargo_about: str) -> dict[str, bytes]:
             raise ValueError(f"review vendored pdf-writer {filename}")
         add(data, f"pdf-writer 0.16.0 / {filename}", [])
         lines.append(f"  {filename} SHA256: {expected}")
+    vendor = workspace / "crates/lichtung-plot/native/vendor"
+    lines.extend([
+        "",
+        "Vendored image encoders, built from the distributed sources:",
+        "libaom 3.14.1, including license and patent terms.",
+        "libavif 1.4.2, adapted for still collections and deterministic timestamps.",
+        "OpenJPEG 2.5.4, adapted for ICC profiles with straight opacity.",
+    ])
+    codec_files = codec_notices(vendor)
+    inventory_digest = digest("".join(
+        f"{digest(data)}  {name}\n" for name, data in codec_files.items()
+    ).encode())
+    if inventory_digest != "77bdac5bb7588822f7975d982e24051c6ccf1246bca51a6e21a7ff77ef24d419":
+        raise ValueError(f"review vendored codec licenses and attributions: {inventory_digest}")
+    lines.append(f"  License and attribution inventory SHA256: {inventory_digest}")
+    for name, data in codec_files.items():
+        add(data, f"native/vendor/{name}", [])
     output = ("\n".join(lines) + "\n").encode()
     for key, (data, labels) in sorted(texts.items()):
         output += f"\n===== NOTICE TEXT {key} =====\n".encode()

@@ -1709,6 +1709,45 @@ Mixed output composites affected regions with preceding marks at
 background requires an opaque matte. Vector-only output rejects local
 compositing.
 
+### AVIF and JPEG 2000
+
+`Format::avif()` (`.avif`, `image/avif`) and `Format::jp2()` (`.jp2`,
+`image/jp2`) default to source size, including for native figures. Both
+sample the selected region as straight 8-bit sRGB with alpha. `transparent`
+removes structural paper before sampling. An opaque `matte` composites the
+result. With `alpha(false)`, any remaining transparency fails publication.
+An optional complete RGB ICC profile describes the samples without
+converting them. Profiles declaring PQ or HLG through CICP are rejected.
+
+AVIF signals BT.709 primaries and the sRGB transfer function. `AvifOptions`
+defaults to lossy color at quality 75, speed 6, full range and 4:2:0
+sampling with the BT.601 matrix. Quality spans 0–100 and speed 0–10.
+4:2:2 and 4:4:4 retain more chroma detail; 4:0:0 discards color. Alpha
+uses lossless coding. Lossless RGB requires full-range 4:4:4 with the
+identity matrix and excludes explicit quality, even 100.
+
+AVIF `pasp` records positive horizontal and vertical pixel spacings
+independently of sampling density. Explicit DPI writes both resolutions
+in Exif in dots per inch and conflicts with supplied Exif. A supplied
+TIFF block may start with `Exif\0\0`. Its first directory and field data
+must fit the payload; orientation, if present, must be 1. XMP must be
+well-formed UTF-8 XML.
+
+`Pages` writes an untimed AVIF collection even for one occurrence. Each
+occurrence has its own image item and dimensions. The `slid` group lists
+them in publication order, including repetitions. `AvifCollectionOptions`
+selects the cover (`pitm`) by zero-based `primary` index, default 0,
+without changing that order. Sampling and metadata settings apply to
+every occurrence. Bookmarks, an out-of-range index and more than 65,535
+occurrences fail. Alpha and metadata items also consume the container's
+16-bit item IDs. A single figure rejects collection options.
+
+JP2 accepts one image. `Jp2Options::lossless()` uses the reversible 5/3
+transform and preserves RGB and straight opacity exactly. `lossy_ratio`
+selects the irreversible 9/7 transform with a finite target compression
+ratio greater than one. Lossy coding can also change opacity. JP2 uses
+enumerated sRGB unless an ICC profile is supplied. It rejects DPI.
+
 ### QuickDraw pictures
 
 `Format::pict()` writes a standalone PICT v2 file (`.pict`, `image/x-pict`).
