@@ -4918,6 +4918,27 @@ impl Canvas {
         self
     }
 
+    /// Set the exact outer height in CSS pixels at natural width.
+    /// Replaces any previous size. Zero or insufficient height fails preflight.
+    #[must_use]
+    pub const fn height(mut self, height: u32) -> Self {
+        self.root_size = crate::layout::RootRequest::height(height as f64);
+        self
+    }
+
+    /// Read the standalone request before layout, or None for natural sizing.
+    #[must_use]
+    pub fn get_size(&self) -> Option<crate::layout::SizeRequest> {
+        self.root_size.authored()
+    }
+
+    /// Restore natural width and measured height.
+    #[must_use]
+    pub const fn clear_size(mut self) -> Self {
+        self.root_size = crate::layout::RootRequest::Natural;
+        self
+    }
+
     /// Cap the natural complete Canvas width; height remains content-driven.
     ///
     /// This replaces any prior sizing request, retains declared topology and

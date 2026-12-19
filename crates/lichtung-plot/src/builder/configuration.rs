@@ -1072,6 +1072,27 @@ impl<K: crate::kind::Marker> Plot<K> {
         self
     }
 
+    /// Set the exact outer height in CSS pixels at natural width.
+    /// Replaces any previous size. Zero or insufficient height fails preflight.
+    #[must_use]
+    pub const fn height(mut self, height: u32) -> Self {
+        self.description.root_size = crate::layout::RootRequest::height(height as f64);
+        self
+    }
+
+    /// Read the standalone request before layout, or None for natural sizing.
+    #[must_use]
+    pub fn get_size(&self) -> Option<crate::layout::SizeRequest> {
+        self.description.root_size.authored()
+    }
+
+    /// Restore natural width and measured height.
+    #[must_use]
+    pub const fn clear_size(mut self) -> Self {
+        self.description.root_size = crate::layout::RootRequest::Natural;
+        self
+    }
+
     /// Cap the natural complete outer width and measure height at the selected width.
     ///
     /// This replaces any earlier sizing request. It does not fill a cap wider

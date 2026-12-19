@@ -889,14 +889,17 @@ Complete selected style, label, bracket and shelf fit remain mandatory.
 
 ## Root Sizing And Scene Lifecycle
 
-Plot/Canvas each retain one complete sizing request: omitted is natural width
+Plot, Canvas and standalone Faceted each retain one complete sizing request: omitted is natural width
 chosen once followed by measured height; `width(u32)` is exact width/automatic
-height; `max_width(u32)` caps natural outer width with automatic height;
+height; `height(u32)` uses natural width and exact height;
+`max_width(u32)` caps natural outer width with automatic height;
 `size(u32,u32)` is an exact integral pair. Rust `size_with_unit(w,h,SizeUnit)`
 and Python `size(w,h,unit="in"|"cm"|"mm"|"pt")` request an exact physical pair
 of positive finite binary64 lengths; Python's default `unit="px"` retains
-integer inputs. Each call replaces the complete request, so width or maximum
-width clears earlier height and physical provenance. Zero in integer requests rejects at owning-root preflight
+integer inputs. Each call replaces the complete request, so each single-axis
+call clears the prior dimensions and physical provenance. `get_size()` reads
+the authored request (absent for natural sizing); `clear_size()` restores
+natural sizing. Publication lengths are independent of scientific axis units. Zero in integer requests rejects at owning-root preflight
 before preparation, without setter panic; a superseded zero has no effect.
 Canvas controls embedded dimensions and ignores child standalone requests,
 including `max_width(0)`. The owning Plot request also controls all its facets.
