@@ -88,7 +88,7 @@ impl Stream<'_> {
     }
 }
 
-pub(super) fn with_stream<T>(
+pub(in crate::output) fn with_stream<T>(
     writer: &mut dyn Write,
     publish: impl FnOnce(&mut dyn Write) -> Result<T>,
 ) -> Result<T> {

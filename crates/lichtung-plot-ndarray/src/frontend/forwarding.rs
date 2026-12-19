@@ -949,58 +949,75 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     }
 
     /// Publish with the selected native device.
-    pub fn save_with(
+    pub fn save_with<'device>(
         &self,
         path: impl AsRef<Path>,
-        format: impl Into<crate::output::Format>,
+        format: impl Into<crate::output::Publication<'device>>,
     ) -> crate::Result<Output> {
         self.plot.save_with(path, format)
     }
 
     /// Publish using this call's cancellation and interrupt options.
-    pub fn save_with_operation(
+    pub fn save_with_operation<'device>(
         &self,
         path: impl AsRef<Path>,
-        format: impl Into<crate::output::Format>,
+        format: impl Into<crate::output::Publication<'device>>,
         options: &crate::operation::OperationOptions,
     ) -> crate::Result<Output> {
         self.plot.save_with_operation(path, format, options)
     }
 
     /// Encode the complete native artifact in owned memory.
-    pub fn encode(
+    pub fn encode<'device>(
         &self,
-        format: impl Into<crate::output::Format>,
+        format: impl Into<crate::output::Publication<'device>>,
     ) -> crate::Result<std::sync::Arc<[u8]>> {
         self.plot.encode(format)
     }
 
     /// Encode under this call's operation options.
-    pub fn encode_with_operation(
+    pub fn encode_with_operation<'device>(
         &self,
-        format: impl Into<crate::output::Format>,
+        format: impl Into<crate::output::Publication<'device>>,
         options: &crate::operation::OperationOptions,
     ) -> crate::Result<std::sync::Arc<[u8]>> {
         self.plot.encode_with_operation(format, options)
     }
 
     /// Write one complete artifact to the caller's stream.
-    pub fn write_to(
+    pub fn write_to<'device>(
         &self,
         writer: &mut dyn std::io::Write,
-        format: impl Into<crate::output::Format>,
+        format: impl Into<crate::output::Publication<'device>>,
     ) -> crate::Result<Output> {
         self.plot.write_to(writer, format)
     }
 
     /// Write a stream under this call's operation options.
-    pub fn write_to_with_operation(
+    pub fn write_to_with_operation<'device>(
         &self,
         writer: &mut dyn std::io::Write,
-        format: impl Into<crate::output::Format>,
+        format: impl Into<crate::output::Publication<'device>>,
         options: &crate::operation::OperationOptions,
     ) -> crate::Result<Output> {
         self.plot.write_to_with_operation(writer, format, options)
+    }
+
+    /// Draw on a device bound to a host-owned surface.
+    pub fn draw_to(
+        &self,
+        device: &mut dyn crate::output::PublicationDevice,
+    ) -> crate::Result<Output> {
+        self.draw_to_with_operation(device, &crate::operation::OperationOptions::default())
+    }
+
+    /// Draw under one cancellation scope.
+    pub fn draw_to_with_operation(
+        &self,
+        device: &mut dyn crate::output::PublicationDevice,
+        options: &crate::operation::OperationOptions,
+    ) -> crate::Result<Output> {
+        self.plot.draw_to_with_operation(device, options)
     }
 
     /// Read source-sized straight RGBA8 samples.

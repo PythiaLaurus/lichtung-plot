@@ -10,8 +10,11 @@ use crate::{
 };
 
 use super::{
-    format::Encoding, value::complete_suffix, Format, PixelBuffer, PixelOptions, PixelTarget,
-    PngOptions, PngSizing,
+    device::{self, Job},
+    format::Encoding,
+    value::complete_suffix,
+    Format, Pages, PixelBuffer, PixelOptions, PixelTarget, PngOptions, PngSizing, Publication,
+    PublicationDevice,
 };
 
 pub(crate) trait Source {
@@ -75,15 +78,6 @@ fn encode(output: &Output, format: &Format, default: PngSizing) -> Result<Arc<[u
     }
 }
 
-fn save(
-    source: &impl Source,
-    path: impl AsRef<Path>,
-    format: &Format,
-    options: &OperationOptions,
-) -> Result<Output> {
-    operation::run(options, || save_inner(source, path, format))
-}
-
 pub(crate) fn save_inner(
     source: &impl Source,
     path: impl AsRef<Path>,
@@ -92,79 +86,128 @@ pub(crate) fn save_inner(
     format.validate()?;
     let output = source.frozen()?;
     let bytes = encode(&output, format, source.png_default())?;
-    operation::checkpoint()?;
-    let path = operation::external(|| complete_suffix(path.as_ref(), format.suffix()))?;
-    crate::orchestrator::write_atomic(&path, &bytes)?;
+    install(path, format.suffix(), &bytes)?;
     Ok(output)
+}
+
+fn install(path: impl AsRef<Path>, suffix: &str, bytes: &[u8]) -> Result<()> {
+    operation::checkpoint()?;
+    let path = operation::external(|| complete_suffix(path.as_ref(), suffix))?;
+    crate::orchestrator::write_atomic(&path, bytes)
 }
 
 mod stream;
 pub use stream::unconfirmed_stream_write;
+pub(super) use stream::with_stream;
 pub(crate) use stream::write_stream;
 
 macro_rules! terminals {
     () => {
         /// Publish one complete image atomically, according to the selected
         /// device. The returned Output is the complete immutable scene.
-        pub fn save_with(
+        pub fn save_with<'device>(
             &self,
             path: impl AsRef<Path>,
-            format: impl Into<Format>,
+            format: impl Into<Publication<'device>>,
         ) -> Result<Output> {
             self.save_with_operation(path, format, &OperationOptions::default())
         }
 
         /// Publish a file under one operation, from preparation through install.
-        pub fn save_with_operation(
+        pub fn save_with_operation<'device>(
             &self,
             path: impl AsRef<Path>,
-            format: impl Into<Format>,
+            format: impl Into<Publication<'device>>,
             options: &OperationOptions,
         ) -> Result<Output> {
-            save(self, path, &format.into(), options)
+            let publication = format.into();
+            operation::run(options, || match publication {
+                Publication::Format(format) => save_inner(self, path, &format),
+                Publication::Device(device) => {
+                    let output = self.frozen()?;
+                    let (bytes, suffix) = device::encoded(device, Job::Single(&output))?;
+                    install(path, &suffix, &bytes)?;
+                    Ok(output)
+                }
+            })
         }
 
         /// Encode a complete device artifact in immutable owned memory.
-        pub fn encode(&self, format: impl Into<Format>) -> Result<Arc<[u8]>> {
+        pub fn encode<'device>(
+            &self,
+            format: impl Into<Publication<'device>>,
+        ) -> Result<Arc<[u8]>> {
             self.encode_with_operation(format, &OperationOptions::default())
         }
 
         /// Encode in memory under this call's operation options.
-        pub fn encode_with_operation(
+        pub fn encode_with_operation<'device>(
             &self,
-            format: impl Into<Format>,
+            format: impl Into<Publication<'device>>,
             options: &OperationOptions,
         ) -> Result<Arc<[u8]>> {
             let format = format.into();
-            operation::run(options, || {
-                format.validate()?;
-                encode(&self.frozen()?, &format, self.png_default())
+            operation::run(options, || match format {
+                Publication::Format(format) => {
+                    format.validate()?;
+                    encode(&self.frozen()?, &format, self.png_default())
+                }
+                Publication::Device(device) => {
+                    device::encoded(device, Job::Single(&self.frozen()?)).map(|(bytes, _)| bytes)
+                }
             })
         }
 
         /// Write one complete artifact at the writer's current position.
         /// A failed external write may report a confirmed prefix.
-        pub fn write_to(
+        pub fn write_to<'device>(
             &self,
             writer: &mut dyn Write,
-            format: impl Into<Format>,
+            format: impl Into<Publication<'device>>,
         ) -> Result<Output> {
             self.write_to_with_operation(writer, format, &OperationOptions::default())
         }
 
         /// Write to a borrowed stream under one operation.
-        pub fn write_to_with_operation(
+        pub fn write_to_with_operation<'device>(
             &self,
             writer: &mut dyn Write,
-            format: impl Into<Format>,
+            format: impl Into<Publication<'device>>,
             options: &OperationOptions,
         ) -> Result<Output> {
             let format = format.into();
             operation::run(options, || {
-                format.validate()?;
+                if let Publication::Format(format) = &format {
+                    format.validate()?;
+                }
                 let output = self.frozen()?;
-                let bytes = encode(&output, &format, self.png_default())?;
-                write_stream(writer, &bytes)?;
+                match format {
+                    Publication::Format(format) => {
+                        let bytes = encode(&output, &format, self.png_default())?;
+                        write_stream(writer, &bytes)?;
+                    }
+                    Publication::Device(device) => {
+                        device::write(device, Job::Single(&output), writer)?
+                    }
+                }
+                Ok(output)
+            })
+        }
+
+        /// Draw on a device bound to a host-owned surface.
+        pub fn draw_to(&self, device: &mut dyn PublicationDevice) -> crate::Result<Output> {
+            self.draw_to_with_operation(device, &crate::operation::OperationOptions::default())
+        }
+
+        /// Draw under one cancellation scope.
+        pub fn draw_to_with_operation(
+            &self,
+            device: &mut dyn PublicationDevice,
+            options: &crate::operation::OperationOptions,
+        ) -> crate::Result<Output> {
+            operation::run(options, || {
+                let output = self.frozen()?;
+                device::draw(device, Job::Single(&output))?;
                 Ok(output)
             })
         }
@@ -245,4 +288,81 @@ impl Output {
 }
 impl Composite {
     terminals!();
+}
+
+impl Pages {
+    /// Encode all occurrences in a single session.
+    pub fn encode(&self, device: &mut dyn PublicationDevice) -> Result<Arc<[u8]>> {
+        self.encode_with_operation(device, &OperationOptions::default())
+    }
+
+    /// Encode all occurrences in a single session. Uses one cancellation scope for all pages.
+    pub fn encode_with_operation(
+        &self,
+        device: &mut dyn PublicationDevice,
+        options: &OperationOptions,
+    ) -> Result<Arc<[u8]>> {
+        operation::run(options, || {
+            device::encoded(device, Job::Document(&self.freeze()?)).map(|(bytes, _)| bytes)
+        })
+    }
+
+    /// Write the entire document to a stream at its current position.
+    pub fn write_to(
+        &self,
+        writer: &mut dyn Write,
+        device: &mut dyn PublicationDevice,
+    ) -> Result<()> {
+        self.write_to_with_operation(writer, device, &OperationOptions::default())
+    }
+
+    /// Write the entire document to a stream at its current position. Uses one cancellation scope for all pages.
+    pub fn write_to_with_operation(
+        &self,
+        writer: &mut dyn Write,
+        device: &mut dyn PublicationDevice,
+        options: &OperationOptions,
+    ) -> Result<()> {
+        operation::run(options, || {
+            device::write(device, Job::Document(&self.freeze()?), writer)
+        })
+    }
+
+    /// Atomically install the complete document.
+    pub fn save_with(
+        &self,
+        path: impl AsRef<Path>,
+        device: &mut dyn PublicationDevice,
+    ) -> Result<()> {
+        self.save_with_operation(path, device, &OperationOptions::default())
+    }
+
+    /// Atomically install the complete document. Uses one cancellation scope for all pages.
+    pub fn save_with_operation(
+        &self,
+        path: impl AsRef<Path>,
+        device: &mut dyn PublicationDevice,
+        options: &OperationOptions,
+    ) -> Result<()> {
+        operation::run(options, || {
+            let (bytes, suffix) = device::encoded(device, Job::Document(&self.freeze()?))?;
+            install(path, &suffix, &bytes)
+        })
+    }
+
+    /// Draw on a host device that can advance pages.
+    pub fn draw_to(&self, device: &mut dyn PublicationDevice) -> Result<()> {
+        self.draw_to_with_operation(device, &OperationOptions::default())
+    }
+
+    /// Draw on a host device that can advance pages. Uses one cancellation scope for all pages.
+    pub fn draw_to_with_operation(
+        &self,
+        device: &mut dyn PublicationDevice,
+        options: &OperationOptions,
+    ) -> Result<()> {
+        operation::run(options, || {
+            device::draw(device, Job::Document(&self.freeze()?))
+        })
+    }
 }

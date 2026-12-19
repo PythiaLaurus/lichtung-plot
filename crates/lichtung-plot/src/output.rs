@@ -1,5 +1,6 @@
 //! Publication options.
 
+mod device;
 mod format;
 mod page;
 mod pages;
@@ -9,6 +10,10 @@ mod region;
 pub(crate) mod value;
 
 pub use crate::spec::{PngCompression, PngOptions, PngSizing};
+pub use device::{
+    DeviceCapabilities, DeviceSession, DeviceTarget, JobInfo, NativeTarget, PageInfo, Publication,
+    PublicationDevice, PublicationJob,
+};
 pub use format::Format;
 pub(crate) use page::capture::{Command, Commands};
 pub use page::{

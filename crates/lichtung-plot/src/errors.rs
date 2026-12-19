@@ -550,6 +550,7 @@ pub struct OperationFailure {
     effect: OperationEffect,
     #[source]
     cause: Error,
+    cleanup: Option<Error>,
 }
 
 impl OperationFailure {
@@ -565,6 +566,7 @@ impl OperationFailure {
             context,
             effect,
             cause,
+            cleanup: None,
         }
     }
     /// Actual failing phase.
@@ -583,6 +585,15 @@ impl OperationFailure {
     pub const fn cause(&self) -> &Error {
         &self.cause
     }
+    /// A secondary error from aborting the session, if cleanup also failed.
+    pub const fn cleanup_error(&self) -> Option<&Error> {
+        self.cleanup.as_ref()
+    }
+
+    pub(crate) fn record_cleanup(&mut self, error: Error) {
+        self.cleanup = Some(error);
+    }
+
     /// Consume this report and return the original error.
     pub fn into_cause(self) -> Error {
         self.cause
