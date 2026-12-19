@@ -10283,7 +10283,8 @@
     "Encoding": {
       "enum": [
         "svg",
-        "png"
+        "png",
+        "pdf"
       ]
     },
     "EntryStyle": {
@@ -13089,7 +13090,10 @@
               "if": {
                 "properties": {
                   "device": {
-                    "const": "svg"
+                    "enum": [
+                      "svg",
+                      "pdf"
+                    ]
                   }
                 },
                 "required": [
@@ -13144,7 +13148,10 @@
               "if": {
                 "properties": {
                   "device": {
-                    "const": "png"
+                    "enum": [
+                      "png",
+                      "pdf"
+                    ]
                   }
                 },
                 "required": [

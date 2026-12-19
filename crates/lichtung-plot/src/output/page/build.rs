@@ -17,6 +17,7 @@ use super::{Mark, Op, Page, PublicationFont, PublicationImage, PublicationPage, 
 
 #[derive(Default)]
 pub(super) struct Builder {
+    pub(super) transparent: bool,
     pub(super) items: Vec<Mark>,
     pub(super) fonts: Vec<PublicationFont>,
     pub(super) images: Vec<PublicationImage>,
@@ -258,6 +259,7 @@ impl Builder {
                 Command::PathClip(path, rule) => {
                     self.push(Op::Clip(PublicationPath(path.clone()), *rule))?;
                 }
+                Command::Surface(..) if self.transparent => {}
                 Command::Surface(rect, color) => {
                     self.shape(rect_path(*rect)?, *color, false, None)?;
                 }

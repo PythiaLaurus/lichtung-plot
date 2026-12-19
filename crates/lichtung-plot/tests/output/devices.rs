@@ -93,8 +93,8 @@ fn polygon_device_preflights_every_page_and_delivers_one_document() -> Result<()
     assert_eq!(printer.checked.get(), 1);
     assert!(stream.is_empty());
     let device: &mut dyn PublicationDevice = &mut printer;
-    book.write_to(&mut stream, device)?;
-    assert_eq!(book.encode(device)?.as_ref(), stream);
+    book.write_to(&mut stream, &mut *device)?;
+    assert_eq!(book.encode(&mut *device)?.as_ref(), stream);
     book.save_with(directory.path().join("pair"), device)?;
     assert_eq!(std::fs::read(target)?, stream);
     let ps = std::str::from_utf8(&stream).unwrap();

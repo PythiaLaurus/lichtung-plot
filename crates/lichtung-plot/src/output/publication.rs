@@ -62,6 +62,7 @@ fn encode(output: &Output, format: &Format, default: PngSizing) -> Result<Arc<[u
     operation::phase(OperationPhase::Write)?;
     let scene = output.scene();
     match format.encoding {
+        Encoding::Pdf => super::pdf::encode(std::slice::from_ref(output), format),
         Encoding::Svg => scene.publication_svg(
             format.region.resolve(scene)?,
             !format.retains_text(),
@@ -103,6 +104,11 @@ pub(crate) use stream::write_stream;
 
 macro_rules! terminals {
     () => {
+        /// Write an outlined PDF and return the same frozen figure.
+        pub fn pdf(&self, path: impl AsRef<Path>) -> Result<Output> {
+            self.save_with(path, Format::pdf())
+        }
+
         /// Publish one complete image atomically, according to the selected
         /// device. The returned Output is the complete immutable scene.
         pub fn save_with<'device>(
@@ -291,61 +297,86 @@ impl Composite {
 }
 
 impl Pages {
+    /// Write all occurrences as one outlined PDF document.
+    pub fn pdf(&self, path: impl AsRef<Path>) -> Result<()> {
+        self.save_with(path, Format::pdf())
+    }
+
+    fn document(&self, publication: Publication<'_>) -> Result<(Arc<[u8]>, String)> {
+        match publication {
+            Publication::Format(format) => {
+                format.validate()?;
+                if format.encoding != Encoding::Pdf {
+                    return Err(crate::Error::Data(
+                        "format does not support a page collection".into(),
+                    ));
+                }
+                let pages = self.freeze()?;
+                operation::phase(OperationPhase::Write)?;
+                Ok((super::pdf::encode(&pages, &format)?, format.suffix().into()))
+            }
+            Publication::Device(device) => device::encoded(device, Job::Document(&self.freeze()?)),
+        }
+    }
+
     /// Encode all occurrences in a single session.
-    pub fn encode(&self, device: &mut dyn PublicationDevice) -> Result<Arc<[u8]>> {
+    pub fn encode<'device>(&self, device: impl Into<Publication<'device>>) -> Result<Arc<[u8]>> {
         self.encode_with_operation(device, &OperationOptions::default())
     }
 
     /// Encode all occurrences in a single session. Uses one cancellation scope for all pages.
-    pub fn encode_with_operation(
+    pub fn encode_with_operation<'device>(
         &self,
-        device: &mut dyn PublicationDevice,
+        device: impl Into<Publication<'device>>,
         options: &OperationOptions,
     ) -> Result<Arc<[u8]>> {
         operation::run(options, || {
-            device::encoded(device, Job::Document(&self.freeze()?)).map(|(bytes, _)| bytes)
+            self.document(device.into()).map(|(bytes, _)| bytes)
         })
     }
 
     /// Write the entire document to a stream at its current position.
-    pub fn write_to(
+    pub fn write_to<'device>(
         &self,
         writer: &mut dyn Write,
-        device: &mut dyn PublicationDevice,
+        device: impl Into<Publication<'device>>,
     ) -> Result<()> {
         self.write_to_with_operation(writer, device, &OperationOptions::default())
     }
 
     /// Write the entire document to a stream at its current position. Uses one cancellation scope for all pages.
-    pub fn write_to_with_operation(
+    pub fn write_to_with_operation<'device>(
         &self,
         writer: &mut dyn Write,
-        device: &mut dyn PublicationDevice,
+        device: impl Into<Publication<'device>>,
         options: &OperationOptions,
     ) -> Result<()> {
-        operation::run(options, || {
-            device::write(device, Job::Document(&self.freeze()?), writer)
+        operation::run(options, || match device.into() {
+            Publication::Device(device) => {
+                device::write(device, Job::Document(&self.freeze()?), writer)
+            }
+            publication => write_stream(writer, &self.document(publication)?.0),
         })
     }
 
     /// Atomically install the complete document.
-    pub fn save_with(
+    pub fn save_with<'device>(
         &self,
         path: impl AsRef<Path>,
-        device: &mut dyn PublicationDevice,
+        device: impl Into<Publication<'device>>,
     ) -> Result<()> {
         self.save_with_operation(path, device, &OperationOptions::default())
     }
 
     /// Atomically install the complete document. Uses one cancellation scope for all pages.
-    pub fn save_with_operation(
+    pub fn save_with_operation<'device>(
         &self,
         path: impl AsRef<Path>,
-        device: &mut dyn PublicationDevice,
+        device: impl Into<Publication<'device>>,
         options: &OperationOptions,
     ) -> Result<()> {
         operation::run(options, || {
-            let (bytes, suffix) = device::encoded(device, Job::Document(&self.freeze()?))?;
+            let (bytes, suffix) = self.document(device.into())?;
             install(path, &suffix, &bytes)
         })
     }

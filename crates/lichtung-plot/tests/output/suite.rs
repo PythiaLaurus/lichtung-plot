@@ -13,5 +13,6 @@ mod devices;
 mod multiformat;
 mod operation;
 mod paths;
+mod pdf;
 mod regions;
 mod text_outline;

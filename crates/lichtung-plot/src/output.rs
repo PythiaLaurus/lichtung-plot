@@ -4,6 +4,7 @@ mod device;
 mod format;
 mod page;
 mod pages;
+mod pdf;
 mod pixels;
 mod publication;
 mod region;

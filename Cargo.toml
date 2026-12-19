@@ -25,6 +25,10 @@ numpy = { version = "0.29.0", default-features = false }
 pyo3 = { version = "0.29.2", features = ["abi3-py310"] }
 polars-core = { version = "0.55.2", default-features = false, features = ["dtype-i8", "dtype-i16", "dtype-u8", "dtype-u16", "dtype-i128", "dtype-u128", "dtype-f16", "dtype-categorical", "dtype-date", "dtype-datetime", "dtype-duration", "timezones"] }
 polars-arrow = { version = "0.55.2", default-features = false }
+bitflags = "2.13.1"
+itoa = "1.0.18"
+memchr = "2.8.3"
+ryu = "1.0.23"
 fontdb = "=0.23.0"
 num-bigint = "0.4.8"
 rustybuzz = "=0.20.1"

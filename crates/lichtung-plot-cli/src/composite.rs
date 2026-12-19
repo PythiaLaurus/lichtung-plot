@@ -33,7 +33,7 @@ Image sampling:
   --image-rendering MODE   auto (default), crisp-edges
 
 Whole-image options:
-  -o, --output PATH         Required .svg or .png destination
+  -o, --output PATH         Required .svg, .pdf or .png destination
   --expand-canvas          Expand for actual visible overlay ink
   --preserve-text          SVG text instead of outlines
   --dpi DPI | --scale FACTOR | --output-width PX | --output-height PX

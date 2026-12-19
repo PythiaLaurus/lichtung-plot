@@ -1143,6 +1143,11 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         self.plot = self.plot.significance(annotations);
         self
     }
+    /// Render an outlined PDF and return the frozen figure.
+    pub fn pdf(&self, path: impl AsRef<Path>) -> crate::Result<Output> {
+        self.plot.pdf(path)
+    }
+
     /// Render and publish SVG, returning the native reusable Output.
     pub fn svg(&self, path: impl AsRef<Path>) -> crate::Result<Output> {
         self.plot.svg(path)

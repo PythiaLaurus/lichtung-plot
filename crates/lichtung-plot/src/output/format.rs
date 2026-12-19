@@ -8,6 +8,7 @@ mod recipe;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Encoding {
     Svg,
+    Pdf,
     Png,
 }
 
@@ -32,9 +33,10 @@ impl Format {
         let extension = path.as_ref().extension().and_then(std::ffi::OsStr::to_str);
         match extension {
             Some(extension) if extension.eq_ignore_ascii_case("svg") => Ok(Self::svg()),
+            Some(extension) if extension.eq_ignore_ascii_case("pdf") => Ok(Self::pdf()),
             Some(extension) if extension.eq_ignore_ascii_case("png") => Ok(Self::png()),
             _ => Err(Error::Data(
-                "image output requires an explicit device or an SVG/PNG filename".into(),
+                "image output requires an explicit device or an SVG, PDF or PNG filename".into(),
             )),
         }
     }
@@ -49,6 +51,13 @@ impl Format {
             transparent: false,
             matte: None,
         }
+    }
+
+    /// PDF with outlined glyphs and native paper dimensions.
+    pub const fn pdf() -> Self {
+        let mut format = Self::svg();
+        format.encoding = Encoding::Pdf;
+        format
     }
 
     /// PNG with balanced compression and receiver-dependent default sizing.
@@ -109,6 +118,7 @@ impl Format {
     pub const fn suffix(&self) -> &'static str {
         match self.encoding {
             Encoding::Svg => ".svg",
+            Encoding::Pdf => ".pdf",
             Encoding::Png => ".png",
         }
     }
@@ -117,6 +127,7 @@ impl Format {
     pub const fn mime_type(&self) -> &'static str {
         match self.encoding {
             Encoding::Svg => "image/svg+xml",
+            Encoding::Pdf => "application/pdf",
             Encoding::Png => "image/png",
         }
     }
@@ -124,10 +135,14 @@ impl Format {
     /// Validate compatibility of the options with the chosen native device.
     pub fn validate(&self) -> Result<()> {
         match self.encoding {
-            Encoding::Svg if self.sizing.is_some() || self.compression.is_some() => Err(
-                Error::Data("PNG sizing and compression require Format::png()".into()),
-            ),
-            Encoding::Png if self.preserve_text.is_some() => {
+            Encoding::Svg | Encoding::Pdf
+                if self.sizing.is_some() || self.compression.is_some() =>
+            {
+                Err(Error::Data(
+                    "PNG sizing and compression require Format::png()".into(),
+                ))
+            }
+            Encoding::Png | Encoding::Pdf if self.preserve_text.is_some() => {
                 Err(Error::Data("preserve_text requires Format::svg()".into()))
             }
             _ => Ok(()),

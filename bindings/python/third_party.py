@@ -222,6 +222,21 @@ def generate(project: Path, cargo_about: str) -> dict[str, bytes]:
             f"  Notice text SHA256: {', '.join(sorted(references[key]))}",
             "",
         ])
+    # This source is shipped inside the core, outside the registry graph.
+    pdf = workspace / "crates/lichtung-plot/src/output/pdf/writer"
+    lines.extend([
+        "Vendored pdf-writer 0.16.0 (MIT OR Apache-2.0), adapted for binary64 operands.",
+        "Laurenz and Martin Haug, https://github.com/typst/pdf-writer",
+    ])
+    for filename, expected in (
+        ("LICENSE-MIT", "508a77d2e7b51d98adeed32648ad124b7b30241a8e70b2e72c99f92d8e5874d1"),
+        ("LICENSE-APACHE", "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"),
+    ):
+        data = (pdf / filename).read_bytes().replace(b"\r\n", b"\n")
+        if digest(data) != expected:
+            raise ValueError(f"review vendored pdf-writer {filename}")
+        add(data, f"pdf-writer 0.16.0 / {filename}", [])
+        lines.append(f"  {filename} SHA256: {expected}")
     output = ("\n".join(lines) + "\n").encode()
     for key, (data, labels) in sorted(texts.items()):
         output += f"\n===== NOTICE TEXT {key} =====\n".encode()

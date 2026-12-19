@@ -42,7 +42,13 @@ impl Output {
     /// Read the full frozen page without layout, shaping, or format conversion.
     /// The page can outlive this output and be shared between devices.
     pub fn publication_page(&self) -> Result<PublicationPage> {
-        build::Builder::default().finish(self)
+        self.device_page(false)
+    }
+
+    pub(super) fn device_page(&self, transparent: bool) -> Result<PublicationPage> {
+        let mut builder = build::Builder::default();
+        builder.transparent = transparent;
+        builder.finish(self)
     }
 }
 
@@ -96,6 +102,10 @@ impl std::fmt::Debug for PublicationPage {
 pub struct PublicationPath(Arc<Path2D>);
 
 impl PublicationPath {
+    pub(super) fn curves(&self) -> kurbo::BezPath {
+        self.0.to_kurbo()
+    }
+
     /// Visit the component commands of all contours without flattening curves.
     pub fn verbs(&self) -> impl ExactSizeIterator<Item = PathVerb> + '_ {
         self.0.commands().iter().copied()

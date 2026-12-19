@@ -11,7 +11,7 @@ use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{Encoding, Format, PngCompression, PngSizing};
 
-choice!(Encoding {Svg=>"svg",Png=>"png"});
+choice!(Encoding {Svg=>"svg",Png=>"png",Pdf=>"pdf"});
 choice!(PngCompression {None=>"none",Fast=>"fast",Balanced=>"balanced",High=>"high"});
 
 impl std::str::FromStr for PngCompression {
@@ -141,8 +141,8 @@ impl Codec for Format {
         let png=names.iter().map(|name|grammar::required(&[name])).chain(std::iter::once(serde_json::json!({"required":["compression"],"properties":{"compression":{"not":{"const":false}}}}))).collect::<Vec<_>>();
         let constraints = serde_json::json!({
             "allOf":[
-                {"if":{"required":["device"],"properties":{"device":{"const":"svg"}}},"then":{"not":{"anyOf":png}}},
-                {"if":{"required":["device"],"properties":{"device":{"const":"png"}}},"then":{"not":{"required":["preserve_text"]}}},
+                {"if":{"required":["device"],"properties":{"device":{"enum":["svg","pdf"]}}},"then":{"not":{"anyOf":png}}},
+                {"if":{"required":["device"],"properties":{"device":{"enum":["png","pdf"]}}},"then":{"not":{"required":["preserve_text"]}}},
                 {"not":{"allOf":[{"required":["preserve_text"]},{"anyOf":png}]}},
                 {"not":{"required":["pad","region"],"properties":{"region":{"type":"object","required":["pad"]}}}},
             ]

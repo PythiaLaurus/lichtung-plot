@@ -12,6 +12,10 @@ publish.workspace = true
 autotests = false
 
 [dependencies]
+bitflags.workspace = true
+itoa.workspace = true
+memchr.workspace = true
+ryu.workspace = true
 fontdb.workspace = true
 num-bigint.workspace = true
 rustybuzz.workspace = true

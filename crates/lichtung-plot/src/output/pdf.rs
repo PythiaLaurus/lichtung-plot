@@ -1,0 +1,197 @@
+//! A direct PDF device. Geometry never passes through an f32 `Rect`.
+mod path;
+mod stream;
+#[rustfmt::skip]
+mod writer;
+
+use std::{collections::HashMap, sync::Arc};
+
+use super::Format;
+use crate::{operation, style::BlendMode, Error, Output, Result};
+use stream::Stream;
+use writer::{Finish, Name, Pdf, Ref};
+
+const CATALOG: Ref = Ref::new(1);
+const PAGES: Ref = Ref::new(2);
+
+struct Document {
+    pdf: Pdf,
+    next: i32,
+    states: HashMap<(u64, BlendMode), Ref>,
+}
+
+fn count(n: usize) -> Result<i32> {
+    i32::try_from(n).map_err(|_| Error::Render("PDF integer capacity exceeded".into()))
+}
+
+fn data(bytes: &[u8]) -> Result<&[u8]> {
+    count(bytes.len())?;
+    Ok(bytes)
+}
+
+// Keep binary64 precision in the file, within the real-number range of
+// PDF readers using single-precision arithmetic. This also bounds the length
+// of the fixed decimal representation of very small nonzero operands.
+fn numbers<const N: usize>(values: [f64; N]) -> Result<[f64; N]> {
+    for v in values {
+        if v != 0. && !(f64::from(f32::MIN_POSITIVE)..=f64::from(f32::MAX)).contains(&v.abs()) {
+            return Err(Error::Render(
+                format!("PDF cannot represent real operand {v}").into(),
+            ));
+        }
+    }
+    Ok(values)
+}
+
+pub(super) fn encode(outputs: &[Output], format: &Format) -> Result<Arc<[u8]>> {
+    let total = count(outputs.len())?;
+    let mut doc = Document {
+        pdf: Pdf::new(),
+        next: 3,
+        states: HashMap::new(),
+    };
+    doc.pdf.set_version(1, 7);
+    doc.pdf.catalog(CATALOG).pages(PAGES);
+    let mut pages = Vec::with_capacity(outputs.len());
+    for (index, output) in outputs.iter().enumerate() {
+        operation::checkpoint()?;
+        pages.push(
+            doc.page(output, format)
+                .map_err(|e| e.with_prefix(&format!("page {}", index + 1)))?,
+        );
+    }
+    doc.pdf.pages(PAGES).kids(pages).count(total);
+    if doc.pdf.len() as u64 >= 10_000_000_000 {
+        return Err(Error::Render(
+            "PDF cross-reference offset exceeds ten digits".into(),
+        ));
+    }
+    Ok(doc.pdf.finish().into())
+}
+
+impl Document {
+    fn id(&mut self) -> Result<Ref> {
+        let id = Ref::new(self.next);
+        self.next = self
+            .next
+            .checked_add(1)
+            .ok_or_else(|| Error::Render("too many PDF objects".into()))?;
+        Ok(id)
+    }
+
+    fn state(&mut self, alpha: f64, blend: BlendMode) -> Result<Ref> {
+        let key = (alpha.to_bits(), blend);
+        if let Some(&id) = self.states.get(&key) {
+            return Ok(id);
+        }
+        let id = self.id()?;
+        let [alpha] = numbers([alpha])?;
+        let mut state = self.pdf.ext_graphics(id);
+        state
+            .pair(Name(b"ca"), alpha)
+            .pair(Name(b"CA"), alpha)
+            .pair(Name(b"BM"), Name(blend_name(blend)));
+        self.states.insert(key, id);
+        Ok(id)
+    }
+
+    fn form(&mut self, inner: Stream, bounds: [f64; 4]) -> Result<Ref> {
+        let id = self.id()?;
+        let stream = inner.content.finish();
+        let mut form = self.pdf.form_xobject(id, data(stream.as_slice())?);
+        form.insert(Name(b"BBox")).array().items(bounds);
+        form.insert(Name(b"Matrix"))
+            .array()
+            .items([1., 0., 0., 1., 0., 0.]);
+        form.group()
+            .transparency()
+            .isolated(true)
+            .color_space()
+            .device_rgb();
+        inner.resources.write(form.resources());
+        Ok(id)
+    }
+
+    fn page(&mut self, output: &Output, format: &Format) -> Result<Ref> {
+        let scene = output.scene();
+        let plan = format.region.resolve(scene)?;
+        let frame = plan.point_frame()?;
+        let [x, y, width, height] = numbers(frame.page_box)?;
+        // Acrobat's supported page range without a UserUnit override.
+        if !(3.0..=14_400.).contains(&width) || !(3.0..=14_400.).contains(&height) {
+            return Err(Error::Render(
+                "PDF page must be between 3 and 14400 points per side".into(),
+            ));
+        }
+        let mut stream = Stream::default();
+        if let Some(matte) = format.matte {
+            stream.color(self, matte.into(), false)?;
+            stream.content.op("re").operands([x, y, width, height]);
+            stream.content.fill_nonzero();
+        }
+        if !format.transparent && plan.padding.iter().any(|&p| p > 0.) {
+            if let Some(paper) = scene.root_paper() {
+                let [left, right, top, bottom] = plan.padding.map(|p| p * 0.75);
+                stream.content.save_state();
+                stream.color(self, paper, false)?;
+                stream.content.op("re").operands([x, y, width, height]);
+                stream.content.op("re").operands(numbers([
+                    left,
+                    bottom,
+                    width - left - right,
+                    height - top - bottom,
+                ])?);
+                stream.content.fill_even_odd().restore_state();
+            }
+        }
+        if let Some(clip) = frame.clip_css_px {
+            let page = output.device_page(format.transparent)?;
+            stream
+                .content
+                .save_state()
+                .op("cm")
+                .operands(numbers(frame.css_to_pt)?);
+            stream.content.op("re").operands(numbers([
+                clip.left(),
+                clip.top(),
+                clip.width(),
+                clip.height(),
+            ])?);
+            stream.content.clip_nonzero().end_path();
+            stream.paint(self, &page, clip)?;
+            stream.content.restore_state();
+        }
+        let id = self.id()?;
+        let contents = self.id()?;
+        let bytes = stream.content.finish();
+        self.pdf.stream(contents, data(bytes.as_slice())?).finish();
+        let mut page = self.pdf.page(id);
+        page.parent(PAGES).contents(contents);
+        for key in [Name(b"MediaBox"), Name(b"CropBox")] {
+            page.insert(key).array().items(frame.page_box);
+        }
+        stream.resources.write(page.resources());
+        Ok(id)
+    }
+}
+
+fn blend_name(blend: BlendMode) -> &'static [u8] {
+    match blend {
+        BlendMode::Normal => b"Normal",
+        BlendMode::Multiply => b"Multiply",
+        BlendMode::Screen => b"Screen",
+        BlendMode::Overlay => b"Overlay",
+        BlendMode::Darken => b"Darken",
+        BlendMode::Lighten => b"Lighten",
+        BlendMode::ColorDodge => b"ColorDodge",
+        BlendMode::ColorBurn => b"ColorBurn",
+        BlendMode::HardLight => b"HardLight",
+        BlendMode::SoftLight => b"SoftLight",
+        BlendMode::Difference => b"Difference",
+        BlendMode::Exclusion => b"Exclusion",
+        BlendMode::Hue => b"Hue",
+        BlendMode::Saturation => b"Saturation",
+        BlendMode::Color => b"Color",
+        BlendMode::Luminosity => b"Luminosity",
+    }
+}
