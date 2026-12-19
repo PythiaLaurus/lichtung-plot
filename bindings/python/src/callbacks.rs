@@ -18,6 +18,7 @@ mod operation;
 mod panel;
 pub(crate) use panel::{draw_batch, panel_function};
 mod scope;
+pub(crate) use scope::{with_device_writer, ContextKey};
 
 pub(crate) use component::attach_component_layout;
 pub(crate) use context::PyNumericOperand;

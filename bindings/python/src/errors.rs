@@ -502,11 +502,21 @@ fn error_object(py: Python<'_>, error: Error) -> PyResult<PyErr> {
             let context = PyErrorContext {
                 native: failure.context().clone(),
             };
-            let cause = error_object(py, failure.into_cause())?;
+            let (cause, cleanup) = failure.into_causes();
+            let cause = error_object(py, cause)?;
+            let cleanup =
+                cleanup.map(|error| error_object(py, error).unwrap_or_else(|error| error));
             Ok(PyErr::from_value(
                 PyModule::import(py, MODULE)?
                     .getattr("OperationError")?
-                    .call1((message, phase, effect, context, cause.value(py)))?,
+                    .call1((
+                        message,
+                        phase,
+                        effect,
+                        context,
+                        cause.value(py),
+                        cleanup.as_ref().map(|error| error.value(py)),
+                    ))?,
             ))
         }
         _ => diagnostic_error(py, error.to_string().into(), false),

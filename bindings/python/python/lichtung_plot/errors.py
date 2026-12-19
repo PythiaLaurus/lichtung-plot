@@ -176,12 +176,14 @@ class OperationError(RuntimeError):
     """A failed operation with a separately observable external effect."""
 
     def __init__(self, message: str, phase: OperationPhase, effect: OperationEffect,
-                 context: ErrorContext, error: BaseException) -> None:
+                 context: ErrorContext, error: BaseException,
+                 cleanup_error: BaseException | None = None) -> None:
         super().__init__(message)
         self._phase = phase
         self._effect = effect
         self._context = context
         self._error = error
+        self._cleanup_error = cleanup_error
         self.__cause__ = error
 
     @property
@@ -195,6 +197,11 @@ class OperationError(RuntimeError):
     @property
     def context(self) -> ErrorContext:
         return self._context
+
+    @property
+    def cleanup_error(self) -> BaseException | None:
+        """Secondary session abort error, if any."""
+        return self._cleanup_error
 
     @property
     def error(self) -> BaseException:

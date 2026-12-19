@@ -1,6 +1,10 @@
 //! Dispatch every public publication destination through the same native
 //! receiver snapshot and operation, with host effects accounted for by core.
 
+mod device;
+mod pages;
+use device::Device;
+
 use std::{
     io::{self, Write},
     path::PathBuf,
@@ -78,6 +82,35 @@ impl<'py> Kwargs<'_, 'py> {
                 .map(pyo3::types::PyAnyMethods::extract::<PyRef<'_, PyCancelToken>>)
                 .transpose()?,
         ))
+    }
+
+    fn device(&self, factory: &Bound<'_, PyAny>) -> PyResult<Device> {
+        self.validate(&[
+            "preserve_text",
+            "dpi",
+            "width",
+            "height",
+            "scale",
+            "compression",
+            "region",
+            "pad",
+            "transparent",
+            "matte",
+        ])?;
+        if let Some(kwargs) = self.0 {
+            for (key, value) in kwargs.iter() {
+                let key = key.extract::<String>()?;
+                if key != "cancel"
+                    && !value.is_none()
+                    && !(key == "transparent" && value.is(false.into_pyobject(value.py())?))
+                {
+                    return Err(PyTypeError::new_err(format!(
+                        "{key} is not an option of a custom device"
+                    )));
+                }
+            }
+        }
+        Device::new(factory)
     }
 
     fn format(&self, name: &str) -> PyResult<Format> {
@@ -244,11 +277,28 @@ impl Write for PyWriter {
 }
 
 enum Request {
+    SaveDevice(PathBuf, Device),
+    EncodeDevice(Device),
+    StreamDevice(PyWriter, Device),
+    Draw(Device),
     Save(PathBuf, Format),
     Encode(Format),
     Stream(PyWriter, Format),
     Pixels(PixelOptions),
     Into(HostTarget, PixelOptions),
+}
+
+impl Request {
+    fn wants_output(&self) -> bool {
+        matches!(
+            self,
+            Self::Save(..)
+                | Self::Stream(..)
+                | Self::SaveDevice(..)
+                | Self::StreamDevice(..)
+                | Self::Draw(..)
+        )
+    }
 }
 
 enum Response {
@@ -261,6 +311,18 @@ enum Response {
 macro_rules! apply_request {
     ($target:expr,$request:expr,$operation:expr) => {{
         match $request {
+            Request::SaveDevice(path, mut device) => $target
+                .save_with_operation(path, &mut device, $operation)
+                .map(Response::Output),
+            Request::EncodeDevice(mut device) => $target
+                .encode_with_operation(&mut device, $operation)
+                .map(Response::Bytes),
+            Request::StreamDevice(mut writer, mut device) => $target
+                .write_to_with_operation(&mut writer, &mut device, $operation)
+                .map(Response::Output),
+            Request::Draw(mut device) => $target
+                .draw_to_with_operation(&mut device, $operation)
+                .map(Response::Output),
             Request::Save(path, format) => $target
                 .save_with_operation(path, format, $operation)
                 .map(Response::Output),
@@ -293,7 +355,7 @@ fn dispatch(
 ) -> PyResult<(Response, callbacks::CallbackRoots)> {
     let py = receiver.py();
     if let Ok(owner) = receiver.cast::<PyPlotOwner>() {
-        let wants_output = matches!(request, Request::Save(..) | Request::Stream(..));
+        let wants_output = request.wants_output();
         let (native, pins, keep) = {
             let guard = owner.try_borrow()?;
             let (native, pins) = guard.snapshot(py)?;
@@ -324,7 +386,7 @@ fn dispatch(
         return Ok((resp, keep));
     }
     if let Ok(owner) = receiver.cast::<PyFacetedOwner>() {
-        let wants_output = matches!(request, Request::Save(..) | Request::Stream(..));
+        let wants_output = request.wants_output();
         let (native, pins, keep) = {
             let guard = owner.try_borrow()?;
             let (native, pins) = guard.snapshot(py)?;
@@ -351,7 +413,7 @@ fn dispatch(
         return Ok((resp, keep));
     }
     if let Ok(owner) = receiver.cast::<PyCanvasOwner>() {
-        let wants_output = matches!(request, Request::Save(..) | Request::Stream(..));
+        let wants_output = request.wants_output();
         let (native, pins, keep) = {
             let guard = owner.try_borrow()?;
             let (native, pins) = guard.snapshot(py)?;
@@ -460,23 +522,41 @@ pub(crate) fn save_format(
 pub(crate) fn save_with(
     receiver: &Bound<'_, PyAny>,
     path: &Bound<'_, PyAny>,
-    format: &str,
+    format: &Bound<'_, PyAny>,
     kwargs: Option<&Bound<'_, PyDict>>,
 ) -> PyResult<PyOutput> {
     let kwargs = Kwargs(kwargs);
-    save_format(receiver, path, kwargs.format(format)?, kwargs.operation()?)
+    if let Ok(name) = format.cast::<pyo3::types::PyString>() {
+        return save_format(
+            receiver,
+            path,
+            kwargs.format(name.to_str()?)?,
+            kwargs.operation()?,
+        );
+    }
+    let device = kwargs.device(format)?;
+    dispatch(
+        receiver,
+        Request::SaveDevice(path.extract()?, device),
+        kwargs.operation()?,
+    )
+    .map(output)
 }
 
 #[pyfunction(name="_encode",signature=(receiver,format,**kwargs))]
 pub(crate) fn encode<'py>(
     receiver: &Bound<'py, PyAny>,
-    format: &str,
+    format: &Bound<'_, PyAny>,
     kwargs: Option<&Bound<'_, PyDict>>,
 ) -> PyResult<Bound<'py, PyBytes>> {
     let kwargs = Kwargs(kwargs);
     let (Response::Bytes(bytes), _) = dispatch(
         receiver,
-        Request::Encode(kwargs.format(format)?),
+        if let Ok(name) = format.cast::<pyo3::types::PyString>() {
+            Request::Encode(kwargs.format(name.to_str()?)?)
+        } else {
+            Request::EncodeDevice(kwargs.device(format)?)
+        },
         kwargs.operation()?,
     )?
     else {
@@ -489,16 +569,30 @@ pub(crate) fn encode<'py>(
 pub(crate) fn write_to(
     receiver: &Bound<'_, PyAny>,
     writer: &Bound<'_, PyAny>,
-    format: &str,
+    format: &Bound<'_, PyAny>,
     kwargs: Option<&Bound<'_, PyDict>>,
 ) -> PyResult<PyOutput> {
     let kwargs = Kwargs(kwargs);
-    let format = kwargs.format(format)?;
-    let writer = PyWriter::new(writer)?;
+    let request = if let Ok(name) = format.cast::<pyo3::types::PyString>() {
+        let format = kwargs.format(name.to_str()?)?;
+        Request::Stream(PyWriter::new(writer)?, format)
+    } else {
+        let device = kwargs.device(format)?;
+        Request::StreamDevice(PyWriter::new(writer)?, device)
+    };
+    dispatch(receiver, request, kwargs.operation()?).map(output)
+}
+
+#[pyfunction(name="_draw_to",signature=(receiver,device,*,cancel=None))]
+pub(crate) fn draw_to(
+    receiver: &Bound<'_, PyAny>,
+    device: &Bound<'_, PyAny>,
+    cancel: Option<PyRef<'_, PyCancelToken>>,
+) -> PyResult<PyOutput> {
     dispatch(
         receiver,
-        Request::Stream(writer, format),
-        kwargs.operation()?,
+        Request::Draw(Device::new(device)?),
+        operation::options(cancel),
     )
     .map(output)
 }
@@ -538,6 +632,9 @@ pub(crate) fn pixels_into(
 }
 
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    device::register(module)?;
+    module.add_class::<pages::PyPages>()?;
+    module.add_function(wrap_pyfunction!(draw_to, module)?)?;
     module.add_function(wrap_pyfunction!(save_with, module)?)?;
     module.add_function(wrap_pyfunction!(encode, module)?)?;
     module.add_function(wrap_pyfunction!(write_to, module)?)?;

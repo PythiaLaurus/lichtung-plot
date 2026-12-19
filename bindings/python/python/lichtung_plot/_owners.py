@@ -57,7 +57,7 @@ from .guides import (
 )
 from .layout import AlignmentGroup, BoundaryRef, CollectAxes, FacetCell, FacetKey, FacetLayout, FacetVars, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSelection, PanelSlot, PanelTagSequence, PlotComponent, PositionComponent, TextPanel, TrackSize, ZoomRegion
 from .operation import CancelToken
-from .output import BinaryWriter, FormatName, PixelBuffer, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
+from .output import BinaryWriter, FormatName, PublicationDevice, PixelBuffer, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
 from .style import (
     ArrowStyle,
     BlendValue,
@@ -1346,7 +1346,7 @@ class Plot(_Handle):
         return self._owner.render_with_results(cancel=cancel)
 
     def save_with(
-        self, path: PathInput, format: FormatName, *,
+        self, path: PathInput, format: FormatName | PublicationDevice, *,
         preserve_text: bool | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
@@ -1360,7 +1360,7 @@ class Plot(_Handle):
         )
 
     def encode(
-        self, format: FormatName, *,
+        self, format: FormatName | PublicationDevice, *,
         preserve_text: bool | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
@@ -1374,7 +1374,7 @@ class Plot(_Handle):
         )
 
     def write_to(
-        self, writer: BinaryWriter, format: FormatName, *,
+        self, writer: BinaryWriter, format: FormatName | PublicationDevice, *,
         preserve_text: bool | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
@@ -1386,6 +1386,9 @@ class Plot(_Handle):
             width=width, height=height, scale=scale, compression=compression,
             region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
         )
+
+    def draw_to(self, device: PublicationDevice, *, cancel: CancelToken | None = None) -> Output:
+        return _native._draw_to(self._owner, device, cancel=cancel)
 
     def pixels(
         self, *, dpi: float | None = None, width: int | None = None,
@@ -5278,7 +5281,7 @@ class Canvas(_Elements):
         return self._owner.render_with_results(cancel=cancel)
 
     def save_with(
-        self, path: PathInput, format: FormatName, *,
+        self, path: PathInput, format: FormatName | PublicationDevice, *,
         preserve_text: bool | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
@@ -5292,7 +5295,7 @@ class Canvas(_Elements):
         )
 
     def encode(
-        self, format: FormatName, *,
+        self, format: FormatName | PublicationDevice, *,
         preserve_text: bool | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
@@ -5306,7 +5309,7 @@ class Canvas(_Elements):
         )
 
     def write_to(
-        self, writer: BinaryWriter, format: FormatName, *,
+        self, writer: BinaryWriter, format: FormatName | PublicationDevice, *,
         preserve_text: bool | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
@@ -5318,6 +5321,9 @@ class Canvas(_Elements):
             width=width, height=height, scale=scale, compression=compression,
             region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
         )
+
+    def draw_to(self, device: PublicationDevice, *, cancel: CancelToken | None = None) -> Output:
+        return _native._draw_to(self._owner, device, cancel=cancel)
 
     def pixels(
         self, *, dpi: float | None = None, width: int | None = None,
@@ -5616,7 +5622,7 @@ class Faceted(_Elements, _Guides, _Annotations, _LocalAxes):
         return self._owner.render_with_results(cancel=cancel)
 
     def save_with(
-        self, path: PathInput, format: FormatName, *,
+        self, path: PathInput, format: FormatName | PublicationDevice, *,
         preserve_text: bool | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
@@ -5630,7 +5636,7 @@ class Faceted(_Elements, _Guides, _Annotations, _LocalAxes):
         )
 
     def encode(
-        self, format: FormatName, *,
+        self, format: FormatName | PublicationDevice, *,
         preserve_text: bool | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
@@ -5644,7 +5650,7 @@ class Faceted(_Elements, _Guides, _Annotations, _LocalAxes):
         )
 
     def write_to(
-        self, writer: BinaryWriter, format: FormatName, *,
+        self, writer: BinaryWriter, format: FormatName | PublicationDevice, *,
         preserve_text: bool | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
@@ -5656,6 +5662,9 @@ class Faceted(_Elements, _Guides, _Annotations, _LocalAxes):
             width=width, height=height, scale=scale, compression=compression,
             region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
         )
+
+    def draw_to(self, device: PublicationDevice, *, cancel: CancelToken | None = None) -> Output:
+        return _native._draw_to(self._owner, device, cancel=cancel)
 
     def pixels(
         self, *, dpi: float | None = None, width: int | None = None,

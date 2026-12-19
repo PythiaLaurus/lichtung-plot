@@ -30,7 +30,7 @@ from .data import (GroupDimension, ArrayElementType, DurationUnit, EstimateStatu
     DataRole, DataSelector, DataValueType, AxisValueType, DataScalar, NativeDataValue, MemberAddressKind, ComponentPathKind)
 from .layout import AxisCollectionKind, CollectAxes, ComponentLayout, GridCellState, LabelHideReason, LayoutRole, MarginalRegion, PaintRole, ReadingDirection, TagNesting
 from .composition import ObjectFit, ImageRendering, PositionInput
-from .output import PathVerb, PublicationItem, PublicationPaint, BinaryWriter, FormatName, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
+from .output import PathVerb, PublicationItem, PublicationPaint, BinaryWriter, FormatName, PublicationDevice, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
 from .elements import (
     CellRole,
     ElementAttachment,
@@ -140,6 +140,13 @@ __all__: list[str] = [
     "RectAxisPosition",
     "Placement",
     "Composite",
+    "DeviceCapabilities",
+    "DeviceTarget",
+    "DeviceWriter",
+    "JobInfo",
+    "PageInfo",
+    "Pages",
+    "PublicationJob",
     "PixelBuffer",
     "PublicationPage",
     "PublicationFont",
@@ -7862,6 +7869,64 @@ class PublicationGlyphRun:
     def layer(self) -> str | None: ...
 
 @final
+class DeviceCapabilities:
+    def __new__(cls, _unavailable: NoReturn, /) -> DeviceCapabilities: ...
+    @staticmethod
+    def byte_page(suffix: str, mime_type: str) -> DeviceCapabilities: ...
+    @staticmethod
+    def byte_pages(suffix: str, mime_type: str) -> DeviceCapabilities: ...
+    @staticmethod
+    def native_page() -> DeviceCapabilities: ...
+    @staticmethod
+    def native_pages() -> DeviceCapabilities: ...
+    def polygon_fills(self, colors: Iterable[tuple[int, int, int]]) -> DeviceCapabilities: ...
+    @property
+    def suffix(self) -> str | None: ...
+    @property
+    def mime_type(self) -> str | None: ...
+    @property
+    def supports_multiple_pages(self) -> bool: ...
+
+@final
+class DeviceWriter:
+    def __new__(cls, _unavailable: NoReturn, /) -> DeviceWriter: ...
+    def write_all(self, data: bytes, /) -> None: ...
+
+@final
+class DeviceTarget:
+    def __new__(cls, _unavailable: NoReturn, /) -> DeviceTarget: ...
+    @property
+    def writer(self) -> DeviceWriter | None: ...
+
+@final
+class JobInfo:
+    def __new__(cls, _unavailable: NoReturn, /) -> JobInfo: ...
+    @property
+    def page_count(self) -> int: ...
+
+@final
+class PageInfo:
+    def __new__(cls, _unavailable: NoReturn, /) -> PageInfo: ...
+    @property
+    def index(self) -> int: ...
+    @property
+    def size_css_px(self) -> tuple[float, float]: ...
+
+@final
+class PublicationJob:
+    def __new__(cls, _unavailable: NoReturn, /) -> PublicationJob: ...
+    @property
+    def pages(self) -> tuple[PublicationPage, ...]: ...
+
+@final
+class Pages:
+    def __new__(cls, pages: Iterable[_Plot | _Canvas | _Faceted | Output | Composite], /) -> Pages: ...
+    def encode(self, format: PublicationDevice, *, cancel: CancelToken | None = None) -> bytes: ...
+    def save_with(self, path: _Path, format: PublicationDevice, *, cancel: CancelToken | None = None) -> None: ...
+    def write_to(self, writer: BinaryWriter, format: PublicationDevice, *, cancel: CancelToken | None = None) -> None: ...
+    def draw_to(self, device: PublicationDevice, *, cancel: CancelToken | None = None) -> None: ...
+
+@final
 class PixelBuffer:
     def __new__(cls, _unavailable: NoReturn, /) -> PixelBuffer: ...
     @property
@@ -7884,8 +7949,9 @@ class PixelBuffer:
 @final
 class Composite:
     def __new__(cls, _unavailable: NoReturn, /) -> Composite: ...
+    def draw_to(self, device: PublicationDevice, *, cancel: CancelToken | None = None) -> Output: ...
     def save_with(
-        self, path: _Path, format: FormatName, *,
+        self, path: _Path, format: FormatName | PublicationDevice, *,
         preserve_text: bool | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
@@ -7894,7 +7960,7 @@ class Composite:
     ) -> Output: ...
 
     def encode(
-        self, format: FormatName, *,
+        self, format: FormatName | PublicationDevice, *,
         preserve_text: bool | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
@@ -7903,7 +7969,7 @@ class Composite:
     ) -> bytes: ...
 
     def write_to(
-        self, writer: BinaryWriter, format: FormatName, *,
+        self, writer: BinaryWriter, format: FormatName | PublicationDevice, *,
         preserve_text: bool | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
@@ -8036,8 +8102,9 @@ class ObjectPosition:
 class Output:
     def __new__(cls, _unavailable: NoReturn, /) -> Output: ...
     def publication_page(self) -> PublicationPage: ...
+    def draw_to(self, device: PublicationDevice, *, cancel: CancelToken | None = None) -> Output: ...
     def save_with(
-        self, path: _Path, format: FormatName, *,
+        self, path: _Path, format: FormatName | PublicationDevice, *,
         preserve_text: bool | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
@@ -8046,7 +8113,7 @@ class Output:
     ) -> Output: ...
 
     def encode(
-        self, format: FormatName, *,
+        self, format: FormatName | PublicationDevice, *,
         preserve_text: bool | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
@@ -8055,7 +8122,7 @@ class Output:
     ) -> bytes: ...
 
     def write_to(
-        self, writer: BinaryWriter, format: FormatName, *,
+        self, writer: BinaryWriter, format: FormatName | PublicationDevice, *,
         preserve_text: bool | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
@@ -9540,7 +9607,7 @@ class _CanvasOwner:
     ) -> Output: ...
 
 def _save_with(
-    receiver: _PlotOwner | _CanvasOwner | _FacetedOwner, path: _Path, format: FormatName, *,
+    receiver: _PlotOwner | _CanvasOwner | _FacetedOwner, path: _Path, format: FormatName | PublicationDevice, *,
     preserve_text: bool | None = None, dpi: float | None = None,
     width: int | None = None, height: int | None = None,
     scale: float | None = None, compression: PngCompression | None = None,
@@ -9549,7 +9616,7 @@ def _save_with(
 ) -> Output: ...
 
 def _encode(
-    receiver: _PlotOwner | _CanvasOwner | _FacetedOwner, format: FormatName, *,
+    receiver: _PlotOwner | _CanvasOwner | _FacetedOwner, format: FormatName | PublicationDevice, *,
     preserve_text: bool | None = None, dpi: float | None = None,
     width: int | None = None, height: int | None = None,
     scale: float | None = None, compression: PngCompression | None = None,
@@ -9558,7 +9625,7 @@ def _encode(
 ) -> bytes: ...
 
 def _write_to(
-    receiver: _PlotOwner | _CanvasOwner | _FacetedOwner, writer: BinaryWriter, format: FormatName, *,
+    receiver: _PlotOwner | _CanvasOwner | _FacetedOwner, writer: BinaryWriter, format: FormatName | PublicationDevice, *,
     preserve_text: bool | None = None, dpi: float | None = None,
     width: int | None = None, height: int | None = None,
     scale: float | None = None, compression: PngCompression | None = None,
@@ -10154,3 +10221,5 @@ class WidthScale:
     ) -> WidthScale: ...
     @property
     def width_range(self) -> tuple[float, float]: ...
+
+def _draw_to(receiver: _PlotOwner | _CanvasOwner | _FacetedOwner, device: PublicationDevice, *, cancel: CancelToken | None = None) -> Output: ...

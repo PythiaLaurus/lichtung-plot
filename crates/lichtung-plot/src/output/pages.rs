@@ -24,6 +24,12 @@ pub trait PageSource {
     fn snapshot_page(&self) -> Result<PageSnapshot>;
 }
 
+impl PageSource for PageSnapshot {
+    fn snapshot_page(&self) -> Result<PageSnapshot> {
+        Ok(self.clone())
+    }
+}
+
 impl<S: PageSource + ?Sized> PageSource for &S {
     fn snapshot_page(&self) -> Result<PageSnapshot> {
         S::snapshot_page(*self)

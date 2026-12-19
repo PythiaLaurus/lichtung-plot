@@ -1047,7 +1047,7 @@ impl PyComposite {
     fn save_with(
         slf: &Bound<'_, Self>,
         path: &Bound<'_, PyAny>,
-        format: &str,
+        format: &Bound<'_, PyAny>,
         kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
     ) -> PyResult<PyOutput> {
         crate::owner::publication::save_with(slf.as_any(), path, format, kwargs)
@@ -1056,7 +1056,7 @@ impl PyComposite {
     #[pyo3(signature=(format, **kwargs))]
     fn encode<'py>(
         slf: &Bound<'py, Self>,
-        format: &str,
+        format: &Bound<'_, PyAny>,
         kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
     ) -> PyResult<Bound<'py, pyo3::types::PyBytes>> {
         crate::owner::publication::encode(slf.as_any(), format, kwargs)
@@ -1066,10 +1066,19 @@ impl PyComposite {
     fn write_to(
         slf: &Bound<'_, Self>,
         writer: &Bound<'_, PyAny>,
-        format: &str,
+        format: &Bound<'_, PyAny>,
         kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
     ) -> PyResult<PyOutput> {
         crate::owner::publication::write_to(slf.as_any(), writer, format, kwargs)
+    }
+
+    #[pyo3(signature=(device,*,cancel=None))]
+    fn draw_to(
+        slf: &Bound<'_, Self>,
+        device: &Bound<'_, PyAny>,
+        cancel: Option<PyRef<'_, crate::operation::PyCancelToken>>,
+    ) -> PyResult<PyOutput> {
+        crate::owner::publication::draw_to(slf.as_any(), device, cancel)
     }
 
     #[pyo3(signature=(**kwargs))]

@@ -9,6 +9,7 @@ winding. Font embedding flags do not replace the publisher's licence checks."""
 from typing import Literal as _Literal, Protocol as _Protocol, TypeAlias as _TypeAlias
 
 from ._native import (
+    DeviceCapabilities, DeviceWriter, DeviceTarget, JobInfo, PageInfo, Pages, PublicationJob,
     ExportRegion,
     PixelBuffer,
     PublicationPage,
@@ -72,7 +73,25 @@ class BinaryWriter(_Protocol):
     def write(self, data: bytes, /) -> int: ...
 
 
+class DeviceSession(_Protocol):
+    """One job's ordered page callbacks. An optional abort() cleans up on failure."""
+
+    def begin_page(self, page: PageInfo, /) -> None: ...
+    def draw_items(self, items: tuple[PublicationItem, ...], /) -> None: ...
+    def end_page(self) -> None: ...
+    def finish(self) -> None: ...
+
+
+class PublicationDevice(_Protocol):
+    """A session factory. Optional check(job: PublicationJob) runs before begin."""
+
+    def capabilities(self) -> DeviceCapabilities: ...
+    def begin(self, target: DeviceTarget, job: JobInfo, /) -> DeviceSession: ...
+
+
 __all__ = [
+    "DeviceCapabilities", "DeviceWriter", "DeviceTarget", "DeviceSession",
+    "JobInfo", "PageInfo", "Pages", "PublicationDevice", "PublicationJob",
     "FormatName",
     "PngCompression",
     "PixelBuffer",

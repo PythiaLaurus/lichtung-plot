@@ -594,6 +594,11 @@ impl OperationFailure {
         self.cleanup = Some(error);
     }
 
+    /// Consume the report without losing a secondary cleanup failure.
+    pub fn into_causes(self) -> (Error, Option<Error>) {
+        (self.cause, self.cleanup)
+    }
+
     /// Consume this report and return the original error.
     pub fn into_cause(self) -> Error {
         self.cause

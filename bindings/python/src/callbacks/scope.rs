@@ -29,6 +29,7 @@ enum Kind {
     Tick,
     ComponentIntrinsic,
     ComponentMeasure,
+    DeviceWriter,
 }
 
 #[derive(Clone, Copy)]
@@ -127,7 +128,7 @@ impl ContextKey {
             .is_err()
         {
             return Err(PyRuntimeError::new_err(
-                "component layout context is already borrowed on this thread",
+                "callback context is already borrowed on this thread",
             ));
         }
         Ok(ExclusiveBorrowGuard(&self.0.borrowed))
@@ -174,7 +175,7 @@ impl ContextKey {
                     &*pointer.cast::<core::coordinates::TickContext<'_>>(),
                     request,
                 ),
-                Kind::ComponentIntrinsic | Kind::ComponentMeasure => {
+                Kind::ComponentIntrinsic | Kind::ComponentMeasure | Kind::DeviceWriter => {
                     return Err(expired());
                 }
             }
@@ -439,4 +440,48 @@ pub(crate) fn with_component_measure_context<R>(
         Kind::ComponentMeasure,
     );
     call(guard.key.clone())
+}
+
+/// Install only for the duration of one device method. The same Python
+/// writer can be rebound on the next method without keeping a live pointer.
+pub(crate) fn with_device_writer<R>(
+    writer: &mut dyn std::io::Write,
+    call: impl FnOnce(ContextKey) -> R,
+) -> R {
+    let mut slot = writer;
+    let guard = enter(
+        RawPointer::Exclusive(std::ptr::from_mut(&mut slot).cast()),
+        Kind::DeviceWriter,
+    );
+    call(guard.key.clone())
+}
+
+impl ContextKey {
+    pub(crate) fn write_all(&self, py: Python<'_>, bytes: &[u8]) -> PyResult<()> {
+        self.check(py)?;
+        let _borrow = self.borrow_exclusive()?;
+        let entry = ENTRIES
+            .with_borrow(|entries| {
+                entries
+                    .iter()
+                    .find(|entry| self.same_identity(&entry.key))
+                    .cloned()
+            })
+            .ok_or_else(expired)?;
+        let RawPointer::Exclusive(pointer) = entry.pointer else {
+            return Err(expired());
+        };
+        if entry.kind != Kind::DeviceWriter {
+            return Err(expired());
+        }
+        // SAFETY: only with_device_writer registers this tag. The pointer
+        // targets its stack slot holding the exclusive writer borrow. The
+        // slot is untouched until the !Send scope guard invalidates the key
+        // on return or unwind. check() and the identity lookup prove this
+        // operation, thread, interpreter and slot are live. _borrow prevents
+        // nested Python code from reborrowing it, even inside Write::write.
+        // Neither the slot nor the writer escapes this synchronous call.
+        let result = unsafe { (&mut *pointer.cast::<&mut dyn std::io::Write>()).write_all(bytes) };
+        result.map_err(|error| crate::native_error(error.into()))
+    }
 }
