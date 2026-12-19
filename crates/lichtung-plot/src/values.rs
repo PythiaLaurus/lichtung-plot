@@ -251,10 +251,7 @@ impl NumericValues {
     /// rectangle. Values remain in their original representation until the
     /// operation resolves a common display target.
     #[doc(hidden)]
-    pub fn with_column_units(
-        mut self,
-        units: Vec<Option<crate::units::Unit>>,
-    ) -> crate::Result<Self> {
+    pub fn with_column_units(self, units: Vec<Option<crate::units::Unit>>) -> crate::Result<Self> {
         let info = self.get_source();
         let [rows, width] = info.selected_shape() else {
             return Err(Error::Data(
@@ -302,9 +299,14 @@ impl NumericValues {
             }
             Ok(column)
         }))?;
-        let variables = crate::data::VariableValues::from_columns(
-            crate::recipe::collection::panel_columns(info.clone(), columns)?,
-        );
+        let columns = crate::recipe::collection::panel_columns(info.clone(), columns)?;
+        self.with_measurement_columns(columns)
+    }
+
+    // A panel can be a non-contiguous projection of the original rectangle.
+    // Its columns already own their original slots and observation relation.
+    pub(crate) fn with_measurement_columns(mut self, columns: Vec<Self>) -> crate::Result<Self> {
+        let variables = crate::data::VariableValues::from_columns(columns);
         variables.validate()?;
         self.unit = Some(Arc::new(Measurement::Columns(variables)));
         Ok(self)
