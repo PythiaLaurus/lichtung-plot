@@ -66,7 +66,7 @@ fn encode(output: &Output, format: &Format, default: PngSizing) -> Result<Arc<[u
         Encoding::Svg => {
             let frame = format.region.resolve(scene)?;
             if format.graphics == Some(super::Graphics::VectorOnly) {
-                super::page::validate_vector(output, frame)
+                super::page::validate_vector(output, frame, format.encoding)
                     .map_err(|e| e.with_prefix("SVG page 1"))?;
             }
             scene.publication_svg(

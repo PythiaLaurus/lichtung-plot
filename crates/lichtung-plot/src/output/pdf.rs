@@ -149,7 +149,8 @@ impl Document {
         }
         if let Some(clip) = frame.clip_css_px {
             if format.graphics == Some(super::Graphics::VectorOnly) {
-                super::page::validate_vector(output, plan).map_err(|e| e.with_prefix("PDF"))?;
+                super::page::validate_vector(output, plan, format.encoding)
+                    .map_err(|e| e.with_prefix("PDF"))?;
             }
             let page = output.device_page(format.transparent)?;
             stream

@@ -228,6 +228,14 @@ fn strict_distinguishes_vector_assets_unused_definitions_live_uses_and_tiles() -
         );
         let asset = ImageAsset::from_svg_bytes(source.as_bytes())?;
         let figure = base.compose([Placement::at(&asset, (2., 2.))?])?;
+        let pdf = figure.encode(Format::pdf().raster_dpi(192.))?;
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/Width 40") && text.contains("/Height 40"));
+        assert!(text.contains("/SMask"));
+        let refusal = figure
+            .encode(Format::pdf().graphics(Graphics::VectorOnly))
+            .unwrap_err();
+        assert!(refusal.to_string().contains("SVG asset"), "{refusal}");
         let result = figure.encode(strict.clone());
         if live {
             assert!(result

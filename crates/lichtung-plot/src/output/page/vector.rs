@@ -3,6 +3,7 @@
 use kurbo::Affine;
 
 use super::{build::Builder, PublicationImage, PublicationItem as Item, PublicationPaint as Paint};
+use crate::output::format::Encoding;
 use crate::{
     errors::{Diagnostic, ErrorContext, OperationPhase},
     layout::InkExtent,
@@ -11,7 +12,11 @@ use crate::{
     Error, Output, Result,
 };
 
-pub(in crate::output) fn validate_vector(output: &Output, frame: RegionPlan) -> Result<()> {
+pub(in crate::output) fn validate_vector(
+    output: &Output,
+    frame: RegionPlan,
+    encoding: Encoding,
+) -> Result<()> {
     let Some(clip) = frame.selected.intersection(frame.viewport) else {
         return Ok(());
     };
@@ -54,7 +59,7 @@ pub(in crate::output) fn validate_vector(output: &Output, frame: RegionPlan) -> 
                 image, rect, layer, ..
             } if visible => {
                 if masked_rectangle(rect, transform, clip, &masks)? != InkExtent::Empty {
-                    check_image(image, index, layer, "image")?;
+                    check_image(image, index, layer, "image", encoding)?;
                 }
             }
             Item::Fill {
@@ -66,7 +71,7 @@ pub(in crate::output) fn validate_vector(output: &Output, frame: RegionPlan) -> 
             } if visible => {
                 let shape = transform * close_for_fill(&path.0.to_kurbo());
                 if intersect_fill(&shape, rule, clip, &masks)? != InkExtent::Empty {
-                    check_tile(tile, index, layer)?;
+                    check_tile(tile, index, layer, encoding)?;
                 }
             }
             Item::Stroke {
@@ -94,7 +99,7 @@ pub(in crate::output) fn validate_vector(output: &Output, frame: RegionPlan) -> 
                         &masks,
                     )? != InkExtent::Empty
                 {
-                    check_tile(tile, index, layer)?;
+                    check_tile(tile, index, layer, encoding)?;
                 }
             }
             _ => {}
@@ -103,10 +108,17 @@ pub(in crate::output) fn validate_vector(output: &Output, frame: RegionPlan) -> 
     Ok(())
 }
 
-fn check_tile(tile: &super::PublicationTile, index: usize, layer: Option<&str>) -> Result<()> {
+fn check_tile(
+    tile: &super::PublicationTile,
+    index: usize,
+    layer: Option<&str>,
+    encoding: Encoding,
+) -> Result<()> {
     for item in tile.items() {
         match item {
-            Item::Image { image, .. } => check_image(image, index, layer, "pattern tile")?,
+            Item::Image { image, .. } => {
+                check_image(image, index, layer, "pattern tile", encoding)?;
+            }
             Item::Fill {
                 paint: Paint::Tile(child),
                 ..
@@ -114,7 +126,7 @@ fn check_tile(tile: &super::PublicationTile, index: usize, layer: Option<&str>) 
             | Item::Stroke {
                 paint: Paint::Tile(child),
                 ..
-            } => check_tile(child, index, layer)?,
+            } => check_tile(child, index, layer, encoding)?,
             _ => {}
         }
     }
@@ -126,16 +138,22 @@ fn check_image(
     index: usize,
     layer: Option<&str>,
     kind: &str,
+    encoding: Encoding,
 ) -> Result<()> {
-    let Some(mime) = crate::composition::bitmap_paint(image.mime_type(), image.as_bytes())? else {
-        return Ok(());
-    };
-    let bitmap = if image.has_pixel_field() {
-        format!("deferred pixel field ({mime})")
-    } else if image.mime_type() == "image/svg+xml" {
-        format!("embedded {mime} in SVG asset")
+    let bitmap = if matches!(encoding, Encoding::Pdf) && image.mime_type() == "image/svg+xml" {
+        "rendering of an external SVG asset".to_owned()
     } else {
-        mime
+        let Some(mime) = crate::composition::bitmap_paint(image.mime_type(), image.as_bytes())?
+        else {
+            return Ok(());
+        };
+        if image.has_pixel_field() {
+            format!("deferred pixel field ({mime})")
+        } else if image.mime_type() == "image/svg+xml" {
+            format!("embedded {mime} in SVG asset")
+        } else {
+            mime
+        }
     };
     let mut context = ErrorContext::new().with_operation(OperationPhase::Write);
     let location = if let Some(owner) = image.owner() {
