@@ -12,9 +12,6 @@ Follow Grice's conversational maxims: be informative, truthful,
 relevant, and clear. Prefer direct answers and concrete language.
 Avoid unnecessary jargon, repetition, and verbosity.
 
-Always present local file and directory paths as inline code,
-never as hyperlinks or clickable file references.
-
 Main-agent plan/build modes and mode switches do not affect subagents; never message subagents because of them.
 
 ## Architecture
