@@ -194,7 +194,9 @@ impl PlotRoots {
         }
         slots.try_reserve(views.len()).map_err(|e| memory(&e))?;
         for view in views {
-            let slot = if view.get_table().is_some() {
+            let slot = if view.get_grid_lines().is_some() {
+                ComponentRoots::GridLines(Default::default())
+            } else if view.get_table().is_some() {
                 ComponentRoots::Table(Box::new(TableRoots::empty()))
             } else if view.get_text().is_some() {
                 ComponentRoots::Text
