@@ -111,6 +111,11 @@ The supporting references for the additional groups are:
   from TeX lengths (The TeXbook, chapter 10). A CSS pixel here means the
   absolute length 1/96 in; the renderer's device scale is independent.
 - The logarithmic records identify bases, factors for each quantity role,
-  and any reference. The additional voltage and airborne sound pressure
-  levels specify RMS references of 1 V and 20 µPa. These relations are
-  separate from linear scales and affine offsets.
+  and any reference. `dBV` uses 1 V RMS. A sound pressure level uses
+  20 log₁₀(p_rms / p_ref). The source `SPL` row provides the 20 µPa
+  convention used in air. The profile also includes the 1 µPa convention
+  used underwater. Specify `dB re 20 µPa` or `dB re 1 µPa`; a bare `SPL`
+  supplies no reference. See [NIST SP 811, logarithmic quantities](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication811e2008.pdf)
+  and [NPL Good Practice Guide 133, pp. 17–18](https://eprintspublications.npl.co.uk/6121/1/mgpg133.pdf).
+  The underlying pressure and averaging conditions stay fixed when the
+  reference changes. Sound exposure uses a different physical quantity.

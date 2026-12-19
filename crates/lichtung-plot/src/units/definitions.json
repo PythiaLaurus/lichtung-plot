@@ -6,12 +6,39 @@
       "reference": "1 V",
       "role": "rms_voltage"
     },
-    "dB_SPL": {
+    "dB_SPL_1uPa": {
+      "base": "10",
+      "factor": "20",
+      "reference": "1 µPa",
+      "role": "rms_sound_pressure",
+      "source": "sound_pressure_level",
+      "spellings": [
+        "dB_SPL_1uPa",
+        "dB_SPL_water",
+        "dB re 1 µPa",
+        "dB re 1 μPa",
+        "dB re 1 uPa",
+        "dB (1 µPa)",
+        "dB (1 μPa)",
+        "dB (1 uPa)"
+      ]
+    },
+    "dB_SPL_20uPa": {
       "base": "10",
       "factor": "20",
       "reference": "20 µPa",
-      "role": "air_rms_sound_pressure",
-      "source": "sound_pressure_level"
+      "role": "rms_sound_pressure",
+      "source": "sound_pressure_level",
+      "spellings": [
+        "dB_SPL_20uPa",
+        "dB_SPL_air",
+        "dB re 20 µPa",
+        "dB re 20 μPa",
+        "dB re 20 uPa",
+        "dB (20 µPa)",
+        "dB (20 μPa)",
+        "dB (20 uPa)"
+      ]
     }
   },
   "contexts": {

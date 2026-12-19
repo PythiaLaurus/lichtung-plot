@@ -49,7 +49,18 @@ a missing or incompatible definition on replay.
 | `CSS_px` | CSS absolute length of 1/96 inch | No implied device pixel calibration |
 | `month` | Calendar interval | Calendar and starting instant for elapsed time |
 | `ftHg_32F` | Same fluid reference as `inHg_0C` | Density under the specified conditions for pressure in Pa |
-| `dB_SPL` | Airborne RMS sound pressure level relative to 20 µPa | A different reference must be explicit |
+| `dB_SPL_20uPa` or `dB re 20 µPa` | RMS sound pressure relative to 20 µPa, common in air | The reference pressure is part of the level |
+| `dB_SPL_1uPa` or `dB re 1 µPa` | RMS sound pressure relative to 1 µPa, common underwater | The reference pressure is part of the level |
+
+A sound pressure level uses `20 log₁₀(p_rms / p_ref)`. Recognize `SPL`,
+`sound_pressure_level` and `dB_SPL` as requiring a reference. Support both
+common references and an explicit positive finite reference pressure.
+Retain the reference in display text, declarations, equality, conversion
+and replay. The same 20 µPa RMS pressure reads 0 dB re 20 µPa and
+approximately 26.0206 dB re 1 µPa. Changing the reference leaves the
+pressure unchanged. It gives no relation between acoustic intensities
+in different media. Peak pressure, frequency weighting and integrated
+sound exposure require their own measurement definitions.
 
 Seven SI powers coexist with semantic powers such as angle, information,
 count, pixel and modulation symbol. Equality of reduced SI exponents is
