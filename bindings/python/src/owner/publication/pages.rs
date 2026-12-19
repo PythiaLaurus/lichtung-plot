@@ -27,18 +27,76 @@ pub(crate) fn page_selector(selector: &Bound<'_, PyAny>) -> PyResult<ItemSelecto
     if let Ok(name) = selector.cast::<PyString>() {
         let name = name.to_str()?;
         if name.is_empty() {
-            return Err(crate::data_error("page name must be nonempty"));
+            return Err(crate::data_error("occurrence name must be nonempty"));
         }
         return Ok(name.into());
     }
     Ok(crate::input::numeric_argument::<usize>(selector)?.into())
 }
 
+pub(super) fn copy_figure(figure: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+    let owner = figure.getattr("_owner")?.call_method0("copy")?;
+    Ok(figure
+        .get_type()
+        .call_method1("_from_owner", (owner,))?
+        .unbind())
+}
+
+// Keep a detached editable owner only for configured figures. Frozen outputs
+// have no mutable Python source; only their projection callbacks can survive.
+#[derive(Default)]
+pub(super) struct Slot {
+    pub(super) figure: Option<Py<PyAny>>,
+    pub(super) roots: CallbackRoots,
+}
+
+impl Slot {
+    fn duplicate(&self, py: Python<'_>) -> PyResult<Self> {
+        Ok(Self {
+            figure: self.figure.as_ref().map(|f| f.clone_ref(py)),
+            roots: callbacks::clone_live_roots(py, &self.roots)?,
+        })
+    }
+
+    pub(super) fn visit(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
+        visit.call(&self.figure)?;
+        for root in &self.roots {
+            visit.call(root)?;
+        }
+        Ok(())
+    }
+
+    // A live callback may belong to an axis, layer or other editable slot.
+    // Keep its detached owner when a page might later become a configured frame.
+    pub(super) fn capture(
+        value: &Bound<'_, PyAny>,
+        editable: bool,
+    ) -> PyResult<(PageSnapshot, Self)> {
+        if let Ok(snapshot) = value.cast::<PyPageSnapshot>() {
+            let guard = snapshot.try_borrow()?;
+            return Ok((
+                guard.native.snapshot_page().map_err(crate::native_error)?,
+                guard.slot.duplicate(value.py())?,
+            ));
+        }
+        let (snapshot, roots) = capture(value)?;
+        let figure = if (!editable && roots.is_empty())
+            || value.is_instance_of::<PyOutput>()
+            || value.is_instance_of::<PyComposite>()
+        {
+            None
+        } else {
+            Some(copy_figure(value)?)
+        };
+        Ok((snapshot, Self { figure, roots }))
+    }
+}
+
 /// A captured declaration or frozen page independent of the book.
 #[pyclass(name = "PageSnapshot", module = "lichtung_plot.output")]
 pub(super) struct PyPageSnapshot {
     native: PageSnapshot,
-    roots: CallbackRoots,
+    slot: Slot,
 }
 
 #[pymethods]
@@ -59,7 +117,7 @@ impl PyPageSnapshot {
             let guard = slf.try_borrow()?;
             (
                 guard.native.clone(),
-                callbacks::clone_live_roots(py, &guard.roots)?,
+                callbacks::clone_live_roots(py, &guard.slot.roots)?,
             )
         };
         let pins = callbacks::clone_roots(py, &roots)?;
@@ -82,30 +140,20 @@ impl PyPageSnapshot {
         reason = "PyO3 GC traversal takes an owned PyVisit"
     )]
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
-        for root in &self.roots {
-            visit.call(root)?;
-        }
-        Ok(())
+        self.slot.visit(&visit)
     }
 
     fn __clear__(slf: &Bound<'_, Self>) {
         let dropped = slf
             .try_borrow_mut()
             .ok()
-            .map(|mut s| std::mem::take(&mut s.roots));
+            .map(|mut s| std::mem::take(&mut s.slot));
         drop(dropped);
     }
 }
 
 fn capture(value: &Bound<'_, PyAny>) -> PyResult<(PageSnapshot, CallbackRoots)> {
     let py = value.py();
-    if let Ok(snapshot) = value.cast::<PyPageSnapshot>() {
-        let guard = snapshot.try_borrow()?;
-        return Ok((
-            guard.native.snapshot_page().map_err(crate::native_error)?,
-            callbacks::clone_live_roots(py, &guard.roots)?,
-        ));
-    }
     if let Ok(output) = value.cast::<PyOutput>() {
         let guard = output.try_borrow()?;
         return Ok((
@@ -174,14 +222,20 @@ pub(super) fn bookmark_tuple(py: Python<'_>, marks: &[PdfBookmark]) -> PyResult<
 #[pyclass(name = "Pages", module = "lichtung_plot.output", weakref)]
 pub(crate) struct PyPages {
     native: Arc<Pages>,
-    roots: Vec<CallbackRoots>,
+    slots: Vec<Slot>,
 }
 
 impl PyPages {
     pub(crate) fn from_recipe(native: Pages, roots: Vec<CallbackRoots>) -> Self {
         Self {
             native: Arc::new(native),
-            roots,
+            slots: roots
+                .into_iter()
+                .map(|roots| Slot {
+                    figure: None,
+                    roots,
+                })
+                .collect(),
         }
     }
 
@@ -194,8 +248,8 @@ impl PyPages {
         let (pages, pins) = {
             let guard = slf.try_borrow()?;
             let mut pins = Vec::new();
-            for group in &guard.roots {
-                pins.extend(callbacks::clone_live_roots(py, group)?);
+            for slot in &guard.slots {
+                pins.extend(callbacks::clone_live_roots(py, &slot.roots)?);
             }
             (Arc::clone(&guard.native), pins)
         };
@@ -243,16 +297,16 @@ impl PyPages {
 impl PyPages {
     #[new]
     fn new(figures: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let mut roots = Vec::new();
+        let mut slots = Vec::new();
         let mut pages = Vec::new();
         for figure in figures.try_iter()? {
-            let (page, pins) = capture(&figure?)?;
+            let (page, slot) = Slot::capture(&figure?, false)?;
             pages.push(page);
-            roots.push(pins);
+            slots.push(slot);
         }
         Ok(Self {
             native: Arc::new(Pages::from_figures(pages).map_err(crate::native_error)?),
-            roots,
+            slots,
         })
     }
 
@@ -263,13 +317,13 @@ impl PyPages {
             .page_index(page_selector(selector)?)
             .map_err(crate::native_error)?;
         let group = self
-            .roots
+            .slots
             .get(index)
             .ok_or_else(|| crate::data_error("page callbacks have been cleared"))?;
-        let roots = callbacks::clone_live_roots(selector.py(), group)?;
+        let slot = group.duplicate(selector.py())?;
         Ok(PyPageSnapshot {
             native: self.native.snapshots()[index].clone(),
-            roots,
+            slot,
         })
     }
 
@@ -280,7 +334,7 @@ impl PyPages {
         figure: &Bound<'_, PyAny>,
     ) -> PyResult<Bound<'py, Self>> {
         let selector = page_selector(selector)?;
-        let (page, pins) = capture(figure)?;
+        let (page, pins) = Slot::capture(figure, false)?;
         let mut guard = slf.try_borrow_mut()?;
         let index = guard
             .native
@@ -293,7 +347,7 @@ impl PyPages {
             .replace(index, page)
             .map_err(crate::native_error)?;
         let slot = guard
-            .roots
+            .slots
             .get_mut(index)
             .ok_or_else(|| crate::data_error("page callbacks have been cleared"))?;
         let old = std::mem::replace(slot, pins);
@@ -477,8 +531,8 @@ impl PyPages {
         reason = "PyO3 GC traversal requires an owned PyVisit argument"
     )]
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
-        for root in self.roots.iter().flatten() {
-            visit.call(root)?;
+        for slot in &self.slots {
+            slot.visit(&visit)?;
         }
         Ok(())
     }
@@ -487,7 +541,7 @@ impl PyPages {
         let dropped = slf
             .try_borrow_mut()
             .ok()
-            .map(|mut inner| std::mem::take(&mut inner.roots));
+            .map(|mut inner| std::mem::take(&mut inner.slots));
         drop(dropped);
     }
 }

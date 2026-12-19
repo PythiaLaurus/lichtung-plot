@@ -2718,6 +2718,11 @@ pub enum CanvasPlacementAnchor {
 
 #[doc(hidden)]
 pub enum CanvasPlacementDeclaration<'a> {
+    Frozen {
+        output: &'a Output,
+        anchor: CanvasPlacementAnchor,
+        relative: PanelPath,
+    },
     Free {
         placement: &'a crate::composition::Placement,
         anchor: CanvasPlacementAnchor,
@@ -2763,8 +2768,12 @@ impl Canvas {
             }
             for index in 0..level.placements.len() {
                 crate::operation::check()?;
-                let Some(payload @ (Payload::Canvas(_) | Payload::Plot(_) | Payload::Table(_))) =
-                    level.placements.payload(index)
+                let Some(
+                    payload @ (Payload::Canvas(_)
+                    | Payload::Plot(_)
+                    | Payload::Table(_)
+                    | Payload::Fixed(_)),
+                ) = level.placements.payload(index)
                 else {
                     continue;
                 };
@@ -2780,6 +2789,16 @@ impl Canvas {
                     },
                 };
                 match payload {
+                    Payload::Fixed(fixed) => {
+                        if let Some(output) = fixed.native_output() {
+                            reserve_growth(&mut placements, 1, "canvas frozen declarations")?;
+                            placements.push(CanvasPlacementDeclaration::Frozen {
+                                output,
+                                anchor: child_anchor,
+                                relative: child_relative,
+                            });
+                        }
+                    }
                     Payload::Canvas(child) => {
                         reserve_growth(&mut levels, 1, "canvas placement traversal")?;
                         levels.push((child.as_ref(), Some(child_anchor), child_relative));

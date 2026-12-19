@@ -110,6 +110,38 @@ svg_zip = plates.encode("zip", image="svg", preserve_text=True)
 彩色或用白色覆盖已有内容时，还需加载 `xcolor` 并传入 `mode="color_package"`。
 用 `Pages` 导出时各图依次排放，图间不会自动分页。
 
+### 比较不同时期的观测值
+
+沿河五个站点的水温从一月到二月都升高了 3 °C。如果每个月单独确定纵轴范围，
+两条曲线看起来可能完全一样。把两张图直接交给 `Frames`，让它们一起渲染。
+默认情况下，各帧共用坐标轴范围，采用固定布局，绘图区在切换时保持对齐。
+
+```python
+from lichtung_plot import line
+from lichtung_plot.animation import Frames
+
+sites = [1, 2, 3, 4, 5]
+jan = line(x=sites, y=[2, 4, 3, 6, 4]).title("January").size(480, 320)
+feb = line(x=sites, y=[5, 7, 6, 9, 7]).title("February").size(480, 320)
+frames = Frames([(jan, 0.2), (feb, 0.35)])
+
+frames.apng("river.apng", loop_count=3)
+frames.html("river.html", playback="frames", loop_count=0)
+frames.archive("river.zip", format="png", scale=1)
+```
+
+每一对参数依次给出图和停留秒数。一月的图显示 0.2 秒后直接切换到二月，
+二月的图停留 0.35 秒。完整播放一遍需 0.55 秒。
+
+需要动图时选 APNG；希望读者能暂停或拖动进度条时，选带播放器的独立 HTML。
+两者默认都播放一遍。上例的 APNG 总共播放三遍。HTML 打开时处于暂停状态，
+开始播放后会无限循环（`loop_count=0`）。若需要 MP4 视频，可用
+`frames.mp4("river.mp4", codec="h264", fps=20)`，播放次数由播放器控制。
+
+若同事需要逐张查看或复用图片，可交付 ZIP 图包，每帧对应一张 PNG。
+按 `manifest.json` 中 `items` 的顺序读取文件名和每帧的 `duration_seconds`，
+本例的两个时长分别为 `"1/5"` 和 `"7/20"` 秒。
+
 ### 出版区域与背景
 
 导出单图时可选当前输出的矩形、真实版面引用，或实际紧边：

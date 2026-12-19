@@ -90,6 +90,11 @@ slot=3
 name="route"
 elements=[{kind="path_text",text="O",transform="figure_px",guide={path={commands=[{op="M",x=30,y=60},{op="L",x=200,y=60}]},at={px=20}}}]
 ''').replace('target="title"', 'target={kind="element",selector={name="route",role="path_text",element_path=[0]}}')
+    frames = (
+        NAMED + LINE.replace('[plot]', '[definitions.day.plot]').replace('y="rain"', 'y="rain_mm"') +
+        '[frames]\ndomains="shared"\nlayout="fixed"\ntransition="cut"\n'
+        'items=[{name="1",use="day",duration="0.20s"},{name="2",use="day",duration="0.35s"}]\n'
+    )
     return [
         ("outline-marker", outline, True, True, True),
         ("outline-element", element_outline, True, True, True),
@@ -505,6 +510,25 @@ use="second"
          True, False, False),
         ("definition-source-conflict", '[theme]\n[definitions.a]\nuse="b"\nasset="asset.svg"\n',
          False, False, False),
+        ("timed-layout", frames +
+         '[output]\naction="animation"\nanimation="run.png"\nlayout_target={frame="1"}\nanimation_options={device="apng",loop_count=3}\n',
+         True, True, True),
+        ("timed-archive", frames +
+         '[output]\naction="animation"\nanimation="run.zip"\nanimation_options={device="zip",image={device="png",scale=1}}\n',
+         True, True, True),
+        ("timed-player", frames +
+         '[output]\naction="animation"\nanimation="run.html"\nanimation_options={device="html",playback="video",video="webm"}\n',
+         True, True, True),
+        ("timed-movie", frames +
+         '[output]\naction="animation"\nanimation="run.mp4"\nanimation_options={device="mp4",fps=20}\n',
+         True, True, True),
+        ("movie-with-loop", frames + '[output.animation_options]\ndevice="webm"\nloop_count=2\n',
+         False, False, False),
+        ("sub-nanosecond", frames.replace("0.20s", "0.0000000001s"), False, False, False),
+        ("zero-duration", frames.replace("0.20s", "0.000s"), False, False, False),
+        ("repeated-frame-name", frames.replace('name="2"', 'name="1"'), True, False, False),
+        ("frame-without-duration", frames.replace(',duration="0.20s"', ''), False, False, False),
+        ("non-cut", frames.replace('transition="cut"', 'transition="linear"'), False, False, False),
         ("pages-layout", NAMED + LINE.replace('[plot]', '[definitions.daily.plot]').replace('y="rain"', 'y="rain_mm"') +
          '[pages]\nitems=[{name="1",use="daily"},{use="daily"}]\n[output]\naction="pages"\npages="report.pdf"\nlayout_target={page="1"}\npages_options={text="embedded"}\n',
          True, True, True),

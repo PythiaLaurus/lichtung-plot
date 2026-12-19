@@ -100,6 +100,11 @@ struct PyErrorContext {
 #[pymethods]
 impl PyErrorContext {
     #[getter]
+    fn frame(&self) -> Option<usize> {
+        self.native.frame()
+    }
+
+    #[getter]
     fn operation(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.native
             .operation()

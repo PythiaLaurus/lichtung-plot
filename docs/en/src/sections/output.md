@@ -125,6 +125,41 @@ printable ASCII labels, use `out.save_with("plate.tex", "pictex")` and
 and pass `mode="color_package"`. `Pages` places pictures consecutively
 without inserting page breaks.
 
+### Compare measurements over time
+
+At five sites along a river, water temperature rose by 3 °C from January
+to February. Scaling each month separately could hide that rise. Pass both
+plots to `Frames` before rendering. By default, they share axis ranges and
+use a fixed layout that aligns the plotting areas across frames.
+
+```python
+from lichtung_plot import line
+from lichtung_plot.animation import Frames
+
+sites = [1, 2, 3, 4, 5]
+jan = line(x=sites, y=[2, 4, 3, 6, 4]).title("January").size(480, 320)
+feb = line(x=sites, y=[5, 7, 6, 9, 7]).title("February").size(480, 320)
+frames = Frames([(jan, 0.2), (feb, 0.35)])
+
+frames.apng("river.apng", loop_count=3)
+frames.html("river.html", playback="frames", loop_count=0)
+frames.archive("river.zip", format="png", scale=1)
+```
+
+Each pair gives a plot and its display time in seconds. The animation cuts
+directly from January to February after 0.2 s and holds February for 0.35 s.
+One pass takes 0.55 s.
+
+Choose APNG for an animated image or HTML for a standalone player with
+pause and seek controls. Both default to one pass. Here the APNG plays
+three times in total. The HTML player starts paused and repeats indefinitely
+once started (`loop_count=0`). For an MP4 video, use
+`frames.mp4("river.mp4", codec="h264", fps=20)` and set repetition in the player.
+
+For a colleague who needs individual plots, the ZIP contains one PNG per
+frame. Read `items` in `manifest.json` in order. Each entry gives the file
+name and `duration_seconds`, here `"1/5"` and `"7/20"`.
+
 ### Publication regions and backgrounds
 
 Use a current-output rectangle, an actual layout reference, or a tight region

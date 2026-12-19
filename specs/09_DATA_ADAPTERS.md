@@ -3425,9 +3425,81 @@ data. The API accepts `LayoutTarget.page("detail")` in Python or
 A collection layout requires an explicit target. A single figure
 does not accept a page target.
 
+### Timed collections
+
+`frames` is a document root. Its ordered `items` use the same native figures,
+frozen bindings, definitions and local names as `pages`. Every item also
+requires `duration`, a positive decimal number of seconds followed by `s`.
+Parse decimal digits directly: `0.20s` and `0.2000000000s` are both
+200000000 ns. Reject a fractional nanosecond, zero, or an overflow of
+`std::time::Duration`. Capture writes an exact decimal string.
+
+```toml
+recipe_version = "0.6.0"
+
+[bindings]
+jan = {path = "jan.csv"}
+feb = {path = "feb.csv"}
+
+[definitions.profile.plot]
+kind = "line"
+size = {width = 480, height = 320}
+input.xy = {binding = "jan", x = "site", y = "temperature"}
+
+[frames]
+domains = "shared"
+layout = "fixed"
+transition = "cut"
+items = [
+  {name = "first", use = "profile", duration = "0.20s"},
+  {name = "second", use = "profile", binding_map = {jan = "feb"}, duration = "0.35s"},
+]
+
+[output]
+action = "animation"
+animation = "river.png"
+animation_options = {device = "apng", loop_count = 3}
+layout_target = {frame = "second"}
+```
+
+`Recipe::build_document()` returns `RecipeDocument::Frames`. Python's
+`Recipe.build()` returns `lichtung_plot.animation.Frames`. Use `frame`
+with a name or zero-based index. `replace` preserves the occurrence name
+and, unless explicitly changed, its duration. A `ConfiguredFrame` provides
+a detached editable figure. A `TimedOutput` preserves the supplied scene.
+
+The defaults above train compatible domains together, fix the layout across
+configurations and cut directly between occurrences. `domains` and `layout`
+can each be set to `per_frame`. The only transition is `cut`. A frame
+layout request requires an explicit `layout_target.frame` or a call-local
+`LayoutTarget::frame` / `LayoutTarget.frame`. A frozen occurrence cannot
+provide a new layout. Resolve the configurations needed for shared domains
+or fixed layout; when both policies are `per_frame`, resolve only the
+selected configuration. Mixed configured and frozen sequences require both
+per-frame policies. To share domains across configurations, render those
+together before inserting the frozen scenes.
+
+`animation` writes the whole sequence and returns `RunResult::Written`
+in Rust or `None` in Python. `output.animation_options` selects the device:
+
+- `apng` (including the `.png` suffix), `gif`, `webp` and `avif` take their
+  still-image options plus `loop_count`. Omit `primary` on timed AVIF.
+- `mp4`, `webm`, `mkv` and `mov` accept an optional integer `fps`.
+  `webm` accepts VP9 `crf` and `alpha="preserve"`. `mkv` uses FFV1
+  with `pixel_format="bgra8"`. `mov` accepts `profile="prores_422_hq"`
+  or `"prores_4444"`; explicit alpha preservation requires the latter.
+  Video files reject `loop_count`.
+- `html` takes `playback="frames"` (default) or `playback="video"` with
+  `video="mp4"` or `"webm"`. Here `loop_count` controls the player.
+- `zip` takes a nested `image` declaration. For example,
+  `animation_options = {device="zip",image={device="png",scale=1}}`
+  writes each source-sized PNG and its exact duration in the manifest.
+  `pages_options` accepts the same ZIP settings without timing. A page
+  archive cannot carry PDF bookmarks.
+
 ### Document Execution and Publication
 
-`Recipe.run` executes the explicitly selected `image`, `pages` or `layout`
+`Recipe.run` executes the explicitly selected `image`, `pages`, `animation` or `layout`
 action (`output.action` or a call-local override). Image execution
 publishes through the ordinary single-image terminal and returns the
 complete frozen `Output` created by that execution. For a composition,
@@ -3447,10 +3519,10 @@ semantic references have the corresponding Recipe structure.
 The `pages` action publishes the entire collection in one operation.
 It returns `None` in Python and `RunResult::Written` in Rust.
 `output.pages_options` takes the same options as the corresponding
-single-image encoder, restricted to PDF, PS, TIFF, AVIF and PiCTeX. Each page has its
+single-image encoder, for PDF, PS, TIFF, AVIF and PiCTeX, or the ZIP settings above. Each page has its
 own dimensions. Only PDF accepts bookmarks.
 
-`output.image`, `output.pages` and `output.layout` specify independent destinations.
+`output.image`, `output.pages`, `output.animation` and `output.layout` specify independent destinations.
 `output.image_options` specifies the device and the native publication
 options; a supported suffix on the declared path selects the device
 when `device` is absent. An output override does not rewrite the
@@ -3460,7 +3532,7 @@ their base directory when the recipe is written elsewhere.
 the other actions' settings. API output paths passed at execution time
 are relative to the caller.
 
-The `svg`, `svgz`, `pgf`, `pgf_bundle`, `pdf` and `pict` devices accept `graphics="mixed"` or
+The `svg`, `svgz`, `html`, `pgf`, `pgf_bundle`, `ps`, `eps`, `emf`, `wmf`, `pdf` and `pict` single-image devices accept `graphics="mixed"` or
 `graphics="vector_only"`. A positive finite `raster_dpi` selects local
 mixed sampling and conflicts with `vector_only`. `preserve_text` and `emit_element_ids`
 belong to SVG and SVGZ. Only SVGZ accepts `compression_level` (0–9).
@@ -3568,7 +3640,7 @@ adapter.
 | `fonts list [--json]` | Copyable discovered family selections, one per line or the equivalent JSON string array. |
 | `fonts check FAMILY... [--json]` / `fonts check --all [--json]` | Actual native family/variant/source reports in request order, or all discovered families. A valid report succeeds even for missing, partial, unavailable or undetermined families. |
 | `composite BASE --overlay FILE … -o OUT` | Ordered local SVG/PNG overlays, with each geometry and fitting request belonging to its preceding overlay. |
-| `run FILE [--action image\|pages\|layout] [-o PATH]` | Execute one explicit native action and optional call-local destination override. Layout without a dedicated destination writes the same indented report JSON to stdout. |
+| `run FILE [--action image\|pages\|animation\|layout] [-o PATH]` | Execute one explicit native action and optional call-local destination override. Layout without a dedicated destination writes the same indented report JSON to stdout. |
 | `template TASK [--input-mode MODE] [-o FILE]` | Generate the native commented template; output defaults to stdout. |
 | `check FILE` | Validate the declaration and adopted inputs, freezing sources needed for scene extraction. Publish no image or layout report. |
 

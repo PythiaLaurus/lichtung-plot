@@ -22,6 +22,7 @@ from lichtung_plot.guides import (
     LegendRef, LegendSymbol,
 )
 from lichtung_plot.operation import CancelToken
+from lichtung_plot.animation import ConfiguredFrame, Frames, TimedOutput
 from lichtung_plot.output import DocumentMetadata, Pages, PathVerb, PdfBookmark, PixelBuffer, PublicationItem, PublicationPage
 from lichtung_plot.scales import AlphaMapping, ColorDomain, ContinuousColorScale, ScaleChannel, ScaleRef
 from lichtung_plot.plots import Bar, Heatmap, HeatmapNullRowAnnotation, Line, Raincloud, Scatter, Table, Waterfall, WaterfallLabels
@@ -1043,6 +1044,25 @@ def owner_contract(destination: str) -> None:
     assert_type(book.page("detail"), PageSnapshot)
     assert_type(book.replace(0, book.page(1)), Pages)
     assert_type(book.page(0).render(), Output)
+    timed = TimedOutput(output, Duration(1))
+    frames = Frames([(plot, 0.20), (canvas, 0.35)])
+    assert_type(frames.push(composite, 1, name="detail"), Frames)
+    assert_type(frames.push(frames.frame("detail")).replace(0, timed), Frames)
+    assert_type(frames.push(book.page(1), 2), Frames)
+    assert_type(frames.frame("detail"), ConfiguredFrame | TimedOutput)
+    assert_type(frames.replace(1, output, duration=timed.duration), Frames)
+    assert_type(frames.domains("per_frame").layout("per_frame").render(), tuple[TimedOutput, ...])
+    assert_type(frames.render()[0].duration_ns, int)
+    assert_type(frames.write_to(BytesIO(), "apng", loop_count=3), None)
+    assert_type(frames.encode("zip", image="svg"), bytes)
+    assert_type(frames.mp4(destination, fps=20), None)
+    assert_type(frames.html(destination, playback="video", video="webm"), None)
+    assert_type(LayoutTarget.frame("1"), LayoutTarget)
+    assert_type(frames.get_recipe().set_output(action="animation", output=destination, device="gif", loop_count=0), Recipe)
+    frames.encode("mp4", loop_count=1)  # type: ignore[call-overload]
+    frames.encode("avif", primary=1)  # type: ignore[call-overload]
+    frames.encode("html", playback="frames", video="mp4")  # type: ignore[call-overload]
+    frames.domains("fixed")  # type: ignore[arg-type]
     assert_type(LayoutTarget.page(2), LayoutTarget)
     assert_type(book.bookmarks(), tuple[PdfBookmark, ...])
     assert_type(book.bookmarks()[0].title, Text)
@@ -1363,7 +1383,7 @@ def faceted_contract(line: Line, scatter: Scatter) -> None:
     assert_type(faceted.recipe("faceted.toml"), Recipe)
     assert_type(
         faceted.get_recipe().build({}),
-        Theme | Plot | Canvas | Faceted | CompositionPlan | Pages,
+        Theme | Plot | Canvas | Faceted | CompositionPlan | Pages | Frames,
     )
     assert_type(faceted.preflight(), None)
     assert_type(faceted.layout_report(), LayoutReport)

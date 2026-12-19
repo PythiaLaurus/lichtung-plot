@@ -441,7 +441,7 @@ impl Output {
     }
 }
 
-pub(super) fn has_suffix(path: &Path, suffixes: &[&str]) -> bool {
+pub(crate) fn has_suffix(path: &Path, suffixes: &[&str]) -> bool {
     let Some(name) = path.file_name() else {
         return false;
     };

@@ -1098,6 +1098,136 @@ them on white. WebP and TIFF preserve transparency. A lossless WebP takes
 no quality setting. TIFF compression changes the file size without changing
 the samples.
 
+### Compare measurements over time with `Frames`
+
+Water temperature rose by 3 °C at each of five river sites. If you let
+each month fill its own vertical range, the curves can look identical.
+Pass the configured plots to `Frames` together so the change stays visible.
+
+```python
+from lichtung_plot import line
+from lichtung_plot.animation import Frames
+from lichtung_plot.data import Duration
+
+sites = [1, 2, 3, 4, 5]
+jan = line(x=sites, y=[2, 4, 3, 6, 4]).title("January").size(480, 320)
+feb = line(x=sites, y=[5, 7, 6, 9, 7]).title("February").size(480, 320)
+series = Frames([(jan, 0.2), (feb, Duration(350_000_000))])
+
+first, second = series.render()
+assert (first.duration_ns, second.duration_ns) == (200_000_000, 350_000_000)
+frames = Frames([first, second])
+```
+
+Each pair gives a figure and a positive display time. You can also append
+an existing `ConfiguredFrame` or `TimedOutput` with `frames.push(first)`.
+It already carries its duration. Integers and floats
+denote seconds; floats round to nanoseconds. Use `Duration` for an exact
+integer number of nanoseconds. A time that rounds to zero fails. Here the
+picture cuts directly to February at 0.2 s and stays there for 0.35 s.
+
+`Frames` captures each configuration at insertion. The defaults,
+`.domains("shared")` and `.layout("fixed")`, pool corresponding automatic
+axis ranges and align plotting areas, allowing room for labels across the
+sequence. If labels cannot fit, enlarge the figures. Use `.domains("per_frame")`
+for independent ranges or `.layout("per_frame")` for independent placement.
+
+`series.render()` freezes the plots together. Reusing the resulting
+`TimedOutput` objects in `frames` keeps that layout for every export below.
+For a still, use `second.output.svg("february.svg")`. Already rendered
+figures keep their original axes. If you mix a configuration and a frozen
+output, select both per-frame policies before rendering:
+
+```python
+mixed = Frames([(jan, 0.2), second])
+mixed.domains("per_frame").layout("per_frame")
+```
+
+#### Share an offline player or an animated image
+
+```python
+frames.html("inspect.html", playback="frames")
+frames.html("present.html", playback="video", video="webm", loop_count=3)
+frames.apng("river.apng", loop_count=3)
+frames.gif("river.gif", loop_count=0)
+frames.webp("river.webp", lossless=True)
+frames.avif("river.avif", lossless=True)
+```
+
+Open either HTML file directly in a browser. The player starts paused and
+includes its media, playback controls and script. The default `"frames"`
+mode embeds individual PNGs. Choose `"video"` to embed one silent WebM
+or MP4 stream; the browser must support the chosen codec. For transparent
+WebM, check that the browser also supports VP9 alpha. Seeking to 200 ms
+in the PNG player selects February. Screen refresh and decoding can limit
+how precisely a browser displays short frames.
+
+For HTML and animated images, `loop_count` counts complete passes. The
+default is one, `3` plays the sequence three times (1.65 s here), and `0`
+repeats indefinitely. For a simple palette image choose GIF. Use APNG for
+lossless full color, or try animated WebP or AVIF where readers support
+them. Omit `quality` when requesting lossless WebP or AVIF.
+
+The encoder must be able to represent the delays. GIF needs whole
+hundredths of a second and WebP needs whole milliseconds. APNG stores
+seconds as a fraction whose reduced numerator and denominator must each
+fit in 16 bits. A one-nanosecond hold is valid in `Frames` but fails APNG
+export. Keep the same pixel dimensions across frames for animation.
+
+#### Export a silent video
+
+```python
+frames.mp4("river.mp4", codec="h264", fps=20)
+frames.webm("overlay.webm", codec="vp9", transparent=True, alpha="preserve")
+frames.mkv("samples.mkv", codec="ffv1", pixel_format="bgra8", transparent=True)
+frames.mov("edit.mov", profile="prores_4444", transparent=True, alpha="preserve")
+```
+
+MP4/H.264 needs opaque frames with even width and height. MOV defaults
+to opaque ProRes 422 HQ. To place a curve over other footage, remove the
+paper with `transparent=True` and preserve alpha with VP9 or ProRes 4444
+as shown. MKV/FFV1 stores lossless BGRA samples including alpha. If an
+opaque format encounters transparency, supply an opaque `matte` such as
+`Color(255, 255, 255)` from `lichtung_plot`. Leave `matte` out when using
+`alpha="preserve"`.
+
+Without `fps`, WebM and MKV require whole milliseconds; MP4 and MOV choose
+a time scale for the supplied durations. Setting `fps` samples the timeline
+at a fixed rate. At 20 fps the example yields four January frames and seven
+February frames. A shorter hold can fall between sample times. Set repeat
+behavior in the video player; a video file export rejects `loop_count`.
+
+#### Deliver individual images or save the export settings
+
+```python
+frames.archive("months.zip", format="png", scale=1)
+svg_zip = frames.encode("zip", image="svg", preserve_text=True)
+frames.write_sequence(["jan.png", "feb.png"], "png", scale=1)
+
+recipe = series.get_recipe()
+recipe.set_output(action="animation", output="review.png", loop_count=3)
+recipe.run(bindings={
+    "frame_0_x": sites, "frame_0_y": [2, 4, 3, 6, 4],
+    "frame_1_x": sites, "frame_1_y": [5, 7, 6, 9, 7],
+})
+```
+
+`archive` selects the inner format with `format=`; the `"zip"` encoder
+uses `image=`. Both default to PNG. Read `manifest.json` in `items` order.
+Each entry records its `name` and exact `duration_seconds` as a fraction
+(`"1/5"` and `"7/20"` here). For separate files, give `write_sequence` one
+path per occurrence, including repeats.
+
+The recipe records how to plot the data. Supply the observations when you
+run it. Use `recipe.bindings()` to look up the names for your own figures.
+For the recipe's `animation` action, a `.png` or `.apng` destination
+infers APNG. To choose explicitly, pass `device="apng"` to `set_output`.
+Changing the destination at execution time keeps the declared encoder.
+For direct delivery, `frames.encode("apng")` returns bytes and
+`frames.write_to(stream, "apng")` writes to a binary stream. Invalid
+options fail before writing. If the stream itself fails, it may already
+contain a prefix; check `OperationError.effect` before retrying.
+
 ### Choose a cover for an AVIF collection
 
 A viewer that opens just one image can show the cover. Here the second

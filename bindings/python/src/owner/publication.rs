@@ -2,6 +2,17 @@
 //! receiver snapshot and operation, with host effects accounted for by core.
 
 mod delivery;
+mod duration;
+mod frame_options;
+mod frames;
+pub(crate) use frame_options::declared_frame_format;
+use frame_options::frame_format;
+pub(crate) use frames::PyFrames;
+pub(crate) fn declared_archive(
+    options: Option<&Bound<'_, PyDict>>,
+) -> PyResult<lichtung_plot::output::ArchiveOptions> {
+    delivery::zip(options)
+}
 mod device;
 mod pages;
 use device::Device;
@@ -961,6 +972,9 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<pages::PyPdfBookmark>()?;
     module.add_class::<pages::PyPageSnapshot>()?;
     module.add_class::<pages::PyPages>()?;
+    module.add_class::<frames::PyFrames>()?;
+    module.add_class::<frames::PyConfiguredFrame>()?;
+    module.add_class::<frames::PyTimedOutput>()?;
     module.add_function(wrap_pyfunction!(draw_to, module)?)?;
     module.add_function(wrap_pyfunction!(save_with, module)?)?;
     module.add_function(wrap_pyfunction!(encode, module)?)?;

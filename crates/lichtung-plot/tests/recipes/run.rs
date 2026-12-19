@@ -424,3 +424,80 @@ pages_options={device="pdf",metadata={title="Weather"}}
     };
     assert_eq!(first.to_json().unwrap(), same.to_json().unwrap());
 }
+
+#[test]
+fn frame_layout_uses_the_prepared_shared_domains_and_only_their_dependencies() {
+    use lichtung_plot::output::ApngOptions;
+    use lichtung_plot::recipe::{LayoutTarget, RecipeDocument};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let input = r#"
+recipe_version="0.6.0"
+[bindings]
+jan={path="jan.csv"}
+feb={path="feb.csv"}
+[definitions.trend.plot]
+kind="line"
+input.xy={binding="jan",x="day",y="rain"}
+[frames]
+domains="shared"
+layout="fixed"
+transition="cut"
+items=[
+  {name="1",use="trend",duration="0.20s"},
+  {name="second",use="trend",binding_map={jan="feb"},duration="0.35s"},
+]
+[output]
+action="animation"
+animation="days.png"
+layout_target={frame="1"}
+animation_options={device="apng",loop_count=3}
+"#;
+    std::fs::write(path.join("jan.csv"), "day,rain\n1,2\n2,3\n3,4\n").unwrap();
+    let recipe = write_recipe(path, input);
+    let layout = || RunOptions::default().action(RunAction::Layout);
+    assert!(recipe.run_with(layout()).is_err());
+    let independent = write_recipe(
+        path,
+        &input
+            .replace("shared", "per_frame")
+            .replace("fixed", "per_frame"),
+    );
+    let RunResult::Layout(_) = independent.run_with(layout()).unwrap() else {
+        panic!("expected first layout")
+    };
+    assert!(independent
+        .run_with(layout().layout_target(LayoutTarget::frame(1usize)))
+        .is_err());
+    assert!(independent
+        .run_with(layout().layout_target(LayoutTarget::page("1")))
+        .is_err());
+    std::fs::write(
+        path.join("feb.csv"),
+        "day,rain\n1,29000\n2,70000\n3,12000\n",
+    )
+    .unwrap();
+    let RecipeDocument::Frames(frames) = recipe.build_document().unwrap() else {
+        panic!("expected configured frames")
+    };
+    let frozen = frames.render().unwrap();
+    let RunResult::Layout(first) = recipe.run_with(layout()).unwrap() else {
+        panic!("expected shared layout")
+    };
+    assert_eq!(&first, frozen[0].output().layout_report().unwrap());
+    let dest = path.join("proof.gif");
+    assert!(matches!(
+        recipe
+            .run_with(RunOptions::default().output(&dest))
+            .unwrap(),
+        RunResult::Written
+    ));
+    assert!(!dest.exists());
+    assert_eq!(
+        std::fs::read(path.join("proof.gif.apng")).unwrap(),
+        frames
+            .encode(ApngOptions::default().loop_count(3))
+            .unwrap()
+            .as_ref()
+    );
+}

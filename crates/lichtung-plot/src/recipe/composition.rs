@@ -16,6 +16,8 @@ pub enum RecipeDocument {
     Composition(CompositionPlan),
     /// An ordered collection of independent publication occurrences.
     Pages(crate::output::Pages),
+    /// A finite ordered sequence with an exact duration for each occurrence.
+    Frames(crate::animation::Frames),
 }
 
 impl Recipe {
@@ -49,8 +51,8 @@ impl Recipe {
     ) -> Result<RecipeDocument> {
         operation::run(options, || {
             bindings.with_bindings(|bindings| {
-                if self.is_pages_document() {
-                    self.pages_inner(bindings).map(RecipeDocument::Pages)
+                if self.is_pages_document() || self.is_frames_document() {
+                    self.collection_inner(bindings)
                 } else {
                     self.composition_inner(bindings)
                         .map(RecipeDocument::Composition)
@@ -133,13 +135,8 @@ impl Recipe {
 
 pub(super) fn check_document(recipe: &Recipe, bindings: &Bindings<'_>) -> Result<()> {
     let built = recipe.evaluate(bindings, Request::Check)?;
-    if let Some(pages) = built.pages {
-        for (i, page) in pages.pages.iter().enumerate() {
-            operation::check()?;
-            page.source
-                .check_recipe_science(None)
-                .map_err(|e| e.with_prefix(&format!("pages.items[{i}]")))?;
-        }
+    if let Some(collection) = built.collection {
+        collection.check_occurrences()?;
     }
     if let Some(figure) = built.figure {
         figure.check_science()?;

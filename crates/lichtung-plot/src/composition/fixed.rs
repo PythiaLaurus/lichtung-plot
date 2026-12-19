@@ -149,6 +149,13 @@ impl PlotFixedSource {
 }
 
 impl FixedSource {
+    pub(crate) fn native_output(&self) -> Option<&Output> {
+        match self {
+            FixedSource::Frozen { output, .. } => Some(output),
+            FixedSource::Image(_) | FixedSource::Empty => None,
+        }
+    }
+
     pub(crate) fn from_drawn(piece: &crate::elements::DrawnElement) -> Result<Self> {
         Ok(piece.to_output()?.map_or(Self::Empty, Self::frozen))
     }
@@ -500,6 +507,10 @@ pub(crate) struct FixedPanel {
 }
 
 impl FixedPanel {
+    pub(crate) fn native_output(&self) -> Option<&Output> {
+        self.source.native_output()
+    }
+
     pub(crate) fn is_frozen(&self) -> bool {
         self.source.is_frozen()
     }
@@ -822,10 +833,7 @@ impl PlacedContent {
     }
 
     pub(crate) fn native_output(&self) -> Option<&Output> {
-        match &self.source {
-            FixedSource::Frozen { output, .. } => Some(output),
-            FixedSource::Image(_) | FixedSource::Empty => None,
-        }
+        self.source.native_output()
     }
 
     pub(crate) fn prepare(&self) -> Result<()> {

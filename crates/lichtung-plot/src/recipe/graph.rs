@@ -13,7 +13,7 @@ use crate::{
         CompositionPlan, CompositionSource, Placement,
     },
     operation,
-    output::{ItemSelector, Pages},
+    output::ItemSelector,
     Result,
 };
 
@@ -21,9 +21,9 @@ use super::{
     codec::invalid,
     declaration::{Inputs, SourceLink},
     document::FigureBlueprint,
-    pages::Blueprint as PagesBlueprint,
+    occurrences::Blueprint as CollectionBlueprint,
     resolve::{Registry, Resolver},
-    BindingRequirement, Bindings, Recipe, RecipeFigure,
+    BindingRequirement, Bindings, Recipe, RecipeDocument, RecipeFigure,
 };
 
 enum Producer {
@@ -45,14 +45,14 @@ pub(super) struct SourceGraphBlueprint {
     base: Option<usize>,
     steps: Vec<StepBlueprint>,
     step_inputs: Inputs,
-    pages: Option<PagesBlueprint>,
+    collection: Option<CollectionBlueprint>,
     order: Vec<usize>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Request<'a> {
-    Pages,
-    PageLayout(&'a ItemSelector),
+    Collection,
+    ItemLayout(&'a ItemSelector),
     Native,
     Layout,
     Composition,
@@ -62,7 +62,8 @@ pub(super) enum Request<'a> {
 
 #[derive(Default)]
 pub(super) struct Built {
-    pub(super) pages: Option<Pages>,
+    pub(super) collection: Option<RecipeDocument>,
+    pub(super) selected_report: Option<crate::layout::LayoutReport>,
     pub(super) figure: Option<RecipeFigure>,
     pub(super) base: Option<CompositionSource>,
     pub(super) plan: Option<CompositionPlan>,
@@ -141,11 +142,13 @@ impl SourceGraphBlueprint {
             graph.base = Some(index);
         }
         graph.steps = StepBlueprint::read(fields, fallback, &mut graph.step_inputs)?;
-        if let Some(pages) = fields.get("pages") {
-            graph.pages = Some(
-                PagesBlueprint::read(pages, fallback)
-                    .map_err(|e| super::codec::at_owner(e, "pages"))?,
-            );
+        for key in ["pages", "frames"] {
+            if let Some(items) = fields.get(key) {
+                graph.collection = Some(
+                    CollectionBlueprint::read(key, items, fallback)
+                        .map_err(|e| super::codec::at_owner(e, key))?,
+                );
+            }
         }
         graph.order = graph.validate()?;
         Ok(graph)
@@ -158,8 +161,8 @@ impl SourceGraphBlueprint {
             .flat_map(|node| node.inputs.bindings)
             .chain(self.step_inputs.bindings)
             .collect();
-        if let Some(mut pages) = self.pages {
-            pages.take_bindings(&mut bindings);
+        if let Some(mut collection) = self.collection {
+            collection.take_bindings(&mut bindings);
         }
         bindings
     }
@@ -233,9 +236,9 @@ impl SourceGraphBlueprint {
             }
         }
         for inputs in self
-            .pages
+            .collection
             .iter()
-            .flat_map(PagesBlueprint::inputs)
+            .flat_map(CollectionBlueprint::inputs)
             .chain([&self.step_inputs])
         {
             for link in &inputs.sources {
@@ -248,7 +251,7 @@ impl SourceGraphBlueprint {
     fn selection(&self, request: Request<'_>) -> Result<Vec<bool>> {
         let mut selected = vec![false; self.nodes.len()];
         let start = match request {
-            Request::Pages | Request::PageLayout(_) => None,
+            Request::Collection | Request::ItemLayout(_) => None,
             Request::Native => self.root,
             Request::Layout => {
                 let index = self
@@ -295,15 +298,15 @@ impl SourceGraphBlueprint {
             Request::Composition | Request::Placements | Request::Check
         );
         let mut selected = self.selection(request)?;
-        let mut pages = self.pages.take();
-        if let (Some(pages), Request::PageLayout(selector)) = (&mut pages, request) {
-            pages.select_layout(selector)?;
+        let mut collection = self.collection.take();
+        if let (Some(collection), Request::ItemLayout(selector)) = (&mut collection, request) {
+            collection.select_layout(selector)?;
         }
         // A selected base need only be frozen when a consumer reads its scene.
         let mut consumers = vec![None; self.nodes.len()];
-        for inputs in pages
+        for inputs in collection
             .iter()
-            .flat_map(PagesBlueprint::inputs)
+            .flat_map(CollectionBlueprint::inputs)
             .chain(steps.then_some(&self.step_inputs))
         {
             for link in &inputs.sources {
@@ -330,8 +333,8 @@ impl SourceGraphBlueprint {
         if steps {
             bindings.append(&mut self.step_inputs.bindings);
         }
-        if let Some(pages) = &mut pages {
-            pages.take_bindings(&mut bindings);
+        if let Some(collection) = &mut collection {
+            collection.take_bindings(&mut bindings);
         }
         resolver.reserve_tokens(&bindings)?;
 
@@ -369,11 +372,11 @@ impl SourceGraphBlueprint {
                 built.base = Some(source);
             }
         }
-        if let Some(pages) = pages {
-            if matches!(request, Request::PageLayout(_)) {
-                built.base = Some(pages.build_layout(resolver)?);
+        if let Some(collection) = collection {
+            if matches!(request, Request::ItemLayout(_)) {
+                built.selected_report = Some(collection.build_layout(resolver)?);
             } else {
-                built.pages = Some(pages.build(resolver)?);
+                built.collection = Some(collection.build(resolver)?);
             }
         }
         if steps {

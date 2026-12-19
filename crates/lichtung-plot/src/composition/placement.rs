@@ -895,6 +895,7 @@ impl CompositionSource {
                     placements.push(placement);
                 }
                 CanvasPlacementDeclaration::Plot { scopes, .. } => append_plot(placements, scopes)?,
+                CanvasPlacementDeclaration::Frozen { .. } => {}
             }
         }
         Ok(())

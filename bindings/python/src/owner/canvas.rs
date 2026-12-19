@@ -595,6 +595,22 @@ impl PyCanvasOwner {
                 .map_err(crate::native_error)?
             {
                 let (anchor, relative, mut incoming) = match declaration {
+                    CanvasPlacementDeclaration::Frozen {
+                        output,
+                        anchor,
+                        relative,
+                    } => {
+                        let mut capture = RootCapture::plain(Vec::new(), Vec::new());
+                        let pins = retained.fixed(py, output)?;
+                        if !pins.is_empty() {
+                            capture.scoped.push((
+                                PanelPath::root(),
+                                ElementRootSlot::Projection,
+                                pins,
+                            ));
+                        }
+                        (anchor, relative, capture)
+                    }
                     CanvasPlacementDeclaration::Free {
                         placement,
                         anchor,

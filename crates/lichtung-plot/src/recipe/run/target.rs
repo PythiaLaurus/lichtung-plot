@@ -9,57 +9,87 @@ use toml_edit::InlineTable;
 pub enum LayoutTarget {
     /// A zero-based occurrence or its explicit declaration name.
     Page(ItemSelector),
+    /// A zero-based frame occurrence or its declaration name.
+    Frame(ItemSelector),
 }
 
 impl LayoutTarget {
+    /// Select a frame. Numeric strings remain names.
+    pub fn frame(selector: impl Into<ItemSelector>) -> Self {
+        Self::Frame(selector.into())
+    }
+
     /// Select a page by name or by its zero-based position. Strings remain names.
     pub fn page(selector: impl Into<ItemSelector>) -> Self {
         Self::Page(selector.into())
     }
 }
 
-const FIELDS: &[grammar::Field] = &[grammar::custom("page", true, |_| {
+fn address(_: &mut Schema) -> serde_json::Value {
     serde_json::json!({"oneOf":[
         {"type":"integer","minimum":0,"maximum":i64::MAX},
         {"type":"string","minLength":1}
     ]})
-})];
+}
+const FIELDS: &[grammar::Field] = &[
+    grammar::custom("page", false, address),
+    grammar::custom("frame", false, address),
+];
 
 impl Codec for LayoutTarget {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::record(ctx, FIELDS)
+        grammar::with(
+            grammar::record(ctx, FIELDS),
+            grammar::exclusive(&["page", "frame"]),
+        )
     }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let fields = grammar::record_fields(item, FIELDS)?;
-        let page = fields
-            .get("page")
-            .ok_or_else(|| invalid("layout_target requires page"))?;
-        if let Some(name) = page.as_str().filter(|s| !s.is_empty()) {
-            return Ok(Self::page(name));
-        }
-        page.as_integer()
-            .and_then(|value| usize::try_from(value).ok())
-            .map(Self::page)
-            .ok_or_else(|| invalid("layout_target.page requires a name or zero-based position"))
+        let (name, value) = match (fields.get("page"), fields.get("frame")) {
+            (Some(page), None) => ("page", page),
+            (None, Some(frame)) => ("frame", frame),
+            _ => {
+                return Err(invalid(
+                    "layout_target requires exactly one of page or frame",
+                ))
+            }
+        };
+        let selector = if let Some(value) = value.as_str().filter(|s| !s.is_empty()) {
+            ItemSelector::from(value)
+        } else {
+            value
+                .as_integer()
+                .and_then(|v| usize::try_from(v).ok())
+                .map(ItemSelector::Index)
+                .ok_or_else(|| {
+                    invalid(format!(
+                        "layout_target.{name} requires a name or zero-based position"
+                    ))
+                })?
+        };
+        Ok(if name == "page" {
+            Self::Page(selector)
+        } else {
+            Self::Frame(selector)
+        })
     }
 }
 
 impl LayoutTarget {
     pub(super) fn declaration(&self) -> Result<Item> {
         let mut fields = InlineTable::new();
-        match self {
-            Self::Page(selector) => {
-                let value = match selector {
-                    ItemSelector::Name(name) => name.encode(),
-                    ItemSelector::Index(index) => {
-                        Value::from(i64::try_from(*index).map_err(|_| {
-                            invalid("layout_target.page exceeds TOML integer range")
-                        })?)
-                    }
-                };
-                fields.insert("page", value);
-            }
-        }
+        let (key, selector) = match self {
+            Self::Page(item) => ("page", item),
+            Self::Frame(item) => ("frame", item),
+        };
+        let value =
+            match selector {
+                ItemSelector::Name(name) => name.encode(),
+                ItemSelector::Index(index) => Value::from(i64::try_from(*index).map_err(|_| {
+                    invalid(format!("layout_target.{key} exceeds TOML integer range"))
+                })?),
+            };
+        fields.insert(key, value);
         Ok(Item::Value(Value::InlineTable(fields)))
     }
 }

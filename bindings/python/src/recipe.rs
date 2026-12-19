@@ -205,6 +205,14 @@ impl PyRecipeIssue {
 struct PyLayoutTarget(LayoutTarget);
 #[pymethods]
 impl PyLayoutTarget {
+    /// Select a frame by exact name or zero-based position.
+    #[staticmethod]
+    fn frame(selector: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self(LayoutTarget::frame(
+            crate::owner::publication::page_selector(selector)?,
+        )))
+    }
+
     /// Select a zero-based page position or the literal name of a page.
     #[staticmethod]
     fn page(selector: &Bound<'_, PyAny>) -> PyResult<Self> {
@@ -212,6 +220,62 @@ impl PyLayoutTarget {
             crate::owner::publication::page_selector(selector)?,
         )))
     }
+}
+
+fn publication_declaration(
+    py: Python<'_>,
+    action: RunAction,
+    path: PathBuf,
+    device: Option<&str>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<OutputDeclaration> {
+    use crate::owner::publication;
+    use lichtung_plot::output::{Format, FrameFormat};
+    if action == RunAction::Animation {
+        let name = match device {
+            Some(name) => name,
+            None => FrameFormat::from_path(&path)
+                .map_err(crate::native_error)?
+                .suffix()
+                .trim_start_matches('.'),
+        };
+        return Ok(OutputDeclaration::animation(
+            path,
+            publication::declared_frame_format(py, name, kwargs)?,
+        ));
+    }
+    if action == RunAction::Pages
+        && device.map_or_else(
+            || {
+                path.file_name().is_some_and(|name| {
+                    name.as_encoded_bytes()
+                        .to_ascii_lowercase()
+                        .ends_with(b".zip")
+                })
+            },
+            |name| name == "zip",
+        )
+    {
+        if kwargs.is_some_and(|fields| fields.contains("cancel").unwrap_or(false)) {
+            return Err(PyTypeError::new_err("cancel is not a declaration option"));
+        }
+        return Ok(OutputDeclaration::archive(
+            path,
+            publication::declared_archive(kwargs)?,
+        ));
+    }
+    let name = match device {
+        Some(name) => name,
+        None => Format::from_path(&path)
+            .map_err(crate::native_error)?
+            .name(),
+    };
+    let format = publication::declared_format(name, kwargs)?;
+    Ok(if action == RunAction::Pages {
+        OutputDeclaration::pages(path, format)
+    } else {
+        OutputDeclaration::image(path, format)
+    })
 }
 
 #[pyclass(name = "Recipe", module = "lichtung_plot.recipe", skip_from_py_object)]
@@ -435,28 +499,16 @@ impl PyRecipe {
             .map(pyo3::types::PyAnyMethods::extract::<PathBuf>)
             .transpose()?;
         let declaration = match action {
-            RunAction::Image | RunAction::Pages => {
+            RunAction::Animation | RunAction::Pages | RunAction::Image => {
                 if layout_target.is_some() {
                     return Err(PyTypeError::new_err(
                         "layout_target requires the layout action",
                     ));
                 }
                 let path = path.ok_or_else(|| {
-                    crate::data_error("image or pages action requires an output destination")
+                    crate::data_error("publication requires an output destination")
                 })?;
-                let device = if let Some(device) = device {
-                    device
-                } else {
-                    lichtung_plot::output::Format::from_path(&path)
-                        .map_err(crate::native_error)?
-                        .name()
-                };
-                let format = crate::owner::publication::declared_format(device, kwargs)?;
-                if action == RunAction::Pages {
-                    OutputDeclaration::pages(path, format)
-                } else {
-                    OutputDeclaration::image(path, format)
-                }
+                publication_declaration(slf.py(), action, path, device, kwargs)?
             }
             RunAction::Layout => {
                 if device.is_some() || kwargs.is_some_and(|kwargs| !kwargs.is_empty()) {
@@ -514,10 +566,13 @@ impl PyRecipe {
         enum Rebuilt {
             Figure(Box<RecipeFigure>),
             Pages(lichtung_plot::output::Pages),
+            Frames(lichtung_plot::animation::Frames),
             Composition(lichtung_plot::composition::CompositionPlan),
         }
-        let mode = if slf.try_borrow()?.native.is_pages_document() {
-            RetainMode::Pages
+        let mode = if slf.try_borrow()?.native.is_pages_document()
+            || slf.try_borrow()?.native.is_frames_document()
+        {
+            RetainMode::Collection
         } else if slf.try_borrow()?.native.is_composition_document() {
             RetainMode::Plan
         } else {
@@ -529,13 +584,16 @@ impl PyRecipe {
             mode,
             operation::options(cancel),
             |recipe, bindings, operation| {
-                if recipe.is_pages_document() {
+                if recipe.is_pages_document() || recipe.is_frames_document() {
                     match recipe.build_document_with_operation(bindings, operation)? {
+                        lichtung_plot::recipe::RecipeDocument::Frames(frames) => {
+                            Ok(Rebuilt::Frames(frames))
+                        }
                         lichtung_plot::recipe::RecipeDocument::Pages(pages) => {
                             Ok(Rebuilt::Pages(pages))
                         }
                         _ => Err(lichtung_plot::Error::Data(
-                            "expected a pages document".into(),
+                            "expected a collection document".into(),
                         )),
                     }
                 } else if recipe.is_composition_document() {
@@ -553,30 +611,26 @@ impl PyRecipe {
         let py = slf.py();
         let figure = match built {
             Rebuilt::Figure(figure) => *figure,
+            Rebuilt::Frames(frames) => {
+                ensure_slots(&mut retained.item_roots, frames.len())?;
+                let frames = crate::owner::publication::PyFrames::from_recipe(
+                    py,
+                    frames,
+                    retained.item_roots,
+                )?;
+                return Ok(Py::new(py, frames)?.into_any());
+            }
             Rebuilt::Pages(pages) => {
-                ensure_slots(&mut retained.page_roots, pages.snapshots().len())?;
+                ensure_slots(&mut retained.item_roots, pages.snapshots().len())?;
                 let book =
-                    crate::owner::publication::PyPages::from_recipe(pages, retained.page_roots);
+                    crate::owner::publication::PyPages::from_recipe(pages, retained.item_roots);
                 return Ok(Py::new(py, book)?.into_any());
             }
             Rebuilt::Composition(plan) => {
                 return Ok(Py::new(py, retained.into_plan(py, plan)?)?.into_any());
             }
         };
-        match figure {
-            RecipeFigure::Theme(theme) => Ok(Py::new(py, PyTheme { native: *theme })?.into_any()),
-            RecipeFigure::Canvas(canvas) => crate::owner::PyCanvasOwner::from_recipe(
-                py,
-                canvas,
-                std::mem::take(&mut retained.plan_roots),
-                std::mem::take(&mut retained.base_proj),
-                &retained,
-            ),
-            RecipeFigure::Faceted(faceted) => {
-                crate::owner::PyFacetedOwner::from_recipe(py, faceted, &retained)
-            }
-            figure => crate::owner::PyPlotOwner::from_recipe(py, figure, &retained),
-        }
+        restore_figure(py, figure, retained)
     }
 
     #[pyo3(signature=(bindings=None,*,cancel=None))]
@@ -819,7 +873,7 @@ impl PyRecipe {
 enum RetainMode {
     None,
     BaseOutput,
-    Pages,
+    Collection,
     Figure,
     Plan,
     Placements,
@@ -832,6 +886,27 @@ struct PlacementRootRetention {
     supplier: callbacks::CallbackRoots,
 }
 
+pub(crate) fn restore_figure(
+    py: Python<'_>,
+    figure: RecipeFigure,
+    mut retained: RetainedRoots,
+) -> PyResult<Py<PyAny>> {
+    match figure {
+        RecipeFigure::Theme(theme) => Ok(Py::new(py, PyTheme { native: *theme })?.into_any()),
+        RecipeFigure::Canvas(canvas) => crate::owner::PyCanvasOwner::from_recipe(
+            py,
+            canvas,
+            std::mem::take(&mut retained.plan_roots),
+            std::mem::take(&mut retained.base_proj),
+            &retained,
+        ),
+        RecipeFigure::Faceted(faceted) => {
+            crate::owner::PyFacetedOwner::from_recipe(py, faceted, &retained)
+        }
+        figure => crate::owner::PyPlotOwner::from_recipe(py, figure, &retained),
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct RetainedRoots {
     fixed_roots: callbacks::CallbackRoots,
@@ -841,10 +916,21 @@ pub(crate) struct RetainedRoots {
     supplier_roots: callbacks::CallbackRoots,
     supplier_cache: callbacks::ProjectionRootCache,
     placement_roots: Vec<PlacementRootRetention>,
-    page_roots: Vec<callbacks::CallbackRoots>,
+    item_roots: Vec<callbacks::CallbackRoots>,
 }
 
 impl RetainedRoots {
+    pub(crate) fn for_occurrence(
+        py: Python<'_>,
+        roots: callbacks::CallbackRoots,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            fixed_roots: callbacks::clone_roots(py, &roots)?,
+            supplier_roots: roots,
+            ..Self::default()
+        })
+    }
+
     pub(crate) fn has_component_roots(&self) -> bool {
         !self.supplier_roots.is_empty() || !self.fixed_roots.is_empty()
     }
@@ -1018,8 +1104,8 @@ fn resolve_binding_member<'py>(
 }
 
 // Expanded definitions retain occurrence paths. Store each supplier once
-// per occurrence so replacing one page can release its last callback.
-fn retain_page_pins(
+// per occurrence so replacing one occurrence can release its last callback.
+fn retain_item_pins(
     py: Python<'_>,
     groups: &mut Vec<callbacks::CallbackRoots>,
     non_proj: &callbacks::CallbackRoots,
@@ -1030,7 +1116,8 @@ fn retain_page_pins(
         .iter()
         .filter_map(|req| {
             req.role()
-                .strip_prefix("pages.items[")?
+                .strip_prefix("pages.items[")
+                .or_else(|| req.role().strip_prefix("frames.items["))?
                 .split_once(']')?
                 .0
                 .parse::<usize>()
@@ -1061,7 +1148,9 @@ fn retain_for_requirement(
     }
     match mode {
         RetainMode::None => {}
-        RetainMode::Pages => retain_page_pins(py, &mut retained.page_roots, non_proj, proj, reqs)?,
+        RetainMode::Collection => {
+            retain_item_pins(py, &mut retained.item_roots, non_proj, proj, reqs)?;
+        }
         RetainMode::BaseOutput => {
             if reqs.iter().any(is_base_projection_role) {
                 extend_cloned_roots(py, &mut retained.base_proj, proj)?;

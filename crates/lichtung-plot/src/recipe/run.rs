@@ -10,7 +10,7 @@ use toml_edit::{Item, TableLike, Value};
 use crate::{
     layout::LayoutReport,
     operation::{self, OperationOptions},
-    output::{save_inner, Format},
+    output::{save_inner, ArchiveOptions, Format, FrameFormat, Publication},
     Output, Result,
 };
 
@@ -24,7 +24,7 @@ use super::{
 mod target;
 pub use target::LayoutTarget;
 
-/// The implemented execution actions for a static recipe.
+/// The implemented execution actions for a recipe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RunAction {
@@ -32,11 +32,13 @@ pub enum RunAction {
     Image,
     /// Publish the whole ordered page collection.
     Pages,
+    /// Publish one finite sequence, preserving its frame durations.
+    Animation,
     /// Prepare the editable native base's actual layout.
     Layout,
 }
 
-choice!(RunAction {Image=>"image",Pages=>"pages",Layout=>"layout"});
+choice!(RunAction {Image=>"image",Pages=>"pages",Animation=>"animation",Layout=>"layout"});
 
 impl std::str::FromStr for RunAction {
     type Err = crate::Error;
@@ -120,6 +122,20 @@ pub enum OutputDeclaration {
         /// Document encoder and its settings.
         format: Format,
     },
+    /// An ordered ZIP of the independent pages.
+    Archive {
+        /// Local destination.
+        path: PathBuf,
+        /// Image encoder for each occurrence.
+        options: ArchiveOptions,
+    },
+    /// One complete finite frame collection.
+    Animation {
+        /// Local destination.
+        path: PathBuf,
+        /// Timed image, movie, offline player or archive.
+        format: FrameFormat,
+    },
     /// Native layout, optionally written as JSON.
     Layout {
         /// Local report destination, or no file.
@@ -146,6 +162,22 @@ impl OutputDeclaration {
         }
     }
 
+    /// Declare a ZIP for the complete ordered page collection.
+    pub fn archive(path: impl Into<PathBuf>, options: ArchiveOptions) -> Self {
+        Self::Archive {
+            path: path.into(),
+            options,
+        }
+    }
+
+    /// Declare the animation action with its selected device.
+    pub fn animation(path: impl Into<PathBuf>, format: impl Into<FrameFormat>) -> Self {
+        Self::Animation {
+            path: path.into(),
+            format: format.into(),
+        }
+    }
+
     /// Address one occurrence for native layout.
     pub fn layout_at(path: Option<PathBuf>, target: LayoutTarget) -> Self {
         Self::Layout {
@@ -167,6 +199,8 @@ struct Settings<'a> {
     pages: Option<PathBuf>,
     layout_target: Option<LayoutTarget>,
     pages_options: Option<&'a Item>,
+    animation: Option<PathBuf>,
+    animation_options: Option<&'a Item>,
     layout: Option<PathBuf>,
     image_options: Option<&'a Item>,
 }
@@ -202,7 +236,15 @@ const OUTPUT_FIELDS: &[grammar::Field] = &[
         |_| serde_json::json!({"type":"string","minLength":1}),
     ),
     grammar::optional::<LayoutTarget>("layout_target"),
-    grammar::custom("pages_options", false, Format::pages_schema),
+    grammar::custom(
+        "animation",
+        false,
+        |_| serde_json::json!({"type":"string","minLength":1}),
+    ),
+    grammar::optional::<FrameFormat>("animation_options"),
+    grammar::custom("pages_options", false, |ctx| {
+        grammar::any_of([Format::pages_schema(ctx), ArchiveOptions::schema(ctx)])
+    }),
     grammar::optional::<Format>("image_options"),
 ];
 pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
@@ -228,6 +270,8 @@ impl<'a> Settings<'a> {
                 .map(|item| LayoutTarget::decode(item, None))
                 .transpose()?,
             pages_options: fields.get("pages_options"),
+            animation: path_field(fields, "animation")?,
+            animation_options: fields.get("animation_options"),
             image_options: fields.get("image_options"),
         };
         if let Some(options) = settings.image_options {
@@ -239,12 +283,17 @@ impl<'a> Settings<'a> {
                 .map_err(|error| error.with_prefix("image_options"))?;
         }
         if let Some(options) = settings.pages_options {
-            let inferred = settings
-                .pages
-                .as_ref()
-                .and_then(|path| Format::from_path(path).ok());
-            let _ = Format::decode_pages(options, inferred)
+            settings
+                .page_options(options, None)
                 .map_err(|e| e.with_prefix("pages_options"))?;
+        }
+        if let Some(options) = settings.animation_options {
+            let inferred = settings
+                .animation
+                .as_ref()
+                .and_then(|path| FrameFormat::from_path(path).ok());
+            let _ = FrameFormat::decode(options, inferred)
+                .map_err(|e| e.with_prefix("animation_options"))?;
         }
         Ok(settings)
     }
@@ -261,6 +310,7 @@ impl<'a> Settings<'a> {
         let path = match action {
             RunAction::Image => &self.image,
             RunAction::Pages => &self.pages,
+            RunAction::Animation => &self.animation,
             RunAction::Layout => &self.layout,
         };
         path.as_ref()
@@ -268,40 +318,92 @@ impl<'a> Settings<'a> {
             .transpose()
     }
 
-    fn format(&self, destination: &Path, action: RunAction) -> Result<Format> {
-        let (declared, options, key) = match action {
-            RunAction::Image => (&self.image, self.image_options, "image_options"),
-            RunAction::Pages => (&self.pages, self.pages_options, "pages_options"),
-            RunAction::Layout => unreachable!("layout uses no image device"),
-        };
-        // A destination override does not replace a declared encoder.
-        let inferred = declared
+    fn image_format(&self, destination: &Path) -> Result<Format> {
+        let inferred = self
+            .image
             .as_ref()
             .and_then(|path| Format::from_path(path).ok())
             .or_else(|| Format::from_path(destination).ok());
-        if let Some(options) = options {
-            if options.get("device").is_none() && inferred.is_none() {
-                return Err(invalid(format!(
-                    "{key} requires an explicit device or a supported filename extension"
-                )));
-            }
-            return if action == RunAction::Pages {
-                Format::decode_pages(options, inferred)
-            } else {
-                Format::decode(options, inferred)
-            }
-            .map_err(|e| e.with_prefix(key));
-        }
-        let format = inferred.ok_or_else(|| {
-            invalid(format!(
-                "{key} requires an explicit device or a supported filename extension"
-            ))
-        })?;
-        if action == RunAction::Pages {
-            format.validate_pages()?;
-        }
-        Ok(format)
+        resolve_device("image_options", self.image_options, inferred)
     }
+
+    fn frame_format(&self, destination: &Path) -> Result<FrameFormat> {
+        let inferred = self
+            .animation
+            .as_ref()
+            .and_then(|path| FrameFormat::from_path(path).ok())
+            .or_else(|| FrameFormat::from_path(destination).ok());
+        resolve_device("animation_options", self.animation_options, inferred)
+    }
+
+    fn page_options(
+        &self,
+        item: &Item,
+        destination: Option<&Path>,
+    ) -> Result<Publication<'static>> {
+        let mut paths = self.pages.as_deref().into_iter().chain(destination);
+        let inferred = paths.find_map(|path| {
+            if is_zip(path) {
+                Some(Publication::Archive(ArchiveOptions::default()))
+            } else {
+                Format::from_path(path).ok().map(Publication::Format)
+            }
+        });
+        let device = item.get("device");
+        if device.is_some_and(|v| v.as_str() == Some("zip"))
+            || (device.is_none() && matches!(inferred, Some(Publication::Archive(_))))
+            || (device.is_none() && inferred.is_none() && item.get("image").is_some())
+        {
+            return ArchiveOptions::decode(item, None).map(Publication::Archive);
+        }
+        let default = match inferred {
+            Some(Publication::Format(f)) => Some(f),
+            _ => None,
+        };
+        Format::decode_pages(item, default).map(Publication::Format)
+    }
+
+    fn page_format(&self, destination: &Path) -> Result<Publication<'static>> {
+        let item;
+        let options = if let Some(options) = self.pages_options {
+            options
+        } else {
+            item = Item::Table(toml_edit::Table::new());
+            &item
+        };
+        let declared = self.pages.as_deref();
+        if options.get("device").is_none()
+            && !declared
+                .into_iter()
+                .chain([destination])
+                .any(|path| is_zip(path) || Format::from_path(path).is_ok())
+        {
+            return Err(invalid(
+                "pages_options requires an explicit device or a supported filename extension",
+            ));
+        }
+        self.page_options(options, Some(destination))
+            .map_err(|e| e.with_prefix("pages_options"))
+    }
+}
+
+fn is_zip(path: &Path) -> bool {
+    crate::output::value::has_suffix(path, &[".zip"])
+}
+
+fn resolve_device<T: Codec>(key: &str, options: Option<&Item>, inferred: Option<T>) -> Result<T> {
+    let missing = || {
+        invalid(format!(
+            "{key} requires an explicit device or a supported filename extension"
+        ))
+    };
+    let Some(options) = options else {
+        return inferred.ok_or_else(missing);
+    };
+    if options.get("device").is_none() && inferred.is_none() {
+        return Err(missing());
+    }
+    T::decode(options, inferred).map_err(|e| e.with_prefix(key))
 }
 
 pub(super) fn validate_output(item: Option<&Item>) -> Result<()> {
@@ -314,7 +416,7 @@ pub(super) fn rebase_output(item: &mut Item, base: &Path) -> Result<()> {
     let fields = item
         .as_table_like_mut()
         .ok_or_else(|| invalid("output must be a table"))?;
-    for name in ["image", "pages", "layout"] {
+    for name in ["image", "pages", "animation", "layout"] {
         if let Some(path) = fields.get_mut(name) {
             let rebased = source::rebase(
                 Path::new(path.as_str().expect("validated destination")),
@@ -365,6 +467,18 @@ impl Recipe {
                 fields.insert("pages_options", Item::Value(format.encode()));
                 RunAction::Pages
             }
+            OutputDeclaration::Archive { path, options } => {
+                options.validate()?;
+                fields.insert("pages", declared_path(&path, &directory)?);
+                fields.insert("pages_options", Item::Value(options.encode()));
+                RunAction::Pages
+            }
+            OutputDeclaration::Animation { path, format } => {
+                format.preflight()?;
+                fields.insert("animation", declared_path(&path, &directory)?);
+                fields.insert("animation_options", Item::Value(format.encode()));
+                RunAction::Animation
+            }
             OutputDeclaration::Layout { path, target } => {
                 if let Some(target) = target {
                     fields.insert("layout_target", target.declaration()?);
@@ -405,7 +519,9 @@ impl Recipe {
     fn run_inner(&self, options: RunOptions<'_>) -> Result<RunResult> {
         let settings = Settings::read(self.document.get("output"))?;
         let action = options.action.or(settings.action).ok_or_else(|| {
-            invalid("recipe execution requires an explicit action (image, pages or layout)")
+            invalid(
+                "recipe execution requires an explicit action (image, pages, animation or layout)",
+            )
         })?;
         if action != RunAction::Layout && options.layout_target.is_some() {
             return Err(invalid("layout_target can only override a layout action"));
@@ -419,19 +535,27 @@ impl Recipe {
                     .layout_target
                     .as_ref()
                     .or(settings.layout_target.as_ref());
-                let selected = match (self.is_pages_document(), target) {
-                    (true, Some(LayoutTarget::Page(selector))) => {
-                        self.page_layout_source(bindings, selector)?
+                let report = match target {
+                    Some(LayoutTarget::Page(selector)) if self.is_pages_document() => {
+                        self.item_layout_report(bindings, selector)?
                     }
-                    (true, None) => {
+                    Some(LayoutTarget::Frame(selector)) if self.is_frames_document() => {
+                        self.item_layout_report(bindings, selector)?
+                    }
+                    _ if self.is_pages_document() => {
                         return Err(invalid("pages layout requires layout_target.page"))
                     }
-                    (false, Some(_)) => {
+                    _ if self.is_frames_document() => {
+                        return Err(invalid("frames layout requires layout_target.frame"))
+                    }
+                    Some(LayoutTarget::Page(_)) => {
                         return Err(invalid("layout_target.page requires a pages document"))
                     }
-                    (false, None) => self.layout_source(bindings)?,
+                    Some(LayoutTarget::Frame(_)) => {
+                        return Err(invalid("layout_target.frame requires a frames document"))
+                    }
+                    None => self.layout_source(bindings)?.recipe_layout_report()?,
                 };
-                let report = selected.recipe_layout_report()?;
                 if destination.is_some() || options.layout_writer.is_some() {
                     operation::phase(crate::errors::OperationPhase::Write)?;
                     let mut json = report.to_json()?;
@@ -450,18 +574,32 @@ impl Recipe {
                 }
                 let destination = destination
                     .ok_or_else(|| invalid("pages action requires an output destination"))?;
-                let format = settings.format(&destination, action)?;
+                let format = settings.page_format(&destination)?;
                 self.pages_inner(bindings)?
-                    .save_document(&destination, format.into())?;
+                    .save_document(&destination, format)?;
+                Ok(RunResult::Written)
+            }
+            RunAction::Animation => {
+                if !self.is_frames_document() {
+                    return Err(invalid("animation action requires a frames document"));
+                }
+                let destination = destination
+                    .ok_or_else(|| invalid("animation action requires an output destination"))?;
+                let format = settings.frame_format(&destination)?;
+                self.frames_inner(bindings)?
+                    .save_frames(&destination, &format)?;
                 Ok(RunResult::Written)
             }
             RunAction::Image => {
+                if self.is_frames_document() {
+                    return Err(invalid("a frames document requires the animation action"));
+                }
                 if self.is_pages_document() {
                     return Err(invalid("a pages document requires the pages action"));
                 }
                 let destination = destination
                     .ok_or_else(|| invalid("image action requires an output destination"))?;
-                let format = settings.format(&destination, action)?;
+                let format = settings.image_format(&destination)?;
                 let output = if self.document.get("base").is_some() {
                     let composite = self.composition_inner(bindings)?.compose_inner()?;
                     save_inner(&composite, &destination, &format)?

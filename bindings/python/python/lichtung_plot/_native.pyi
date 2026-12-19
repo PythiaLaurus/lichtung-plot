@@ -550,6 +550,8 @@ class Diagnostic:
 class ErrorContext:
     def __new__(cls, _unavailable: NoReturn, /) -> ErrorContext: ...
     @property
+    def frame(self) -> int | None: ...
+    @property
     def operation(self) -> OperationPhase | None: ...
     @property
     def panel(self) -> PanelPath | None: ...
@@ -3343,6 +3345,8 @@ class LayoutTarget:
     def __new__(cls, _unavailable: NoReturn, /) -> LayoutTarget: ...
     @staticmethod
     def page(selector: str | int) -> LayoutTarget: ...
+    @staticmethod
+    def frame(selector: str | int) -> LayoutTarget: ...
 
 @final
 class Recipe:
@@ -3360,16 +3364,527 @@ class Recipe:
     def write(self, path: _Path, *, cancel: CancelToken | None = None) -> None: ...
     def theme(self) -> Theme: ...
     def style(self, *, owner: PanelPath | str | tuple[int, int] | None = None, cancel: CancelToken | None = None) -> Recipe: ...
-    def build(self, bindings: Mapping[str, object] | None = None, *, cancel: CancelToken | None = None) -> Theme | _Plot | _Canvas | _Faceted | CompositionPlan | Pages: ...
+    def build(self, bindings: Mapping[str, object] | None = None, *, cancel: CancelToken | None = None) -> Theme | _Plot | _Canvas | _Faceted | CompositionPlan | Pages | Frames: ...
     def composition(self, bindings: Mapping[str, object] | None = None, *, cancel: CancelToken | None = None) -> CompositionPlan: ...
     def placements(self, bindings: Mapping[str, object] | None = None, *, cancel: CancelToken | None = None) -> list[Placement]: ...
     def check(self, bindings: Mapping[str, object] | None = None, *, cancel: CancelToken | None = None) -> None: ...
     def run(
         self, *, bindings: Mapping[str, object] | None = None,
-        action: Literal["image", "pages", "layout"] | None = None, output: _Path | None = None,
+        action: Literal["image", "pages", "animation", "layout"] | None = None, output: _Path | None = None,
         cancel: CancelToken | None = None,
         layout_target: LayoutTarget | None = None,
     ) -> Output | LayoutReport | None: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path,
+        device: Literal["apng"] | None = None,
+        loop_count: int = 1, compression: PngCompression | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False,
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path,
+        device: Literal["gif"] | None = None,
+        loop_count: int = 1,
+        palette: Literal["auto", "exact"] | Iterable[OpaqueColor | Color] | None = None,
+        dither: Literal["none", "floyd_steinberg"] | None = None, comment: str | None = None,
+        threshold: None = None, matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False,
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path,
+        device: Literal["gif"] | None = None,
+        loop_count: int = 1,
+        palette: Literal["auto", "exact"] | Iterable[OpaqueColor | Color] | None = None,
+        dither: Literal["none", "floyd_steinberg"] | None = None, comment: str | None = None,
+        threshold: float | None = None, matte: None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False,
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path,
+        device: Literal["webp"] | None = None,
+        loop_count: int = 1, lossless: Literal[False] = False, quality: int | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False,
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path,
+        device: Literal["webp"] | None = None,
+        loop_count: int = 1, lossless: bool = False, quality: None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False,
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path,
+        device: Literal["avif"] | None = None,
+        loop_count: int = 1, lossless: Literal[False] = False, quality: int | None = None,
+        chroma: Literal["444", "422", "420", "400"] | None = None, full_range: bool = True,
+        speed: int | None = None, alpha: bool = True, pasp: tuple[int, int] | None = None,
+        icc: bytes | None = None, exif: bytes | None = None, xmp: str | None = None,
+        dpi: float | None = None, matte: OpaqueColor | Color | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path,
+        device: Literal["avif"] | None = None,
+        loop_count: int = 1, lossless: bool = False, quality: None = None,
+        chroma: Literal["444"] | None = None, full_range: Literal[True] = True,
+        speed: int | None = None, alpha: bool = True, pasp: tuple[int, int] | None = None,
+        icc: bytes | None = None, exif: bytes | None = None, xmp: str | None = None,
+        dpi: float | None = None, matte: OpaqueColor | Color | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path,
+        device: Literal["mp4"] | None = None,
+        codec: Literal["h264"] = "h264", matte: OpaqueColor | Color | None = None,
+        fps: int | None = None, sizing: Literal["source"] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path,
+        device: Literal["webm"] | None = None,
+        codec: Literal["vp9"] = "vp9", crf: int | None = None, alpha: None = None,
+        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        sizing: Literal["source"] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path,
+        device: Literal["webm"] | None = None,
+        codec: Literal["vp9"] = "vp9", crf: int | None = None, alpha: Literal["preserve"],
+        matte: None = None, fps: int | None = None, sizing: Literal["source"] | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False,
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path,
+        device: Literal["mkv"] | None = None,
+        codec: Literal["ffv1"] = "ffv1", pixel_format: Literal["bgra8"] = "bgra8",
+        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        sizing: Literal["source"] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path,
+        device: Literal["mov"] | None = None,
+        codec: Literal["prores"] = "prores",
+        profile: Literal["prores_422_hq", "prores_4444"] = "prores_422_hq", alpha: None = None,
+        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        sizing: Literal["source"] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path,
+        device: Literal["mov"] | None = None,
+        codec: Literal["prores"] = "prores", profile: Literal["prores_4444"],
+        alpha: Literal["preserve"], matte: None = None, fps: int | None = None,
+        sizing: Literal["source"] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path,
+        device: Literal["html"] | None = None,
+        playback: Literal["frames"] = "frames", loop_count: int = 1, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False,
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path,
+        device: Literal["html"] | None = None,
+        playback: Literal["video"], video: Literal["webm", "mp4"], loop_count: int = 1,
+        dpi: float | None = None, matte: OpaqueColor | Color | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['html'], graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['svg'], preserve_text: bool | None = None,
+        emit_element_ids: bool | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['svgz'], preserve_text: bool | None = None,
+        emit_element_ids: bool | None = None, compression_level: int | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None,
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['rgba'], width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['emf'],
+        text: Literal['outline'] | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['wmf'],
+        text: Literal['outline'] | None = None, units_per_inch: int = 1440,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None,
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['pictex'],
+        mode: Literal['pure', 'color_package'] | None = None,
+        text: Literal['document'] | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['pict'], graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['pgf', 'pgf_bundle'],
+        text: Literal['outline', 'document'] | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['ps', 'eps'],
+        text: Literal['outline', 'embedded'] | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['pdf'],
+        text: Literal['outline', 'embedded'] | None = None,
+        metadata: DocumentMetadata | None = None, tagged: bool | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None,
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['png'] = "png", dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        compression: PngCompression | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['avif'], quality: int | None = None,
+        lossless: bool = False, speed: int | None = None,
+        chroma: Literal['444', '422', '420', '400'] | None = None, full_range: bool = True,
+        pasp: tuple[int, int] | None = None, exif: bytes | None = None, xmp: str | None = None,
+        dpi: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False,
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['jp2'], lossless: bool | None = None,
+        ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False,
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['gif'],
+        palette: Literal['auto', 'exact'] | Iterable[OpaqueColor | Color] | None = None,
+        dither: Literal['none', 'floyd_steinberg'] | None = None, threshold: float | None = None,
+        comment: str | None = None, matte: OpaqueColor | Color | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['jpeg'], quality: int | None = None,
+        matte: OpaqueColor | Color | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['webp'], lossless: bool = False,
+        quality: int | None = None, dpi: float | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False,
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['tiff'],
+        compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['bmp'], dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        bit_depth: Literal[24, 32] | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['ppm'], width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        encoding: Literal['p3', 'p6'] | None = None, maxval: int | None = None,
+        transfer: Literal['bt709', 'srgb'] | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['psd'],
+        layers: Literal['merged', 'native'] = 'merged', dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        compression: Literal['none', 'rle'] | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['sgi'], width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        compression: Literal['none', 'rle'] | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['html'], graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['svg'], preserve_text: bool | None = None,
+        emit_element_ids: bool | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['svgz'], preserve_text: bool | None = None,
+        emit_element_ids: bool | None = None, compression_level: int | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None,
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['rgba'], width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['emf'],
+        text: Literal['outline'] | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['wmf'],
+        text: Literal['outline'] | None = None, units_per_inch: int = 1440,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None,
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['pictex'],
+        mode: Literal['pure', 'color_package'] | None = None,
+        text: Literal['document'] | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['pict'], graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['pgf', 'pgf_bundle'],
+        text: Literal['outline', 'document'] | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['ps', 'eps'],
+        text: Literal['outline', 'embedded'] | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['pdf'],
+        text: Literal['outline', 'embedded'] | None = None,
+        metadata: DocumentMetadata | None = None, tagged: bool | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None,
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['png'] = "png", dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        compression: PngCompression | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['avif'], quality: int | None = None,
+        lossless: bool = False, speed: int | None = None,
+        chroma: Literal['444', '422', '420', '400'] | None = None, full_range: bool = True,
+        pasp: tuple[int, int] | None = None, exif: bytes | None = None, xmp: str | None = None,
+        dpi: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False,
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['jp2'], lossless: bool | None = None,
+        ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False,
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['gif'],
+        palette: Literal['auto', 'exact'] | Iterable[OpaqueColor | Color] | None = None,
+        dither: Literal['none', 'floyd_steinberg'] | None = None, threshold: float | None = None,
+        comment: str | None = None, matte: OpaqueColor | Color | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['jpeg'], quality: int | None = None,
+        matte: OpaqueColor | Color | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['webp'], lossless: bool = False,
+        quality: int | None = None, dpi: float | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False,
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['tiff'],
+        compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['bmp'], dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        bit_depth: Literal[24, 32] | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['ppm'], width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        encoding: Literal['p3', 'p6'] | None = None, maxval: int | None = None,
+        transfer: Literal['bt709', 'srgb'] | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['psd'],
+        layers: Literal['merged', 'native'] = 'merged', dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        compression: Literal['none', 'rle'] | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None,
+
+    ) -> Recipe: ...
+    @overload
+    def set_output(
+        self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['sgi'], width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        compression: Literal['none', 'rle'] | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None,
+
+    ) -> Recipe: ...
     @overload
     def set_output(
         self, *, action: Literal["image"], output: _Path,
@@ -8149,6 +8664,1532 @@ class PageSnapshot:
     @property
     def name(self) -> str | None: ...
     def render(self, *, cancel: CancelToken | None = None) -> Output: ...
+
+_FrameFigure = _Plot | _Canvas | _Faceted
+_FrameSource = _FrameFigure | Output | Composite | PageSnapshot
+_FrameDuration = int | float | Duration
+
+@final
+class TimedOutput:
+    def __new__(cls, output: Output, duration: _FrameDuration) -> TimedOutput: ...
+    @property
+    def name(self) -> str | None: ...
+    @property
+    def output(self) -> Output: ...
+    @property
+    def duration(self) -> float: ...
+    @property
+    def duration_ns(self) -> int: ...
+
+@final
+class ConfiguredFrame:
+    def __new__(cls, _unavailable: NoReturn, /) -> ConfiguredFrame: ...
+    @property
+    def name(self) -> str | None: ...
+    @property
+    def figure(self) -> _FrameFigure: ...
+    @property
+    def duration(self) -> float: ...
+    @property
+    def duration_ns(self) -> int: ...
+
+@final
+class Frames:
+    def __new__(cls, frames: Iterable[tuple[_FrameSource, _FrameDuration] | TimedOutput | ConfiguredFrame], /) -> Frames: ...
+    def __len__(self) -> int: ...
+    def frame(self, selector: str | int) -> TimedOutput | ConfiguredFrame: ...
+    @overload
+    def push(self, figure: TimedOutput | ConfiguredFrame, *, name: str | None = None) -> Frames: ...
+    @overload
+    def push(self, figure: _FrameSource, duration: _FrameDuration, *, name: str | None = None) -> Frames: ...
+    @overload
+    def replace(self, selector: str | int, figure: TimedOutput | ConfiguredFrame) -> Frames: ...
+    @overload
+    def replace(self, selector: str | int, figure: _FrameSource, *, duration: _FrameDuration | None = None) -> Frames: ...
+    def domains(self, policy: Literal["shared", "per_frame"]) -> Frames: ...
+    def layout(self, policy: Literal["fixed", "per_frame"]) -> Frames: ...
+    def render(self, *, cancel: CancelToken | None = None) -> tuple[TimedOutput, ...]: ...
+    def get_recipe(self, *, cancel: CancelToken | None = None) -> Recipe: ...
+    def recipe(self, path: _Path, *, cancel: CancelToken | None = None) -> Recipe: ...
+    def apng(
+        self, path: _Path, *,
+        loop_count: int = 1, compression: PngCompression | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def gif(
+        self, path: _Path, *,
+        loop_count: int = 1,
+        palette: Literal["auto", "exact"] | Iterable[OpaqueColor | Color] | None = None,
+        dither: Literal["none", "floyd_steinberg"] | None = None, comment: str | None = None,
+        threshold: None = None, matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def gif(
+        self, path: _Path, *,
+        loop_count: int = 1,
+        palette: Literal["auto", "exact"] | Iterable[OpaqueColor | Color] | None = None,
+        dither: Literal["none", "floyd_steinberg"] | None = None, comment: str | None = None,
+        threshold: float | None = None, matte: None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def webp(
+        self, path: _Path, *,
+        loop_count: int = 1, lossless: Literal[False] = False, quality: int | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def webp(
+        self, path: _Path, *,
+        loop_count: int = 1, lossless: bool = False, quality: None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def avif(
+        self, path: _Path, *,
+        loop_count: int = 1, lossless: Literal[False] = False, quality: int | None = None,
+        chroma: Literal["444", "422", "420", "400"] | None = None, full_range: bool = True,
+        speed: int | None = None, alpha: bool = True, pasp: tuple[int, int] | None = None,
+        icc: bytes | None = None, exif: bytes | None = None, xmp: str | None = None,
+        dpi: float | None = None, matte: OpaqueColor | Color | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def avif(
+        self, path: _Path, *,
+        loop_count: int = 1, lossless: bool = False, quality: None = None,
+        chroma: Literal["444"] | None = None, full_range: Literal[True] = True,
+        speed: int | None = None, alpha: bool = True, pasp: tuple[int, int] | None = None,
+        icc: bytes | None = None, exif: bytes | None = None, xmp: str | None = None,
+        dpi: float | None = None, matte: OpaqueColor | Color | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    def mp4(
+        self, path: _Path, *,
+        codec: Literal["h264"] = "h264", matte: OpaqueColor | Color | None = None,
+        fps: int | None = None, sizing: Literal["source"] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def webm(
+        self, path: _Path, *,
+        codec: Literal["vp9"] = "vp9", crf: int | None = None, alpha: None = None,
+        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        sizing: Literal["source"] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def webm(
+        self, path: _Path, *,
+        codec: Literal["vp9"] = "vp9", crf: int | None = None, alpha: Literal["preserve"],
+        matte: None = None, fps: int | None = None, sizing: Literal["source"] | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    def mkv(
+        self, path: _Path, *,
+        codec: Literal["ffv1"] = "ffv1", pixel_format: Literal["bgra8"] = "bgra8",
+        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        sizing: Literal["source"] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def mov(
+        self, path: _Path, *,
+        codec: Literal["prores"] = "prores",
+        profile: Literal["prores_422_hq", "prores_4444"] = "prores_422_hq", alpha: None = None,
+        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        sizing: Literal["source"] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def mov(
+        self, path: _Path, *,
+        codec: Literal["prores"] = "prores", profile: Literal["prores_4444"],
+        alpha: Literal["preserve"], matte: None = None, fps: int | None = None,
+        sizing: Literal["source"] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def html(
+        self, path: _Path, *,
+        playback: Literal["frames"] = "frames", loop_count: int = 1, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def html(
+        self, path: _Path, *,
+        playback: Literal["video"], video: Literal["webm", "mp4"], loop_count: int = 1,
+        dpi: float | None = None, matte: OpaqueColor | Color | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def encode(
+        self, format: Literal["zip"], *, image: Literal['html'], graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["zip"], *, image: Literal['svg'], preserve_text: bool | None = None,
+        emit_element_ids: bool | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["zip"], *, image: Literal['svgz'], preserve_text: bool | None = None,
+        emit_element_ids: bool | None = None, compression_level: int | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["zip"], *, image: Literal['rgba'], width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["zip"], *, image: Literal['emf'],
+        text: Literal['outline'] | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["zip"], *, image: Literal['wmf'],
+        text: Literal['outline'] | None = None, units_per_inch: int = 1440,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["zip"], *, image: Literal['pictex'],
+        mode: Literal['pure', 'color_package'] | None = None,
+        text: Literal['document'] | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["zip"], *, image: Literal['pict'], graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["zip"], *, image: Literal['pgf', 'pgf_bundle'],
+        text: Literal['outline', 'document'] | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["zip"], *, image: Literal['ps', 'eps'],
+        text: Literal['outline', 'embedded'] | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["zip"], *, image: Literal['pdf'],
+        text: Literal['outline', 'embedded'] | None = None,
+        metadata: DocumentMetadata | None = None, tagged: bool | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["zip"], *, image: Literal['png'] = "png", dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        compression: PngCompression | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["zip"], *, image: Literal['avif'], quality: int | None = None,
+        lossless: bool = False, speed: int | None = None,
+        chroma: Literal['444', '422', '420', '400'] | None = None, full_range: bool = True,
+        pasp: tuple[int, int] | None = None, exif: bytes | None = None, xmp: str | None = None,
+        dpi: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["zip"], *, image: Literal['jp2'], lossless: bool | None = None,
+        ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["zip"], *, image: Literal['gif'],
+        palette: Literal['auto', 'exact'] | Iterable[OpaqueColor | Color] | None = None,
+        dither: Literal['none', 'floyd_steinberg'] | None = None, threshold: float | None = None,
+        comment: str | None = None, matte: OpaqueColor | Color | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["zip"], *, image: Literal['jpeg'], quality: int | None = None,
+        matte: OpaqueColor | Color | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["zip"], *, image: Literal['webp'], lossless: bool = False,
+        quality: int | None = None, dpi: float | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["zip"], *, image: Literal['tiff'],
+        compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["zip"], *, image: Literal['bmp'], dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        bit_depth: Literal[24, 32] | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["zip"], *, image: Literal['ppm'], width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        encoding: Literal['p3', 'p6'] | None = None, maxval: int | None = None,
+        transfer: Literal['bt709', 'srgb'] | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["zip"], *, image: Literal['psd'],
+        layers: Literal['merged', 'native'] = 'merged', dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        compression: Literal['none', 'rle'] | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["zip"], *, image: Literal['sgi'], width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        compression: Literal['none', 'rle'] | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["apng"], *,
+        loop_count: int = 1, compression: PngCompression | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["gif"], *,
+        loop_count: int = 1,
+        palette: Literal["auto", "exact"] | Iterable[OpaqueColor | Color] | None = None,
+        dither: Literal["none", "floyd_steinberg"] | None = None, comment: str | None = None,
+        threshold: None = None, matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["gif"], *,
+        loop_count: int = 1,
+        palette: Literal["auto", "exact"] | Iterable[OpaqueColor | Color] | None = None,
+        dither: Literal["none", "floyd_steinberg"] | None = None, comment: str | None = None,
+        threshold: float | None = None, matte: None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["webp"], *,
+        loop_count: int = 1, lossless: Literal[False] = False, quality: int | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["webp"], *,
+        loop_count: int = 1, lossless: bool = False, quality: None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["avif"], *,
+        loop_count: int = 1, lossless: Literal[False] = False, quality: int | None = None,
+        chroma: Literal["444", "422", "420", "400"] | None = None, full_range: bool = True,
+        speed: int | None = None, alpha: bool = True, pasp: tuple[int, int] | None = None,
+        icc: bytes | None = None, exif: bytes | None = None, xmp: str | None = None,
+        dpi: float | None = None, matte: OpaqueColor | Color | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["avif"], *,
+        loop_count: int = 1, lossless: bool = False, quality: None = None,
+        chroma: Literal["444"] | None = None, full_range: Literal[True] = True,
+        speed: int | None = None, alpha: bool = True, pasp: tuple[int, int] | None = None,
+        icc: bytes | None = None, exif: bytes | None = None, xmp: str | None = None,
+        dpi: float | None = None, matte: OpaqueColor | Color | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["mp4"], *,
+        codec: Literal["h264"] = "h264", matte: OpaqueColor | Color | None = None,
+        fps: int | None = None, sizing: Literal["source"] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["webm"], *,
+        codec: Literal["vp9"] = "vp9", crf: int | None = None, alpha: None = None,
+        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        sizing: Literal["source"] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["webm"], *,
+        codec: Literal["vp9"] = "vp9", crf: int | None = None, alpha: Literal["preserve"],
+        matte: None = None, fps: int | None = None, sizing: Literal["source"] | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["mkv"], *,
+        codec: Literal["ffv1"] = "ffv1", pixel_format: Literal["bgra8"] = "bgra8",
+        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        sizing: Literal["source"] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["mov"], *,
+        codec: Literal["prores"] = "prores",
+        profile: Literal["prores_422_hq", "prores_4444"] = "prores_422_hq", alpha: None = None,
+        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        sizing: Literal["source"] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["mov"], *,
+        codec: Literal["prores"] = "prores", profile: Literal["prores_4444"],
+        alpha: Literal["preserve"], matte: None = None, fps: int | None = None,
+        sizing: Literal["source"] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["html"], *,
+        playback: Literal["frames"] = "frames", loop_count: int = 1, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["html"], *,
+        playback: Literal["video"], video: Literal["webm", "mp4"], loop_count: int = 1,
+        dpi: float | None = None, matte: OpaqueColor | Color | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['html'],
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['svg'],
+        preserve_text: bool | None = None, emit_element_ids: bool | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['svgz'],
+        preserve_text: bool | None = None, emit_element_ids: bool | None = None,
+        compression_level: int | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['rgba'],
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['emf'],
+        text: Literal['outline'] | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['wmf'],
+        text: Literal['outline'] | None = None, units_per_inch: int = 1440,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['pictex'],
+        mode: Literal['pure', 'color_package'] | None = None,
+        text: Literal['document'] | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['pict'],
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['pgf', 'pgf_bundle'],
+        text: Literal['outline', 'document'] | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['ps', 'eps'],
+        text: Literal['outline', 'embedded'] | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['pdf'],
+        text: Literal['outline', 'embedded'] | None = None,
+        metadata: DocumentMetadata | None = None, tagged: bool | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['png'] = "png",
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, compression: PngCompression | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['avif'],
+        quality: int | None = None, lossless: bool = False, speed: int | None = None,
+        chroma: Literal['444', '422', '420', '400'] | None = None, full_range: bool = True,
+        pasp: tuple[int, int] | None = None, exif: bytes | None = None, xmp: str | None = None,
+        dpi: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['jp2'],
+        lossless: bool | None = None, ratio: float | None = None, alpha: bool = True,
+        icc: bytes | None = None, matte: OpaqueColor | Color | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['gif'],
+        palette: Literal['auto', 'exact'] | Iterable[OpaqueColor | Color] | None = None,
+        dither: Literal['none', 'floyd_steinberg'] | None = None, threshold: float | None = None,
+        comment: str | None = None, matte: OpaqueColor | Color | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['jpeg'],
+        quality: int | None = None, matte: OpaqueColor | Color | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['webp'],
+        lossless: bool = False, quality: int | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['tiff'],
+        compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['bmp'],
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, bit_depth: Literal[24, 32] | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['ppm'],
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        encoding: Literal['p3', 'p6'] | None = None, maxval: int | None = None,
+        transfer: Literal['bt709', 'srgb'] | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['psd'],
+        layers: Literal['merged', 'native'] = 'merged', dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        compression: Literal['none', 'rle'] | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['sgi'],
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        compression: Literal['none', 'rle'] | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["apng"], *,
+        loop_count: int = 1, compression: PngCompression | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["gif"], *,
+        loop_count: int = 1,
+        palette: Literal["auto", "exact"] | Iterable[OpaqueColor | Color] | None = None,
+        dither: Literal["none", "floyd_steinberg"] | None = None, comment: str | None = None,
+        threshold: None = None, matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["gif"], *,
+        loop_count: int = 1,
+        palette: Literal["auto", "exact"] | Iterable[OpaqueColor | Color] | None = None,
+        dither: Literal["none", "floyd_steinberg"] | None = None, comment: str | None = None,
+        threshold: float | None = None, matte: None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["webp"], *,
+        loop_count: int = 1, lossless: Literal[False] = False, quality: int | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["webp"], *,
+        loop_count: int = 1, lossless: bool = False, quality: None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["avif"], *,
+        loop_count: int = 1, lossless: Literal[False] = False, quality: int | None = None,
+        chroma: Literal["444", "422", "420", "400"] | None = None, full_range: bool = True,
+        speed: int | None = None, alpha: bool = True, pasp: tuple[int, int] | None = None,
+        icc: bytes | None = None, exif: bytes | None = None, xmp: str | None = None,
+        dpi: float | None = None, matte: OpaqueColor | Color | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["avif"], *,
+        loop_count: int = 1, lossless: bool = False, quality: None = None,
+        chroma: Literal["444"] | None = None, full_range: Literal[True] = True,
+        speed: int | None = None, alpha: bool = True, pasp: tuple[int, int] | None = None,
+        icc: bytes | None = None, exif: bytes | None = None, xmp: str | None = None,
+        dpi: float | None = None, matte: OpaqueColor | Color | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["mp4"], *,
+        codec: Literal["h264"] = "h264", matte: OpaqueColor | Color | None = None,
+        fps: int | None = None, sizing: Literal["source"] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["webm"], *,
+        codec: Literal["vp9"] = "vp9", crf: int | None = None, alpha: None = None,
+        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        sizing: Literal["source"] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["webm"], *,
+        codec: Literal["vp9"] = "vp9", crf: int | None = None, alpha: Literal["preserve"],
+        matte: None = None, fps: int | None = None, sizing: Literal["source"] | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["mkv"], *,
+        codec: Literal["ffv1"] = "ffv1", pixel_format: Literal["bgra8"] = "bgra8",
+        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        sizing: Literal["source"] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["mov"], *,
+        codec: Literal["prores"] = "prores",
+        profile: Literal["prores_422_hq", "prores_4444"] = "prores_422_hq", alpha: None = None,
+        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        sizing: Literal["source"] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["mov"], *,
+        codec: Literal["prores"] = "prores", profile: Literal["prores_4444"],
+        alpha: Literal["preserve"], matte: None = None, fps: int | None = None,
+        sizing: Literal["source"] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["html"], *,
+        playback: Literal["frames"] = "frames", loop_count: int = 1, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["html"], *,
+        playback: Literal["video"], video: Literal["webm", "mp4"], loop_count: int = 1,
+        dpi: float | None = None, matte: OpaqueColor | Color | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["zip"], *, image: Literal['html'],
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["zip"], *, image: Literal['svg'],
+        preserve_text: bool | None = None, emit_element_ids: bool | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["zip"], *, image: Literal['svgz'],
+        preserve_text: bool | None = None, emit_element_ids: bool | None = None,
+        compression_level: int | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["zip"], *, image: Literal['rgba'],
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["zip"], *, image: Literal['emf'],
+        text: Literal['outline'] | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["zip"], *, image: Literal['wmf'],
+        text: Literal['outline'] | None = None, units_per_inch: int = 1440,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["zip"], *, image: Literal['pictex'],
+        mode: Literal['pure', 'color_package'] | None = None,
+        text: Literal['document'] | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["zip"], *, image: Literal['pict'],
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["zip"], *, image: Literal['pgf', 'pgf_bundle'],
+        text: Literal['outline', 'document'] | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["zip"], *, image: Literal['ps', 'eps'],
+        text: Literal['outline', 'embedded'] | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["zip"], *, image: Literal['pdf'],
+        text: Literal['outline', 'embedded'] | None = None,
+        metadata: DocumentMetadata | None = None, tagged: bool | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["zip"], *, image: Literal['png'] = "png",
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, compression: PngCompression | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["zip"], *, image: Literal['avif'],
+        quality: int | None = None, lossless: bool = False, speed: int | None = None,
+        chroma: Literal['444', '422', '420', '400'] | None = None, full_range: bool = True,
+        pasp: tuple[int, int] | None = None, exif: bytes | None = None, xmp: str | None = None,
+        dpi: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["zip"], *, image: Literal['jp2'],
+        lossless: bool | None = None, ratio: float | None = None, alpha: bool = True,
+        icc: bytes | None = None, matte: OpaqueColor | Color | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["zip"], *, image: Literal['gif'],
+        palette: Literal['auto', 'exact'] | Iterable[OpaqueColor | Color] | None = None,
+        dither: Literal['none', 'floyd_steinberg'] | None = None, threshold: float | None = None,
+        comment: str | None = None, matte: OpaqueColor | Color | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["zip"], *, image: Literal['jpeg'],
+        quality: int | None = None, matte: OpaqueColor | Color | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["zip"], *, image: Literal['webp'],
+        lossless: bool = False, quality: int | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["zip"], *, image: Literal['tiff'],
+        compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["zip"], *, image: Literal['bmp'],
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, bit_depth: Literal[24, 32] | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["zip"], *, image: Literal['ppm'],
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        encoding: Literal['p3', 'p6'] | None = None, maxval: int | None = None,
+        transfer: Literal['bt709', 'srgb'] | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["zip"], *, image: Literal['psd'],
+        layers: Literal['merged', 'native'] = 'merged', dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        compression: Literal['none', 'rle'] | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["zip"], *, image: Literal['sgi'],
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        compression: Literal['none', 'rle'] | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["apng"], *,
+        loop_count: int = 1, compression: PngCompression | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["gif"], *,
+        loop_count: int = 1,
+        palette: Literal["auto", "exact"] | Iterable[OpaqueColor | Color] | None = None,
+        dither: Literal["none", "floyd_steinberg"] | None = None, comment: str | None = None,
+        threshold: None = None, matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["gif"], *,
+        loop_count: int = 1,
+        palette: Literal["auto", "exact"] | Iterable[OpaqueColor | Color] | None = None,
+        dither: Literal["none", "floyd_steinberg"] | None = None, comment: str | None = None,
+        threshold: float | None = None, matte: None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["webp"], *,
+        loop_count: int = 1, lossless: Literal[False] = False, quality: int | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["webp"], *,
+        loop_count: int = 1, lossless: bool = False, quality: None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["avif"], *,
+        loop_count: int = 1, lossless: Literal[False] = False, quality: int | None = None,
+        chroma: Literal["444", "422", "420", "400"] | None = None, full_range: bool = True,
+        speed: int | None = None, alpha: bool = True, pasp: tuple[int, int] | None = None,
+        icc: bytes | None = None, exif: bytes | None = None, xmp: str | None = None,
+        dpi: float | None = None, matte: OpaqueColor | Color | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["avif"], *,
+        loop_count: int = 1, lossless: bool = False, quality: None = None,
+        chroma: Literal["444"] | None = None, full_range: Literal[True] = True,
+        speed: int | None = None, alpha: bool = True, pasp: tuple[int, int] | None = None,
+        icc: bytes | None = None, exif: bytes | None = None, xmp: str | None = None,
+        dpi: float | None = None, matte: OpaqueColor | Color | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["mp4"], *,
+        codec: Literal["h264"] = "h264", matte: OpaqueColor | Color | None = None,
+        fps: int | None = None, sizing: Literal["source"] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["webm"], *,
+        codec: Literal["vp9"] = "vp9", crf: int | None = None, alpha: None = None,
+        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        sizing: Literal["source"] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["webm"], *,
+        codec: Literal["vp9"] = "vp9", crf: int | None = None, alpha: Literal["preserve"],
+        matte: None = None, fps: int | None = None, sizing: Literal["source"] | None = None,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["mkv"], *,
+        codec: Literal["ffv1"] = "ffv1", pixel_format: Literal["bgra8"] = "bgra8",
+        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        sizing: Literal["source"] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["mov"], *,
+        codec: Literal["prores"] = "prores",
+        profile: Literal["prores_422_hq", "prores_4444"] = "prores_422_hq", alpha: None = None,
+        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        sizing: Literal["source"] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["mov"], *,
+        codec: Literal["prores"] = "prores", profile: Literal["prores_4444"],
+        alpha: Literal["preserve"], matte: None = None, fps: int | None = None,
+        sizing: Literal["source"] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["html"], *,
+        playback: Literal["frames"] = "frames", loop_count: int = 1, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["html"], *,
+        playback: Literal["video"], video: Literal["webm", "mp4"], loop_count: int = 1,
+        dpi: float | None = None, matte: OpaqueColor | Color | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+
+    @overload
+    def archive(
+        self, path: _Path, *, format: Literal['html'], graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def archive(
+        self, path: _Path, *, format: Literal['svg'], preserve_text: bool | None = None,
+        emit_element_ids: bool | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def archive(
+        self, path: _Path, *, format: Literal['svgz'], preserve_text: bool | None = None,
+        emit_element_ids: bool | None = None, compression_level: int | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def archive(
+        self, path: _Path, *, format: Literal['rgba'], width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def archive(
+        self, path: _Path, *, format: Literal['emf'], text: Literal['outline'] | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def archive(
+        self, path: _Path, *, format: Literal['wmf'], text: Literal['outline'] | None = None,
+        units_per_inch: int = 1440, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def archive(
+        self, path: _Path, *, format: Literal['pictex'],
+        mode: Literal['pure', 'color_package'] | None = None,
+        text: Literal['document'] | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def archive(
+        self, path: _Path, *, format: Literal['pict'], graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def archive(
+        self, path: _Path, *, format: Literal['pgf', 'pgf_bundle'],
+        text: Literal['outline', 'document'] | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def archive(
+        self, path: _Path, *, format: Literal['ps', 'eps'],
+        text: Literal['outline', 'embedded'] | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def archive(
+        self, path: _Path, *, format: Literal['pdf'],
+        text: Literal['outline', 'embedded'] | None = None,
+        metadata: DocumentMetadata | None = None, tagged: bool | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def archive(
+        self, path: _Path, *, format: Literal['png'] = "png", dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        compression: PngCompression | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def archive(
+        self, path: _Path, *, format: Literal['avif'], quality: int | None = None,
+        lossless: bool = False, speed: int | None = None,
+        chroma: Literal['444', '422', '420', '400'] | None = None, full_range: bool = True,
+        pasp: tuple[int, int] | None = None, exif: bytes | None = None, xmp: str | None = None,
+        dpi: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def archive(
+        self, path: _Path, *, format: Literal['jp2'], lossless: bool | None = None,
+        ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def archive(
+        self, path: _Path, *, format: Literal['gif'],
+        palette: Literal['auto', 'exact'] | Iterable[OpaqueColor | Color] | None = None,
+        dither: Literal['none', 'floyd_steinberg'] | None = None, threshold: float | None = None,
+        comment: str | None = None, matte: OpaqueColor | Color | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def archive(
+        self, path: _Path, *, format: Literal['jpeg'], quality: int | None = None,
+        matte: OpaqueColor | Color | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def archive(
+        self, path: _Path, *, format: Literal['webp'], lossless: bool = False,
+        quality: int | None = None, dpi: float | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def archive(
+        self, path: _Path, *, format: Literal['tiff'],
+        compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def archive(
+        self, path: _Path, *, format: Literal['bmp'], dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        bit_depth: Literal[24, 32] | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def archive(
+        self, path: _Path, *, format: Literal['ppm'], width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        encoding: Literal['p3', 'p6'] | None = None, maxval: int | None = None,
+        transfer: Literal['bt709', 'srgb'] | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def archive(
+        self, path: _Path, *, format: Literal['psd'],
+        layers: Literal['merged', 'native'] = 'merged', dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        compression: Literal['none', 'rle'] | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def archive(
+        self, path: _Path, *, format: Literal['sgi'], width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        compression: Literal['none', 'rle'] | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_sequence(
+        self, paths: Iterable[_Path], format: Literal['html'], *, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_sequence(
+        self, paths: Iterable[_Path], format: Literal['svg'], *, preserve_text: bool | None = None,
+        emit_element_ids: bool | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_sequence(
+        self, paths: Iterable[_Path], format: Literal['svgz'], *, preserve_text: bool | None = None,
+        emit_element_ids: bool | None = None, compression_level: int | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_sequence(
+        self, paths: Iterable[_Path], format: Literal['rgba'], *, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_sequence(
+        self, paths: Iterable[_Path], format: Literal['emf'], *,
+        text: Literal['outline'] | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_sequence(
+        self, paths: Iterable[_Path], format: Literal['wmf'], *,
+        text: Literal['outline'] | None = None, units_per_inch: int = 1440,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_sequence(
+        self, paths: Iterable[_Path], format: Literal['pictex'], *,
+        mode: Literal['pure', 'color_package'] | None = None,
+        text: Literal['document'] | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_sequence(
+        self, paths: Iterable[_Path], format: Literal['pict'], *, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_sequence(
+        self, paths: Iterable[_Path], format: Literal['pgf', 'pgf_bundle'], *,
+        text: Literal['outline', 'document'] | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_sequence(
+        self, paths: Iterable[_Path], format: Literal['ps', 'eps'], *,
+        text: Literal['outline', 'embedded'] | None = None, graphics: Graphics | None = None,
+        raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_sequence(
+        self, paths: Iterable[_Path], format: Literal['pdf'], *,
+        text: Literal['outline', 'embedded'] | None = None,
+        metadata: DocumentMetadata | None = None, tagged: bool | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_sequence(
+        self, paths: Iterable[_Path], format: Literal['png'], *, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        compression: PngCompression | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_sequence(
+        self, paths: Iterable[_Path], format: Literal['avif'], *, quality: int | None = None,
+        lossless: bool = False, speed: int | None = None,
+        chroma: Literal['444', '422', '420', '400'] | None = None, full_range: bool = True,
+        pasp: tuple[int, int] | None = None, exif: bytes | None = None, xmp: str | None = None,
+        dpi: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_sequence(
+        self, paths: Iterable[_Path], format: Literal['jp2'], *, lossless: bool | None = None,
+        ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        matte: OpaqueColor | Color | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_sequence(
+        self, paths: Iterable[_Path], format: Literal['gif'], *,
+        palette: Literal['auto', 'exact'] | Iterable[OpaqueColor | Color] | None = None,
+        dither: Literal['none', 'floyd_steinberg'] | None = None, threshold: float | None = None,
+        comment: str | None = None, matte: OpaqueColor | Color | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_sequence(
+        self, paths: Iterable[_Path], format: Literal['jpeg'], *, quality: int | None = None,
+        matte: OpaqueColor | Color | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_sequence(
+        self, paths: Iterable[_Path], format: Literal['webp'], *, lossless: bool = False,
+        quality: int | None = None, dpi: float | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_sequence(
+        self, paths: Iterable[_Path], format: Literal['tiff'], *,
+        compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_sequence(
+        self, paths: Iterable[_Path], format: Literal['bmp'], *, dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        bit_depth: Literal[24, 32] | None = None, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_sequence(
+        self, paths: Iterable[_Path], format: Literal['ppm'], *, width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        encoding: Literal['p3', 'p6'] | None = None, maxval: int | None = None,
+        transfer: Literal['bt709', 'srgb'] | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_sequence(
+        self, paths: Iterable[_Path], format: Literal['psd'], *,
+        layers: Literal['merged', 'native'] = 'merged', dpi: float | None = None,
+        width: int | None = None, height: int | None = None, scale: float | None = None,
+        compression: Literal['none', 'rle'] | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
+    @overload
+    def write_sequence(
+        self, paths: Iterable[_Path], format: Literal['sgi'], *, width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        compression: Literal['none', 'rle'] | None = None, region: RegionInput = None,
+        pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None,
+        cancel: CancelToken | None = None,
+    ) -> None: ...
 
 @final
 class Pages:

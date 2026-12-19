@@ -13,7 +13,7 @@ use super::{
 };
 
 const RUN_HELP: &str = "\
-Usage: lichtung-plot run FILE [--action image|pages|layout] [-o PATH]
+Usage: lichtung-plot run FILE [--action image|pages|animation|layout] [-o PATH]
 
 Execute one explicit recipe action. The file's own action and corresponding
 destination are used when omitted here. Layout without a destination writes
