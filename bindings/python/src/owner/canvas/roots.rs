@@ -123,14 +123,14 @@ impl PanelStore {
         // Resolve only the keys this declaration can own. Scanning every
         // callback-bearing sibling here makes reading a whole plot quadratic.
         let slots = self.by_panel.get(reference.declaration().panel());
-        let keys = match reference.layer_slot() {
+        let slot = reference.layer_slot();
+        let primary = slot == Some(LayerSlot::Primary) && reference.role() == ElementRole::Layer;
+        let keys = match slot {
             None => match component {
-                Some(order) => [Some(Key::Component(order)), None, None, None],
-                None => [Some(Key::Direct), Some(Key::Projection), None, None],
+                Some(order) => [Some(Key::Component(order)), None, None],
+                None => [Some(Key::Direct), Some(Key::Projection), None],
             },
-            Some(LayerSlot::Primary) if reference.role() == ElementRole::Layer => {
-                Key::PRIMARY.map(Some)
-            }
+            Some(_) if primary => [None; 3],
             Some(slot) => [
                 Some(Key::PointColor(slot)),
                 Some(Key::Extra(slot)),
@@ -138,11 +138,11 @@ impl PanelStore {
                     LayerSlot::Added(id) => Some(Key::LayerExtra(id)),
                     _ => None,
                 },
-                None,
             ],
         };
         keys.into_iter()
             .flatten()
+            .chain(primary.then_some(Key::PRIMARY).into_iter().flatten())
             .filter_map(move |key| slots?.get(&key))
             .flat_map(|index| &self.entries[*index].roots)
     }

@@ -120,8 +120,8 @@ pub(crate) enum ElementRootSlot {
     PointColor(LayerSlot),
     LayerExtra(usize),
     Extra(LayerSlot),
-    PrimaryMarks,
-    PrimaryProjection,
+    PrimaryMark(usize),
+    PrimaryProjection(usize),
     PlacementSupplier,
     PanelBinding,
     CanvasLegend,
@@ -130,17 +130,32 @@ pub(crate) enum ElementRootSlot {
 }
 
 impl ElementRootSlot {
-    const PRIMARY: [Self; 4] = [
+    // Keep each primary callback in its own slot. A detached panel must
+    // restore the exact formatter or transform, even for shared holders.
+    const PRIMARY: [Self; 9] = [
         Self::PointColor(LayerSlot::Primary),
         Self::Extra(LayerSlot::Primary),
-        Self::PrimaryMarks,
-        Self::PrimaryProjection,
+        Self::PrimaryMark(CallbackSlot::ColorScale.index()),
+        Self::PrimaryMark(CallbackSlot::HeatmapValues.index()),
+        Self::PrimaryMark(CallbackSlot::EstimateLabels.index()),
+        Self::PrimaryMark(CallbackSlot::TotalFormat.index()),
+        Self::PrimaryProjection(CallbackSlot::XScale.index()),
+        Self::PrimaryProjection(CallbackSlot::YScale.index()),
+        Self::PrimaryProjection(CallbackSlot::Coordinates.index()),
     ];
+
+    fn fixed_index(self) -> Option<usize> {
+        match self {
+            Self::PointColor(LayerSlot::Primary) => Some(CallbackSlot::PointColor.index()),
+            Self::PrimaryMark(i) | Self::PrimaryProjection(i) => Some(i),
+            _ => None,
+        }
+    }
 
     fn is_projection(self) -> bool {
         matches!(
             self,
-            Self::PrimaryProjection
+            Self::PrimaryProjection(_)
                 | Self::Projection
                 | Self::PlacementSupplier
                 | Self::ComponentProjection(_)
@@ -199,7 +214,7 @@ enum CallbackSlot {
 }
 
 impl CallbackSlot {
-    fn index(&self) -> usize {
+    const fn index(&self) -> usize {
         match self {
             Self::XFormat => 0,
             Self::YFormat => 1,
@@ -228,7 +243,7 @@ impl CallbackSlot {
             | Self::ReplaceLayerExtra(_)
             | Self::AppendExtra
             | Self::AppendProjection => {
-                unreachable!("dynamic callback slots do not use fixed indices")
+                unreachable!() // Dynamic slots have no fixed index.
             }
         }
     }
@@ -1070,16 +1085,15 @@ impl PlotRoots {
         }
     }
 
-    fn capture_for_canvas(&self, py: Python<'_>) -> PyResult<RootCapture> {
+    fn take_canvas_roots(&mut self) -> PyResult<RootCapture> {
         let mut scoped = Vec::new();
-        self.root
-            .capture_scoped_at(py, &PanelPath::root(), &mut scoped)?;
-        for entry in &self.insets {
+        self.root.take_scoped_at(&PanelPath::root(), &mut scoped)?;
+        for entry in &mut self.insets {
             if entry.roots.is_empty() {
                 continue;
             }
             let panel = entry.key.materialize();
-            entry.roots.capture_scoped_at(py, &panel, &mut scoped)?;
+            entry.roots.take_scoped_at(&panel, &mut scoped)?;
         }
         Ok(RootCapture {
             bindings: Vec::new(),
@@ -1430,33 +1444,16 @@ impl PlotScopeRoots {
     // Match PlotDescription::primary_snapshot. A plot and its Canvas capture
     // must agree on ownership even when two slots use the same Python holder.
     fn fixed_groups(&self) -> impl Iterator<Item = (ElementRootSlot, &CallbackRoots)> {
-        use CallbackSlot as Slot;
         self.slots
             .iter()
             .enumerate()
             .filter(|(_, roots)| !roots.is_empty())
             .map(|(i, roots)| {
-                let key = if i == Slot::PointColor.index() {
-                    ElementRootSlot::PointColor(LayerSlot::Primary)
-                } else if [Slot::XScale, Slot::YScale, Slot::Coordinates]
-                    .iter()
-                    .any(|slot| slot.index() == i)
-                {
-                    ElementRootSlot::PrimaryProjection
-                } else if [
-                    Slot::ColorScale,
-                    Slot::HeatmapValues,
-                    Slot::EstimateLabels,
-                    Slot::TotalFormat,
-                ]
-                .iter()
-                .any(|slot| slot.index() == i)
-                {
-                    ElementRootSlot::PrimaryMarks
-                } else {
-                    ElementRootSlot::PlotRoots
-                };
-                (key, roots)
+                let slot = ElementRootSlot::PRIMARY
+                    .into_iter()
+                    .find(|slot| slot.fixed_index() == Some(i))
+                    .unwrap_or(ElementRootSlot::PlotRoots);
+                (slot, roots)
             })
     }
 
@@ -1500,22 +1497,6 @@ impl PlotScopeRoots {
             .chain(self.legend_content.iter())
     }
 
-    fn canvas_unscoped_iter(&self) -> impl Iterator<Item = &CallbackRoots> {
-        self.fixed_groups()
-            .filter_map(|(slot, roots)| (slot == ElementRootSlot::PlotRoots).then_some(roots))
-            .chain(self.matrix.values())
-            .chain(self.dynamic.values())
-            .chain(std::iter::once(&self.extra))
-            .chain(self.axis_groups(false))
-            .chain(
-                self.components
-                    .iter()
-                    .filter(|component| component.content().is_none())
-                    .flat_map(ComponentRoots::non_projection_root_groups),
-            )
-            .chain(self.legend_content.iter())
-    }
-
     fn push_capture(
         scoped: &mut Vec<(PanelPath, ElementRootSlot, CallbackRoots)>,
         panel: &PanelPath,
@@ -1532,108 +1513,52 @@ impl PlotScopeRoots {
         Ok(())
     }
 
-    fn capture_scoped_at(
-        &self,
-        py: Python<'_>,
+    // Transfer only independently addressable callbacks to the Canvas index.
+    // All other slots stay in the binding that owns this plot or inset.
+    fn take_scoped_at(
+        &mut self,
         panel: &PanelPath,
         scoped: &mut Vec<(PanelPath, ElementRootSlot, CallbackRoots)>,
     ) -> PyResult<()> {
-        // PanelStore indexes one entry per (panel, slot). Multiple axes or
-        // formats may contribute distinct edges to the same entry.
-        for key in [
-            ElementRootSlot::PointColor(LayerSlot::Primary),
-            ElementRootSlot::PrimaryMarks,
-            ElementRootSlot::PrimaryProjection,
-        ] {
-            let groups = || {
-                self.fixed_groups()
-                    .filter_map(|(slot, roots)| (slot == key).then_some(roots))
-            };
-            Self::push_capture(
-                scoped,
-                panel,
-                key,
-                Self::collect_iter(py, groups(), groups())?,
-            )?;
-        }
-        for (&slot_id, roots) in &self.layer_point_color {
-            if !roots.is_empty() {
-                Self::push_capture(
-                    scoped,
-                    panel,
-                    ElementRootSlot::PointColor(LayerSlot::Added(slot_id)),
-                    clone_roots(py, roots)?,
-                )?;
+        let mut push = |slot, roots| Self::push_capture(scoped, panel, slot, roots);
+        for key in ElementRootSlot::PRIMARY {
+            if let Some(i) = key.fixed_index() {
+                push(key, std::mem::take(&mut self.slots[i]))?;
             }
         }
-        for (&slot_id, roots) in &self.layer_extra {
-            if !roots.is_empty() {
-                Self::push_capture(
-                    scoped,
-                    panel,
-                    ElementRootSlot::LayerExtra(slot_id),
-                    clone_roots(py, roots)?,
-                )?;
-            }
+        for (id, roots) in self.layer_point_color.drain() {
+            push(ElementRootSlot::PointColor(LayerSlot::Added(id)), roots)?;
         }
-        for (order, component) in self.components.iter().enumerate() {
-            if let Some(pins) = component.content() {
-                Self::push_capture(
-                    scoped,
-                    panel,
-                    ElementRootSlot::Component(order),
-                    clone_roots(py, pins)?,
-                )?;
-            }
-            // The supplier belongs to the placement, never to a detached
-            // declaration, even when it shares a transform with the content.
-            let projection = match component {
-                ComponentRoots::Placement(pins) => {
-                    Self::push_capture(
-                        scoped,
-                        panel,
-                        ElementRootSlot::ComponentSupplier(order),
-                        clone_roots(py, &pins.supplier_projection_roots)?,
-                    )?;
-                    &pins.projection_roots
+        for (id, roots) in self.layer_extra.drain() {
+            push(ElementRootSlot::LayerExtra(id), roots)?;
+        }
+        for (order, component) in self.components.iter_mut().enumerate() {
+            match component {
+                ComponentRoots::Element(roots) => {
+                    push(ElementRootSlot::Component(order), std::mem::take(roots))?;
                 }
-                ComponentRoots::Fixed(pins) => pins,
-                _ => continue,
-            };
-            Self::push_capture(
-                scoped,
-                panel,
-                ElementRootSlot::ComponentProjection(order),
-                clone_roots(py, projection)?,
-            )?;
+                ComponentRoots::Fixed(roots) => push(
+                    ElementRootSlot::ComponentProjection(order),
+                    std::mem::take(roots),
+                )?,
+                ComponentRoots::Placement(pins) => {
+                    push(
+                        ElementRootSlot::Component(order),
+                        std::mem::take(&mut pins.roots),
+                    )?;
+                    push(
+                        ElementRootSlot::ComponentSupplier(order),
+                        std::mem::take(&mut pins.supplier_projection_roots),
+                    )?;
+                    push(
+                        ElementRootSlot::ComponentProjection(order),
+                        std::mem::take(&mut pins.projection_roots),
+                    )?;
+                }
+                _ => {}
+            }
         }
-        let roots =
-            Self::collect_iter(py, self.canvas_unscoped_iter(), self.canvas_unscoped_iter())?;
-        Self::push_capture(scoped, panel, ElementRootSlot::PlotRoots, roots)?;
-        let projection_roots = Self::collect_iter(
-            py,
-            self.extra_projection_groups(),
-            self.extra_projection_groups(),
-        )?;
-        Self::push_capture(scoped, panel, ElementRootSlot::Projection, projection_roots)?;
         Ok(())
-    }
-
-    fn collect_iter<'a, I: Iterator<Item = &'a CallbackRoots>>(
-        py: Python<'_>,
-        mut count_iter: I,
-        fill_iter: I,
-    ) -> PyResult<CallbackRoots> {
-        let count = count_iter.try_fold(0_usize, |count, roots| {
-            count
-                .checked_add(roots.len())
-                .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))
-        })?;
-        let mut pins = Vec::new();
-        pins.try_reserve(count)
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        pins.extend(fill_iter.flatten().map(|root| root.clone_ref(py)));
-        Ok(pins)
     }
 
     fn projection_count(&self) -> PyResult<usize> {

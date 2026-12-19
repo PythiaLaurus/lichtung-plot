@@ -7,7 +7,7 @@ use super::{
 use crate::{
     input::{numeric_argument, InputRoots},
     native_error,
-    owner::{faceted::restore_panel, CallbackSlot, ComponentRoots, PlotRoots, PlotScopeRoots},
+    owner::{faceted::restore_panel, ComponentRoots, PlotRoots, PlotScopeRoots},
     values::{
         data::capture_axis_window,
         numeric::coords::{extract_axis_ref, PyAxisRef, PyAxisWindow2D},
@@ -127,34 +127,11 @@ impl PanelBinding {
     }
 
     pub(in crate::owner) fn capture(
-        py: Python<'_>,
         mut roots: PlotRoots,
         inputs: InputRoots,
     ) -> PyResult<RootCapture> {
-        let mut capture = roots.capture_for_canvas(py)?;
-        capture
-            .scoped
-            .retain(|(_, slot, _)| !matches!(slot, Slot::PlotRoots | Slot::Projection));
-        let strip = |scope: &mut PlotScopeRoots| {
-            scope.slots[CallbackSlot::PointColor.index()].clear();
-            scope.layer_point_color.clear();
-            scope.layer_extra.clear();
-            for component in &mut scope.components {
-                match component {
-                    ComponentRoots::Element(pins) | ComponentRoots::Fixed(pins) => pins.clear(),
-                    ComponentRoots::Placement(pins) => {
-                        pins.roots.clear();
-                        pins.projection_roots.clear();
-                        pins.supplier_projection_roots.clear();
-                    }
-                    _ => {}
-                }
-            }
-        };
-        strip(&mut roots.root);
-        for child in &mut roots.insets {
-            strip(&mut child.roots);
-        }
+        let mut capture = roots.take_canvas_roots()?;
+        let inputs = inputs.into_panel();
         capture
             .bindings
             .push((PanelPath::root(), Box::new(Self { roots, inputs })));
@@ -216,10 +193,11 @@ impl PanelStore {
         };
         for (&slot, &index) in slots {
             let pins = || clone_roots(py, &self[index].roots);
+            if let Some(i) = slot.fixed_index() {
+                scope.slots[i] = pins()?;
+                continue;
+            }
             match slot {
-                Slot::PointColor(LayerSlot::Primary) => {
-                    scope.slots[CallbackSlot::PointColor.index()] = pins()?;
-                }
                 Slot::PointColor(LayerSlot::Added(id)) => {
                     scope.layer_point_color.insert(id, pins()?);
                 }
@@ -332,7 +310,7 @@ impl PyCanvasOwner {
             ("context", roots, inputs.clone_ref(py)),
             ("zoom", other, inputs),
         ] {
-            let mut capture = PanelBinding::capture(py, roots, inputs)?;
+            let mut capture = PanelBinding::capture(roots, inputs)?;
             let anchor =
                 Self::panel_anchor(&canvas, &name.into()).expect("native facet_zoom names");
             store

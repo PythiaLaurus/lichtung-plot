@@ -193,6 +193,14 @@ impl InputRoots {
         }
     }
 
+    /// Canvas panels keep native selectors and display labels for readback,
+    /// without the foreign lookup table or its original Python key objects.
+    pub(crate) fn into_panel(mut self) -> Self {
+        self.source = None;
+        self.keys = None;
+        self
+    }
+
     pub(crate) fn from_source_with_ref(
         data: Option<&Bound<'_, PyAny>>,
         source_ref: Option<DataSourceRef>,

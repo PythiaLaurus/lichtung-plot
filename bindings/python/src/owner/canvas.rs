@@ -603,7 +603,7 @@ impl PyCanvasOwner {
                         (
                             anchor,
                             relative,
-                            PanelBinding::capture(py, plot, crate::input::InputRoots::default())?,
+                            PanelBinding::capture(plot, crate::input::InputRoots::default())?,
                         )
                     }
                 };

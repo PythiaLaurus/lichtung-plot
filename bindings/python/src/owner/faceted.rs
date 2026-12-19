@@ -413,7 +413,7 @@ impl PyFacetedOwner {
         for (panel, entry) in &self.panels {
             let mut roots = PlotRoots::default();
             entry.roots.clone_into(py, &mut roots)?;
-            let child = super::canvas::PanelBinding::capture(py, roots, entry.inputs.detached(py))?;
+            let child = super::canvas::PanelBinding::capture(roots, entry.inputs.detached(py))?;
             for (relative, binding) in child.bindings {
                 capture.bindings.push((panel.prefixed(&relative), binding));
             }

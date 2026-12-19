@@ -1392,10 +1392,7 @@ impl PyPlotOwner {
         py: Python<'_>,
     ) -> PyResult<(Arc<NativePlot>, RootCapture)> {
         let (native, roots, inputs) = self.faceted_snapshot(py)?;
-        Ok((
-            native,
-            super::canvas::PanelBinding::capture(py, roots, inputs)?,
-        ))
+        Ok((native, super::canvas::PanelBinding::capture(roots, inputs)?))
     }
 
     pub(super) fn snapshot_inset_forest(
