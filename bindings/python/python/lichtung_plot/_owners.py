@@ -57,7 +57,8 @@ from .guides import (
 )
 from .layout import AlignmentGroup, BoundaryRef, CollectAxes, FacetCell, FacetKey, FacetLayout, FacetVars, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSelection, PanelSlot, PanelTagSequence, PlotComponent, PositionComponent, TextPanel, TrackSize, ZoomRegion
 from .operation import CancelToken
-from .output import BinaryWriter, FormatName, Graphics, PublicationDevice, PixelBuffer, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
+from .output import Graphics, PublicationDevice, PixelBuffer, PixelFormat, RowOrder, RegionInput, Padding
+from ._publication import _SinglePublication
 from .style import (
     ArrowStyle,
     BlendValue,
@@ -428,7 +429,7 @@ class _LocalAxes:
 _ElementSelf = TypeVar("_ElementSelf", bound="_Elements")
 
 
-class _Elements:
+class _Elements(_SinglePublication):
     __slots__ = ()
 
     def _elements_owner(
@@ -1355,48 +1356,6 @@ class Plot(_Handle):
         return self.save_with(path, "pdf", graphics=graphics, raster_dpi=raster_dpi,
                               region=region, pad=pad, transparent=transparent,
                               matte=matte, cancel=cancel)
-
-    def save_with(
-        self, path: PathInput, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
-        width: int | None = None, height: int | None = None,
-        scale: float | None = None, compression: PngCompression | None = None,
-        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
-        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
-    ) -> Output:
-        return _native._save_with(
-            self._owner, path, format, preserve_text=preserve_text, graphics=graphics, raster_dpi=raster_dpi, dpi=dpi,
-            width=width, height=height, scale=scale, compression=compression,
-            region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
-        )
-
-    def encode(
-        self, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
-        width: int | None = None, height: int | None = None,
-        scale: float | None = None, compression: PngCompression | None = None,
-        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
-        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
-    ) -> bytes:
-        return _native._encode(
-            self._owner, format, preserve_text=preserve_text, graphics=graphics, raster_dpi=raster_dpi, dpi=dpi,
-            width=width, height=height, scale=scale, compression=compression,
-            region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
-        )
-
-    def write_to(
-        self, writer: BinaryWriter, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
-        width: int | None = None, height: int | None = None,
-        scale: float | None = None, compression: PngCompression | None = None,
-        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
-        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
-    ) -> Output:
-        return _native._write_to(
-            self._owner, writer, format, preserve_text=preserve_text, graphics=graphics, raster_dpi=raster_dpi, dpi=dpi,
-            width=width, height=height, scale=scale, compression=compression,
-            region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
-        )
 
     def draw_to(self, device: PublicationDevice, *, cancel: CancelToken | None = None) -> Output:
         return _native._draw_to(self._owner, device, cancel=cancel)
@@ -5304,48 +5263,6 @@ class Canvas(_Elements):
                               region=region, pad=pad, transparent=transparent,
                               matte=matte, cancel=cancel)
 
-    def save_with(
-        self, path: PathInput, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
-        width: int | None = None, height: int | None = None,
-        scale: float | None = None, compression: PngCompression | None = None,
-        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
-        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
-    ) -> Output:
-        return _native._save_with(
-            self._owner, path, format, preserve_text=preserve_text, graphics=graphics, raster_dpi=raster_dpi, dpi=dpi,
-            width=width, height=height, scale=scale, compression=compression,
-            region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
-        )
-
-    def encode(
-        self, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
-        width: int | None = None, height: int | None = None,
-        scale: float | None = None, compression: PngCompression | None = None,
-        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
-        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
-    ) -> bytes:
-        return _native._encode(
-            self._owner, format, preserve_text=preserve_text, graphics=graphics, raster_dpi=raster_dpi, dpi=dpi,
-            width=width, height=height, scale=scale, compression=compression,
-            region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
-        )
-
-    def write_to(
-        self, writer: BinaryWriter, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
-        width: int | None = None, height: int | None = None,
-        scale: float | None = None, compression: PngCompression | None = None,
-        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
-        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
-    ) -> Output:
-        return _native._write_to(
-            self._owner, writer, format, preserve_text=preserve_text, graphics=graphics, raster_dpi=raster_dpi, dpi=dpi,
-            width=width, height=height, scale=scale, compression=compression,
-            region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
-        )
-
     def draw_to(self, device: PublicationDevice, *, cancel: CancelToken | None = None) -> Output:
         return _native._draw_to(self._owner, device, cancel=cancel)
 
@@ -5655,48 +5572,6 @@ class Faceted(_Elements, _Guides, _Annotations, _LocalAxes):
         return self.save_with(path, "pdf", graphics=graphics, raster_dpi=raster_dpi,
                               region=region, pad=pad, transparent=transparent,
                               matte=matte, cancel=cancel)
-
-    def save_with(
-        self, path: PathInput, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
-        width: int | None = None, height: int | None = None,
-        scale: float | None = None, compression: PngCompression | None = None,
-        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
-        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
-    ) -> Output:
-        return _native._save_with(
-            self._owner, path, format, preserve_text=preserve_text, graphics=graphics, raster_dpi=raster_dpi, dpi=dpi,
-            width=width, height=height, scale=scale, compression=compression,
-            region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
-        )
-
-    def encode(
-        self, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
-        width: int | None = None, height: int | None = None,
-        scale: float | None = None, compression: PngCompression | None = None,
-        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
-        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
-    ) -> bytes:
-        return _native._encode(
-            self._owner, format, preserve_text=preserve_text, graphics=graphics, raster_dpi=raster_dpi, dpi=dpi,
-            width=width, height=height, scale=scale, compression=compression,
-            region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
-        )
-
-    def write_to(
-        self, writer: BinaryWriter, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
-        width: int | None = None, height: int | None = None,
-        scale: float | None = None, compression: PngCompression | None = None,
-        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
-        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
-    ) -> Output:
-        return _native._write_to(
-            self._owner, writer, format, preserve_text=preserve_text, graphics=graphics, raster_dpi=raster_dpi, dpi=dpi,
-            width=width, height=height, scale=scale, compression=compression,
-            region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
-        )
 
     def draw_to(self, device: PublicationDevice, *, cancel: CancelToken | None = None) -> Output:
         return _native._draw_to(self._owner, device, cancel=cancel)

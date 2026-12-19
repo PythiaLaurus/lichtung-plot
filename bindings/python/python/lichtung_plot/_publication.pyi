@@ -1,0 +1,88 @@
+"""Device-specific options shared by configured, composed and frozen figures."""
+
+from typing import Literal, overload
+from ._native import Color, OpaqueColor, Output, _Path
+from .operation import CancelToken
+from .output import BinaryWriter, Graphics, Padding, PngCompression, PublicationDevice, RegionInput
+
+class _SinglePublication:
+    @overload
+    def save_with(self, path: _Path, format: PublicationDevice, *, cancel: CancelToken | None = None) -> Output: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["svg"], *,
+        preserve_text: bool | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["pdf"], *,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def save_with(
+        self, path: _Path, format: Literal["png"], *,
+        dpi: float | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        compression: PngCompression | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+
+    @overload
+    def encode(self, format: PublicationDevice, *, cancel: CancelToken | None = None) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["svg"], *,
+        preserve_text: bool | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["pdf"], *,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+    @overload
+    def encode(
+        self, format: Literal["png"], *,
+        dpi: float | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        compression: PngCompression | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> bytes: ...
+
+    @overload
+    def write_to(self, writer: BinaryWriter, format: PublicationDevice, *, cancel: CancelToken | None = None) -> Output: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["svg"], *,
+        preserve_text: bool | None = None,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["pdf"], *,
+        graphics: Graphics | None = None, raster_dpi: float | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    @overload
+    def write_to(
+        self, writer: BinaryWriter, format: Literal["png"], *,
+        dpi: float | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        compression: PngCompression | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...

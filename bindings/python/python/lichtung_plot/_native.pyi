@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import ClassVar, ContextManager, Generic, Literal, NoReturn, Protocol, SupportsIndex, TypeAlias, TypeVar, final, overload
 
 from . import _composite
+from ._publication import _SinglePublication
 from ._owners import (
     _Array,
     _CategoryInput,
@@ -7972,37 +7973,10 @@ class PixelBuffer:
     def view(self) -> memoryview: ...
 
 @final
-class Composite:
+class Composite(_SinglePublication):
     def __new__(cls, _unavailable: NoReturn, /) -> Composite: ...
     def draw_to(self, device: PublicationDevice, *, cancel: CancelToken | None = None) -> Output: ...
     def pdf(self, path: _Path, *, graphics: Graphics | None = None, raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None) -> Output: ...
-    def save_with(
-        self, path: _Path, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
-        width: int | None = None, height: int | None = None,
-        scale: float | None = None, compression: PngCompression | None = None,
-        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
-        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
-    ) -> Output: ...
-
-    def encode(
-        self, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
-        width: int | None = None, height: int | None = None,
-        scale: float | None = None, compression: PngCompression | None = None,
-        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
-        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
-    ) -> bytes: ...
-
-    def write_to(
-        self, writer: BinaryWriter, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
-        width: int | None = None, height: int | None = None,
-        scale: float | None = None, compression: PngCompression | None = None,
-        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
-        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
-    ) -> Output: ...
-
     def pixels(
         self, *, dpi: float | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None,
@@ -8125,38 +8099,11 @@ class ObjectPosition:
     def bottom() -> ObjectPosition: ...
 
 @final
-class Output:
+class Output(_SinglePublication):
     def __new__(cls, _unavailable: NoReturn, /) -> Output: ...
     def publication_page(self) -> PublicationPage: ...
     def draw_to(self, device: PublicationDevice, *, cancel: CancelToken | None = None) -> Output: ...
     def pdf(self, path: _Path, *, graphics: Graphics | None = None, raster_dpi: float | None = None, region: RegionInput = None, pad: Padding = None, transparent: bool = False, matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None) -> Output: ...
-    def save_with(
-        self, path: _Path, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
-        width: int | None = None, height: int | None = None,
-        scale: float | None = None, compression: PngCompression | None = None,
-        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
-        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
-    ) -> Output: ...
-
-    def encode(
-        self, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
-        width: int | None = None, height: int | None = None,
-        scale: float | None = None, compression: PngCompression | None = None,
-        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
-        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
-    ) -> bytes: ...
-
-    def write_to(
-        self, writer: BinaryWriter, format: FormatName | PublicationDevice, *,
-        preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
-        width: int | None = None, height: int | None = None,
-        scale: float | None = None, compression: PngCompression | None = None,
-        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
-        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
-    ) -> Output: ...
-
     def pixels(
         self, *, dpi: float | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None,
@@ -9634,30 +9581,18 @@ class _CanvasOwner:
     ) -> Output: ...
 
 def _save_with(
-    receiver: _PlotOwner | _CanvasOwner | _FacetedOwner, path: _Path, format: FormatName | PublicationDevice, *,
-    preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
-    width: int | None = None, height: int | None = None,
-    scale: float | None = None, compression: PngCompression | None = None,
-    region: RegionInput = None, pad: Padding = None, transparent: bool = False,
-    matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    receiver: _PlotOwner | _CanvasOwner | _FacetedOwner, path: _Path, format: FormatName | PublicationDevice,
+    **options: object,
 ) -> Output: ...
 
 def _encode(
-    receiver: _PlotOwner | _CanvasOwner | _FacetedOwner, format: FormatName | PublicationDevice, *,
-    preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
-    width: int | None = None, height: int | None = None,
-    scale: float | None = None, compression: PngCompression | None = None,
-    region: RegionInput = None, pad: Padding = None, transparent: bool = False,
-    matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    receiver: _PlotOwner | _CanvasOwner | _FacetedOwner, format: FormatName | PublicationDevice,
+    **options: object,
 ) -> bytes: ...
 
 def _write_to(
-    receiver: _PlotOwner | _CanvasOwner | _FacetedOwner, writer: BinaryWriter, format: FormatName | PublicationDevice, *,
-    preserve_text: bool | None = None, graphics: Graphics | None = None, raster_dpi: float | None = None, dpi: float | None = None,
-    width: int | None = None, height: int | None = None,
-    scale: float | None = None, compression: PngCompression | None = None,
-    region: RegionInput = None, pad: Padding = None, transparent: bool = False,
-    matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    receiver: _PlotOwner | _CanvasOwner | _FacetedOwner, writer: BinaryWriter, format: FormatName | PublicationDevice,
+    **options: object,
 ) -> Output: ...
 
 def _pixels(

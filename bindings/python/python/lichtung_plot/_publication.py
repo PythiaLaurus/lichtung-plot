@@ -1,0 +1,32 @@
+"""Forward a configurable figure to the same device as a frozen Output."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from . import _native
+
+if TYPE_CHECKING:
+    from ._owners import PathInput
+    from .output import BinaryWriter, FormatName, PublicationDevice
+
+
+class _SinglePublication:
+    __slots__ = ()
+    _owner: _native._PlotOwner | _native._FacetedOwner | _native._CanvasOwner
+
+    def save_with(
+        self, path: PathInput, format: FormatName | PublicationDevice, **options: object,
+    ) -> _native.Output:
+        """Save using the selected device and return the finished figure."""
+        return _native._save_with(self._owner, path, format, **options)
+
+    def encode(self, format: FormatName | PublicationDevice, **options: object) -> bytes:
+        """Encode one figure in memory, for example encode("png", width=1200)."""
+        return _native._encode(self._owner, format, **options)
+
+    def write_to(
+        self, writer: BinaryWriter, format: FormatName | PublicationDevice, **options: object,
+    ) -> _native.Output:
+        """Write one figure to a binary stream and leave the stream open."""
+        return _native._write_to(self._owner, writer, format, **options)
