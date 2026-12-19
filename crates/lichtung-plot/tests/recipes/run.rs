@@ -162,6 +162,38 @@ image="figure.png"
     assert_eq!((cropped.width(), cropped.height()), (100., 60.));
     let actual = std::fs::read(folder.path().join("crop.svg.png")).unwrap();
     assert_eq!(actual, direct.encode(format).unwrap().as_ref());
+
+    // A flat base accepts local ink, but cannot resolve a named scientific target.
+    let invalid = write_recipe(
+        folder.path(),
+        r#"
+recipe_version="0.5.0"
+[base]
+asset="base.svg"
+[[placements]]
+asset="base.svg"
+at=[0,0]
+[[placements]]
+asset="base.svg"
+at={project=[10,5],panel="survey"}
+[output]
+action="image"
+image="figure.png"
+"#,
+    );
+    let error = invalid.run().unwrap_err();
+    let diagnostic = error.diagnostic().unwrap();
+    assert_eq!(
+        diagnostic.context().panel(),
+        Some(&lichtung_plot::layout::PanelPath::from("survey"))
+    );
+    assert!(
+        diagnostic.message().contains("placement 1") && diagnostic.message().contains("survey")
+    );
+    assert_eq!(
+        std::fs::read(folder.path().join("figure.png")).unwrap(),
+        bytes
+    );
 }
 
 #[test]

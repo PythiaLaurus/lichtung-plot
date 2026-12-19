@@ -252,6 +252,22 @@ fn nested_boundaries_restore_only_the_common_mounts() -> lichtung_plot::Result<(
     let expand = ComposeOptions {
         expand_canvas: true,
     };
+    // The common owner alone cannot identify this cross-panel gap.
+    let err = image(1200, 400, [255; 4])
+        .compose([flood(green)?.at_boundary(cross.clone())])
+        .unwrap_err();
+    let lichtung_plot::Error::Data(diagnostic) = err else {
+        panic!("{err}")
+    };
+    assert_eq!(diagnostic.context().panel(), Some(&child));
+    let message = diagnostic.message();
+    assert!(message.contains("placement 0"));
+    for batch in [cross.behind().unwrap(), cross.ahead().unwrap()] {
+        assert!(
+            message.contains(&format!("{:?} at {:?}", batch.role(), batch.owner())),
+            "{message}"
+        );
+    }
     let composed = base.compose_with_options(
         [
             flood(green)?.at_boundary(local.clone()),

@@ -287,6 +287,16 @@ pub(crate) fn project_placement_point<'a>(
     Ok(css)
 }
 
+fn missing_projection(panel: Option<&crate::layout::PanelPath>) -> Error {
+    let error = Error::Data(
+        "PlacePoint::project requires a native target output with a scientific projection; pass an explicit CSS point for external images".into(),
+    );
+    match panel {
+        Some(path) => error.at_panel("projected point", path),
+        None => error,
+    }
+}
+
 impl crate::elements::drawn::PlacementBase for FullPlacementBase<'_> {
     fn canonical_panel(
         &self,
@@ -304,12 +314,7 @@ impl crate::elements::drawn::PlacementBase for FullPlacementBase<'_> {
         y_axis: Option<&crate::coordinates::AxisRef>,
     ) -> Result<(f64, f64)> {
         crate::operation::checkpoint()?;
-        let registry = self.registry.ok_or_else(|| {
-            Error::Data(
-                "PlacePoint::project requires a native target output with a scientific projection; pass an explicit CSS point for external images"
-                    .into(),
-            )
-        })?;
+        let registry = self.registry.ok_or_else(|| missing_projection(panel))?;
         let resolve_panel = |panel: Option<&crate::layout::PanelPath>| -> Result<&crate::elements::drawn::CapturedPanelProjection> {
             let canonical = panel
                 .map(|path| self.canonical_panel(path))
@@ -2000,15 +2005,8 @@ impl Placement {
                        panel: Option<&crate::layout::PanelPath>,
                        x_axis: Option<&crate::coordinates::AxisRef>,
                        y_axis: Option<&crate::coordinates::AxisRef>| {
-            base.map_or_else(
-                || {
-                    Err(Error::Data(
-                        "PlacePoint::project requires a native target output with a scientific projection; pass an explicit CSS point for external images"
-                            .into(),
-                    ))
-                },
-                |base| base.project_point(point, panel, x_axis, y_axis),
-            )
+            base.ok_or_else(|| missing_projection(panel))?
+                .project_point(point, panel, x_axis, y_axis)
         };
         match &self.target {
             Target::Connector => {

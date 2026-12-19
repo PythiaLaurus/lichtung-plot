@@ -135,7 +135,20 @@ impl FrozenComposition {
 
     fn boundary(&self, boundary: &BoundaryRef) -> Result<PaintCut> {
         self.report()
-            .ok_or_else(|| Error::Data("flat image base has no native paint boundaries".into()))?
+            .ok_or_else(|| {
+                let endpoint = |batch: &crate::layout::PaintBatchRef| {
+                    let mut label = format!("{:?} at {:?}", batch.role(), batch.owner());
+                    if let Some(layer) = batch.layer() {
+                        use std::fmt::Write;
+                        write!(label, " (layer {layer:?})").expect("writing to String");
+                    }
+                    label
+                };
+                let behind = boundary.behind().map_or_else(|| "start".to_owned(), endpoint);
+                let ahead = boundary.ahead().map_or_else(|| "end".to_owned(), endpoint);
+                Error::Data(format!("flat image base has no native paint boundaries; requested gap from {behind} to {ahead}").into())
+                    .at_panel("paint boundary", boundary.owner())
+            })?
             .resolve_boundary(boundary)
     }
 
