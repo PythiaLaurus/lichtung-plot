@@ -273,3 +273,42 @@ fn native_filled_distributions_and_transparent_native_paths_have_real_extents() 
     assert!((480. - region.y - y).abs() <= 1. / 1024.);
     assert!(x < 640. && y < 480.);
 }
+
+#[test]
+fn padded_physical_viewport_keeps_exact_dpi_ties() -> lichtung_plot::Result<()> {
+    use lichtung_plot::layout::SizeUnit;
+    let out = Canvas::grid(1, 1)?
+        .size_with_unit(769., 144., SizeUnit::Point)?
+        .reserve(0, 0, (20., 20.))?
+        .render()?;
+    let region = ExportRegion::full().pad(Insets::all(Length::px(4.)?));
+    let sizing = PngSizing::Dpi(180.);
+    // 769 pt + 8 CSS px = 775 pt, exactly 1937.5 pixels at 180 DPI.
+    let pixels = out.pixels_with_options(
+        PixelOptions::default()
+            .region(region.clone())
+            .sizing(sizing),
+    )?;
+    assert_eq!((pixels.width(), pixels.height()), (1938, 375));
+    let png = out.encode(Format::png().region(region.clone()).sizing(sizing))?;
+    let reader = png::Decoder::new(std::io::Cursor::new(png))
+        .read_info()
+        .unwrap();
+    assert_eq!(reader.info().size(), (1938, 375));
+    // Exact 31:6 aspect ratio: ceiling a rounded CSS ratio would give 7.
+    let mut dst = [0; 31 * 6 * 4];
+    out.pixels_into_with_options(
+        lichtung_plot::output::PixelTarget::rgba8(&mut dst, 31, 6, 31 * 4)?,
+        PixelOptions::default()
+            .region(region.clone())
+            .sizing(PngSizing::Width(31)),
+    )?;
+    let svg = out.encode(Format::svg().region(region))?;
+    let page = view_box(&svg);
+    assert_eq!((page.w, page.h), (3100. / 3., 200.));
+    assert_eq!(
+        out.physical_size().unwrap().width().to_bits(),
+        769_f64.to_bits()
+    );
+    Ok(())
+}

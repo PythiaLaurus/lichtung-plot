@@ -69,15 +69,25 @@ impl PhysicalSize {
         self.unit
     }
 
-    fn exact_lengths(self) -> Result<[ExactLength; 2]> {
+    fn exact_lengths(self, [left, right, top, bottom]: [f64; 4]) -> Result<[ExactLength; 2]> {
         let (numerator, denominator) = self.unit.css_ratio();
-        let length = |value| -> Result<ExactLength> {
+        let length = |value, before, after| -> Result<ExactLength> {
             let mut length = ExactLength::binary64(value)?;
             length.numerator *= numerator;
+            // CSS padding and the authored binary64 value share the same
+            // 2^-1074 quantum. Add both edges before any device rounding.
+            for edge in [before, after] {
+                if edge != 0. {
+                    length.numerator += ExactLength::binary64(edge)?.numerator * denominator;
+                }
+            }
             length.denominator *= denominator;
             Ok(length)
         };
-        Ok([length(self.width())?, length(self.height())?])
+        Ok([
+            length(self.width(), left, right)?,
+            length(self.height(), top, bottom)?,
+        ])
     }
 }
 
@@ -177,7 +187,14 @@ pub(crate) fn dpi_to_pixels_per_meter(dpi: f64) -> Result<u32> {
 pub(crate) struct RootSize {
     viewport: [u64; 2],
     budget: [u64; 2],
-    physical: Option<PhysicalSize>,
+    source: PageSource,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum PageSource {
+    Css,
+    Physical(PhysicalSize),
+    Padded(PhysicalSize, [u64; 4]),
 }
 
 impl RootSize {
@@ -192,7 +209,7 @@ impl RootSize {
                 ((width * 1024.0).floor() / 1024.0).to_bits(),
                 ((height * 1024.0).floor() / 1024.0).to_bits(),
             ],
-            physical: None,
+            source: PageSource::Css,
         }
     }
 
@@ -202,11 +219,19 @@ impl RootSize {
             height: height.to_bits(),
             unit,
         };
-        let [x, y] = physical.exact_lengths()?;
+        Self::from_physical(physical, [0.; 4])
+    }
+
+    fn from_physical(physical: PhysicalSize, padding: [f64; 4]) -> Result<Self> {
+        let [x, y] = physical.exact_lengths(padding)?;
         let size = Self {
             viewport: [x.rounded()?.to_bits(), y.rounded()?.to_bits()],
             budget: [x.layout_budget()?.to_bits(), y.layout_budget()?.to_bits()],
-            physical: Some(physical),
+            source: if padding.iter().all(|&value| value == 0.) {
+                PageSource::Physical(physical)
+            } else {
+                PageSource::Padded(physical, padding.map(f64::to_bits))
+            },
         };
         size.dimensions()?;
         Ok(size)
@@ -254,18 +279,36 @@ impl RootSize {
     }
 
     pub(crate) const fn physical_size(self) -> Option<PhysicalSize> {
-        self.physical
+        match self.source {
+            PageSource::Physical(size) => Some(size),
+            _ => None,
+        }
+    }
+
+    /// Preserve original unit ratios when publication extends the full page.
+    pub(crate) fn padded(self, padding: [f64; 4]) -> Result<Self> {
+        if padding.iter().all(|&value| value == 0.) {
+            return Ok(self);
+        }
+        if let Some(physical) = self.physical_size() {
+            return Self::from_physical(physical, padding);
+        }
+        let [width, height] = self.viewport.map(f64::from_bits);
+        let [left, right, top, bottom] = padding;
+        Ok(Self::css(width + left + right, height + top + bottom))
     }
 
     fn exact_lengths(self) -> Result<[ExactLength; 2]> {
-        if let Some(physical) = self.physical {
-            physical.exact_lengths()
-        } else {
-            let (width, height) = self.dimensions()?;
-            Ok([
-                ExactLength::binary64(width)?,
-                ExactLength::binary64(height)?,
-            ])
+        match self.source {
+            PageSource::Physical(size) => size.exact_lengths([0.; 4]),
+            PageSource::Padded(size, padding) => size.exact_lengths(padding.map(f64::from_bits)),
+            PageSource::Css => {
+                let (width, height) = self.dimensions()?;
+                Ok([
+                    ExactLength::binary64(width)?,
+                    ExactLength::binary64(height)?,
+                ])
+            }
         }
     }
 

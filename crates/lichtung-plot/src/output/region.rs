@@ -176,14 +176,12 @@ impl ExportRegion {
             None if matches!(self.selection, Selection::Tight) => [9.6; 4],
             None => [0.; 4],
         };
-        let size = if selected == viewport && padding.iter().all(|&value| value == 0.) {
+        let size = if selected == viewport {
             scene.size()
         } else {
-            RootSize::new(
-                selected.width() + padding[0] + padding[1],
-                selected.height() + padding[2] + padding[3],
-            )
-        };
+            RootSize::new(selected.width(), selected.height())
+        }
+        .padded(padding)?;
         size.dimensions()?;
         Ok(RegionPlan {
             selected,
