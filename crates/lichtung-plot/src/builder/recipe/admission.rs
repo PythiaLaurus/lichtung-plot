@@ -295,7 +295,10 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             &["connectors"],
         ),
         (kind == PlotKind::Marginal, &["marginal"]),
-        (kind == PlotKind::Matrix, &[matrix_numbers::FIELD, "matrix"]),
+        (
+            kind == PlotKind::Matrix,
+            &[matrix_numbers::FIELD, super::matrix_units::FIELD, "matrix"],
+        ),
         (kind == PlotKind::Drawing, &["drawing_axes"]),
         (
             kind == PlotKind::Interaction,

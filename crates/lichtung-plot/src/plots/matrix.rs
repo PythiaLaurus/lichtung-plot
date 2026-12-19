@@ -526,6 +526,7 @@ impl PreparedMatrixAxes {
 
 #[derive(Debug)]
 struct MatrixDensity {
+    units: super::kde_units::KdeUnits,
     positions: Vec<f64>,
     curves: Vec<MatrixCurve>,
     count: usize,
@@ -614,6 +615,7 @@ impl MatrixPrimitive {
 
 #[derive(Debug)]
 struct MatrixCellPayload {
+    density_unit: Option<crate::units::Unit>,
     mounted: bool,
     address: layout::ComponentAddress,
     clip: PixelRect,
@@ -665,11 +667,22 @@ impl MatrixPayload {
 
     pub(crate) fn layout_regions(
         &self,
-    ) -> impl Iterator<Item = ([usize; 2], PixelRect, PixelRect)> + '_ {
-        self.cells
-            .iter()
-            .filter(|c| !c.mounted)
-            .map(|cell| (cell.slots, cell.clip, cell.plot_area))
+    ) -> impl Iterator<
+        Item = (
+            [usize; 2],
+            PixelRect,
+            PixelRect,
+            Option<&crate::units::Unit>,
+        ),
+    > + '_ {
+        self.cells.iter().filter(|c| !c.mounted).map(|cell| {
+            (
+                cell.slots,
+                cell.clip,
+                cell.plot_area,
+                cell.density_unit.as_ref(),
+            )
+        })
     }
 
     pub(crate) fn observe_axes(
@@ -786,7 +799,7 @@ pub(crate) fn prepare_axes(
         .expect("matrix plot owns variables");
     // Validate the full declaration, but read observations only for variables
     // consumed on at least one axis. Keep catalog slots stable across holes.
-    let labels = labels.resolve_domain(
+    let names = labels.resolve_domain(
         "matrix variables",
         variables.columns().map(crate::NumericValues::raw_name),
     )?;
@@ -831,13 +844,30 @@ pub(crate) fn prepare_axes(
     crate::data::source::reserve_source(&mut diagonal_density, cols.len())?;
     crate::data::source::reserve_source(&mut diagonals, cols.len())?;
     let count = groups.iter().map(|group| group.alphas.len()).sum();
-    for (index, (column, label)) in cols.into_iter().zip(labels).enumerate() {
+    for (index, (column, label)) in cols.into_iter().zip(names).enumerate() {
         let Some(column) = column else {
             support.push(None);
             axes.push(None);
             diagonal_density.push(None);
             diagonals.push(None);
             continue;
+        };
+        let variable = &variables.variables()[index];
+        let target = chart.matrix_display(variable);
+        let units = super::kde_units::KdeUnits::new(
+            chart.matrix_source(variable),
+            target,
+            chart.matrix_density(index),
+        )?;
+        let label = match target {
+            Some(unit)
+                if labels
+                    .source_explicit_display(column.raw_name(), &variable.key)
+                    .is_none() =>
+            {
+                format!("{label} ({})", unit.expression())
+            }
+            _ => label,
         };
         let column = column.name();
         let range = if chart.matrix_density(index) {
@@ -855,8 +885,10 @@ pub(crate) fn prepare_axes(
                     .legend_hue_values()
                     .map(crate::CategoryValues::original_name),
             )?;
-            support.push(Some(raw));
-            let (density, maximum) = prepare_density(chart, &groups, index, column, range, count)?;
+            support.push(Some(units.display_range(raw)?));
+            let display = units.display_range(range)?;
+            let (density, maximum) =
+                prepare_density(chart, &mut groups, index, column, range, count, units)?;
             if maximum <= 0.0 {
                 return Err(Error::Data(
                     format!("matrix: column {column:?} produced no positive finite KDE density")
@@ -869,7 +901,7 @@ pub(crate) fn prepare_axes(
                 crate::Text::UNSET,
             )));
             diagonals.push(Some(density));
-            range
+            display
         } else {
             diagonal_density.push(None);
             diagonals.push(None);
@@ -879,7 +911,9 @@ pub(crate) fn prepare_axes(
                     .flat_map(|group| group.samples(index).iter().copied()),
                 "matrix",
             )?;
+            let range = units.display_range(range)?;
             support.push(Some(range));
+            convert_groups(&mut groups, index, &units)?;
             layout::continuous_auto_range(range, None)?
         };
         axes.push(Some(axis_source(
@@ -1241,6 +1275,13 @@ pub(crate) fn measure(
                 cell_layout.projection.clone()
             };
             let mut cell = MatrixCellPayload {
+                density_unit: if y_var == col {
+                    prepared.diagonals[col]
+                        .as_ref()
+                        .and_then(|d| d.units.density.clone())
+                } else {
+                    None
+                },
                 mounted,
                 address: scope.address,
                 clip: cell_panel,
@@ -1606,19 +1647,34 @@ fn matrix_guide_entries(
     Ok(entries)
 }
 
+fn convert_groups(
+    groups: &mut [HueGroup],
+    index: usize,
+    units: &super::kde_units::KdeUnits,
+) -> crate::Result<()> {
+    for group in groups {
+        units.samples(
+            group.columns[index].as_mut().expect("active variable"),
+            &mut group.bandwidths[index],
+        )?;
+    }
+    Ok(())
+}
+
 fn prepare_density(
     chart: &crate::builder::PlotDescription,
-    groups: &[HueGroup],
+    groups: &mut [HueGroup],
     col_idx: usize,
     column: &str,
     range: (f64, f64),
     count: usize,
+    units: super::kde_units::KdeUnits,
 ) -> Result<(MatrixDensity, f64), Error> {
-    let grid_pts = crate::stats::distribution::representable_grid(range, KDE_POINTS)?;
+    let mut grid_pts = crate::stats::distribution::representable_grid(range, KDE_POINTS)?;
     // The common denominator spans all groups, even if only one group is
     // requested for an independent scientific result.
     let n_total = count as f64;
-    let curves = crate::data::source::collect_source(groups.iter().map(|group| {
+    let mut curves = crate::data::source::collect_source(groups.iter().map(|group| {
         let values = gaussian_kde(
             group.samples(col_idx),
             &grid_pts,
@@ -1656,6 +1712,8 @@ fn prepare_density(
         }
         Ok(curve)
     }))?;
+    units.curve(&mut grid_pts, curves.iter_mut().map(|c| &mut c.values))?;
+    convert_groups(groups, col_idx, &units)?;
     let d_max = curves
         .iter()
         .flat_map(MatrixCurve::weighted_values)
@@ -1667,6 +1725,7 @@ fn prepare_density(
     }
     Ok((
         MatrixDensity {
+            units,
             positions: grid_pts,
             curves,
             count,

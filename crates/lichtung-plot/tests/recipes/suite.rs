@@ -15,6 +15,7 @@ mod marginal;
 mod matrix;
 mod outlines;
 mod pages;
+mod regional_units;
 mod run;
 mod significance;
 mod source_view;

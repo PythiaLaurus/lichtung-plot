@@ -19,7 +19,7 @@ fn primary(axis: Option<&AxisRef>) -> bool {
 }
 
 impl PlotDescription {
-    fn has_measured_axes(&self) -> bool {
+    pub(super) fn has_measured_axes(&self) -> bool {
         self.payload.axes.iter().any(|a| a.units.is_some())
             || self
                 .input_ref()
@@ -44,17 +44,37 @@ impl PlotDescription {
             let AddedLayerContent::Scientific(layer) = &entry.content else {
                 return None;
             };
+            if matches!(self.input_ref(), PlotInput::Marginal { .. }) {
+                if let Some(crate::elements::ViewTarget::Members(paths)) = &layer.facet_target {
+                    if !paths.iter().any(|p| {
+                        crate::plots::marginal::MarginalStrip::from_path(p)
+                            .is_some_and(|s| s.measurements().contains(&side))
+                    }) {
+                        return None;
+                    }
+                }
+            }
             primary([layer.x_axis.as_ref(), layer.y_axis.as_ref()][side]).then_some(&layer.source)
         })
     }
 
-    fn visit_measurements<'a>(
+    pub(super) fn visit_measurements<'a>(
         &'a self,
         side: usize,
         mut visit: impl FnMut(Option<&'a Unit>, &'a NumericValues) -> Result<()>,
     ) -> Result<()> {
         let host = self.source_unit(side);
-        for plot in std::iter::once(self).chain(self.measured_layers(side)) {
+        let mounted = self
+            .payload
+            .strips
+            .iter()
+            .flatten()
+            .filter(|panel| panel.binding.strip.measurements().contains(&side))
+            .map(|panel| &panel.child);
+        for plot in std::iter::once(self)
+            .chain(self.measured_layers(side))
+            .chain(mounted)
+        {
             let source = plot.source_unit(side).or(host);
             if let Some(column) = plot.measurement(side) {
                 if let Some(variables) = column.variable_units() {
@@ -200,8 +220,22 @@ impl PlotDescription {
                 let convert = unit
                     .expect("every observation has a reference")
                     .converter_to(source)?;
-                for value in column.iter().flatten().filter(|v| v.is_finite()) {
+                let paired = match plot.input_ref() {
+                    PlotInput::Marginal { x, y } if std::ptr::eq(column, [x, y][side]) => {
+                        Some([y, x][side])
+                    }
+                    _ => None,
+                };
+                for (slot, value) in column.iter().enumerate() {
                     crate::operation::check()?;
+                    let Some(value) = value.filter(|v| v.is_finite()) else {
+                        continue;
+                    };
+                    if paired
+                        .is_some_and(|other| !other.get(slot).flatten().is_some_and(f64::is_finite))
+                    {
+                        continue;
+                    }
                     let measured = convert.convert(value)?;
                     domain.0 = domain.0.min(measured);
                     domain.1 = domain.1.max(measured);
@@ -223,7 +257,11 @@ impl PlotDescription {
         &self,
         shared: [Option<&Unit>; 2],
     ) -> Result<Option<Box<Self>>> {
-        let active = self.has_measured_axes() || self.payload.added_layers.iter().any(|entry|
+        let composite = matches!(
+            self.input_ref(),
+            PlotInput::Matrix { .. } | PlotInput::Marginal { .. }
+        );
+        let active = self.has_measured_axes() || !composite && self.payload.added_layers.iter().any(|entry|
             matches!(&entry.content, AddedLayerContent::Scientific(layer) if layer.source.has_measured_axes())
         );
         let mut copy = None;
@@ -238,7 +276,12 @@ impl PlotDescription {
             let targets = targets.each_ref().map(Option::as_ref);
             plot.apply_targets([None; 2], targets)?;
             let inherited = [self.source_unit(0), self.source_unit(1)];
-            for entry in &mut plot.payload_mut().added_layers {
+            for entry in plot
+                .payload_mut()
+                .added_layers
+                .iter_mut()
+                .filter(|_| !composite)
+            {
                 if let AddedLayerContent::Scientific(layer) = &mut entry.content {
                     let axes = [layer.x_axis.as_ref(), layer.y_axis.as_ref()];
                     let local = [0, 1].map(|i| primary(axes[i]));
@@ -261,6 +304,7 @@ impl PlotDescription {
                 }
             }
         }
+        self.regional_measurements(&mut copy)?;
         for (i, inset) in self.payload.insets.iter().enumerate() {
             let update = |value: &Self| {
                 stacker::maybe_grow(256 * 1024, 2 * 1024 * 1024, || value.measured_copy())
@@ -409,7 +453,7 @@ impl PlotInput {
                     convert(value, source, target)?;
                 }
             }
-            Self::Regression { x, y } | Self::Marginal { x, y } => {
+            Self::Regression { x, y } => {
                 convert(if side == 0 { x } else { y }, source, target)?;
             }
             Self::Qq { values }
@@ -462,7 +506,8 @@ impl PlotInput {
                 *base = source.converter_to(target)?.convert(*base)?;
                 convert(deltas, &source.difference()?, &target.difference()?)?;
             }
-            Self::Drawing => {}
+            // Marginal keeps original paired observations through Scott estimation.
+            Self::Drawing | Self::Marginal { .. } => {}
             Self::Histogram { .. }
             | Self::Raincloud { .. }
             | Self::Density { .. }

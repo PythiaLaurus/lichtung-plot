@@ -9,6 +9,7 @@ use crate::{
 };
 
 mod prepare;
+mod regional;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct AxisUnits {
@@ -131,6 +132,9 @@ impl PlotDescription {
         side: usize,
         edit: impl FnOnce(&mut AxisUnits),
     ) -> Result<()> {
+        if self.matrix_variables().is_some() {
+            return Err(Error::Data("Matrix has no global measurement axes; select a variable with matrix_unit or matrix_target_unit".into()));
+        }
         let axis = ["x", "y"][side];
         let kind = self.payload.axis_order.pair(plot_axis_domain_kinds(self))[side];
         if !matches!(kind, AxisDomainKind::Numeric | AxisDomainKind::Any) {
