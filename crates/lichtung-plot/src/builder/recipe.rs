@@ -50,6 +50,10 @@ mod point_labels;
 mod significance;
 pub(crate) mod style;
 
+choice!(crate::units::Equivalency {
+    Spectral=>"spectral", PeriodFrequency=>"period_frequency",
+    FrequencyAngularFrequency=>"frequency_angular_frequency", MassEnergy=>"mass_energy"
+});
 choice!(AxisOrder {Direct=>"direct",Transposed=>"transposed"});
 choice!(BarSpacing {Comfort=>"comfort",Compact=>"compact"});
 choice!(RegressionBand {PointwiseMean95=>"pointwise_mean95",Hidden=>"hidden"});
@@ -1056,6 +1060,7 @@ const EXACT_TICK_FIELDS: &[grammar::Field] = &[
 const AXIS_FIELDS: &[grammar::Field] = &[
     grammar::custom("source_unit", false, crate::recipe::units::unit_schema),
     grammar::custom("target_unit", false, crate::recipe::units::target_schema),
+    grammar::optional::<crate::units::Equivalency>("equivalency"),
     grammar::custom("references", false, measurements::schema),
     grammar::custom("window", false, |ctx| grammar::pair(axis_bound_schema(ctx))),
     grammar::custom("ticks", false, |ctx| {
