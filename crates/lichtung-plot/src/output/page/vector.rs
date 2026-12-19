@@ -80,32 +80,65 @@ pub(in crate::output) fn validate_vector(
                 style,
                 layer,
                 ..
-            } if visible && style.width > 0. => {
-                // Native SVG strokes use non-scaling-stroke. Include the
-                // full pen as a conservative support for patterned dashes.
-                let center = transform * path.0.to_kurbo();
-                let pen = crate::render::ink::stroke_outline(
-                    center.iter(),
-                    style.width,
-                    style.cap,
-                    style.join,
-                    style.miter_limit,
-                );
-                if pen.is_empty()
-                    || intersect_fill(
-                        &close_for_fill(&pen),
-                        crate::style::FillRule::NonZero,
-                        clip,
-                        &masks,
-                    )? != InkExtent::Empty
-                {
-                    check_tile(tile, index, layer, encoding)?;
-                }
+            } if visible
+                && style.width > 0.
+                && stroke_ink(path.curves(), style, transform, clip, &masks, encoding)?
+                    != InkExtent::Empty =>
+            {
+                check_tile(tile, index, layer, encoding)?;
             }
             _ => {}
         }
     }
     Ok(())
+}
+
+// SVG uses a non-scaling pen in the page frame. PDF transforms the
+// entire local stroke, including caps and dashes, with the placement.
+fn stroke_ink(
+    mut path: kurbo::BezPath,
+    style: &super::PublicationStroke,
+    transform: Affine,
+    clip: crate::layout::Rect,
+    masks: &[ClipPath],
+    encoding: Encoding,
+) -> Result<InkExtent> {
+    use crate::render::ink::{dash_ink, stroke_outline};
+    use crate::style::FillRule;
+
+    let pen_map = if encoding == Encoding::Pdf {
+        transform
+    } else {
+        path.apply_affine(transform);
+        Affine::IDENTITY
+    };
+    let measure = |run: &kurbo::BezPath| {
+        let pen = stroke_outline(
+            run.iter(),
+            style.width,
+            style.cap,
+            style.join,
+            style.miter_limit,
+        );
+        if pen.is_empty() && !run.is_empty() {
+            return Ok(InkExtent::Unknown);
+        }
+        intersect_fill(
+            &(pen_map * close_for_fill(&pen)),
+            FillRule::NonZero,
+            clip,
+            masks,
+        )
+    };
+    let full = measure(&path)?;
+    if full == InkExtent::Empty || style.dashes.is_empty() {
+        return Ok(full);
+    }
+    if style.dashes.contains(&0.) {
+        // A zero-length interval may draw an isolated cap.
+        return Ok(InkExtent::Unknown);
+    }
+    dash_ink(&path, style.dash_offset, &style.dashes, measure)
 }
 
 fn check_tile(

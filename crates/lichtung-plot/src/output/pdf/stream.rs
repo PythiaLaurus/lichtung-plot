@@ -1,6 +1,7 @@
 //! Each isolated group owns its resource dictionary and is painted once.
-//! All nesting is represented on an explicit stack.
+//! Each stream tracks nested graphics scopes on an explicit stack.
 mod gradient;
+mod pattern;
 
 use super::{
     numbers, path,
@@ -11,7 +12,10 @@ use crate::{
     composition::ImageRendering,
     coordinates::Affine2D,
     layout::Rect,
-    output::{PublicationImage, PublicationItem, PublicationPage, PublicationPaint},
+    output::{
+        PublicationImage, PublicationItem, PublicationPage, PublicationPaint, PublicationPath,
+        PublicationStroke,
+    },
     style::{BlendMode, FillRule, Isolation},
     Color, Error, Result,
 };
@@ -21,6 +25,8 @@ impl Default for Stream {
         Self {
             content: Content::new(),
             resources: Inventory::default(),
+            initial: Affine2D::identity(),
+            to_page: Affine2D::identity(),
         }
     }
 }
@@ -28,12 +34,17 @@ impl Default for Stream {
 pub(super) struct Stream {
     pub(super) content: Content,
     pub(super) resources: Inventory,
+    // Patterns refer to the initial user space of their enclosing stream.
+    // Sampling, in contrast, always refers to the final CSS page axes.
+    initial: Affine2D,
+    to_page: Affine2D,
 }
 
 #[derive(Default)]
 pub(super) struct Inventory {
     states: Vec<Ref>,
     objects: Vec<Ref>,
+    patterns: Vec<Ref>,
 }
 
 impl Inventory {
@@ -42,6 +53,12 @@ impl Inventory {
             let mut dict = resources.ext_g_states();
             for (i, id) in self.states.into_iter().enumerate() {
                 dict.pair(Name(format!("S{i}").as_bytes()), id);
+            }
+        }
+        if !self.patterns.is_empty() {
+            let mut dict = resources.patterns();
+            for (i, id) in self.patterns.into_iter().enumerate() {
+                dict.pair(Name(format!("P{i}").as_bytes()), id);
             }
         }
         if !self.objects.is_empty() {
@@ -62,7 +79,7 @@ struct Group {
 
 enum Scope {
     Graphics(Affine2D),
-    Group(Group),
+    Group(Box<Group>),
 }
 
 // The sampled resource covers only this mark. Its final local axes
@@ -111,7 +128,51 @@ fn samples(
     Ok((cols, rows, pixmap.take_demultiplied()))
 }
 
+#[derive(Clone, Copy)]
+enum Pass<'a> {
+    Fill(FillRule),
+    Stroke(&'a PublicationStroke),
+}
+
+impl Pass<'_> {
+    fn draw(self, content: &mut Content, path: &PublicationPath) -> Result<()> {
+        if let Self::Stroke(style) = self {
+            path::pen(content, style)?;
+        }
+        path::contours(content, path)?;
+        match self {
+            Self::Fill(rule) => path::fill(content, rule),
+            Self::Stroke(_) => {
+                content.stroke();
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Stream {
+    fn paint_path(
+        &mut self,
+        doc: &mut Document,
+        path: &PublicationPath,
+        paint: &PublicationPaint,
+        pass: Pass<'_>,
+        layer: Option<&str>,
+        transform: Affine2D,
+    ) -> Result<()> {
+        if let PublicationPaint::Solid(color) = paint {
+            self.color(doc, *color, matches!(pass, Pass::Stroke(_)))?;
+            return pass.draw(&mut self.content, path);
+        }
+        match paint {
+            PublicationPaint::Hatch { .. } | PublicationPaint::Tile(_) => {
+                self.pattern(doc, path, paint, pass, transform)
+            }
+            _ => self.gradient(doc, path, paint, pass),
+        }
+        .map_err(|e| e.with_prefix(&format!("PDF layer {}", layer.unwrap_or("<unnamed>"))))
+    }
+
     fn object(&mut self, id: Ref) {
         let n = self.resources.objects.len();
         self.resources.objects.push(id);
@@ -154,7 +215,7 @@ impl Stream {
         let Some(dpi) = doc.dpi else {
             return Ok(());
         };
-        let (width, height, rgba) = samples(image, rect, transform, dpi)?;
+        let (width, height, rgba) = samples(image, rect, transform.then(self.to_page)?, dpi)?;
         let (w, h) = (super::count(width)?, super::count(height)?);
         let mut rgb = Vec::with_capacity(rgba.len() / 4 * 3);
         let mut alpha = Vec::with_capacity(rgba.len() / 4);
@@ -216,10 +277,22 @@ impl Stream {
         doc: &mut Document,
         page: &PublicationPage,
         clip: Rect,
+        css_to_pt: [f64; 6],
+    ) -> Result<()> {
+        let [xx, yx, xy, yy, tx, ty] = css_to_pt;
+        self.initial = Affine2D::matrix(xx, yx, xy, yy, tx, ty)?;
+        self.items(doc, page.items(), clip)
+    }
+
+    fn items<'a>(
+        &mut self,
+        doc: &mut Document,
+        items: impl Iterator<Item = PublicationItem<'a>>,
+        clip: Rect,
     ) -> Result<()> {
         let mut transform = Affine2D::identity();
         let mut stack = Vec::new();
-        for item in page.items() {
+        for item in items {
             crate::operation::checkpoint()?;
             match item {
                 PublicationItem::PushTransform(local) => {
@@ -242,8 +315,12 @@ impl Stream {
                         stack.push(Scope::Graphics(transform));
                         self.content.save_state();
                     } else {
-                        stack.push(Scope::Group(Group {
-                            parent: std::mem::take(self),
+                        let group = Self {
+                            to_page: self.to_page,
+                            ..Self::default()
+                        };
+                        stack.push(Scope::Group(Box::new(Group {
+                            parent: std::mem::replace(self, group),
                             opacity,
                             blend,
                             // A group's children and its BBox share the page's CSS
@@ -254,7 +331,7 @@ impl Stream {
                                 clip.left() + clip.width(),
                                 clip.top() + clip.height(),
                             ])?,
-                        }));
+                        })));
                     }
                 }
                 PublicationItem::Pop => match stack
@@ -305,7 +382,7 @@ impl Stream {
                     path::fill(&mut self.content, rule);
                 } else {
                     self.content.op("cm").operands(numbers(transform.coeffs())?);
-                    self.paint_path(doc, path, paint, gradient::Pass::Fill(rule), layer)?;
+                    self.paint_path(doc, path, paint, Pass::Fill(rule), layer, transform)?;
                 }
             }
             PublicationItem::Stroke {
@@ -316,7 +393,7 @@ impl Stream {
             } => {
                 // Both the original pen and any shading use local coordinates.
                 self.content.op("cm").operands(numbers(transform.coeffs())?);
-                self.paint_path(doc, path, paint, gradient::Pass::Stroke(style), layer)?;
+                self.paint_path(doc, path, paint, Pass::Stroke(style), layer, transform)?;
             }
             PublicationItem::GlyphRun { glyphs, paint, .. } => {
                 self.color(doc, paint, false)?;

@@ -1,4 +1,5 @@
 mod gradients;
+mod patterns;
 
 use lichtung_plot::{
     coordinates::Transform2D,

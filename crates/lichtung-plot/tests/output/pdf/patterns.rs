@@ -1,0 +1,195 @@
+use super::boxes;
+use lichtung_plot::{
+    composition::{ImageAsset, ObjectFit, Placement},
+    coordinates::{Affine2D, DataClip, Transform2D},
+    elements::Path2D,
+    layout::Rect,
+    output::{ExportRegion, Format, Graphics},
+    style::{BlendMode, ColorStop, FillRule, LinePattern, Paint, Stroke},
+    Color, Element, Output, Plot, Result,
+};
+
+const RED: Color = Color::rgb(255, 0, 0);
+const BLUE: Color = Color::rgb(0, 0, 255);
+
+fn strict() -> Format {
+    Format::pdf().graphics(Graphics::VectorOnly)
+}
+
+fn block(paint: Paint) -> Result<Element> {
+    Ok(Element::path(Path2D::rect(8., 8., 176., 112.)?)
+        .no_stroke()
+        .fill_paint(paint)
+        .transform(Transform2D::figure_px()))
+}
+
+fn page(element: Element) -> Result<Output> {
+    Plot::drawing().size(192, 128).add(element)?.render()
+}
+
+fn photo(alpha: u8) -> Result<Paint> {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, 2, 1);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    writer
+        .write_image_data(&[0, 255, 0, alpha, 255, 0, 0, alpha])
+        .unwrap();
+    writer.finish().unwrap();
+    Paint::tile_image(ImageAsset::from_png_bytes(&bytes)?, (16., 12.))
+}
+
+#[test]
+fn hatch_is_a_single_coloured_cell_with_independent_alpha_and_clip() -> Result<()> {
+    let hatch = Paint::hatch(0., 16., 6., RED.alpha(0.5)?)?
+        .background(BLUE.alpha(0.25)?)?
+        .origin((3., 2.))?;
+    let mask = Path2D::rect(32., 20., 128., 80.)?
+        .extend_path(&Path2D::rect(80., 40., 32., 40.)?)
+        .fill_rule(FillRule::EvenOdd);
+    let clip = DataClip::path(mask)?.transform(Transform2D::figure_px())?;
+    let out = page(block(hatch)?.clip(clip))?;
+    let pdf = out.encode(strict())?;
+    assert_eq!(pdf, out.encode(Format::pdf().raster_dpi(600.))?);
+    let text = String::from_utf8_lossy(&pdf);
+    assert_eq!(text.matches("/PatternType 1").count(), 1);
+    assert!(text.contains("/PaintType 1") && text.contains("/Pattern cs"));
+    assert!(text.contains("/ca 0.5") && text.contains("/ca 0.25"));
+    assert!(text.contains("W*") && !text.contains("/Image"));
+    assert_eq!(boxes(&pdf, "/BBox"), [vec![0., 0., 16., 16.]]);
+    assert_eq!(
+        boxes(&pdf, "/Matrix"),
+        [vec![0.75, 0., 0., -0.75, 2.25, 94.5]]
+    );
+    Ok(())
+}
+
+#[test]
+fn nested_cell_keeps_shading_hatch_and_complementary_dashed_strokes() -> Result<()> {
+    let gradient = Paint::linear(
+        (0., 0.),
+        (1., 0.),
+        [
+            ColorStop::new(0., RED.alpha(0.25)?)?,
+            ColorStop::new(1., BLUE)?,
+        ],
+    )?;
+    let child = Element::rect(-4., 0., 16., 16.)?
+        .fill_paint(gradient)
+        .stroke(Stroke::new(Paint::hatch(90., 8., 4., RED)?, 2.)?);
+    let tile = Paint::tile_element(child, (16., 16.))?
+        .origin((3., 5.))?
+        .transform(Affine2D::matrix(2., 0., 0., 1., 2., 1.)?)?;
+    let pen = Stroke::new(tile, 32.)?
+        .pattern(LinePattern::dashes([32., 16.], 0.)?.gap_paint(Paint::hatch(0., 16., 6., BLUE)?));
+    let path = Path2D::new().move_to(16., 64.)?.line_to(176., 64.)?;
+    let el = Element::path(path)
+        .transform(Transform2D::figure_px())
+        .no_fill()
+        .stroke(pen);
+    let pdf = page(Element::group([el]).composite(0.5, BlendMode::Normal)?)?.encode(strict())?;
+    let text = String::from_utf8_lossy(&pdf);
+    assert_eq!(text.matches("/PatternType 1").count(), 3);
+    assert!(text.contains("/ShadingType 2") && text.contains("/Luminosity"));
+    assert!(text.contains("/Pattern CS") && !text.contains("/Image"));
+    assert!(text.contains("[32 16] 0 d") && text.contains("[16 32] 16 d"));
+    assert!(boxes(&pdf, "/Matrix").contains(&vec![2., 0., 0., 1., 5., 6.]));
+    Ok(())
+}
+
+#[test]
+fn vector_only_checks_the_painted_region_and_skips_invisible_images() -> Result<()> {
+    let out = page(block(photo(128)?)?.name("sensor")?)?;
+    let mut stream = b"before".to_vec();
+    let error = out.write_to(&mut stream, strict()).unwrap_err();
+    assert!(
+        error.to_string().contains("pattern tile") && error.to_string().contains("sensor"),
+        "{error}"
+    );
+    assert_eq!(stream, b"before");
+    let crop = ExportRegion::rect(Rect::new(0., 0., 6., 96.)?);
+    for pdf in [
+        out.encode(strict().region(crop))?,
+        page(block(photo(0)?)?)?.encode(strict())?,
+        page(block(photo(128)?)?.opacity(0.)?)?.encode(strict())?,
+    ] {
+        assert!(!String::from_utf8_lossy(&pdf).contains("/Image"));
+    }
+    let pdf = out.encode(Format::pdf().raster_dpi(600.))?;
+    let text = String::from_utf8_lossy(&pdf);
+    assert_eq!(text.matches("/PatternType 1").count(), 1);
+    assert!(text.contains("/SMask") && text.contains("/Width 2") && text.contains("/Height 1"));
+    Ok(())
+}
+
+#[test]
+fn vector_only_rejects_exposed_edge_of_scaled_tile_pen() -> Result<()> {
+    let line = Path2D::new().move_to(8., 24.)?.line_to(85., 24.)?;
+    let source = page(
+        Element::path(line)
+            .no_fill()
+            .stroke(Stroke::new(photo(255)?, 8.)?)
+            .transform(Transform2D::figure_px()),
+    )?;
+    let base = Plot::drawing().size(192, 128).render()?;
+    let scaled = base.compose([
+        Placement::boxed(&source, Rect::new(0., 0., 384., 256.)?)?.fit(ObjectFit::Fill)
+    ])?;
+    let strip =
+        |y| -> Result<_> { Ok(strict().region(ExportRegion::rect(Rect::new(32., y, 64., 4.)?))) };
+    // The centre is at 48. The final width is 16, not the unplaced 8.
+    let error = scaled.encode(strip(40.)?).unwrap_err();
+    assert!(error.to_string().contains("pattern tile"), "{error}");
+    scaled.encode(strip(32.)?)?;
+
+    let dashed = page(
+        Element::path(Path2D::new().move_to(8., 24.)?.line_to(85., 24.)?)
+            .no_fill()
+            .stroke(Stroke::new(photo(255)?, 4.)?.pattern(LinePattern::dashes([10., 20.], 0.)?))
+            .transform(Transform2D::figure_px()),
+    )?;
+    let band = |x| Rect::new(x, 22., 4., 4.).map(ExportRegion::rect);
+    dashed.encode(strict().region(band(24.)?))?;
+    assert!(dashed.encode(strict().region(band(12.)?)).is_err());
+    Ok(())
+}
+
+#[test]
+fn svg_image_sampling_includes_each_cell_transform_and_placement_once() -> Result<()> {
+    let asset=ImageAsset::from_svg_bytes(br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="4"><rect width="4" height="4" fill="red"/></svg>"#)?;
+    let inner = Paint::tile_image(asset, (8., 4.))?.transform(Affine2D::scale(2., 1.)?)?;
+    let child = Element::rect(0., 0., 32., 16.)?
+        .fill_paint(inner)
+        .no_stroke();
+    let tile = Paint::tile_element(child, (32., 16.))?.transform(Affine2D::scale(1., 3.)?)?;
+    let source = page(block(tile)?)?;
+    let base = Plot::drawing().size(192, 128).render()?;
+    let placed = base.compose([
+        Placement::boxed(&source, Rect::new(16., 16., 96., 96.)?)?.fit(ObjectFit::Fill)
+    ])?;
+    assert!(placed
+        .encode(strict())
+        .unwrap_err()
+        .to_string()
+        .contains("pattern tile"));
+    let pdf = placed.encode(Format::pdf().raster_dpi(192.))?;
+    let text = String::from_utf8_lossy(&pdf);
+    assert_eq!(text.matches("/PatternType 1").count(), 2);
+    assert!(
+        text.contains("/Width 16") && text.contains("/Height 18"),
+        "{text}"
+    );
+    Ok(())
+}
+
+#[test]
+fn empty_frozen_tile_is_diagnosed_instead_of_losing_the_paint() -> Result<()> {
+    let tile = Paint::tile_element(Element::text("tile"), (16., 16.))?;
+    let error = page(block(tile)?)?.encode(Format::pdf()).unwrap_err();
+    assert!(
+        error.to_string().contains("no frozen paths or image"),
+        "{error}"
+    );
+    Ok(())
+}

@@ -390,9 +390,8 @@ fn dashed_runs(
     path: &BezPath,
     stroke: &super::vector::CanonicalSvgStroke,
     array: &str,
-    mut measure: impl FnMut(&BezPath) -> Result<InkExtent>,
+    measure: impl FnMut(&BezPath) -> Result<InkExtent>,
 ) -> Result<InkExtent> {
-    use kurbo::ParamCurveArclen;
     let cycle = if stroke.cap == LineCap::Butt {
         super::vector::butt_dashes(array)
     } else {
@@ -407,6 +406,16 @@ fn dashed_runs(
     if cycle.is_empty() {
         return Ok(InkExtent::Unknown);
     }
+    dash_ink(path, stroke.dashoffset, &cycle, measure)
+}
+
+pub(crate) fn dash_ink(
+    path: &BezPath,
+    offset: f64,
+    cycle: &[f64],
+    mut measure: impl FnMut(&BezPath) -> Result<InkExtent>,
+) -> Result<InkExtent> {
+    use kurbo::ParamCurveArclen;
     // Compact patterns may encode arbitrarily many subpixel dashes.
     // One-pass sequences are already bounded by the supplied array.
     let mut length = 0.;
@@ -415,13 +424,13 @@ fn dashed_runs(
         length += seg.arclen(1e-6);
     }
     if length > cycle.iter().sum::<f64>()
-        && super::vector::dash_demand(length, &cycle) > f64::from(super::vector::MAX_RASTER_DASHES)
+        && super::vector::dash_demand(length, cycle) > f64::from(super::vector::MAX_RASTER_DASHES)
     {
         return Ok(InkExtent::Unknown);
     }
     let mut ink = InkExtent::Empty;
     let mut run = BezPath::new();
-    for el in kurbo::dash(path.iter(), stroke.dashoffset, &cycle) {
+    for el in kurbo::dash(path.iter(), offset, cycle) {
         crate::operation::check()?;
         if matches!(el, PathEl::MoveTo(_)) && !run.is_empty() {
             ink = ink.union(measure(&run)?);

@@ -4,59 +4,21 @@
 mod function;
 mod geometry;
 
-use super::{numbers, path, Document, Stream};
+use super::{numbers, Document, Pass, Stream};
 use crate::output::pdf::{
     data,
     writer::{types::MaskType, Content, Finish, Name, Ref},
 };
 use crate::{
-    output::{PublicationPaint, PublicationPath, PublicationStroke},
-    style::{BlendMode, ColorStop, FillRule, SpreadMode},
+    output::{PublicationPaint, PublicationPath},
+    style::{BlendMode, ColorStop, SpreadMode},
     Error, Result,
 };
 use geometry::{Axis, Geometry};
 use kurbo::Shape;
 
-#[derive(Clone, Copy)]
-pub(super) enum Pass<'a> {
-    Fill(FillRule),
-    Stroke(&'a PublicationStroke),
-}
-
-impl Pass<'_> {
-    fn draw(self, content: &mut Content, path: &PublicationPath) -> Result<()> {
-        if let Self::Stroke(style) = self {
-            path::pen(content, style)?;
-        }
-        path::contours(content, path)?;
-        match self {
-            Self::Fill(rule) => path::fill(content, rule),
-            Self::Stroke(_) => {
-                content.stroke();
-            }
-        }
-        Ok(())
-    }
-}
-
 impl Stream {
-    pub(super) fn paint_path(
-        &mut self,
-        doc: &mut Document,
-        path: &PublicationPath,
-        paint: &PublicationPaint,
-        pass: Pass<'_>,
-        layer: Option<&str>,
-    ) -> Result<()> {
-        if let PublicationPaint::Solid(color) = paint {
-            self.color(doc, *color, matches!(pass, Pass::Stroke(_)))?;
-            return pass.draw(&mut self.content, path);
-        }
-        self.gradient(doc, path, paint, pass)
-            .map_err(|e| e.with_prefix(&format!("PDF layer {}", layer.unwrap_or("<unnamed>"))))
-    }
-
-    fn gradient(
+    pub(super) fn gradient(
         &mut self,
         doc: &mut Document,
         path: &PublicationPath,
@@ -93,7 +55,7 @@ impl Stream {
                 spread,
                 stops,
             ),
-            _ => return Err(Error::Render("PDF pattern paint is unsupported".into())),
+            _ => unreachable!("only gradients reach this point"),
         };
         let Some(last) = stops.last() else {
             return Ok(());

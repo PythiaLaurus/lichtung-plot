@@ -1566,7 +1566,13 @@ and an independent graphics state for each isolated group. It keeps axial
 and radial gradients as native shadings. Object-relative gradients derive
 from the unstroked bounds; user-space gradients retain the original axes.
 A colour jump uses adjacent intervals with distinct limits at a shared stop.
-Variable opacity uses a separate grayscale soft mask. An external sealed
+Variable opacity uses a separate grayscale soft mask. Hatches and tile paints
+use a native repeating pattern with its own resources and cell clip. A tile
+containing an effective bitmap is subject to the same strict checks as a
+standalone placement. For a patterned stroke, test the painted dash runs
+against the export region and clips, preserving the device's pen transform.
+If a deferred field could become visible between transparent preview samples,
+strict admission uses its frozen samples and colour scale. An external sealed
 SVG asset currently requires local sampling in PDF. Strict PDF delivery
 rejects such a visible placement before writing the document.
 

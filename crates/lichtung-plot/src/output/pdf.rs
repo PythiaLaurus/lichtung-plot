@@ -165,7 +165,7 @@ impl Document {
                 clip.height(),
             ])?);
             stream.content.clip_nonzero().end_path();
-            stream.paint(self, &page, clip)?;
+            stream.paint(self, &page, clip, frame.css_to_pt)?;
             stream.content.restore_state();
         }
         let id = self.id()?;
