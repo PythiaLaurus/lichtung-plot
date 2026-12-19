@@ -80,7 +80,7 @@ mod policy;
 pub(crate) mod publication;
 
 use axis::AxisPins;
-pub(crate) use canvas::{PyCanvasOwner, RecipePlacementCapture};
+pub(crate) use canvas::PyCanvasOwner;
 pub(crate) use faceted::PyFacetedOwner;
 pub(crate) use plot::PyPlotOwner;
 pub(crate) use policy::category_labels;

@@ -561,53 +561,67 @@ fn fresh_text(intent: TextIntent) -> Text {
     text
 }
 
-pub(crate) struct RecipePlacementCapture {
-    pub(crate) anchor: lichtung_plot::CanvasPlacementAnchor,
-    pub(crate) relative: PanelPath,
-    pub(crate) supplier_roots: CallbackRoots,
-    pub(crate) projection_roots: CallbackRoots,
-}
-
 impl PyCanvasOwner {
     pub(crate) fn from_recipe(
         py: Python<'_>,
         canvas: Canvas,
         slot_roots: CallbackRoots,
         recipe_projection_roots: CallbackRoots,
-        placement_suppliers: Vec<RecipePlacementCapture>,
+        retained: &crate::recipe::RetainedRoots,
     ) -> PyResult<Py<PyAny>> {
+        use lichtung_plot::CanvasPlacementDeclaration;
         let mut roots = PanelStore::default();
-        let entries = placement_suppliers
-            .iter()
-            .try_fold(0usize, |count, capture| {
-                let added = usize::from(!capture.projection_roots.is_empty())
-                    + usize::from(!capture.supplier_roots.is_empty());
-                count
-                    .checked_add(added)
-                    .ok_or_else(|| PyMemoryError::new_err("callback root entry count overflow"))
-            })?;
-        roots
-            .try_reserve(entries)
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        for capture in placement_suppliers {
-            let anchor = match capture.anchor {
-                lichtung_plot::CanvasPlacementAnchor::Grid(row, column) => {
-                    PanelAnchor::Grid(row, column)
-                }
-                lichtung_plot::CanvasPlacementAnchor::Free(path) => PanelAnchor::Free(path),
-            };
-            let mut incoming = RootCapture::plain(Vec::new(), capture.projection_roots);
-            if !capture.supplier_roots.is_empty() {
-                incoming.scoped.push((
-                    capture.relative,
-                    ElementRootSlot::PlacementSupplier,
-                    capture.supplier_roots,
-                ));
-            }
-            if !incoming.roots.is_empty()
-                || !incoming.projection_roots.is_empty()
-                || !incoming.scoped.is_empty()
+        if retained.has_component_roots() {
+            for declaration in canvas
+                .placement_declarations()
+                .map_err(crate::native_error)?
             {
+                let (anchor, relative, mut incoming) = match declaration {
+                    CanvasPlacementDeclaration::Free {
+                        placement,
+                        anchor,
+                        relative,
+                    } => {
+                        let pins = retained.placement(py, placement)?;
+                        (
+                            anchor,
+                            relative,
+                            placement_capture(
+                                pins.roots,
+                                pins.projection_roots,
+                                pins.supplier_projection_roots,
+                            ),
+                        )
+                    }
+                    CanvasPlacementDeclaration::Plot {
+                        scopes,
+                        anchor,
+                        relative,
+                    } => {
+                        let mut plot = super::PlotRoots::default();
+                        plot.restore_projections(py, scopes, retained)?;
+                        (
+                            anchor,
+                            relative,
+                            PanelBinding::capture(py, plot, crate::input::InputRoots::default())?,
+                        )
+                    }
+                };
+                let anchor = match anchor {
+                    lichtung_plot::CanvasPlacementAnchor::Grid(row, column) => {
+                        PanelAnchor::Grid(row, column)
+                    }
+                    lichtung_plot::CanvasPlacementAnchor::Free(path) => PanelAnchor::Free(path),
+                };
+                for (path, _, _) in &mut incoming.scoped {
+                    *path = relative.prefixed(path);
+                }
+                for (path, _) in &mut incoming.bindings {
+                    *path = relative.prefixed(path);
+                }
+                roots
+                    .try_reserve(incoming.scoped.len() + incoming.bindings.len() + 1)
+                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
                 roots.install(&anchor, &mut incoming);
             }
         }

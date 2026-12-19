@@ -477,10 +477,15 @@ impl PyRecipe {
             Figure(Box<RecipeFigure>),
             Composition(lichtung_plot::composition::CompositionPlan),
         }
+        let mode = if slf.try_borrow()?.native.is_composition_document() {
+            RetainMode::Plan
+        } else {
+            RetainMode::Figure
+        };
         let (built, mut retained) = evaluate(
             slf,
             bindings,
-            RetainMode::Plan,
+            mode,
             operation::options(cancel),
             |recipe, bindings, operation| {
                 if recipe.is_composition_document() {
@@ -504,56 +509,17 @@ impl PyRecipe {
         };
         match figure {
             RecipeFigure::Theme(theme) => Ok(Py::new(py, PyTheme { native: *theme })?.into_any()),
-            RecipeFigure::Canvas(canvas) => {
-                let mut placement_suppliers = Vec::new();
-                if !retained.supplier_roots.is_empty() {
-                    let declarations = canvas
-                        .placement_declarations()
-                        .map_err(crate::native_error)?;
-                    placement_suppliers
-                        .try_reserve(declarations.len())
-                        .map_err(|error| {
-                            pyo3::exceptions::PyMemoryError::new_err(error.to_string())
-                        })?;
-                    for declaration in declarations {
-                        let mut supplier_roots = Vec::new();
-                        select_own_supplier_roots(
-                            py,
-                            &retained,
-                            declaration.placement,
-                            &mut supplier_roots,
-                        )?;
-                        let mut projection_roots = Vec::new();
-                        select_content_supplier_roots(
-                            py,
-                            &retained,
-                            declaration.placement,
-                            &mut projection_roots,
-                        )?;
-                        if supplier_roots.is_empty() && projection_roots.is_empty() {
-                            continue;
-                        }
-                        placement_suppliers.push(crate::owner::RecipePlacementCapture {
-                            anchor: declaration.anchor,
-                            relative: declaration.relative,
-                            supplier_roots,
-                            projection_roots,
-                        });
-                    }
-                    retained.supplier_roots.clear();
-                }
-                crate::owner::PyCanvasOwner::from_recipe(
-                    py,
-                    canvas,
-                    retained.plan_roots,
-                    retained.base_proj,
-                    placement_suppliers,
-                )
-            }
+            RecipeFigure::Canvas(canvas) => crate::owner::PyCanvasOwner::from_recipe(
+                py,
+                canvas,
+                std::mem::take(&mut retained.plan_roots),
+                std::mem::take(&mut retained.base_proj),
+                &retained,
+            ),
             RecipeFigure::Faceted(faceted) => {
-                crate::owner::PyFacetedOwner::from_recipe(py, faceted)
+                crate::owner::PyFacetedOwner::from_recipe(py, faceted, &retained)
             }
-            figure => crate::owner::PyPlotOwner::from_recipe(py, figure),
+            figure => crate::owner::PyPlotOwner::from_recipe(py, figure, &retained),
         }
     }
 
@@ -797,6 +763,7 @@ impl PyRecipe {
 enum RetainMode {
     None,
     BaseOutput,
+    Figure,
     Plan,
     Placements,
 }
@@ -809,7 +776,9 @@ struct PlacementRootRetention {
 }
 
 #[derive(Default)]
-struct RetainedRoots {
+pub(crate) struct RetainedRoots {
+    fixed_roots: callbacks::CallbackRoots,
+    fixed_cache: callbacks::ProjectionRootCache,
     plan_roots: callbacks::CallbackRoots,
     base_proj: callbacks::CallbackRoots,
     supplier_roots: callbacks::CallbackRoots,
@@ -818,6 +787,37 @@ struct RetainedRoots {
 }
 
 impl RetainedRoots {
+    pub(crate) fn has_component_roots(&self) -> bool {
+        !self.supplier_roots.is_empty() || !self.fixed_roots.is_empty()
+    }
+
+    pub(crate) fn fixed(
+        &self,
+        py: Python<'_>,
+        output: &lichtung_plot::Output,
+    ) -> PyResult<callbacks::CallbackRoots> {
+        self.fixed_cache
+            .retain(py, &self.fixed_roots, output.projection_transform_ids())
+    }
+
+    pub(crate) fn placement(
+        &self,
+        py: Python<'_>,
+        placement: &lichtung_plot::composition::Placement,
+    ) -> PyResult<crate::owner::PlacementRoots> {
+        let mut supplier = Vec::new();
+        let mut projection = Vec::new();
+        if !self.supplier_roots.is_empty() {
+            select_own_supplier_roots(py, self, placement, &mut supplier)?;
+            select_content_supplier_roots(py, self, placement, &mut projection)?;
+        }
+        Ok(crate::owner::PlacementRoots::new(
+            Vec::new(),
+            projection,
+            supplier,
+        ))
+    }
+
     fn into_plan(
         mut self,
         py: Python<'_>,
@@ -977,13 +977,25 @@ fn retain_for_requirement(
                 extend_cloned_roots(py, &mut retained.base_proj, proj)?;
             }
         }
-        RetainMode::Plan => {
+        RetainMode::Figure | RetainMode::Plan => {
+            let fixed = |req: &BindingRequirement| {
+                matches!(mode, RetainMode::Figure)
+                    && req.value_type() == lichtung_plot::recipe::BindingValueType::Frozen
+                    && req
+                        .role()
+                        .strip_suffix("].frozen")
+                        .and_then(|owner| owner.rsplit_once(".components["))
+                        .is_some_and(|(_, index)| index.parse::<usize>().is_ok())
+            };
+            if reqs.iter().any(fixed) {
+                extend_cloned_roots(py, &mut retained.fixed_roots, proj)?;
+            }
             extend_cloned_roots(py, &mut retained.plan_roots, non_proj)?;
             let has_base = reqs.iter().any(is_base_projection_role);
             let has_supplier = reqs.iter().any(is_external_supplier_role);
-            let has_other = reqs
-                .iter()
-                .any(|req| !is_base_projection_role(req) && !is_external_supplier_role(req));
+            let has_other = reqs.iter().any(|req| {
+                !is_base_projection_role(req) && !is_external_supplier_role(req) && !fixed(req)
+            });
             if has_base {
                 extend_cloned_roots(py, &mut retained.base_proj, proj)?;
             }

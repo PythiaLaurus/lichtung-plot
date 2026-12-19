@@ -249,12 +249,32 @@ fn selected_panel_paths(native: &Faceted, target: &ViewTarget) -> PyResult<Vec<P
 }
 
 impl PyFacetedOwner {
-    pub(crate) fn from_recipe(py: Python<'_>, native: Faceted) -> PyResult<Py<PyAny>> {
+    pub(crate) fn from_recipe(
+        py: Python<'_>,
+        native: Faceted,
+        retained: &crate::recipe::RetainedRoots,
+    ) -> PyResult<Py<PyAny>> {
         // A Full map owns projected snapshots, with no external table or Python factory.
         let mapping = native.get_facet_shrink().map(|_| mapping::Roots::default());
+        let mut panels = HashMap::new();
+        if retained.has_component_roots() {
+            let paths = selected_panel_paths(&native, &ViewTarget::Each)?;
+            panels
+                .try_reserve(paths.len())
+                .map_err(|e| PyMemoryError::new_err(e.to_string()))?;
+            for path in paths {
+                let plot = native.get_panel(&path).map_err(crate::native_error)?;
+                let scopes = plot.component_scopes().map_err(crate::native_error)?;
+                if !scopes.is_empty() {
+                    let mut entry = FacetedPanelRoots::default();
+                    entry.roots.restore_projections(py, scopes, retained)?;
+                    panels.insert(path, entry);
+                }
+            }
+        }
         let owner = Self {
             native: Some(Arc::new(native)),
-            panels: HashMap::new(),
+            panels,
             axis_overrides: HashMap::new(),
             mapping,
         };

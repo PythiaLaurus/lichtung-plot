@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use lichtung_plot::{
-    composition::Placement,
+    composition::{Composite, Placement},
     elements::{
         ElementAttachment, ElementEdit, ElementEditField, ElementInfo, ElementQuery, ElementRef,
         ElementSnapshot, LayerSlot,
@@ -187,7 +187,39 @@ pub(super) fn retained_in(scope: Option<&PlotScopeRoots>, order: usize) -> PyRes
 }
 
 impl PlotRoots {
-    /// Full recipes carry native declarations without Python callbacks. A
+    /// Restore the same occurrence-local slots used by live Plot edits and detach.
+    pub(super) fn restore_projections(
+        &mut self,
+        py: Python<'_>,
+        scopes: Vec<(PanelPath, PlotComponents<'_>)>,
+        retained: &crate::recipe::RetainedRoots,
+    ) -> PyResult<()> {
+        for (path, views) in scopes {
+            let mut restored = PlotRoots::default();
+            restored.restore_components(views)?;
+            for (slot, view) in restored.root.components.iter_mut().zip(views) {
+                match slot {
+                    ComponentRoots::Placement(pins) => {
+                        *pins = retained
+                            .placement(py, view.get_placement().expect("placement slot"))?;
+                    }
+                    ComponentRoots::Fixed(pins) => {
+                        if let Some(output) = view
+                            .get_output()
+                            .or_else(|| view.get_composite().map(Composite::output))
+                        {
+                            *pins = retained.fixed(py, output)?;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            self.roots_at_mut_or_insert(&path)?.components = restored.root.components;
+        }
+        Ok(())
+    }
+
+    /// Initialize the component slots before installing any recipe callbacks. A
     /// detached Python-authored panel already owns its slots and their pins.
     pub(super) fn restore_components(&mut self, views: PlotComponents<'_>) -> PyResult<()> {
         let slots = &mut self.root.components;

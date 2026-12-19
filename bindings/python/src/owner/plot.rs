@@ -766,6 +766,7 @@ impl PyPlotOwner {
     pub(crate) fn from_recipe(
         py: Python<'_>,
         figure: core::recipe::RecipeFigure,
+        retained: &crate::recipe::RetainedRoots,
     ) -> PyResult<Py<PyAny>> {
         use core::recipe::RecipeFigure;
         macro_rules! restored {
@@ -778,12 +779,16 @@ impl PyPlotOwner {
         }
         // A native recipe and a detached panel restore the same exact family,
         // including the fallible editing contract of mounted drawings.
-        super::faceted::restore_panel(
-            py,
-            all_families!(@with [Table] restored,),
-            PlotRoots::default(),
-            input::InputRoots::default(),
-        )
+        let plot = all_families!(restored,);
+        let mut roots = PlotRoots::default();
+        if retained.has_component_roots() {
+            roots.restore_projections(
+                py,
+                plot.component_scopes().map_err(crate::native_error)?,
+                retained,
+            )?;
+        }
+        super::faceted::restore_panel(py, plot, roots, input::InputRoots::default())
     }
 
     fn from_prepared(prepared: PreparedPlot, default_theme: Option<core::Theme>) -> Self {

@@ -26,18 +26,6 @@ impl PlanStep {
     }
 }
 
-fn collect_canvas_placements<'a>(
-    placements: &mut Vec<&'a Placement>,
-    canvas: &'a crate::Canvas,
-) -> Result<()> {
-    for declaration in canvas.placement_declarations()? {
-        crate::operation::check()?;
-        crate::layout::fit::reserve_growth(placements, 1, "composition placement declarations")?;
-        placements.push(declaration.placement);
-    }
-    Ok(())
-}
-
 /// An independent base snapshot and its ordered, repeatable composition steps.
 ///
 /// The native base and native placements remain editable declarations in this
@@ -88,20 +76,12 @@ impl CompositionPlan {
         }
     }
 
-    /// Actual placement declarations in the base Canvas and ordered steps.
+    /// Actual placement declarations in the native base and ordered steps.
     #[doc(hidden)]
     pub fn placement_declarations(&self) -> Result<Vec<&Placement>> {
         use crate::layout::fit::reserve_growth;
         let mut placements = Vec::new();
-        match &self.base.0 {
-            super::placement::Source::Canvas(canvas) => {
-                collect_canvas_placements(&mut placements, canvas)?;
-            }
-            super::placement::Source::Faceted(faceted) => {
-                collect_canvas_placements(&mut placements, &faceted.canvas)?;
-            }
-            _ => {}
-        }
+        self.base.append_placements(&mut placements)?;
         for step in self.steps.iter() {
             for placement in &step.items {
                 crate::operation::check()?;

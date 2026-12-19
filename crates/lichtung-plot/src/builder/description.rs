@@ -725,6 +725,13 @@ impl std::fmt::Debug for PlotComponents<'_> {
 }
 
 impl<'a> PlotComponents<'a> {
+    pub(crate) fn placements(self) -> impl Iterator<Item = &'a crate::composition::Placement> {
+        self.payload
+            .floating_components
+            .iter()
+            .map(|float| &float.placement)
+    }
+
     /// Number of components in declaration order.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -3106,6 +3113,28 @@ impl PlotDescription {
 
     pub(crate) fn primary_path_effects_spec(&self) -> &[crate::style::PathEffect] {
         &self.payload.primary_path_effects
+    }
+
+    pub(crate) fn component_scopes(
+        &self,
+    ) -> crate::Result<Vec<(crate::layout::PanelPath, PlotComponents<'_>)>> {
+        use crate::layout::{fit::reserve_growth, PanelPath};
+        let mut scopes = Vec::new();
+        let mut stack = vec![(PanelPath::root(), self)];
+        while let Some((path, plot)) = stack.pop() {
+            crate::operation::check()?;
+            plot.visit_children_rev(|local, child| {
+                reserve_growth(&mut stack, 1, "plot component traversal")?;
+                stack.push((path.prefixed(&local), child));
+                Ok(())
+            })?;
+            let views = plot.component_views();
+            if !views.is_empty() {
+                reserve_growth(&mut scopes, 1, "plot component scopes")?;
+                scopes.push((path, views));
+            }
+        }
+        Ok(scopes)
     }
 
     pub(crate) fn component_views(&self) -> PlotComponents<'_> {

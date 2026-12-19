@@ -1081,3 +1081,80 @@ def test_rail_style_retires_only_replaced_callbacks_at_each_mount(mount):
     del target
     gc.collect()
     assert all(ref() is None for ref in refs)
+
+
+@pytest.mark.parametrize("owner", ["plot", "canvas", "faceted", "region", "plan", "placement"])
+def test_recipe_float_owns_only_selected_projection_until_last_occurrence(owner):
+    from lichtung_plot import facet_series
+    from lichtung_plot.composition import CompositionPlan
+    from lichtung_plot.layout import FacetLayout
+
+    def primary(x):
+        return x
+
+    def secondary(x):
+        return x * 2.
+
+    unused, selected = weakref.ref(primary), weakref.ref(secondary)
+    source = (chart().x_scale(AxisScale.function(primary, lambda x: x))
+              .secondary_axis(SecondaryAxis.independent(
+                  "top", limits=(0., 1.), scale=AxisScale.function(secondary, lambda x: x / 2.)))
+              .render())
+    layer = Layer([Element.point()], name="mark", x=[.4], y=[.5])
+    host = chart().component(layer, box=(10., 10., 180., 140.),
+                             projection_from=(source, PanelPath.root()), x_axis=AxisRef.secondary("top", 0))
+    if owner == "canvas":
+        host = chart().inset(host, rect=(.1, .1, .8, .8))
+        host = Canvas.grid(1, 1).panel(0, 0, Canvas.grid(1, 1).panel(0, 0, host))
+    elif owner == "region":
+        from lichtung_plot import marginal
+        from lichtung_plot.layout import MarginalRegion
+        host = marginal(x=[0., 1.], y=[0., 1.], joint=chart().inset(host, rect=(.1, .1, .8, .8)))
+    elif owner == "faceted":
+        host = facet_series([("A", host)], layout=FacetLayout.wrap(columns=1))
+    elif owner == "plan":
+        host = CompositionPlan(host, [Placement(Text("a"), at=(0., 0.))])
+    elif owner == "placement":
+        host = Placement(host, box=(0., 0., 400., 300.))
+    recipe = host.get_recipe()
+    def value(req):
+        if req.value_type == "frozen":
+            return source
+        if ".layer." in req.role:
+            return [.4] if req.role.endswith(".x") else [.5]
+        return [0., 1.]
+
+    bindings = {b.name: value(b.requirements[0]) for b in recipe.bindings()}
+    rebuilt = recipe.placements(bindings)[0] if owner == "placement" else recipe.build(bindings)
+    del host, source, layer, primary, secondary, bindings
+    gc.collect()
+    assert unused() is None and selected()
+
+    if owner == "plan":
+        rebuilt.compose()
+    elif owner == "placement":
+        chart().compose([rebuilt])
+    else:
+        if owner == "canvas":
+            plot = rebuilt.get_panel(PanelPath.root().panel(0, 0).panel(0, 0))
+            rebuilt.panel(0, 0, chart(), overwrite=True)
+        elif owner == "region":
+            plot = rebuilt.get_panel(PanelPath.root().marginal(MarginalRegion.JOINT))
+            rebuilt = None
+        elif owner == "faceted":
+            path = PanelPath.root().facet("A")
+            plot = rebuilt.get_panel(path)
+            rebuilt.replace_panel(path, chart())
+        else:
+            plot = rebuilt.copy()
+            rebuilt.remove_elements(rebuilt.element_ref("mark"))
+        gc.collect()
+        assert selected()
+        plot.render()
+        path = PanelPath.root().inset(0) if owner in ("canvas", "region") else PanelPath.root()
+        plot.remove_elements(plot.element_ref(name="mark", panel=path))
+        gc.collect()
+        assert selected() is None
+    del rebuilt
+    gc.collect()
+    assert selected() is None

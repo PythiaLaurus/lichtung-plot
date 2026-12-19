@@ -455,7 +455,21 @@ pub(super) fn get(slf: &Bound<'_, PyPlotOwner>, path: &PanelPath) -> PyResult<Py
             }
         }
         .map_err(crate::native_error)?;
-        let (roots, inputs) = owner.roots.region_snapshot(py, path)?;
+        let (mut roots, inputs) = owner.roots.region_snapshot(py, path)?;
+        // Recipe panels have no Python factory or inset templates. Look up
+        // their actual component scopes without scanning sibling regions.
+        if roots.declarations.is_empty()
+            && !owner.roots.regions.contains_key(path)
+            && !owner.roots.insets.is_empty()
+        {
+            for (local, _) in plot.component_scopes().map_err(crate::native_error)? {
+                if !local.is_root() {
+                    if let Some(scope) = owner.roots.roots_at(&path.prefixed(&local))? {
+                        scope.clone_into(py, roots.roots_at_mut_or_insert(&local)?)?;
+                    }
+                }
+            }
+        }
         (plot, roots, inputs)
     };
     faceted::restore_panel(py, plot, roots, inputs)

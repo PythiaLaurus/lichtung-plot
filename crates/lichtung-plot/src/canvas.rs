@@ -2693,13 +2693,17 @@ pub enum CanvasPlacementAnchor {
 }
 
 #[doc(hidden)]
-pub struct CanvasPlacementDeclaration<'a> {
-    #[doc(hidden)]
-    pub placement: &'a crate::composition::Placement,
-    #[doc(hidden)]
-    pub anchor: CanvasPlacementAnchor,
-    #[doc(hidden)]
-    pub relative: PanelPath,
+pub enum CanvasPlacementDeclaration<'a> {
+    Free {
+        placement: &'a crate::composition::Placement,
+        anchor: CanvasPlacementAnchor,
+        relative: PanelPath,
+    },
+    Plot {
+        scopes: Vec<(PanelPath, crate::layout::PlotComponents<'a>)>,
+        anchor: CanvasPlacementAnchor,
+        relative: PanelPath,
+    },
 }
 
 impl Canvas {
@@ -2707,6 +2711,7 @@ impl Canvas {
     #[doc(hidden)]
     pub fn placement_declarations(&self) -> crate::Result<Vec<CanvasPlacementDeclaration<'_>>> {
         use crate::layout::fit::reserve_growth;
+        use placement::Payload;
         let mut placements = Vec::new();
         let mut levels = Vec::new();
         reserve_growth(&mut levels, 1, "canvas placement traversal")?;
@@ -2726,7 +2731,7 @@ impl Canvas {
                     ),
                 };
                 reserve_growth(&mut placements, 1, "canvas placement declarations")?;
-                placements.push(CanvasPlacementDeclaration {
+                placements.push(CanvasPlacementDeclaration::Free {
                     placement,
                     anchor,
                     relative,
@@ -2734,7 +2739,8 @@ impl Canvas {
             }
             for index in 0..level.placements.len() {
                 crate::operation::check()?;
-                let Some(placement::Payload::Canvas(child)) = level.placements.payload(index)
+                let Some(payload @ (Payload::Canvas(_) | Payload::Plot(_) | Payload::Table(_))) =
+                    level.placements.payload(index)
                 else {
                     continue;
                 };
@@ -2749,8 +2755,24 @@ impl Canvas {
                         _ => (CanvasPlacementAnchor::Free(mount), PanelPath::root()),
                     },
                 };
-                reserve_growth(&mut levels, 1, "canvas placement traversal")?;
-                levels.push((child.as_ref(), Some(child_anchor), child_relative));
+                match payload {
+                    Payload::Canvas(child) => {
+                        reserve_growth(&mut levels, 1, "canvas placement traversal")?;
+                        levels.push((child.as_ref(), Some(child_anchor), child_relative));
+                    }
+                    Payload::Plot(plot) | Payload::Table(plot) => {
+                        let scopes = plot.component_scopes()?;
+                        if !scopes.is_empty() {
+                            reserve_growth(&mut placements, 1, "canvas plot declarations")?;
+                            placements.push(CanvasPlacementDeclaration::Plot {
+                                scopes,
+                                anchor: child_anchor,
+                                relative: child_relative,
+                            });
+                        }
+                    }
+                    _ => unreachable!(),
+                }
             }
         }
         Ok(placements)

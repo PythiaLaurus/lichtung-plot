@@ -2057,6 +2057,14 @@ impl<K: crate::kind::Marker> Plot<K> {
         self.description.grid_lines_spec()
     }
 
+    /// Nonempty component lists by actual mounted occurrence.
+    #[doc(hidden)]
+    pub fn component_scopes(
+        &self,
+    ) -> crate::Result<Vec<(crate::layout::PanelPath, crate::layout::PlotComponents<'_>)>> {
+        self.description.component_scopes()
+    }
+
     /// Borrow all Plot component declarations in attachment order.
     ///
     /// Returns an O(1) borrowed [`crate::layout::PlotComponents`] view with

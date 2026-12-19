@@ -838,6 +838,46 @@ impl Source {
 }
 
 impl CompositionSource {
+    pub(super) fn append_placements<'a>(
+        &'a self,
+        placements: &mut Vec<&'a Placement>,
+    ) -> Result<()> {
+        use crate::{
+            layout::{fit::reserve_growth, PanelPath, PlotComponents},
+            CanvasPlacementDeclaration,
+        };
+        fn append_plot<'a>(
+            placements: &mut Vec<&'a Placement>,
+            scopes: Vec<(PanelPath, PlotComponents<'a>)>,
+        ) -> Result<()> {
+            for (_, views) in scopes {
+                for placement in views.placements() {
+                    crate::operation::check()?;
+                    reserve_growth(placements, 1, "composition placement declarations")?;
+                    placements.push(placement);
+                }
+            }
+            Ok(())
+        }
+        let canvas = match &self.0 {
+            Source::Plot(source) => return append_plot(placements, source.component_scopes()?),
+            Source::Canvas(canvas) => canvas.as_ref(),
+            Source::Faceted(faceted) => &faceted.canvas,
+            _ => return Ok(()),
+        };
+        for declaration in canvas.placement_declarations()? {
+            match declaration {
+                CanvasPlacementDeclaration::Free { placement, .. } => {
+                    crate::operation::check()?;
+                    reserve_growth(placements, 1, "composition placement declarations")?;
+                    placements.push(placement);
+                }
+                CanvasPlacementDeclaration::Plot { scopes, .. } => append_plot(placements, scopes)?,
+            }
+        }
+        Ok(())
+    }
+
     // Check source/option compatibility at admission, before preparation
     // would resolve a supplier or run any user callbacks.
     fn validate_projection(&self, projection: &ProjectionFrom) -> Result<()> {
@@ -1808,43 +1848,16 @@ impl Placement {
         )
     }
 
-    /// Actual descendant placement declarations owned by this placement's Canvas content.
+    /// Actual descendant declarations, including mounted Plot children.
     #[doc(hidden)]
     pub fn content_placements(&self) -> Result<Vec<&Placement>> {
-        use crate::layout::fit::reserve_growth;
         let mut placements = Vec::new();
-        let mut canvases = Vec::new();
-        match &self.source.0 {
-            Source::Canvas(canvas) => {
-                reserve_growth(&mut canvases, 1, "placement content canvases")?;
-                canvases.push(canvas.as_ref());
-            }
-            Source::Faceted(faceted) => {
-                reserve_growth(&mut canvases, 1, "placement content canvases")?;
-                canvases.push(&faceted.canvas);
-            }
-            _ => return Ok(placements),
-        }
-        while let Some(canvas) = canvases.pop() {
+        self.source.append_placements(&mut placements)?;
+        let mut index = 0;
+        while let Some(&placement) = placements.get(index) {
             crate::operation::check()?;
-            let declarations = canvas.placement_declarations()?;
-            for declaration in declarations {
-                crate::operation::check()?;
-                let placement = declaration.placement;
-                reserve_growth(&mut placements, 1, "placement content declarations")?;
-                placements.push(placement);
-                match &placement.source.0 {
-                    Source::Canvas(child) => {
-                        reserve_growth(&mut canvases, 1, "placement content canvases")?;
-                        canvases.push(child.as_ref());
-                    }
-                    Source::Faceted(faceted) => {
-                        reserve_growth(&mut canvases, 1, "placement content canvases")?;
-                        canvases.push(&faceted.canvas);
-                    }
-                    _ => {}
-                }
-            }
+            placement.source.append_placements(&mut placements)?;
+            index += 1;
         }
         Ok(placements)
     }
