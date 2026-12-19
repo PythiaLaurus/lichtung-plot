@@ -43,6 +43,15 @@ impl super::PreparedViolin {
         )?;
         let category_dimension = category.original_name();
         let value_name = input.info().name().unwrap_or("value");
+        let mut strip = numeric_column(
+            "normalized_strip",
+            observations().map(|observation| {
+                crate::plots::distribution_sample::source_row_unit(observation.alpha.source_row)
+            }),
+        )?;
+        if self.measure.is_some() {
+            strip = strip.unit("1")?;
+        }
         let geometry = RaincloudGeometry::new(
             if category_dimension.trim().is_empty() {
                 "category"
@@ -63,12 +72,7 @@ impl super::PreparedViolin {
             profiles.normalized_width().clone(),
             category.select(&point_slots)?,
             points.values().clone(),
-            numeric_column(
-                "normalized_strip",
-                observations().map(|observation| {
-                    crate::plots::distribution_sample::source_row_unit(observation.alpha.source_row)
-                }),
-            )?,
+            strip,
         );
         let geometry = if let Some(series) = chart.legend_group_values() {
             geometry.with_hue(
@@ -105,14 +109,13 @@ impl super::PreparedViolin {
 }
 
 pub(crate) fn supplied_result(
+    prepared: &super::precomputed::PreparedRaincloud,
     chart: &PlotDescription,
     owner: &ElementRef,
 ) -> Result<RaincloudGeometry> {
     let originals = chart.primary_layer_data(&owner.declaration());
     let supplied = crate::data::select_value(&originals, DataRole::Geometry.into())?;
-    let geometry = chart
-        .raincloud_geometry_input()
-        .expect("actual supplied geometry");
+    let geometry = prepared.geometry.as_ref();
     let [summary, density, points] = supplied.info().domains() else {
         return Err(crate::Error::Render(
             "raincloud geometry has no three independent input domains".into(),
@@ -138,8 +141,8 @@ fn prepare_result(
     owner: &ElementRef,
 ) -> Result<RaincloudGeometry> {
     if chart.raincloud_geometry_input().is_some() {
-        super::precomputed::prepare(chart)?;
-        supplied_result(chart, owner)
+        let (marks, _, _) = super::precomputed::prepare(chart)?;
+        supplied_result(&marks, chart, owner)
     } else {
         super::prepare(chart, data, None)?
             .0

@@ -59,6 +59,7 @@ fn region_results(
         )?;
         let result = DensityResult::from_curve(
             DensityValues {
+                measure: None,
                 name,
                 grid,
                 densities: density,
@@ -152,7 +153,7 @@ impl<K: crate::kind::MarginalFamily> crate::Plot<K> {
                 .into(),
             ));
         }
-        crate::orchestrator::science::with_scope(chart, panel, options, |data, owner| {
+        crate::orchestrator::science::with_scope(chart, panel, options, |chart, data, owner| {
             DensityResult::select(prepare_result(chart, data, owner, side, group)?, group)
         })
     }

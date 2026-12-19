@@ -31,6 +31,23 @@ pub(crate) struct DistributionSample {
 }
 
 impl DistributionSample {
+    pub(super) fn convert_observations(
+        &mut self,
+        convert: &crate::units::Converter,
+    ) -> crate::Result<()> {
+        for observation in self
+            .groups
+            .iter_mut()
+            .flat_map(|group| &mut group.observations)
+        {
+            crate::operation::check()?;
+            observation.value = convert.convert(observation.value).map_err(|e| {
+                e.with_prefix(&format!("observation slot {}", observation.alpha.slot))
+            })?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn observes_hue(&self, hue: &str) -> bool {
         self.groups
             .iter()
