@@ -57,6 +57,7 @@ from .guides import (
 )
 from .layout import AlignmentGroup, BoundaryRef, CollectAxes, FacetCell, FacetKey, FacetLayout, FacetVars, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSelection, PanelSlot, PanelTagSequence, PlotComponent, PositionComponent, TextPanel, TrackSize, ZoomRegion
 from .operation import CancelToken
+from .units import Equivalency, Quantity, Unit, UnitTarget
 from .output import Graphics, PublicationDevice, PixelBuffer, PixelFormat, RowOrder, RegionInput, Padding
 from ._publication import _SinglePublication
 from .style import (
@@ -1579,7 +1580,41 @@ class Plot(_Handle):
 class _NumericX(_Handle):
     __slots__ = ()
 
-    def x_limits(self: _H, minimum: AxisValueInput, maximum: AxisValueInput) -> _H:
+    def x_unit(self: _H, unit: Unit | str | None) -> _H:
+        """Declare the source unit of bare x values. None preserves column metadata."""
+        self._owner.x_unit(unit)
+        return self
+
+    def get_x_unit(self) -> Unit | None:
+        return self._owner.get_x_unit()
+
+    def get_x_unit_declaration(self) -> str | None:
+        return self._owner.get_x_unit_declaration()
+
+    def x_target_unit(
+        self: _H, unit: UnitTarget | Unit | str | None, *, equivalency: Equivalency | None = None,
+    ) -> _H:
+        """Choose the x display unit. None restores inference.
+
+        Limits set as 0–20 in mm display as 0–2 in cm. Bare limits set
+        after choosing cm are interpreted in cm. An explicit equivalency
+        requires a fixed unit. Omitting it clears the previous relation.
+        """
+        self._owner.x_target_unit(unit, equivalency=equivalency)
+        return self
+
+    def get_x_equivalency(self) -> Equivalency | None:
+        return self._owner.get_x_equivalency()
+
+    def get_x_target_unit(self) -> UnitTarget | None:
+        return self._owner.get_x_target_unit()
+
+    def get_x_physical_limits(self) -> tuple[tuple[float, Unit | None], tuple[float, Unit | None]] | None:
+        """Return the original endpoints and their captured units."""
+        return self._owner.get_x_physical_limits()
+
+    def x_limits(self: _H, minimum: AxisValueInput | Quantity, maximum: AxisValueInput | Quantity) -> _H:
+        """Capture bare limits in the current fixed target or source unit, or supply Quantity endpoints."""
         self._owner.x_limits(minimum, maximum)
         return self
 
@@ -1628,7 +1663,41 @@ class _NumericX(_Handle):
 class _NumericY(_Handle):
     __slots__ = ()
 
-    def y_limits(self: _H, minimum: AxisValueInput, maximum: AxisValueInput) -> _H:
+    def y_unit(self: _H, unit: Unit | str | None) -> _H:
+        """Declare the source unit of bare y values. None preserves column metadata."""
+        self._owner.y_unit(unit)
+        return self
+
+    def get_y_unit(self) -> Unit | None:
+        return self._owner.get_y_unit()
+
+    def get_y_unit_declaration(self) -> str | None:
+        return self._owner.get_y_unit_declaration()
+
+    def y_target_unit(
+        self: _H, unit: UnitTarget | Unit | str | None, *, equivalency: Equivalency | None = None,
+    ) -> _H:
+        """Choose the y display unit. None restores inference.
+
+        Limits set as 0–20 in mm display as 0–2 in cm. Bare limits set
+        after choosing cm are interpreted in cm. An explicit equivalency
+        requires a fixed unit. Omitting it clears the previous relation.
+        """
+        self._owner.y_target_unit(unit, equivalency=equivalency)
+        return self
+
+    def get_y_equivalency(self) -> Equivalency | None:
+        return self._owner.get_y_equivalency()
+
+    def get_y_target_unit(self) -> UnitTarget | None:
+        return self._owner.get_y_target_unit()
+
+    def get_y_physical_limits(self) -> tuple[tuple[float, Unit | None], tuple[float, Unit | None]] | None:
+        """Return the original endpoints and their captured units."""
+        return self._owner.get_y_physical_limits()
+
+    def y_limits(self: _H, minimum: AxisValueInput | Quantity, maximum: AxisValueInput | Quantity) -> _H:
+        """Capture bare limits in the current fixed target or source unit, or supply Quantity endpoints."""
         self._owner.y_limits(minimum, maximum)
         return self
 

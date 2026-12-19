@@ -650,7 +650,7 @@ pub struct BarPointLayer {
     pub(crate) identity: crate::data::InstanceId,
     category: CategoryValues,
     series: Option<CategoryValues>,
-    value: NumericValues,
+    pub(crate) value: NumericValues,
     pub(crate) color: Option<Color>,
     pub(crate) radius: Option<u32>,
 }

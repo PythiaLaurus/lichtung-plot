@@ -2085,6 +2085,7 @@ impl PlotDescription {
         host.coordinates.clone_from(&source.payload.coordinates);
         host.aspect = source.payload.aspect;
         for (axis, original) in host.axes.iter_mut().zip(&source.payload.axes) {
+            axis.units.clone_from(&original.units);
             axis.window = original.window;
             axis.window_type_error
                 .clone_from(&original.window_type_error);

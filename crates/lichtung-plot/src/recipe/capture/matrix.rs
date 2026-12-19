@@ -88,7 +88,9 @@ impl Capture {
             .collect();
         let source = columns[0].get_source();
         if upstream.is_empty() {
-            return self.reference(source, snapshots, "collection", "collection", path, false);
+            let reference =
+                self.reference(source, snapshots, "collection", "collection", path, false)?;
+            return super::observed_columns(reference, Some(source), columns.iter());
         }
         let mut binding = self.group(
             super::Captured {
@@ -108,7 +110,8 @@ impl Capture {
         let selector = source
             .selector()
             .ok_or_else(|| super::invalid("collection path has no final selector"))?;
-        Ok(self.selected_reference(binding, selector.clone(), None, path, false))
+        let reference = self.selected_reference(binding, selector.clone(), None, path, false);
+        super::observed_columns(reference, Some(source), columns.iter())
     }
 
     pub(crate) fn matrix(&mut self, grid: &VariableValues, path: &str) -> Result<Value> {
@@ -125,9 +128,9 @@ impl Capture {
             let verbatim = values
                 .iter()
                 .any(|v| v.values.name() != v.values.raw_name());
-            let reference = if let Some(source) = source {
+            let reference = if let Some(source) = source.as_ref() {
                 self.reference(
-                    &source,
+                    source,
                     values
                         .iter()
                         .map(|v| Snapshot::whole(SnapshotValues::Numeric(v.values.clone())))
@@ -144,6 +147,11 @@ impl Capture {
                 let selector = BindingSelector::keys(values.iter().map(|v| v.key.clone()));
                 self.selected_reference(binding, selector, None, &field, verbatim)
             };
+            let reference = super::observed_columns(
+                reference,
+                source.as_ref(),
+                values.iter().map(|v| &v.values),
+            )?;
             fields.insert(name, reference);
             Ok(())
         };

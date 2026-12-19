@@ -21,6 +21,7 @@ lichtung-plot-ndarray = { path = "crates/lichtung-plot-ndarray", version = "0.7.
 lichtung-plot-polars = { path = "crates/lichtung-plot-polars", version = "0.7.0" }
 lichtung-plot-cli = { path = "crates/lichtung-plot-cli", version = "0.7.0" }
 ndarray = { version = "0.17.2", default-features = false, features = ["std"] }
+uom = { version = "=0.38.0", default-features = false, features = ["si", "f64", "std"] }
 numpy = { version = "0.29.0", default-features = false }
 pyo3 = { version = "0.29.2", features = ["abi3-py310"] }
 polars-core = { version = "0.55.2", default-features = false, features = ["dtype-i8", "dtype-i16", "dtype-u8", "dtype-u16", "dtype-i128", "dtype-u128", "dtype-f16", "dtype-categorical", "dtype-date", "dtype-datetime", "dtype-duration", "timezones"] }
@@ -103,6 +104,7 @@ unicode-bidi-mirroring = "=0.4.0"
 
 # Exact registry requirements and the contract that requires each one.
 [workspace.metadata.dependency-policy.exact]
+uom = "typed SI quantity import audited against the 0.38.0 quantity kinds and storage units"
 fontdb = "specs/05_LAYOUT_SYSTEM.md: audited font database row mirroring"
 rustybuzz = "specs/05_LAYOUT_SYSTEM.md: locked shaping engine and its private Unicode 16 normalization"
 ttf-parser = "specs/05_LAYOUT_SYSTEM.md: locked font table decoding"

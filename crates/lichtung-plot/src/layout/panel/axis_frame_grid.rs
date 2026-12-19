@@ -19,6 +19,23 @@ mod tests;
 
 impl AuthoredAxisSpec {
     pub(crate) fn validate(&self, axis: &str) -> Result<(), Error> {
+        // Compare typed limits and exact ticks only in a common unit. For
+        // instance [10 mm, 2 cm] is an increasing physical interval.
+        if let Some(units) = self.units.as_deref().filter(|u| u.effective.is_none()) {
+            if let Some(reference) = units
+                .target
+                .as_ref()
+                .and_then(crate::units::UnitTarget::fixed_unit)
+                .or(units.source.as_ref())
+                .or(units.window[0].as_ref())
+                .or(units.ticks.as_ref())
+            {
+                let mut numeric = self.clone();
+                numeric.capture_pending(reference);
+                numeric.convert_axis(reference)?;
+                return numeric.validate(axis);
+            }
+        }
         self.generation.validate_scale(self.scale.is_log10())?;
         if let Some(message) = &self.window_type_error {
             return Err(Error::Data(format!("{axis}: {message}").into()));

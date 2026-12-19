@@ -56,6 +56,7 @@ pub(crate) use range_ticks::{anchored_auto_range, continuous_auto_range};
 /// User-configurable axis behavior.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct AuthoredAxisSpec {
+    pub(crate) units: Option<Box<crate::builder::measurements::AxisUnits>>,
     /// Explicit visible data range. When `None`, the renderer computes one.
     pub(crate) window: Option<RawWindow>,
     /// Explicit visible temporal window (Date, Instant, or Duration).

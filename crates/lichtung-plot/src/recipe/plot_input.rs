@@ -73,6 +73,7 @@ pub(crate) fn read(
     path: &str,
     fallback: Option<&str>,
     requirements: &mut Vec<BindingRequirement>,
+    axes: [&crate::layout::AuthoredAxisSpec; 2],
 ) -> Result<BuildInput> {
     let input = input
         .as_table_like()
@@ -88,6 +89,7 @@ pub(crate) fn read(
     macro_rules! group {
         () => {
             Group::new(item, &allowed, &prefix, &domain, fallback, requirements)
+                .map(|group| group.input_axes(kind, axes))
         };
     }
 
@@ -109,7 +111,17 @@ pub(crate) fn read(
                 "wide" | "columns"
             )
     ) {
-        return collection::read(item, kind, mode, path, fallback, requirements, &allowed);
+        let group = Group::new(
+            item,
+            &allowed,
+            &prefix,
+            format!("{path}.cells"),
+            fallback,
+            requirements,
+        )?
+        .rectangular(path)
+        .input_axes(kind, axes);
+        return collection::read(group, kind, mode);
     }
     match (kind, mode) {
         (PlotKind::Table, _) => super::table::read_input(item, mode, path, fallback, requirements),

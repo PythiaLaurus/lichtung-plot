@@ -596,6 +596,7 @@ impl SharedTickPolicy {
             }
         }
         Ok(Self::Primary(crate::layout::AuthoredAxisSpec {
+            units: base.units.clone(),
             scale: base.scale.clone(),
             reversed: base.reversed,
             breaks: crate::data::source::collect_source(base.breaks.iter().copied().map(Ok))?,
