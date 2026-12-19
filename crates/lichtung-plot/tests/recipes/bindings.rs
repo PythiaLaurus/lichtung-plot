@@ -451,3 +451,34 @@ y_vars = {numeric_only = true}
     );
     Ok(())
 }
+
+#[test]
+fn calendar_keys_rebuild_across_the_full_native_year_range() -> lichtung_plot::Result<()> {
+    use lichtung_plot::data::{Date, LocalTimestamp, RawKey};
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("dates.toml");
+    let mut recipe = Plot::line(
+        NumericValues::new("x", [1., 2.]),
+        NumericValues::new("y", [3., 4.]),
+    )
+    .get_recipe()?;
+    for year in [0, -1, 10_000, i32::MIN, i32::MAX] {
+        let day = Date::new(year, 1, 2)?;
+        let key = RawKey::Tuple(vec![
+            RawKey::Date(day),
+            RawKey::LocalTimestamp(LocalTimestamp::new(day, 3, 4, 5, 1)?),
+        ]);
+        recipe.set_selector("plot.input.xy.x", BindingSelector::Key(key.clone()))?;
+        recipe.write(&path)?;
+        let values = Bindings::new().bind(key, NumericValues::new("x", [5., 6.]))?;
+        let inputs = Bindings::new()
+            .bind("x", &values)?
+            .bind("y", NumericValues::new("y", [3., 4.]))?;
+        assert_eq!(
+            line_values(Recipe::read(&path)?.build_with(&inputs)?).0,
+            [5., 6.]
+        );
+    }
+    Ok(())
+}

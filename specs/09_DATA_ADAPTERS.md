@@ -1411,6 +1411,11 @@ identities and exact supported temporal values; only adopted fields are
 decoded. Local sources are resolved when used, with explicit format taking
 precedence over suffix selection. The renderer has no network reader.
 
+Recipe `date` keys and the date part of `local_timestamp` keys use the
+proleptic Gregorian calendar, including year zero and the full signed 32-bit
+year range. Write year, month and day in that order, with at least four year
+digits and a leading minus for negative years. A date has no timezone.
+
 `key_map` is an optional property of an adopted file source. It resolves
 logical keys against actual file keys or positions simultaneously, preserving
 the real column order and dtype. Repeated mappings of one actual field and
