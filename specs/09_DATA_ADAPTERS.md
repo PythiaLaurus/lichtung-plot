@@ -3271,9 +3271,61 @@ declarations and their local path bases. Each ordinary use constructs
 its own native owner, while an intentionally shared binding is resolved
 once within one operation.
 
+### Page collections
+
+`Pages` captures each complete figure at insertion. `Pages.get_recipe()`
+and `Pages::get_recipe()` describe all occurrences in order, including
+repeats. Native plots, faceted figures and whole canvases keep their
+configuration. Previously rendered figures and composites use a `frozen`
+binding. They keep the supplied scene and cannot be laid out again.
+A book must contain at least one page.
+
+```toml
+recipe_version = "0.6.0"
+
+[bindings]
+east = {path = "east.csv"}
+west = {path = "west.csv"}
+
+[definitions.daily.plot]
+kind = "line"
+input.xy = {binding = "east", x = "day", y = "rain_mm"}
+
+[pages]
+items = [
+  {name = "overview", use = "daily"},
+  {name = "detail", use = "daily", binding_map = {east = "west"}},
+  {use = "daily"},
+]
+
+[[pages.bookmarks]]
+page = 2
+title = "Return to the overview"
+
+[output]
+action = "pages"
+pages = "rain.pdf"
+pages_options = {device = "pdf", text = "embedded"}
+layout_target = {page = "detail"}
+```
+
+`Recipe.build()` in Python and `Recipe::build_document()` in Rust
+restore the collection without measuring the pages. Rust returns
+`RecipeDocument::Pages`. `page` returns a `PageSnapshot`; `replace`
+changes the selected occurrence while retaining its name and bookmark
+destinations. A local name must be unique. An integer is a zero-based
+position; the string `"1"` is a literal name.
+
+`run --action layout` uses `output.layout_target.page` to select one
+native occurrence. In this example it needs only the western station's
+data. The API accepts `LayoutTarget.page("detail")` in Python or
+`LayoutTarget::page("detail")` in Rust as a call-local override.
+A collection layout requires an explicit target. A single figure
+does not accept a page target.
+
 ### Document Execution and Publication
 
-`Recipe.run` executes the explicitly selected `image` or `layout`
+`Recipe.run` executes the explicitly selected `image`, `pages` or `layout`
 action (`output.action` or a call-local override). Image execution
 publishes through the ordinary single-image terminal and returns the
 complete frozen `Output` created by that execution. For a composition,
@@ -3290,14 +3342,20 @@ containing the actual viewport, layout nodes, allocated cells, ink
 extents, clips, ordered paint batches, and closed boundaries. The
 semantic references have the corresponding Recipe structure.
 
-`output.image` and `output.layout` specify independent destinations.
+The `pages` action publishes the entire collection in one operation.
+It returns `None` in Python and `RunResult::Written` in Rust.
+`output.pages_options` takes the same options as the corresponding
+single-image encoder, restricted to PDF and TIFF. Each page has its
+own dimensions. Only PDF accepts bookmarks.
+
+`output.image`, `output.pages` and `output.layout` specify independent destinations.
 `output.image_options` specifies the device and the native publication
 options; a supported suffix on the declared path selects the device
 when `device` is absent. An output override does not rewrite the
 document or change the declared encoder. Local declared paths keep
 their base directory when the recipe is written elsewhere.
 `set_output` sets the requested action's declaration while preserving
-the other one's settings. API output paths passed at execution time
+the other actions' settings. API output paths passed at execution time
 are relative to the caller.
 
 The `svg`, `svgz` and `pdf` devices accept `graphics="mixed"` or
@@ -3377,7 +3435,7 @@ adapter.
 | `fonts list [--json]` | Copyable discovered family selections, one per line or the equivalent JSON string array. |
 | `fonts check FAMILY... [--json]` / `fonts check --all [--json]` | Actual native family/variant/source reports in request order, or all discovered families. A valid report succeeds even for missing, partial, unavailable or undetermined families. |
 | `composite BASE --overlay FILE … -o OUT` | Ordered local SVG/PNG overlays, with each geometry and fitting request belonging to its preceding overlay. |
-| `run FILE [--action image\|layout] [-o PATH]` | Execute one explicit native action and optional call-local destination override. Layout without a dedicated destination writes the same indented report JSON to stdout. |
+| `run FILE [--action image\|pages\|layout] [-o PATH]` | Execute one explicit native action and optional call-local destination override. Layout without a dedicated destination writes the same indented report JSON to stdout. |
 | `template TASK [--input-mode MODE] [-o FILE]` | Generate the native commented template; output defaults to stdout. |
 | `check FILE` | Validate the declaration and adopted inputs, freezing sources needed for scene extraction. Publish no image or layout report. |
 

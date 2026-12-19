@@ -892,6 +892,36 @@ the four color and alpha planes in a single SGI file. These three formats
 start at source size. Use `width`, `height` or `scale` to resample.
 BMP also accepts `dpi` to record print density.
 
+### Change one page in a saved report
+
+A book keeps the figures you gave it. You can revise a single page
+without changing other occurrences of the same figure. Save the recipe
+to reuse the layout and page order.
+
+```python
+from lichtung_plot import Drawing
+from lichtung_plot.output import Pages
+from lichtung_plot.recipe import LayoutTarget, Recipe
+
+summary = Drawing().size(480, 320).title("Overview")
+detail = Drawing().size(640, 480).title("Detail")
+book = Pages([summary, detail, summary]).bookmark(2, "Overview")
+book.replace(0, Drawing().size(480, 320).title("Revised overview"))
+book.recipe("report.toml")
+
+report = Recipe.read("report.toml")
+layout = report.run(action="layout", layout_target=LayoutTarget.page(1))
+report.set_output(action="pages", output="report.pdf")
+report.run()
+```
+
+`book.page(2).render()` prepares the original overview alone. Page
+numbers start at zero. If a recipe declares a name, pass it as a string,
+even if it consists only of digits. A page supplied as a rendered
+`Output` or `Composite` needs that frozen figure as a binding when
+rebuilding the recipe. Use `report.bindings()` to find its key.
+A frozen page can be published again but has no editable layout.
+
 ### Send a preview and keep a print copy
 
 For a small preview, choose a pixel width and a JPEG quality. Keep the

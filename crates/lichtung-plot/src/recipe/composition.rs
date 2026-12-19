@@ -14,6 +14,8 @@ use super::{codec::invalid, graph::Request, BindingArguments, Bindings, Recipe};
 pub enum RecipeDocument {
     /// An independent, repeatable composition declaration.
     Composition(CompositionPlan),
+    /// An ordered collection of independent publication occurrences.
+    Pages(crate::output::Pages),
 }
 
 impl Recipe {
@@ -45,8 +47,16 @@ impl Recipe {
         bindings: impl BindingArguments<M>,
         options: &OperationOptions,
     ) -> Result<RecipeDocument> {
-        self.composition_with_operation(bindings, options)
-            .map(RecipeDocument::Composition)
+        operation::run(options, || {
+            bindings.with_bindings(|bindings| {
+                if self.is_pages_document() {
+                    self.pages_inner(bindings).map(RecipeDocument::Pages)
+                } else {
+                    self.composition_inner(bindings)
+                        .map(RecipeDocument::Composition)
+                }
+            })
+        })
     }
 
     /// Restore the composition declaration using its default sources.
@@ -123,6 +133,14 @@ impl Recipe {
 
 pub(super) fn check_document(recipe: &Recipe, bindings: &Bindings<'_>) -> Result<()> {
     let built = recipe.evaluate(bindings, Request::Check)?;
+    if let Some(pages) = built.pages {
+        for (i, page) in pages.pages.iter().enumerate() {
+            operation::check()?;
+            page.source
+                .check_recipe_science(None)
+                .map_err(|e| e.with_prefix(&format!("pages.items[{i}]")))?;
+        }
+    }
     if let Some(figure) = built.figure {
         figure.check_science()?;
     }

@@ -12,13 +12,16 @@ use crate::{
         },
         CompositionPlan, CompositionSource, Placement,
     },
-    operation, Result,
+    operation,
+    output::{ItemSelector, Pages},
+    Result,
 };
 
 use super::{
     codec::invalid,
     declaration::{Inputs, SourceLink},
     document::FigureBlueprint,
+    pages::Blueprint as PagesBlueprint,
     resolve::{Registry, Resolver},
     BindingRequirement, Bindings, Recipe, RecipeFigure,
 };
@@ -42,11 +45,14 @@ pub(super) struct SourceGraphBlueprint {
     base: Option<usize>,
     steps: Vec<StepBlueprint>,
     step_inputs: Inputs,
+    pages: Option<PagesBlueprint>,
     order: Vec<usize>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Request {
+pub(super) enum Request<'a> {
+    Pages,
+    PageLayout(&'a ItemSelector),
     Native,
     Layout,
     Composition,
@@ -56,6 +62,7 @@ pub(super) enum Request {
 
 #[derive(Default)]
 pub(super) struct Built {
+    pub(super) pages: Option<Pages>,
     pub(super) figure: Option<RecipeFigure>,
     pub(super) base: Option<CompositionSource>,
     pub(super) plan: Option<CompositionPlan>,
@@ -63,7 +70,7 @@ pub(super) struct Built {
 }
 
 impl Recipe {
-    pub(super) fn evaluate(&self, bindings: &Bindings<'_>, request: Request) -> Result<Built> {
+    pub(super) fn evaluate(&self, bindings: &Bindings<'_>, request: Request<'_>) -> Result<Built> {
         let registry = Registry::read(self.document.get("bindings"))?;
         let document = self.expanded_document(&registry)?;
         let graph = SourceGraphBlueprint::read(document.as_table(), registry.default.as_deref())?;
@@ -134,16 +141,27 @@ impl SourceGraphBlueprint {
             graph.base = Some(index);
         }
         graph.steps = StepBlueprint::read(fields, fallback, &mut graph.step_inputs)?;
+        if let Some(pages) = fields.get("pages") {
+            graph.pages = Some(
+                PagesBlueprint::read(pages, fallback)
+                    .map_err(|e| super::codec::at_owner(e, "pages"))?,
+            );
+        }
         graph.order = graph.validate()?;
         Ok(graph)
     }
 
     pub(super) fn requirements(self) -> Vec<BindingRequirement> {
-        self.nodes
+        let mut bindings = self
+            .nodes
             .into_iter()
             .flat_map(|node| node.inputs.bindings)
             .chain(self.step_inputs.bindings)
-            .collect()
+            .collect();
+        if let Some(mut pages) = self.pages {
+            pages.take_bindings(&mut bindings);
+        }
+        bindings
     }
 
     fn target(&self, link: &SourceLink) -> Result<usize> {
@@ -214,15 +232,23 @@ impl SourceGraphBlueprint {
                 }
             }
         }
-        for link in &self.step_inputs.sources {
-            self.target(link)?;
+        for inputs in self
+            .pages
+            .iter()
+            .flat_map(PagesBlueprint::inputs)
+            .chain([&self.step_inputs])
+        {
+            for link in &inputs.sources {
+                self.target(link)?;
+            }
         }
         Ok(order)
     }
 
-    fn selection(&self, request: Request) -> Result<Vec<bool>> {
+    fn selection(&self, request: Request<'_>) -> Result<Vec<bool>> {
         let mut selected = vec![false; self.nodes.len()];
         let start = match request {
+            Request::Pages | Request::PageLayout(_) => None,
             Request::Native => self.root,
             Request::Layout => {
                 let index = self
@@ -263,16 +289,24 @@ impl SourceGraphBlueprint {
         Ok(selected)
     }
 
-    fn evaluate(mut self, request: Request, resolver: &mut Resolver<'_>) -> Result<Built> {
+    fn evaluate(mut self, request: Request<'_>, resolver: &mut Resolver<'_>) -> Result<Built> {
         let steps = matches!(
             request,
             Request::Composition | Request::Placements | Request::Check
         );
         let mut selected = self.selection(request)?;
+        let mut pages = self.pages.take();
+        if let (Some(pages), Request::PageLayout(selector)) = (&mut pages, request) {
+            pages.select_layout(selector)?;
+        }
         // A selected base need only be frozen when a consumer reads its scene.
         let mut consumers = vec![None; self.nodes.len()];
-        if steps {
-            for link in &self.step_inputs.sources {
+        for inputs in pages
+            .iter()
+            .flat_map(PagesBlueprint::inputs)
+            .chain(steps.then_some(&self.step_inputs))
+        {
+            for link in &inputs.sources {
                 let i = self.target(link)?;
                 selected[i] = true;
                 consumers[i] = Some(link.clone());
@@ -295,6 +329,9 @@ impl SourceGraphBlueprint {
         }
         if steps {
             bindings.append(&mut self.step_inputs.bindings);
+        }
+        if let Some(pages) = &mut pages {
+            pages.take_bindings(&mut bindings);
         }
         resolver.reserve_tokens(&bindings)?;
 
@@ -330,6 +367,13 @@ impl SourceGraphBlueprint {
                 resolver.freeze(node.name, output);
             } else {
                 built.base = Some(source);
+            }
+        }
+        if let Some(pages) = pages {
+            if matches!(request, Request::PageLayout(_)) {
+                built.base = Some(pages.build_layout(resolver)?);
+            } else {
+                built.pages = Some(pages.build(resolver)?);
             }
         }
         if steps {
@@ -409,7 +453,9 @@ elements=[{kind="path",transform="figure_px",path={text_outline={source="formula
         SCENE_CONSTRUCTION_CALLS.set(0);
         recipe.check_with(inputs)?;
         assert_eq!(SCENE_CONSTRUCTION_CALLS.replace(0), 1);
-        let RecipeDocument::Composition(plan) = recipe.build_document_with(inputs)?;
+        let RecipeDocument::Composition(plan) = recipe.build_document_with(inputs)? else {
+            panic!("expected composition")
+        };
         assert_eq!(SCENE_CONSTRUCTION_CALLS.get(), 1);
         plan.compose()?;
 

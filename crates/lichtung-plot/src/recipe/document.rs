@@ -40,6 +40,7 @@ const ROOT_FIELDS: &[grammar::Field] = &[
             crate::canvas::faceted::style::schema(ctx, true),
         ])
     }),
+    grammar::custom("pages", false, super::pages::schema),
     grammar::custom("bindings", false, binding_schema),
     grammar::custom(
         "definitions",
@@ -78,6 +79,7 @@ pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
         serde_json::json!({
             "allOf":[
                 {"oneOf":[
+                    {"required":["pages"]},
                     {"required":["plot"]},
                     {"required":["canvas"]},
                     {"required":["faceted"]},
@@ -86,6 +88,7 @@ pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
                         {"anyOf":[{"required":["theme"]},{"required":["base"]},{"required":["placements"]}]}
                     ]}
                 ]},
+                {"if":{"required":["pages"]},"then":grammar::forbidden(super::pages::OTHER_ROOTS)},
                 {"dependentRequired":{"composition":["base"]}},
                 {"if":{"required":["composition"],"properties":{"composition":{"required":["steps"]}}},"then":{"not":{"required":["placements"]}}},
                 {"if":{"required":["base"],"properties":{"base":{"required":["native"],"properties":{"native":{"const":true}}}}},
@@ -132,6 +135,9 @@ impl Recipe {
     }
 
     pub(crate) fn build_inner(&self, bindings: &Bindings<'_>) -> Result<RecipeFigure> {
+        if self.is_pages_document() {
+            return Err(invalid("a pages recipe requires build_document()"));
+        }
         if self.has_style_root() {
             return Err(invalid(
                 "a style recipe must be applied to an existing figure",
@@ -361,6 +367,14 @@ impl Recipe {
                 "recipe_version must be {RECIPE_VERSION:?}, got {version:?}"
             )));
         }
+        if fields.contains_key("pages") {
+            if let Some(key) = super::pages::OTHER_ROOTS
+                .iter()
+                .find(|key| fields.contains_key(key))
+            {
+                return Err(invalid(format!("pages cannot be combined with {key}")));
+            }
+        }
         if let Some(theme) = fields.get("theme") {
             Theme::decode(theme, None).map_err(|error| error.with_prefix("theme"))?;
         }
@@ -467,6 +481,19 @@ impl Recipe {
         }
         for (name, value) in fields {
             let item = match value {
+                Value::InlineTable(value) if name == "pages" => {
+                    let mut pages = section(value);
+                    for key in ["items", "bookmarks"] {
+                        if let Some(item) = pages.get_mut(key) {
+                            *item = Item::ArrayOfTables(
+                                std::mem::take(item)
+                                    .into_array_of_tables()
+                                    .expect("captured page tables"),
+                            );
+                        }
+                    }
+                    Item::Table(pages)
+                }
                 Value::InlineTable(value) => Item::Table(section(value)),
                 value => Item::Value(value),
             };
@@ -596,12 +623,12 @@ fn figure_requirements(
     let graph = super::graph::SourceGraphBlueprint::read(fields, registry.default.as_deref())?;
     if !fields.contains_key("base")
         && !fields.contains_key("placements")
-        && !["plot", "canvas", "faceted", "theme"]
+        && !["plot", "canvas", "faceted", "theme", "pages"]
             .iter()
             .any(|name| fields.contains_key(name))
     {
         return Err(invalid(
-            "recipe requires a native figure, independent theme, composition or placement list",
+            "recipe requires a native figure, pages, independent theme, composition or placement list",
         ));
     }
     Ok(graph.requirements())

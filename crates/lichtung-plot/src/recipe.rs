@@ -16,6 +16,7 @@ mod frame;
 mod graph;
 pub(crate) mod guide;
 pub(crate) mod keys;
+mod pages;
 pub(crate) mod panel;
 pub(crate) mod panel_codec;
 pub(crate) mod plot_input;
@@ -41,7 +42,7 @@ pub use bindings::{
 pub use composition::RecipeDocument;
 pub use declaration::{BindingRequirement, BindingValueType};
 pub use figure::RecipeFigure;
-pub use run::{OutputDeclaration, RunAction, RunOptions, RunResult};
+pub use run::{LayoutTarget, OutputDeclaration, RunAction, RunOptions, RunResult};
 pub use source::{BindingSource, BindingSourceInput};
 pub use style::StyleSource;
 

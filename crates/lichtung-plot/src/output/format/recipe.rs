@@ -298,9 +298,32 @@ fn decode_encoding(device: Encoding, fields: &dyn TableLike) -> Result<Encoding>
     })
 }
 
-impl Codec for Format {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        let devices = grammar::any_of(Self::devices().map(|format| {
+impl Format {
+    fn supports_pages(&self) -> bool {
+        matches!(self.encoding, Encoding::Pdf | Encoding::Tiff(_))
+    }
+
+    pub(crate) fn validate_pages(&self) -> Result<()> {
+        self.validate()?;
+        if self.supports_pages() {
+            Ok(())
+        } else {
+            Err(invalid(format!(
+                "{} format does not support a page collection",
+                self.name()
+            )))
+        }
+    }
+
+    pub(crate) fn pages_schema(ctx: &mut Schema) -> serde_json::Value {
+        Self::device_schema(
+            ctx,
+            Self::devices().into_iter().filter(Self::supports_pages),
+        )
+    }
+
+    fn device_schema(ctx: &mut Schema, devices: impl Iterator<Item = Self>) -> serde_json::Value {
+        let devices = grammar::any_of(devices.map(|format| {
             let mut shape = grammar::record(ctx, &device_fields(format.encoding));
             shape["properties"]["device"] = grammar::literal(format.name());
             shape
@@ -316,6 +339,27 @@ impl Codec for Format {
             ]
         });
         grammar::with(devices, constraints)
+    }
+
+    pub(crate) fn decode_pages(item: &Item, base: Option<Self>) -> Result<Self> {
+        let format = if item.get("device").is_some() || base.is_some() {
+            Self::decode(item, base)?
+        } else {
+            // A call-local path can supply the device later.
+            Self::devices()
+                .into_iter()
+                .filter(Self::supports_pages)
+                .find_map(|device| Self::decode(item, Some(device)).ok())
+                .ok_or_else(|| invalid("options do not match any supported page device"))?
+        };
+        format.validate_pages()?;
+        Ok(format)
+    }
+}
+
+impl Codec for Format {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        Self::device_schema(ctx, Self::devices().into_iter())
     }
 
     fn decode(item: &Item, base: Option<Self>) -> Result<Self> {

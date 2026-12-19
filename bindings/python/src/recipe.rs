@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use lichtung_plot::{
     data::{BindingSelector, BindingSlice, ExactInteger, PanelDraw, PanelRole, RawKey},
     recipe::{
-        BindingInfo, BindingRequirement, BindingSource, Bindings, OutputDeclaration, Recipe,
-        RecipeFigure, RecipeWarning, RunAction, RunOptions, RunResult,
+        BindingInfo, BindingRequirement, BindingSource, Bindings, LayoutTarget, OutputDeclaration,
+        Recipe, RecipeFigure, RecipeWarning, RunAction, RunOptions, RunResult,
     },
 };
 use pyo3::{
@@ -195,6 +195,25 @@ impl PyRecipeIssue {
     }
 }
 
+/// Identify the native occurrence measured by a layout request.
+#[pyclass(
+    name = "LayoutTarget",
+    module = "lichtung_plot.recipe",
+    frozen,
+    skip_from_py_object
+)]
+struct PyLayoutTarget(LayoutTarget);
+#[pymethods]
+impl PyLayoutTarget {
+    /// Select a zero-based page position or the literal name of a page.
+    #[staticmethod]
+    fn page(selector: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self(LayoutTarget::page(
+            crate::owner::publication::page_selector(selector)?,
+        )))
+    }
+}
+
 #[pyclass(name = "Recipe", module = "lichtung_plot.recipe", skip_from_py_object)]
 #[derive(Clone)]
 pub(crate) struct PyRecipe {
@@ -344,11 +363,12 @@ impl PyRecipe {
             .map_err(crate::native_error)
     }
 
-    #[pyo3(signature=(*,bindings=None,action=None,output=None,cancel=None))]
+    #[pyo3(signature=(*,bindings=None,action=None,layout_target=None,output=None,cancel=None))]
     fn run(
         slf: &Bound<'_, Self>,
         bindings: Option<&Bound<'_, PyAny>>,
         action: Option<&str>,
+        layout_target: Option<PyRef<'_, PyLayoutTarget>>,
         output: Option<&Bound<'_, PyAny>>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<Py<PyAny>> {
@@ -356,6 +376,7 @@ impl PyRecipe {
             .map(str::parse::<RunAction>)
             .transpose()
             .map_err(crate::native_error)?;
+        let target = layout_target.map(|v| v.0.clone());
         let output = output
             .map(pyo3::types::PyAnyMethods::extract::<PathBuf>)
             .transpose()?;
@@ -369,6 +390,9 @@ impl PyRecipe {
                 if let Some(action) = action {
                     options = options.action(action);
                 }
+                if let Some(target) = target {
+                    options = options.layout_target(target);
+                }
                 if let Some(output) = output {
                     options = options.output(output);
                 }
@@ -376,6 +400,7 @@ impl PyRecipe {
             },
         )?;
         match result {
+            RunResult::Written => Ok(slf.py().None()),
             RunResult::Image(native) => {
                 let roots = callbacks::retain_frozen_projection_roots(
                     slf.py(),
@@ -396,12 +421,13 @@ impl PyRecipe {
         }
     }
 
-    #[pyo3(signature=(*,action,output=None,device=None,**kwargs))]
+    #[pyo3(signature=(*,action,output=None,device=None,layout_target=None,**kwargs))]
     fn set_output<'py>(
         slf: &Bound<'py, Self>,
         action: &str,
         output: Option<&Bound<'_, PyAny>>,
         device: Option<&str>,
+        layout_target: Option<PyRef<'_, PyLayoutTarget>>,
         kwargs: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Bound<'py, Self>> {
         let action = action.parse::<RunAction>().map_err(crate::native_error)?;
@@ -409,9 +435,14 @@ impl PyRecipe {
             .map(pyo3::types::PyAnyMethods::extract::<PathBuf>)
             .transpose()?;
         let declaration = match action {
-            RunAction::Image => {
+            RunAction::Image | RunAction::Pages => {
+                if layout_target.is_some() {
+                    return Err(PyTypeError::new_err(
+                        "layout_target requires the layout action",
+                    ));
+                }
                 let path = path.ok_or_else(|| {
-                    crate::data_error("image action requires an output destination")
+                    crate::data_error("image or pages action requires an output destination")
                 })?;
                 let inferred;
                 let device = if let Some(device) = device {
@@ -422,7 +453,11 @@ impl PyRecipe {
                     inferred.suffix().trim_start_matches('.')
                 };
                 let format = crate::owner::publication::declared_format(device, kwargs)?;
-                OutputDeclaration::image(path, format)
+                if action == RunAction::Pages {
+                    OutputDeclaration::pages(path, format)
+                } else {
+                    OutputDeclaration::image(path, format)
+                }
             }
             RunAction::Layout => {
                 if device.is_some() || kwargs.is_some_and(|kwargs| !kwargs.is_empty()) {
@@ -430,7 +465,11 @@ impl PyRecipe {
                         "layout does not accept image device options",
                     ));
                 }
-                OutputDeclaration::layout(path)
+                if let Some(target) = layout_target {
+                    OutputDeclaration::layout_at(path, target.0.clone())
+                } else {
+                    OutputDeclaration::layout(path)
+                }
             }
             _ => return Err(crate::data_error("unsupported recipe execution action")),
         };
@@ -475,9 +514,12 @@ impl PyRecipe {
     ) -> PyResult<Py<PyAny>> {
         enum Rebuilt {
             Figure(Box<RecipeFigure>),
+            Pages(lichtung_plot::output::Pages),
             Composition(lichtung_plot::composition::CompositionPlan),
         }
-        let mode = if slf.try_borrow()?.native.is_composition_document() {
+        let mode = if slf.try_borrow()?.native.is_pages_document() {
+            RetainMode::Pages
+        } else if slf.try_borrow()?.native.is_composition_document() {
             RetainMode::Plan
         } else {
             RetainMode::Figure
@@ -488,7 +530,16 @@ impl PyRecipe {
             mode,
             operation::options(cancel),
             |recipe, bindings, operation| {
-                if recipe.is_composition_document() {
+                if recipe.is_pages_document() {
+                    match recipe.build_document_with_operation(bindings, operation)? {
+                        lichtung_plot::recipe::RecipeDocument::Pages(pages) => {
+                            Ok(Rebuilt::Pages(pages))
+                        }
+                        _ => Err(lichtung_plot::Error::Data(
+                            "expected a pages document".into(),
+                        )),
+                    }
+                } else if recipe.is_composition_document() {
                     recipe
                         .composition_with_operation(bindings, operation)
                         .map(Rebuilt::Composition)
@@ -503,6 +554,12 @@ impl PyRecipe {
         let py = slf.py();
         let figure = match built {
             Rebuilt::Figure(figure) => *figure,
+            Rebuilt::Pages(pages) => {
+                ensure_slots(&mut retained.page_roots, pages.snapshots().len())?;
+                let book =
+                    crate::owner::publication::PyPages::from_recipe(pages, retained.page_roots);
+                return Ok(Py::new(py, book)?.into_any());
+            }
             Rebuilt::Composition(plan) => {
                 return Ok(Py::new(py, retained.into_plan(py, plan)?)?.into_any());
             }
@@ -563,7 +620,7 @@ impl PyRecipe {
                 if supplier_roots.is_empty() && projection_roots.is_empty() {
                     continue;
                 }
-                ensure_placement_slots(&mut placement_roots, index + 1)?;
+                ensure_slots(&mut placement_roots, index + 1)?;
                 append_owned_roots(&mut placement_roots[index].projection, projection_roots)?;
                 append_owned_roots(&mut placement_roots[index].supplier, supplier_roots)?;
             }
@@ -763,6 +820,7 @@ impl PyRecipe {
 enum RetainMode {
     None,
     BaseOutput,
+    Pages,
     Figure,
     Plan,
     Placements,
@@ -784,6 +842,7 @@ pub(crate) struct RetainedRoots {
     supplier_roots: callbacks::CallbackRoots,
     supplier_cache: callbacks::ProjectionRootCache,
     placement_roots: Vec<PlacementRootRetention>,
+    page_roots: Vec<callbacks::CallbackRoots>,
 }
 
 impl RetainedRoots {
@@ -888,7 +947,7 @@ fn append_owned_roots(
     Ok(())
 }
 
-fn ensure_placement_slots(slots: &mut Vec<PlacementRootRetention>, needed: usize) -> PyResult<()> {
+fn ensure_slots<T: Default>(slots: &mut Vec<T>, needed: usize) -> PyResult<()> {
     if slots.len() < needed {
         slots
             .try_reserve(needed - slots.len())
@@ -959,6 +1018,37 @@ fn resolve_binding_member<'py>(
     Some(current)
 }
 
+// Expanded definitions retain occurrence paths. Store each supplier once
+// per occurrence so replacing one page can release its last callback.
+fn retain_page_pins(
+    py: Python<'_>,
+    groups: &mut Vec<callbacks::CallbackRoots>,
+    non_proj: &callbacks::CallbackRoots,
+    proj: &callbacks::CallbackRoots,
+    reqs: &[BindingRequirement],
+) -> PyResult<()> {
+    let indices = reqs
+        .iter()
+        .filter_map(|req| {
+            req.role()
+                .strip_prefix("pages.items[")?
+                .split_once(']')?
+                .0
+                .parse::<usize>()
+                .ok()
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    for index in indices {
+        let needed = index
+            .checked_add(1)
+            .ok_or_else(|| crate::data_error("page index exceeds storage"))?;
+        ensure_slots(groups, needed)?;
+        extend_cloned_roots(py, &mut groups[index], non_proj)?;
+        extend_cloned_roots(py, &mut groups[index], proj)?;
+    }
+    Ok(())
+}
+
 fn retain_for_requirement(
     py: Python<'_>,
     mode: RetainMode,
@@ -972,6 +1062,7 @@ fn retain_for_requirement(
     }
     match mode {
         RetainMode::None => {}
+        RetainMode::Pages => retain_page_pins(py, &mut retained.page_roots, non_proj, proj, reqs)?,
         RetainMode::BaseOutput => {
             if reqs.iter().any(is_base_projection_role) {
                 extend_cloned_roots(py, &mut retained.base_proj, proj)?;
@@ -1023,7 +1114,7 @@ fn retain_for_requirement(
                         "callback root slot index overflows storage",
                     )
                 })?;
-                ensure_placement_slots(&mut retained.placement_roots, needed)?;
+                ensure_slots(&mut retained.placement_roots, needed)?;
                 for index in indices {
                     extend_cloned_roots(py, &mut retained.placement_roots[index].roots, non_proj)?;
                 }
@@ -1051,7 +1142,7 @@ fn retain_for_requirement(
                         "callback root slot index overflows storage",
                     )
                 })?;
-                ensure_placement_slots(&mut retained.placement_roots, needed)?;
+                ensure_slots(&mut retained.placement_roots, needed)?;
                 for index in projection_indices {
                     extend_cloned_roots(py, &mut retained.placement_roots[index].projection, proj)?;
                 }
@@ -1406,6 +1497,7 @@ fn source(
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<PyLayoutTarget>()?;
     module.add_class::<PyRecipe>()?;
     module.add_class::<PyPanelRecipe>()?;
     module.add_class::<PyBindingInfo>()?;

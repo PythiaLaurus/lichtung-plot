@@ -17113,6 +17113,28 @@
         "component_rail"
       ]
     },
+    "LayoutTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "page": {
+          "oneOf": [
+            {
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "minLength": 1,
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "required": [
+        "page"
+      ],
+      "type": "object"
+    },
     "Legend": {
       "oneOf": [
         {
@@ -64552,6 +64574,7 @@
     "RunAction": {
       "enum": [
         "image",
+        "pages",
         "layout"
       ]
     },
@@ -69472,6 +69495,11 @@
               "oneOf": [
                 {
                   "required": [
+                    "pages"
+                  ]
+                },
+                {
+                  "required": [
                     "plot"
                   ]
                 },
@@ -69530,6 +69558,28 @@
                   ]
                 }
               ]
+            },
+            {
+              "if": {
+                "required": [
+                  "pages"
+                ]
+              },
+              "then": {
+                "propertyNames": {
+                  "not": {
+                    "enum": [
+                      "plot",
+                      "canvas",
+                      "faceted",
+                      "theme",
+                      "base",
+                      "composition",
+                      "placements"
+                    ]
+                  }
+                }
+              }
             },
             {
               "dependentRequired": {
@@ -69911,9 +69961,323 @@
             "layout": {
               "minLength": 1,
               "type": "string"
+            },
+            "layout_target": {
+              "$ref": "#/$defs/LayoutTarget"
+            },
+            "pages": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "pages_options": {
+              "allOf": [
+                {
+                  "allOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "oneOf": [
+                            {
+                              "required": [
+                                "sizing"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "dpi"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "scale"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "width"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "height"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "not": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "sizing"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "dpi"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "scale"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "width"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "height"
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "not": {
+                        "properties": {
+                          "lossless": {
+                            "const": true
+                          }
+                        },
+                        "required": [
+                          "quality",
+                          "lossless"
+                        ]
+                      }
+                    },
+                    {
+                      "not": {
+                        "properties": {
+                          "graphics": {
+                            "const": "vector_only"
+                          }
+                        },
+                        "required": [
+                          "graphics",
+                          "raster_dpi"
+                        ]
+                      }
+                    },
+                    {
+                      "properties": {
+                        "raster_dpi": {
+                          "exclusiveMinimum": 0
+                        }
+                      }
+                    },
+                    {
+                      "not": {
+                        "properties": {
+                          "region": {
+                            "required": [
+                              "pad"
+                            ],
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "pad",
+                          "region"
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ],
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "compression": {
+                      "const": false
+                    },
+                    "device": {
+                      "const": "pdf"
+                    },
+                    "graphics": {
+                      "$ref": "#/$defs/Graphics"
+                    },
+                    "matte": {
+                      "$ref": "#/$defs/Option_OpaqueColor"
+                    },
+                    "metadata": {
+                      "$ref": "#/$defs/DocumentMetadata"
+                    },
+                    "pad": {
+                      "$ref": "#/$defs/Padding"
+                    },
+                    "raster_dpi": {
+                      "$ref": "#/$defs/f64"
+                    },
+                    "region": {
+                      "$ref": "#/$defs/ExportRegion"
+                    },
+                    "text": {
+                      "$ref": "#/$defs/PdfText"
+                    },
+                    "transparent": {
+                      "$ref": "#/$defs/bool"
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "compression": {
+                      "$ref": "#/$defs/TiffCompression"
+                    },
+                    "device": {
+                      "const": "tiff"
+                    },
+                    "dpi": {
+                      "$ref": "#/$defs/f64"
+                    },
+                    "height": {
+                      "$ref": "#/$defs/u32"
+                    },
+                    "pad": {
+                      "$ref": "#/$defs/Padding"
+                    },
+                    "region": {
+                      "$ref": "#/$defs/ExportRegion"
+                    },
+                    "scale": {
+                      "$ref": "#/$defs/f64"
+                    },
+                    "sizing": {
+                      "const": "source"
+                    },
+                    "transparent": {
+                      "$ref": "#/$defs/bool"
+                    },
+                    "width": {
+                      "$ref": "#/$defs/u32"
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
+                }
+              ]
             }
           },
           "required": [],
+          "type": "object"
+        },
+        "pages": {
+          "additionalProperties": false,
+          "properties": {
+            "bookmarks": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "page": {
+                    "$ref": "#/$defs/usize"
+                  },
+                  "title": {
+                    "$ref": "#/$defs/TextContent"
+                  }
+                },
+                "required": [
+                  "page",
+                  "title"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "items": {
+              "items": {
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "required": [
+                          "plot"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "canvas"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "faceted"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "native"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "frozen"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "use"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "dependentRequired": {
+                      "binding_map": [
+                        "use"
+                      ]
+                    }
+                  }
+                ],
+                "properties": {
+                  "binding_map": {
+                    "additionalProperties": {
+                      "$ref": "#/$defs/String"
+                    },
+                    "type": "object"
+                  },
+                  "canvas": {
+                    "$ref": "#/$defs/Canvas"
+                  },
+                  "faceted": {
+                    "$ref": "#/$defs/Faceted"
+                  },
+                  "frozen": {
+                    "$ref": "#/$defs/ContentReference"
+                  },
+                  "name": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "native": {
+                    "$ref": "#/$defs/ContentReference"
+                  },
+                  "plot": {
+                    "$ref": "#/$defs/Plot"
+                  },
+                  "use": {
+                    "$ref": "#/$defs/String"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              },
+              "minItems": 1,
+              "type": "array"
+            }
+          },
+          "required": [
+            "items"
+          ],
           "type": "object"
         },
         "placements": {

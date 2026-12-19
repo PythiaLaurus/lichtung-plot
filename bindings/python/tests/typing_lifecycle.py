@@ -1018,6 +1018,13 @@ def owner_contract(destination: str) -> None:
     assert_type(plot.pdf(destination, text="embedded", metadata=meta), Output)
     output.encode("svg", metadata=meta)  # type: ignore[call-overload]
     assert_type(book.bookmark(0, "First").bookmark(1, Text.math("x")), Pages)
+    from lichtung_plot.output import PageSnapshot
+    from lichtung_plot.recipe import LayoutTarget, Recipe
+    assert_type(book.get_recipe(), Recipe)
+    assert_type(book.page("detail"), PageSnapshot)
+    assert_type(book.replace(0, book.page(1)), Pages)
+    assert_type(book.page(0).render(), Output)
+    assert_type(LayoutTarget.page(2), LayoutTarget)
     assert_type(book.bookmarks(), tuple[PdfBookmark, ...])
     assert_type(book.bookmarks()[0].title, Text)
     assert_type(book.bookmarks()[0].logical_title, str)
@@ -1287,7 +1294,7 @@ def faceted_contract(line: Line, scatter: Scatter) -> None:
     assert_type(faceted.recipe("faceted.toml"), Recipe)
     assert_type(
         faceted.get_recipe().build({}),
-        Theme | Plot | Canvas | Faceted | CompositionPlan,
+        Theme | Plot | Canvas | Faceted | CompositionPlan | Pages,
     )
     assert_type(faceted.preflight(), None)
     assert_type(faceted.layout_report(), LayoutReport)

@@ -1164,7 +1164,7 @@ impl CompositionSource {
         }
     }
 
-    fn check_recipe_science(&self, parent: Option<&crate::Theme>) -> Result<()> {
+    pub(crate) fn check_recipe_science(&self, parent: Option<&crate::Theme>) -> Result<()> {
         match &self.0 {
             Source::Plot(plot) => {
                 let mut plot = (**plot).clone();

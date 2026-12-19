@@ -25,7 +25,7 @@ Commands:
   fonts check FAMILY... [--json]
   fonts check --all [--json]
   composite BASE --overlay FILE [PLACEMENT OPTIONS] ... -o OUT
-  run FILE [--action image|layout] [-o PATH]
+  run FILE [--action image|pages|layout] [-o PATH]
   template TASK [--input-mode MODE] [-o FILE]
   check FILE
 

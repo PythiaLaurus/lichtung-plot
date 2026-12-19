@@ -234,6 +234,14 @@ def test_pages_keep_snapshot_callbacks_until_the_book_is_released():
     assert ref() is not None
     book.draw_to(Inspect())
     assert seen
+    snapshot = book.page(0)
+    book.replace(0, drawing(180))
+    del book
+    gc.collect()
+    assert ref() is not None
+    snapshot.render()
+    book = Pages([snapshot])
+    del snapshot
     # Cyclic ownership via a callback must also be visible to Python's GC.
     ref().book = book
     book_ref = weakref.ref(book)
@@ -380,3 +388,94 @@ def test_bookmarks_are_ordered_immutable_and_required_by_devices(tmp_path):
     assert book.clear_bookmarks() is book
     assert book.bookmarks() == () and entries(marks) == expected
     book.draw_to(printer)
+
+
+def test_pages_recipe_captures_the_added_figures_and_publishes_all_occurrences(tmp_path):
+    from lichtung_plot.recipe import LayoutTarget, Recipe
+
+    sheet = drawing(180)
+    frozen = drawing(220).render()
+    book = Pages([sheet, frozen, sheet]).bookmark(2, "Return")
+    sheet.size(300, 192)
+    source = tmp_path / "book.toml"
+    recipe = book.recipe(source)
+    assert isinstance(recipe, Recipe)
+    report = recipe.run(action="layout", layout_target=LayoutTarget.page(2))
+    assert report.viewport.width == 180
+    with pytest.raises(lp.DataError):
+        recipe.run(action="layout", layout_target=LayoutTarget.page(1))
+    with pytest.raises(TypeError):
+        LayoutTarget.page(False)
+    bindings = {info.name: frozen for info in recipe.bindings()}
+    rebuilt = Recipe.read(source).build(bindings)
+    assert isinstance(rebuilt, Pages)
+    assert rebuilt.bookmarks()[0].page == 2
+    assert rebuilt.encode("pdf") == book.encode("pdf")
+    first = rebuilt.page(0)
+    rebuilt.replace(0, rebuilt.page(1))
+    assert first.render().width == rebuilt.page(2).render().width == 180
+    assert rebuilt.page(0).render().width == 220
+    assert rebuilt.bookmarks()[0].page == 2
+    assert Pages([first]).encode("pdf") == Pages([drawing(180)]).encode("pdf")
+    target = tmp_path / "document"
+    recipe.set_output(action="pages", output=target, device="pdf")
+    assert recipe.run(bindings=bindings) is None
+    assert (tmp_path / "document.pdf").read_bytes() == book.encode("pdf")
+    path = tmp_path / "book.tif"
+    recipe.set_output(action="pages", output=path, compression="lzw")
+    with pytest.raises(lp.DataError, match="bookmarks"):
+        recipe.run(bindings=bindings)
+    assert not path.exists()
+
+
+def test_reused_page_definition_releases_callbacks_after_its_last_occurrence(tmp_path):
+    from lichtung_plot.coordinates import AxisScale
+    from lichtung_plot.recipe import Recipe
+
+    source = tmp_path / "named.toml"
+    source.write_text("""
+recipe_version = "0.6.0"
+[bindings]
+model = {}
+second = {}
+[definitions.chart.canvas]
+rows = 1
+columns = 1
+panels = [{row=0, column=0, frozen={binding="model"}}]
+[pages]
+items = [
+    {name="1", use="chart"},
+    {name="detail", use="chart", binding_map={model="second"}},
+    {use="chart"},
+]
+""")
+    calls = []
+
+    def supplier(label):
+        def forward(value):
+            calls.append(label)
+            return 2 * value
+
+        scale = AxisScale.function(forward, lambda value: value / 2)
+        plot = lp.line(x=[1, 2, 3], y=[2, 3, 2]).title(label).x_scale(scale)
+        return plot.render(), weakref.ref(forward)
+
+    a, ref_a = supplier("A")
+    b, ref_b = supplier("B")
+    calls.clear()
+    book = Recipe.read(source).build({"model": a, "second": b})
+    del a, b
+    gc.collect()
+    assert not calls and ref_a() is not None and ref_b() is not None
+    first = book.page("1").render().encode("svg")
+    assert first != book.page(1).render().encode("svg")
+    assert first == book.page(2).render().encode("svg")
+    assert not calls  # Frozen projections are retained but never re-trained.
+    book.replace("1", drawing(240)).replace("detail", drawing(300))
+    gc.collect()
+    assert book.page(0).name == "1"
+    assert ref_b() is None and ref_a() is not None
+    book.page(2).render()
+    book.replace(2, drawing(180))
+    gc.collect()
+    assert ref_a() is None

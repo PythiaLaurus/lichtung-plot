@@ -505,6 +505,13 @@ use="second"
          True, False, False),
         ("definition-source-conflict", '[theme]\n[definitions.a]\nuse="b"\nasset="asset.svg"\n',
          False, False, False),
+        ("pages-layout", NAMED + LINE.replace('[plot]', '[definitions.daily.plot]').replace('y="rain"', 'y="rain_mm"') +
+         '[pages]\nitems=[{name="1",use="daily"},{use="daily"}]\n[output]\naction="pages"\npages="report.pdf"\nlayout_target={page="1"}\npages_options={text="embedded"}\n',
+         True, True, True),
+        ("single-page-encoder", '[pages]\nitems=[{frozen={binding="p"}}]\n[output]\npages_options={device="png"}\n',
+         False, False, False),
+        ("boolean-page", NAMED + LINE + '[output]\nlayout_target={page=true}\n',
+         False, False, False),
         ("lossless-quality", NAMED + LINE + '[output.image_options]\ndevice="webp"\nlossless=true\nquality=80\n',
          False, False, False),
         ("jpeg-quality", NAMED + LINE + '[output.image_options]\ndevice="jpeg"\nquality=101\n',

@@ -2,9 +2,8 @@
 
 use std::sync::Arc;
 
-use super::publication::Source;
 use crate::{
-    composition::Composite,
+    composition::{Composite, CompositionSource, DeclaredContent, FixedSource},
     kind::Marker,
     operation::{self, OperationOptions},
     recipe::RecipeFigure,
@@ -13,7 +12,96 @@ use crate::{
 
 /// An owned native declaration or an already frozen page.
 #[derive(Clone)]
-pub struct PageSnapshot(Arc<dyn Source + Send + Sync>);
+pub struct PageSnapshot {
+    pub(crate) name: Option<String>,
+    pub(crate) source: Arc<CompositionSource>,
+}
+
+impl PageSnapshot {
+    /// The occurrence's original local name, when one was declared.
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    /// Prepare just this occurrence, reusing an already frozen page.
+    pub fn render(&self) -> Result<Output> {
+        self.render_with_operation(&OperationOptions::default())
+    }
+
+    /// Prepare this occurrence under the caller's cancellation scope.
+    pub fn render_with_operation(&self, options: &OperationOptions) -> Result<Output> {
+        operation::run(options, || self.freeze())
+    }
+
+    pub(crate) fn new(name: Option<String>, source: CompositionSource) -> Result<Self> {
+        match &source.0 {
+            DeclaredContent::Plot(_)
+            | DeclaredContent::Canvas(_)
+            | DeclaredContent::Faceted(_)
+            | DeclaredContent::Fixed(FixedSource::Frozen { .. }) => Ok(Self {
+                name,
+                source: Arc::new(source),
+            }),
+            _ => Err(Error::Data(
+                "a page requires a Plot, Canvas, Faceted, Output or Composite".into(),
+            )),
+        }
+    }
+
+    fn freeze(&self) -> Result<Output> {
+        match &self.source.0 {
+            DeclaredContent::Plot(plot) => Ok(Output::new(crate::orchestrator::render_scene(
+                crate::orchestrator::root::RootSource::Plot(plot),
+            )?)),
+            DeclaredContent::Canvas(canvas) => canvas.freeze(),
+            DeclaredContent::Faceted(root) => root.canvas.freeze(),
+            DeclaredContent::Fixed(FixedSource::Frozen { output, .. }) => Ok(output.clone()),
+            _ => unreachable!("validated page snapshot"),
+        }
+    }
+}
+
+/// An occurrence address. A numeric string is a name, never an index.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ItemSelector {
+    /// Exact local name.
+    Name(String),
+    /// Zero-based occurrence position.
+    Index(usize),
+}
+
+impl From<usize> for ItemSelector {
+    fn from(index: usize) -> Self {
+        Self::Index(index)
+    }
+}
+impl From<String> for ItemSelector {
+    fn from(name: String) -> Self {
+        Self::Name(name)
+    }
+}
+impl From<&str> for ItemSelector {
+    fn from(name: &str) -> Self {
+        Self::Name(name.to_owned())
+    }
+}
+
+impl ItemSelector {
+    pub(crate) fn page_index<'a>(
+        &self,
+        mut names: impl ExactSizeIterator<Item = Option<&'a str>>,
+    ) -> Result<usize> {
+        match self {
+            Self::Index(index) if *index < names.len() => Ok(*index),
+            Self::Index(index) => Err(Error::Data(
+                format!("pages.items: index {index} outside 0..{}", names.len()).into(),
+            )),
+            Self::Name(name) => names.position(|n| n == Some(name.as_str())).ok_or_else(|| {
+                Error::Data(format!("pages.items: unknown page name {name:?}").into())
+            }),
+        }
+    }
+}
 
 /// A single figure that can be captured for an ordered publication.
 ///
@@ -26,7 +114,11 @@ pub trait PageSource {
 
 impl PageSource for PageSnapshot {
     fn snapshot_page(&self) -> Result<PageSnapshot> {
-        Ok(self.clone())
+        // Names address occurrences in the original collection.
+        Ok(Self {
+            name: None,
+            source: Arc::clone(&self.source),
+        })
     }
 }
 
@@ -38,42 +130,37 @@ impl<S: PageSource + ?Sized> PageSource for &S {
 
 impl<K: Marker> PageSource for Plot<K> {
     fn snapshot_page(&self) -> Result<PageSnapshot> {
-        Ok(PageSnapshot(Arc::new(K::into_erased(self.clone()))))
+        PageSnapshot::new(None, self.into())
     }
 }
 
 impl PageSource for Canvas {
     fn snapshot_page(&self) -> Result<PageSnapshot> {
-        Ok(PageSnapshot(Arc::new(self.clone())))
+        PageSnapshot::new(None, self.into())
     }
 }
 
 impl PageSource for Faceted {
     fn snapshot_page(&self) -> Result<PageSnapshot> {
-        self.canvas.snapshot_page()
+        PageSnapshot::new(None, self.into())
     }
 }
 
 impl PageSource for RecipeFigure {
     fn snapshot_page(&self) -> Result<PageSnapshot> {
-        if matches!(self, Self::Theme(_)) {
-            return Err(Error::Data(
-                "independent theme has no drawable figure".into(),
-            ));
-        }
-        Ok(PageSnapshot(Arc::new(self.clone())))
+        PageSnapshot::new(None, CompositionSource::try_from(self)?)
     }
 }
 
 impl PageSource for Output {
     fn snapshot_page(&self) -> Result<PageSnapshot> {
-        Ok(PageSnapshot(Arc::new(self.clone())))
+        PageSnapshot::new(None, self.into())
     }
 }
 
 impl PageSource for Composite {
     fn snapshot_page(&self) -> Result<PageSnapshot> {
-        Ok(PageSnapshot(Arc::new(self.clone())))
+        PageSnapshot::new(None, self.into())
     }
 }
 
@@ -108,7 +195,7 @@ impl PdfBookmark {
 /// a source do not affect the collection. Existing outputs share their scenes.
 #[derive(Clone)]
 pub struct Pages {
-    pages: Vec<PageSnapshot>,
+    pub(crate) pages: Vec<PageSnapshot>,
     bookmarks: Vec<PdfBookmark>,
 }
 
@@ -125,6 +212,10 @@ impl Pages {
             .enumerate()
             .map(|(index, figure)| at_page(index, figure.snapshot_page()))
             .collect::<Result<Vec<_>>>()?;
+        Self::from_snapshots(pages)
+    }
+
+    pub(crate) fn from_snapshots(pages: Vec<PageSnapshot>) -> Result<Self> {
         if pages.is_empty() {
             return Err(Error::Data(
                 "a publication requires at least one page".into(),
@@ -134,6 +225,34 @@ impl Pages {
             pages,
             bookmarks: Vec::new(),
         })
+    }
+
+    /// Return the captured occurrences in document order.
+    pub fn snapshots(&self) -> &[PageSnapshot] {
+        &self.pages
+    }
+
+    /// Resolve an occurrence by exact name or zero-based index.
+    pub fn page_index(&self, selector: impl Into<ItemSelector>) -> Result<usize> {
+        selector
+            .into()
+            .page_index(self.pages.iter().map(|p| p.name.as_deref()))
+    }
+
+    /// Borrow the declaration at an occurrence index or exact local name.
+    pub fn page(&self, selector: impl Into<ItemSelector>) -> Result<&PageSnapshot> {
+        Ok(&self.pages[self.page_index(selector)?])
+    }
+
+    /// Replace only this occurrence's content, preserving its name and bookmarks.
+    pub fn replace(
+        mut self,
+        selector: impl Into<ItemSelector>,
+        figure: impl PageSource,
+    ) -> Result<Self> {
+        let index = self.page_index(selector)?;
+        self.pages[index].source = at_page(index, figure.snapshot_page())?.source;
+        Ok(self)
     }
 
     /// Append a bookmark in declaration order. Repeated destinations are allowed.
@@ -179,7 +298,20 @@ impl Pages {
     }
 
     pub(super) fn raster_defaults(&self) -> impl Iterator<Item = super::PngSizing> + '_ {
-        self.pages.iter().map(|page| page.0.png_default())
+        self.pages.iter().map(|page| match &page.source.0 {
+            DeclaredContent::Fixed(FixedSource::Frozen {
+                output,
+                composite: true,
+                ..
+            }) if output
+                .scene()
+                .composition()
+                .is_some_and(crate::composition::FrozenComposition::is_flat_base) =>
+            {
+                super::PngSizing::Source
+            }
+            _ => super::PngOptions::default().sizing,
+        })
     }
 
     pub(super) fn freeze(&self) -> Result<Vec<Output>> {
@@ -188,7 +320,7 @@ impl Pages {
             .enumerate()
             .map(|(index, page)| {
                 operation::checkpoint()?;
-                at_page(index, page.0.frozen())
+                at_page(index, page.freeze())
             })
             .collect()
     }

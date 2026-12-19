@@ -409,17 +409,12 @@ impl Pages {
     fn document(&self, publication: Publication<'_>) -> Result<(Arc<[u8]>, String)> {
         match publication {
             Publication::Format(format) => {
-                format.validate()?;
                 if format.encoding != Encoding::Pdf && !self.bookmarks().is_empty() {
                     return Err(crate::Error::Data(
                         format!("{} device does not support bookmarks", format.suffix()).into(),
                     ));
                 }
-                if !matches!(format.encoding, Encoding::Pdf | Encoding::Tiff(_)) {
-                    return Err(crate::Error::Data(
-                        "format does not support a page collection".into(),
-                    ));
-                }
+                format.validate_pages()?;
                 let pages = self.freeze()?;
                 operation::phase(OperationPhase::Write)?;
                 let bytes = if let Encoding::Tiff(mode) = format.encoding {

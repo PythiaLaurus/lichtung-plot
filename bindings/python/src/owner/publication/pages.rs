@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use lichtung_plot::{
     operation::OperationOptions,
-    output::{PageSnapshot, PageSource, Pages, PdfBookmark, Publication},
+    output::{ItemSelector, PageSnapshot, PageSource, Pages, PdfBookmark, Publication},
 };
 use pyo3::{
     exceptions::PyTypeError,
@@ -23,8 +23,89 @@ use crate::{
     values::{text_value, PyText},
 };
 
+pub(crate) fn page_selector(selector: &Bound<'_, PyAny>) -> PyResult<ItemSelector> {
+    if let Ok(name) = selector.cast::<PyString>() {
+        let name = name.to_str()?;
+        if name.is_empty() {
+            return Err(crate::data_error("page name must be nonempty"));
+        }
+        return Ok(name.into());
+    }
+    Ok(crate::input::numeric_argument::<usize>(selector)?.into())
+}
+
+/// A captured declaration or frozen page independent of the book.
+#[pyclass(name = "PageSnapshot", module = "lichtung_plot.output")]
+pub(super) struct PyPageSnapshot {
+    native: PageSnapshot,
+    roots: CallbackRoots,
+}
+
+#[pymethods]
+impl PyPageSnapshot {
+    #[getter]
+    fn name(&self) -> Option<&str> {
+        self.native.name()
+    }
+
+    /// Prepare only this page, or return its existing frozen scene.
+    #[pyo3(signature=(*,cancel=None))]
+    fn render(
+        slf: &Bound<'_, Self>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<PyOutput> {
+        let py = slf.py();
+        let (page, roots) = {
+            let guard = slf.try_borrow()?;
+            (
+                guard.native.clone(),
+                callbacks::clone_live_roots(py, &guard.roots)?,
+            )
+        };
+        let pins = callbacks::clone_roots(py, &roots)?;
+        let output = callbacks::with_operation(
+            py,
+            pins,
+            Some((
+                slf.as_ptr() as usize,
+                lichtung_plot::errors::ErrorContext::new(),
+            )),
+            operation::options(cancel),
+            move |op| page.render_with_operation(op),
+        )?;
+        let roots = callbacks::retain_frozen_projection_roots(py, roots, &output)?;
+        Ok(PyOutput::with_roots(output, roots))
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 GC traversal takes an owned PyVisit"
+    )]
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        for root in &self.roots {
+            visit.call(root)?;
+        }
+        Ok(())
+    }
+
+    fn __clear__(slf: &Bound<'_, Self>) {
+        let dropped = slf
+            .try_borrow_mut()
+            .ok()
+            .map(|mut s| std::mem::take(&mut s.roots));
+        drop(dropped);
+    }
+}
+
 fn capture(value: &Bound<'_, PyAny>) -> PyResult<(PageSnapshot, CallbackRoots)> {
     let py = value.py();
+    if let Ok(snapshot) = value.cast::<PyPageSnapshot>() {
+        let guard = snapshot.try_borrow()?;
+        return Ok((
+            guard.native.snapshot_page().map_err(crate::native_error)?,
+            callbacks::clone_live_roots(py, &guard.roots)?,
+        ));
+    }
     if let Ok(output) = value.cast::<PyOutput>() {
         let guard = output.try_borrow()?;
         return Ok((
@@ -59,7 +140,7 @@ fn capture(value: &Bound<'_, PyAny>) -> PyResult<(PageSnapshot, CallbackRoots)> 
         return Ok((native.snapshot_page().map_err(crate::native_error)?, roots));
     }
     Err(PyTypeError::new_err(
-        "expected a Plot, Canvas, Faceted, Output or Composite page",
+        "expected a Plot, Canvas, Faceted, Output, Composite or PageSnapshot",
     ))
 }
 
@@ -91,12 +172,19 @@ pub(super) fn bookmark_tuple(py: Python<'_>, marks: &[PdfBookmark]) -> PyResult<
 }
 
 #[pyclass(name = "Pages", module = "lichtung_plot.output", weakref)]
-pub(super) struct PyPages {
+pub(crate) struct PyPages {
     native: Arc<Pages>,
-    roots: CallbackRoots,
+    roots: Vec<CallbackRoots>,
 }
 
 impl PyPages {
+    pub(crate) fn from_recipe(native: Pages, roots: Vec<CallbackRoots>) -> Self {
+        Self {
+            native: Arc::new(native),
+            roots,
+        }
+    }
+
     fn run<T: Send>(
         slf: &Bound<'_, Self>,
         options: OperationOptions,
@@ -105,10 +193,11 @@ impl PyPages {
         let py = slf.py();
         let (pages, pins) = {
             let guard = slf.try_borrow()?;
-            (
-                Arc::clone(&guard.native),
-                callbacks::clone_live_roots(py, &guard.roots)?,
-            )
+            let mut pins = Vec::new();
+            for group in &guard.roots {
+                pins.extend(callbacks::clone_live_roots(py, group)?);
+            }
+            (Arc::clone(&guard.native), pins)
         };
         let context = lichtung_plot::errors::ErrorContext::new();
         callbacks::with_operation(
@@ -152,12 +241,59 @@ impl PyPages {
         for figure in figures.try_iter()? {
             let (page, pins) = capture(&figure?)?;
             pages.push(page);
-            roots.extend(pins);
+            roots.push(pins);
         }
         Ok(Self {
             native: Arc::new(Pages::from_figures(pages).map_err(crate::native_error)?),
             roots,
         })
+    }
+
+    /// Return the snapshot at the given zero-based position or exact page name.
+    fn page(&self, selector: &Bound<'_, PyAny>) -> PyResult<PyPageSnapshot> {
+        let index = self
+            .native
+            .page_index(page_selector(selector)?)
+            .map_err(crate::native_error)?;
+        let group = self
+            .roots
+            .get(index)
+            .ok_or_else(|| crate::data_error("page callbacks have been cleared"))?;
+        let roots = callbacks::clone_live_roots(selector.py(), group)?;
+        Ok(PyPageSnapshot {
+            native: self.native.snapshots()[index].clone(),
+            roots,
+        })
+    }
+
+    /// Replace one occurrence, keeping its name and bookmark destinations.
+    fn replace<'py>(
+        slf: &Bound<'py, Self>,
+        selector: &Bound<'_, PyAny>,
+        figure: &Bound<'_, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        let selector = page_selector(selector)?;
+        let (page, pins) = capture(figure)?;
+        let mut guard = slf.try_borrow_mut()?;
+        let index = guard
+            .native
+            .page_index(selector)
+            .map_err(crate::native_error)?;
+        let updated = guard
+            .native
+            .as_ref()
+            .clone()
+            .replace(index, page)
+            .map_err(crate::native_error)?;
+        let slot = guard
+            .roots
+            .get_mut(index)
+            .ok_or_else(|| crate::data_error("page callbacks have been cleared"))?;
+        let old = std::mem::replace(slot, pins);
+        guard.native = Arc::new(updated);
+        drop(guard);
+        drop(old);
+        Ok(slf.clone())
     }
 
     fn bookmark<'py>(
@@ -178,6 +314,31 @@ impl PyPages {
         Ok(slf.clone())
     }
 
+    /// Capture this ordered book without laying out its figures.
+    #[pyo3(signature=(*,cancel=None))]
+    fn get_recipe(
+        slf: &Bound<'_, Self>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<crate::recipe::PyRecipe> {
+        let recipe = Self::run(
+            slf,
+            operation::options(cancel),
+            Pages::get_recipe_with_operation,
+        )?;
+        crate::recipe::PyRecipe::extracted(slf.py(), recipe)
+    }
+    /// Write the captured declaration and return the same recipe.
+    #[pyo3(signature=(path,*,cancel=None))]
+    fn recipe(
+        slf: &Bound<'_, Self>,
+        path: std::path::PathBuf,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<crate::recipe::PyRecipe> {
+        let recipe = Self::run(slf, operation::options(cancel), move |pages, op| {
+            pages.recipe_with_operation(path, op)
+        })?;
+        crate::recipe::PyRecipe::extracted(slf.py(), recipe)
+    }
     fn bookmarks(&self, py: Python<'_>) -> PyResult<Py<PyTuple>> {
         bookmark_tuple(py, self.native.bookmarks())
     }
@@ -260,7 +421,7 @@ impl PyPages {
         reason = "PyO3 GC traversal requires an owned PyVisit argument"
     )]
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
-        for root in &self.roots {
+        for root in self.roots.iter().flatten() {
             visit.call(root)?;
         }
         Ok(())

@@ -338,3 +338,89 @@ action="layout"
     assert_eq!(std::fs::read(file).unwrap(), bytes);
     assert_eq!(short.0, bytes[..7]);
 }
+
+#[test]
+fn pages_report_selects_one_occurrence_and_publication_requires_the_whole_book() {
+    use lichtung_plot::recipe::{LayoutTarget, RecipeDocument};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    std::fs::write(path.join("first.csv"), "day,rain\n1,10\n2,15\n3,9\n").unwrap();
+    let mut recipe = write_recipe(
+        path,
+        r#"
+recipe_version="0.6.0"
+[bindings]
+first={path="first.csv"}
+second={path="second.csv"}
+[definitions.trend.plot]
+kind="line"
+input.xy={binding="first",x="day",y="rain"}
+[pages]
+items=[
+  {name="1",use="trend"},
+  {name="detail",use="trend",binding_map={first="second"}},
+  {use="trend"},
+]
+[[pages.bookmarks]]
+page=2
+title="Again"
+[output]
+action="pages"
+pages="report.pdf"
+layout_target={page="1"}
+pages_options={device="pdf",metadata={title="Weather"}}
+"#,
+    );
+    let layout = || RunOptions::default().action(RunAction::Layout);
+    let RunResult::Layout(first) = recipe.run_with(layout()).unwrap() else {
+        panic!("expected layout")
+    };
+    assert!(recipe
+        .run_with(layout().layout_target(LayoutTarget::page(1usize)))
+        .is_err());
+    let RunResult::Layout(last) = recipe
+        .run_with(layout().layout_target(LayoutTarget::page(2usize)))
+        .unwrap()
+    else {
+        panic!("expected layout")
+    };
+    assert_eq!(first.to_json().unwrap(), last.to_json().unwrap());
+    assert!(recipe.run().is_err());
+    assert!(!path.join("report.pdf").exists());
+    std::fs::write(path.join("second.csv"), "day,rain\n1,29\n2,7\n3,12\n").unwrap();
+    let RecipeDocument::Pages(book) = recipe.build_document().unwrap() else {
+        panic!("expected book")
+    };
+    let destination = path.join("draft.tif");
+    assert!(matches!(
+        recipe
+            .run_with(RunOptions::default().output(&destination))
+            .unwrap(),
+        RunResult::Written
+    ));
+    let bytes = std::fs::read(path.join("draft.tif.pdf")).unwrap();
+    let metadata = lichtung_plot::output::DocumentMetadata {
+        title: Some("Weather".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        bytes,
+        book.encode(Format::pdf().metadata(metadata))
+            .unwrap()
+            .as_ref()
+    );
+    assert!(!destination.exists());
+    recipe
+        .set_output(OutputDeclaration::pages(&destination, Format::tiff()))
+        .unwrap();
+    assert!(recipe.run().unwrap_err().to_string().contains("bookmarks"));
+    assert!(!destination.exists());
+    assert!(recipe
+        .set_output(OutputDeclaration::pages(&destination, Format::png()))
+        .is_err());
+    let RunResult::Layout(same) = recipe.run_with(layout()).unwrap() else {
+        panic!("expected layout")
+    };
+    assert_eq!(first.to_json().unwrap(), same.to_json().unwrap());
+}

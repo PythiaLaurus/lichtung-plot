@@ -14,6 +14,7 @@ mod labels;
 mod marginal;
 mod matrix;
 mod outlines;
+mod pages;
 mod run;
 mod significance;
 mod source_view;

@@ -162,6 +162,9 @@ pub(super) fn document(
             }
         }
     }
+    if let Some(items) = document.get("pages").and_then(|pages| pages.get("items")) {
+        list_sites(items, "pages.items", visit)?;
+    }
     if let Some(sources) = document.get("sources").and_then(Item::as_table_like) {
         for (name, node) in sources.iter() {
             let path = format!("sources.{}", toml_edit::Key::new(name));
