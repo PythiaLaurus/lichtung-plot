@@ -289,7 +289,7 @@ impl<'source> PlotAdapter<'source, kind::Table> {
     /// selected projections retain their shared original rectangle identity.
     pub fn new(columns: impl ColumnsInput) -> std::result::Result<Self, AdapterError> {
         let capture = Capture::new(None);
-        let (columns, origin) = capture.columns(columns)?;
+        let (columns, origin, _) = capture.columns(columns)?;
         let shared = origin.selected_indices().is_some();
         let (table_columns, rows) = build_table(&columns, &origin, shared)?;
         let plot = Plot::table_columns(table_columns)?;
@@ -305,7 +305,7 @@ impl<'source> PlotAdapter<'source, kind::Table> {
         columns: impl ColumnsInput,
     ) -> std::result::Result<Self, AdapterError> {
         let capture = Capture::new(Some(source));
-        let (columns, origin) = capture.columns(columns)?;
+        let (columns, origin, _) = capture.columns(columns)?;
         let shared = origin.selector().is_some() || origin.selected_indices().is_some();
         let (table_columns, rows) = build_table(&columns, &origin, shared)?;
         let plot = Plot::table_columns(table_columns)?;

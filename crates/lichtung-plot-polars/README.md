@@ -69,3 +69,30 @@ on a [Canvas](https://docs.rs/lichtung-plot/latest/lichtung_plot/struct.Canvas.h
 [More figures](https://github.com/PythiaLaurus/lichtung-plot/blob/main/README.md#gallery)
 
 Licensed under MIT OR Apache-2.0.
+
+## Physical units (0.7 development API)
+
+Declare the source on bare axes, or use `binding::with_unit` on a numeric
+input to carry the measurement into any numeric role. A target controls
+conversion. With a fixed cm target, the following bare limits mean 0–2 cm.
+Setting limits before the target would capture the source unit instead.
+
+```rust
+use lichtung_plot_polars::{binding::with_unit, Line};
+use polars_core::prelude::df;
+
+let observations = df!("time" => [0., 1.], "distance" => [10., 20.])?;
+let plot = Line::from_data(&observations, "time", with_unit("distance", "mm")?)?
+    .x_unit("s")?
+    .y_target_unit("cm")?
+    .y_limits(0., 2.);
+assert_eq!(plot.get_y_unit_declaration(), Some("mm"));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+For a wide selection, use exact field names, e.g.
+`projection.with_units([("A", "mm"), ("B", "cm")])?`, then pass `&projection`
+as the y input to `Line::from_data`.
+The order of the declarations is irrelevant. A mixed-unit y selection exposes
+its original columns through `DataPayload::Variables`. Give it a common target
+such as `.y_target_unit("cm")?`. Column names and labels never supply units.
