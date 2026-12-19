@@ -454,6 +454,9 @@ impl<'a> Resolver<'a> {
     }
 
     pub(crate) fn asset_path(&self, path: &Path) -> Result<crate::composition::ImageAsset> {
+        if self.inputs.panel.is_some() {
+            return Err(invalid("panel recipe cannot depend on a local asset file"));
+        }
         let path = super::source::expand_path(path, self.base)?;
         crate::composition::ImageAsset::read_path(&path).map_err(|error| match error {
             crate::Error::InputIo { .. } => error,
