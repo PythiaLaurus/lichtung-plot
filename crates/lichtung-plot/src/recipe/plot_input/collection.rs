@@ -9,7 +9,7 @@ use crate::{
     recipe::{
         capture::{group_record, with_scope, Capture},
         codec::{field, invalid, Encode},
-        declaration::{BindingRequirement, BindingValueType, Group},
+        declaration::{BindingValueType, Group},
         resolve::ValueScope,
     },
     spec::PlotKind,
@@ -44,25 +44,8 @@ pub(crate) fn mode(input: &Item, kind: PlotKind) -> Option<CollectionMode> {
     }
 }
 
-pub(super) fn read(
-    item: &Item,
-    kind: PlotKind,
-    mode: &str,
-    path: &str,
-    fallback: Option<&str>,
-    requirements: &mut Vec<BindingRequirement>,
-    allowed: &[&str],
-) -> Result<BuildInput> {
+pub(super) fn read(mut group: Group<'_, '_>, kind: PlotKind, mode: &str) -> Result<BuildInput> {
     if kind == PlotKind::Heatmap {
-        let mut group = Group::new(
-            item,
-            allowed,
-            format!("{path}.input.grid"),
-            format!("{path}.cells"),
-            fallback,
-            requirements,
-        )?
-        .rectangular(path);
         let fill = group.required("fill", BindingValueType::NumericVariables)?;
         return Ok(Box::new(move |resolver| {
             let fill = fill.primary_rectangle(resolver, "Value", None)?;
@@ -79,15 +62,6 @@ pub(super) fn read(
         "value"
     };
     let has_first = mode == "wide";
-    let mut group = Group::new(
-        item,
-        allowed,
-        format!("{path}.input.{mode}"),
-        format!("{path}.cells"),
-        fallback,
-        requirements,
-    )?
-    .rectangular(path);
     let identity = field(
         group.fields,
         "column_identity",
