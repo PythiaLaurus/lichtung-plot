@@ -5,6 +5,7 @@ import os
 import pytest
 
 from lichtung_plot import DataError, Drawing, RenderError, Text
+from lichtung_plot.composition import ImageAsset
 from lichtung_plot.errors import OperationPhase
 from lichtung_plot.text import FormulaBox, LocalLatex, TextRun, TextTarget
 
@@ -21,16 +22,15 @@ def test_local_latex_defers_tool_lookup_and_keeps_the_failure_reason(tmp_path):
     assert error.value.diagnostic.context.operation is OperationPhase.PREPARE
 
 
-offline_tools = pytest.mark.skipif(
-    os.environ.get("LICHTUNG_TEST_LOCAL_LATEX") != "1",
-    reason="requires local Tectonic 0.15.0 with cached amsmath and Ghostscript 10",
-)
-
-
-@offline_tools
 def test_prepared_box_is_a_native_recipe_input_without_tools(monkeypatch, tmp_path):
-    tex = LocalLatex(preamble=r"\usepackage{amsmath}")
-    box = tex.math(r"x_i=\frac{\alpha}{\sqrt{1+t^2}}", size_px=16)
+    if os.environ.get("LICHTUNG_TEST_LOCAL_LATEX") == "1":
+        tex = LocalLatex(preamble=r"\usepackage{amsmath}")
+        box = tex.math(r"x_i=\frac{\alpha}{\sqrt{1+t^2}}", size_px=16)
+    else:
+        # Exercise the same raster-box consumer on hosts without a TeX cache.
+        formula = Drawing().size(240, 110).title(Text.math("x_i")).render()
+        image = ImageAsset.from_png_bytes(formula.encode("png"))
+        box = FormulaBox.from_asset(image, baseline=16, width=72)
     assert isinstance(box, FormulaBox)
     monkeypatch.setenv("PATH", str(tmp_path))
     label = Text.runs([TextRun.formula(box, alt="ratio")])
