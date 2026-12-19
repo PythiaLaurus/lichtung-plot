@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import ExitStack
 from contextvars import copy_context
+from importlib.util import find_spec
 import xml.etree.ElementTree as ET
 
 import pytest
@@ -211,7 +212,6 @@ def test_canvas_split_accepts_mixed_cuts_and_rejects_non_sequences() -> None:
 
 
 def test_boolean_arguments_are_not_numeric_sizes_budgets_or_guide_coordinates(tmp_path):
-    import numpy as np
     import lichtung_plot as lp
     from lichtung_plot.layout import Length, RelativeSpacing
 
@@ -220,7 +220,12 @@ def test_boolean_arguments_are_not_numeric_sizes_budgets_or_guide_coordinates(tm
     with pytest.raises(TypeError, match="[Bb]oolean"):
         plot.size(True, 600)
     with pytest.raises(TypeError, match="[Bb]oolean"):
-        canvas.size(np.bool_(True), 100., unit="mm")
+        canvas.size(True, 100., unit="mm")
+    if find_spec("numpy") is not None:
+        import numpy as np
+
+        with pytest.raises(TypeError, match="[Bb]oolean"):
+            canvas.size(np.bool_(True), 100., unit="mm")
     with pytest.raises(TypeError, match="[Bb]oolean"):
         plot.png(tmp_path / "boolean", dpi=True)
     output = canvas.render()
