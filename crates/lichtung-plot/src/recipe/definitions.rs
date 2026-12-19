@@ -312,7 +312,7 @@ pub(super) fn expand<'a>(document: &'a DocumentMut, registry: &Registry) -> Resu
         )?;
         resolved[index] = Some(
             Resolved::read(item, definition.path.clone(), registry, document)
-                .map_err(|error| error.with_prefix(&definition.path))?,
+                .map_err(|error| super::codec::at_owner(error, &definition.path))?,
         );
     }
     let mut sites = Vec::new();

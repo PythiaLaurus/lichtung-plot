@@ -203,7 +203,7 @@ fn entries<T>(
             }
             parse(fields, key, value, &path)
         };
-        read().map_err(|e| e.with_prefix(&path))
+        read().map_err(|e| crate::recipe::codec::at_owner(e, &path))
     }))
 }
 

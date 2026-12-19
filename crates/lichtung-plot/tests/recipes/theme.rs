@@ -213,6 +213,10 @@ fn theme_owner_paths_follow_recipe_scope_and_panel_indices() {
     };
     let drawing = "kind='drawing'\ninput.blank={}\nprimary_present=false";
     check(
+        &format!("[definitions.badge.plot]\n{drawing}\n[[definitions.badge.plot.components]]\n[definitions.badge.plot.components.placement]\nat=[0,0]\n[definitions.badge.plot.components.placement.plot]\n{drawing}\ndefault_theme={{preset='bad'}}"),
+        "definitions.badge.plot.components[0].placement.plot.default_theme",
+    );
+    check(
         &format!("[plot]\n{drawing}\ndefault_theme={{preset='bad'}}"),
         "plot.default_theme",
     );
