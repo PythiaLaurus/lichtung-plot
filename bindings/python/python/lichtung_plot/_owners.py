@@ -355,6 +355,13 @@ _StatusMapping: TypeAlias = (
 )
 
 
+class _SizeRequest(TypedDict, total=False):
+    width: float
+    height: float
+    max_width: int
+    unit: Literal["in", "cm", "mm", "pt"]
+
+
 class _KeyOption(TypedDict, total=False):
     key: _LayerKey
 
@@ -909,6 +916,20 @@ class Plot(_Handle):
 
     def width(self: _P, width: int) -> _P:
         self._owner.width(width)
+        return self
+
+    def height(self: _P, height: int) -> _P:
+        """Use natural width and an exact outer height in CSS pixels."""
+        self._owner.height(height)
+        return self
+
+    def get_size(self) -> _SizeRequest | None:
+        """Return the authored page fields, or None for natural sizing."""
+        return self._owner.get_size()
+
+    def clear_size(self: _P) -> _P:
+        """Restore natural width and measured height."""
+        self._owner.clear_size()
         return self
 
     def max_width(self: _P, maximum: int) -> _P:
@@ -4951,6 +4972,20 @@ class Canvas(_Elements):
         self._owner.width(width)
         return self
 
+    def height(self, height: int) -> Canvas:
+        """Use natural width and an exact outer height in CSS pixels."""
+        self._owner.height(height)
+        return self
+
+    def get_size(self) -> _SizeRequest | None:
+        """Return the authored page fields, or None for natural sizing."""
+        return self._owner.get_size()
+
+    def clear_size(self) -> Canvas:
+        """Restore natural width and measured height."""
+        self._owner.clear_size()
+        return self
+
     def max_width(self, maximum: int) -> Canvas:
         self._owner.max_width(maximum)
         return self
@@ -5348,8 +5383,47 @@ class Faceted(_Elements, _Guides, _Annotations, _LocalAxes):
     def copy(self) -> Faceted:
         return Faceted._from_owner(self._owner.copy())
 
-    def size(self, width: int, height: int) -> Faceted:
-        self._owner.size(width, height)
+    def width(self, width: int) -> Faceted:
+        self._owner.width(width)
+        return self
+
+    def height(self, height: int) -> Faceted:
+        """Use natural width and an exact outer height in CSS pixels."""
+        self._owner.height(height)
+        return self
+
+    def get_size(self) -> _SizeRequest | None:
+        """Return the authored page fields, or None for natural sizing."""
+        return self._owner.get_size()
+
+    def clear_size(self) -> Faceted:
+        """Restore natural width and measured height."""
+        self._owner.clear_size()
+        return self
+
+    def max_width(self, maximum: int) -> Faceted:
+        self._owner.max_width(maximum)
+        return self
+
+    @overload
+    def size(
+        self, width: int, height: int, *, unit: Literal["px"] = "px",
+    ) -> Faceted: ...
+
+    @overload
+    def size(
+        self, width: float, height: float,
+        *, unit: Literal["in", "cm", "mm", "pt"],
+    ) -> Faceted: ...
+
+    def size(
+        self, width: float, height: float,
+        *, unit: Literal["px", "in", "cm", "mm", "pt"] = "px",
+    ) -> Faceted:
+        if unit == "px":
+            self._owner.size(cast(int, width), cast(int, height))
+        else:
+            self._owner.size_with_unit(width, height, unit)
         return self
 
     def theme(self, theme: Theme | None) -> Faceted:

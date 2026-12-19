@@ -3553,6 +3553,29 @@ owner_api! {
         })
     }
 
+    fn height(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] height: u32,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            map_capability!(All, native, plot => plot.height(height))
+        })
+    }
+
+    fn clear_size(
+        slf: &Bound<'_, Self>,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            map_capability!(All, native, plot => plot.clear_size())
+        })
+    }
+
+    fn get_size(&self, py: Python<'_>) -> PyResult<Option<Py<pyo3::types::PyDict>>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let request = all_families!(call_configs, native.as_ref(), config => config.native.get_size());
+        super::policy::size_request(py, request)
+    }
+
     fn max_width(
         slf: &Bound<'_, Self>,
         #[pyo3(from_py_with = crate::input::numeric_argument)] maximum: u32,
