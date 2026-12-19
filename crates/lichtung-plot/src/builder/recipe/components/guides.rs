@@ -42,7 +42,7 @@ pub(super) fn constrain(shape: serde_json::Value) -> serde_json::Value {
         json!({
             "if":{"required":["guide_role"]},
             "then":{
-                "required":["guide"],
+                "anyOf":[{"required":["guide"]},{"required":["use"]}],
                 "properties":{"guide":{"required":["groups"],"properties":{"groups":{"maxItems":1}}}},
                 "if":{"properties":{"guide_role":{"const":"entry"}}},
                 "then":{"properties":{"guide":{"properties":{"groups":{"items":{

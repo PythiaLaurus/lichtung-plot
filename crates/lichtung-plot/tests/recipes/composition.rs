@@ -649,7 +649,7 @@ kind="drawing"
 input.blank={}
 primary_present=false
 components=[
-  {side="left",gap=7,element={kind="rect",box=[0,0,5,3],fill="#224466"}},
+  {side="left",gap=7,use="dot"},
   {placement={use="dot",at=[100,120]}},
 ]
 "##,

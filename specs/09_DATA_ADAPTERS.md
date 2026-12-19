@@ -2019,6 +2019,9 @@ a standalone Cell), `text` (body with optional title), `axis`, `ticks` or
 `guide`. The child retains its own declarations, theme slots and binding
 requirements, such as
 `plot.components[0].plot.input.rows`. A Table cannot host components.
+A rail may use a same-document definition of its admitted content type,
+with optional `binding_map`. Put `use` on the rail alongside `side`, or
+inside `placement` alongside its target for a float.
 
 For `axis` and `ticks`, use the independent or borrowed Canvas declaration.
 The outer `side` is the physical rail edge. It must match an independent

@@ -98,12 +98,11 @@ fn plot_sites(item: &Item, path: &str, sites: &mut Vec<UseSite>) -> Result<()> {
     operation::check()?;
     if let Some(components) = item.get("components") {
         for (i, component) in array_items(components)?.enumerate() {
+            let mount = format!("{path}.components[{i}]");
             if let Some(placement) = component.get("placement") {
-                content_sites(
-                    placement,
-                    &format!("{path}.components[{i}].placement"),
-                    sites,
-                )?;
+                content_sites(placement, &child(&mount, "placement"), sites)?;
+            } else if component.get("use").is_some() || component.get("binding_map").is_some() {
+                content_sites(component, &mount, sites)?;
             }
         }
     }

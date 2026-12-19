@@ -90,13 +90,19 @@ fn table_schema(plot: serde_json::Value) -> serde_json::Value {
 }
 
 pub(super) fn schema(ctx: &mut Schema, visual: bool) -> serde_json::Value {
-    let shape = grammar::record(ctx, if visual { STYLE } else { FULL });
+    let mut shape = grammar::record(ctx, if visual { STYLE } else { FULL });
+    let mut roles = KEYS.to_vec();
     let shape = if visual {
         shape
     } else {
+        // A use site is expanded before the native reader validates the rail type.
+        shape["properties"]["use"] = ctx.reference::<String>();
+        shape["properties"]["binding_map"] = grammar::dictionary(ctx.reference::<String>());
+        roles.push("use");
         grammar::with(
             shape,
             json!({
+                "dependentRequired":{"binding_map":["use"]},
                 "if":{"anyOf":[{"required":["grid_lines"]},{"required":["placement"]}]},
                 "then":grammar::forbidden(&["side","gap"]),
                 "else":{"required":["side"]}
@@ -104,7 +110,7 @@ pub(super) fn schema(ctx: &mut Schema, visual: bool) -> serde_json::Value {
         )
     };
     grammar::array(grammar::with(
-        grammar::with(guides::constrain(shape), grammar::exclusive(KEYS)),
+        grammar::with(guides::constrain(shape), grammar::exclusive(&roles)),
         grammar::at_most_one(&["facet", "target"]),
     ))
 }
