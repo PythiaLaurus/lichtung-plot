@@ -934,14 +934,24 @@ impl<'a> Resolver<'a> {
     }
 
     pub(crate) fn key_category(&mut self, reference: &DataReference) -> Result<CategoryValues> {
+        self.keys_with_time_reference(reference)
+            .map(|(keys, _)| keys)
+    }
+
+    pub(super) fn keys_with_time_reference(
+        &mut self,
+        reference: &DataReference,
+    ) -> Result<(CategoryValues, Option<crate::data::CfTimeReference>)> {
         if reference.scope == Some(ValueScope::Cells) {
             let (rectangle, object) = self.selected_rectangle(reference, false)?;
-            return rectangle.category(
-                &object,
-                reference.value_name.as_deref().unwrap_or("Category"),
-                &mut super::bindings::KeyProjection::default(),
-                super::bindings::Column::key_category,
-            );
+            return rectangle
+                .category(
+                    &object,
+                    reference.value_name.as_deref().unwrap_or("Category"),
+                    &mut super::bindings::KeyProjection::default(),
+                    super::bindings::Column::key_category,
+                )
+                .map(|keys| (keys, None));
         }
         // Result-address, temporal-axis, and opacity-selector keys never own display labels
         // in the plot. Their internal category projection is call-local.
@@ -954,8 +964,12 @@ impl<'a> Resolver<'a> {
             self.inputs.panel.is_some(),
             super::bindings::Column::key_category,
         )?;
+        let cf = match selection.value.column()? {
+            super::bindings::Column::Instant(values) => values.cf_reference().cloned(),
+            _ => None,
+        };
         let values = self.gather_vector(values)?;
-        self.project_rows(reference, values)
+        Ok((self.project_rows(reference, values)?, cf))
     }
 
     pub(crate) fn supplied_column_keys(

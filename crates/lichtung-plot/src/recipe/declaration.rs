@@ -144,6 +144,7 @@ pub struct BindingRequirement {
     pub(crate) reference: DataReference,
     pub(crate) value_type: BindingValueType,
     temporal_type: Option<AxisValueType>,
+    cf_reference: Option<crate::data::CfTimeReference>,
     pub(crate) shape: Vec<String>,
     pub(super) upstream: Vec<(String, BindingSelector)>,
 }
@@ -221,6 +222,11 @@ impl BindingRequirement {
     pub const fn temporal_type(&self) -> Option<AxisValueType> {
         self.temporal_type
     }
+    /// Observed CF reference. Rebinding requires decoded CF instants
+    /// and retains the newly supplied field's actual reference.
+    pub fn cf_reference(&self) -> Option<&crate::data::CfTimeReference> {
+        self.cf_reference.as_ref()
+    }
     /// Named, shared dimensions, without old observation counts.
     pub fn shape(&self) -> &[String] {
         &self.shape
@@ -261,6 +267,7 @@ impl BindingRequirement {
             reference,
             value_type,
             temporal_type: None,
+            cf_reference: None,
             shape,
             upstream: Vec::new(),
         })
@@ -292,6 +299,7 @@ impl BindingRequirement {
             reference,
             value_type,
             temporal_type: None,
+            cf_reference: None,
             shape: Vec::new(),
             upstream: Vec::new(),
         })
@@ -323,6 +331,7 @@ impl BindingRequirement {
             reference,
             value_type: BindingValueType::Rgba8,
             temporal_type: None,
+            cf_reference: None,
             shape: vec![
                 format!("{owner}.rows"),
                 format!("{owner}.columns"),
@@ -567,6 +576,33 @@ impl<'a, 'r> Group<'a, 'r> {
         }
     }
 
+    fn cf_reference(
+        &self,
+        key: &str,
+        panel: bool,
+        temporal_type: Option<AxisValueType>,
+    ) -> Result<Option<crate::data::CfTimeReference>> {
+        let field = match (panel, key) {
+            (true, "values") => "cf_time",
+            (false, "values") => "values_cf_time",
+            (false, "x") => "x_cf_time",
+            (false, "y") => "y_cf_time",
+            (false, "x0") => "x0_cf_time",
+            (false, "y0") => "y0_cf_time",
+            (false, "x1") => "x1_cf_time",
+            (false, "y1") => "y1_cf_time",
+            _ => return Ok(None),
+        };
+        let reference = super::codec::optional_at(self.fields, &self.path, field)?;
+        if reference.is_some() && temporal_type != Some(AxisValueType::Instant) {
+            return Err(invalid(format!(
+                "{}.{field}: CF time requires an instant axis",
+                self.path
+            )));
+        }
+        Ok(reference)
+    }
+
     fn optional_scoped(
         &mut self,
         key: &str,
@@ -658,11 +694,14 @@ impl<'a, 'r> Group<'a, 'r> {
         } else {
             vec![self.domain.clone()]
         };
+        let temporal_type = self.temporal_type(key, value_type, panel);
+        let cf_reference = self.cf_reference(key, panel, temporal_type)?;
         let requirement = BindingRequirement {
             role,
             reference,
             value_type,
-            temporal_type: self.temporal_type(key, value_type, panel),
+            temporal_type,
+            cf_reference,
             shape,
             upstream: Vec::new(),
         };
