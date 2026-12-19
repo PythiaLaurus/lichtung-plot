@@ -114,7 +114,27 @@ fn borrowed_rail_check_waits_for_the_real_supplier() -> Result<()> {
             .check()
     };
     check(source.clone().x_minor_ticks(MinorTicks::positions([2.])?))?;
-    assert!(check(source).is_err());
+    assert!(check(source.clone()).is_err());
+
+    let placed = Plot::drawing().component(crate::composition::Placement::at(
+        Ticks::minor(&axis),
+        (4., 5.),
+    )?)?;
+    assert!(placed.get_recipe()?.check().is_err());
+    let nested = |supplier: Plot<crate::kind::Drawing>| {
+        let group = Canvas::grid(1, 2)?
+            .panel(0, 0, &placed)?
+            .panel(0, 1, supplier)?
+            .name_panel(0, 1, "source")?;
+        Canvas::grid(1, 2)?
+            .panel(0, 0, group)?
+            .panel(0, 1, &source)?
+            .name_panel(0, 1, "source")?
+            .get_recipe()?
+            .check()
+    };
+    nested(source.clone().x_minor_ticks(MinorTicks::positions([2.])?))?;
+    assert!(nested(source.clone()).is_err());
     Ok(())
 }
 

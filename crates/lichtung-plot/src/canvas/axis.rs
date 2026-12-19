@@ -1632,6 +1632,35 @@ pub(super) fn check_placement_axes(
     axes: &[&AxisSource],
 ) -> Result<()> {
     let mut names = Vec::new();
+    let mut check = |level, axis: &AxisSource, path: &crate::layout::PanelPath| {
+        let reference = axis.borrowed_ref().expect("borrowed placement axis");
+        let prefix = format!(
+            "Axis::from_panel({:?}, {:?})",
+            reference.path, reference.axis
+        );
+        if names.is_empty() {
+            crate::data::source::reserve_source(&mut names, nodes.len())?;
+            names.resize_with(nodes.len(), || None);
+        }
+        let resolved = resolve_borrowed_path(
+            &science.plots,
+            nodes,
+            &science.topologies,
+            &science.insets,
+            level,
+            path.steps(),
+            &mut names,
+        )
+        .map_err(|error| error.with_prefix(&prefix))?;
+        resolved.validate(
+            &science.plots,
+            &science.topologies,
+            &reference.axis,
+            axis.minor_only.then_some("Ticks::minor"),
+            &|message| Error::Data(format!("{prefix}: {message}").into()),
+        )?;
+        Ok(())
+    };
     for (level, node) in nodes.iter().enumerate() {
         let external = if level == 0 { axes } else { &[] };
         let local = node
@@ -1640,35 +1669,14 @@ pub(super) fn check_placement_axes(
             .free_placements()
             .filter_map(|(_, _, item)| item.borrowed_axis());
         for axis in local.chain(external.iter().copied()) {
-            let reference = axis.borrowed_ref().expect("borrowed placement axis");
-            let prefix = format!(
-                "Axis::from_panel({:?}, {:?})",
-                reference.path, reference.axis
-            );
-            if names.is_empty() {
-                crate::data::source::reserve_source(&mut names, nodes.len())?;
-                names.resize_with(nodes.len(), || None);
-            }
-            let resolved = resolve_borrowed_path(
-                &science.plots,
-                nodes,
-                &science.topologies,
-                &science.insets,
+            check(
                 level,
-                reference.path.steps(),
-                &mut names,
-            )
-            .map_err(|error| error.with_prefix(&prefix))?;
-            resolved.validate(
-                &science.plots,
-                &science.topologies,
-                &reference.axis,
-                axis.minor_only.then_some("Ticks::minor"),
-                &|message| Error::Data(format!("{prefix}: {message}").into()),
+                axis,
+                &axis.borrowed_ref().expect("borrowed placement axis").path,
             )?;
         }
     }
-    Ok(())
+    crate::recipe::figure::check_floats(&science.plots, |axis, path| check(0, axis, path))
 }
 
 fn capture_ruler(

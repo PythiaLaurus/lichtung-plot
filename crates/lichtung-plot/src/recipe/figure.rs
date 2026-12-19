@@ -272,6 +272,7 @@ pub(crate) fn check_plot_with_axes(
         || registry.panels.iter().any(|panel| {
             !panel.source.grid_lines_spec().is_empty()
                 || panel.source.borrowed_rulers().next().is_some()
+                || !panel.source.floating_components_spec().is_empty()
         })
     {
         // Child guides were prepared by their own owners during registration.
@@ -286,7 +287,7 @@ pub(crate) fn check_plot_with_axes(
         let mut plots = registry.finish()?;
         crate::canvas::axis::resolve_standalone_rails(&mut plots)?;
         crate::layout::panel::validate_local_grid_lines(&mut plots)?;
-        for axis in axes {
+        let check = |axis: &crate::coordinates::AxisSource, path: &crate::layout::PanelPath| {
             let reference = axis.borrowed_ref().expect("borrowed placement axis");
             let fail = |message: &str| {
                 Error::Data(
@@ -301,7 +302,7 @@ pub(crate) fn check_plot_with_axes(
                 &plots,
                 &composition,
                 &insets,
-                &reference.path,
+                path,
                 &fail,
             )?;
             let supplier = &plots[slot];
@@ -312,6 +313,74 @@ pub(crate) fn check_plot_with_axes(
                 axis.minor_only.then_some("Ticks::minor"),
                 &fail,
             )?;
+            Ok(())
+        };
+        for axis in axes {
+            check(
+                axis,
+                &axis.borrowed_ref().expect("borrowed placement axis").path,
+            )?;
+        }
+        check_floats(&plots, check)?;
+    }
+    Ok(())
+}
+
+/// Check each mounted child under its real occurrence's effective theme.
+/// A float borrows from the same enclosing scope as at final placement.
+pub(crate) fn check_floats(
+    plots: &[crate::orchestrator::registration::PlotRegistration<'_>],
+    mut check: impl FnMut(&crate::coordinates::AxisSource, &crate::layout::PanelPath) -> Result<()>,
+) -> Result<()> {
+    for plot in plots {
+        let source = plot.source;
+        let facet = plot
+            .scope
+            .numeric_owner
+            .original_facet
+            .as_ref()
+            .filter(|_| source.has_facets());
+        for (i, float) in source.floating_components_spec().iter().enumerate() {
+            crate::operation::check()?;
+            if float
+                .target
+                .as_ref()
+                .is_some_and(|target| !target.matches_plot_panel(facet))
+                || float.placement.get_connector().is_some()
+            {
+                continue;
+            }
+            let placement = &float.placement;
+            let result = if let Some(axis) = placement.borrowed_axis() {
+                let reference = axis.borrowed_ref().expect("borrowed placement axis");
+                if reference.path.is_root() {
+                    crate::layout::panel::validate_borrowed_axis_source(
+                        source,
+                        plot,
+                        &reference.axis,
+                        axis.minor_only.then_some("Ticks::minor"),
+                        &|message| Error::Data(message.to_owned().into()),
+                    )
+                    .map(|_| ())
+                } else {
+                    let path = crate::composition::PlotFloatingOccurrence::relative_supplier(
+                        &plot.scope.occurrence.declaring_panel,
+                        source.has_facets(),
+                        &reference.path,
+                    );
+                    check(axis, &path)
+                }
+            } else {
+                crate::builder::recipe::nested(|| {
+                    placement.check_recipe_science(Some(&plot.appearance))
+                })
+            };
+            result.map_err(|e| {
+                e.with_prefix(&format!(
+                    "Plot floating placement {i} at {:?}",
+                    plot.scope.panel_path()
+                ))
+            })?;
         }
     }
     Ok(())

@@ -458,6 +458,17 @@ impl<'a> PlotFloatingOccurrence<'a> {
         self.report.canonical_panel(&prefix.prefixed(panel))
     }
 
+    /// Resolve a borrowed path before the layout report exists. The caller
+    /// supplies the exact registered occurrence for an empty reference.
+    pub(crate) fn relative_supplier(
+        declaring: &crate::layout::PanelPath,
+        partitioned: bool,
+        path: &crate::layout::PanelPath,
+    ) -> crate::layout::PanelPath {
+        let prefix = Self::prefix(declaring);
+        Self::supplier_prefix(&prefix, partitioned.then_some(declaring), path).prefixed(path)
+    }
+
     // One facet step is Plot-local. A named or positioned anchor still
     // starts at the enclosing Canvas, even inside a repeated partition.
     fn supplier_prefix<'p>(

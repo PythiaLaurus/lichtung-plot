@@ -1589,7 +1589,7 @@ fn encode_axes(axes: &[AuthoredAxisSpec; 2], mut writer: Writer<'_>) -> Result<V
     Ok(fields.into())
 }
 
-fn nested<T>(visit: impl FnOnce() -> Result<T>) -> Result<T> {
+pub(crate) fn nested<T>(visit: impl FnOnce() -> Result<T>) -> Result<T> {
     crate::operation::check()?;
     stacker::maybe_grow(256 * 1024, 2 * 1024 * 1024, visit)
 }

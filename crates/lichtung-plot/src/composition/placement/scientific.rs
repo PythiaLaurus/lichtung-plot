@@ -151,10 +151,8 @@ impl super::PlotFloatingOccurrence<'_> {
             }
             let provider = match float.projection_from_path() {
                 Some(path) if !path.is_root() => {
-                    let canvas = Self::prefix(panel);
-                    let prefix =
-                        Self::supplier_prefix(&canvas, plot.has_facets().then_some(panel), path);
-                    let Some(provider) = resolve(&prefix.prefixed(path))? else {
+                    let supplier = Self::relative_supplier(panel, plot.has_facets(), path);
+                    let Some(provider) = resolve(&supplier)? else {
                         continue;
                     };
                     provider
