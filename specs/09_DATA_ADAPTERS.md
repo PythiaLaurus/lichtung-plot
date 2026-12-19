@@ -8,6 +8,11 @@ including through development dependencies. Neither adapter depends on the other
 They own lookup, conversion, origin metadata and configuration forwarding, not
 another renderer, statistical model, runtime, network or asset provisioner.
 
+A measured binding delegates to the [scientific measurement contract](10_SCIENTIFIC_UNITS.md).
+Keep the original unit on its field when projecting or gathering rows. Rebinding
+checks actual unit metadata and keeps the physical references of authored
+settings. The target is independent of the replacement source.
+
 Both adapters re-export native roots and functional modules at their canonical
 relative paths, including descendants of `kind` and `stats`. Every native value
 retains its original definition, methods, bounds, errors and usage after only a

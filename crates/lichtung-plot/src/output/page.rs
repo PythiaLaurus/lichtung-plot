@@ -48,6 +48,14 @@ impl Output {
         self.device_page(false)
     }
 
+    pub(super) fn embedded_device_page(&self, transparent: bool) -> Result<PublicationPage> {
+        let mut builder = build::Builder::default();
+        builder.transparent = transparent;
+        builder.text_order = build::TextOrder::Logical;
+        builder.diagnostic_names = true;
+        builder.finish(self)
+    }
+
     pub(super) fn named_device_page(&self, transparent: bool) -> Result<PublicationPage> {
         let mut builder = build::Builder::default();
         builder.transparent = transparent;

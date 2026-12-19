@@ -1590,6 +1590,13 @@ and text that can be mapped back to Unicode. If a label cannot be
 embedded faithfully, the error identifies the page and text. The default
 `text="outline"` draws the labels as paths and keeps the bookmarks usable.
 
+Embedded labels retain the original characters of ligatures, combining
+marks and assembled mathematical delimiters. For a variable TrueType or
+CFF2 font, the selected weight is frozen in a static subset. A variable
+font must provide usable instance data and permit subsetting. A reader's
+selection of mixed right-to-left and left-to-right text can vary; check
+the order of signs, digits and units when copying a technical label.
+
 ### Position content on a finished figure
 
 When adding a `composition.Placement`, distinguish **where it goes** from
