@@ -37,7 +37,7 @@ use crate::values::numeric::{
 };
 use crate::values::object_model::PyDrawnElement;
 use crate::values::text_owners::PyTextPanel;
-use crate::values::units::{extract_target, extract_unit, PyUnit, PyUnitTarget};
+use crate::values::units::{extract_target, extract_unit, PyEquivalency, PyUnit, PyUnitTarget};
 use crate::values::{
     self, PyAlphaEncoding, PyCategoricalColorScale, PyColor, PyContinuousColorScale,
     PyHistogramGeometry, PyInteractionStyle, PyLabels, PyLegend, PyLegendEntry, PyLegendGroup,
@@ -3857,14 +3857,27 @@ owner_api! {
             config.native.get_x_unit().map(Into::into)))
     }
 
-    fn x_target_unit(slf: &Bound<'_, Self>, unit: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
-        let unit = unit.map(extract_target).transpose()?;
+    #[pyo3(signature = (unit, *, equivalency=None))]
+    fn x_target_unit(
+        slf: &Bound<'_, Self>,
+        unit: Option<&Bound<'_, PyAny>>,
+        equivalency: Option<&PyEquivalency>,
+    ) -> PyResult<()> {
+        let target = unit.map(extract_target).transpose()?;
         Self::update(slf, |native| {
-            numeric_kinds!(NumericX, try_map_kinds, native, plot => match unit {
-                Some(unit) => plot.x_target_unit(unit),
-                None => plot.clear_x_target_unit(),
+            numeric_kinds!(NumericX, try_map_kinds, native, plot => match (target, equivalency) {
+                (Some(core::units::UnitTarget::Fixed(unit)), Some(eq)) => plot.x_target_unit_with(unit, eq.0),
+                (_, Some(_)) => return Err(PyValueError::new_err("equivalency requires a fixed target unit")),
+                (Some(unit), None) => plot.x_target_unit(unit),
+                (None, None) => plot.clear_x_target_unit(),
             })
         })
+    }
+
+    fn get_x_equivalency(&self) -> PyResult<Option<PyEquivalency>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_x_equivalency().map(PyEquivalency)))
     }
 
     fn get_x_target_unit(&self) -> PyResult<Option<PyUnitTarget>> {
@@ -3902,14 +3915,27 @@ owner_api! {
             config.native.get_y_unit().map(Into::into)))
     }
 
-    fn y_target_unit(slf: &Bound<'_, Self>, unit: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
-        let unit = unit.map(extract_target).transpose()?;
+    #[pyo3(signature = (unit, *, equivalency=None))]
+    fn y_target_unit(
+        slf: &Bound<'_, Self>,
+        unit: Option<&Bound<'_, PyAny>>,
+        equivalency: Option<&PyEquivalency>,
+    ) -> PyResult<()> {
+        let target = unit.map(extract_target).transpose()?;
         Self::update(slf, |native| {
-            numeric_kinds!(NumericY, try_map_kinds, native, plot => match unit {
-                Some(unit) => plot.y_target_unit(unit),
-                None => plot.clear_y_target_unit(),
+            numeric_kinds!(NumericY, try_map_kinds, native, plot => match (target, equivalency) {
+                (Some(core::units::UnitTarget::Fixed(unit)), Some(eq)) => plot.y_target_unit_with(unit, eq.0),
+                (_, Some(_)) => return Err(PyValueError::new_err("equivalency requires a fixed target unit")),
+                (Some(unit), None) => plot.y_target_unit(unit),
+                (None, None) => plot.clear_y_target_unit(),
             })
         })
+    }
+
+    fn get_y_equivalency(&self) -> PyResult<Option<PyEquivalency>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_y_equivalency().map(PyEquivalency)))
     }
 
     fn get_y_target_unit(&self) -> PyResult<Option<PyUnitTarget>> {

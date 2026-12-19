@@ -57,7 +57,7 @@ from .guides import (
 )
 from .layout import AlignmentGroup, BoundaryRef, CollectAxes, FacetCell, FacetKey, FacetLayout, FacetVars, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSelection, PanelSlot, PanelTagSequence, PlotComponent, PositionComponent, TextPanel, TrackSize, ZoomRegion
 from .operation import CancelToken
-from .units import Quantity, Unit, UnitTarget
+from .units import Equivalency, Quantity, Unit, UnitTarget
 from .output import Graphics, PublicationDevice, PixelBuffer, PixelFormat, RowOrder, RegionInput, Padding
 from ._publication import _SinglePublication
 from .style import (
@@ -1591,14 +1591,20 @@ class _NumericX(_Handle):
     def get_x_unit_declaration(self) -> str | None:
         return self._owner.get_x_unit_declaration()
 
-    def x_target_unit(self: _H, unit: UnitTarget | Unit | str | None) -> _H:
+    def x_target_unit(
+        self: _H, unit: UnitTarget | Unit | str | None, *, equivalency: Equivalency | None = None,
+    ) -> _H:
         """Choose the x display unit. None restores inference.
 
         Limits set as 0–20 in mm display as 0–2 in cm. Bare limits set
-        after choosing cm are interpreted in cm.
+        after choosing cm are interpreted in cm. An explicit equivalency
+        requires a fixed unit. Omitting it clears the previous relation.
         """
-        self._owner.x_target_unit(unit)
+        self._owner.x_target_unit(unit, equivalency=equivalency)
         return self
+
+    def get_x_equivalency(self) -> Equivalency | None:
+        return self._owner.get_x_equivalency()
 
     def get_x_target_unit(self) -> UnitTarget | None:
         return self._owner.get_x_target_unit()
@@ -1668,14 +1674,20 @@ class _NumericY(_Handle):
     def get_y_unit_declaration(self) -> str | None:
         return self._owner.get_y_unit_declaration()
 
-    def y_target_unit(self: _H, unit: UnitTarget | Unit | str | None) -> _H:
+    def y_target_unit(
+        self: _H, unit: UnitTarget | Unit | str | None, *, equivalency: Equivalency | None = None,
+    ) -> _H:
         """Choose the y display unit. None restores inference.
 
         Limits set as 0–20 in mm display as 0–2 in cm. Bare limits set
-        after choosing cm are interpreted in cm.
+        after choosing cm are interpreted in cm. An explicit equivalency
+        requires a fixed unit. Omitting it clears the previous relation.
         """
-        self._owner.y_target_unit(unit)
+        self._owner.y_target_unit(unit, equivalency=equivalency)
         return self
+
+    def get_y_equivalency(self) -> Equivalency | None:
+        return self._owner.get_y_equivalency()
 
     def get_y_target_unit(self) -> UnitTarget | None:
         return self._owner.get_y_target_unit()

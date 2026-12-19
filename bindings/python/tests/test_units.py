@@ -176,14 +176,19 @@ def test_epoch_coordinates_remain_exact_temporal_values():
         Unit("seconds since 1970-01-01")
 
 
-def test_recipe_and_frozen_panel_retain_their_own_units(tmp_path):
-    from lichtung_plot.recipe import Recipe
-
+def measured_panel(output, axis):
     def panels(nodes):
         for node in nodes:
-            if node.y_unit is not None:
+            if getattr(node, f"{axis}_unit") is not None:
                 yield node
             yield from panels(node.children)
+
+    panel, = panels(output.layout_report().nodes)
+    return panel
+
+
+def test_recipe_and_frozen_panel_retain_their_own_units(tmp_path):
+    from lichtung_plot.recipe import Recipe
 
     pitch = UnitRegistry.standard().define("lab_pitch", Quantity(0.5, "mm")).parse("lab_pitch")
     data = {"x": [1., 2.], "y": [25., 35.]}
@@ -194,7 +199,77 @@ def test_recipe_and_frozen_panel_retain_their_own_units(tmp_path):
     rebuilt = Recipe.read(path).build(data)
     assert rebuilt.data(DataRole.Y).numeric().unit == pitch
     frozen = rebuilt.render()
-    changed, = panels(rebuilt.y_target_unit("mm").render().layout_report().nodes)
-    original, = panels(frozen.layout_report().nodes)
+    changed = measured_panel(rebuilt.y_target_unit("mm").render(), "y")
+    original = measured_panel(frozen, "y")
     assert original.y_unit == Unit("cm") and original.y_physical_limits == (1., 2.)
     assert changed.y_unit == Unit("mm") and changed.y_physical_limits == (10., 20.)
+
+
+def test_explicit_spectral_target_is_local_and_atomic():
+    relation = Equivalency.spectral()
+    plot = lp.line(x=[500., 600.], y=[1., 2.]).x_unit("nm")
+    raw = plot.data(DataRole.X).numeric()
+    with pytest.raises(lp.DataError):
+        raw.converted("Hz")
+    with pytest.raises(lp.DataError):
+        plot.x_target_unit("Hz")
+    assert plot.get_x_equivalency() is None and plot.get_x_target_unit() is None
+
+    plot.x_limits(400., 800.).x_target_unit(UnitTarget.fixed("Hz"), equivalency=relation)
+    assert plot.get_x_equivalency() == relation and plot.get_y_equivalency() is None
+    converted = raw.converted("Hz", equivalency=relation)
+    assert converted[0] == 599_584_916_000_000 and converted.unit == Unit("Hz")
+    assert plot.data(DataRole.X).numeric()[0] == 500 and raw.unit == Unit("nm")
+    panel = measured_panel(plot.render(), "x")
+    assert panel.x_unit == Unit("Hz")
+    assert panel.x_physical_limits == (374_740_572_500_000., 749_481_145_000_000.)
+
+    with pytest.raises(lp.DataError):
+        plot.x_target_unit("Hz")
+    with pytest.raises(TypeError):
+        plot.x_target_unit("Hz", equivalency="spectral")
+    for target in (None, UnitTarget.automatic()):
+        with pytest.raises(ValueError, match="fixed"):
+            plot.x_target_unit(target, equivalency=relation)
+    assert plot.get_x_equivalency() == relation and plot.get_x_target_unit() == UnitTarget.fixed("Hz")
+    plot.x_target_unit("µm")
+    assert plot.get_x_equivalency() is None
+    assert measured_panel(plot.render(), "x").x_physical_limits == (0.4, 0.8)
+    plot.x_target_unit(Unit("Hz"), equivalency=relation).x_target_unit(None)
+    assert plot.get_x_equivalency() is None and plot.get_x_target_unit() is None
+    assert measured_panel(plot.render(), "x").x_physical_limits == (400., 800.)
+
+
+def test_spectral_recipe_preserves_active_and_captured_relations(tmp_path):
+    from lichtung_plot.recipe import Recipe
+
+    data = {"x": [0., 1.], "y": [500., 600.]}
+    relation = Equivalency.spectral()
+    plot = lp.line(**data).y_unit("nm").y_limits(400., 800.)
+    plot.y_ticks([(500., "green"), (600., "orange")]).y_target_unit("Hz", equivalency=relation)
+    path = tmp_path / "spectrum.toml"
+    plot.recipe(path)
+    rebuilt = Recipe.read(path).build(data)
+    assert rebuilt.get_y_equivalency() == relation and rebuilt.get_x_equivalency() is None
+    assert rebuilt.get_y_target_unit().fixed_unit == Unit("Hz")
+    frequencies = (374_740_572_500_000., 749_481_145_000_000.)
+    assert measured_panel(rebuilt.render(), "y").y_physical_limits == frequencies
+    assert rebuilt.data(DataRole.Y).numeric().unit.expression == "nm"
+
+    rebuilt.y_limits(*frequencies).y_target_unit(None)
+    assert rebuilt.get_y_physical_limits() == tuple((value, Unit("Hz")) for value in frequencies)
+    cleared = tmp_path / "cleared.toml"
+    rebuilt.recipe(cleared)
+    for restored in (rebuilt.get_recipe().build(data), Recipe.read(cleared).build(data)):
+        assert restored.get_y_equivalency() is None and restored.get_y_target_unit() is None
+        panel = measured_panel(restored.render(), "y")
+        assert panel.y_unit == Unit("nm") and panel.y_physical_limits == (400., 800.)
+        with pytest.raises(lp.DataError):
+            restored.y_target_unit("Hz")
+
+
+def test_spectral_axis_rejects_nonpositive_wavelengths():
+    plot = lp.line(x=[0., 1.], y=[0., 500.]).y_unit("nm")
+    plot.y_target_unit("Hz", equivalency=Equivalency.spectral())
+    with pytest.raises(lp.DataError):
+        plot.render()

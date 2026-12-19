@@ -1489,6 +1489,13 @@ def scientific_units_contract(plot: Line, info: DataRoleInfo) -> None:
     column = plot.data(DataRole.Y).numeric()
     assert_type(column.unit, Unit | None)
     assert_type(column.converted("mm"), NumericValues)
+    relation = Equivalency.spectral()
+    assert_type(column.converted("Hz", equivalency=relation), NumericValues)
+    assert_type(plot.x_target_unit("Hz", equivalency=relation), Line)
+    assert_type(plot.y_target_unit(Unit("Hz"), equivalency=relation), Line)
+    assert_type(plot.get_x_equivalency(), Equivalency | None)
+    assert_type(plot.get_y_equivalency(), Equivalency | None)
+    plot.x_target_unit("Hz", equivalency="spectral")  # type: ignore[arg-type]
     if column.unit is not None:
         assert_type(column.unit.expression, str)
     panel = plot.render().layout_report().nodes[0]

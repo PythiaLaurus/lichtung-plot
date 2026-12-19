@@ -392,6 +392,25 @@ for repeated conversions use `Unit("°C").converter_to("°F")`. The converter's
 `convert` method accepts exact Python integers as well as floats. Use
 `Unit("°C").delta()` for temperature differences.
 
+Select physical equivalencies explicitly on each axis or conversion:
+
+```python
+from lichtung_plot import line
+from lichtung_plot.units import Equivalency
+
+spectral = Equivalency.spectral()
+spectrum = line(x=[500., 600.], y=[1., 2.]).x_unit("nm").x_limits(400, 800)
+spectrum.x_target_unit("Hz", equivalency=spectral)
+assert spectrum.get_x_equivalency() == spectral
+```
+
+A 500 nm vacuum wavelength corresponds to 599,584,916,000,000 Hz. The
+800 nm endpoint gives the lower frequency. A fixed target is required.
+Passing `x_target_unit(None)` clears the target and active relation. Limits
+already set in Hz retain the relation needed to recover their wavelengths,
+including after a full recipe round trip. To convert a column independently,
+pass `equivalency=spectral` to `NumericValues.converted("Hz", ...)`.
+
 ### Numeric and temporal rulers
 
 Pass `values=` for automatic limits, `window=` for an

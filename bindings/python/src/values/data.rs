@@ -108,11 +108,20 @@ column_value!(
     fn unit(&self) -> Option<super::units::PyUnit> {
         self.native.get_unit().map(Into::into)
     },
-    fn converted(&self, target: &Bound<'_, PyAny>) -> PyResult<Self> {
+    #[pyo3(signature = (target, *, equivalency=None))]
+    fn converted(
+        &self,
+        target: &Bound<'_, PyAny>,
+        equivalency: Option<&super::units::PyEquivalency>,
+    ) -> PyResult<Self> {
         let unit = super::units::extract_unit(target)?;
+        let relation = equivalency.map(|eq| eq.0);
         let native = target
             .py()
-            .detach(|| self.native.converted(unit))
+            .detach(|| match relation {
+                Some(relation) => self.native.converted_with(unit, relation),
+                None => self.native.converted(unit),
+            })
             .map_err(crate::native_error)?;
         Ok(Self { native })
     },
