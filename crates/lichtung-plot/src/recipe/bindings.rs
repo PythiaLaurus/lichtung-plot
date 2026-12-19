@@ -12,6 +12,8 @@ use crate::{
 };
 
 use super::{codec::invalid, keys::selector_pending};
+mod measurements;
+use measurements::FieldUnit;
 
 /// A lazy native input bridge for adapters. The marker permits another crate
 /// to implement this protocol for its own supported external container.
@@ -33,6 +35,22 @@ impl<T: BindingInput<M>, M> Provider for Input<T, M> {
     }
 }
 
+struct NamedInput<'a> {
+    key: RawKey,
+    provider: Box<dyn Provider + 'a>,
+    units: Vec<(BindingSelector, crate::units::Unit)>,
+}
+
+impl NamedInput<'_> {
+    fn deferred(&self) -> BindingObject<'_> {
+        BindingObject::deferred(move || {
+            self.provider
+                .object()?
+                .attach_units(&self.units, |unit| FieldUnit::Memory(unit.clone()))
+        })
+    }
+}
+
 /// A heterogeneous collection of independent named in-memory binding sources.
 /// It can also supply a structured object as one binding.
 #[derive(Default)]
@@ -40,7 +58,7 @@ pub struct Bindings<'a> {
     // A panel recipe can use only declared projections and independent regions.
     pub(super) panel: Option<&'a super::panel::PanelRecipe>,
     pub(super) panel_data: Option<&'a crate::data::PanelData>,
-    inputs: Vec<(RawKey, Box<dyn Provider + 'a>)>,
+    inputs: Vec<NamedInput<'a>>,
 }
 
 impl<'a> Bindings<'a> {
@@ -56,20 +74,26 @@ impl<'a> Bindings<'a> {
         input: T,
     ) -> Result<Self> {
         let key = name.into();
-        if self.inputs.iter().any(|(existing, _)| existing == &key) {
+        if self.inputs.iter().any(|existing| existing.key == key) {
             return Err(invalid(format!("duplicate binding {key:?}")));
         }
-        self.inputs.push((key, Box::new(Input(input, PhantomData))));
+        self.inputs.push(NamedInput {
+            key,
+            provider: Box::new(Input(input, PhantomData)),
+            units: Vec::new(),
+        });
         Ok(self)
     }
 
     pub(super) fn names(&self) -> impl Iterator<Item = &RawKey> {
-        self.inputs.iter().map(|(name, _)| name)
+        self.inputs.iter().map(|input| &input.key)
     }
 
     pub(super) fn get(&self, name: &RawKey) -> Option<BindingObject<'_>> {
-        let (_, provider) = self.inputs.iter().find(|(key, _)| key == name)?;
-        Some(BindingObject::deferred(move || provider.object()))
+        self.inputs
+            .iter()
+            .find(|input| &input.key == name)
+            .map(NamedInput::deferred)
     }
 }
 
@@ -78,12 +102,7 @@ impl BindingInput for &Bindings<'_> {
         Ok(BindingObject::members(
             self.inputs
                 .iter()
-                .map(|(key, provider)| {
-                    (
-                        key.clone(),
-                        BindingObject::deferred(move || provider.object()),
-                    )
-                })
+                .map(|input| (input.key.clone(), input.deferred()))
                 .collect(),
         ))
     }
@@ -171,6 +190,12 @@ pub struct BindingObject<'a>(Rc<Object<'a>>);
 mod table;
 
 enum Object<'a> {
+    Measured {
+        input: BindingObject<'a>,
+        selector: BindingSelector,
+        unit: FieldUnit,
+        resolved: OnceCell<crate::units::Unit>,
+    },
     TableColumn {
         len: usize,
         load: Box<dyn Fn() -> Result<crate::plots::TableColumn> + 'a>,
@@ -899,6 +924,12 @@ impl<'a> BindingObject<'a> {
     }
 
     pub(super) fn adopt(&self, rectangle: bool) -> Result<Self> {
+        if let Object::Measured { .. } = self.loaded_object()? {
+            if rectangle {
+                return Err(invalid("column_units requires a vector field"));
+            }
+            return Ok(self.clone());
+        }
         match self.object()? {
             Object::Sequence {
                 vector,
@@ -914,13 +945,20 @@ impl<'a> BindingObject<'a> {
     }
 
     fn object(&self) -> Result<&Object<'a>> {
+        match self.loaded_object()? {
+            Object::Measured { input, .. } => input.object(),
+            value => Ok(value),
+        }
+    }
+
+    fn loaded_object(&self) -> Result<&Object<'a>> {
         if let Object::Deferred { load, ready } = self.0.as_ref() {
             if ready.get().is_none() {
                 crate::operation::checkpoint()?;
                 let value = load()?;
                 let _ = ready.set(value);
             }
-            return ready.get().expect("loaded binding").object();
+            return ready.get().expect("loaded binding").loaded_object();
         }
         Ok(self.0.as_ref())
     }
@@ -1008,7 +1046,7 @@ impl<'a> BindingObject<'a> {
             | Object::Path2D(_) => Ok(Vec::new()),
             Object::Indexed(values) => Ok(vec![values.len()]),
             Object::Sequence { rows, .. } => Ok(vec![*rows]),
-            Object::Deferred { .. } => unreachable!("resolved input"),
+            Object::Deferred { .. } | Object::Measured { .. } => unreachable!("resolved input"),
         }
     }
 
