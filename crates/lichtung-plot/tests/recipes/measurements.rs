@@ -432,3 +432,26 @@ input.columns={binding="data",variables={indices=[2,0]}}
     full.build_with(&memory)?;
     Ok(())
 }
+
+#[test]
+fn spectral_rebinding_checks_observed_units_before_the_display_relation() -> Result<()> {
+    let x = N::new("time", [0., 1.]);
+    let wavelength = N::new("wavelength", [500., 600.]).unit("nm")?;
+    let relation = lichtung_plot::units::Equivalency::spectral();
+    let recipe = round_trip(
+        &Plot::line(x.clone(), wavelength)
+            .y_target_unit_with("Hz", relation)?
+            .get_recipe()?,
+    )?;
+    let replace = |unit| {
+        let next = N::new("wavelength", [0.5, 0.6]).unit(unit)?;
+        recipe.build_with([("x", &x), ("y", &next)])
+    };
+    assert!(replace("Hz").is_err());
+    let RecipeFigure::Line(rebound) = replace("µm")? else {
+        panic!("line")
+    };
+    assert_eq!(rebound.get_y_equivalency(), Some(relation));
+    assert_eq!(rebound.get_y_unit_declaration(), Some("µm"));
+    Ok(())
+}
