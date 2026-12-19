@@ -62,6 +62,7 @@ pub(crate) use placement::{panel_host, panel_host_named, Placements};
 #[doc(hidden)]
 pub use placement::{FreePanelReplacement, IntoFreePanelReplacement};
 pub use placement::{PanelContent, PanelSlot, ReservedSlot};
+pub(crate) mod measurements;
 mod plot_text;
 mod ranges;
 mod row_facets;
@@ -2741,9 +2742,13 @@ impl Canvas {
     /// Detach only a path on which a scientific value needs a working copy.
     pub(crate) fn measured_copy(&self) -> crate::Result<Option<Box<Self>>> {
         let mut result = None;
+        let targets = self.measurement_targets()?;
         for i in 0..self.placements.len() {
             if let Some(plot) = self.placements.plot(i) {
-                if let Some(copy) = plot.measured_copy()? {
+                let shared = targets
+                    .get(&i)
+                    .map_or([None; 2], |t| t.each_ref().map(Option::as_ref));
+                if let Some(copy) = plot.measured_copy_with(shared)? {
                     let canvas = result.get_or_insert_with(|| Box::new(self.clone()));
                     *Arc::make_mut(&mut canvas.placements)
                         .plot_mut(i)
@@ -11067,8 +11072,10 @@ fn resolve_canvas_group_domain(
     kind: crate::layout::kernel::FeedbackKind,
     round: &crate::layout::kernel::FeedbackRound,
     axis: &str,
-) -> Result<Option<(f64, f64)>, Error> {
-    let first = &root.plot(&group[0])?.axes.sources()[side];
+) -> Result<Option<measurements::Domain>, Error> {
+    let owner = root.plot(&group[0])?;
+    let first = &owner.axes.sources()[side];
+    let reference = owner.source.payload.axes[side].effective_unit();
     if first.base_provenance == crate::layout::RangeProvenance::Configured
         || first.categories.is_some()
     {
@@ -11086,6 +11093,11 @@ fn resolve_canvas_group_domain(
         let range = round
             .feedback_domain(&registered.scope.address, kind)
             .map_or(base, |range| (base.0.min(range.0), base.1.max(range.1)));
+        let range = measurements::translate(
+            range,
+            registered.source.payload.axes[side].effective_unit(),
+            reference,
+        )?;
         shared = Some(shared.map_or(range, |current| {
             (current.0.min(range.0), current.1.max(range.1))
         }));
@@ -11096,7 +11108,10 @@ fn resolve_canvas_group_domain(
             format!("Canvas shared {axis} domain must be finite and ascending").into(),
         ));
     }
-    Ok(Some(shared))
+    Ok(Some(measurements::Domain {
+        range: shared,
+        unit: reference.cloned(),
+    }))
 }
 
 #[expect(
