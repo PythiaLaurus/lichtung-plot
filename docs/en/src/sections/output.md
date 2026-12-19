@@ -160,6 +160,12 @@ three times in total. The HTML player starts paused and repeats indefinitely
 once started (`loop_count=0`). For an MP4 video, use
 `frames.mp4("river.mp4", codec="h264", fps=20)` and set repetition in the player.
 
+`Frames` stores whole nanoseconds. In Python, a hold of `1/30` second
+rounds to 33,333,333 ns. APNG export rejects this value because its
+reduced denominator exceeds 65,535. A hold of `0.04` seconds works
+exactly (1/25 second). Video `fps` takes whole numbers; it cannot
+request 30000/1001 fps.
+
 For a colleague who needs individual plots, the ZIP contains one PNG per
 frame. Read `items` in `manifest.json` in order. Each entry gives the file
 name and `duration_seconds`, here `"1/5"` and `"7/20"`.

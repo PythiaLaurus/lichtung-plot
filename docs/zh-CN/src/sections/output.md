@@ -142,6 +142,10 @@ frames.archive("river.zip", format="png", scale=1)
 开始播放后会无限循环（`loop_count=0`）。若需要 MP4 视频，可用
 `frames.mp4("river.mp4", codec="h264", fps=20)`，播放次数由播放器控制。
 
+`Frames` 以整数纳秒记录时长。Python 中的 `1/30` 秒会舍入到 33,333,333 纳秒，
+约分后的分母超过 65,535，导出 APNG 时会报错。`0.04` 秒（1/25 秒）则可精确
+保存。视频的 `fps` 只接受整数，无法指定 30000/1001 帧/秒。
+
 若同事需要逐张查看或复用图片，可交付 ZIP 图包，每帧对应一张 PNG。
 按 `manifest.json` 中 `items` 的顺序读取文件名和每帧的 `duration_seconds`，
 本例的两个时长分别为 `"1/5"` 和 `"7/20"` 秒。
