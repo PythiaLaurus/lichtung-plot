@@ -120,6 +120,48 @@ fn only_live_overlay_slots_return_and_opaque_errors_name_the_actual_draw() -> Re
 }
 
 #[test]
+fn retired_overlay_keeps_its_axis_without_its_data() -> Result<()> {
+    use lichtung_plot::coordinates::AxisSide::Right;
+    let x = N::new("x", [0., 1.]);
+    let top = PanelPath::root().marginal(MarginalRegion::Top);
+    let draw = Plot::line(x.clone(), x.clone());
+    let secondary = AxisRef::secondary(Right, 0);
+    let attachment = || Overlay::target(top.clone().into()).y_axis(secondary.clone());
+    let plot = Plot::marginal(x.clone(), x.clone())
+        .top(draw.clone())?
+        .overlay_with(draw.clone().y_limits(4., 9.), attachment())?;
+    let deleted = plot.element_ref(
+        ElementQuery::root()
+            .panel(top.clone())
+            .slot(LayerSlot::Added(0)),
+    )?;
+    let plot = plot
+        .remove_elements([deleted])?
+        .overlay_with(draw.clone(), attachment())?;
+    let recipe = plot.get_recipe()?;
+    let mut bindings = Bindings::new();
+    for binding in recipe.bindings() {
+        assert!(!binding.name().contains("overlay_0"));
+        bindings = bindings.bind(binding.name(), x.clone())?;
+    }
+    let RecipeFigure::MappedMarginal(plot) = recipe.build_with(&bindings)? else {
+        unreachable!()
+    };
+    let plot = plot.top(draw.guide(GuideSpec::horizontal(1.)))?;
+    let RecipeFigure::MappedMarginal(plot) = plot.get_recipe()?.build_with(&bindings)? else {
+        unreachable!()
+    };
+    let child = plot.get_panel(&top)?;
+    assert_eq!(child.active_added_layer_slots(), [0, 1]);
+    let axis = child.get_secondary_axis(&secondary).unwrap();
+    assert_eq!(
+        axis.get_options().get_axis_limits(),
+        Some((4.0.into(), 9.0.into()))
+    );
+    Ok(())
+}
+
+#[test]
 fn detached_right_cannot_reinterpret_compacted_values_as_original_rows() -> Result<()> {
     let y = N::new("y", [2., 99., 4.]);
     let plot = Plot::marginal(N::new("x", [1., f64::NAN, 3.]), y.clone())
@@ -138,5 +180,45 @@ fn detached_right_cannot_reinterpret_compacted_values_as_original_rows() -> Resu
     let data = child.data(DataRole::Value)?;
     assert_eq!(data.numeric()?.source_slot(1), Some(2));
     assert_eq!(data.numeric()?.row_slot(1), Some(2));
+    Ok(())
+}
+
+#[test]
+fn replacing_the_point_keeps_the_owning_layers_binding() -> Result<()> {
+    use lichtung_plot::{
+        elements::{Element, Layer},
+        scales::SizeScale,
+    };
+    let x = N::new("x", [1., 2.]);
+    let top = PanelPath::root().marginal(MarginalRegion::Top);
+    let layer = ElementQuery::root().panel(top).slot(LayerSlot::Added(0));
+    let draw = Plot::line(x.clone(), x.clone())
+        .add(Layer::new([Element::point()]).x(x.clone())?.y(x.clone())?)?;
+    let plot = Plot::marginal(x.clone(), x.clone()).top(draw)?;
+    let point = plot.element_ref(ElementQuery::children(&plot.element_ref(layer.clone())?))?;
+    let plot = plot
+        .edit_elements(
+            [point.clone()],
+            ElementEdit::point_size_mapped(N::new("r", [3., 5.]), SizeScale::default()),
+        )?
+        .replace_element(&point, Element::point())?;
+    let recipe = plot.get_recipe()?;
+    let mut inputs = Bindings::new();
+    for b in recipe.bindings() {
+        inputs = inputs.bind(b.name(), x.clone())?;
+    }
+    let RecipeFigure::MappedMarginal(plot) = recipe.build_with(&inputs)? else {
+        panic!()
+    };
+    let fresh = plot.element_ref(ElementQuery::children(&plot.element_ref(layer)?))?;
+    let mapped = plot
+        .element_properties(&fresh)?
+        .point_size_mapped()?
+        .unwrap();
+    assert_eq!(mapped.0.get(1), Some(Some(2.)));
+    let fixed = plot
+        .edit_elements([fresh], ElementEdit::point_size(9.)?)?
+        .get_recipe()?;
+    assert_eq!(fixed.bindings().len() + 1, recipe.bindings().len());
     Ok(())
 }

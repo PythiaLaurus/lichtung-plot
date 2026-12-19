@@ -214,7 +214,7 @@ pub(super) fn capture(
     if !rows.is_empty() {
         fields.insert("insets", rows.into());
     }
-    edits::capture(host, fields, context.is_none(), path)
+    edits::capture(host, fields, context, path)
 }
 
 pub(super) fn project(source: &dyn TableLike, style: &mut InlineTable) -> Result<()> {

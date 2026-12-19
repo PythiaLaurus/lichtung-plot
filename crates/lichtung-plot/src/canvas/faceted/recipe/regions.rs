@@ -137,6 +137,15 @@ fn install(
             }))?;
         root = root.remove_elements(refs)?;
     }
+    {
+        let placements = std::sync::Arc::make_mut(&mut root.canvas.placements);
+        let (plot, owner) = placements.facet_edit(index);
+        edits
+            .structure
+            .install_at(plot, local, resolver, |child, change| {
+                owner.record_region(local.clone(), child, change)
+            })?;
+    }
     if let Some(order) = edits.order {
         let placements = std::sync::Arc::make_mut(&mut root.canvas.placements);
         let (plot, owner) = placements.facet_edit(index);

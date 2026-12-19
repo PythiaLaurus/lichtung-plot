@@ -34,6 +34,10 @@ const FULL: &[grammar::Field] = &[
     grammar::optional::<Vec<LayerSlot>>("removed_layers"),
     grammar::optional::<Vec<LayerSlot>>("layer_draw_order"),
     mounted::ELEMENT_OVERRIDES,
+    grammar::custom("channels", false, overrides::channels::schema),
+    overrides::structure::REPLACEMENTS,
+    overrides::structure::CHILDREN,
+    overrides::channels::LAYER_CHANNELS,
 ];
 const STYLE: &[grammar::Field] = &[
     PANEL,
@@ -59,6 +63,7 @@ pub(super) struct Change {
     panel: PanelPath,
     removed: Vec<LayerSlot>,
     order: Option<Vec<LayerSlot>>,
+    structure: overrides::structure::Changes,
     properties: Vec<overrides::PortableOverrideEntry>,
 }
 
@@ -88,24 +93,32 @@ pub(super) fn read(
             {
                 return Err(invalid("expected one edit per keyed inset path"));
             }
-            let (removed, order, properties) = if let Some(inputs) = inputs.as_deref_mut() {
-                let edits = mounted::Edits::read(row, &path, None, inputs)?;
-                (edits.removed, edits.order, edits.properties)
-            } else {
-                let props = row
-                    .get("element_overrides")
-                    .ok_or_else(|| invalid("missing inset element_overrides"))?;
-                (
-                    Vec::new(),
-                    None,
-                    overrides::decode_element_overrides(props, true)?,
-                )
-            };
+            let (removed, order, structure, properties) =
+                if let Some(inputs) = inputs.as_deref_mut() {
+                    let edits = mounted::Edits::read(row, &path, None, inputs)?;
+                    (
+                        edits.removed,
+                        edits.order,
+                        edits.structure,
+                        edits.properties,
+                    )
+                } else {
+                    let props = row
+                        .get("element_overrides")
+                        .ok_or_else(|| invalid("missing inset element_overrides"))?;
+                    (
+                        Vec::new(),
+                        None,
+                        overrides::structure::Changes::default(),
+                        overrides::decode_element_overrides(props, true)?,
+                    )
+                };
             Ok(Change {
                 path: path.clone(),
                 panel,
                 removed,
                 order,
+                structure,
                 properties,
             })
         };
@@ -123,6 +136,7 @@ pub(super) fn install(
         panel,
         removed,
         order,
+        structure,
         properties,
     } in changes
     {
@@ -139,6 +153,9 @@ pub(super) fn install(
                     plot.element_ref(ElementQuery::root().panel(panel.clone()).slot(slot))
                 }))?;
                 *host = plot.remove_elements(refs)?.into_description();
+            }
+            if let Some(r) = resolver.as_deref_mut() {
+                structure.install_at(host, &panel, r, |_, _| Ok(()))?;
             }
             if let Some(order) = order {
                 mounted::install_order(
@@ -176,7 +193,15 @@ pub(super) fn restore_local(host: &mut PlotDescription, styled: &HashSet<PanelPa
             .filter(|(path, changes)| {
                 styled.contains(&path.steps()[..2]) && !changes.properties.is_empty()
             })
-            .map(|(panel, changes)| Ok((panel.try_clone()?, changes.properties.clone()))),
+            .map(|(panel, changes)| {
+                let child = host
+                    .resolve_inset_path(&OccurrenceIdentity::root_plot(host), panel.steps())?
+                    .plot;
+                Ok((
+                    panel.try_clone()?,
+                    changes.current(child).properties.clone(),
+                ))
+            }),
     )?;
     for (panel, properties) in affected {
         let child = host.inset_child_mut(&panel, MountEdit::FacetControl)?;
@@ -199,7 +224,7 @@ pub(super) fn restore_local(host: &mut PlotDescription, styled: &HashSet<PanelPa
 pub(super) fn capture(
     host: &PlotDescription,
     fields: &mut InlineTable,
-    style: bool,
+    mut context: Option<&mut super::Capture>,
     path: &str,
 ) -> Result<()> {
     let mut rows = collect_source(recorded(host).map(|(panel, edits)| {
@@ -215,11 +240,15 @@ pub(super) fn capture(
             .plot;
         let mut row = InlineTable::new();
         let path = format!("{path}.inset_edits[{}]", array.len());
-        let scope = if style {
-            overrides::MountScope::InsetStyle
-        } else {
-            mounted::capture_structure(child, edits, &mut row);
+        let current = edits.current(child);
+        let edits = current.as_ref();
+        let scope = if let Some(ctx) = context.as_deref_mut() {
+            ctx.owner(&format!("inset_edit_{}", array.len()), |ctx| {
+                mounted::capture_declarations(child, edits, &path, ctx, &mut row)
+            })?;
             overrides::MountScope::Inset
+        } else {
+            overrides::MountScope::InsetStyle
         };
         if let Some(properties) =
             overrides::capture_mount_edits(child, edits, scope).map_err(|e| e.with_prefix(&path))?

@@ -1,6 +1,7 @@
 //! A bound scientific child and edits made through its host.
 
 mod rebind;
+pub(crate) mod structure;
 
 use super::PlotDescription;
 use crate::{
@@ -114,10 +115,60 @@ pub(crate) struct MountedPanel<D> {
 
 #[derive(Clone)]
 pub(crate) struct MountedOverlay {
-    pub(crate) source: PlotDescription,
+    pub(crate) source: Option<PlotDescription>,
     pub(crate) options: Overlay,
     pub(crate) slots: Vec<usize>,
-    pub(crate) adds_axes: bool,
+    pub(crate) axes: std::ops::Range<usize>,
+}
+
+impl MountedOverlay {
+    pub(crate) fn axes<'a>(
+        &'a self,
+        child: &'a PlotDescription,
+    ) -> impl Iterator<Item = (usize, &'a crate::coordinates::SecondaryAxis)> {
+        let declarations = child.secondary_axes_spec();
+        self.axes.clone().map(|position| {
+            let axis = &declarations[position];
+            let index = declarations[..position]
+                .iter()
+                .filter(|a| a.side() == axis.side())
+                .count();
+            (index, axis)
+        })
+    }
+
+    // An independent axis remains addressable after the last layer using
+    // it disappears. It no longer needs a drawing or any data bindings.
+    pub(crate) fn axis_only(
+        child: &mut PlotDescription,
+        index: usize,
+        axis: crate::coordinates::SecondaryAxis,
+    ) -> Result<Self> {
+        let declarations = &mut child.payload_mut().secondary_axes;
+        if axis.is_converted()
+            || declarations
+                .iter()
+                .filter(|a| a.side() == axis.side())
+                .count()
+                != index
+        {
+            return Err(Error::Data(
+                format!(
+                    "expected the next independent secondary axis on {:?}, got index {index}",
+                    axis.side()
+                )
+                .into(),
+            ));
+        }
+        let start = declarations.len();
+        declarations.push(axis);
+        Ok(Self {
+            source: None,
+            options: Overlay::default(),
+            slots: Vec::new(),
+            axes: start..declarations.len(),
+        })
+    }
 }
 
 /// Sparse edits below a keyed mount, indexed by the original path through
@@ -130,6 +181,8 @@ pub(crate) type InsetEdits = std::collections::HashMap<crate::layout::PanelPath,
 pub(crate) struct MountEdits {
     pub(crate) properties: std::collections::HashMap<OverrideKey, MountProperties>,
     pub(crate) removed: Vec<LayerSlot>,
+    pub(crate) inputs: std::collections::BTreeMap<usize, Vec<structure::Input>>,
+    pub(crate) structure: std::collections::BTreeMap<usize, structure::Origin>,
     pub(crate) reordered: bool,
     pub(crate) unsupported: Vec<(Option<LayerSlot>, &'static str)>,
 }
@@ -178,7 +231,8 @@ pub(crate) enum MountEdit<'a> {
     Properties(&'a [ElementRef], &'a [ElementEdit]),
     Move(&'a [ElementRef]),
     Remove(&'a [ElementRef]),
-    Replace(Option<LayerSlot>),
+    Replace(&'a ElementRef),
+    Structure(&'a structure::Plan),
 }
 
 impl MountEdits {
@@ -219,6 +273,7 @@ impl MountEdits {
                             occurrence: r.local_occurrence(),
                             selection: r.selection().cloned(),
                         };
+                        self.track_input(child, slot, &key, edit);
                         let record =
                             self.properties
                                 .entry(key.clone())
@@ -239,11 +294,24 @@ impl MountEdits {
             }
             MountEdit::Remove(refs) => {
                 for r in refs {
-                    let Some(slot) = r.layer_slot().filter(|_| r.role() == ElementRole::Layer)
-                    else {
-                        self.reject_capture(r.layer_slot(), "removing nested elements");
+                    let Some(slot) = r.layer_slot() else {
+                        self.reject_capture(None, "removing non-layer content");
                         continue;
                     };
+                    if let LayerSlot::Added(s) = slot {
+                        if r.role() != ElementRole::Layer {
+                            self.remember_children(child, s)?;
+                            continue;
+                        }
+                        self.inputs.remove(&s);
+                        if let Some(structure::Origin::Replacement(LayerSlot::Primary)) =
+                            self.structure.remove(&s)
+                        {
+                            self.properties.retain(|_, state| state.slot != slot);
+                            self.removed.push(LayerSlot::Primary);
+                            continue;
+                        }
+                    }
                     self.properties.retain(|_, state| state.slot != slot);
                     self.unsupported.retain(|(s, _)| *s != Some(slot));
                     // Overlay ownership (including partial deletions) is tracked
@@ -256,12 +324,27 @@ impl MountEdits {
             }
             MountEdit::Move(refs) => {
                 for r in refs {
-                    self.reject_capture(r.layer_slot(), "reordering nested elements");
+                    if let Some(LayerSlot::Added(s)) = r.layer_slot() {
+                        self.remember_children(child, s)?;
+                    } else {
+                        self.reject_capture(None, "moving non-layer content");
+                    }
                 }
             }
-            MountEdit::Replace(slot) => {
-                self.reject_capture(slot, "replacing an element");
-            }
+            MountEdit::Replace(r) => match r.layer_slot() {
+                Some(LayerSlot::Added(s)) if r.role() != ElementRole::Layer => {
+                    self.remember_children(child, s)?;
+                }
+                Some(slot) => self.remember_layer(
+                    slot,
+                    match slot {
+                        LayerSlot::Primary => child.payload.next_added_slot,
+                        LayerSlot::Added(s) => s,
+                    },
+                ),
+                None => self.reject_capture(None, "replacing non-layer content"),
+            },
+            MountEdit::Structure(plan) => plan.remember(child, self)?,
         }
         Ok(())
     }
@@ -287,7 +370,9 @@ impl<D> MountedPanel<D> {
         use crate::composition::release::Pending;
         pending.push(Pending::Plot(self.child.into_payload()));
         for overlay in self.overlays {
-            pending.push(Pending::Plot(overlay.source.into_payload()));
+            if let Some(source) = overlay.source {
+                pending.push(Pending::Plot(source.into_payload()));
+            }
         }
         self.binding
     }
@@ -297,8 +382,8 @@ impl<D> MountedPanel<D> {
         let slots = self.child.apply_plot_overlay(&source, &options)?;
         crate::data::source::reserve_source(&mut self.overlays, 1)?;
         self.overlays.push(MountedOverlay {
-            adds_axes: self.child.secondary_axes_spec().len() != axes,
-            source,
+            axes: axes..self.child.secondary_axes_spec().len(),
+            source: Some(source),
             options,
             slots,
         });

@@ -75,6 +75,7 @@ pub(super) mod channels;
 pub(crate) mod connector;
 pub(crate) mod declaration;
 pub(crate) mod local;
+pub(in crate::builder) mod structure;
 
 choice!(BracketShape { Curly => "curly", Square => "square" });
 choice!(BracketSide { Left => "left", Right => "right" });
@@ -6907,11 +6908,6 @@ pub(super) fn capture_mount_edits(
         let mut fixed = state.values.clone();
         let mut producer = state.producer.clone();
         for channel in channels::mapped(&state.values) {
-            if !matches!(scope, MountScope::Draw) {
-                return Err(invalid(
-                    "element_overrides: mapped channels on keyed insets are not portable",
-                ));
-            }
             fixed.apply(&ElementEdit::clear(channel.field));
             producer.retain(|f| *f != channel.field);
         }
@@ -9508,8 +9504,23 @@ pub(crate) fn apply_mount_edits(
             || format!("element_overrides[{index}]"),
             |(row, _)| format!("channels[{row}]"),
         );
+        let guard = if path
+            .steps()
+            .iter()
+            .any(|step| matches!(step, crate::layout::PanelStep::Inset(_)))
+            && !entry.selector.element_path.is_empty()
+        {
+            entry.selector.role.take()
+        } else {
+            None
+        };
         let target = mounted_target(path, &entry.selector, |q| original.elements(q))
             .map_err(|e| e.with_prefix(&label))?;
+        if guard.is_some_and(|role| role != target.role()) {
+            return Err(invalid(format!(
+                "{label}: incompatible authored inset element role"
+            )));
+        }
         let mut channel_rows = Vec::new();
         for (row, build) in std::mem::take(&mut entry.channels) {
             let edit = build(resolver).map_err(|e| e.with_prefix(&format!("channels[{row}]")))?;
@@ -9568,14 +9579,14 @@ fn mounted_target(
 pub(super) fn apply_inset_edits(
     host: &mut PlotDescription,
     path: &PanelPath,
-    mut entries: Vec<PortableOverrideEntry>,
+    entries: Vec<PortableOverrideEntry>,
     resolver: Option<&mut Resolver<'_>>,
 ) -> Result<()> {
     if entries.is_empty() {
         return Ok(());
     }
     if let Some(resolver) = resolver {
-        resolve_paths(&mut entries, resolver)?;
+        return resolve_mount_edits(host, path, entries, resolver);
     }
     let mut plot = crate::Plot::<crate::kind::Any>::from_recipe_description(host.clone());
     for mut entry in entries {

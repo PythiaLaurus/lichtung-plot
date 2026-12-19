@@ -176,3 +176,79 @@ fn projected_properties_distinguish_producer_values_from_withdrawn_edits() -> Re
     assert_eq!(props.point_size()?, Some(7.));
     Ok(())
 }
+
+#[test]
+fn projected_children_keep_original_siblings_and_current_replacements() -> Result<()> {
+    use lichtung_plot::{
+        data::{PanelDraw, PanelRole, SourceRows},
+        elements::{Element, Layer, LayerOrder},
+    };
+    let vars = vec![N::new("a", [1., 2.]), N::new("b", [3., 4.])];
+    let scatter = Plot::scatter(vars[0].clone(), vars[1].clone())
+        .add(Element::group([
+            Element::text("old"),
+            Element::text("drop"),
+            Element::text("keep"),
+        ]))?
+        .add(Element::point_at(2., 3.)?)?;
+    let draw = PanelDraw::recipe(&scatter.get_recipe()?)
+        .bind("x", PanelRole::X)?
+        .bind("y", PanelRole::Y)?;
+    let plot = Plot::matrix(vars.clone()).off_diagonal(draw)?;
+    let panel = PanelPath::root().matrix("a", "b");
+    let layer = |i| {
+        ElementQuery::root()
+            .panel(panel.clone())
+            .slot(LayerSlot::Added(i))
+    };
+    let group = plot.element_ref(ElementQuery::children(&plot.element_ref(layer(0))?))?;
+    let refs = plot.elements(ElementQuery::children(&group))?;
+    let other = plot.element_ref(layer(1))?;
+    let plot = plot
+        .edit_elements(
+            [refs[2].clone(), refs[1].clone()],
+            ElementEdit::visible(false),
+        )?
+        .move_elements([refs[2].clone()], LayerOrder::Below)?
+        .remove_elements([refs[1].clone()])?
+        .replace_element(&refs[0], Element::text("new"))?
+        .replace_element(
+            &other,
+            Layer::new([Element::point()])
+                .x(vars[0].clone())?
+                .y(vars[1].clone())?,
+        )?;
+    let recipe = plot.get_recipe()?;
+    let mut bindings = Bindings::new().bind("variables", &vars)?;
+    for binding in recipe.bindings().iter().filter(|b| b.name() != "variables") {
+        bindings = bindings.bind(binding.name(), N::new("new", [8., 9., 10.]))?;
+    }
+    let RecipeFigure::MappedMatrix(plot) = recipe.build_with(&bindings)? else {
+        unreachable!()
+    };
+    let plot = plot.source_rows(SourceRows::new([50, 60])?)?;
+    let bindings = bindings.bind("source_rows", SourceRows::new([50, 60])?)?;
+    let RecipeFigure::MappedMatrix(plot) = plot.get_recipe()?.build_with(&bindings)? else {
+        unreachable!()
+    };
+    let group = plot.element_ref(ElementQuery::children(&plot.element_ref(layer(0))?))?;
+    let children = plot.elements(ElementQuery::children(&group))?;
+    assert_eq!(children.len(), 2);
+    assert!(!plot.element_info(&children[0])?.visible());
+    assert_eq!(
+        plot.element_properties(&children[1])?
+            .text()?
+            .unwrap()
+            .as_str(),
+        "new"
+    );
+    assert!(plot
+        .element_info(&plot.element_ref(layer(1))?.row_slot(2))
+        .is_ok());
+    let sibling = plot.get_panel(&PanelPath::root().matrix("b", "a"))?;
+    let group = sibling.element_ref(ElementQuery::children(
+        &sibling.element_ref(LayerSlot::Added(0))?,
+    ))?;
+    assert_eq!(sibling.elements(ElementQuery::children(&group))?.len(), 3);
+    Ok(())
+}

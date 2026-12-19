@@ -240,6 +240,7 @@ fn regional_insets_share_a_sparse_slot_without_duplicating_drawings() -> Result<
 
 #[test]
 fn matrix_reordering_keeps_the_keyed_edit_until_the_drawing_is_replaced() -> Result<()> {
+    use lichtung_plot::scales::ColorChannel;
     let a = N::new("a", [1., 2., 4.]);
     let b = N::new("b", [3., 4., 5.]);
     let cell = PanelPath::root().matrix("a", "b");
@@ -247,15 +248,31 @@ fn matrix_reordering_keeps_the_keyed_edit_until_the_drawing_is_replaced() -> Res
     let plot = Plot::matrix(vec![a.clone(), b.clone()])
         .pair_mark("a", "b", Plot::line(a.clone(), b.clone()))?
         .inset_with(
-            Plot::scatter(a.clone(), b.clone()),
+            Plot::scatter(a.clone(), b.clone()).add(Element::text("producer"))?,
             LayoutRect::fraction(0., 0., 1., 1.)?,
             InsetOptions::default().target(ViewTarget::members([cell.clone(), native.clone()])?),
         )?;
     let query = primary(cell.clone().inset(0));
     let layer = plot.element_ref(query.clone())?;
-    let recipe = plot
-        .edit_elements([layer], ElementEdit::point_size(11.)?)?
-        .get_recipe()?;
+    let note = ElementQuery::root()
+        .panel(cell.clone().inset(0))
+        .slot(LayerSlot::Added(0));
+    let label = plot.element_ref(ElementQuery::children(&plot.element_ref(note.clone())?))?;
+    let plot = plot
+        .replace_element(&label, Element::text("keyed"))?
+        .edit_elements(
+            [layer],
+            [
+                ElementEdit::point_size(11.)?,
+                ElementEdit::point_color(ColorChannel::numeric(N::new("hue", [0., 1., 2.]))),
+            ],
+        )?;
+    assert!(plot
+        .get_recipe_with_scope(PlotRecipeScope::Style)?
+        .bindings()
+        .is_empty());
+    let recipe = plot.get_recipe()?;
+    assert!(recipe.style()?.bindings().is_empty());
     let vars = vec![b.clone(), a.clone()];
     let mut bindings = Bindings::new().bind("variables", &vars)?;
     for binding in recipe.bindings().iter().filter(|b| b.name() != "variables") {
@@ -264,13 +281,29 @@ fn matrix_reordering_keeps_the_keyed_edit_until_the_drawing_is_replaced() -> Res
     let RecipeFigure::MappedMatrix(rebuilt) = recipe.build_with(&bindings)? else {
         panic!()
     };
-    let edited = rebuilt.element_ref(query.clone())?;
+    let RecipeFigure::MappedMatrix(rebuilt) = rebuilt.get_recipe()?.build_with(&bindings)? else {
+        panic!()
+    };
+    let label = rebuilt.element_ref(ElementQuery::children(&rebuilt.element_ref(note)?))?;
     assert_eq!(
-        rebuilt.element_properties(&edited)?.point_size()?,
-        Some(11.)
+        rebuilt
+            .element_properties(&label)?
+            .text()?
+            .unwrap()
+            .as_str(),
+        "keyed"
     );
+    let edited = rebuilt.element_ref(query.clone())?;
+    let props = rebuilt.element_properties(&edited)?;
+    assert_eq!(props.point_size()?, Some(11.));
+    let Some(ColorChannel::Numeric { values, .. }) = props.point_color()? else {
+        panic!()
+    };
+    assert_eq!(values.get(0), Some(Some(3.)));
     let other = rebuilt.element_ref(primary(native.inset(0)))?;
-    assert_eq!(rebuilt.element_properties(&other)?.point_size()?, None);
+    let other = rebuilt.element_properties(&other)?;
+    assert_eq!(other.point_size()?, None);
+    assert!(other.point_color()?.is_none());
     let replaced = rebuilt.clear_pair_mark("a", "b")?;
     assert!(replaced.element_properties(&edited).is_err());
     assert_eq!(

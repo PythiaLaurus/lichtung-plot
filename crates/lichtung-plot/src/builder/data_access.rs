@@ -1635,8 +1635,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         let occurrence = resolved.occurrence;
         let inset_slots = resolved.inset_slots;
         let mut staged = self.description.clone();
-        let leaf =
-            staged.inset_child_mut(&inset_slots, MountEdit::Replace(reference.layer_slot()))?;
+        let leaf = staged.inset_child_mut(&inset_slots, MountEdit::Replace(reference))?;
         let fresh = crate::elements::ops::replace_element(
             leaf,
             &occurrence.root,

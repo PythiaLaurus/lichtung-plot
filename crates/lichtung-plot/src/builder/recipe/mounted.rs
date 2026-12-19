@@ -54,6 +54,9 @@ pub(crate) const FIELDS: &[grammar::Field] = &[
     }),
     grammar::optional::<Vec<LayerSlot>>("layer_draw_order"),
     grammar::custom("channels", false, overrides::channels::schema),
+    overrides::structure::REPLACEMENTS,
+    overrides::structure::CHILDREN,
+    overrides::channels::LAYER_CHANNELS,
     ELEMENT_OVERRIDES,
 ];
 
@@ -71,6 +74,7 @@ pub(crate) struct Edits {
     pub(crate) removed: Vec<LayerSlot>,
     overlays: Vec<overlay::Attachment>,
     pub(crate) order: Option<Vec<LayerSlot>>,
+    pub(crate) structure: overrides::structure::Changes,
     pub(crate) properties: Vec<overrides::PortableOverrideEntry>,
 }
 
@@ -108,6 +112,7 @@ impl Edits {
             overrides::channels::read(channels, path, fallback, inputs, &mut properties)?;
         }
         Ok(Self {
+            structure: overrides::structure::Changes::read(fields, path, fallback, inputs)?,
             theme,
             axes,
             overlays,
@@ -139,6 +144,8 @@ impl Edits {
         for attachment in self.overlays {
             attachment.install(panel, resolver)?;
         }
+        self.structure
+            .install(&mut panel.child, &mut panel.edits, resolver)?;
         for (_, axis, options) in self.axes {
             panel.axis(axis, options)?;
         }
@@ -227,21 +234,25 @@ pub(crate) fn capture_elements(
     ctx: &mut Capture,
     fields: &mut InlineTable,
 ) -> Result<()> {
-    capture_structure(child, edits, fields);
+    let current = edits.current(child);
+    let edits = current.as_ref();
+    capture_declarations(child, edits, path, ctx, fields)?;
     if let Some(value) = overrides::capture_mount_edits(child, edits, overrides::MountScope::Draw)
         .map_err(|e| e.with_prefix(path))?
     {
         fields.insert("element_overrides", value);
     }
 
-    ctx.with_nested_plot(|ctx| overrides::channels::capture(child, edits, path, ctx, fields))
+    Ok(())
 }
 
-pub(super) fn capture_structure(
+pub(super) fn capture_declarations(
     child: &crate::builder::PlotDescription,
     edits: &crate::builder::mount::MountEdits,
+    path: &str,
+    ctx: &mut Capture,
     fields: &mut InlineTable,
-) {
+) -> Result<()> {
     if !edits.removed.is_empty() {
         fields.insert("removed_layers", edits.removed.encode());
     }
@@ -251,4 +262,8 @@ pub(super) fn capture_structure(
             crate::recipe::codec::array(child.layer_draw_order_spec()),
         );
     }
+    ctx.with_nested_plot(|ctx| {
+        overrides::structure::capture(child, edits, path, ctx, fields)?;
+        overrides::channels::capture(child, edits, path, ctx, fields)
+    })
 }

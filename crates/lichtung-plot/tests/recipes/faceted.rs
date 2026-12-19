@@ -940,13 +940,17 @@ input.xy={binding="data",x="time",y="y"}
 fn joint_controls_follow_the_facet_but_properties_retire_with_the_occurrence() -> Result<()> {
     use lichtung_plot::{
         data::PanelInputs,
+        elements::{Element, LayerSlot},
         layout::{FacetSpec, MarginalRegion::Joint},
         scales::{AlphaEncoding, AlphaValues},
         CategoryValues as C,
     };
     let x = N::new("x", [1., 2.]);
-    let child = Plot::marginal(x.clone(), x.clone())
-        .joint(Plot::scatter(x.clone(), x.clone()).point_alpha(0.6)?)?;
+    let child = Plot::marginal(x.clone(), x.clone()).joint(
+        Plot::scatter(x.clone(), x.clone())
+            .point_alpha(0.6)?
+            .add(Element::text("producer"))?,
+    )?;
     let facet = PanelPath::root().facet("A");
     let local = PanelPath::root().marginal(Joint);
     let path = facet.prefixed(&local);
@@ -956,9 +960,12 @@ fn joint_controls_follow_the_facet_but_properties_retire_with_the_occurrence() -
         &child,
     )?
     .theme_in(path.clone(), Theme::nature())?;
-    let query = ElementQuery::root().panel(path);
+    let query = ElementQuery::root().panel(path).slot(LayerSlot::Primary);
+    let note = query.clone().slot(LayerSlot::Added(0));
+    let label = root.element_ref(ElementQuery::children(&root.element_ref(note.clone())?))?;
     let original = root.element_ref(query.clone())?;
     let recipe = root
+        .replace_element(&label, Element::text("A"))?
         .edit_elements(
             [original.clone()],
             [
@@ -987,8 +994,20 @@ fn joint_controls_follow_the_facet_but_properties_retire_with_the_occurrence() -
     assert_eq!(rebuilt.element_properties(&layer)?.point_size()?, Some(8.));
     let alpha = rebuilt.element_properties(&layer)?.point_alpha()?.unwrap();
     assert_eq!(alpha.get_single().unwrap().get(0), Some(0.8));
-    let other = rebuilt
-        .element_ref(ElementQuery::root().panel(PanelPath::root().facet("B").prefixed(&local)))?;
+    let label = rebuilt.element_ref(ElementQuery::children(&rebuilt.element_ref(note)?))?;
+    assert_eq!(
+        rebuilt
+            .element_properties(&label)?
+            .text()?
+            .unwrap()
+            .as_str(),
+        "A"
+    );
+    let other = rebuilt.element_ref(
+        ElementQuery::root()
+            .panel(PanelPath::root().facet("B").prefixed(&local))
+            .slot(LayerSlot::Primary),
+    )?;
     assert_eq!(
         rebuilt
             .element_properties(&other)?

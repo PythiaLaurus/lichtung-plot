@@ -6,8 +6,8 @@ use super::{
 };
 use crate::recipe::codec::{Encode, TryEncode};
 use crate::{
-    builder::recipe::paths,
-    coordinates::{AxisRef, DataClip},
+    builder::{mount::MountedOverlay, recipe::paths},
+    coordinates::{AxisRef, DataClip, SecondaryAxis},
     elements::{DomainUse, LayerAnchor, LayerKey, LayerOrder, Overlay},
     layout::{FacetCell, PanelPath},
     recipe::codec::choice,
@@ -34,14 +34,32 @@ const FIELDS: &[grammar::Field] = &[
     grammar::optional::<LayerSlot>("after"),
 ];
 
+const AXIS: &[grammar::Field] = &[
+    grammar::custom("secondary_axis", true, |ctx| {
+        grammar::with(
+            SecondaryAxis::schema(ctx),
+            serde_json::json!({"properties":{"kind":{"const":"independent"}}, "not":{"required":["transform"]}}),
+        )
+    }),
+    grammar::mandatory::<usize>("index"),
+];
+
 pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
-    grammar::array(grammar::with(
-        grammar::record(ctx, FIELDS),
-        grammar::at_most_one(&["order", "before", "after"]),
-    ))
+    grammar::array(grammar::one_of([
+        grammar::record(ctx, AXIS),
+        grammar::with(
+            grammar::record(ctx, FIELDS),
+            grammar::at_most_one(&["order", "before", "after"]),
+        ),
+    ]))
 }
 
-pub(super) struct Attachment {
+pub(super) enum Attachment {
+    Axis(usize, Box<SecondaryAxis>),
+    Layer(Box<Layer>),
+}
+
+pub(super) struct Layer {
     source: Blueprint,
     options: Overlay,
     clip: Option<paths::Input<DataClip>>,
@@ -60,6 +78,13 @@ pub(super) fn read(
     };
     collect_source(array_items(item)?.enumerate().map(|(i, item)| {
         let path = format!("{path}.overlays[{i}]");
+        if let Some(axis) = item.get("secondary_axis") {
+            let fields = grammar::record_fields(item, AXIS)?;
+            return Ok(Attachment::Axis(
+                field(fields, "index", None)?,
+                Box::new(SecondaryAxis::from_recipe_item(axis)?),
+            ));
+        }
         let fields = grammar::record_fields(item, FIELDS)?;
         let source = Blueprint::read(
             fields
@@ -109,7 +134,7 @@ pub(super) fn read(
             }
         }
         options.validate()?;
-        Ok(Attachment {
+        Ok(Attachment::Layer(Box::new(Layer {
             source,
             options,
             clip: fields
@@ -118,11 +143,29 @@ pub(super) fn read(
                 .transpose()?,
             slot: field(fields, "slot", Some(None))?,
             removed: field(fields, "removed_slots", Some(Vec::new()))?,
-        })
+        })))
     }))
 }
 
 impl Attachment {
+    pub(super) fn install<D>(
+        self,
+        panel: &mut MountedPanel<D>,
+        resolver: &mut Resolver<'_>,
+    ) -> Result<()> {
+        match self {
+            Self::Axis(index, axis) => {
+                panel
+                    .overlays
+                    .push(MountedOverlay::axis_only(&mut panel.child, index, *axis)?);
+                Ok(())
+            }
+            Self::Layer(layer) => layer.install(panel, resolver),
+        }
+    }
+}
+
+impl Layer {
     pub(super) fn install<D>(
         mut self,
         panel: &mut MountedPanel<D>,
@@ -184,10 +227,16 @@ pub(super) fn capture<D>(
                 .map(Ok),
         )?;
         if removed.len() == layer.slots.len() {
-            if layer.adds_axes {
-                return Err(invalid(format!(
-                    "{path}.overlays: a deleted overlay still owns secondary axes"
-                )));
+            for (index, axis) in layer.axes(&panel.child) {
+                let mut row = InlineTable::new();
+                row.insert("index", index.encode());
+                row.insert(
+                    "secondary_axis",
+                    axis.recipe_value(None).map_err(|e| {
+                        e.with_prefix(&format!("{path}.overlays[{}].secondary_axis", layers.len()))
+                    })?,
+                );
+                layers.push(row);
             }
             continue;
         }
@@ -202,7 +251,13 @@ pub(super) fn capture<D>(
         row.insert(
             "plot",
             ctx.owner(&owner, |ctx| {
-                ctx.with_nested_plot(|ctx| layer.source.capture_recipe(ctx, &format!("{key}.plot")))
+                ctx.with_nested_plot(|ctx| {
+                    layer
+                        .source
+                        .as_ref()
+                        .expect("live overlay")
+                        .capture_recipe(ctx, &format!("{key}.plot"))
+                })
             })?,
         );
         layers.push(row);

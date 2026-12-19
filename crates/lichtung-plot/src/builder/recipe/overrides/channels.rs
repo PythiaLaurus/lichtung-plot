@@ -80,30 +80,7 @@ pub(in crate::builder::recipe) fn capture(
         for edit in channels {
             let name = edit.field.as_str();
             let path = format!("{parent}.channels[{}].{name}", rows.len());
-            let numeric =
-                |ctx: &mut Capture, values: &crate::NumericValues, scale: Value| -> Result<Value> {
-                    let mut channel = InlineTable::new();
-                    channel.insert(
-                        "values",
-                        ctx.numeric(values, name, &format!("{path}.values"))?,
-                    );
-                    channel.insert("scale", scale);
-                    Ok(channel.into())
-                };
-            let value = match edit.value {
-                ElementEditValue::ColorChannel(color) => {
-                    super::capture_color_channel(&color, ctx, &path)
-                }
-                ElementEditValue::SizeMapped(values, scale) => {
-                    numeric(ctx, &values, encode_size_scale(&scale))
-                }
-                ElementEditValue::WidthMapped(values, scale) => {
-                    numeric(ctx, &values, encode_width_scale(&scale))
-                }
-                ElementEditValue::Alpha(alpha) => opacity::capture(&alpha, ctx, name, &path),
-                _ => return Err(invalid(format!("{path}: unsupported mapped channel"))),
-            }
-            .map_err(|e| e.with_prefix(&path))?;
+            let value = capture_channel(ctx, edit, &path)?;
             row.insert(name, value);
         }
         rows.push(row);
@@ -164,6 +141,11 @@ pub(in crate::builder::recipe) fn read(
             if entry.set_fields.contains(&field) {
                 return Err(invalid(format!("{path}: duplicate owning field")));
             }
+            if field == Field::PointColor
+                && item.get("kind").and_then(Item::as_str) == Some("fixed")
+            {
+                return Err(invalid(format!("{path}: use properties for a fixed color")));
+            }
             let build = read_channel(item, field, &owner, &path, fallback, inputs)
                 .map_err(|e| e.with_prefix(&path))?;
             entry.channels.push((index, build));
@@ -188,9 +170,6 @@ fn read_channel(
     let requirements = &mut inputs.bindings;
     match field {
         Field::PointColor => {
-            if item.get("kind").and_then(Item::as_str) == Some("fixed") {
-                return Err(invalid("use properties for a fixed color"));
-            }
             let color =
                 read_color_channel(item, path, owner, &domain, false, fallback, requirements)?;
             Ok(Box::new(move |r| Ok(ElementEdit::point_color(color(r)?))))
@@ -238,4 +217,121 @@ fn read_channel(
         }
         _ => Err(invalid("unsupported mounted channel")),
     }
+}
+
+fn capture_channel(ctx: &mut Capture, edit: ElementEdit, path: &str) -> Result<Value> {
+    let name = edit.field.as_str();
+    let numeric =
+        |ctx: &mut Capture, values: &crate::NumericValues, scale: Value| -> Result<Value> {
+            let mut channel = InlineTable::new();
+            channel.insert(
+                "values",
+                ctx.numeric(values, name, &format!("{path}.values"))?,
+            );
+            channel.insert("scale", scale);
+            Ok(channel.into())
+        };
+    match edit.value {
+        ElementEditValue::ColorChannel(color) => super::capture_color_channel(&color, ctx, path),
+        ElementEditValue::SizeMapped(values, scale) => {
+            numeric(ctx, &values, encode_size_scale(&scale))
+        }
+        ElementEditValue::WidthMapped(values, scale) => {
+            numeric(ctx, &values, encode_width_scale(&scale))
+        }
+        ElementEditValue::Alpha(alpha) => opacity::capture(&alpha, ctx, name, path),
+        _ => return Err(invalid(format!("{path}: unsupported mapped channel"))),
+    }
+    .map_err(|e| e.with_prefix(path))
+}
+
+pub(in crate::builder::recipe) const LAYER_CHANNELS: grammar::Field =
+    grammar::custom("layer_channels", false, |ctx| {
+        ctx.named("MountedLayerChannels", |ctx| {
+            let mapped = |schema| grammar::with(schema, grammar::required(&["values"]));
+            let input = |schema| grammar::one_of([grammar::literal(false), schema]);
+            let row = grammar::object(
+                [
+                    ("layer", ctx.reference::<usize>()),
+                    ("point_color", input(color_channel_schema(ctx, false))),
+                    ("point_size", input(mapped(plot_point_size_schema(ctx)))),
+                    ("line_width", input(mapped(plot_line_width_schema(ctx)))),
+                ],
+                &["layer"],
+            );
+            grammar::with(
+                grammar::array(grammar::with(row, serde_json::json!({"minProperties":2}))),
+                serde_json::json!({"minItems":1}),
+            )
+        })
+    });
+
+pub(super) type LayerInputs = std::collections::BTreeMap<usize, Vec<Supply<ElementEdit>>>;
+
+pub(super) fn read_layers(
+    item: &Item,
+    parent: &str,
+    fallback: Option<&str>,
+    inputs: &mut Inputs,
+) -> Result<LayerInputs> {
+    let mut layers = LayerInputs::new();
+    for (i, row) in array_items(item)?.enumerate() {
+        let owner = format!("{parent}.layer_channels[{i}]");
+        let fields = super::table(row, &["layer", "point_color", "point_size", "line_width"])?;
+        let slot = super::field(fields, "layer", None)?;
+        let mut values: Vec<Supply<ElementEdit>> = Vec::new();
+        for field in [Field::PointColor, Field::PointSize, Field::LineWidth] {
+            let Some(item) = fields.get(field.as_str()) else {
+                continue;
+            };
+            let path = format!("{owner}.{}", field.as_str());
+            if item.as_bool() == Some(false) {
+                values.push(Box::new(move |_| Ok(ElementEdit::clear(field))));
+            } else {
+                values.push(
+                    read_channel(item, field, &owner, &path, fallback, inputs)
+                        .map_err(|e| e.with_prefix(&path))?,
+                );
+            }
+        }
+        if values.is_empty() || layers.insert(slot, values).is_some() {
+            return Err(invalid(format!(
+                "{owner}: expected one set of inputs per layer"
+            )));
+        }
+    }
+    if layers.is_empty() {
+        return Err(invalid("empty layer_channels"));
+    }
+    Ok(layers)
+}
+
+pub(super) fn capture_layers(
+    layers: std::collections::BTreeMap<usize, Vec<ElementEdit>>,
+    parent: &str,
+    ctx: &mut Capture,
+    fields: &mut InlineTable,
+) -> Result<()> {
+    use crate::recipe::codec::Encode;
+    let mut rows = Array::new();
+    for (slot, mut inputs) in layers {
+        let mut row = InlineTable::new();
+        row.insert("layer", slot.encode());
+        inputs.sort_by_key(|edit| edit.field.as_str());
+        for edit in inputs {
+            let name = edit.field.as_str();
+            let path = format!("{parent}.layer_channels[{}].{name}", rows.len());
+            let value = if matches!(edit.value, ElementEditValue::Clear) {
+                false.into()
+            } else {
+                capture_channel(ctx, edit, &path)?
+            };
+            row.insert(name, value);
+        }
+        rows.push(row);
+    }
+    if !rows.is_empty() {
+        fields.insert("layer_channels", rows.into());
+    }
+    Ok(())
 }

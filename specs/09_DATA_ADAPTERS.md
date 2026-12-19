@@ -2194,12 +2194,28 @@ Export the parent instead to recompute paired membership on new data.
 omission leaves the producer's theme intact. `local_axis_overrides` target
 the child with `target={kind="each"}`. Ordered `overlays` retain their own
 `plot`, attachment options, first declaration `slot` and any partially
-`removed_slots`. Completely removed contributions supply no data.
+`removed_slots`. Completely removed contributions supply no data. If an
+independent axis survives its layers, an `overlays` entry declares only
+`secondary_axis` and its zero-based `index` on that side, in attachment
+order. The index must be the next available on that side.
 `removed_layers` selects deleted draw-owned layer slots. `layer_draw_order`
 and `element_overrides` address the live child after mounting. The same
-property rules apply to a facet's `regions`. Structural replacements,
-moving or removing nested elements, and deleted overlays still owning
-secondary axes fail Full capture.
+rules apply to a facet's `regions`.
+
+A `replacements` entry names the original `target` and supplies a native
+`layer` (including its slot), or a single declaration in `point_layers` or
+`bar_point_layers`. Added slots stay fixed. Replacing an editable primary
+allocates an added slot in its original draw position. Removing the
+replacement leaves only the original target's removal.
+
+A `siblings` entry identifies an authored `layer` slot and a zero-based
+`path` through the original groups (empty at the layer). Its `children` give
+the complete current order: each integer selects a distinct original child,
+each element declaration supplies a replacement, and omitted originals
+retire. Restore descendants before ordering their parents. Properties and
+channel selectors then address the resulting live tree. Preserve surviving
+declarations and their member edits when rebinding the draw; a replacement
+owns fresh identities and its own inputs.
 
 A mounted override normally owns the keys in `properties`. When it also
 overrides a producer value with inheritance, `fields` names its complete
@@ -2220,6 +2236,16 @@ draw's inputs independent. A property can belong to only one of
 `channels` and `element_overrides` at that address. Member selectors cannot
 own a channel. A later fixed value or inheritance drops the regional
 mapping and its binding.
+
+If an authored layer's unique Point or Line is replaced, removed or no
+longer unique, its layer may still own the channel. In this case
+`layer_channels` names the `layer` slot and its current `point_color`,
+`point_size` or `line_width` inputs. A value of `false` withdraws a
+producer input. Leaf appearance and member edits retire with the leaf.
+
+The same declaration, sibling and channel rules apply to keyed
+`inset_edits` at the complete original panel path. Only that occurrence
+owns the new inputs. Style leaves data bindings and structure in place.
 
 #### Regional Remounts
 

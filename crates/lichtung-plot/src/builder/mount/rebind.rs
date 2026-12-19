@@ -22,7 +22,17 @@ impl<D> MountedPanel<D> {
             plot = plot.remove_elements(refs)?;
             edits.removed.clone_from(&self.edits.removed);
         }
-        for (key, record) in &self.edits.properties {
+        let plan = super::structure::Plan::from_live(&self.child, &self.edits, |slot| {
+            !self.overlays.iter().any(|o| o.slots.contains(&slot))
+        })?;
+        plan.remember(plot.description(), edits)?;
+        crate::builder::recipe::overrides::structure::rebind(
+            &self.child,
+            &mut plot.description,
+            plan,
+        )?;
+        let current = self.edits.current(&self.child);
+        for (key, record) in &current.properties {
             let slot = &record.slot;
             if key.occurrence.is_some()
                 || record.is_empty()
@@ -75,6 +85,9 @@ impl<D> MountedPanel<D> {
         for overlay in &self.overlays {
             crate::operation::check()?;
             if !overlay.slots.iter().any(|s| active.contains_key(s)) {
+                for (index, axis) in overlay.axes(&self.child) {
+                    retained.push(MountedOverlay::axis_only(child, index, axis.clone())?);
+                }
                 continue;
             }
             // Reserve the whole declaration, even when its first contribution
@@ -110,25 +123,15 @@ impl<D> MountedPanel<D> {
             // identities for the edited content and its sparse member records.
             let batch =
                 OverlayBatch::from_plot(&self.child, items, &Overlay::default(), Some(live))?;
-            let transfer = batch.transfer.as_ref().expect("retained contributions");
-            for (key, record) in &self.edits.properties {
-                let slot = &record.slot;
-                if let (LayerSlot::Added(old), Some(id)) = (slot, transfer.rebound(&key.instance)) {
-                    let mut key = key.clone();
-                    key.instance.clone_from(id);
-                    edits.properties.insert(
-                        key,
-                        super::MountProperties {
-                            slot: LayerSlot::Added(rebound[old]),
-                            ..record.clone()
-                        },
-                    );
-                }
-            }
-            child.install_plot_overlay(&overlay.source, &options, batch)?;
+            self.transfer_edits(overlay, &batch, &rebound, edits);
+            child.install_plot_overlay(
+                overlay.source.as_ref().expect("live overlay"),
+                &options,
+                batch,
+            )?;
             child.payload_mut().next_added_slot = end;
             retained.push(MountedOverlay {
-                adds_axes: child.secondary_axes_spec().len() != axes,
+                axes: axes..child.secondary_axes_spec().len(),
                 source: overlay.source.clone(),
                 options,
                 slots: (first..end).collect(),
@@ -142,11 +145,52 @@ impl<D> MountedPanel<D> {
                 }
             }
         }
-        if restore_order && (same_recipe || !retained.is_empty()) {
+        if restore_order && (same_recipe || !rebound.is_empty()) {
             self.restore_order(child, &rebound, same_recipe)?;
             edits.reordered = true;
         }
         Ok(retained)
+    }
+
+    fn transfer_edits(
+        &self,
+        overlay: &MountedOverlay,
+        batch: &OverlayBatch,
+        rebound: &HashMap<usize, usize>,
+        edits: &mut MountEdits,
+    ) {
+        let transfer = batch.transfer.as_ref().expect("retained contributions");
+        for old in &overlay.slots {
+            if let (Some(inputs), Some(&new)) = (self.edits.inputs.get(old), rebound.get(old)) {
+                let mut inputs = inputs.clone();
+                for input in &mut inputs {
+                    input.delegate = input
+                        .delegate
+                        .as_ref()
+                        .and_then(|id| transfer.rebound(id).cloned());
+                }
+                edits.inputs.insert(new, inputs);
+            }
+            if let (Some(origin), Some(&new)) = (self.edits.structure.get(old), rebound.get(old)) {
+                edits
+                    .structure
+                    .insert(new, origin.rebound(new, |id| transfer.rebound(id).cloned()));
+            }
+        }
+        for (key, record) in &self.edits.properties {
+            let slot = &record.slot;
+            if let (LayerSlot::Added(old), Some(id)) = (slot, transfer.rebound(&key.instance)) {
+                let mut key = key.clone();
+                key.instance.clone_from(id);
+                edits.properties.insert(
+                    key,
+                    super::MountProperties {
+                        slot: LayerSlot::Added(rebound[old]),
+                        ..record.clone()
+                    },
+                );
+            }
+        }
     }
 
     fn restore_order(

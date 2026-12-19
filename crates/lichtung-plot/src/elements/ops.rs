@@ -7238,15 +7238,24 @@ pub(crate) fn replace_element(
         }
     };
 
-    staged
-        .payload_mut()
-        .element_overrides
-        .retain(|k, _| !dead_ids.contains(&k.instance));
-    path_text::prune_delegated_edits(desc, &mut staged);
-    path_text::validate_change(desc, &staged, scope, &dead_ids)?;
-    crate::scales::resolve::refresh_plot_scale_groups(&mut staged)?;
+    finish_structure(desc, &mut staged, scope, &dead_ids)?;
     *desc = staged;
     Ok(new_ref)
+}
+
+pub(crate) fn finish_structure(
+    before: &PlotDescription,
+    after: &mut PlotDescription,
+    scope: path_text::Scope<'_>,
+    dead: &HashSet<InstanceId>,
+) -> Result<()> {
+    after
+        .payload_mut()
+        .element_overrides
+        .retain(|key, _| !dead.contains(&key.instance));
+    path_text::prune_delegated_edits(before, after);
+    path_text::validate_change(before, after, scope, dead)?;
+    crate::scales::resolve::refresh_plot_scale_groups(after)
 }
 
 fn reorder_indices(
@@ -7771,13 +7780,7 @@ pub(crate) fn remove_elements(
         }
     }
 
-    staged
-        .payload_mut()
-        .element_overrides
-        .retain(|k, _| !dead_ids.contains(&k.instance));
-    path_text::prune_delegated_edits(desc, &mut staged);
-    path_text::validate_change(desc, &staged, scope, &dead_ids)?;
-    crate::scales::resolve::refresh_plot_scale_groups(&mut staged)?;
+    finish_structure(desc, &mut staged, scope, &dead_ids)?;
     *desc = staged;
     Ok(())
 }

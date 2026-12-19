@@ -1258,7 +1258,7 @@ fn capture_point_route(
     Ok(())
 }
 
-fn read_point_layer(
+pub(super) fn read_point_layer(
     item: &Item,
     path: &str,
     fallback: Option<&str>,
@@ -1322,7 +1322,7 @@ fn read_point_layer(
     }))
 }
 
-fn capture_point_layer(
+pub(super) fn capture_point_layer(
     layer: &PointLayer,
     capture: &mut Capture,
     mut writer: Writer<'_>,
@@ -1389,7 +1389,7 @@ fn capture_point_layer(
     })
 }
 
-fn read_bar_point_layer(
+pub(super) fn read_bar_point_layer(
     item: &Item,
     path: &str,
     fallback: Option<&str>,
@@ -1425,7 +1425,7 @@ fn read_bar_point_layer(
     }))
 }
 
-fn capture_bar_point_layer(
+pub(super) fn capture_bar_point_layer(
     layer: &BarPointLayer,
     capture: &mut Capture,
     path: &str,
