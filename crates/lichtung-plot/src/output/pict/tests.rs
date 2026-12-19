@@ -117,12 +117,12 @@ fn replay(data: &[u8], vector_only: bool) -> Vec<Option<[u8; 3]>> {
             255 => break,
             op => panic!("unexpected opcode {op:#x} at {i}"),
         };
-        let [t, l, b, r] = bounds.map(usize::from);
-        assert!(t < b && l < r && b <= height && r <= width);
-        for y in t..b {
-            for x in l..r {
+        let [top, left, bottom, right] = bounds.map(usize::from);
+        assert!(top < bottom && left < right && bottom <= height && right <= width);
+        for y in top..bottom {
+            for x in left..right {
                 pixels[y * width + x] = Some(if let Some(rgb) = &samples {
-                    let start = ((y - t) * (r - l) + x - l) * 3;
+                    let start = ((y - top) * (right - left) + x - left) * 3;
                     rgb[start..start + 3].try_into().unwrap()
                 } else {
                     color.unwrap()
