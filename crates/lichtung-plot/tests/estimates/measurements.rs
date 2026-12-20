@@ -474,3 +474,36 @@ fn automatic_units_train_on_complete_fit_rows_and_cumulative_waterfall_positions
     assert_eq!(column(&changes, W::End).get(1), Some(Some(2.00025)));
     Ok(())
 }
+
+#[test]
+fn nonlinear_displays_keep_authored_bar_reductions_and_ordered_probability_pairs() -> Result<()> {
+    use lichtung_plot::{
+        plots::{BarInput, QqLine},
+        stats::SummaryField as F,
+        units::Equivalency,
+    };
+    // A mean of levels is a geometric mean of independent linear values.
+    let chart = Plot::bar(
+        CategoryValues::new("group", ["a", "a"])?,
+        BarInput::samples(NumericValues::new("reading", [0., 20.]).unit("dBm")?),
+    )
+    .y_target_unit("mW")?;
+    let result = chart.stat_result()?;
+    assert_eq!(column(&result, F::Estimate).get(0), Some(Some(10.)));
+    chart.render()?;
+    let quantiles = Plot::qq(NumericValues::new("period", [1., 4., 2., 4.]).unit("s")?)
+        .y_target_unit_with("Hz", Equivalency::period_frequency())?;
+    assert!(quantiles.stat_result().is_err());
+    let points = quantiles.reference_line(QqLine::Hidden);
+    let result = points.stat_result()?;
+    assert_eq!(
+        result.observed().iter().collect::<Vec<_>>(),
+        [0.25, 0.25, 0.5, 1.].map(Some)
+    );
+    assert_eq!(
+        [0, 1, 2, 3].map(|i| result.observed().source_slot(i)),
+        [1, 3, 2, 0].map(Some)
+    );
+    points.render()?;
+    Ok(())
+}

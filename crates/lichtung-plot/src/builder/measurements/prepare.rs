@@ -768,7 +768,7 @@ impl PlotInput {
             }
             Self::Qq { values } => {
                 if side == 1 {
-                    Self::retain_observations(values, source, target, relation)?;
+                    Self::retain_samples(values, source)?;
                 } else if !source.same_representation(&Unit::parse("1")?)
                     || !source.same_representation(target)
                 {
@@ -784,7 +784,7 @@ impl PlotInput {
             Self::Bar { input, .. } | Self::HorizontalBar { input, .. } => {
                 match &mut input.source {
                     BarSource::Samples { values, .. } => {
-                        Self::retain_observations(values, source, target, relation)?;
+                        Self::retain_samples(values, source)?;
                     }
                     BarSource::Estimates { values, bounds } => {
                         convert(values, source, target, relation)?;

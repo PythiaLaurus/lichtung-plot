@@ -30,6 +30,15 @@ impl PlotInput {
         target: &Unit,
         relation: Option<Equivalency>,
     ) -> Result<()> {
+        if !source.converter_in(target, relation)?.is_affine() {
+            return Err(Error::Data(
+                "this estimator requires an affine unit conversion".into(),
+            ));
+        }
+        Self::retain_samples(values, source)
+    }
+
+    pub(super) fn retain_samples(values: &mut NumericValues, source: &Unit) -> Result<()> {
         if values.variable_units().is_some() {
             return Err(Error::Data(
                 format!(
@@ -37,11 +46,6 @@ impl PlotInput {
                     values.name()
                 )
                 .into(),
-            ));
-        }
-        if !source.converter_in(target, relation)?.is_affine() {
-            return Err(Error::Data(
-                "this estimator requires an affine unit conversion".into(),
             ));
         }
         *values = values.with_default_unit(source);
