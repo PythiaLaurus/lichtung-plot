@@ -24,13 +24,16 @@ def test_symbol_none_inherits_color_but_disables_an_outline():
     color = Color(16, 32, 48)
     assert LegendSymbol.fill(color) == LegendSymbol.fill(color, outline=None)
 
+
+def test_builtin_point_shape_names_round_trip_as_style_values():
     from lichtung_plot.plots import InteractionStyle
     from lichtung_plot.style import PointShape
 
     for name in ("circle", "square", "diamond", "triangle_up", "triangle_down"):
         assert getattr(PointShape, name)().kind == name
         style = InteractionStyle("G1", point_shape=name)
-        assert style.copy_with(point_shape=name).point_shape == name
+        assert style.point_shape == name
+        assert style.copy_with(point_shape="circle").point_shape == "circle"
 
 
 def test_legend_entries_capture_order_and_freeze_at_the_named_anchor():
