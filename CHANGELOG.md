@@ -93,7 +93,9 @@
   dash patterns. Default point keys are opaque; explicit colors with alpha
   and data mappings retain their transparency. An empty frame marks a fully
   transparent sample in an automatic opacity legend.
-- Legend titles center over their sections by default. Horizontal entries
+- Legend titles center over their sections by default. Categorical and
+  multi-component color headings now honor title alignment and visibility.
+  Horizontal entries
   keep symbols closer to their labels, and adjacent size and color scales
   use the same font-relative section gap as other legends.
 

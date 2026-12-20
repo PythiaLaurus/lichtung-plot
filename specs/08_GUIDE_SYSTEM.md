@@ -1333,7 +1333,11 @@ between adjacent blocks in both its initial column estimate and actual measured
 fit, including categorical and multi-component blocks. The first block in each
 column starts without this gap. Component axes belonging to a single key stay
 together. The default section heading centers over its own measured content;
-explicit alignment remains authoritative. An automatic zero-alpha sample
+explicit alignment remains authoritative. Categorical channel headings and
+each component name use the consuming guide's Title layout. Align each
+component name with its own ramp or the two-dimensional key. Hidden headings
+reserve no title row; retain the entry or numeric labels and their font
+requirements. An automatic zero-alpha sample
 retains its mapped paint and receives an unfilled frame inside its key slot.
 The frame carries no data address. Authored symbols keep their original parts.
 

@@ -1253,6 +1253,18 @@ fn push_deferred_plot_requirements(
                         // author has replaced every font in the title.
                         ""
                     }
+                    channel_titles::ChannelText::GeneratedTitle(text) => {
+                        if registered
+                            .appearance
+                            .guide_text_appearance(crate::guides::GuideTextRole::Title)
+                            .hidden()
+                        {
+                            // Keep the numeric alphabet even when its heading is hidden.
+                            ""
+                        } else {
+                            text
+                        }
+                    }
                     channel_titles::ChannelText::Literal(text) => text,
                 };
                 push_deferred_body(

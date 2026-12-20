@@ -1,4 +1,4 @@
-//! Titles of the numeric scales drawn beside a scientific panel. Their
+//! Titles of the channel scales drawn beside a scientific panel. Their
 //! representative numbers own a separate stack, formatter and source.
 use super::{
     CoordinateExtrasSnapshot, GuideColumnCursor, CHANNEL_GUIDE_INSET, CHANNEL_GUIDE_WIDTH_PX,
@@ -17,6 +17,7 @@ use crate::{Error, NumericValues, Result, Text};
 
 pub(crate) enum ChannelText<'a> {
     Title(&'a Text, LayerSlot, Kind),
+    GeneratedTitle(&'a str),
     Literal(&'a str),
 }
 
@@ -185,6 +186,45 @@ pub(super) fn heading_offsets(title: &PlacedText, body: f64) -> (f64, f64) {
     } else {
         (shift, 0.)
     }
+}
+
+/// Categorical and component names use the existing tick-derived face.
+/// Measure once with the title role, then align the same plan over the key.
+pub(super) fn generated_title(
+    name: &str,
+    factor: f64,
+    guide: ScaleGuide,
+    request: &TextRequestContext<'_, '_>,
+    scope: &fit::FitScope,
+    snap: &mut CoordinateExtrasSnapshot,
+) -> std::result::Result<Option<PlacedText>, fit::PlanError> {
+    if name.is_empty() {
+        return Ok(None);
+    }
+    let style = super::label_style(request, factor)?;
+    let appearance = role(request, &style);
+    if appearance.hidden() {
+        snap.hide_text(guide.title(), style.get_font_size())?;
+        return Ok(None);
+    }
+    let plan = fit::measured(fit::single_text(
+        request,
+        name,
+        appearance,
+        240.,
+        TextAlignment::Center.into(),
+        "channel guide title",
+        scope,
+    ))?;
+    if plan.lines.is_empty() {
+        snap.hide_text(guide.title(), plan.style.font_size)?;
+        return Ok(None);
+    }
+    let plan = placement::reserve_rotation(plan)?;
+    let (w, h) = plan.occupied_size();
+    let region = PixelRect::new(0., w, -h / 2., h / 2.);
+    let (placement, _) = placement::place_block(&plan, region, TextAlignment::Center, None)?;
+    Ok(Some(PlacedText { plan, placement }))
 }
 
 pub(super) fn label_height(label: Option<&PlacedText>) -> Result<f64> {

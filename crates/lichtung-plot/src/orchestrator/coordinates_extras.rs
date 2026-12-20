@@ -313,7 +313,7 @@ fn push_plot_source_guide_census(
             ColorChannel::Categorical(cats) => {
                 let title = cats.original_name();
                 if !title.is_empty() {
-                    push(ChannelText::Literal(title), &[])?;
+                    push(ChannelText::GeneratedTitle(title), &[])?;
                 }
                 for raw in cats.levels() {
                     let key = desc.resolve_level_key(Some(cats), raw);
@@ -341,7 +341,7 @@ fn push_plot_source_guide_census(
                         Some(u) if !u.is_empty() => format!("{base} ({u})"),
                         _ => base.to_owned(),
                     };
-                    push(ChannelText::Literal(&title), GUIDE_NUMERIC_ALPHABET)?;
+                    push(ChannelText::GeneratedTitle(&title), GUIDE_NUMERIC_ALPHABET)?;
                     push_guide_format_census(
                         push,
                         host.effective_color_format_for(
@@ -462,7 +462,7 @@ pub(crate) fn collect_channel_guide_census_texts(
                         }
                         ColorChannel::Categorical(cats) => {
                             if !cats.original_name().is_empty() {
-                                push(ChannelText::Literal(cats.original_name()), &[])?;
+                                push(ChannelText::GeneratedTitle(cats.original_name()), &[])?;
                             }
                             for raw in cats.levels() {
                                 let key = source.resolve_level_key(Some(cats), raw);
@@ -493,7 +493,7 @@ pub(crate) fn collect_channel_guide_census_texts(
                                     Some(u) if !u.is_empty() => format!("{base} ({u})"),
                                     _ => base.to_owned(),
                                 };
-                                push(ChannelText::Literal(&title), GUIDE_NUMERIC_ALPHABET)?;
+                                push(ChannelText::GeneratedTitle(&title), GUIDE_NUMERIC_ALPHABET)?;
                                 push_guide_format_census(
                                     &mut push,
                                     source.effective_color_format_for(
@@ -4543,21 +4543,8 @@ fn emit_categorical_color_block(
     let em = label_style(theme, 0.8)?.get_font_size();
     let swatch = 0.7 * em;
     let gap = 0.3 * em;
-    let row = |label: &str, scale, symbol: f64, anchor| -> std::result::Result<_, fit::PlanError> {
-        let placed = plan_label(
-            request,
-            theme,
-            scope,
-            label,
-            scale,
-            Point2D::new(0., 0.),
-            anchor,
-            0.,
-        )?;
-        let height = channel_titles::label_height(placed.as_ref())?.max(symbol);
-        Ok((placed, height))
-    };
-    let (title, title_height) = row(title_text, 0.85, 0., TextAnchor::Middle)?;
+    let title = channel_titles::generated_title(title_text, 0.85, guide, request, scope, snap)?;
+    let title_height = channel_titles::label_height(title.as_ref())?;
     let mut height = if title.is_some() {
         title_height + gap
     } else {
@@ -4566,7 +4553,17 @@ fn emit_categorical_color_block(
     let mut rows = Vec::new();
     crate::data::source::reserve_source(&mut rows, resolved_cat_labels.len())?;
     for label in &resolved_cat_labels {
-        let (placed, h) = row(label, 0.8, swatch, TextAnchor::Start)?;
+        let placed = plan_label(
+            request,
+            theme,
+            scope,
+            label,
+            0.8,
+            Point2D::new(0., 0.),
+            TextAnchor::Start,
+            0.,
+        )?;
+        let h = channel_titles::label_height(placed.as_ref())?.max(swatch);
         rows.push((height + 0.5 * h, placed));
         height += h + gap;
     }
@@ -4576,13 +4573,12 @@ fn emit_categorical_color_block(
     let label_x = swatch + 0.4 * em;
     if let Some(placed) = title {
         let body = channel_titles::row_width(&rows, label_x)?;
-        let width = body.max(placed.plan.occupied_size().0);
-        let middle = base_x + width / 2.;
-        base_x += (width - body) / 2.;
+        let (title_dx, body_dx) = channel_titles::heading_offsets(&placed, body);
         snap.push_guide_text(
             guide.title(),
-            placed.shifted(middle, cursor_y - 0.5 * title_height),
+            placed.shifted(base_x + title_dx, cursor_y - 0.5 * title_height),
         )?;
+        base_x += body_dx;
     }
     for (idx, ((_, key, _), (offset, placed))) in order.iter().zip(rows).enumerate() {
         let mapped = mapping.and_then(|m| {
@@ -4645,7 +4641,6 @@ fn emit_component_color_block(
 ) -> std::result::Result<(), fit::PlanError> {
     let guide = ScaleGuide::new(binding.owner.layer_slot, ScaleChannel::PointColor);
     let resolved = scale.prepare(domains, Some(theme.color_scales()))?;
-    let comp_title = |idx: usize| -> String { titles.get(idx).cloned().unwrap_or_default() };
     let comp_fmt = |idx: usize| -> Option<&crate::numeric::format::NumericFormat> {
         formats.get(idx).and_then(Option::as_deref)
     };
@@ -4699,19 +4694,6 @@ fn emit_component_color_block(
         if !bivariate || i == 0 {
             span = span.max(endpoints);
         }
-        let title_width = measure(
-            &comp_title(i),
-            if bivariate {
-                if i == 0 {
-                    0.76
-                } else {
-                    0.78
-                }
-            } else {
-                0.74
-            },
-        )?;
-        span = span.max(title_width);
     }
     if let Some(mode) = scale.get_combination() {
         if bivariate {
@@ -4720,13 +4702,43 @@ fn emit_component_color_block(
             measure(&format!("combine: {}", mode.as_str()), 0.80)?;
         }
     }
+    let mut headings = Vec::new();
+    crate::data::source::reserve_source(&mut headings, numbers.len())?;
+    for (i, member) in numbers.iter().enumerate() {
+        let title_factor = match (bivariate, i) {
+            (true, 0) => 0.76,
+            (true, _) => 0.78,
+            (false, _) => 0.74,
+        };
+        let title = channel_titles::generated_title(
+            &titles[i],
+            title_factor,
+            member.guide,
+            request,
+            scope,
+            snap,
+        )?;
+        if let Some(placed) = &title {
+            span = span.max(placed.plan.occupied_size().0);
+            row = row.max(channel_titles::label_height(Some(placed))? + 0.25 * em);
+        }
+        headings.push(title);
+    }
+    let heading_at = |idx: usize, x: f64, y: f64| {
+        headings[idx].as_ref().map(|text| {
+            let (dx, _) = channel_titles::heading_offsets(text, span);
+            text.shifted(x + dx, y)
+        })
+    };
     let bar_h = 0.75 * em;
+    // A hidden heading occupies no row, including when checking for a column break.
+    let title_row = |idx: usize| if headings[idx].is_some() { row } else { 0. };
     if bivariate {
-        height += span + 5. * row;
+        height += span + 3. * row + title_row(0) + title_row(1);
     } else {
         height += row;
-        for _ in &numbers {
-            height += 2.5 * row + bar_h;
+        for k in 0..numbers.len() {
+            height += 1.5 * row + bar_h + title_row(k);
         }
     }
     let base_x = layout_cursor.reserve(height, snap, scope)?;
@@ -4739,17 +4751,8 @@ fn emit_component_color_block(
         };
         let key_size = span;
         let kx0 = base_x + 4.0;
-        let ky0 = cursor_y - key_size - 1.5 * row;
-        if let Some(placed) = plan_label(
-            request,
-            theme,
-            scope,
-            &comp_title(1),
-            0.78,
-            Point2D::new(kx0 + key_size / 2., ky0 + key_size + row),
-            TextAnchor::Middle,
-            0.0,
-        )? {
+        let ky0 = cursor_y - key_size - 0.5 * row - title_row(1);
+        if let Some(placed) = heading_at(1, kx0, ky0 + key_size + row) {
             snap.push_guide_text(numbers[1].guide.title(), placed)?;
         }
         #[expect(clippy::cast_precision_loss, reason = "bounded guide grid")]
@@ -4869,16 +4872,7 @@ fn emit_component_color_block(
                 snap.push_guide_text(numbers[0].guide.number(idx), placed)?;
             }
         }
-        if let Some(placed) = plan_label(
-            request,
-            theme,
-            scope,
-            &comp_title(0),
-            0.76,
-            Point2D::new(kx0 + key_size * 0.5, ky0 - row * 1.6),
-            TextAnchor::Middle,
-            0.0,
-        )? {
+        if let Some(placed) = heading_at(0, kx0, ky0 - row * 1.6) {
             snap.push_guide_text(numbers[0].guide.title(), placed)?;
         }
         for (idx, lab) in numbers[1].set.labels.iter().enumerate() {
@@ -4903,27 +4897,27 @@ fn emit_component_color_block(
                 scope,
                 &format!("mode: {}", mode.as_str()),
                 0.70,
-                Point2D::new(kx0, ky0 - row * 2.6),
+                Point2D::new(kx0, ky0 - row * 1.6 - title_row(0)),
                 TextAnchor::Start,
                 0.0,
             )? {
                 snap.push_guide_text(LayoutTextSlot::Scale(guide, GuideText::Combination), placed)?;
             }
         }
-        layout_cursor.cursor_y = ky0 - row * 3.5;
+        layout_cursor.cursor_y = ky0 - row * 2.5 - title_row(0);
         for set in numbers {
             layout_cursor.finish_numbers(set, snap)?;
         }
     } else if let (Some(comp_scales), Some(mode)) = (scale.get_scales(), scale.get_combination()) {
         // 3+ component combination: explicit per-component ramps + formula label (never 1 scalar bar!).
-        let mut cy = cursor_y - 0.5 * row;
+        let mut cy = cursor_y;
         if let Some(placed) = plan_label(
             request,
             theme,
             scope,
             &format!("combine: {}", mode.as_str()),
             0.80,
-            Point2D::new(base_x, cy),
+            Point2D::new(base_x, cy - 0.5 * row),
             TextAnchor::Start,
             0.0,
         )? {
@@ -4935,18 +4929,9 @@ fn emit_component_color_block(
             let dom = domains[k];
             let sel = cs.resolved_in(theme.color_scales())?;
             let rc = crate::theme::ContinuousColors::selected(dom, &sel)?;
-            if let Some(placed) = plan_label(
-                request,
-                theme,
-                scope,
-                &comp_title(k),
-                0.74,
-                Point2D::new(base_x + bar_w / 2., cy),
-                TextAnchor::Middle,
-                0.0,
-            )? {
+            if let Some(placed) = heading_at(k, base_x, cy - 0.5 * row) {
                 snap.push_guide_text(member.guide.title(), placed)?;
-                cy -= 0.5 * row;
+                cy -= row;
             }
             for s in 0..12_u8 {
                 let t0 = f64::from(s) / 12.0;
@@ -4984,7 +4969,7 @@ fn emit_component_color_block(
             }
             layout_cursor.cursor_y = cy - bar_h - row * 1.5;
             layout_cursor.finish_numbers(member, snap)?;
-            cy = layout_cursor.cursor_y - 0.5 * row;
+            cy = layout_cursor.cursor_y;
         }
     }
     Ok(())

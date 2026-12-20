@@ -213,6 +213,68 @@ fn check_channel_spacing() -> Result<()> {
     Ok(())
 }
 
+fn check_generated_color_headings() -> Result<()> {
+    use lichtung_plot::{
+        guides::GuideTextRole,
+        scales::{ColorChannel, ColorCombination, ComponentColorScale},
+        text::TextAlignment,
+    };
+    let color = ScaleRef::at(
+        PanelPath::root(),
+        LayerSlot::Primary,
+        ScaleChannel::PointColor,
+    );
+    // Each component has its own heading above or below the shared key,
+    // or above its individual ramp when more than two scales are combined.
+    for count in [1, 2, 3] {
+        let (channel, targets) = if count == 1 {
+            (
+                ColorChannel::categorical(CategoryValues::new(
+                    "K",
+                    ["West", "West", "East", "West"],
+                )?),
+                vec![color.clone()],
+            )
+        } else {
+            let scale = ComponentColorScale::combine(
+                vec![ContinuousColorScale::sequential(None, None)?; count],
+                ColorCombination::SrgbAdd,
+            )?;
+            let values = ["X", "Y", "Z"]
+                .into_iter()
+                .take(count)
+                .map(|name| NumericValues::new(name, [1., 3., 2., 4.]));
+            (
+                ColorChannel::components(values, scale)?,
+                (0..count).map(|i| color.clone().component(i)).collect(),
+            )
+        };
+        let plot = scatter().point_color(channel).size(1000, 750);
+        let render = |layout| {
+            plot.clone()
+                .guide_text_layout(GuideTextRole::Title, layout)
+                .render()
+        };
+        let aligned = |value| render(TextLayout::default().alignment(value));
+        let left = aligned(TextAlignment::Start)?;
+        let right = aligned(TextAlignment::End)?;
+        let default = plot.render()?;
+        let hidden = render(TextLayout::default().visibility(TextVisibility::hidden()))?;
+        for target in targets {
+            let title = TextTarget::scale_title(target);
+            let x = |out: &Output| -> Result<_> {
+                let b = out.text_metrics(title.clone())?.visible_bounds().unwrap();
+                Ok(b.left() + b.width() / 2.)
+            };
+            let (start, middle, end) = (x(&left)?, x(&default)?, x(&right)?);
+            assert!(start < middle && middle < end);
+            assert!((f64::midpoint(start, end) - middle).abs() < 0.003);
+            assert!(hidden.text_metrics(title)?.visible_bounds().is_none());
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn scale_title_requires_the_emitting_panel_even_with_a_named_reference() -> Result<()> {
     use lichtung_plot::scales::SizeScale;
@@ -305,6 +367,7 @@ fn scale_title_requires_the_emitting_panel_even_with_a_named_reference() -> Resu
 
 #[test]
 fn categorical_channel_and_series_key_keep_distinct_owners() -> Result<()> {
+    check_generated_color_headings()?;
     let out = scatter()
         .point_color(lichtung_plot::scales::ColorChannel::categorical(
             CategoryValues::new("site", ["West", "West", "East", "West"])?,

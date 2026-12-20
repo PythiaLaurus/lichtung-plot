@@ -1049,7 +1049,31 @@ identifying its anchor. Query an optional explanation with
 `TextTarget.guide_explanation(0)`. Frozen output queries do not call the
 formatter again. Vertical colorbar numbers center on each tick's first-line
 visual center; horizontal colorbar labels share a common top-aligned first line
-below the bar.
+below the bar. Colorbars display the numbers without short tick lines.
+
+For an attached heatmap colorbar, omit the title when the caption already
+identifies the quantity and unit. Hide the title to release its space; an
+empty string keeps a blank line. The numeric labels remain visible.
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.text import TextLayout, TextVisibility
+
+heat = lp.heatmap(grid=[[1., 2.], [4., 3.]]).size(640, 420)
+hidden = TextLayout(visibility=TextVisibility.hidden())
+heat.guide_text_layout("title", hidden)
+out = heat.render()
+```
+
+To hide only a particular color title, supply the same layout to
+`heat.color_label("Dose (Gy)", layout=hidden)`. To align visible headings,
+use `TextLayout(alignment="start")`, `"center"` (default) or `"end"`.
+The title role also applies to categorical and multi-component color keys.
+
+`theme.legend.gradient_lengths` specifies the minimum and preferred length in
+legend-label em. The labels may require a longer bar. Increasing the matrix
+height alone does not stretch the colorbar. `theme.legend.spacing.key_width`
+controls its thickness and also affects other legend keys.
 
 ### Swatches
 

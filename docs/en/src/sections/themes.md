@@ -186,7 +186,8 @@ palette generators (`hls`, `husl`, `named`, `sample`) and gradient helpers
 
 Non-sRGB and composite (`truncated`/`concat`) gradients emit adaptive SVG stops
 within `0.5/255` RGB8 error. `binned` scales render discrete filled blocks with
-boundary ticks and `under`/`over` caps across Heatmap, Beeswarm and Scatter.
+labels at bin boundaries and optional `under`/`over` caps on heatmaps, beeswarm
+plots and scatter plots. Colorbars show numeric labels without short tick lines.
 Multi-component `ComponentColorScale` (`table` for `[ny, nx, 3|4]` LUTs
 with `cells` or single-pass working-space `bilinear` sampling and
 square/circular radial clamping; `combine` for `srgb_add`/`srgb_sub` and
@@ -288,7 +289,14 @@ the color can occur with any group shape. Mappings of the same variable stay tog
 
 Symbols align with the center of the first line of each label. Line samples
 are about two em long by default so you can compare dash patterns.
-Headings center over their own sections by default. `LegendSpacing.section_gap`
+Headings center over their own sections by default. To left-align them, use
+`plot.guide_text_layout("title", TextLayout(alignment="start"))` in Python or
+`plot.guide_text_layout(GuideTextRole::Title, TextLayout::default().alignment(TextAlignment::Start))`
+in Rust. This also aligns category headings and the individual headings on
+multi-component color keys. When a heading is wider than its entries, the
+entries align under the heading.
+
+`LegendSpacing.section_gap`
 separates sections by 1.5 label em, including adjacent size and color scales
 in one column. `title_gap` sets the space below each heading. For horizontal
 entries, `key_label_gap` defaults to 0.4 em and the column gap to 1.6 em. Ordinary point keys default

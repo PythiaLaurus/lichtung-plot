@@ -164,7 +164,8 @@ Seaborn BSD-3-Clause），绝不跨目录回退。工作空间转换、预乘 RG
 
 非 sRGB 与复合（`truncated`／`concat`）梯度在 SVG 色条中按不超过
 `0.5/255` RGB8 误差生成自适应节点。`binned` 色标在 Heatmap、Beeswarm 和
-Scatter 上绘制离散色块、完整分箱边界刻度及 `under`／`over` 端帽。多分量
+Scatter 上绘制离散色块，在各分箱边界标出数值，并可添加 `under`／`over` 端帽。
+色条旁有数字标签，没有刻度短线。多分量
 `ComponentColorScale`（`table` 消费 `[ny, nx, 3|4]` 查表，支持 `cells` 或
 无中间 RGB8 量化的单遍工作空间 `bilinear` 采样及方形／圆形径向钳制；`combine`
 按 `srgb_add`／`srgb_sub` 与精确浮点 alpha 乘积组合）驱动
@@ -251,7 +252,13 @@ Log10 还要求两端都为正数，且取对数后仍能区分。即使全部�
 任一组的点形搭配。同一变量的多种样式仍放在一起。
 
 图例符号对齐标签首行的中心。默认线段长约为条目字号的两倍，便于比较虚线。
-标题默认在各自分区内居中。`LegendSpacing.section_gap` 默认为条目字号的 1.5 倍，
+标题默认在各自分区内居中。若要左对齐，Python 可用
+`plot.guide_text_layout("title", TextLayout(alignment="start"))`，Rust 可用
+`plot.guide_text_layout(GuideTextRole::Title, TextLayout::default().alignment(TextAlignment::Start))`。
+分类色键的标题和多分量色键中各分量的标题也遵循这项设置。标题比条目更宽时，
+下方条目按指定方式与标题对齐。
+
+`LegendSpacing.section_gap` 默认为条目字号的 1.5 倍，
 也适用于同列的大小和颜色图例。`title_gap` 控制标题与本区条目之间的距离。
 横排时，符号和标签之间的 `key_label_gap` 默认为 0.4 em，列间距默认为 1.6 em。
 普通点符号默认不透明，显式透明度和数据映射仍然有效。自动图例用空方框标出
