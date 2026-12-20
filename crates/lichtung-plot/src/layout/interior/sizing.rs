@@ -568,6 +568,57 @@ pub(crate) fn horizontal_gutter_preference(
     ))
 }
 
+/// A wide exact label can protrude past the spine even away from the
+/// endpoints. Measure it before locking a natural width. Never run a locator.
+fn exact_x_margins(
+    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+    operation: &crate::font::canonical::OperationContext,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+    preferred: (f64, f64),
+) -> Result<[f64; 2], Error> {
+    use crate::layout::{Axis, AxisSide, PixelRect};
+    use crate::orchestrator::assignment::{seed_domain, AssignedAxisRef};
+    let Some(axes) = registered.axes.coordinate() else {
+        return Ok([0.; 2]);
+    };
+    let (spec, visible) = registered.effective_ticks(0);
+    if !visible
+        || !spec.has_exact()
+        || theme.tick_text_appearance(AxisSide::Bottom).hidden()
+        || !registered.component_axis_visible(0)
+        || axes.categories(0).is_some()
+    {
+        return Ok([0.; 2]);
+    }
+    let base = axes.axis(registered.source, 0);
+    let domain = seed_domain(base.source);
+    let assigned = AssignedAxisRef {
+        base,
+        domain: &domain,
+    };
+    let panel = PixelRect::new(0., preferred.0, 0., preferred.1);
+    let projection =
+        super::coordinate::projection_for_panel(registered, panel, axes.ranges(), [None; 2])?;
+    let measured = assigned
+        .layout_ticks(
+            registered,
+            &projection,
+            AxisSide::Bottom,
+            theme,
+            &fit::ROOT_SCOPE,
+            registered.axis_numeric_binding(operation)?,
+        )
+        .and_then(|ticks| Axis::exact_x_overhang(ticks, &projection, theme));
+    let fit::FitOutcome::Measured([left, right]) = fit::outcome(measured)? else {
+        return Ok([0.; 2]);
+    };
+    let edge = theme.panel_edge_lengths()?;
+    Ok([
+        crate::theme::composition::hard(&edge.left.add_pixels(left)?)?.ceil(),
+        crate::theme::composition::hard(&edge.right.add_pixels(right)?)?.ceil(),
+    ])
+}
+
 /// Exact ticks and categorical slots can consume the entire preferred width.
 /// A vertical title that wraps across a short panel also widens the gutter.
 /// The low/mid/high y probe may omit a wider fractional label. Compose
@@ -705,6 +756,17 @@ pub(crate) fn plot_size(
         };
     let horizontal = guide.as_ref().is_some_and(GuidedPreference::horizontal);
     let width = requested.select_width(if requested_width.is_none() {
+        let [start, end] = exact_x_margins(occurrence, operation, theme, preference)?;
+        let initial_left = if start > 0. {
+            initial_left.ceil().max(start)
+        } else {
+            initial_left
+        };
+        let initial_right = if end > 0. {
+            initial_right.ceil().max(end)
+        } else {
+            initial_right
+        };
         let axis_width = intrinsic.rail_set().map_or(0., |set| {
             set.preferred_axis_span(true, [initial_left, initial_right])
         });

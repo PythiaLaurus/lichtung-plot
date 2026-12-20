@@ -245,16 +245,32 @@ fn assert_preserved_endpoint_semantics(values: [f64; 5]) {
     .x_limits(0., 10.)
     .y_limits(0., 10.);
 
-    let exact_count_svg = rendered_axes(
-        &limited
-            .clone()
-            .x_tick_generation(TickGeneration::exact_count(2, TickSpace::Data))
-            .y_tick_generation(
-                TickGeneration::exact_count(1, TickSpace::Data)
-                    .singleton(TickSingleton::Lower)
-                    .unwrap(),
-            ),
-    );
+    let exact = limited
+        .clone()
+        .x_tick_generation(TickGeneration::exact_count(2, TickSpace::Data))
+        .y_tick_generation(
+            TickGeneration::exact_count(1, TickSpace::Data)
+                .singleton(TickSingleton::Lower)
+                .unwrap(),
+        );
+    let exact_count_svg = rendered_axes(&exact);
+    let out = exact.render().unwrap();
+    let area = super::parse_first_clip_rect(&exact_count_svg);
+    let ink = |axis, index| {
+        out.text_metrics(lichtung_plot::TextTarget::tick_label(axis, index))
+            .unwrap()
+            .page_text_ink_bounds()
+            .unwrap()
+    };
+    for (index, x) in [(0, area.x), (1, area.x + area.width)] {
+        let bounds = ink(lichtung_plot::coordinates::AxisRef::X, index);
+        assert!(
+            (bounds.left() + bounds.width() / 2. - x).abs() < 0.01,
+            "{bounds:?} at {x}"
+        );
+    }
+    let bounds = ink(lichtung_plot::coordinates::AxisRef::Y, 0);
+    assert!((bounds.top() + bounds.height() / 2. - area.y - area.height).abs() < 0.01);
     let gaps = tick_corner_gaps(&exact_count_svg);
     assert!(gaps[0].iter().all(|gap| gap.abs() < 0.001), "{gaps:?}");
     assert!(gaps[1][0].abs() < 0.001, "{gaps:?}");

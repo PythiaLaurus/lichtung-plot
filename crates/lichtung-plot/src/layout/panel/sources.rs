@@ -56,10 +56,6 @@ impl TickSource {
         }
     }
 
-    pub(super) fn is_temporal(self) -> bool {
-        matches!(self.kind, SourceKind::Temporal { .. })
-    }
-
     pub(crate) const EXACT: Self = Self {
         kind: SourceKind::Exact,
         ordinal: 0,
@@ -1185,7 +1181,6 @@ pub(crate) fn labels_fit_for_source(
         projection,
         side,
         &crate::layout::fit::FitScope::root(),
-        false,
         None,
     ) {
         Ok(cells) => cells,

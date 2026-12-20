@@ -280,46 +280,26 @@ impl Intrinsics {
     }
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "text plans and their half extents retain canonical i64 CSS quanta"
-)]
 pub(crate) fn terminal_parallel_minimum(
     plan: &crate::layout::ResolvedTextPlan,
     side: AxisSide,
 ) -> Result<f64, Error> {
     use crate::render::backend::{PlannedTextPlacement, Point2D, TextAnchor};
-    let (length, half, anchor) = match side {
-        AxisSide::Bottom => (plan.width(), plan.width_quanta, TextAnchor::Middle),
-        AxisSide::Left => (plan.height(), plan.height_quanta, TextAnchor::End),
+    // The terminal midpoint must fit the longer half of the logical
+    // footprint after optical centering, including asymmetric leading.
+    let horizontal = side == AxisSide::Bottom;
+    let anchor = if horizontal {
+        TextAnchor::Middle
+    } else {
+        TextAnchor::End
     };
-    let half = crate::render::backend::nearest_even_text_half(half)
-        .ok_or_else(|| Error::Render("numeric intrinsic half extent overflow".into()))?
-        as f64
-        / 1024.0;
-    let (mut lower, mut upper) = match side {
-        AxisSide::Bottom => (-half, length - half),
-        AxisSide::Left => (half - length, half),
-    };
-    let placement = PlannedTextPlacement::middle(Point2D::new(0.0, 0.0), anchor, 0.0);
-    if let Some(ink) = crate::render::geometry::planned_text_ink_bounds(
-        plan,
-        placement.position,
-        placement.anchor,
-        placement.rotation,
-        placement.origin,
-        placement.reverse_lines,
-    ) {
-        let (start, end) = match side {
-            AxisSide::Bottom => (ink.left, ink.right),
-            AxisSide::Left => (ink.bottom, ink.top),
-        };
-        lower = lower.min(start);
-        upper = upper.max(end);
-    }
-    let parallel = match side {
-        AxisSide::Bottom => (upper - lower).max(plan.fit_width()),
-        AxisSide::Left => upper - lower,
+    let mut placement = PlannedTextPlacement::middle(Point2D::new(0., 0.), anchor, 0.);
+    crate::layout::text::placement::center_tick_ink(&mut placement, plan, horizontal, 0.);
+    let b = crate::layout::text::placement::footprint(placement, plan)?;
+    let parallel = if horizontal {
+        (2. * b.x1.max(-b.x0)).max(plan.fit_width())
+    } else {
+        2. * b.y1.max(-b.y0)
     };
     crate::layout::kernel::required_length(parallel + 2.0 * crate::layout::panel::LABEL_CLEARANCE)
 }

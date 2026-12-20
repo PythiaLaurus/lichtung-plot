@@ -313,6 +313,38 @@ pub(crate) fn at(
     Ok(placement)
 }
 
+/// Keep visible glyphs centered along the spine. The perpendicular
+/// placement, including the shared baseline across a row, stays unchanged.
+pub(crate) fn center_tick_ink(
+    placement: &mut PlannedTextPlacement,
+    plan: &ResolvedTextPlan,
+    horizontal: bool,
+    coordinate: f64,
+) {
+    if placement.rotation != 0.
+        || plan.request.as_ref().is_some_and(|layout| {
+            let r = layout.instructions();
+            r.anchor.is_some() || r.offset.is_some()
+        })
+    {
+        return;
+    }
+    if let Some(ink) = crate::render::geometry::planned_text_ink_bounds(
+        plan,
+        placement.position,
+        placement.anchor,
+        placement.rotation,
+        placement.origin,
+        placement.reverse_lines,
+    ) {
+        if horizontal {
+            placement.position.x += coordinate - f64::midpoint(ink.left, ink.right);
+        } else {
+            placement.position.y += coordinate - f64::midpoint(ink.bottom, ink.top);
+        }
+    }
+}
+
 pub(crate) fn logical_bounds(
     placement: PlannedTextPlacement,
     plan: &ResolvedTextPlan,

@@ -307,7 +307,7 @@ fn measure_axis(
         plot_id: None,
     };
     let owner_path = PanelPath::root();
-    let measured = axis.measure_standalone(
+    let measured = axis.measure(
         panel,
         prepared.intrinsic.range,
         &prepared.categories,

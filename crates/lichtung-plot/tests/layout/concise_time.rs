@@ -66,6 +66,21 @@ fn concise_leap_day_clearance_and_show_context_toggle() {
     let with_ctx = frame.output();
     let bounds = context_bounds(&frame, &AxisRef::X);
     let svg_ctx = svg(with_ctx);
+    let frame_box = panel(with_ctx);
+    for (index, x) in [
+        (0, frame_box.left()),
+        (3, frame_box.left() + frame_box.width()),
+    ] {
+        let ink = with_ctx
+            .text_metrics(TextTarget::tick_label(AxisRef::X, index))
+            .unwrap()
+            .page_text_ink_bounds()
+            .unwrap();
+        assert!(
+            (ink.left() + ink.width() / 2. - x).abs() < 0.01,
+            "{ink:?} at {x}"
+        );
+    }
     // SVG y increases downwards: tick, then title, then context.
     let tick_ys = text_y_positions(&svg_ctx, "29");
     let title_ys = text_y_positions(&svg_ctx, "Date");
@@ -262,9 +277,8 @@ fn temporal_callback_keeps_month_spacing_on_x_and_reversed_y() {
     let values = NumericValues::new("y", [8.5, 9.]);
     let check = |positions: [f64; 3], span: f64| {
         let [jan, feb, mar] = positions;
-        // January is placed inward; February and March are centered on
-        // their dates. SVG text uses the start of the shaped ink.
-        assert!(feb - jan > span / 25., "{positions:?}");
+        // The endpoint keeps the same date projection as its neighbors.
+        assert!((feb - jan - span * 31. / 365.).abs() < 2., "{positions:?}");
         assert!((mar - feb - span * 29. / 365.).abs() < 2., "{positions:?}");
     };
     let render_x = |format: TimeFormat| {

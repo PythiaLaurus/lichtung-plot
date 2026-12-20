@@ -2725,10 +2725,9 @@ fn emit_secondary_axis(
             }
             // Reserve the actual endpoint overhang in the parent rather
             // than clamping an edge label into its neighbor.
-            placed.push(PlacedText {
-                plan,
-                placement: PlannedTextPlacement::middle(pos, anchor, 0.),
-            });
+            let mut placement = PlannedTextPlacement::middle(pos, anchor, 0.);
+            crate::layout::text::placement::center_tick_ink(&mut placement, &plan, horiz, coord);
+            placed.push(PlacedText { plan, placement });
             let len = placed.len();
             if len > 1 {
                 crate::layout::text::visibility::require_nonoverlap(&mut placed[len - 2..], scope)?;
@@ -3072,12 +3071,12 @@ fn emit_secondary_axis(
             anchor,
             0.0,
         )? {
-            if horiz {
-                clamp_placed_text(
-                    &mut placed,
-                    PixelRect::new(x0, x1, spine_pos - 60.0, spine_pos + 60.0),
-                );
-            }
+            crate::layout::text::placement::center_tick_ink(
+                &mut placed.placement,
+                &placed.plan,
+                horiz,
+                coord,
+            );
             snap.bind_axis_text(&sec_axis_ref, AxisText::Tick(index))?;
             snap.texts.push(placed);
         }
@@ -3256,7 +3255,7 @@ fn emit_secondary_axis(
                         },
                     )
                 };
-                if let Some(placed) = plan_label(
+                if let Some(mut placed) = plan_label(
                     request,
                     theme,
                     scope,
@@ -3266,6 +3265,12 @@ fn emit_secondary_axis(
                     anchor,
                     0.0,
                 )? {
+                    crate::layout::text::placement::center_tick_ink(
+                        &mut placed.placement,
+                        &placed.plan,
+                        horiz,
+                        coord,
+                    );
                     snap.bind_axis_text(&sec_axis_ref, AxisText::MinorTick(index))?;
                     snap.texts.push(placed);
                 }

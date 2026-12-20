@@ -50,7 +50,6 @@ fn measure_major_label_extents(
             center: 0.,
             start: -UNBOUNDED_LABEL_HALF,
             end: UNBOUNDED_LABEL_HALF,
-            inward: None,
         };
         let plan = tick
             .measure_label(
@@ -403,43 +402,6 @@ impl AxisSource {
         owner: &crate::layout::PanelPath,
         scope: &FitScope,
     ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
-        self.measure_inner(
-            panel, range, categories, theme, binding, owner, scope, false,
-        )
-    }
-
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "standalone measurement shares exact tick and label planning while allowing endpoint label overhang"
-    )]
-    pub(crate) fn measure_standalone(
-        &self,
-        panel: PixelRect,
-        range: (f64, f64),
-        categories: &[crate::layout::DisplayTick],
-        theme: &TextRequestContext<'_, '_>,
-        binding: NumericBinding<'_>,
-        owner: &crate::layout::PanelPath,
-        scope: &FitScope,
-    ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
-        self.measure_inner(panel, range, categories, theme, binding, owner, scope, true)
-    }
-
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one axis measurement path owns endpoint-overhang admission for Canvas and standalone roots"
-    )]
-    fn measure_inner(
-        &self,
-        panel: PixelRect,
-        range: (f64, f64),
-        categories: &[crate::layout::DisplayTick],
-        theme: &TextRequestContext<'_, '_>,
-        binding: NumericBinding<'_>,
-        owner: &crate::layout::PanelPath,
-        scope: &FitScope,
-        endpoint_overhang: bool,
-    ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
         let horizontal = self.side.is_horizontal();
         let mut counts = [None; 2];
         if !categories.is_empty() {
@@ -529,7 +491,6 @@ impl AxisSource {
             binding.operation,
             owner,
             scope,
-            endpoint_overhang,
         )
     }
 
@@ -603,7 +564,6 @@ impl AxisSource {
             operation,
             owner,
             scope,
-            false,
         )
     }
 
@@ -659,7 +619,6 @@ impl AxisSource {
             operation,
             &crate::layout::PanelPath::root(),
             scope,
-            true,
         )?;
         if let Some(plan) = &plan {
             plan.validate_borrowed_label_spacing(scope)?;
@@ -731,7 +690,6 @@ impl AxisSource {
             operation,
             owner,
             scope,
-            false,
         )
     }
 
@@ -1051,7 +1009,6 @@ impl AxisSource {
         operation: &crate::font::canonical::OperationContext,
         owner: &crate::layout::PanelPath,
         scope: &FitScope,
-        endpoint_overhang: bool,
     ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
         let horizontal = self.side.is_horizontal();
         let rail = matches!(
@@ -1077,7 +1034,6 @@ impl AxisSource {
             &standard,
             scope,
             minor_scaled,
-            endpoint_overhang || rail,
             None,
         )?;
         // Discontinuities belong to this spine, even with tick strokes off.

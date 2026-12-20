@@ -2871,10 +2871,13 @@ outside the primary axis title and labels. Hiding the axis tick labels also
 hides their note. Recompute context with the selected tick set during layout
 feedback; retain the final text and placement for capture and export. Replaying
 an `Output` neither locates ticks nor formats them again.
-For a fixed generated temporal endpoint, prefer inward placement when the
-label fits between the panel edge and the neighbor boundary. Otherwise keep
-the anchor on its tick within the extended endpoint cell and report actual
-overhang. Following a moving midpoint can prevent feedback from settling.
+Continuous major labels retain the projected tick as their anchor, including
+fixed calendar ticks, exact positions and a single tick. Default unrotated
+labels center their ink parallel to the spine. Authored anchors and offsets
+remain authoritative. An outer cell can mirror its inner half past the frame;
+a singleton receives one centered span. Neighbor clearance remains hard.
+Reserve actual endpoint overhang in the parent. Neither fitting nor feedback
+may move a label along the spine to avoid the frame.
 
 Categorical axes retain every semantic tick/label and one independent label-eligibility
 policy. At span S/count n, equal band

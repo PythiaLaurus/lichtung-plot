@@ -276,7 +276,7 @@ pub(super) fn minor_label_placement(
     anchor: f64,
     minor_len: f64,
 ) -> PlannedTextPlacement {
-    match side {
+    let mut placement = match side {
         AxisSide::Bottom => PlannedTextPlacement::middle(
             Point2D::new(parallel, anchor - minor_len - 2.0 - plan.height() / 2.0),
             TextAnchor::Middle,
@@ -287,7 +287,14 @@ pub(super) fn minor_label_placement(
             TextAnchor::End,
             0.0,
         ),
-    }
+    };
+    crate::layout::text::placement::center_tick_ink(
+        &mut placement,
+        plan,
+        side == AxisSide::Bottom,
+        parallel,
+    );
+    placement
 }
 
 #[derive(Debug, Clone)]
@@ -781,7 +788,6 @@ impl FrozenAxisPlan {
             if tick.label.is_some() {
                 round.observe_number(tick.cell.start)?;
                 round.observe_number(tick.cell.end)?;
-                round.observe_count(usize::from(tick.cell.inward.is_some()))?;
             }
         }
         for (plan, _) in self
@@ -929,7 +935,6 @@ impl Layout {
             &standard,
             &scope.child(crate::layout::AddressRole::AxisBottom, 0)?,
             None,
-            false,
             x_capture,
         );
         let y_axis = self.y_axis.measure_with_scaled(
@@ -939,7 +944,6 @@ impl Layout {
             &standard,
             &scope.child(crate::layout::AddressRole::AxisLeft, 0)?,
             None,
-            false,
             y_capture,
         );
         let (x_axis, y_axis) = match (x_axis, y_axis) {
@@ -1208,6 +1212,26 @@ impl Axis {
         Ok(())
     }
 
+    pub(crate) fn exact_x_overhang(
+        ticks: super::NumericTickPlan,
+        projection: &Projection,
+        theme: &TextRequestContext<'_, '_>,
+    ) -> Result<[f64; 2], PlanError> {
+        let mut axis = Self::empty();
+        axis.explicit_ticks = true;
+        axis.source = ticks.source;
+        axis.ticks = ticks.ticks;
+        let standard = super::CoordinateLayoutInputs::new(theme)?;
+        let plan = axis.measure(
+            projection,
+            AxisSide::Bottom,
+            theme,
+            &standard,
+            &fit::ROOT_SCOPE,
+        )?;
+        Ok([plan.start_overhang, plan.end_overhang])
+    }
+
     /// Measure the built-in vertical source at the natural scientific span.
     /// This is a gutter preference only: assigned panels select their own ticks.
     pub(crate) fn automatic_y_gutter(
@@ -1418,7 +1442,7 @@ impl Axis {
         standard: &super::CoordinateLayoutInputs,
         scope: &FitScope,
     ) -> Result<FrozenAxisPlan, PlanError> {
-        self.measure_with_scaled(projection, side, theme, standard, scope, None, false, None)
+        self.measure_with_scaled(projection, side, theme, standard, scope, None, None)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -1434,7 +1458,6 @@ impl Axis {
         standard: &super::CoordinateLayoutInputs,
         scope: &FitScope,
         minor_scaled: Option<&[f64]>,
-        endpoint_overhang: bool,
         mut record_scaled: Option<&mut super::AxisScaledCapture>,
     ) -> Result<FrozenAxisPlan, PlanError> {
         if let Some(crate::text::orientation::Orientation::Automatic(angles)) = theme
@@ -1470,7 +1493,6 @@ impl Axis {
                         standard,
                         scope,
                         minor_scaled,
-                        endpoint_overhang,
                         record_scaled.as_deref_mut(),
                     ) {
                         Ok(mut plan) => {
@@ -1551,7 +1573,6 @@ impl Axis {
             projection,
             side,
             scope,
-            endpoint_overhang,
             record_scaled
                 .as_deref_mut()
                 .map(|capture| &mut capture.major),
