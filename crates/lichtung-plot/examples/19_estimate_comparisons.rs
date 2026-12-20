@@ -7,11 +7,13 @@ mod gallery;
 mod output;
 
 use lichtung_plot::{
-    coordinates::TickGeneration,
+    coordinates::{CategoryOrder, TickGeneration},
     data::Bounds,
     formatting::Labels,
     guides::{LegendPolicy, LegendPosition},
     plots::{BarInput, CoefficientInput, DumbbellEndpoints},
+    scales::{CategoricalColorMap, CategoricalColorScale},
+    style::OpaqueColor,
     Canvas, CategoryValues, Color, NumericValues, Plot, Text,
 };
 
@@ -47,7 +49,6 @@ fn main() -> lichtung_plot::Result<()> {
 
     // ANCHOR: estimate-panels
     let intervals = Plot::point_interval(media.clone(), titers.clone(), titer_bounds.clone())
-        .zero_line()
         .labels(Labels::raw())
         .x_limits(-4.25, 89.25)
         .x_tick_generation(TickGeneration::target(5)?)
@@ -92,7 +93,7 @@ fn main() -> lichtung_plot::Result<()> {
     .x_tick_generation(TickGeneration::target(5)?)
     .x_label("Product titer (mg/L)")
     .y_label("Medium")
-    .legend(LegendPolicy::Visible(LegendPosition::OutsideBottomLeft))
+    .legend(LegendPolicy::Visible(LegendPosition::OutsideRight))
     .title(Text::new("C - Before and after").style(panel_title.clone()))
     .subtitle("Two supplied endpoints per medium");
 
@@ -109,10 +110,23 @@ fn main() -> lichtung_plot::Result<()> {
     .title(Text::new("D - Absolute titer").style(panel_title.clone()))
     .subtitle("Bar heights compare supplied amounts from a zero baseline");
 
+    // Horizontal bars place the first category at the bottom. Reverse their
+    // display order while keeping the category colors used by panel D.
+    let medium_colors = CategoricalColorMap::new([
+        ("Low carbon".into(), OpaqueColor::hex("#207F83")?),
+        ("Reference".into(), OpaqueColor::hex("#D47758")?),
+        ("Enriched".into(), OpaqueColor::hex("#7772A5")?),
+    ])?;
     let change = Plot::horizontal_bar(
         media,
         BarInput::estimates_with_error_bars(changes, change_bounds),
     )
+    .category_order(CategoryOrder::explicit([
+        "Enriched",
+        "Reference",
+        "Low carbon",
+    ]))
+    .categorical_color_scale(CategoricalColorScale::from_map(medium_colors))
     .zero_line()
     .labels(Labels::raw())
     .x_limits(-3.0, 12.0)
