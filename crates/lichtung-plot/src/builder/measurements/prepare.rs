@@ -783,11 +783,11 @@ impl PlotInput {
                 }
             }
             Self::Regression { x, y } => {
-                Self::retain_observations(if side == 0 { x } else { y }, source, target)?;
+                Self::retain_observations(if side == 0 { x } else { y }, source, target, relation)?;
             }
             Self::Qq { values } => {
                 if side == 1 {
-                    Self::retain_observations(values, source, target)?;
+                    Self::retain_observations(values, source, target, relation)?;
                 } else if !source.same_representation(&Unit::parse("1")?)
                     || !source.same_representation(target)
                 {
@@ -798,12 +798,12 @@ impl PlotInput {
             }
             Self::Beeswarm { value: values, .. } => convert(values, source, target, relation)?,
             Self::StackedBar { value, .. } | Self::StackedHorizontalBar { value, .. } => {
-                Self::retain_addends(value, source, target)?;
+                Self::retain_addends(value, source, target, relation)?;
             }
             Self::Bar { input, .. } | Self::HorizontalBar { input, .. } => {
                 match &mut input.source {
                     BarSource::Samples { values, .. } => {
-                        Self::retain_observations(values, source, target)?;
+                        Self::retain_observations(values, source, target, relation)?;
                     }
                     BarSource::Estimates { values, bounds } => {
                         convert(values, source, target, relation)?;

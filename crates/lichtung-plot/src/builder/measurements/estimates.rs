@@ -2,13 +2,14 @@
 //! attach inherited units without turning a display choice into a refit.
 
 use super::{Error, NumericValues, PlotDescription, PlotInput, Result, Unit};
-use crate::units::Converter;
+use crate::units::{Converter, Equivalency};
 
 impl PlotInput {
     pub(super) fn retain_addends(
         values: &mut NumericValues,
         source: &Unit,
         target: &Unit,
+        relation: Option<Equivalency>,
     ) -> Result<()> {
         if source.log_kind().is_some() || target.log_kind().is_some() {
             return Err(Error::Data(
@@ -20,13 +21,14 @@ impl PlotInput {
                 "stacked bars cannot sum temperature points; use temperature differences".into(),
             ));
         }
-        Self::retain_observations(values, source, target)
+        Self::retain_observations(values, source, target, relation)
     }
 
     pub(super) fn retain_observations(
         values: &mut NumericValues,
         source: &Unit,
         target: &Unit,
+        relation: Option<Equivalency>,
     ) -> Result<()> {
         if values.variable_units().is_some() {
             return Err(Error::Data(
@@ -37,7 +39,7 @@ impl PlotInput {
                 .into(),
             ));
         }
-        if !source.converter_to(target)?.is_affine() {
+        if !source.converter_in(target, relation)?.is_affine() {
             return Err(Error::Data(
                 "this estimator requires an affine unit conversion".into(),
             ));
@@ -56,9 +58,9 @@ impl PlotDescription {
     pub(crate) fn estimate_converter(&self, logical: usize) -> Result<Option<Converter>> {
         let side = self.payload.axis_order.pair([0, 1])[logical];
         match (self.source_unit(side), self.estimate_unit(logical)) {
-            (Some(source), Some(target)) if !source.same_representation(target) => {
-                source.converter_to(target).map(Some)
-            }
+            (Some(source), Some(target)) if !source.same_representation(target) => source
+                .converter_in(target, self.axis_equivalency(side))
+                .map(Some),
             _ => Ok(None),
         }
     }

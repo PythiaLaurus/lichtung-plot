@@ -31,7 +31,7 @@ fn inverse((a, b): Bounds) -> Bounds {
     (b.recip(), a.recip())
 }
 
-fn multiply_positive((a, b): Bounds, (c, d): Bounds) -> Bounds {
+pub(super) fn multiply_positive((a, b): Bounds, (c, d): Bounds) -> Bounds {
     let lo = if a.is_negative() { &d } else { &c };
     let hi = if b.is_negative() { &c } else { &d };
     (a * lo, b * hi)

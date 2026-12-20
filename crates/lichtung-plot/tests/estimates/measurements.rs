@@ -398,3 +398,56 @@ fn supplied_interval_extent_trains_the_axis_and_rejects_loss_of_width() -> Resul
         .contains("collaps"));
     Ok(())
 }
+
+#[test]
+fn fitted_models_keep_the_selected_physical_relations_for_signed_derivatives() -> Result<()> {
+    use lichtung_plot::{stats::RegressionBand, units::Equivalency};
+    let plot = Plot::regression(
+        NumericValues::new("drive", [1., 2., 3., 4.]).unit("Hz")?,
+        NumericValues::new("response", [2., 3., 6., 7.]).unit("Hz")?,
+    )
+    .band(RegressionBand::Hidden);
+    let raw = plot.stat_result()?;
+    let display = plot
+        .clone()
+        .x_target_unit_with("rad/s", Equivalency::frequency_angular_frequency())?
+        .y_target_unit_with("J", Equivalency::spectral())?;
+    let result = display.stat_result()?;
+    let h = 6.626_070_15e-34;
+    let check = |a: f64, b: f64| assert!((a - b).abs() <= b.abs() * 5e-15, "{a} vs {b}");
+    let original = &raw.groups()[0];
+    let group = &result.groups()[0];
+    let before = original.parameters().get_coefficients().unwrap().values();
+    let params = group.parameters().get_coefficients().unwrap();
+    check(
+        params.values().get(1).flatten().unwrap(),
+        before.get(1).flatten().unwrap() * h / std::f64::consts::TAU,
+    );
+    check(
+        params.values().get(0).flatten().unwrap(),
+        before.get(0).flatten().unwrap() * h,
+    );
+    let residual = group.observations().residual();
+    measured(residual, "J");
+    assert!(residual.iter().flatten().any(|v| v < 0.));
+    for (a, b) in residual
+        .iter()
+        .zip(original.observations().residual().iter())
+    {
+        check(a.unwrap(), b.unwrap() * h);
+    }
+    check(
+        group.diagnostics().residual_sum_squares().unwrap(),
+        original.diagnostics().residual_sum_squares().unwrap() * h * h,
+    );
+    let frozen = display.render_with_results()?;
+    let ScientificResult::Fit(fit) = frozen.results()[0].value() else {
+        panic!("expected original fit")
+    };
+    assert_eq!(fit.groups()[0].observations().residual(), residual);
+    assert!(plot
+        .y_target_unit_with("s", Equivalency::period_frequency())?
+        .stat_result()
+        .is_err());
+    Ok(())
+}

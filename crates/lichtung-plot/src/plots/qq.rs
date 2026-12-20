@@ -175,12 +175,12 @@ impl PreparedQq {
                 *value = map.convert(*value)?;
             }
             if let Some(line) = &mut prepared.line {
-                line.slope = map
-                    .source()
-                    .difference()?
-                    .converter_to(&map.target().difference()?)?
-                    .convert(line.slope)?;
-                line.intercept = map.convert(line.intercept)?;
+                (line.intercept, line.slope) = crate::units::Converter::affine_model(
+                    None,
+                    Some(&map),
+                    line.intercept,
+                    line.slope,
+                )?;
             }
         }
         prepared.order = chart.payload.axis_order;

@@ -97,6 +97,14 @@ A logarithmic display scale and conversion into a logarithmic quantity are
 different operations. A level requires a positive reference and a defined
 power or amplitude convention.
 
+For an affine display relation, transform the coefficients of the original
+fit. With `x' = a x + b` and `y' = c y + d`, a line of slope `m` and
+intercept `q` has slope `c m/a` and intercept `c q + d - b c m/a`.
+Round the two results independently. Residuals scale by `c`, their sum
+of squares by `c²`. The positive domain of a spectral observation does
+not restrict the sign of a residual. A reciprocal mapping cannot retain
+the straight-line model. A Q–Q reference line follows the same rule.
+
 Stacked bars sum additive contributions. Convert readings of independent
 powers to a common linear unit before grouping or stacking them. A change
 of logarithmic reference can be affine while the readings remain levels:

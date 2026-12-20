@@ -409,24 +409,29 @@ impl NumericValues {
         if let Some(columns) = self.variable_units() {
             return self.convert_columns(Some(source), target, columns, relation);
         }
-        let mut result = self.clone();
-        if !source.same_representation(target) {
-            let converter = source.converter_in(target, relation)?;
-            let values = collect_source(self.values.iter().enumerate().map(|(row, &value)| {
-                if !self.validity.is_valid(row) || !value.is_finite() {
-                    return Ok(value);
-                }
-                converter.convert(value).map_err(|error| {
-                    error.with_prefix(&format!(
-                        "{} row {row}: {value} {} to {}",
-                        self.name(),
-                        source.expression(),
-                        target.expression()
-                    ))
-                })
-            }))?;
-            result.values = values.into();
+        if source.same_representation(target) {
+            let mut result = self.clone();
+            result.unit = Some(Arc::new(Measurement::Single(target.clone())));
+            return Ok(result);
         }
+        let converter = source.converter_in(target, relation)?;
+        self.map_measurements(target, |value| converter.convert(value))
+    }
+
+    /// Map a homogeneous numeric field without changing nulls or source slots.
+    pub(crate) fn map_measurements(
+        &self,
+        target: &crate::units::Unit,
+        mut map: impl FnMut(f64) -> crate::Result<f64>,
+    ) -> crate::Result<Self> {
+        let mut result = self.clone();
+        let values = collect_source(self.values.iter().enumerate().map(|(row, &value)| {
+            if !self.validity.is_valid(row) || !value.is_finite() {
+                return Ok(value);
+            }
+            map(value).map_err(|error| error.with_prefix(&format!("{} row {row}", self.name())))
+        }))?;
+        result.values = values.into();
         result.unit = Some(Arc::new(Measurement::Single(target.clone())));
         Ok(result)
     }

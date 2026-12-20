@@ -1,4 +1,6 @@
 //! Compilation of checked physical relations, separate from axis geometry.
+mod model;
+
 use super::{
     algebra::{integer, Scale},
     calculus, error, math, QuantityKind, Result, Unit,
