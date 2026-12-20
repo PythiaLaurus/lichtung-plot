@@ -362,9 +362,12 @@ pub(crate) fn measure_block(
                 .pixels_rounded(crate::layout::kernel::SpatialRounding::Ceil)?,
         )
     };
+    let is_panel_tag = element.role() == crate::elements::ElementRole::PanelTag;
+    if is_panel_tag {
+        text_plan.mark_panel_tag();
+    }
     Ok(PlotTextAnnotationPlan {
-        tag: (element.role() == crate::elements::ElementRole::PanelTag)
-            .then(|| std::sync::Arc::new(text.clone())),
+        tag: is_panel_tag.then(|| std::sync::Arc::new(text.clone())),
         text_plan,
         placement,
         bounds,

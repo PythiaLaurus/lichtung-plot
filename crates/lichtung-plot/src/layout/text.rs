@@ -385,6 +385,7 @@ pub(crate) struct ResolvedTextPayload {
     pub(crate) paint_region: Option<[u64; 4]>,
     /// Empty for ordinary text; otherwise one frame plan per selected line.
     pub(crate) paths: std::sync::Arc<[path::PathPlan]>,
+    pub(crate) panel_tag: bool,
 }
 
 /// Selected text and pure fit metadata, without operational analysis or fonts.
@@ -401,6 +402,7 @@ pub(crate) struct FrozenText {
     pub(crate) clip_size: Option<(i64, i64)>,
     pub(crate) paint_region: Option<[u64; 4]>,
     pub(crate) paths: std::sync::Arc<[path::PathPlan]>,
+    pub(crate) panel_tag: bool,
 }
 
 impl std::ops::Deref for FrozenText {
@@ -527,6 +529,7 @@ impl ResolvedTextPlan {
             clip_size: self.clip_size,
             paint_region: self.paint_region,
             paths: self.paths.clone(),
+            panel_tag: self.panel_tag,
         }
     }
 
@@ -678,9 +681,13 @@ impl ResolvedTextPlan {
                 clip_size: None,
                 paint_region: None,
                 paths: std::sync::Arc::default(),
+                panel_tag: false,
             }),
             None,
         ))
+    }
+    pub(crate) fn mark_panel_tag(&mut self) {
+        self.payload_mut().panel_tag = true;
     }
     pub(crate) fn on_paths(mut self, paths: impl Into<std::sync::Arc<[path::PathPlan]>>) -> Self {
         let paths = paths.into();
@@ -3091,6 +3098,7 @@ fn finalize_plan(
             clip_size: None,
             paint_region: None,
             paths: std::sync::Arc::default(),
+            panel_tag: false,
         }),
         None,
     ))

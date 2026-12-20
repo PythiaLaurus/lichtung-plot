@@ -1,0 +1,453 @@
+//! Independent publication width presets and frozen final-size preflight review.
+//!
+//! Preflight reports measure frozen [`crate::output::PublicationPage`] marks
+//! scaled proportionally to a target publication width. Reports assist human
+//! review and never certify publisher, typographic or font-licence compliance.
+
+mod inspect;
+mod rules;
+mod spec;
+#[cfg(test)]
+mod tests;
+
+use crate::operation::OperationOptions;
+use crate::{Output, Result};
+
+pub use spec::{PublicationSpec, PublicationVenue};
+
+/// Review severity of one preflight finding.
+///
+/// Findings support manual review and never certify compliance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PublicationSeverity {
+    /// Measured value conflicts with a documented target venue heuristic.
+    Warning,
+    /// Descriptive review note requiring author judgement.
+    Advisory,
+    /// Factor preventing complete or hard classification from frozen marks.
+    Limitation,
+}
+
+impl PublicationSeverity {
+    /// Stable lowercase severity identifier.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Warning => "warning",
+            Self::Advisory => "advisory",
+            Self::Limitation => "limitation",
+        }
+    }
+}
+
+/// Subject area of a publication preflight finding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PublicationCheck {
+    /// Proportional final page height at the target width.
+    Height,
+    /// Ordinary native text size.
+    TextSize,
+    /// Panel tag size, weight or letter case.
+    PanelTag,
+    /// Mathematical text runs or assembled glyph constructions.
+    MathText,
+    /// Native pen stroke width.
+    StrokeWidth,
+    /// Reliably identified scatter/point marker size.
+    MarkerSize,
+    /// Embedded raster image effective resolution in DPI.
+    RasterResolution,
+    /// Native font embedding or external SVG font availability.
+    FontEmbedding,
+    /// Non-uniform or sheared transform limiting scalar classification.
+    Transform,
+    /// Active clipping intersecting painted marks.
+    Clipping,
+    /// Hollow or compound filled paths, stroked-only closed contours or pattern tiles.
+    PathClassification,
+    /// Native text whose semantic role could not be determined.
+    UnknownRole,
+    /// Embedded external SVG asset opaque to native mark inspection.
+    ExternalSvg,
+}
+
+impl PublicationCheck {
+    /// Stable lowercase check identifier.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Height => "height",
+            Self::TextSize => "text_size",
+            Self::PanelTag => "panel_tag",
+            Self::MathText => "math_text",
+            Self::StrokeWidth => "stroke_width",
+            Self::MarkerSize => "marker_size",
+            Self::RasterResolution => "raster_resolution",
+            Self::FontEmbedding => "font_embedding",
+            Self::Transform => "transform",
+            Self::Clipping => "clipping",
+            Self::PathClassification => "path_classification",
+            Self::UnknownRole => "unknown_role",
+            Self::ExternalSvg => "external_svg",
+        }
+    }
+}
+
+/// One structured finding produced by final-size preflight review.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PublicationFinding {
+    severity: PublicationSeverity,
+    check: PublicationCheck,
+    measured: Option<f64>,
+    unit: Option<&'static str>,
+    message: String,
+}
+
+impl PublicationFinding {
+    /// Review severity.
+    #[must_use]
+    pub const fn severity(&self) -> PublicationSeverity {
+        self.severity
+    }
+
+    /// Subject area of this finding.
+    #[must_use]
+    pub const fn check(&self) -> PublicationCheck {
+        self.check
+    }
+
+    /// Concrete measured quantity associated with this finding, when numeric.
+    #[must_use]
+    pub const fn measured(&self) -> Option<f64> {
+        self.measured
+    }
+
+    /// Unit of [`Self::measured`] (`"mm"`, `"pt"`, or `"dpi"`), when applicable.
+    #[must_use]
+    pub const fn unit(&self) -> Option<&'static str> {
+        self.unit
+    }
+
+    /// Concrete human-readable review explanation.
+    #[must_use]
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+}
+
+/// Typed final-size preflight report over one frozen [`Output`].
+///
+/// Missing optional measurements (`None`) and zero counts explicitly denote
+/// absence of reliable evidence on the frozen page rather than passing checks.
+/// An empty [`Self::findings`] slice does not certify publisher, typographic
+/// or font-licence compliance.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PublicationReport {
+    spec: PublicationSpec,
+    source_width_mm: f64,
+    source_height_mm: f64,
+    final_width_mm: f64,
+    final_height_mm: f64,
+    scale: f64,
+    min_text_pt: Option<f64>,
+    max_text_pt: Option<f64>,
+    text_run_count: usize,
+    ordinary_text_min_pt: Option<f64>,
+    ordinary_text_max_pt: Option<f64>,
+    panel_tag_min_pt: Option<f64>,
+    panel_tag_max_pt: Option<f64>,
+    panel_tag_count: usize,
+    math_run_count: usize,
+    min_stroke_pt: Option<f64>,
+    max_stroke_pt: Option<f64>,
+    stroke_count: usize,
+    min_raster_dpi: Option<f64>,
+    max_raster_dpi: Option<f64>,
+    raster_image_count: usize,
+    deferred_pixel_field_count: usize,
+    external_svg_count: usize,
+    min_marker_pt: Option<f64>,
+    max_marker_pt: Option<f64>,
+    marker_count: usize,
+    font_count: usize,
+    embeddable_font_count: usize,
+    subsettable_font_count: usize,
+    findings: Vec<PublicationFinding>,
+}
+
+impl PublicationReport {
+    /// Target specification used for this preflight report.
+    #[must_use]
+    pub const fn spec(&self) -> PublicationSpec {
+        self.spec
+    }
+
+    /// Source page width in millimeters before scaling to [`Self::final_width_mm`].
+    #[must_use]
+    pub const fn source_width_mm(&self) -> f64 {
+        self.source_width_mm
+    }
+
+    /// Source page height in millimeters before scaling to [`Self::final_width_mm`].
+    #[must_use]
+    pub const fn source_height_mm(&self) -> f64 {
+        self.source_height_mm
+    }
+
+    /// Target publication width in millimeters.
+    #[must_use]
+    pub const fn final_width_mm(&self) -> f64 {
+        self.final_width_mm
+    }
+
+    /// Actual proportional final height in millimeters at [`Self::final_width_mm`].
+    #[must_use]
+    pub const fn final_height_mm(&self) -> f64 {
+        self.final_height_mm
+    }
+
+    /// Proportional linear scale factor (`final_width_mm / source_width_mm`).
+    #[must_use]
+    pub const fn scale(&self) -> f64 {
+        self.scale
+    }
+
+    /// Minimum final em size in points across measured visible native text runs,
+    /// or `None` when no visible native text runs were measured.
+    #[must_use]
+    pub const fn min_text_pt(&self) -> Option<f64> {
+        self.min_text_pt
+    }
+
+    /// Maximum final em size in points across measured visible native text runs,
+    /// or `None` when no visible native text runs were measured.
+    #[must_use]
+    pub const fn max_text_pt(&self) -> Option<f64> {
+        self.max_text_pt
+    }
+
+    /// Number of visible native glyph runs measured (excluding assembled math
+    /// construction parts). Zero indicates no native text evidence.
+    #[must_use]
+    pub const fn text_run_count(&self) -> usize {
+        self.text_run_count
+    }
+
+    /// Minimum final em size in points of classified ordinary native text
+    /// (non-math, non-panel-tag, known semantic role, uniform transform).
+    #[must_use]
+    pub const fn ordinary_text_min_pt(&self) -> Option<f64> {
+        self.ordinary_text_min_pt
+    }
+
+    /// Maximum final em size in points of classified ordinary native text.
+    #[must_use]
+    pub const fn ordinary_text_max_pt(&self) -> Option<f64> {
+        self.ordinary_text_max_pt
+    }
+
+    /// Minimum final em size in points across measured visible panel tags,
+    /// or `None` when no panel tags were observed.
+    #[must_use]
+    pub const fn panel_tag_min_pt(&self) -> Option<f64> {
+        self.panel_tag_min_pt
+    }
+
+    /// Maximum final em size in points across measured visible panel tags,
+    /// or `None` when no panel tags were observed.
+    #[must_use]
+    pub const fn panel_tag_max_pt(&self) -> Option<f64> {
+        self.panel_tag_max_pt
+    }
+
+    /// Number of distinct visible panel tags observed.
+    #[must_use]
+    pub const fn panel_tag_count(&self) -> usize {
+        self.panel_tag_count
+    }
+
+    /// Number of visible mathematical glyph runs or assembled glyph constructions.
+    #[must_use]
+    pub const fn math_run_count(&self) -> usize {
+        self.math_run_count
+    }
+
+    /// Minimum final stroke width in points across measured visible strokes,
+    /// or `None` when no visible strokes were measured.
+    #[must_use]
+    pub const fn min_stroke_pt(&self) -> Option<f64> {
+        self.min_stroke_pt
+    }
+
+    /// Maximum final stroke width in points across measured visible strokes,
+    /// or `None` when no visible strokes were measured.
+    #[must_use]
+    pub const fn max_stroke_pt(&self) -> Option<f64> {
+        self.max_stroke_pt
+    }
+
+    /// Number of visible stroke operations measured.
+    #[must_use]
+    pub const fn stroke_count(&self) -> usize {
+        self.stroke_count
+    }
+
+    /// Lowest effective embedded raster resolution in DPI at final size,
+    /// or `None` when no fixed embedded rasters had determinable resolution.
+    #[must_use]
+    pub const fn min_raster_dpi(&self) -> Option<f64> {
+        self.min_raster_dpi
+    }
+
+    /// Highest effective embedded raster resolution in DPI at final size,
+    /// or `None` when no fixed embedded rasters had determinable resolution.
+    #[must_use]
+    pub const fn max_raster_dpi(&self) -> Option<f64> {
+        self.max_raster_dpi
+    }
+
+    /// Number of visible embedded fixed raster placements with known effective DPI.
+    #[must_use]
+    pub const fn raster_image_count(&self) -> usize {
+        self.raster_image_count
+    }
+
+    /// Number of visible deferred pixel fields (sampled at export device DPI).
+    #[must_use]
+    pub const fn deferred_pixel_field_count(&self) -> usize {
+        self.deferred_pixel_field_count
+    }
+
+    /// Number of visible embedded external SVG placements.
+    #[must_use]
+    pub const fn external_svg_count(&self) -> usize {
+        self.external_svg_count
+    }
+
+    /// Minimum final size in points across reliably identified native markers,
+    /// or `None` when no reliable marker measurements were available.
+    #[must_use]
+    pub const fn min_marker_pt(&self) -> Option<f64> {
+        self.min_marker_pt
+    }
+
+    /// Maximum final size in points across reliably identified native markers,
+    /// or `None` when no reliable marker measurements were available.
+    #[must_use]
+    pub const fn max_marker_pt(&self) -> Option<f64> {
+        self.max_marker_pt
+    }
+
+    /// Number of reliably measured visible native markers.
+    #[must_use]
+    pub const fn marker_count(&self) -> usize {
+        self.marker_count
+    }
+
+    /// Number of distinct native font faces used by visible text.
+    #[must_use]
+    pub const fn font_count(&self) -> usize {
+        self.font_count
+    }
+
+    /// Number of visible native faces declaring editable or installable outline embedding.
+    ///
+    /// Embedding flags do not replace publisher or author licence verification.
+    #[must_use]
+    pub const fn embeddable_font_count(&self) -> usize {
+        self.embeddable_font_count
+    }
+
+    /// Number of visible native faces permitting font subsetting.
+    #[must_use]
+    pub const fn subsettable_font_count(&self) -> usize {
+        self.subsettable_font_count
+    }
+
+    /// Number of visible native faces restricted to outlines only.
+    #[must_use]
+    pub const fn non_embeddable_font_count(&self) -> usize {
+        self.font_count.saturating_sub(self.embeddable_font_count)
+    }
+
+    /// Structured warnings, advisories and inspection limitations for review.
+    #[must_use]
+    pub fn findings(&self) -> &[PublicationFinding] {
+        &self.findings
+    }
+
+    /// Whether any finding has [`PublicationSeverity::Warning`].
+    #[must_use]
+    pub fn has_warnings(&self) -> bool {
+        self.findings
+            .iter()
+            .any(|f| f.severity == PublicationSeverity::Warning)
+    }
+
+    /// Whether any finding has [`PublicationSeverity::Limitation`].
+    #[must_use]
+    pub fn has_limitations(&self) -> bool {
+        self.findings
+            .iter()
+            .any(|f| f.severity == PublicationSeverity::Limitation)
+    }
+}
+
+impl Output {
+    /// Inspect this frozen output at the target publication width without
+    /// repeating layout, shaping, callbacks or serialization.
+    ///
+    /// The returned [`PublicationReport`] provides descriptive final-size
+    /// measurements and structured findings for human review. It does not
+    /// certify venue or font-licence compliance.
+    pub fn publication_report(&self, spec: PublicationSpec) -> Result<PublicationReport> {
+        self.publication_report_with_operation(spec, &OperationOptions::default())
+    }
+
+    /// Inspect this frozen output at the target publication width under the
+    /// supplied operation options.
+    pub fn publication_report_with_operation(
+        &self,
+        spec: PublicationSpec,
+        options: &OperationOptions,
+    ) -> Result<PublicationReport> {
+        crate::operation::run(options, || {
+            let obs = inspect::inspect(self, spec)?;
+            let findings = rules::evaluate(spec, &obs);
+            Ok(PublicationReport {
+                spec,
+                source_width_mm: obs.source_width_mm,
+                source_height_mm: obs.source_height_mm,
+                final_width_mm: obs.final_width_mm,
+                final_height_mm: obs.final_height_mm,
+                scale: obs.scale,
+                min_text_pt: obs.min_text_pt,
+                max_text_pt: obs.max_text_pt,
+                text_run_count: obs.text_run_count,
+                ordinary_text_min_pt: obs.ordinary_text_min_pt,
+                ordinary_text_max_pt: obs.ordinary_text_max_pt,
+                panel_tag_min_pt: obs.panel_tag_min_pt,
+                panel_tag_max_pt: obs.panel_tag_max_pt,
+                panel_tag_count: obs.panel_tags.len(),
+                math_run_count: obs.math_run_count,
+                min_stroke_pt: obs.min_stroke_pt,
+                max_stroke_pt: obs.max_stroke_pt,
+                stroke_count: obs.stroke_count,
+                min_raster_dpi: obs.min_raster_dpi,
+                max_raster_dpi: obs.max_raster_dpi,
+                raster_image_count: obs.raster_image_count,
+                deferred_pixel_field_count: obs.deferred_pixel_field_count,
+                external_svg_count: obs.external_svg_count,
+                min_marker_pt: obs.min_marker_pt,
+                max_marker_pt: obs.max_marker_pt,
+                marker_count: obs.marker_count,
+                font_count: obs.font_count,
+                embeddable_font_count: obs.embeddable_font_count,
+                subsettable_font_count: obs.subsettable_font_count,
+                findings,
+            })
+        })
+    }
+}

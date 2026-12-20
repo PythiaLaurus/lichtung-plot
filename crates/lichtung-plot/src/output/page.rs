@@ -102,6 +102,21 @@ impl PublicationPage {
         matches!(&self.0.items[index].op, Op::GlyphRun(run) if run.math)
     }
 
+    pub(in crate::output) fn text_run_meta(&self, index: usize) -> Option<(usize, bool, bool)> {
+        match &self.0.items.get(index)?.op {
+            Op::GlyphRun(run) => Some((run.text_id, run.math, run.panel_tag)),
+            _ => None,
+        }
+    }
+
+    pub(in crate::output) fn item_marker_size(&self, index: usize) -> Option<f64> {
+        self.0.items.get(index)?.marker_size
+    }
+
+    pub(in crate::output) fn item_is_surface(&self, index: usize) -> bool {
+        self.0.items.get(index).is_some_and(|mark| mark.surface)
+    }
+
     /// Distinct native faces in order of first use.
     pub fn fonts(&self) -> &[PublicationFont] {
         &self.0.fonts
@@ -240,6 +255,8 @@ pub enum PublicationItem<'a> {
 struct Mark {
     node: Option<usize>,
     layer: Option<Arc<str>>,
+    marker_size: Option<f64>,
+    surface: bool,
     op: Op,
 }
 

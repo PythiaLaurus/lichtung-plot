@@ -342,21 +342,57 @@ impl Builder {
 
     pub(super) fn scatter(&mut self, scatter: &CanonicalScatter) -> Result<()> {
         let outline = scatter.outline.map(|(color, width)| (color, width.value()));
+        let fill_visible = scatter.color.get_alpha() > 0.0;
+        let stroke_visible =
+            outline.is_some_and(|(color, width)| color.get_alpha() > 0.0 && width > 0.0);
+        let mut emit = |path: PublicationPath, size: f64| -> Result<()> {
+            if fill_visible {
+                self.next_mark = super::build::MarkOrigin::ScatterMarker(size);
+            }
+            self.push(Op::Fill(
+                path.clone(),
+                PublicationPaint::Solid(scatter.color),
+                FillRule::NonZero,
+                false,
+            ))?;
+            if let Some((stroke, width)) = outline.filter(|(_, w)| *w > 0.) {
+                if !fill_visible && stroke_visible {
+                    self.next_mark = super::build::MarkOrigin::ScatterMarker(size);
+                }
+                self.push(Op::Stroke(
+                    path,
+                    PublicationPaint::Solid(stroke),
+                    PublicationStroke::solid(width),
+                ))?;
+            }
+            self.next_mark = super::build::MarkOrigin::Ordinary;
+            Ok(())
+        };
         match &scatter.markers {
             CanonicalMarkers::Circles { points, radius } => {
+                let diameter = 2.0 * radius.value();
                 for point in points {
                     let path = Path2D::circle(point.x.value(), point.y.value(), radius.value())?;
-                    self.shape(path.into(), scatter.color, false, outline)?;
+                    emit(path.into(), diameter)?;
                 }
             }
             CanonicalMarkers::Polygons(polygons) => {
                 for polygon in polygons {
-                    self.shape(
-                        poly(polygon.as_slice(), true)?,
-                        scatter.color,
-                        false,
-                        outline,
-                    )?;
+                    let points = polygon.as_slice();
+                    let mut min_x = f64::INFINITY;
+                    let mut max_x = f64::NEG_INFINITY;
+                    let mut min_y = f64::INFINITY;
+                    let mut max_y = f64::NEG_INFINITY;
+                    for pt in points {
+                        let x = pt.x.value();
+                        let y = pt.y.value();
+                        min_x = min_x.min(x);
+                        max_x = max_x.max(x);
+                        min_y = min_y.min(y);
+                        max_y = max_y.max(y);
+                    }
+                    let extent = (max_x - min_x).max(max_y - min_y);
+                    emit(poly(points, true)?, extent)?;
                 }
             }
         }

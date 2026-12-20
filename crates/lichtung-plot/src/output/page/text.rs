@@ -57,7 +57,9 @@ pub(super) struct Run {
     paint: Color,
     bidi_level: u8,
     construction_part: bool,
+    pub(super) text_id: usize,
     pub(super) math: bool,
+    pub(super) panel_tag: bool,
 }
 
 impl Run {
@@ -157,6 +159,8 @@ impl Builder {
             }
             self.description.push_str(reading);
         }
+        let text_id = self.next_text_id;
+        self.next_text_id += 1;
         let source = Arc::<str>::from(text.text.source.as_str());
         for (line, placed) in text.lines.iter().enumerate() {
             let masked = self.mask(text.travel_clip(line))?;
@@ -178,7 +182,7 @@ impl Builder {
                 } else {
                     index + 1
                 };
-                self.run(text, fonts, &source, line, index..end)?;
+                self.run(text, fonts, &source, line, index..end, text_id)?;
                 index = end;
             }
             if self.text_order == super::build::TextOrder::Logical {
@@ -205,6 +209,7 @@ impl Builder {
         source: &Arc<str>,
         line_index: usize,
         indices: Range<usize>,
+        text_id: usize,
     ) -> Result<()> {
         let line = &text.text.lines[line_index];
         let pieces = &text.lines[line_index].runs[indices];
@@ -294,7 +299,9 @@ impl Builder {
                 .map_or(text.text.style.paint, |style| style.paint),
             bidi_level: run.bidi_level,
             construction_part,
+            text_id,
             math: fragment.is_some_and(|f| matches!(f.source.declaration, crate::TextRun::Math(_))),
+            panel_tag: text.text.panel_tag,
         })))?;
         if masked {
             self.push(Op::Pop)?;

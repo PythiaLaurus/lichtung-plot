@@ -1739,6 +1739,50 @@ scope and spans. The same request works with outlined or embedded glyphs.
 Document properties, bookmarks and structure tags can be chosen separately.
 This option alone provides no PDF/UA or PDF/A conformance claim.
 
+### Publication width presets and final-size preflight
+
+`output::PublicationSpec` defines target publication widths independently of
+`Theme`, reading context, and recipes:
+
+- `PublicationSpec::nature(columns)`: 1 column (89 mm) or 2 columns (183 mm),
+  with a documented 170 mm height limit.
+- `PublicationSpec::science(columns)`: 1 (57 mm), 2 (121 mm), or 3 (184 mm)
+  columns.
+- `PublicationSpec::chi(columns)`: ACM `sigconf` 1 column (3.42 in / 86.868 mm)
+  or 2 columns (7 in / 177.8 mm).
+- `PublicationSpec::custom(width_mm)`: caller-supplied finite, positive,
+  representable target width in millimeters.
+
+Invalid column counts and non-finite, non-positive, or unrepresentable widths
+fail with a data error. `PublicationSpec::width_mm()` supplies the target
+width directly for `size_with_unit(..., SizeUnit::Millimeter)`.
+
+`Output::publication_report(spec)` (and `publication_report_with_operation`)
+inspects the frozen `PublicationPage` and its retained resources without
+repeating layout, shaping, callbacks, or parsing serialized output. It returns
+a typed `PublicationReport` containing proportional final height, linear scale
+factor, final-size text point bounds (overall, classified ordinary text, and
+panel tags), stroke point bounds, effective DPI of fixed embedded rasters where
+determinable, reliable native scatter marker point bounds, native font
+embedding and subsetting counts, and structured `PublicationFinding` records
+classified as `Warning`, `Advisory`, or `Limitation`.
+
+Inspection respects nested transforms and active clipping: invisible and
+completely clipped-out marks are excluded, while non-uniform or sheared
+transforms, partial clipping, mathematical runs and assembled glyph
+constructions, hollow or compound filled paths, stroked-only closed series
+contours, pattern tiles, unknown semantic text roles, deferred pixel fields,
+and embedded external SVG assets surface explicit advisories or limitations
+rather than hard-classifying uncertain geometry. Absent measurements (`None`)
+and zero counts distinguish missing evidence from passing checks. Venue
+heuristics cover Nature (170 mm max height, 5-7 pt ordinary text with 8 pt bold
+lowercase panel-tag exceptions, 0.25-1 pt strokes) and Science (5 pt minimum
+text, ~7 pt ordinary text guidance, 10 pt bold uppercase panel tags, 0.5 pt
+minimum stroke, 6 pt symbol guidance, 300 dpi embedded raster guidance). CHI
+and `custom` apply no mandatory figure font thresholds. Preflight findings
+assist manual review and never certify publisher, typographic, or font-licence
+compliance.
+
 ### Photoshop pixel layers
 
 `Format::psd()` and `PsdOptions::merged()` deliver a source-sized PSD v1

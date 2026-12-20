@@ -22,6 +22,14 @@ pub(super) enum TextOrder {
     Logical,
 }
 
+#[derive(Default, Clone, Copy)]
+pub(super) enum MarkOrigin {
+    #[default]
+    Ordinary,
+    Surface,
+    ScatterMarker(f64),
+}
+
 #[derive(Default)]
 pub(super) struct Builder {
     base: Option<usize>,
@@ -40,6 +48,8 @@ pub(super) struct Builder {
     depth: usize,
     root_clip: Option<PublicationPath>,
     implicit_clips: usize,
+    pub(super) next_text_id: usize,
+    pub(super) next_mark: MarkOrigin,
 }
 
 pub(super) fn matrix([a, b, c, d, tx, ty]: [f64; 6]) -> Result<Affine2D> {
@@ -105,9 +115,20 @@ impl Builder {
             Op::Fill(..) | Op::Stroke(..) | Op::Image(..) | Op::GlyphRun(_) => self.node,
             _ => None,
         };
+        let origin = match &op {
+            Op::Fill(..) | Op::Stroke(..) => std::mem::take(&mut self.next_mark),
+            _ => MarkOrigin::Ordinary,
+        };
+        let (marker_size, surface) = match origin {
+            MarkOrigin::Ordinary => (None, false),
+            MarkOrigin::Surface => (None, matches!(&op, Op::Fill(..))),
+            MarkOrigin::ScatterMarker(size) => (Some(size), false),
+        };
         self.items.push(Mark {
             node,
             layer: self.layer.clone(),
+            marker_size,
+            surface,
             op,
         });
         Ok(())
@@ -324,7 +345,10 @@ impl Builder {
                 }
                 Command::Surface(..) if self.transparent => {}
                 Command::Surface(rect, color) => {
-                    self.shape(rect_path(*rect)?, *color, false, None)?;
+                    self.next_mark = MarkOrigin::Surface;
+                    let result = self.shape(rect_path(*rect)?, *color, false, None);
+                    self.next_mark = MarkOrigin::Ordinary;
+                    result?;
                 }
                 Command::Path(path) if self.diagnostic_names => {
                     let previous = self.layer.clone();

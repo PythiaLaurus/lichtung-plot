@@ -12,6 +12,8 @@ pub struct PublicationFont {
     pub(crate) identity: FaceIdentity,
     embedding: Option<Arc<Vec<u8>>>,
     subset: bool,
+    bold: Option<bool>,
+    units_per_em: Option<u16>,
 }
 
 impl PublicationFont {
@@ -42,6 +44,14 @@ impl PublicationFont {
         self.subset
     }
 
+    pub(in crate::output) const fn is_bold(&self) -> Option<bool> {
+        self.bold
+    }
+
+    pub(in crate::output) const fn units_per_em(&self) -> Option<u16> {
+        self.units_per_em
+    }
+
     pub(in crate::output) fn new(
         fonts: &FrozenFontRegistry,
         identity: FaceIdentity,
@@ -49,12 +59,17 @@ impl PublicationFont {
         let bytes = fonts
             .retained_file(identity)
             .ok_or_else(|| Error::Render("missing publication face".into()))?;
+        let (bold, units_per_em) = ttf_parser::Face::parse(bytes, identity.face_index)
+            .ok()
+            .map_or((None, None), |face| {
+                (Some(identity.is_bold(&face)), Some(face.units_per_em()))
+            });
         let faces = ttf_parser::fonts_in_collection(bytes).unwrap_or(1);
         let mut subset = false;
         for i in 0..faces {
             crate::operation::check()?;
             let Ok(face) = ttf_parser::Face::parse(bytes, i) else {
-                return Ok(Self::outlines_only(identity));
+                return Ok(Self::outlines_only(identity, bold, units_per_em));
             };
             if !face.is_outline_embedding_allowed()
                 || !matches!(
@@ -62,7 +77,7 @@ impl PublicationFont {
                     Some(ttf_parser::Permissions::Installable | ttf_parser::Permissions::Editable)
                 )
             {
-                return Ok(Self::outlines_only(identity));
+                return Ok(Self::outlines_only(identity, bold, units_per_em));
             }
             if i == identity.face_index {
                 subset = face.is_subsetting_allowed();
@@ -72,14 +87,22 @@ impl PublicationFont {
             identity,
             embedding: Some(Arc::clone(bytes)),
             subset,
+            bold,
+            units_per_em,
         })
     }
 
-    fn outlines_only(identity: FaceIdentity) -> Self {
+    fn outlines_only(
+        identity: FaceIdentity,
+        bold: Option<bool>,
+        units_per_em: Option<u16>,
+    ) -> Self {
         Self {
             identity,
             embedding: None,
             subset: false,
+            bold,
+            units_per_em,
         }
     }
 }
