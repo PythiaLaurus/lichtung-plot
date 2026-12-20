@@ -105,10 +105,10 @@ pub(super) fn measure(
     };
     if let Some(map) = projection.axis_mapping(AxisSide::Left).map {
         let fraction = INSET / panel.height();
-        let fraction = if top != projection.y_reversed() {
-            1. - fraction
-        } else {
+        let fraction = if top == projection.y_reversed() {
             fraction
+        } else {
+            1. - fraction
         };
         if map.unproject_fraction(fraction).is_none() {
             return Err(invalid("anchor lies inside a y axis break"));
@@ -185,6 +185,32 @@ mod tests {
             let expected =
                 500. * (scale.forward(start + delta)? - scale.forward(start)?) / (hi - lo);
             assert!((span(&projection, 2000., anchor)? - expected).abs() <= 1. / 1024.);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn scale_bar_rejects_the_corner_in_a_vertical_gap_after_reversal() -> Result<()> {
+        for reversed in [false, true] {
+            let projection = Projection::new((0., 10.), (0., 1.), (0., 400., 0., 100.))
+                .with_axis_transforms(
+                    AxisScale::Linear,
+                    AxisScale::Linear,
+                    false,
+                    reversed,
+                    vec![],
+                    vec![AxisInterval::open(0.08, 0.32)?],
+                    Aspect::Auto,
+                )?;
+            let mut corners = [DataAreaCorner::BottomLeft, DataAreaCorner::TopLeft];
+            if reversed {
+                corners.reverse();
+            }
+            assert!(span(&projection, 500., corners[0])
+                .unwrap_err()
+                .to_string()
+                .contains("y axis break"));
+            assert!(span(&projection, 500., corners[1])? > 0.);
         }
         Ok(())
     }
