@@ -236,3 +236,25 @@ fn typed_si_storage_units_match_the_native_catalog() -> Result<(), Box<dyn std::
     }
     Ok(())
 }
+
+#[test]
+fn measured_guides_follow_explicit_axis_relations() -> Result<(), Box<dyn std::error::Error>> {
+    use lichtung_plot_ndarray::units::{Equivalency, Quantity};
+    let x = array![400., 600.];
+    let y = array![1., 2.];
+    let plot = Line::new(x.view(), y.view())?
+        .x_unit("nm")?
+        .y_unit("s")?
+        .guide_x_band(Quantity::new(450., "nm")?, Quantity::new(0.55, "µm")?)?
+        .guide_y_band(Quantity::new(1.2, "s")?, 1.8)?
+        .x_target_unit_with("Hz", Equivalency::spectral())?
+        .y_target_unit_with("Hz", Equivalency::period_frequency())?
+        .guide_line((Quantity::new(500., "nm")?, 0.75), 0.)?;
+    assert_eq!(plot.get_x_equivalency(), Some(Equivalency::spectral()));
+    assert_eq!(
+        plot.get_y_equivalency(),
+        Some(Equivalency::period_frequency())
+    );
+    plot.render()?;
+    Ok(())
+}

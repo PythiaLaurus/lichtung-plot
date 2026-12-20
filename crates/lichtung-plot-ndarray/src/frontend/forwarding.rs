@@ -24,7 +24,7 @@ use crate::{
 use std::path::Path;
 
 macro_rules! axis_units {
-    ($source:ident, $target:ident, $get:ident, $declaration:ident, $get_target:ident, $clear:ident, $clear_target:ident, $limits:ident) => {
+    ($source:ident, $target:ident, $with:ident, $relation:ident, $get:ident, $declaration:ident, $get_target:ident, $clear:ident, $clear_target:ident, $limits:ident) => {
         impl<K: kind::Marker> PlotAdapter<'_, K> {
             /// Declare the source unit of bare values. This preserves the original magnitudes.
             pub fn $source(mut self, unit: impl crate::units::IntoUnit) -> crate::Result<Self> {
@@ -39,6 +39,21 @@ macro_rules! axis_units {
             ) -> crate::Result<Self> {
                 self.plot = self.plot.$target(unit)?;
                 Ok(self)
+            }
+
+            /// Set a fixed display target with an explicit physical equivalency on this axis.
+            pub fn $with(
+                mut self,
+                unit: impl crate::units::IntoUnit,
+                relation: crate::units::Equivalency,
+            ) -> crate::Result<Self> {
+                self.plot = self.plot.$with(unit, relation)?;
+                Ok(self)
+            }
+
+            /// Read the physical equivalency selected for this axis.
+            pub fn $relation(&self) -> Option<crate::units::Equivalency> {
+                self.plot.$relation()
             }
 
             /// Clear the axis declaration while retaining any source column unit.
@@ -78,6 +93,8 @@ macro_rules! axis_units {
 axis_units!(
     x_unit,
     x_target_unit,
+    x_target_unit_with,
+    get_x_equivalency,
     get_x_unit,
     get_x_unit_declaration,
     get_x_target_unit,
@@ -88,6 +105,8 @@ axis_units!(
 axis_units!(
     y_unit,
     y_target_unit,
+    y_target_unit_with,
+    get_y_equivalency,
     get_y_unit,
     get_y_unit_declaration,
     get_y_target_unit,
@@ -804,7 +823,10 @@ impl<K: kind::Guides> PlotAdapter<'_, K> {
     /// Forward native `guide_line` configuration.
     pub fn guide_line(
         mut self,
-        anchor: (f64, f64),
+        anchor: (
+            impl Into<crate::coordinates::NumericCoordinate>,
+            impl Into<crate::coordinates::NumericCoordinate>,
+        ),
         definition: impl Into<crate::elements::InfiniteLineSpec>,
     ) -> crate::Result<Self> {
         self.plot = self.plot.guide_line(anchor, definition)?;
@@ -812,13 +834,21 @@ impl<K: kind::Guides> PlotAdapter<'_, K> {
     }
 
     /// Forward native `guide_x_band` configuration.
-    pub fn guide_x_band(mut self, lower: f64, upper: f64) -> crate::Result<Self> {
+    pub fn guide_x_band(
+        mut self,
+        lower: impl Into<crate::coordinates::NumericCoordinate>,
+        upper: impl Into<crate::coordinates::NumericCoordinate>,
+    ) -> crate::Result<Self> {
         self.plot = self.plot.guide_x_band(lower, upper)?;
         Ok(self)
     }
 
     /// Forward native `guide_y_band` configuration.
-    pub fn guide_y_band(mut self, lower: f64, upper: f64) -> crate::Result<Self> {
+    pub fn guide_y_band(
+        mut self,
+        lower: impl Into<crate::coordinates::NumericCoordinate>,
+        upper: impl Into<crate::coordinates::NumericCoordinate>,
+    ) -> crate::Result<Self> {
         self.plot = self.plot.guide_y_band(lower, upper)?;
         Ok(self)
     }
