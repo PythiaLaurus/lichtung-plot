@@ -430,6 +430,13 @@ pub(super) fn logical_dtype(dtype: &Bound<'_, PyAny>) -> PyResult<Option<Dtype>>
     let py = dtype.py();
     let pd = PyModule::import(py, "pandas")?;
     let np = PyModule::import(py, "numpy")?;
+    if super::instance(dtype, "pint_pandas", "PintType")? {
+        let storage = dtype.getattr("subdtype")?;
+        if super::instance(&storage, "pint_pandas", "PintType")? {
+            return Err(PyTypeError::new_err("nested Pint storage"));
+        }
+        return logical_dtype(&storage);
+    }
     if dtype.is_instance(&np.getattr("dtype")?)? {
         return array::dtype(dtype);
     }
@@ -518,6 +525,13 @@ pub(super) fn series_values(series: &Bound<'_, PyAny>, role: Role) -> PyResult<S
     let np = PyModule::import(py, "numpy")?;
     let rows = series.len()?;
     let dtype = series.getattr("dtype")?;
+    if super::instance(&dtype, "pint_pandas", "PintType")? {
+        let array = series.getattr("array")?;
+        if !array.getattr("dtype")?.eq(&dtype)? {
+            return Err(crate::data_error("PintArray and Series dtype disagree"));
+        }
+        return super::quantity::pint_array(&array);
+    }
     let numpy_dtype = dtype.is_instance(&np.getattr("dtype")?)?;
     let object_category =
         numpy_dtype && dtype.getattr("kind")?.extract::<String>()? == "O" && role == Role::Category;

@@ -10,7 +10,7 @@ browse the [complete examples](examples/).
 - [Map opacity to data](#map-opacity-to-data)
 - [Arrange and align panels](#arrange-and-align-panels)
 - [Attach components to a plot](#attach-components-to-a-plot)
-- [Scientific units](#scientific-units-on-plot-axes), [measured tables](#recording-a-unit-on-an-arrow-field) and [CF time](#fixed-durations-and-cf-time-coordinates)
+- [Scientific units](#scientific-units-on-plot-axes), [Pint and Astropy](#bind-measurements-and-arrow-columns), [measured tables](#recording-a-unit-on-an-arrow-field) and [CF time](#fixed-durations-and-cf-time-coordinates)
 - [Independent axes](#independent-axes)
 - [Format numbers and dates](#format-numbers-and-dates)
 - [Move a legend into the grid](#move-a-legend-into-the-grid)
@@ -581,6 +581,48 @@ propagation. Use `convert_density(at, density)` for a continuous density and
 finite bin. Both take values in the source coordinate. See
 `examples/scientific_units.py` for sound pressure plots and a vacuum
 spectrum converted from W/nm to W/THz.
+
+### Bind measurements and Arrow columns
+
+Pass a one-dimensional quantity directly, or select a column by its original
+key. The binding copies the magnitudes, mask and source unit at selection
+time. Changing the original array later leaves the bound measurements intact.
+Keep the source table available for subsequent selectors, such as `.hue("site")`.
+
+```python
+import numpy as np
+import pint
+from lichtung_plot import scatter
+from lichtung_plot.data import DataRole
+
+ureg = pint.UnitRegistry()
+length = ureg.Quantity(np.ma.array([10, 15, 20], mask=[0, 1, 0]), "mm")
+plot = scatter(x=[1, 2, 3], y=length)
+assert list(plot.data(DataRole.Y)) == [10, None, 20]
+```
+
+The optional bridges use these producer versions:
+
+- **Pint 0.24.4 or 0.26.2**: `Quantity` with a NumPy magnitude, including masked
+  arrays. The bridge checks scale, offset, converter type and dependencies
+  for standard units, including metre, second, gram, mole, derived SI units,
+  Celsius, Fahrenheit and their differences. Simple positive scale definitions
+  such as `lab_step = 0.5 * mm` retain their own registry dependencies.
+  Arbitrary converters, fractional powers and redefined standard units fail.
+- **Pint-Pandas 0.7.1 or 0.8.0**: `PintArray` or a Series with `PintType`, including
+  DataFrame columns. The extension's storage and `isna()` determine which
+  values are available. Data already merged into a missing entry remain missing.
+- **Astropy 6.1.7 or 8.0.3**: `Quantity`, masked quantities, `Column`, `MaskedColumn`,
+  `Table` and `QTable`. Built-in unit identity is checked for supported SI
+  units and integer powers. Use Astropy's `Table.read` or `QTable.read` for
+  FITS, ECSV, VOTable (VOUnit) and Astropy Parquet metadata. The plot receives
+  the decoded table. Custom units with a standard unit's name are rejected.
+- **PyArrow 22.0.0**: `Array` and `RecordBatch` export Arrow C Data;
+  `ChunkedArray` and `Table` export C streams. Numeric, Boolean, UTF-8 and
+  dictionary columns preserve logical order, offsets and validity. Timezone-aware
+  timestamps and durations retain integer precision. Native table cells and
+  row IDs preserve large integers. Measured vectors reject integers that would
+  lose precision in a binary64 slot.
 
 ### Recording a unit on an Arrow field
 

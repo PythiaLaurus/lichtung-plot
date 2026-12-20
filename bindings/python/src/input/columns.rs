@@ -160,13 +160,33 @@ impl Scalar {
             Data::NdColumns(_) => unreachable!("scalar direct input has rank one"),
         };
 
+        let values = Self::imported(values, &name, &origin, role)?;
         Ok(Self {
-            values: ScalarValues::Imported(values),
+            values,
             name,
             named,
             field,
             source: origin,
         })
+    }
+
+    fn imported(
+        values: Scratch,
+        name: &str,
+        origin: &DataSourceInfo,
+        role: Role,
+    ) -> PyResult<ScalarValues> {
+        if role != Role::Numeric || values.unit().is_none() {
+            return Ok(ScalarValues::Imported(values));
+        }
+        let mut values = values
+            .measurement(name)?
+            .with_source(origin.clone())
+            .map_err(crate::native_error)?;
+        if let Some((key, name)) = origin.field(0) {
+            values = values.with_field_key(key, name);
+        }
+        Ok(ScalarValues::Numeric(values))
     }
 
     pub(super) fn selected(
@@ -183,20 +203,24 @@ impl Scalar {
             )));
         }
         let values = source.numpy_column(selected.indices[0], role)?;
-        Self::selected_values(source, selected, values, roots, aliases)
+        if role == Role::Numeric && matches!(source, Source::External(_)) {
+            values.ensure_precision()?;
+        }
+        Self::selected_values(source, selected, values, role, roots, aliases)
     }
 
     fn selected_values(
         source: &Source<'_>,
         selected: &Selected,
         values: Scratch,
+        role: Role,
         roots: &mut InputRoots,
         aliases: &mut Vec<(String, String)>,
     ) -> PyResult<Self> {
         let (mut names, origin) = source.capture_selection(selected, roots, aliases)?;
         let field = origin.field(0).map(Arc::new);
         Ok(Self {
-            values: ScalarValues::Imported(values),
+            values: Self::imported(values, &names[0], &origin, role)?,
             name: names.remove(0),
             named: true,
             field,
@@ -964,11 +988,7 @@ pub(super) fn temporal_selected_scoped(
                 None
             }
         }
-        Source::External(table) => super::arrow::temporal(
-            &table.object,
-            selected.indices[0],
-            &table.names[selected.indices[0]],
-        )?,
+        Source::External(table) => table.temporal(selected.indices[0])?,
         Source::Numpy { object, .. } => numpy_date_column(object, selected.indices[0], role)?,
     };
     let Some(axis) = extracted else {
@@ -1269,6 +1289,7 @@ fn bind_axis(
                 source,
                 selected,
                 array::from_polars(&column, Role::Category)?,
+                Role::Category,
                 roots,
                 aliases,
             )?;

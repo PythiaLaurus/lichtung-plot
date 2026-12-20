@@ -16,6 +16,7 @@ mod layers;
 mod pandas;
 pub(crate) mod panel;
 pub(crate) mod polars;
+mod quantity;
 pub(crate) mod recipe;
 mod selectors;
 mod significance;
@@ -375,7 +376,7 @@ impl InputRoots {
 }
 
 fn is_table_source(src_bound: &Bound<'_, PyAny>) -> PyResult<bool> {
-    Ok(arrow::is_table(src_bound)?
+    Ok(external::is_table(src_bound)?
         || instance(src_bound, "pandas", "DataFrame")?
         || instance(src_bound, "polars", "DataFrame")?
         || (instance(src_bound, "numpy", "ndarray")?

@@ -1041,7 +1041,8 @@ pub(crate) struct LayerBinder<'py> {
 
 impl<'py> LayerBinder<'py> {
     pub(crate) fn try_new(data: &Bound<'py, PyAny>) -> PyResult<Option<Self>> {
-        let is_table = super::instance(data, "pandas", "DataFrame")?
+        let is_table = super::external::is_table(data)?
+            || super::instance(data, "pandas", "DataFrame")?
             || super::instance(data, "polars", "DataFrame")?
             || (super::instance(data, "numpy", "ndarray")?
                 && data.getattr("ndim").and_then(|n| n.extract::<usize>()).ok() == Some(2));

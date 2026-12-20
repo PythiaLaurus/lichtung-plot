@@ -2,7 +2,8 @@
 //! capsule or Python scalar escapes a binding call.
 use super::array::{self, Dtype, Scratch};
 use lichtung_plot::data::{
-    AxisValues, Duration, DurationUnit, DurationValues, TimeValues, Timestamp,
+    ArrowMeasurement, AxisValues, CfTimeReference, Duration, DurationUnit, DurationValues,
+    TimeValues, Timestamp,
 };
 use pyo3::{
     exceptions::PyTypeError,
@@ -19,7 +20,7 @@ pub(super) fn is_table(v: &Bound<'_, PyAny>) -> PyResult<bool> {
 
 fn module(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
     let pa = PyModule::import(py, "pyarrow")?;
-    super::external::version(&pa, "22.0.0")?;
+    super::external::version(&pa, &["22.0.0"])?;
     Ok(pa)
 }
 
@@ -99,7 +100,15 @@ fn selected<'py>(table: &Bound<'py, PyAny>, index: usize) -> PyResult<Bound<'py,
 }
 
 pub(super) fn column(table: &Bound<'_, PyAny>, index: usize) -> PyResult<Scratch> {
-    snapshot(&selected(table, index)?)
+    let declaration = declaration(table, index)?;
+    let data = snapshot(&selected(table, index)?)?;
+    match declaration {
+        ArrowMeasurement::Plain => Ok(data),
+        ArrowMeasurement::Measurement(unit) => data.measured(unit),
+        ArrowMeasurement::Time(_) => Err(PyTypeError::new_err(
+            "CF epoch coordinates require a temporal axis",
+        )),
+    }
 }
 
 pub(super) fn temporal(
@@ -108,7 +117,34 @@ pub(super) fn temporal(
     name: &str,
 ) -> PyResult<Option<AxisValues>> {
     let dtype = field(table, index)?.getattr("type")?;
-    temporal_values(&dtype, name, || selected(table, index))
+    match declaration(table, index)? {
+        ArrowMeasurement::Time(reference) => {
+            cf_axis(name, reference, &selected(table, index)?).map(Some)
+        }
+        ArrowMeasurement::Measurement(_) => Ok(None),
+        ArrowMeasurement::Plain => temporal_values(&dtype, name, || selected(table, index)),
+    }
+}
+
+fn cf_axis(
+    name: &str,
+    reference: CfTimeReference,
+    data: &Bound<'_, PyAny>,
+) -> PyResult<AxisValues> {
+    // Validate the actual Arrow storage even if every slot is null.
+    let kind = dtype(&data.getattr("type")?)?
+        .filter(|kind| kind.numeric())
+        .ok_or_else(|| PyTypeError::new_err("CF time requires a numeric Arrow field"))?;
+    let values = data.call_method0("to_pylist")?;
+    let instants = match kind {
+        Dtype::F32 | Dtype::F64 => {
+            TimeValues::from_cf(name, values.extract::<Vec<Option<f64>>>()?, reference)
+        }
+        _ => TimeValues::from_cf(name, values.extract::<Vec<Option<i128>>>()?, reference),
+    };
+    instants
+        .map(AxisValues::Instant)
+        .map_err(crate::native_error)
 }
 
 pub(super) fn temporal_vector(
@@ -168,4 +204,31 @@ fn temporal_values<'py>(
     Ok(Some(AxisValues::Instant(
         TimeValues::nullable(name, values).map_err(crate::native_error)?,
     )))
+}
+
+fn declaration(table: &Bound<'_, PyAny>, index: usize) -> PyResult<ArrowMeasurement> {
+    use std::collections::HashMap;
+    let schema = table.getattr("schema")?;
+    let field = field(table, index)?;
+    let name = field.getattr("name")?.extract::<String>()?;
+    // Arrow metadata are arbitrary bytes. Only decode keys owned by an
+    // admitted producer, leaving unrelated attributes opaque.
+    let metadata = field
+        .getattr("metadata")?
+        .extract::<Option<HashMap<Vec<u8>, Vec<u8>>>>()?
+        .unwrap_or_default();
+    let schema_metadata = schema.getattr("metadata")?;
+    let conventions = if schema_metadata.is_none() {
+        None
+    } else {
+        schema_metadata
+            .cast::<PyDict>()?
+            .get_item(pyo3::types::PyBytes::new(table.py(), b"Conventions"))?
+            .map(|v| v.extract::<Vec<u8>>())
+            .transpose()?
+    };
+    ArrowMeasurement::decode(conventions.as_deref(), |key| {
+        metadata.get(key.as_bytes()).map(Vec::as_slice)
+    })
+    .map_err(|e| crate::data_error(format!("Arrow field {name:?}: {e}")))
 }

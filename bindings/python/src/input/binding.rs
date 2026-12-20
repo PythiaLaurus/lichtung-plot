@@ -70,6 +70,11 @@ pub(super) enum Source<'py> {
 
 impl<'py> Source<'py> {
     pub(super) fn new(object: &Bound<'py, PyAny>) -> PyResult<Self> {
+        if super::quantity::is_vector(object)? {
+            return Err(PyTypeError::new_err(
+                "use a one-dimensional quantity as a variable or supply a table with measured columns",
+            ));
+        }
         if super::instance(object, "numpy", "ndarray")? {
             let (rows, columns, rank) = array::shape(object)?;
             if rank != 2 {
@@ -92,11 +97,11 @@ impl<'py> Source<'py> {
                 shape,
                 names,
             })
-        } else if arrow::is_table(object)? {
+        } else if external::is_table(object)? {
             Ok(Self::External(external::Table::new(object)?))
         } else {
             Err(PyTypeError::new_err(
-                "data must be a NumPy, pandas, eager Polars or Arrow table",
+                "data must be a NumPy, pandas, eager Polars, Astropy or Arrow table",
             ))
         }
     }
@@ -500,7 +505,8 @@ pub(super) fn direct_container(value: &Bound<'_, PyAny>) -> PyResult<bool> {
         || super::instance(value, "pandas", "DataFrame")?
         || super::instance(value, "polars", "Series")?
         || super::instance(value, "polars", "DataFrame")?
-        || arrow::is_vector(value)?)
+        || arrow::is_vector(value)?
+        || super::quantity::is_vector(value)?)
 }
 
 pub(super) enum Data {
@@ -533,8 +539,15 @@ impl Direct {
             let (data, rank) = Scratch::native(value, role)?;
             let names = local_names(data.shape().1, rank, name);
             (Data::Nd(data), rank, names)
+        } else if super::quantity::is_vector(value)? {
+            let data = super::quantity::vector(value)?;
+            (Data::Nd(data), 1, vec![name.to_owned()])
         } else if arrow::is_vector(value)? {
-            (Data::Nd(arrow::vector(value)?), 1, vec![name.to_owned()])
+            let values = arrow::vector(value)?;
+            if role == Role::Numeric {
+                values.ensure_precision()?;
+            }
+            (Data::Nd(values), 1, vec![name.to_owned()])
         } else if super::instance(value, "numpy", "ndarray")? {
             let (data, rank) = array::numpy(value)?;
             let names = local_names(data.shape().1, rank, name);
@@ -552,7 +565,9 @@ impl Direct {
             });
         } else if super::instance(value, "pandas", "DataFrame")? {
             let mut frame = Self::pandas_frame(value, role, roots, aliases)?;
-            if role != Role::Ids {
+            if role != Role::Ids
+                && !matches!(&frame.data,Data::NdColumns(cols) if cols.iter().any(|v|v.unit().is_some()))
+            {
                 frame.data = Data::Nd(Scratch::F64(frame.numeric()?));
             }
             return Ok(frame);
@@ -905,7 +920,13 @@ impl NdColumns {
             if columns.iter().any(|(known, _)| *known == index) {
                 continue;
             }
-            columns.push((index, source.numpy_column(index, role)?));
+            let data = source.numpy_column(index, role)?;
+            if role == Role::Numeric
+                && (data.unit().is_some() || matches!(source, Source::External(_)))
+            {
+                data.ensure_precision()?;
+            }
+            columns.push((index, data));
         }
         let (names, origin) = source.capture_selection(selected, roots, aliases)?;
         let identities = if matches!(source, Source::Pandas(_) | Source::External(_)) {
@@ -948,6 +969,13 @@ impl NdColumns {
                 .with_identities(&identities)
                 .map_err(super::nd_error)?
         };
+        let projection = projection
+            .with_units(
+                self.columns
+                    .iter()
+                    .filter_map(|(i, v)| v.unit().cloned().map(|unit| (*i, unit))),
+            )
+            .map_err(super::nd_error)?;
         apply(
             projection
                 .with_origin(&self.origin)
@@ -1066,6 +1094,21 @@ impl Y {
         let mut values = NumericValues::nullable(name, matrix.iter().copied())
             .with_source(origin)
             .map_err(crate::native_error)?;
+        if let Self::NdSelected { columns, .. } = self {
+            if self.collection() {
+                values = values
+                    .with_column_units(
+                        columns
+                            .columns
+                            .iter()
+                            .map(|(_, v)| v.unit().cloned())
+                            .collect(),
+                    )
+                    .map_err(crate::native_error)?;
+            } else if let Some(unit) = columns.columns[0].1.unit() {
+                values = values.unit(unit.clone()).map_err(crate::native_error)?;
+            }
+        }
         if !self.collection() {
             if let Some((key, name)) = self.origin().field(0) {
                 values = values.with_field_key(key, name);
@@ -1342,6 +1385,21 @@ pub(super) fn prepare_series(
     let mut direct = Direct::new(value, Role::Numeric, role, roots, aliases)?;
     direct.bind_name(value.py(), roots, aliases)?;
     let origin = direct.origin(roots)?;
+    if let Data::NdColumns(columns) = direct.data {
+        for column in &columns {
+            column.ensure_precision()?;
+        }
+        let width = columns.len();
+        return Ok(Y::NdSelected {
+            selected: Selected::collection((0..width).collect(), BindingSelector::All),
+            columns: NdColumns {
+                shape: (columns.first().map_or(0, |c| c.shape().0), width),
+                columns: columns.into_iter().enumerate().collect(),
+                identities: direct.names.into_iter().enumerate().collect(),
+                origin,
+            },
+        });
+    }
     direct_series(source, &direct, origin, polars, aliases, role)
 }
 
@@ -1353,6 +1411,18 @@ fn direct_series(
     aliases: &mut Vec<(String, String)>,
     role: &'static str,
 ) -> PyResult<Y> {
+    if let Data::Nd(values) = &direct.data {
+        if values.unit().is_some() {
+            let mut values = values.measurement(&direct.names[0])?;
+            if let Some((key, name)) = origin.field(0) {
+                values = values.with_field_key(key, name);
+            }
+            return Ok(Y::Native {
+                values: values.with_source(origin).map_err(crate::native_error)?,
+                polars,
+            });
+        }
+    }
     if polars {
         // Namespace metadata only; unrelated main-source values stay unbound.
         let mut names = match source {
@@ -1387,6 +1457,9 @@ fn direct_series(
 }
 
 fn nd_column(scratch: &Scratch, column: usize, index: usize) -> PyResult<NumericValues> {
+    if scratch.unit().is_some() {
+        return scratch.measurement(&format!("Column {}", index + 1));
+    }
     let values = scratch
         .view()
         .numeric_column(column, "selected columns")

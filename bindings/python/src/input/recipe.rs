@@ -199,6 +199,9 @@ fn object<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<Binding
         }
         return Ok(BindingObject::members(fields));
     }
+    if super::quantity::is_vector(value)? {
+        return Ok(vector(value, value.len()?, failures));
+    }
     if super::instance(value, "numpy", "ndarray")? {
         let raw_shape = value.getattr("shape")?.extract::<Vec<usize>>()?;
         if raw_shape.len() == 3 {
@@ -211,13 +214,9 @@ fn object<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<Binding
         }
         return table(value, rows, columns, failures);
     }
-    if super::arrow::is_table(value)? {
-        return table(
-            value,
-            value.len()?,
-            value.getattr("column_names")?.len()?,
-            failures,
-        );
+    if super::external::is_table(value)? {
+        let source = Source::new(value)?;
+        return table(value, source.shape().0, source.shape().1, failures);
     }
     if super::arrow::is_vector(value)? {
         return Ok(vector(value, value.len()?, failures));
@@ -266,6 +265,9 @@ fn vector<'a>(value: &Bound<'_, PyAny>, rows: usize, failures: &Failures) -> Bin
 }
 
 fn plot_vector<'a>(value: &Bound<'_, PyAny>) -> PyResult<BindingObject<'a>> {
+    if super::quantity::is_vector(value)? {
+        return super::quantity::vector(value)?.recipe_vector("value");
+    }
     if super::arrow::is_vector(value)? {
         if let Some(axis) = super::arrow::temporal_vector(value, "value")? {
             return axis_binding_object(value.py(), axis);
@@ -660,7 +662,7 @@ impl Field {
     fn plot_vector<'a>(&self, source: &Source<'_>, index: usize) -> PyResult<BindingObject<'a>> {
         match source {
             Source::External(table) => {
-                if let Some(axis) = super::arrow::temporal(&table.object, index, &self.name)? {
+                if let Some(axis) = table.temporal(index)? {
                     return axis_binding_object(table.object.py(), axis);
                 }
                 table.column(index)?.recipe_vector(&self.name)

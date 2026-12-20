@@ -23,17 +23,18 @@ macro_rules! scratch {
         #[derive(Clone, Copy, PartialEq, Eq)]
         pub(super) enum Dtype { $($variant),+ }
 
-        pub(super) enum Scratch { $($variant(Array2<Option<$ty>>)),+ }
+        pub(super) enum Scratch { Measured(Box<Self>,lichtung_plot::units::Unit), $($variant(Array2<Option<$ty>>)),+ }
 
         impl Scratch {
             pub(super) fn view(&self) -> Box<dyn nd::binding::ArraySource + '_> {
-                match self { $(Self::$variant(values) => Box::new(values.view())),+ }
+                match self { Self::Measured(values,_)=>values.view(), $(Self::$variant(values) => Box::new(values.view())),+ }
             }
 
             pub(super) fn recipe_vector<'a>(&self,name:&str)->PyResult<lichtung_plot::recipe::BindingObject<'a>> {
                 use lichtung_plot::recipe::{BindingColumnType,BindingObject};
                 use nd::binding::ArrayElement;
                 match self {
+                    Self::Measured(values,unit)=>Ok(values.recipe_vector(name)?.measured_field(name,unit.clone())),
                     $(Self::$variant(values)=>{
                         if values.ncols()!=1 {return Err(crate::data_error("recipe vector requires one logical column"));}
                         let dtype=if <$ty as ArrayElement>::NUMERIC {BindingColumnType::Numeric}
@@ -47,11 +48,11 @@ macro_rules! scratch {
             }
 
             pub(super) fn shape(&self) -> (usize, usize) {
-                match self { $(Self::$variant(values) => values.dim()),+ }
+                match self { Self::Measured(values,_)=>values.shape(), $(Self::$variant(values) => values.dim()),+ }
             }
 
             pub(super) fn columns(&self, names: &[String]) -> Vec<Column> {
-                match self { $(Self::$variant(values) => names.iter().enumerate().map(|(j, name)| {
+                match self { Self::Measured(values,_)=>values.columns(names), $(Self::$variant(values) => names.iter().enumerate().map(|(j, name)| {
                     let column: Vec<Option<$ty>> = values.column(j).iter().cloned().collect();
                     Series::new(name.as_str().into(), column.as_slice()).into_column()
                 }).collect()),+ }
@@ -76,6 +77,65 @@ fn shaped<T>(shape: (usize, usize), values: Vec<T>) -> PyResult<Array2<T>> {
 }
 
 impl Scratch {
+    pub(super) fn unit(&self) -> Option<&lichtung_plot::units::Unit> {
+        if let Self::Measured(_, unit) = self {
+            Some(unit)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn measured(self, unit: lichtung_plot::units::Unit) -> PyResult<Self> {
+        if matches!(self, Self::String(_) | Self::Bool(_) | Self::Measured(..)) {
+            return Err(PyTypeError::new_err(
+                "physical units require numeric storage",
+            ));
+        }
+        Ok(Self::Measured(Box::new(self), unit))
+    }
+
+    pub(super) fn measurement(&self, name: &str) -> PyResult<lichtung_plot::NumericValues> {
+        self.ensure_precision()?;
+        let column = self
+            .view()
+            .numeric_column(0, "quantity")
+            .map_err(super::nd_error)?;
+        let values = lichtung_plot::NumericValues::nullable(name, column);
+        if let Some(unit) = self.unit() {
+            values.unit(unit.clone()).map_err(crate::native_error)
+        } else {
+            Ok(values)
+        }
+    }
+
+    // Integer keys and table cells remain typed. Scientific vectors use the
+    // core's binary64 slots; reject an inexact magnitude at this boundary.
+    pub(super) fn ensure_precision(&self) -> PyResult<()> {
+        let exact = |x: u128| {
+            x == 0 || u128::BITS - x.leading_zeros() - x.trailing_zeros() <= f64::MANTISSA_DIGITS
+        };
+        let inexact = match self {
+            Self::Measured(values, _) => return values.ensure_precision(),
+            Self::I64(data) => data
+                .iter()
+                .position(|n| n.is_some_and(|x| !exact(u128::from(x.unsigned_abs())))),
+            Self::U64(data) => data
+                .iter()
+                .position(|n| n.is_some_and(|x| !exact(u128::from(x)))),
+            Self::I128(data) => data
+                .iter()
+                .position(|n| n.is_some_and(|x| !exact(x.unsigned_abs()))),
+            Self::U128(data) => data.iter().position(|n| n.is_some_and(|x| !exact(x))),
+            _ => None,
+        };
+        if let Some(i) = inexact {
+            return Err(crate::data_error(format!(
+                "integer magnitude at slot {i} cannot be represented exactly in binary64"
+            )));
+        }
+        Ok(())
+    }
+
     /// Normalize numeric payloads only through the existing ndarray extractor.
     pub(super) fn numeric(&self) -> PyResult<Array2<Option<f64>>> {
         let source = self.view();
@@ -650,6 +710,7 @@ pub(super) fn raw_key_cells<'py>(
         };
     }
     match scratch {
+        Scratch::Measured(values, _) => raw_key_cells(py, values),
         Scratch::I8(values) => cells!(values),
         Scratch::I16(values) => cells!(values),
         Scratch::I32(values) => cells!(values),
