@@ -3,35 +3,39 @@
 
 [English](../en/index.html#axes)
 
+坐标轴涉及三项彼此独立的决定：科学坐标范围与单位、刻度位置（`TickGeneration`）和
+数字拼写（`NumericFormat`）。设置单位或范围不会选择格式，添加后缀也不会改变数据。
+本节先给出完整数值案例，再说明测量单位、刻度定位和日期格式。
+
 <a id="numeric-policies"></a>
 ### 代码讲解：同一组合中的六种数值上下文
 
 ![同一 Canvas 的六个面板使用数值格式策略](gallery/numeric-policies/numeric_formats.svg)
 
-这张图在不同科学上下文中使用同一套格式系统。先构造百分比、有界自适应及科学计数
-策略。百分比因子是显式的，修改展示数字不会改变坐标：
+同一套格式系统可以服务不同科学上下文。先构造百分比、有界自适应和科学计数策略。
+百分比因子是显式的；修改显示数字不会改变坐标：
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/05_numeric_formats.rs:numeric-formatters}}
 ```
 
-左上散点图保留自动刻度位置。数值回调先调用内置格式化，再给其中一个实际到达的标签
-加上 `start:`。这只是标签编辑，不是定位器或数据变换：
+左上散点图保留自动刻度位置。数值回调先调用内置格式化，再给一个实际到达的标签加上
+`start:`。这里只修改标签，不是定位器或数据变换：
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/05_numeric_formats.rs:numeric-axis}}
 ```
 
-其他面板分别配置 Heatmap 的单元值和色标、Coefficient 的可用标签、Waterfall 合计、
-认证的 Forest Log10 幂，以及 SI／共享因子。每个消费者拥有完整的语义集合。
-Canvas 排布六幅图，第二次 SVG 发布复用第一次返回的 Output：
+其他面板分别把策略应用到 Heatmap 的单元与色标、Coefficient 可用标签、Waterfall
+合计、认证的 Forest Log10 幂，以及 SI 或共享因子。每个消费者拥有完整的语义集合。
+Canvas 排布六幅图，第二次 SVG 发布复用第一次返回的 `Output`：
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/05_numeric_formats.rs:numeric-composition}}
 ```
 
 运行 `cargo run --locked --offline -p lichtung-plot --example 05_numeric_formats`
-即可在当前工作目录执行完整程序。
+即可在当前工作目录执行完整示例。
 
 [完整源码](examples/lichtung-plot/05_numeric_formats.rs) · [共享输出辅助代码](examples/lichtung-plot/support/output.rs) ·
 [原尺寸 SVG](gallery/numeric-policies/numeric_formats.svg) ·
@@ -39,10 +43,10 @@ Canvas 排布六幅图，第二次 SVG 发布复用第一次返回的 Output：
 [NumericFormat API](https://docs.rs/lichtung-plot/latest/lichtung_plot/struct.NumericFormat.html) · [返回图库](#gallery)
 
 <a id="measurements"></a>
-### 按毫米记录位移，按厘米读图
+### 测量值与显示单位
 
 探头依次读到 3、12 和 18 毫米。为了与以厘米为单位的图纸对照，先声明读数单位为
-mm，再选择 cm 作为显示单位。图上第 1 秒的位移是 1.2 cm，原始列仍可按毫米读回。
+mm，再选择 cm 显示。图上第 1 秒的位移是 1.2 cm，原始列仍可按毫米读回：
 
 ```rust
 use lichtung_plot::{output::Format, units::Quantity, NumericValues, Plot};
@@ -78,18 +82,18 @@ plot.y_limits(Quantity(0, "mm"), Quantity(20, "mm"))
 plot.save_with("automatic.svg", "svg")
 ```
 
-第一张图的纵轴窗口是 **0–2 cm**。设置上下限时，生效的单位还是 mm。如果先选 cm
-再填写同样的数字，窗口就是 **0–20 cm**。用 `Quantity` 明写每个端点的单位，两种
-调用顺序就能得到同一个物理窗口。自动选择默认使用完整训练范围，第二张 Python 图
-改用可见范围。`NumericUnit` 只为格式化的数字添加文字，改变坐标值要选科学目标单位。
+第一张图的纵轴窗口是 **0–2 cm**，因为设置上下限时生效单位仍是 mm。把设置范围的
+调用移到固定目标之后，同样的数字就表示 **0–20 cm**。`Quantity` 让任一顺序都
+无歧义。自动目标默认使用完整训练范围，第二张 Python 图改用可见范围。
+`NumericUnit` 只为格式化数字添加文字，移动坐标应改用科学目标单位。
 
-把不同单位的列画在同一条轴上时，应选定共同目标或启用自动选择。没有单位的列需要
-声明来源单位。即使轴标题写着“位移（cm）”，程序也不会用它解释数据。
+同一轴上组合不同单位的测量列时，应指定共同目标或启用自动选择。裸列需要声明来源单位；
+标题如“Distance (cm)”不会提供测量信息。
 
 #### 标出一次测量的位置
 
-下面的参考线和标记都指向第 1 秒的 12 mm 读数。标记的位置用毫秒和厘米给出，
-添加后仍可切换显示单位。标记半径始终以 CSS 像素计。
+下面的参考线和标记都指向第 1 秒的 12 mm 读数。标记位置用毫秒和厘米给出；
+添加后仍可切换显示单位，标记半径始终以 CSS 像素计。
 
 ```python
 import lichtung_plot as lp
@@ -105,15 +109,15 @@ assert frame.project(1., reading) == frame.project(1., 1.2)
 frame.output.save_with("reading.svg", "svg")
 ```
 
-传给 `frame.project` 的裸数使用该帧的显示坐标，`Quantity` 则自带单位。
-即使之后修改 `trace`，这张冻结图也会把 12 mm 映射到原来的位置。
+传给 `frame.project` 的裸数使用该帧的显示坐标；`Quantity` 自带单位。即使之后修改
+`trace`，冻结投影仍把 12 mm 映射到同一位置。
 
 <a id="distribution-units"></a>
 #### 换单位后怎样读分布
 
-周期直方图有两个箱：1–2 s 和 2–4 s，概率分别为 0.25 和 0.75。
-换成频率后，两个箱的次序颠倒。原来的第二个箱现在覆盖 0.25–0.5 Hz，
-箱高为 0.75 / 0.25 = **3 Hz⁻¹**。箱面积仍等于该箱的概率。
+周期直方图有两个箱：1–2 s 和 2–4 s，概率分别为 0.25 和 0.75。换成频率后两个箱的
+次序颠倒。原来的第二个箱现在覆盖 0.25–0.5 Hz，箱高为 0.75 / 0.25 = **3 Hz⁻¹**。
+箱面积仍等于该箱的概率。
 
 ```python
 import lichtung_plot as lp
@@ -132,11 +136,10 @@ print(list(result.bins.values(BinField.WIDTH)))    # [0.25, 0.5]
 print(list(result.bins.values(BinField.DENSITY)))  # [3.0, 0.5]
 ```
 
-从样本分箱时，按输入单位指定箱宽。下面每个箱在换算前宽 1 秒。
-换算时，计数和对应的原始行随箱移动。`width` 用目标单位的差量表示，
-`frequency` 是每单位的计数，`density` 是每单位的概率。带单位的直方图
-保留精确整数计数，`get_unit()` 可读出其单位 `count`。组键等没有单位的
-字段返回 `None`。
+从样本分箱时，按输入单位指定箱宽。下面每个箱在换算前宽 1 秒。换算时计数和对应的
+原始行随箱移动。`width` 用目标单位的差量表示，`frequency` 是每单位计数，
+`density` 是每单位概率。带单位的直方图保留精确整数计数，`get_unit()` 可读出
+其单位 `count`；组键等没有单位的字段返回 `None`。
 
 ```rust
 use lichtung_plot::{
@@ -158,23 +161,23 @@ fn main() -> lichtung_plot::Result<()> {
 ```
 
 连续密度的换算逐点进行：每个节点的密度除以该点坐标变换导数的绝对值。
-核密度估计始终使用原始测量值。毫米换成厘米，带宽乘 0.1；周期或波长
-换成频率时，全域没有统一的换算带宽。此时 Python 的
-`DensityResult.bandwidth_unit` 和 `HistogramResult.kde_bandwidth_unit`
-返回原估计空间的差量单位；Rust 调用 `bandwidth_unit()` 或
-`kde_bandwidth_unit()`。整个求值区间都要满足转换的定义域，包括视窗外的节点。
+核密度估计始终使用原始测量值。毫米换成厘米，带宽乘 0.1；周期或波长换成频率时，
+全域没有统一的换算带宽。此时 Python 的 `DensityResult.bandwidth_unit` 和
+`HistogramResult.kde_bandwidth_unit` 返回原估计空间的差量单位；Rust 调用
+`bandwidth_unit()` 或 `kde_bandwidth_unit()`。整个求值区间都要满足转换定义域，
+包括视窗外的节点。
 
-箱线图、小提琴图和雨云图用 `y_unit`、`y_target_unit` 设置数值轴。
-递减变换会交换上下四分位数。小提琴图和样本雨云图可从剖面的 `coordinate`、
-`density` 和 `bandwidth` 列读出单位；归一化宽度和散点横向位置均无量纲。
-给定箱、核密度曲线节点或雨云几何后会直接复用，不再估计核密度，也不为
-给定曲线推断带宽。用 `plot.get_geometry()` 读取原几何，直方图用
-`result.geometry`、雨云图用 `plot.stat_result()` 读取换算后的几何。
+箱线图、小提琴图和雨云图用 `y_unit`、`y_target_unit` 设置数值轴。递减变换会
+交换上下四分位数。小提琴图和样本雨云图可从剖面的 `coordinate`、`density` 和
+`bandwidth` 列读出单位；归一化宽度和散点横向位置无量纲。给定箱、核密度曲线
+节点或雨云几何会被直接复用，不再估计核密度，也不为给定曲线推断带宽。用
+`plot.get_geometry()` 读取原几何，直方图用 `result.geometry`、雨云图用
+`plot.stat_result()` 读取换算后的几何。
 
 #### 在横轴上标出距离
 
-沿河剖面的采样点在 0、5 和 10 km 处。先在左下角添加 5 km 的比例尺，再将横轴
-改用米显示。比例尺仍跨越 5 km，标签也保留 `5 km`。自动轴标题从 `Distance (km)`
+沿河剖面的采样点在 0、5 和 10 km。先在左下角添加 5 km 比例尺，再将横轴改用米
+显示。比例尺仍跨越 5 km，标签也保留 `5 km`。自动轴标题从 `Distance (km)`
 变为 `Distance (m)`；显式设置的 `x_label` 保留原文。
 
 ```rust
@@ -203,17 +206,17 @@ profile.render()
 500 m，Rust 可传 `Quantity::new(500., "m")?`，Python 可传 `Quantity(500, "m")`。
 Rust 也可从 `lichtung_plot::elements` 引入 `ScaleBarOptions`，调用
 `scale_bar_with(500., ScaleBarOptions::default().unit("m")?)`。两个 Rust 适配器
-的用法相同。对数轴上的比例尺只表示所在角落的局部区间。若区间穿过断轴缺口或
-放不下，可换一个角落或缩短距离。默认图不显示比例尺。
+规则相同。对数轴上的比例尺只表示所在角落的局部区间；若区间穿过断轴缺口或放不下，
+可换一个角落或缩短距离。默认不显示比例尺。
 
 #### 怎样读声压级
 
 参考声压是测量定义的一部分。空气测量常用 `dB re 20 µPa`，水下测量常用
-`dB re 1 µPa`。同一个 20 µPa 的均方根声压，用前者表示是 0 dB，用后者表示约为
-26.0206 dB，差值来自 `20 log₁₀(20 / 1)`。仅改变参考值无法推断两种介质之间的
+`dB re 1 µPa`。同一个 20 µPa 均方根声压，用前者表示是 0 dB，用后者约为
+26.0206 dB，差值来自 `20 log₁₀(20 / 1)`。仅改变参考值不能推断两种介质之间的
 声能传递。单写 `SPL` 仍需补充参考声压。
 
-| 测量 | 怎样选用明确的约定 |
+| 测量 | 怎样选用明确约定 |
 | --- | --- |
 | 信号电平 | `dBu_audio` 以 775 mV 有效值为参考，`dBu_field` 以 1 µV/m 为参考，`dBµW` 以 1 µW 为参考 |
 | 燃气计费 | `US_therm` 为 105.4804 MJ，`EC_therm` 为 105.506 MJ |
@@ -222,8 +225,8 @@ Rust 也可从 `lichtung_plot::elements` 引入 `ScaleBarOptions`，调用
 
 #### 相加独立信号源的功率
 
-0 dBm 表示 1 mW。两个独立信号源各为 0 dBm，把功率换到毫瓦后相加，
-得到 2 mW，约为 3.0103 dBm。画堆叠柱形图时，先把整列电平换成线性功率。
+0 dBm 表示 1 mW。两个独立信号源各为 0 dBm，把功率换到毫瓦后相加，得到 2 mW，
+约为 3.0103 dBm。画堆叠柱形图时，先把整列电平换成线性功率。
 
 ```rust
 use lichtung_plot::units::Quantity;
@@ -243,8 +246,7 @@ fn main() -> lichtung_plot::Result<()> {
 柱形图的基线也必须能换算：0 dBm 对应 1 mW，0 mW 则没有有限的 dBm 值。
 
 在 Q–Q 图里，可以把周期换成频率显示。两者互为倒数，原来的参考直线一般会变成曲线。
-下例隐藏参考线，按频率从小到大排列观测点。若需要在频率空间拟合直线，
-请先换算样本再作图。
+下例隐藏参考线，让观测点按频率顺序呈现。若要在频率空间拟合直线，请先换算样本再作图。
 
 ```python
 import lichtung_plot as lp
@@ -263,87 +265,89 @@ periods.save_with("frequency-qq.svg", "svg")
 ```
 
 <a id="axis-reference"></a>
-### 位置与格式选项
+### 刻度位置、日期与数值格式
 
-请区分科学坐标及域、刻度**位置**（`TickGeneration`）和数值**拼写**（`NumericFormat`）。
-设置范围不会选择格式，添加后缀也不会改变数据。精确的 `x_ticks`／`y_ticks` 是不可拆分
-且优先的来源，无论 setter 顺序如何；空标签也会保留刻度。生成数量上限不能截断精确
-列表。实际分类轴拒绝数值指令；Matrix 及 Heatmap 专用轴没有全局数值 X/Y setter。
-Matrix 可按原变量调用 `matrix_tick_format("rain_mm", format)`，
-Rust 通用入口为 `numeric_format(&format, NumericTarget::matrix_tick("rain_mm"))`，
-Python 为 `numeric_format(format, target="matrix_tick", variable="rain_mm")`。
-两个方向共用该格式，None 仅恢复该变量缺省呈现，显示标题和列顺序不改变原目标。
+#### 刻度位置与格式选择
 
-普通无锚连续轴自动定域时，先在数据两端留白，再选择刻度。默认定位器根据实际投影几何，
-使刻度中心与可见的垂直边框至少相距一根刻度线的长度加两条线的半宽。刻度标签和网格线
-共用同一份合格位置，显示范围保持原样。真实零基线、显式 `x_limits`／`y_limits` 及明确
-选择的刻度来源仍保留原语义，包括合法端点刻度。如果数值域只含相邻的两个可表示端点、
-不存在内部数值，则保留原端点退路。
+精确的 `x_ticks`／`y_ticks` 是不可拆分且优先的来源，无论 setter 顺序如何；空标签
+也会保留刻度而不显示文字。普通无锚连续轴自动定域时，先在数据两端留白，再选择刻度。
+默认定位器按实际投影几何，使刻度中心与可见的垂直边框至少相距一根刻度线的长度加
+两条线的半宽。刻度标签和网格线共用同一份合格位置，显示范围保持不变。真实零基线、
+显式 `x_limits`／`y_limits` 及明确选择的刻度来源保留原语义，包括合法端点刻度。
+如果数值域只含相邻的两个可表示端点、没有内部数值，则保留端点退路。生成数量上限
+不会截断精确刻度。
 
-### 位置来源
+实际分类轴拒绝数值指令；Matrix 和专用 Heatmap 轴没有全局数值 X／Y 设置。Matrix
+可按原变量调用 `matrix_tick_format("rain_mm", format)`，Rust 通用入口为
+`numeric_format(&format, NumericTarget::matrix_tick("rain_mm"))`，Python 为
+`numeric_format(format, target="matrix_tick", variable="rain_mm")`。两个方向共用
+该策略，`None` 只恢复该变量的默认格式；显示标题和列顺序不改变原目标。
+
+#### 刻度位置来源
 
 | `TickGeneration` 构造函数 | 含义 |
 | --- | --- |
-| `automatic()` | 将完整选择重置为基于测量的默认策略 |
-| `target(n)` | 约 n 个位置，允许漂亮步长偏差及变稀 |
-| `maximum(n)` | 限制域内完整生成列表的数量，包括端点 |
-| `additive(step)` | 首先尝试给定的正线性间距 |
+| `automatic()` | 把完整选择重置为基于测量的默认策略 |
+| `target(n)` | 约 n 个位置，允许漂亮步长偏差或变稀 |
+| `maximum(n)` | 限制域内完整生成列表的数量，包含端点 |
+| `additive(step)` | 首先尝试指定的正线性间距 |
 | `log10_decades(step)` | 首先尝试 Forest Log10 的整数指数间距 |
-| `exact_count(n, space)` | 精确 n 个包含端点的仿射位置，零表示空来源 |
+| `exact_count(n, space)` | 精确 n 个包含端点的仿射位置；零表示空来源 |
 | `interval(step, origin, space, requirement)` | 与原点对齐的固定或优先格点 |
-| `multiplicative(anchor, ratio, requirement)` | 两个方向均可的锚定几何格点 |
+| `multiplicative(anchor, ratio, requirement)` | 双向皆可的锚定几何格点 |
 | `function(callback)` | 根据最终实际视图产生可能失败的位置 |
 
-数量使用 `usize`，没有统一的 10,000 位置上限。Target／Maximum 必须为正。
-`maximum_count(Some(n))` 添加一个调用者明确指定的正上限，不替换来源；`None` 清除上限。
-上限不能小于 ExactCount。数量及参数提供只读查看，不暴露实现枚举。
+数量使用 `usize`，没有统一的 10,000 位置上限。Target 与 Maximum 必须为正。
+`maximum_count(Some(n))` 添加调用者明确指定的正上限而不替换来源；`None` 清除
+上限，且上限不能小于 ExactCount。数量与参数提供只读查看，不暴露实现枚举。
 
-ExactCount(1) 默认取 Lower；`.singleton(...)` 可选 Lower／Midpoint／Upper／Position。
-n≥2 时端点保持固定。[0,10] 上的 count 4 请求 [0,10/3,20/3,10]，每个仿射位置独立舍入
-一次。标签放不下时不会自行变稀。`TickSpace::Data` 使用原始单位，Scale 使用科学尺度
-坐标。Log10 [0.1,10] 的三个 Scale 位置对应指数 [-1,0,1]，不同于 Data 中点 5.05。
+ExactCount(1) 默认取 Lower；`.singleton(...)` 可选 Lower、Midpoint、Upper 或
+Position。n ≥ 2 时端点保持固定。[0, 10] 上的 count 4 请求
+[0, 10/3, 20/3, 10]，每个仿射位置独立舍入一次；标签放不下时不会自行变稀。
+`TickSpace::Data` 使用原始单位，Scale 使用科学尺度坐标。Log10 [0.1, 10] 的三个
+Scale 位置对应指数 [-1, 0, 1]，不同于 Data 中点 5.05。
 
-`interval(20,5,Data,Fixed)` 在 [5,95] 上给出 [5,25,45,65,85]。Fixed 保留完整来源，
-或者在真实的上限、适配、算术约束下失败；有效空列表保持为空。Preferred 可以尝试完整
-的更稀来源及其约定的最终候选。每个 origin+k×step 使用精确整数算术和一次 binary64
-舍入，包括端点舍入单元，而不是 epsilon 判断或 f64 下标。
+`interval(20, 5, Data, Fixed)` 在 [5, 95] 上给出 [5, 25, 45, 65, 85]。
+Fixed 保留完整来源，或在真实的上限、适配或算术约束下失败；有效空列表保持为空。
+Preferred 可尝试完整的更稀来源及其约定的最终候选。每个 origin + k × step 使用精确
+整数算术和一次 binary64 舍入，包括端点舍入单元，而不是 epsilon 判断或 f64 下标。
 
-乘法格点的锚和比率须为有限正数，且 ratio≠1。小于一的比率保留原方向，不转换成舍入
-后的倒数。每个成员使用原始锚及精确有符号下标，不递推前一个舍入值。即使超出物理
-f64 幂范围，Log10 操作数仍保留数学含义；回调收到带规范有符号十进制下标的
-`Multiplicative` 操作数。全负线性视图或幂之间的空隙可得到空来源；同时包含零和正值的
-视图具有趋零的无限尾部，因此拒绝。Preferred 尝试锚定的步幅子格点，最后取原格点
-中间成员，不凭空制造离开格点的中点。
+乘法格点的锚和比率须为有限正数，且 ratio ≠ 1。小于一的比率保留原方向，不转换成
+舍入后的倒数。每个成员使用原始锚及精确有符号下标，不递推前一个舍入值。即使超出
+物理 f64 幂范围，Log10 操作数仍保留数学含义；回调收到带规范有符号十进制下标的
+`Multiplicative` 操作数。全负线性视图或幂之间的空隙可以为空；同时包含零和正值的
+视图有趋零的无限尾部，因此拒绝。Preferred 尝试锚定步幅子格点，最后取原格点中间
+成员，不凭空制造离开格点的中点。
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/07_tick_generation.rs:example}}
 ```
 
-### 实际视图回调与分类标签
+#### 实际视图回调与分类标签
 
-TickContext 提供轴、最终域及来源、原始拥有者和实际 CSS 跨度。固有尺寸偏好不会调用
-定位函数。返回 Data 或显式类型化的 Log10Exponents；只有真正保留了原始范围时才会
-暴露它。普通视图处理按来源顺序保留窗口内无序及重复位置，并保留原下标。重合且相等
-的标签可共享可绘制单元；不兼容的绘制文本属于布局不适配，而不是新增唯一性规则。
-空输出保留图元、边框及标题。没有自动修复、回退定位器或隐式减量重试。
+`TickContext` 提供轴、最终域及来源、原始拥有者和实际 CSS 跨度。固有尺寸偏好不会
+调用定位函数。返回 Data 或显式类型化的 Log10Exponents；只有真正保留了原始范围时才
+暴露它。普通视图处理按来源顺序保留窗口内无序或重复的位置，并保留原下标。重合且
+相等的标签可共享可绘制单元；不兼容的绘制文本属于布局不适配，而不是新增唯一性规则。
+空输出保留图元、边框与标题。没有自动修复、回退定位器或隐式减量重试。
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/10_tick_functions.rs:example}}
 ```
 
 `CategoryLabelSelection::every(stride)` 只选择标签，不删除类别、图元、刻度或网格。
-偏移必须小于步长；`First`／`Last`／`Both`／`None` 端点策略将完整域端点并入集合且不重复。
-stride 为一即 All。x／y 独立，并使用显式、按值或分面局部的最终类别顺序。
+偏移必须小于步长；First、Last、Both 和 None 端点策略将完整域端点并入集合且不重复。
+步长为一即 All。x 与 y 的选择相互独立，并使用最终显式、按值或分面局部的类别顺序。
 未标标签的类别仍可能在注释或图例中需要文字。
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/09_category_labels.rs:example}}
 ```
 
-### 简明日期与时间刻度
+#### 简明日期与时间刻度
 
-用 `TimeTicks` 选位置，用 `TimeFormat` 写标签。下例只有两次观测，间隔中包含闰日。
-按日生成刻度时，中间的日期也会出现。`concise()` 把共同的年份 `2024` 单列为轴说明，
+用 `TimeTicks` 选位置，用 `TimeFormat` 写标签。下例只有两次观测，间隔包含闰日。
+按日生成刻度时中间日期也会出现，`concise()` 把共有年份 `2024` 单列为轴说明，
 四个标签依次为 `02-28`、`29`、`03-01`、`02`。
 
 ```rust
@@ -380,27 +384,27 @@ plot = lp.line(x=DateValues("day", days), y=[1.0, 4.0])
 plot.x_limits(*days).x_tick_generation(ticks).size(640, 360).save_with("days.svg", "svg")
 ```
 
-**怎样读标签。** 跨年、跨月或跨日后，第一个刻度会补出相应的年、月或日。
-例如跨年的月刻度可以是 `2024-11`、`12`、`2025-01`、`02`。坐标轴会为说明留出空间，
-导出时也会保留它。若希望年份写在首个刻度上（上例变为 `2024-02-28`），可用
-`TimeFormat::concise().show_context(false)` 或 `TimeFormat.concise(show_context=False)`。
+**怎样读标签。** 跨年、跨月或跨日后，第一个刻度会补出相应年、月或日。跨年的月刻度
+可以是 `2024-11`、`12`、`2025-01`、`02`。坐标轴为说明预留空间并在导出时
+保留。若希望年份写在首个刻度上（上例变为 `2024-02-28`），可用
+`TimeFormat::concise().show_context(false)` 或
+`TimeFormat.concise(show_context=False)`。
 
-**语言与显示时区。** 省略 `locale` 时使用固定的数字格式。改用
-`TimeFormat::concise().locale("fr")?` 或 `TimeFormat.concise(locale="fr")`，
-可看到 `28 févr.` 和 `1 mars`。`zh-CN` 等受支持的 BCP 47 标签使用内置公历数据；
-不支持的标签会报错，不读取系统 locale。所选字体需覆盖本地化后的文字。
+**语言与显示时区。** 省略 `locale` 时使用固定数字格式。改用
+`TimeFormat::concise().locale("fr")?` 或 `TimeFormat.concise(locale="fr")`
+可看到 `28 févr.` 和 `1 mars`。`zh-CN` 等受支持的 BCP 47 标签使用内置
+公历数据；不支持的标签报错，不读取系统区域设置。所选字体须覆盖本地化后的文字。
 
-对于 `TimeValues`，显示时区决定日历刻度如何对齐，也决定标签上的本地时间。
-在 `TimeTicks` 上，Rust 可用 `.zone(TimeZone::iana("America/New_York")?)?`，
-Python 可用 `zone=TimeZone.iana("America/New_York")`（`TimeZone` 来自 `data`）。
-省略时继承所有瞬间共同的显式来源时区；时区混用或缺失时用 UTC。
-日期轴和时长轴不接受时区覆盖。输入本地时间时会校验夏令时折叠和跳空，
-不接受无时区的日期时间。
+对于 `TimeValues`，显示时区决定日历刻度如何对齐，也决定本地标签。在
+`TimeTicks` 上，Rust 可用 `.zone(TimeZone::iana("America/New_York")?)?`，
+Python 可用 `zone=TimeZone.iana("America/New_York")`（`TimeZone` 来自
+`data`）。省略时继承所有瞬间共同的显式来源时区；混用或缺失时用 UTC。日期轴和
+时长轴不接受时区覆盖。输入本地时间须解析夏令时折叠和跳空；不接受无时区日期时间。
 
-**重复时间与跳空。** 日历刻度默认按 UTC 顺序保留重复时间的两次出现。
-例如纽约在 2024-11-03 回拨时，UTC 06:00–06:45 每 15 分钟有四个刻度，
-都落在第二个本地 01 点内。用 `TimeFormat.concise()` 可显示 UTC 偏移。
-如果排班只用较晚的一次，并要求遇到不存在的时刻时报错，可以写：
+**重复时间与跳空。** 日历刻度默认按 UTC 顺序保留重复时间的两次出现。例如纽约在
+2024-11-03 回拨时，UTC 06:00–06:45 每 15 分钟有四个刻度，都落在第二个本地 01 点内。
+用 `TimeFormat::concise()` 可显示 UTC 偏移。若排班只用较晚一次，并要求遇到不存在
+时刻时报错，可以写：
 
 ```python
 from lichtung_plot.coordinates import TimeTicks
@@ -411,7 +415,7 @@ ticks = TimeTicks.calendar("minute", step=15, zone=TimeZone.iana("America/New_Yo
 ```
 
 Rust 在日历策略上串接 `.ambiguous(CalendarAmbiguous::Later)?` 和
-`.nonexistent(CalendarNonexistent::Error)?`，两个枚举都从 `coordinates` 导入。
+`.nonexistent(CalendarNonexistent::Error)?`，两个枚举从 `coordinates` 导入。
 完整配方使用与 Python 相同的拼写：
 
 ```toml
@@ -419,109 +423,109 @@ Rust 在日历策略上串接 `.ambiguous(CalendarAmbiguous::Later)?` 和
 time_generation = { kind = "calendar", unit = "minute", step = 15, zone = "America/New_York", ambiguous = "later", nonexistent = "error" }
 ```
 
-`ambiguous` 可取 `both`（默认）、`earlier`、`later` 或 `error`，先选出现次序再按窗口裁剪。
-`nonexistent` 可取 `skip`（秒、分、时默认）、`next_valid`（日及更大单位默认）或 `error`。
-`next_valid` 取当天跳空结束后的首个有效时刻，即使午夜只跳过 15 分钟也能对齐。
-整日不存在时跳过该日，重合的刻度只计一次。要按 UTC 等间隔排列，请用 `elapsed`。
+`ambiguous` 可取 `both`（默认）、`earlier`、`later` 或 `error`，先选出现
+次序再按窗口裁剪。`nonexistent` 可取 `skip`（秒、分、时默认）、`next_valid`
+（日及更大单位默认）或 `error`。`next_valid` 取当天跳空结束后的首个有效时刻，
+即使午夜只跳过 15 分钟也能对齐。整日不存在时跳过该日，重合刻度只计一次。按 UTC
+等间隔排列请用 `elapsed`。
 
-**每周与每两周。** 默认从窗口下界所在周的周一起算。若希望平移窗口后仍在同一组
-隔周周日显示刻度，指定其中一个周日：`TimeTicks.calendar("week", step=2,
-week_anchor=date(2024, 1, 7))`。Rust 写法是
+**每周与每两周。** 默认从窗口下界所在周的周一起算。若希望平移窗口后仍在同一组隔周
+周日显示刻度，指定其中一个周日：
+`TimeTicks.calendar("week", step=2, week_anchor=date(2024, 1, 7))`。Rust 写法是
 `TimeTicks::calendar(CalendarUnit::Week).step(2)?.week_anchor(Date::new(2024, 1, 7)?)?`。
 周刻度配方可写 `week_anchor = "2024-01-07"`。刻度从该本地日期向前、向后排列，
 遇到时钟跳变仍按本地日期对齐。
 
-**精确位置。** 使用带类型的日期或瞬间，ndarray 和 Polars 折线图也一样。
-单凭整数不会推断时间轴。投影使用精确整数差。格式器读取 `automatic`、`calendar`、
-`elapsed` 或 `function` 生成的有序刻度，不移动指定位置。例如，回调若返回纽约
-2024-11-03 时钟回拨时相隔一小时的两个瞬间，标签会分别显示 `01:30-04:00` 和
-`01:30-05:00`。固定的亚秒间距用 `elapsed`；内置标签最多保留九位小数，
-相差一纳秒的瞬间也能区分。
+**精确位置。** 使用带类型的日期或瞬间，ndarray 和 Polars 折线图也一样；单凭整数
+不会推断时间轴。投影使用精确整数差。格式器读取 `automatic`、`calendar`、
+`elapsed` 或 `function` 生成的有序刻度，不移动指定位置。例如，回调返回纽约
+2024-11-03 回拨时钟相隔一小时的两个瞬间时，标签分别显示 `01:30-04:00` 和
+`01:30-05:00`。固定亚秒间距用 `elapsed`；内置标签最多保留九位小数，相差一纳秒
+的瞬间也能区分。
 
-**自定义格式。** `TimeGranularity` 的七种粒度是 `Year`、`Month`、`Day`、`Hour`、
-`Minute`、`Second` 和 `Subsecond`（Python 用对应的小写字符串）。按季度定位用月粒度，
-按周定位用日粒度。实际本地时间若有更细的字段，整组刻度会采用更高精度。
-只需用 strftime 风格的模式覆盖所需粒度：
+**自定义格式。** `TimeGranularity` 的七种粒度为 `Year`、`Month`、`Day`、
+`Hour`、`Minute`、`Second` 和 `Subsecond`（Python 用对应小写字符串）。
+按季度定位用月粒度，按周定位用日粒度。实际本地时间有更细字段时，整组刻度采用更高
+精度。只需用 strftime 风格模式覆盖所需粒度：
 
-- `formats` 控制普通标签，`zero_formats` 控制月初等边界标签。例如 Rust 可用
+- `formats` 控制普通标签，`zero_formats` 控制月初等边界标签。例如 Rust 用
   `.zero_formats([(TimeGranularity::Day, "%Y-%m-%d")])?`
-  （从 `formatting` 导入 `TimeGranularity`），Python 则给 `concise` 传入
+  （从 `formatting` 导入 `TimeGranularity`），Python 给 `concise` 传入
   `zero_formats={"day": "%Y-%m-%d"}`。
-- `context_formats` 用首个刻度生成整条替代说明。这里的空模式会关闭该粒度的说明。
-  自定义模式时，请保留读懂标签所需的字段。
+- `context_formats` 用首个刻度生成替代说明；这里的空模式会关闭该粒度的说明。
+  自定义模式时请保留读懂标签所需的字段。
 
-省略 `format` 仍使用自动标签。若每个刻度都要用同一模式，Rust 可用
-`TimeFormat::pattern("%Y-%m-%d")?`，Python 可用 `format="%Y-%m-%d"`。
-`x_ticks`／`y_ticks` 的手写标签逐字保留，不生成说明。`DurationValues` 时长轴请用
-自动标签或 `%H:%M:%S` 等时长模式；`concise` 只适用于日期或瞬间。
+省略 `format` 仍使用自动标签。若每个刻度都用同一模式，Rust 用
+`TimeFormat::pattern("%Y-%m-%d")?`，Python 用 `format="%Y-%m-%d"`。
+`x_ticks`／`y_ticks` 的手写标签逐字保留，不生成说明。`DurationValues` 时长轴
+请用自动标签或 `%H:%M:%S` 等时长模式；`concise` 只适用于日期或瞬间。
 
-### 数值策略参考
+#### 数值格式参考
 
-NumericFormat 支持 Decimal／Scientific／Engineering、有效数字 General，以及
+`NumericFormat` 支持 Decimal、Scientific、Engineering、有效数字 General，以及
 Decimal／Binary／Octal／HexLower／HexUpper 的 Integer。小数精度为 0..=20，
 有效数字为 1..=21，自适应上下界必须有序；十进制缩放范围为 -324..=324。
 格式化保留 binary64 的精确值：小数精度 20 下，`0.1` 显示为
-`0.10000000000000000555`。单独的百分号后缀只追加 `%`；十进制缩放或
-`NumericRate::Percent` 才显式提供数值因子。
+`0.10000000000000000555`。单独百分号后缀只追加 `%`；十进制缩放或
+`NumericRate::Percent` 才显式提供因子。
 
-`multiplier` 在十进制缩放和舍入之前精确应用有限有符号因子，不经过中间 f64 乘积。
-舍入可选默认 NearestEven、NearestAway、NearestTowardZero、TowardZero、AwayFromZero、
-Floor、Ceiling。NegativeZero 与 TrailingZeros 独立；删除小数尾零不影响整数尾零。
-Engineering 的指数为三的倍数，也包括 e0。
+`multiplier` 在十进制缩放和舍入前精确应用有限有符号因子，不经过中间 f64 乘积。
+舍入可选 NearestEven（默认）、NearestAway、NearestTowardZero、TowardZero、
+AwayFromZero、Floor、Ceiling。NegativeZero 与 TrailingZeros 独立；删除小数尾零
+不影响整数尾零。Engineering 指数为三的倍数，也包括 e0。
 
-固定的 d3-format 3.1.0 locale 包含 59 个具名 ID，也支持完整自定义 token／分组定义，
-不会推断宿主 locale。分组、会计符号、货币和比率后缀可显式组合；货币替换比率后缀，
-不取消因子。`NumericField` 宽度按 Unicode 标量计数，而不是 CSS 像素。
-非空字面前后缀不会被当作数值数字本地化。
+固定 d3-format 3.1.0 locale 包含 59 个具名 ID，也支持完整自定义 token 与分组定义，
+不会推断宿主 locale。分组、会计符号、货币与比率后缀可显式组合；货币替换比率后缀，
+不取消因子。`NumericField` 宽度按 Unicode 标量计数，不按 CSS 像素。非空字面前后缀
+不会被当作数值数字本地化。specifier 语法为
+`[[fill]align][sign][symbol][0][width][,][.precision][~][type]`，类型为
+f/e/g/r/s/%/p/d/b/o/x/X/n 或省略。示例有 `.3s`、`,.2f`、`.1%`、`#08X`
+和 Unicode 填充。省略类型使用去尾零 General／12 位有效数字；显式类型默认精度 6，
+整数精度为零。不合法组合会失败。
 
-specifier 语法为 `[[fill]align][sign][symbol][0][width][,][.precision][~][type]`，
-类型包括 f/e/g/r/s/%/p/d/b/o/x/X/n 或省略。示例有 `.3s`、`,.2f`、`.1%`、`#08X`
-和 Unicode 填充。省略类型使用去尾零 General／12 有效数字；显式类型默认精度 6，
-整数精度则为零。不合法组合会失败。
+SI 格式化支持 PerValue、WholeSet 与 Fixed 选择及舍入进位提升，并在 quecto／quetta
+饱和。十进制紧凑记法和自定义精确阈值／除数是独立选择。KeepThreshold 使用未舍入
+量级；PromoteOnRounding 冻结与顺序无关的全集合选择；Fixed 要求 KeepThreshold。
+因子可为有限精确除数、任意大小十次幂或 AutomaticDecimal。PerLabel／Shared 单位和
+唯一的实测说明槽避免重复因子；必要说明不能消失。
 
-SI 支持 PerValue／WholeSet／Fixed 选择及舍入进位提升，并在 quecto／quetta 饱和。
-十进制 compact 和自定义精确阈值／除数是独立选择。KeepThreshold 使用未舍入量级；
-PromoteOnRounding 冻结一个与顺序无关的全集合选择，Fixed 要求 KeepThreshold。
-公共因子可以是有限精确除数、任意大小的十次幂或 AutomaticDecimal。PerLabel／Shared
-单位及唯一的经测量说明槽避免重复因子，必要说明不能悄悄消失。
+`value_function` 单独替换标签，`set_function` 为完整有序语义集合及其公共说明返回
+`NumericLabels`。惰性内置助手保留自适应精度、locale 和因子，不递归调用回调。
+返回的最终文字不再舍入或本地化。上下文区分固有尺寸探测与实际集合、原始身份、拥有者
+和域。clone 共享回调身份；独立构造的回调即使返回相同文字，也不自动具有 Shared
+兼容性。`builtin()` 只移除回调，不重置其他选项。
 
-`value_function` 单独替换标签；`set_function` 为完整有序语义集合及其公共说明返回
-NumericLabels。惰性的内置助手保留自适应精度、locale 和因子，不递归调用回调。
-返回的最终文字不再舍入或本地化。上下文区分固有尺寸探测与实际集合、原始身份、
-拥有者和域。clone 共享回调身份；独立构造的回调即使返回相同文字，也不自动具有
-Shared 兼容性。`builtin()` 只移除回调，不重置其他选项。
+回调在每次终端渲染中按顺序对每个实际到达的上下文执行一次，不依赖可选布局复用。
+不同候选可产生不同集合。精确刻度和空拥有者抑制回调；异常与基数错误向外传播。冻结
+`Output` 的后续发布不会再次执行回调。
 
-回调在每次终端渲染中按顺序串行执行，对每个实际到达的上下文只执行一次，不依赖
-可选布局缓存。不同候选可产生不同集合。精确刻度和空拥有者抑制回调；异常及基数错误
-向外传播。冻结 Output 的后续发布不会再次执行回调。
-
-消费者包括生成数值轴、Heatmap／Beeswarm 色标、Heatmap 有限活动单元、Coefficient
-可用的仅点估计标签、窗口内 Waterfall 合计、点／线／填充透明度数值图例、Matrix 按原变量键
-配置的刻度（`matrix_tick(key)`）、次轴／浮动轴主次刻度、点大小与线宽图例，以及多分量色键
-的各独立分量轴（`owner=scale_ref.component(i)`）。
-例如 Python 的 `point_alpha_label_format(f)` 或
-`numeric_format(f, target="point_alpha_label")` 改变原量示例和阈值边界的文字。
+消费者包括生成的数值轴、Heatmap 与 Beeswarm 色标、有限的 Heatmap 活动单元、
+Coefficient 可用的仅点估计标签、窗口内的 Waterfall 合计、点／线／填充透明度数值
+图例、Matrix 按原变量键配置的刻度（`matrix_tick(key)`）、次轴与浮动轴主次刻度、
+点大小与线宽图例，以及多分量色键的各独立分量轴（`owner=scale_ref.component(i)`）。
+例如，Python 的 `point_alpha_label_format(f)` 或
+`numeric_format(f, target="point_alpha_label")` 改变原量示例与阈值边界的文字。
 Rust 使用 `point_alpha_label_format(f)` 或
-`numeric_format(&f, NumericTarget::POINT_ALPHA_LABEL)?`。None 撤销格式覆盖，
-隐藏图例则保留格式供之后使用。
+`numeric_format(&f, NumericTarget::POINT_ALPHA_LABEL)?`。传 None 可撤销格式覆盖；
+隐藏图例则保留策略供之后使用。
 
-连续轴支持非线性 `AxisScale`（`linear`、`log`、`symlog`、`asinh`、`logit`
-及不可移植 `function`）、视觉反转、带轴脊斜杠的开区间 `AxisInterval` 断轴、`MinorTicks`、
-`Aspect` 纵横比、无限参考线／参考带（`GuideSpec::line`／`x_band`／`y_band`，区分 `data`
-与 `projected` 空间）、换算型与独立型 `SecondaryAxis`、自定义二维 `Coordinates`、叠加
+连续轴支持非线性 `AxisScale`（`linear`、`log`、`symlog`、`asinh`、
+`logit` 及不可移植 `function`）、视觉反转、带轴脊斜杠的开区间
+`AxisInterval` 断轴、`MinorTicks`、`Aspect` 纵横比、无限参考线与参考带
+（`GuideSpec::line`、`x_band`、`y_band`，区分 `data` 与 `projected`
+空间）、换算型与独立型 `SecondaryAxis`、自定义二维 `Coordinates`、叠加
 `CoordinateGrid` 以及 `FloatingAxis`。
 
-轴的 `log` 和 `symlog` 底数须有限且大于 1。要按降序显示 2 的幂，Rust 使用
-`.x_scale(AxisScale::log(2.0)?).x_reversed(true)`，Python 使用
-`.x_scale(AxisScale.log(2.0)).x_reversed(True)`。轴限和刻度值仍按升序提供。
+轴的 `log` 与 `symlog` 底数须为有限且大于 1。要按降序显示 2 的幂，Rust 用
+`.x_scale(AxisScale::log(2.0)?).x_reversed(true)`，Python 用
+`.x_scale(AxisScale.log(2.0)).x_reversed(True)`；轴限和刻度值仍按升序提供。
 `symlog` 轴的线性段在 `linthresh` 处达到 `linscale / (1 - 1/base)`。
 
-自适应精度对完整语义集合统一确定，
-不是为每个标签适配尺寸而单独选择。生成轴遇到文本碰撞可尝试另一完整来源，固定
-数值标签则可以重复。Forest Log10 格式化认证的数学幂，而不是舍入过的物理 f64 幂。
-Shared 图例要求完整策略相等，并对合并域统一格式化；仅共享域的范围组（默认
-`mode="domain"`／`RangeShare::Domain`）不强制刻度一致，`mode="ticks"`／
-`RangeShare::Ticks` 另共享刻度位置与格式。
+自适应精度对完整语义集合统一确定，不是为每个标签适配尺寸而单独选择。生成轴遇到
+文本碰撞可尝试另一完整来源，固定数值标签则可以重复。Forest Log10 格式化认证的
+数学幂，而不是舍入过的物理 f64 幂。Shared 图例要求完整策略相等，并对合并域统一
+格式化；仅共享域的范围组（默认 `mode="domain"`／`RangeShare::Domain`）不强制
+刻度一致，`mode="ticks"`／`RangeShare::Ticks` 另共享刻度位置与格式。
 
-参见[数值策略讲解](#numeric-policies)及
+参见[数值策略讲解](#numeric-policies)与
 [NumericFormat API](https://docs.rs/lichtung-plot/latest/lichtung_plot/struct.NumericFormat.html)。
