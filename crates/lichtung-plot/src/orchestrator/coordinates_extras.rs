@@ -1119,7 +1119,7 @@ impl CoordinateExtrasSnapshot {
         }
         // 5. Channel guides (host Primary + visible matching Scientific & Authored overlays),
         // offset only by *visible* right axes and wrapped across columns when vertical space is tight.
-        let clamp_from = snap.texts.len();
+        let first_guide = snap.texts.len();
         if has_guides {
             let cursor = emit_channel_guides(
                 source,
@@ -1135,16 +1135,10 @@ impl CoordinateExtrasSnapshot {
                 binding,
                 &mut snap,
             )?;
-            for (index, txt) in snap.texts.iter_mut().enumerate().skip(clamp_from) {
-                if cursor.measured_texts.binary_search(&index).is_ok() {
-                    reserve(std::slice::from_ref(txt))?;
-                } else {
-                    clamp_placed_text(txt, safe_root);
-                }
-            }
+            reserve(&snap.texts[first_guide..])?;
             // A taller block can move its marks below the original band
             // or move subsequent blocks into another column.
-            if !cursor.measured_texts.is_empty() {
+            if cursor.placed_in_col {
                 extra.bottom = extra
                     .bottom
                     .max(body.y0 - cursor.lowest.min(cursor.cursor_y));
@@ -3423,12 +3417,18 @@ struct GuideColumnCursor {
     cursor_y: f64,
     placed_in_col: bool,
     root_width: f64,
-    measured_texts: Vec<usize>,
+    first_unmeasured: usize,
     lowest: f64,
 }
 
 impl GuideColumnCursor {
-    fn new(origin_x: f64, panel_y0: f64, panel_y1: f64, root_width: f64) -> Self {
+    fn new(
+        origin_x: f64,
+        panel_y0: f64,
+        panel_y1: f64,
+        root_width: f64,
+        first_unmeasured: usize,
+    ) -> Self {
         Self {
             origin_x,
             panel_y0,
@@ -3437,12 +3437,26 @@ impl GuideColumnCursor {
             cursor_y: panel_y1 - 8.0,
             placed_in_col: false,
             root_width,
-            measured_texts: Vec::new(),
+            first_unmeasured,
             lowest: panel_y1,
         }
     }
 
-    fn reserve(&mut self, height: f64) -> f64 {
+    // Account for actual placed ink before advancing to the next column.
+    // Titles, keys, numbers and explanations share the same column origin.
+    fn measure_pending(&mut self, snap: &CoordinateExtrasSnapshot) -> Result<()> {
+        for text in &snap.texts[self.first_unmeasured..] {
+            let ink = crate::layout::text::placement::footprint(text.placement, &text.plan)?;
+            self.col_width = self
+                .col_width
+                .max(ink.x1 - self.origin_x + CHANNEL_GUIDE_INSET);
+        }
+        self.first_unmeasured = snap.texts.len();
+        Ok(())
+    }
+
+    fn reserve(&mut self, height: f64, snap: &CoordinateExtrasSnapshot) -> Result<f64> {
+        self.measure_pending(snap)?;
         self.lowest = self.lowest.min(self.cursor_y);
         if self.placed_in_col && self.cursor_y - height < self.panel_y0 + 2.0 {
             self.origin_x += self.col_width;
@@ -3450,7 +3464,7 @@ impl GuideColumnCursor {
             self.cursor_y = self.panel_y1 - 8.0;
         }
         self.placed_in_col = true;
-        self.origin_x
+        Ok(self.origin_x)
     }
 }
 
@@ -3525,7 +3539,8 @@ fn emit_channel_guides(
     let root_height = root_box.height();
     let (_x0, x1, y0, y1) = projection.pixel_box();
     let origin_x = x1 + right_secondary_width + CHANNEL_GUIDE_INSET;
-    let mut layout_cursor = GuideColumnCursor::new(origin_x, y0, y1, root_box.width());
+    let mut layout_cursor =
+        GuideColumnCursor::new(origin_x, y0, y1, root_box.width(), snap.texts.len());
     let mut seen_full: Vec<EmittedFullGuide> = Vec::new();
 
     if host.payload.primary_present
@@ -3651,6 +3666,7 @@ fn emit_channel_guides(
             }
         }
     }
+    layout_cursor.measure_pending(snap)?;
     Ok(layout_cursor)
 }
 
@@ -4491,7 +4507,7 @@ fn emit_categorical_color_block(
         reason = "bounded categorical legend count"
     )]
     let est_h = 24.0 + (order.len() as f64) * 13.0;
-    let base_x = layout_cursor.reserve(est_h);
+    let base_x = layout_cursor.reserve(est_h, snap)?;
     let cursor_y = &mut layout_cursor.cursor_y;
     if !title_text.is_empty() {
         if let Some(placed) = plan_label(
@@ -4633,7 +4649,7 @@ fn emit_component_color_block(
         height += member.height;
         numbers.push(member);
     }
-    let base_x = layout_cursor.reserve(height);
+    let base_x = layout_cursor.reserve(height, snap)?;
     let cursor_y = layout_cursor.cursor_y;
     if scale.arity() == 2 {
         let is_circle = scale.get_shape() == Some(crate::scales::TableShape::Circle);

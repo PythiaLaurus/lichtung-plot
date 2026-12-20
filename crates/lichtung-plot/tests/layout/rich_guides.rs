@@ -176,6 +176,24 @@ fn scale_title_requires_the_emitting_panel_even_with_a_named_reference() -> Resu
             ScaleChannel::PointSize,
         ))
     };
+    // A literal automatic name must reserve its full width just like the
+    // math title above, rather than being shifted back over the data.
+    let literal = scatter()
+        .point_size(
+            NumericValues::new("Received power (dBm)", [1., 2., 3., 4.]),
+            SizeScale::area(2., 5.)?,
+        )
+        .size(520, 360)
+        .render()?;
+    let data = literal
+        .layout_report()?
+        .rect(&lichtung_plot::layout::RectRef::plot_area(PanelPath::root()))?;
+    let label = literal
+        .text_metrics(title(PanelPath::root()))?
+        .page_logical_bounds()
+        .unwrap();
+    assert!(label.left() > data.left() + data.width());
+    assert!(label.left() + label.width() <= 520.0);
     let area = title(PanelPath::root().panel_named("points"));
     let left = PanelPath::root().panel(0, 0);
     let right = PanelPath::root().panel(0, 1);

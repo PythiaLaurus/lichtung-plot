@@ -795,6 +795,10 @@ an alias key nor proof that two entries are the same. Shared entries require
 compatible identities, displayed declarations and symbol keys. A numeric
 channel title is measured separately from the scale's representative values;
 only the visible title contributes its own font requirements and spacing.
+Measure every channel guide column from its placed titles, labels and
+explanations, including single-line literals and unit-derived names. Reserve
+the resulting extent in panel feedback before wrapping to another column.
+Never slide individual labels back across a key or onto the data to fit the page.
 
 Canvas headers and row titles carry complete Text through font preparation,
 intrinsics, spanning requirements and frozen placement. Column/row header bands
