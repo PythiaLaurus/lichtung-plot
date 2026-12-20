@@ -537,8 +537,15 @@ impl<'a> Sources<'a> {
             locator_seed(view.positions_only, projection, side, theme)?
         };
 
-        let corners = if generation.is_automatic() {
-            corners::CornerSpan::new(projection, side, corner_frame, theme.axes.get_ticks())?
+        let corners = if generation.uses_corner_clearance() {
+            corners::CornerSpan::new(
+                projection,
+                side,
+                view.range,
+                view.projected_log(),
+                corner_frame,
+                theme.axes.get_ticks(),
+            )?
         } else {
             None
         };

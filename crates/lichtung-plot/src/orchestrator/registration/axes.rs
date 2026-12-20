@@ -692,15 +692,15 @@ impl<'a> BaseAxisRef<'a> {
 }
 
 impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
-    /// A shared automatic domain still owns its local locator. Configured
-    /// windows and truly anchored axes retain their complete endpoint sources.
+    /// Unanchored continuous numeric axes respect visible frame corner
+    /// clearance even when explicit limits are set. Truly anchored baselines
+    /// and categorical axes retain their complete endpoint sources.
     pub(crate) fn automatic_tick_frame(
         self,
         frame: Option<&crate::theme::FrameTheme>,
     ) -> Option<&crate::theme::FrameTheme> {
         frame.filter(|_| {
-            self.domain.provenance != RangeProvenance::Configured
-                && self.base.raw_window().is_none()
+            !matches!(self.base.witness().space, AxisSpace::Categorical)
                 && !matches!(
                     self.base.source.range_policy,
                     RangePolicy::AnchoredZero | RangePolicy::CategorySlots

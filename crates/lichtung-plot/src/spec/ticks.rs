@@ -217,6 +217,11 @@ impl TickGeneration {
         matches!(self.primary, Primary::Automatic) && self.maximum.is_none()
     }
 
+    /// Whether this locator respects visible frame corner clearance on unanchored axes.
+    pub(crate) const fn uses_corner_clearance(&self) -> bool {
+        matches!(self.primary, Primary::Automatic | Primary::Target(_))
+    }
+
     /// Prefer a finite strictly positive additive step on a linear numeric axis.
     pub fn additive(step: f64) -> Result<Self> {
         if !step.is_finite() || step <= 0.0 {

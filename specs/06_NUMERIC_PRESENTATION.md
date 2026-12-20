@@ -825,16 +825,17 @@ range broadening retains its separate seed5 and 5% margin grammar; real zero
 baselines and explicit windows retain their semantics. None of these range
 policies is a generated-count control.
 
-The complete default locator on an unanchored automatic continuous domain
-(including a parent-shared automatic domain) admits ticks only within the
-actual axis's geometric corner clearance. At each end with a visible
-perpendicular frame side and visible tick stroke, the tick center must be at
-least one tick length plus half the frame stroke width and half the tick
-stroke width from that frame side. Round the complete required distance up to
-CSS quanta; use the same projected, nearest-even quantum position as the
-eventual tick. Only a present perpendicular side imposes this restriction;
-an absent or fully transparent frame/tick does not. Matrix uses its actual
-cell frame. The display domain and mark coordinates remain unchanged.
+Automatic and Target locators on an unanchored continuous numeric axis
+(including parent-shared domains, explicit limits, and configurations with an
+explicit maximum cap) admit ticks only within the actual axis's geometric
+corner clearance. At each end with a visible perpendicular frame side and
+visible tick stroke, the tick center must be at least one tick length plus half
+the frame stroke width and half the tick stroke width from that frame side.
+Round the complete required distance up to CSS quanta; use the same projected,
+nearest-even quantum position as the eventual tick. Only a present perpendicular
+side imposes this restriction; an absent or fully transparent frame/tick does
+not. Matrix uses its actual cell frame. The display domain, explicit windows,
+and mark projections remain unchanged.
 
 On transformed continuous axes the scale's default locator supplies candidates
 in the original data domain. Preserve the raw and scaled limits separately.
@@ -843,17 +844,18 @@ the corresponding scientific operands and any original callback indices.
 Break endpoints remain eligible. Corner distances use the actual transformed
 and segmented projection, including reversal.
 
-For each ordinary automatic source, retain every eligible position before
-numeric operands, formatting, label measurement, or grid construction. The
-step candidates still depend on the display span. A source with no eligible
-positions locally misses; the terminal singleton first tries the original
-domain midpoint, then the center of the eligible physical interval rounded to
-a representable, actually eligible position. An impossible corner/label fit
-is a contextual fit failure. Adjacent binary64 endpoints without a
-representable interior retain their existing endpoint source. Configured
-windows, real anchored baselines, every nondefault locator or explicit cap,
-and categorical/exact ticks retain their original membership rules, including
-legal endpoint ticks.
+For each eligible automatic or target source, retain every corner-eligible
+position before numeric operands, formatting, label measurement, or grid
+construction, without exceeding any configured maximum cap. The step candidates
+still depend on the display span. A source with no eligible positions locally
+misses; the terminal singleton first tries the original domain midpoint, then
+the center of the eligible physical interval rounded to a representable,
+actually eligible position. An impossible corner/label fit is a contextual fit
+failure. Adjacent binary64 endpoints without a representable interior retain
+their existing endpoint source. Real anchored baselines, exact ticks,
+ExactCount/singleton, explicit interval/multiplicative lattices, position
+callbacks, calendar/temporal locators, and categorical axes retain their
+original membership rules, including legal endpoint ticks.
 
 Forest Automatic intersects integral sources with[-323,308]. With>=2 integrals,
 try full list first, then evenly indexed subsets in descending size up to measured

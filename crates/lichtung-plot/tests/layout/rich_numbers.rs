@@ -362,18 +362,18 @@ fn log_locator_formats_only_visible_raw_decades() -> Result<()> {
                         other => panic!("unexpected log operand {other:?}"),
                     })
                     .collect::<Vec<_>>();
-                assert_eq!(powers, [0., 1., 3., 4.]);
+                assert_eq!(powers, [1., 3.]);
             }
             ctx.format_builtin()
         }))
         .size(990, 630)
         .render()?;
     assert!(out
-        .text_metrics(TextTarget::tick_label(AxisRef::X, 3))?
+        .text_metrics(TextTarget::tick_label(AxisRef::X, 1))?
         .visible_bounds()
         .is_some());
     assert!(out
-        .text_metrics(TextTarget::tick_label(AxisRef::X, 4))
+        .text_metrics(TextTarget::tick_label(AxisRef::X, 2))
         .is_err());
     Ok(())
 }

@@ -1448,15 +1448,19 @@ impl AxisMapping<'_> {
         Ok(self.scaled_key(self.scale.forward(value)?))
     }
 
+    // Invert a data-directed fraction in scaled space for automatic singleton fallback.
+    pub(super) fn scaled_at_offset(self, offset: usize, span: usize) -> crate::Result<Option<f64>> {
+        if let Some(map) = self.map {
+            return Ok(map.unproject_fraction(offset as f64 / span as f64));
+        }
+        crate::numeric::binary::affine(self.scaled_range.0, self.scaled_range.1, offset, span)
+            .map(Some)
+    }
+
     // Invert a data-directed fraction for the automatic singleton fallback.
     pub(super) fn at_offset(self, offset: usize, span: usize) -> crate::Result<Option<f64>> {
-        let scaled = if let Some(map) = self.map {
-            let Some(scaled) = map.unproject_fraction(offset as f64 / span as f64) else {
-                return Ok(None);
-            };
-            scaled
-        } else {
-            crate::numeric::binary::affine(self.scaled_range.0, self.scaled_range.1, offset, span)?
+        let Some(scaled) = self.scaled_at_offset(offset, span)? else {
+            return Ok(None);
         };
         self.scale.inverse(scaled).map(Some)
     }
