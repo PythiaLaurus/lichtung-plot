@@ -1,45 +1,40 @@
 <a id="build-docs"></a>
-## 构建指南与图库
+## 运行完整示例
 
 [English](../en/index.html#build-docs)
 
-[图库](#gallery)运行公开示例并展示真实产物，不维护另一套绘图实现，也不复用旧图。
-缩略图直接跳到本页十二个科学绘图讲解，涵盖[全部 25 个图族](#families)。
-[数值策略](#numeric-policies)、[文本布局](#text-layout)、[ndarray](#ndarray)、
-[Polars](#polars)及四个 [Python 示例](#python)组成八个技术参考，共二十个可执行程序。
-图库展示轮廓 SVG。部分示例还提供可选择文字的 SVG 或 PNG 预览，
-这些文件都来自同一次渲染。
+每篇讲解都链接完整源码，并给出运行命令。示例不会下载数据或字体。
 
-每张展示图都有明确的变量、单位或参照，采用统一的示例局部主题及可读的画幅比例。
-合成数据和给定的示意区间均明确标注。应同时检查原尺寸图和图库尺度下的图像；编译
-成功、SVG 有效不代表视觉质量合格，不得为了缩略图好看而裁掉标签或数据。
+### Rust 示例
 
-### 本地构建
+在仓库根目录运行 Rust 示例。首次使用时缓存锁定版本的依赖：
 
-使用已预装的官方 `mdbook` 0.5.4 CLI、Rust 工具链与缓存依赖。Python 参考还要求环境中
-已安装匹配的 wheel。`four_inputs.py` 还需要 NumPy、pandas 和[安装](#installation)
-中指定版本的 Polars 及其运行库。用显式绝对路径选定该环境的
-解释器，再从工作区根目录运行：
+```sh
+cargo fetch --locked
+cargo run --locked --offline -p lichtung-plot --example 01_quick_start
+```
+
+请选择示例所属的包：核心图库使用 `lichtung-plot`，`strided_heatmap` 使用
+`lichtung-plot-ndarray`，`grouped_observations` 使用 `lichtung-plot-polars`。
+所有示例都无需参数，默认将输出文件写入当前工作目录。追加 `-- <directory>`
+可写入其他目录；目录不存在时会创建，相对路径以当前工作目录为基准。
+
+### Python 示例
+
+Python 示例需要已安装与当前版本匹配的 `lichtung-plot` 包。四条输入路线示例还需要
+NumPy、pandas 及[安装](#installation)一节列出的 Polars 包；其他示例只需要标准库
+和本包。请选择安装了该包的环境中的解释器，并从仓库根目录运行：
 
 ```sh
 export LICHTUNG_PYTHON=/absolute/path/to/environment/bin/python
-just book-check
-just book
+"$LICHTUNG_PYTHON" -I -B bindings/python/examples/scientific_composition.py
 ```
 
-`just book-check` 检查两套内容的教程锚点、图像到代码的链接、语言跳转及语义源码引用，
-不渲染。`just book` 将二十个图库程序各运行一次，写入全新隔离目录，两语言共享这些
-产物，再组装两套单页指南并调用官方 `mdbook build`。
-站点入口为 `target/book/site/index.html`，直接展示共用的
-真实图库，并等权链接到两种语言的讲解。Rust 组装辅助工具位于 `docs/book-helper/`。
-辅助工具不会安装 mdBook、Python、wheel、数据提供库或字体。Python 示例使用选定环境中
-已安装的包，不拿源码目录中的包替代该安装。
+运行 `four_inputs.py` 时，把脚本路径换成
+`bindings/python/examples/four_inputs.py`。不传参数时，示例会把 SVG、可选择文字
+SVG 和 PNG 预览写入当前工作目录；可传入一个可选目录参数重定向输出，目录不存在时
+会创建。
 
-`just gallery` 是只执行和组装、不构建 HTML 的替代入口。不要先运行它准备图片再运行
-`just book`：后者已经执行全新的图库生成流程，串联两条命令会把清单渲染两遍。
-
-生成页面、图片及暂存源码均位于 `target/book/`，只维护指南片段、目录清单和可执行示例。
-每次生成会在新工作目录记录操作系统、架构、编译器、锁文件和字体策略；绘图器不暴露
-精确解析到的字体文件。请使用已说明、预先安装的字体，不将生成结果视为跨环境字节基准。
-产物缺失时构建必须失败，不能回退到旧图；活动站点不得保留过期的章节／案例 HTML。
-机械检查证明的是结构及源码对应关系，不证明文字语义等价。
+Rust 与 Python 示例都使用已安装的系统字体。渲染前请安装能覆盖文字所需字形的字体；
+绘图器不会下载字体。可用 `lichtung-plot fonts list` 查看命令可见的字体。构建 HTML
+指南站点的开发说明位于仓库的 `docs/README.md`。

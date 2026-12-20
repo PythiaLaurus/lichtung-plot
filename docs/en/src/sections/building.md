@@ -1,56 +1,48 @@
 <a id="build-docs"></a>
-## Building the guide and gallery
+## Running the complete examples
 
 [简体中文](../zh-CN/index.html#build-docs)
 
-The [gallery](#gallery) runs public examples and displays their real outputs, not
-another plotting implementation or reused stale images. Thumbnails jump straight
-to twelve scientific walkthroughs covering [all 25 families](#families).
-[Numeric policies](#numeric-policies), [text layout](#text-layout), [ndarray](#ndarray),
-[Polars](#polars) and the four [Python examples](#python) are eight technical
-references, making twenty executables. The gallery displays outlined SVG.
-Where available, selectable-text SVG and PNG previews come from the same render.
+Each walkthrough links to its complete source and lists the command that runs
+it. The examples do not download data or fonts.
 
-Each showcase has meaningful variables, units or an explicit reference, with a
-common example-local theme and readable figure proportions. Synthetic data and
-supplied illustrative intervals are identified as such. Inspect the actual figures
-at full size and gallery scale; successful compilation and valid SVG alone do not
-establish visual quality. Never crop away labels or data to improve a thumbnail.
+### Rust examples
 
-### Build locally
+Run Rust examples from the workspace root. Cache the locked dependencies once:
 
-Use the preinstalled official `mdbook` 0.5.4 CLI, the Rust toolchain and cached
-dependencies. The Python references additionally need an environment with the
-matching wheel installed. The `four_inputs.py` example also needs NumPy,
-pandas and the Polars packages listed under [installation](#installation).
-Select its interpreter with an explicit absolute path, then run from the workspace root:
+```sh
+cargo fetch --locked
+cargo run --locked --offline -p lichtung-plot --example 01_quick_start
+```
+
+Use the package that owns the example: `lichtung-plot` for the core gallery,
+`lichtung-plot-ndarray` for `strided_heatmap`, and `lichtung-plot-polars`
+for `grouped_observations`. Every example runs without arguments and writes its
+output files to the current working directory. Append `-- <directory>` to put
+them in another directory; that directory is created if missing, and relative
+paths are resolved from the working directory.
+
+### Python examples
+
+The Python examples need an installed `lichtung-plot` package matching this
+version. The four-input example also needs NumPy, pandas and the Polars packages
+listed under [installation](#installation); the other examples need only the
+standard library and the package. Select the interpreter of the environment
+where the package is installed and run from the workspace root:
 
 ```sh
 export LICHTUNG_PYTHON=/absolute/path/to/environment/bin/python
-just book-check
-just book
+"$LICHTUNG_PYTHON" -I -B bindings/python/examples/scientific_composition.py
 ```
 
-`just book-check` checks both editions' tutorial anchors, image-to-code links,
-peer navigation and semantic source includes without rendering. `just book` runs
-each of the twenty gallery programs once into fresh isolated directories, shares
-those artifacts between the two single-page guides, then calls official
-`mdbook build`. The finished site is
-`target/book/site/index.html`, opening on a shared visual gallery with equal links
-to both language walkthroughs. The Rust assembly helper lives in `docs/book-helper/`.
-The helper does not install mdBook, Python, wheels, data providers or fonts.
-Python examples run with the selected installed interpreter, not a source-tree
-package substituted for that installation.
+To run `four_inputs.py` instead, replace the script path with
+`bindings/python/examples/four_inputs.py`. With no argument, an example writes
+its SVG, selectable-text SVG and PNG preview to the working directory; one
+optional directory argument redirects them. The directory is created if
+missing.
 
-`just gallery` is an alternative that executes and assembles without building HTML.
-Do not run it before `just book` to prepare images: `just book` already performs
-that fresh execution, so chaining them would render the catalog twice.
-
-Generated pages/images and staging sources stay under `target/book/`; only source
-guide fragments, catalog and executable examples are maintained. Generation records OS,
-architecture, compiler, lockfile and font policy in its fresh work directory; exact
-resolved font files are not exposed by the renderer. Use documented preinstalled
-fonts, and do not interpret generated output as a cross-environment byte baseline.
-Missing artifacts fail the build rather than falling back to old images; the
-active site must not retain stale chapter/case HTML.
-Mechanical checks prove structure/source correspondence, not equivalent prose meaning.
+Rust examples draw with installed system fonts, and Python examples use the
+same font stack. Install a font that covers your text before rendering; the
+renderer never downloads fonts. To check which fonts are available to the
+command, run `lichtung-plot fonts list`. Developer instructions for building
+the HTML guide site live in the repository's `docs/README.md`.
