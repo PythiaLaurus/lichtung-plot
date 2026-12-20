@@ -182,6 +182,7 @@ fn full_recipe_keeps_definitions_and_authored_tick_references() -> Result<()> {
 #[test]
 fn mixed_fields_convert_by_source_slot_after_selection() -> Result<()> {
     use lichtung_plot::{
+        coordinates::{AxisInterval, TickGeneration, TickRequirement, TickSpace},
         data::{DataSourceInfo, RawKey},
         units::Unit,
     };
@@ -198,7 +199,6 @@ fn mixed_fields_convert_by_source_slot_after_selection() -> Result<()> {
     assert_eq!(reordered.source_slot(4), Some(3));
     assert_eq!(columns.get(0), Some(Some(10.)));
     assert!(columns.clone().unit("cm").is_err());
-    use lichtung_plot::coordinates::{AxisInterval, TickGeneration, TickRequirement, TickSpace};
     let plot = Plot::line(
         NumericValues::new("sample", [0., 1., 3.]),
         columns.select(&[0, 1, 3])?,
@@ -215,10 +215,7 @@ fn mixed_fields_convert_by_source_slot_after_selection() -> Result<()> {
             TickRequirement::Preferred,
         )?),
     ] {
-        let error = ambiguous
-            .render()
-            .err()
-            .expect("missing physical reference");
+        let error = ambiguous.render().expect_err("missing physical reference");
         assert!(error.to_string().contains("ambiguous physical"), "{error}");
     }
     let concrete = plot
