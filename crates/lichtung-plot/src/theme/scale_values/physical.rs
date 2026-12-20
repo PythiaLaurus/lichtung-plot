@@ -23,6 +23,7 @@ impl ContinuousColorScale {
                 "color domain quantities conflict with the scale reference",
             ));
         }
+        self.reference_relation = None;
         self.reference = Some(unit);
         Ok(self)
     }
@@ -54,6 +55,7 @@ impl ContinuousColorScale {
         target: &Unit,
         relation: Option<Equivalency>,
     ) -> Result<()> {
+        let relation = self.reference_relation.take().or(relation);
         let from = self.reference.take();
         let from = from.as_ref().unwrap_or(source);
         if from.same_representation(target) {

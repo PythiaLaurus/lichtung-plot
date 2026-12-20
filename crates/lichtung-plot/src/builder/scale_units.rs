@@ -193,6 +193,39 @@ impl PlotDescription {
         }
     }
 
+    // A domain authored in a former display unit may need its own
+    // conversion back to the source. It never authorizes a data conversion.
+    fn domain_relation(&self, key: &ScaleRef) -> Option<Equivalency> {
+        match self.layer_content(key.slot()) {
+            Some(AddedLayerContent::Scientific(layer)) => {
+                return layer.source.domain_relation(&primary(key))
+            }
+            Some(AddedLayerContent::Authored(layer)) => {
+                return match key.channel() {
+                    Channel::PointColor => {
+                        layer
+                            .continuous_color_scale
+                            .as_ref()
+                            .or_else(|| self.continuous_color_scale_spec())?
+                            .reference_relation
+                    }
+                    Channel::PointSize => layer.point_size.as_ref()?.1.domain_relation,
+                    Channel::LineWidth => layer.line_width.as_ref()?.1.domain_relation,
+                    _ => None,
+                }
+            }
+            None => {}
+        }
+        match key.channel() {
+            Channel::PointColor | Channel::FillColor => {
+                self.continuous_color_scale_spec()?.reference_relation
+            }
+            Channel::PointSize => self.point_size_spec()?.1.domain_relation,
+            Channel::LineWidth => self.line_width_spec()?.1.domain_relation,
+            _ => None,
+        }
+    }
+
     fn effective_unit_for(&self, key: &ScaleRef, values: &NumericValues) -> Result<Option<Unit>> {
         let policy = self.inherited_scale_policy(key);
 
@@ -273,7 +306,8 @@ impl PlotDescription {
                     domain,
                     unit.unwrap_or(source),
                     source,
-                    self.inherited_relation(key),
+                    self.domain_relation(key)
+                        .or_else(|| self.inherited_relation(key)),
                 )
                 .map(Some);
             }
@@ -324,7 +358,7 @@ impl PlotDescription {
         }
     }
 
-    fn color_channel(&self) -> Channel {
+    pub(super) fn color_channel(&self) -> Channel {
         if self.kind() == PlotKind::Heatmap {
             Channel::FillColor
         } else {
@@ -489,47 +523,71 @@ impl PlotDescription {
         Ok(())
     }
 
-    fn scale_reference(&self, channel: Channel, values: &NumericValues) -> Option<Unit> {
-        self.scale_policy(&channel.into())
+    fn scale_reference(
+        &self,
+        channel: Channel,
+        values: &NumericValues,
+    ) -> Option<(Unit, Option<Equivalency>)> {
+        let key = channel.into();
+        let reference = self
+            .scale_policy(&key)
             .and_then(UnitTarget::fixed_unit)
             .or_else(|| values.get_unit())
-            .cloned()
+            .cloned()?;
+        let relation = self.scale_relation(&key);
+        Some((reference, relation))
     }
 
     pub(super) fn capture_color_reference(&mut self) {
-        if let Some(reference) = self
+        if let Some((reference, relation)) = self
             .scalar_color()
             .and_then(|v| self.scale_reference(self.color_channel(), v))
         {
             if let Some(scale) = &mut self.payload_mut().continuous_color_scale {
-                scale.capture_reference(reference);
+                scale.capture_reference(reference.clone());
+                if scale
+                    .get_reference_unit()
+                    .is_some_and(|u| u.is_compatible(&reference))
+                {
+                    scale.reference_relation = scale.reference_relation.or(relation);
+                }
             }
         }
     }
 
     pub(super) fn capture_size_reference(&mut self) {
-        if let Some(reference) = self
+        if let Some((reference, relation)) = self
             .point_size_spec()
             .and_then(|(v, _)| self.scale_reference(Channel::PointSize, v))
         {
             if let Some(PointSizeDeclaration::Mapped(_, scale)) = &mut self.payload_mut().point_size
             {
-                if scale.get_domain().is_some() {
-                    scale.domain_unit.get_or_insert(reference);
+                if scale.get_domain().is_some()
+                    && scale
+                        .domain_unit
+                        .get_or_insert_with(|| reference.clone())
+                        .is_compatible(&reference)
+                {
+                    scale.domain_relation = scale.domain_relation.or(relation);
                 }
             }
         }
     }
 
     pub(super) fn capture_width_reference(&mut self) {
-        if let Some(reference) = self
+        if let Some((reference, relation)) = self
             .line_width_spec()
             .and_then(|(v, _)| self.scale_reference(Channel::LineWidth, v))
         {
             if let Some(LineWidthDeclaration::Mapped(_, scale)) = &mut self.payload_mut().line_width
             {
-                if scale.get_domain().is_some() {
-                    scale.domain_unit.get_or_insert(reference);
+                if scale.get_domain().is_some()
+                    && scale
+                        .domain_unit
+                        .get_or_insert_with(|| reference.clone())
+                        .is_compatible(&reference)
+                {
+                    scale.domain_relation = scale.domain_relation.or(relation);
                 }
             }
         }
@@ -884,7 +942,7 @@ fn convert_size(
                 .or_else(|| values.get_unit())
                 .expect("measured size"),
             unit,
-            relation,
+            scale.domain_relation.or(relation),
         )?;
         *scale = scale.clone().domain(lo, hi)?;
     }
@@ -906,7 +964,7 @@ fn convert_width(
                 .or_else(|| values.get_unit())
                 .expect("measured width"),
             unit,
-            relation,
+            scale.domain_relation.or(relation),
         )?;
         *scale = scale.clone().domain(lo, hi)?;
     }

@@ -1418,12 +1418,24 @@ pub(super) fn encode_size_scale(s: &SizeScale) -> Result<Value> {
     }
     if let Some(unit) = s.get_domain_unit() {
         t.insert("domain_unit", crate::recipe::units::encode_unit(unit)?);
+        if let Some(eq) = s.domain_relation {
+            t.insert("domain_equivalency", eq.encode());
+        }
     }
     Ok(Value::from(t))
 }
 
 pub(super) fn decode_size_scale(item: &Item) -> Result<SizeScale> {
-    let t = table(item, &["mode", "range", "domain", "domain_unit"])?;
+    let t = table(
+        item,
+        &[
+            "mode",
+            "range",
+            "domain",
+            "domain_unit",
+            "domain_equivalency",
+        ],
+    )?;
     let (r0, r1) = t
         .get("range")
         .map(|it| pair_f64_decode(it, "range"))
@@ -1441,6 +1453,12 @@ pub(super) fn decode_size_scale(item: &Item) -> Result<SizeScale> {
     if let Some(item) = t.get("domain_unit") {
         s = s.domain_unit(crate::recipe::units::decode_unit(item)?)?;
     }
+    if let Some(item) = t.get("domain_equivalency") {
+        if s.get_domain_unit().is_none() {
+            return Err(invalid("domain_equivalency requires a physical domain"));
+        }
+        s.domain_relation = Some(crate::units::Equivalency::decode(item, None)?);
+    }
     Ok(s)
 }
 
@@ -1452,12 +1470,18 @@ pub(super) fn encode_width_scale(s: &WidthScale) -> Result<Value> {
     }
     if let Some(unit) = s.get_domain_unit() {
         t.insert("domain_unit", crate::recipe::units::encode_unit(unit)?);
+        if let Some(eq) = s.domain_relation {
+            t.insert("domain_equivalency", eq.encode());
+        }
     }
     Ok(Value::from(t))
 }
 
 pub(super) fn decode_width_scale(item: &Item) -> Result<WidthScale> {
-    let t = table(item, &["range", "domain", "domain_unit"])?;
+    let t = table(
+        item,
+        &["range", "domain", "domain_unit", "domain_equivalency"],
+    )?;
     let (w0, w1) = t
         .get("range")
         .map(|it| pair_f64_decode(it, "range"))
@@ -1470,6 +1494,12 @@ pub(super) fn decode_width_scale(item: &Item) -> Result<WidthScale> {
     }
     if let Some(item) = t.get("domain_unit") {
         s = s.domain_unit(crate::recipe::units::decode_unit(item)?)?;
+    }
+    if let Some(item) = t.get("domain_equivalency") {
+        if s.get_domain_unit().is_none() {
+            return Err(invalid("domain_equivalency requires a physical domain"));
+        }
+        s.domain_relation = Some(crate::units::Equivalency::decode(item, None)?);
     }
     Ok(s)
 }
@@ -4192,7 +4222,8 @@ pub(super) fn size_scale_schema(ctx: &mut Schema) -> serde_json::Value {
             "mode": grammar::choices(&["area", "radius"]),
             "range": pair,
             "domain": pair,
-            "domain_unit": crate::recipe::units::unit_schema(ctx)
+            "domain_unit": crate::recipe::units::unit_schema(ctx),
+            "domain_equivalency": ctx.reference::<crate::units::Equivalency>()
         }
     })
 }
@@ -4205,7 +4236,8 @@ pub(super) fn width_scale_schema(ctx: &mut Schema) -> serde_json::Value {
         "properties": {
             "range": pair,
             "domain": pair,
-            "domain_unit": crate::recipe::units::unit_schema(ctx)
+            "domain_unit": crate::recipe::units::unit_schema(ctx),
+            "domain_equivalency": ctx.reference::<crate::units::Equivalency>()
         }
     })
 }

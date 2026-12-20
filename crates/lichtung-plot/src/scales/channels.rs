@@ -297,6 +297,7 @@ pub struct SizeScale {
     radius_range: (f64, f64),
     domain: Option<(f64, f64)>,
     pub(crate) domain_unit: Option<Unit>,
+    pub(crate) domain_relation: Option<crate::units::Equivalency>,
 }
 
 impl Default for SizeScale {
@@ -306,6 +307,7 @@ impl Default for SizeScale {
             radius_range: (2.0, 9.0),
             domain: None,
             domain_unit: None,
+            domain_relation: None,
         }
     }
 }
@@ -319,6 +321,7 @@ impl SizeScale {
             radius_range: (min_radius, max_radius),
             domain: None,
             domain_unit: None,
+            domain_relation: None,
         })
     }
 
@@ -330,6 +333,7 @@ impl SizeScale {
             radius_range: (min_radius, max_radius),
             domain: None,
             domain_unit: None,
+            domain_relation: None,
         })
     }
 
@@ -348,6 +352,7 @@ impl SizeScale {
         }
         self.domain = Some((min, max));
         self.domain_unit = reference;
+        self.domain_relation = None;
         Ok(self)
     }
 
@@ -419,6 +424,7 @@ pub struct WidthScale {
     width_range: (f64, f64),
     domain: Option<(f64, f64)>,
     pub(crate) domain_unit: Option<Unit>,
+    pub(crate) domain_relation: Option<crate::units::Equivalency>,
 }
 
 impl Default for WidthScale {
@@ -427,6 +433,7 @@ impl Default for WidthScale {
             width_range: (1.0, 5.0),
             domain: None,
             domain_unit: None,
+            domain_relation: None,
         }
     }
 }
@@ -439,6 +446,7 @@ impl WidthScale {
             width_range: (min_width, max_width),
             domain: None,
             domain_unit: None,
+            domain_relation: None,
         })
     }
 
@@ -457,6 +465,7 @@ impl WidthScale {
         }
         self.domain = Some((min, max));
         self.domain_unit = reference;
+        self.domain_relation = None;
         Ok(self)
     }
 

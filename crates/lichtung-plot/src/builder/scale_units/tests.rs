@@ -1049,3 +1049,72 @@ fn facet_level_conversions_ignore_other_sites_zero_readings() -> Result<()> {
         .is_err());
     Ok(())
 }
+
+#[test]
+fn authored_frequency_domains_keep_their_relation_after_clearing_the_target() -> Result<()> {
+    use crate::recipe::{PlotRecipeScope, RecipeFigure};
+    let relation = Equivalency::spectral();
+    let wavelength = observations("wavelength", [400., 500., 800.]).unit("nm")?;
+    let input = scatter()
+        .point_color(ColorChannel::numeric(wavelength.clone()))
+        .point_size(wavelength.clone(), SizeScale::default());
+    let shown = input
+        .clone()
+        .scale_target_unit_with(Channel::Color, "THz", relation)?
+        .scale_target_unit_with(Channel::Size, "THz", relation)?;
+    let (lo, hi) = (374.7405725, 749.481145);
+    let plot = shown
+        .clone()
+        .continuous_color_scale(ContinuousColorScale::sequential(
+            None,
+            Some(ColorDomain::exact(lo, hi)?),
+        )?)
+        .point_size(
+            wavelength.clone(),
+            SizeScale::radius(3., 9.)?.domain(lo, hi)?,
+        );
+    let cleared = plot
+        .clone()
+        .clear_scale_target_unit(Channel::Color)?
+        .clear_scale_target_unit(Channel::Size)?;
+    for key in [Channel::Color, Channel::Size] {
+        assert_eq!(cleared.get_scale_equivalency(key)?, None);
+        assert_eq!(
+            cleared
+                .get_scale_physical_domain(key)?
+                .unwrap()
+                .1
+                .unwrap()
+                .expression(),
+            "THz"
+        );
+        assert_eq!(cleared.get_scale(&key.into()), Some((400., 800.)));
+    }
+    let x = observations("x", [0., 1., 2.]);
+    let y = observations("y", [1., 2., 1.]);
+    let RecipeFigure::Scatter(rebound) = cleared.get_recipe()?.build_with([
+        ("x", &x),
+        ("y", &y),
+        ("point_color", &wavelength),
+        ("point_size", &wavelength),
+    ])?
+    else {
+        panic!("scatter")
+    };
+    for key in [Channel::Color, Channel::Size] {
+        assert_eq!(rebound.get_scale_equivalency(key)?, None);
+        assert_eq!(rebound.get_scale(&key.into()), Some((400., 800.)));
+    }
+    for style in [
+        plot.get_recipe_with_scope(PlotRecipeScope::Style)?,
+        plot.get_recipe()?.style()?,
+    ] {
+        assert!(input.clone().apply_style(&style).is_err());
+        let styled = shown.clone().apply_style(&style)?;
+        for key in [Channel::Color, Channel::Size] {
+            assert_eq!(styled.get_scale_equivalency(key)?, Some(relation));
+            assert_eq!(styled.get_scale(&key.into()), Some((lo, hi)));
+        }
+    }
+    Ok(())
+}
