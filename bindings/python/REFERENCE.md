@@ -436,6 +436,40 @@ measured quantity. The spectral relation applies only to the display.
 For a group of columns, `observed_column_units` pairs each original
 selector with its measurement unit.
 
+### Matrix variables and marginal densities
+
+Use original column keys to set the measurement on both axes of a matrix
+variable. For example, a wavelength column can display frequency alongside
+a power column in dBm:
+
+```python
+import pandas as pd
+from lichtung_plot import cols, matrix
+from lichtung_plot.layout import PanelPath
+from lichtung_plot.units import Equivalency, Quantity, Unit
+
+data = pd.DataFrame({"wave": [490., 500., 512., 532.], "power": [8., 9., 10., 11.]})
+plot = matrix(data, variables=cols["wave", "power"])
+plot.matrix_unit("wave", "nm").matrix_unit("power", "mW")
+plot.matrix_target_unit("wave", "THz", equivalency=Equivalency.spectral())
+plot.matrix_target_unit("power", "dBm")
+curve = plot.stat_result(panel=PanelPath.root().matrix("wave", "wave"))
+assert curve.bandwidth_reference == Unit("nm")
+assert curve.display_bandwidth is None
+```
+
+`matrix_target_unit("wave", None)` clears the target and relation.
+`matrix_unit("wave", None)` removes the explicit declaration and keeps
+any column metadata. For `marginal`, use `x_target_unit` for the top
+strip and `y_target_unit` for the right strip. A custom power level can
+be passed as `Unit.log_level("dB", Quantity(2., "mW"), "power")`.
+
+The kernel is evaluated in the original coordinates. Under a nonlinear
+projection, `bandwidth` is still the source width, `bandwidth_unit` is
+its interval unit, and the display has no single width. Each density
+is converted at its own position. On a dBm axis the density unit is
+`Unit("dBm").interval_unit().pow(-1)`.
+
 ### Align table columns to a physical X axis
 
 ```python

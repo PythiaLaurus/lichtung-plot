@@ -3,7 +3,7 @@ use super::{Plot, PlotDescription};
 use crate::{
     data::{NamedNumericValues, RawKey},
     kind::MatrixFamily,
-    units::{IntoUnit, IntoUnitTarget, Unit, UnitTarget},
+    units::{Equivalency, IntoUnit, IntoUnitTarget, Unit, UnitTarget},
     Error, Result,
 };
 
@@ -11,6 +11,7 @@ use crate::{
 pub(crate) struct MatrixUnits {
     pub(crate) source: Option<Unit>,
     pub(crate) target: Option<UnitTarget>,
+    pub(crate) equivalency: Option<Equivalency>,
     // Only the operation's copy stores a trained target.
     pub(crate) effective: Option<Unit>,
 }
@@ -38,6 +39,10 @@ impl PlotDescription {
             .or_else(|| self.matrix_source(variable))
     }
 
+    pub(crate) fn matrix_equivalency(&self, key: &RawKey) -> Option<Equivalency> {
+        self.payload.matrix_units.get(key)?.equivalency
+    }
+
     pub(crate) fn resolve_matrix_display(
         &self,
         variable: &NamedNumericValues,
@@ -54,6 +59,11 @@ impl PlotDescription {
         let source = source.ok_or_else(|| {
             Error::Data(format!("Matrix variable {:?} has no source unit", variable.key).into())
         })?;
+        if let Some(relation) = self.matrix_equivalency(&variable.key) {
+            let unit = target.fixed_unit().expect("fixed equivalency target");
+            source.converter_to_with(unit, relation)?;
+            return Ok(Some(unit.clone()));
+        }
         let maximum = if target.fixed_unit().is_none() {
             self.matrix_training_maximum(variable, source, target)?
         } else {
@@ -76,6 +86,7 @@ impl PlotDescription {
                 let axis = payload.axes[side].units_mut();
                 axis.source.clone_from(&units.source);
                 axis.target.clone_from(&units.target);
+                axis.equivalency = units.equivalency;
             }
         }
     }
@@ -105,9 +116,11 @@ impl PlotDescription {
             units.source.as_ref().or(original),
             units.target.as_ref().and_then(UnitTarget::fixed_unit),
         ) {
-            source
-                .converter_to(target)
-                .map_err(|e| e.with_prefix(&format!("Matrix variable {key:?}")))?;
+            match units.equivalency {
+                Some(relation) => source.converter_to_with(target, relation),
+                None => source.converter_to(target),
+            }
+            .map_err(|e| e.with_prefix(&format!("Matrix variable {key:?}")))?;
         }
         let declarations = &mut self.payload_mut().matrix_units;
         if units.source.is_none() && units.target.is_none() {
@@ -123,8 +136,15 @@ impl<K: MatrixFamily> Plot<K> {
     /// Declare the source unit of a bare Matrix variable by its original key.
     pub fn matrix_unit(mut self, variable: impl Into<RawKey>, unit: impl IntoUnit) -> Result<Self> {
         let source = unit.into_unit()?;
+        let key = variable.into();
+        if self
+            .get_matrix_unit(key.clone())?
+            .is_some_and(|old| !old.same_representation(&source))
+        {
+            return Err(Error::Data(format!("Matrix variable {key:?}: clear the original unit before declaring a different source").into()));
+        }
         self.description
-            .edit_matrix_units(variable.into(), |u| u.source = Some(source))?;
+            .edit_matrix_units(key, |u| u.source = Some(source))?;
         Ok(self)
     }
 
@@ -136,9 +156,39 @@ impl<K: MatrixFamily> Plot<K> {
         target: impl IntoUnitTarget,
     ) -> Result<Self> {
         let target = target.into_unit_target()?;
-        self.description
-            .edit_matrix_units(variable.into(), |u| u.target = Some(target))?;
+        self.description.edit_matrix_units(variable.into(), |u| {
+            u.target = Some(target);
+            u.equivalency = None;
+        })?;
         Ok(self)
+    }
+
+    /// Apply an explicit physical relation only to the named variable.
+    pub fn matrix_target_unit_with(
+        mut self,
+        variable: impl Into<RawKey>,
+        target: impl IntoUnit,
+        relation: Equivalency,
+    ) -> Result<Self> {
+        let target = UnitTarget::fixed(target)?;
+        self.description.edit_matrix_units(variable.into(), |u| {
+            u.target = Some(target);
+            u.equivalency = Some(relation);
+        })?;
+        Ok(self)
+    }
+
+    /// Physical relation selected for an original Matrix key, if any.
+    pub fn get_matrix_equivalency(
+        &self,
+        variable: impl Into<RawKey>,
+    ) -> Result<Option<Equivalency>> {
+        let key = variable.into();
+        self.description
+            .matrix_variables()
+            .expect("Matrix")
+            .get(&key)?;
+        Ok(self.description.matrix_equivalency(&key))
     }
 
     /// Return the source declaration or the original column's own unit.
@@ -190,8 +240,10 @@ impl<K: MatrixFamily> Plot<K> {
 
     /// Return a variable's display to its original measurement unit.
     pub fn clear_matrix_target_unit(mut self, variable: impl Into<RawKey>) -> Result<Self> {
-        self.description
-            .edit_matrix_units(variable.into(), |u| u.target = None)?;
+        self.description.edit_matrix_units(variable.into(), |u| {
+            u.target = None;
+            u.equivalency = None;
+        })?;
         Ok(self)
     }
 }

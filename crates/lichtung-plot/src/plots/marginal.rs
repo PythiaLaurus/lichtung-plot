@@ -1422,11 +1422,7 @@ fn range_from_groups(groups: &[HueGroup], side: usize) -> Result<(f64, f64), Err
             .flat_map(|group| group.samples(side).iter().copied()),
         "marginal",
     )?;
-    let range = if groups.iter().any(|g| g.bandwidths[side].is_some()) {
-        marginal_display_range(groups, side, range)?
-    } else {
-        marginal_data_display_range(range)
-    };
+    let range = marginal_display_range(groups, side, range)?;
     if !range.0.is_finite() || !range.1.is_finite() || range.0 >= range.1 {
         let channel = if side == 0 { "x" } else { "y" };
         return Err(Error::Data(

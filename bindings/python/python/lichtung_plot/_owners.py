@@ -3461,6 +3461,36 @@ class Matrix(_RegionalDensity, _Hue, _Group, _Outline, _CategoricalScale, _Point
         self._owner.corner(enabled)
         return self
 
+    def matrix_unit(self, variable: RawKey, unit: Unit | str | None) -> Matrix:
+        """Declare a source by original key. None retains any column metadata."""
+        self._owner.matrix_unit(variable, unit)
+        return self
+
+    def get_matrix_unit(self, variable: RawKey) -> Unit | None:
+        return self._owner.get_matrix_unit(variable)
+
+    def get_matrix_unit_declaration(self, variable: RawKey) -> str | None:
+        unit = self.get_matrix_unit(variable)
+        return None if unit is None else unit.expression
+
+    def matrix_target_unit(
+        self, variable: RawKey, unit: UnitTarget | Unit | str | None, *,
+        equivalency: Equivalency | None = None,
+    ) -> Matrix:
+        """Set both display directions of one variable. None clears its target.
+
+        The physical relation applies only to this key. A nonlinear change
+        keeps the shared diagonal bandwidth in its original coordinates.
+        """
+        self._owner.matrix_target_unit(variable, unit, equivalency=equivalency)
+        return self
+
+    def get_matrix_target_unit(self, variable: RawKey) -> UnitTarget | None:
+        return self._owner.get_matrix_target_unit(variable)
+
+    def get_matrix_equivalency(self, variable: RawKey) -> Equivalency | None:
+        return self._owner.get_matrix_equivalency(variable)
+
     def matrix_tick_format(self, variable: RawKey, format: NumericFormat | None) -> Matrix:
         """Set or clear numeric ticks of both axes for the original variable key."""
         return self.numeric_format(format, target="matrix_tick", variable=variable)

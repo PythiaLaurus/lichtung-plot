@@ -318,6 +318,49 @@ pub(super) fn build(
     Ok(result)
 }
 
+// A logarithmic coordinate interval is additive. Its reciprocal is a
+// density measure, whereas a ratio or a referenced level cannot be raised
+// to a power. Keep conventions distinct even for identical display tokens.
+const INTERVALS: &[(Base, LogKind, &str)] = &[
+    (Base::Ten, LogKind::Power, "delta_dB_power"),
+    (Base::Ten, LogKind::Amplitude, "delta_dB_amplitude"),
+    (Base::Natural, LogKind::Power, "delta_Np_power"),
+    (Base::Natural, LogKind::Amplitude, "delta_Np_amplitude"),
+    (Base::Two, LogKind::FrequencyRatio, "delta_octave"),
+    (Base::Ten, LogKind::Ratio, "delta_decade"),
+];
+
+pub(super) fn interval_atom(name: &str) -> Result<Option<catalog::Atom>> {
+    if !INTERVALS.iter().any(|&(_, _, token)| token == name) {
+        return Ok(None);
+    }
+    let mut form = super::Form::default();
+    form.dimension.0.add(name.into(), Power::one())?;
+    Ok(Some(catalog::Atom {
+        base: name.into(),
+        prefix: String::new(),
+        delta: false,
+        form,
+        custom: false,
+        prefixable: false,
+    }))
+}
+
+impl Unit {
+    /// Linear coordinate interval for a density or a kernel width. For
+    /// example, dBm and dBW share the same power-decibel interval.
+    pub fn interval_unit(&self) -> Result<Self> {
+        let Some(log) = &self.0.log else {
+            return self.difference();
+        };
+        let (_, _, name) = INTERVALS
+            .iter()
+            .find(|&&(base, kind, _)| (base, kind) == (log.base, log.kind.ratio()))
+            .ok_or_else(|| error("unsupported logarithmic interval convention"))?;
+        Self::parse(name)
+    }
+}
+
 impl Unit {
     /// Declare the physical convention of a ratio such as `dB` or `Np`.
     pub fn log_ratio(expression: &str, kind: LogKind) -> Result<Self> {
