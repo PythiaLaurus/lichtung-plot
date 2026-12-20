@@ -739,12 +739,13 @@ fn decreasing_projection_keeps_each_groups_weights_and_source_rows() -> Result<(
         let original = native.stat_result_group(&path, &group)?;
         verify_projection(&original, projected, &transform)?;
         assert_eq!(original.common_norm_count(), projected.common_norm_count());
-        let rows = if group == GroupKey::single("a") {
-            vec![11, 13, 15]
+        let (rows, weight) = if group == GroupKey::single("a") {
+            (vec![11, 13, 15], 3. / 5.)
         } else {
-            vec![12, 14]
+            assert_eq!(group, GroupKey::single("b"));
+            (vec![12, 14], 2. / 5.)
         };
-        assert_eq!(projected.group_weight(), Some(rows.len() as f64 / 5.));
+        assert_eq!(projected.group_weight(), Some(weight));
         let members = projected.members(0)?.unwrap();
         assert_eq!(
             members.entries()[0]
