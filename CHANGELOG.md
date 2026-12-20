@@ -91,6 +91,9 @@
 
 ### Changed
 
+- Numeric points and their colorbars use darker default gradients on white.
+  Heatmaps keep the full range unless they share a colorbar with points.
+  An explicitly supplied gradient is preserved.
 - Automatic heatmap sizing accounts for each visible column label and
   for rotated row labels. Fixed widths still require distinguishable labels.
 - Rotated legend titles use their projected width. Combined color keys

@@ -177,27 +177,24 @@ endpoints 0 and 1, and diverging scales also need a 0.5 neutral stop. Built-in
 ColorScales sequential gradients use `#F7FBFF → #08306B` and diverging uses
 `#3182BD → #F7F7F7 → #DE2D26`.
 
-When a scale omits its gradient, small numeric point marks (Scatter, Beeswarm and
-numeric point layers) resolve built-in defaults with stronger contrast against
-white: sequential `#58749F → #08306B` (the built-in ramp truncated to 0.65–1 in
-OKLab) and diverging `#0C3C78 → #707070 → #A61E1E` with an achromatic neutral
-center. The built-in point ramps keep at least 4.7:1 contrast against white.
-Perceptual separation is a finite-sample statement: the two sequential endpoints
-and the three diverging stops at offsets 0, 0.5 and 1 are distinct under
-simulated protan, deutan and tritan at severity 1 and under grayscale; arbitrary
-close continuous values are not guaranteed to remain distinct after output
-quantization. Heatmap cells, pixel grids and standalone colorbars retain the
-unmodified area ranges `#F7FBFF → #08306B` and `#3182BD → #F7F7F7 → #DE2D26`.
-Marks and their attached guides use the same resolved scale. Explicit gradients
-on a scale, or explicit `ColorScales` role settings (including values equal to a
-built-in default), are used unchanged; normalization, domain, units, extremes
-and alpha ranges are unaffected. A shared guide mixing default point and area
-marks resolves both marks and its guide to the point-contrast mapping; differing
-explicit mappings are rejected.
+On white backgrounds the built-in point gradients start darker so small marks
+stand out. Scatter plots, beeswarms and numeric point layers use
+`#58749F → #08306B` for sequential data and `#0C3C78 → #707070 → #A61E1E` for
+diverging data. Heatmaps, pixel grids and standalone colorbars keep the full
+area gradients above. A shared colorbar for points and cells uses the point
+gradient for both. Explicit gradients take precedence and must agree across
+a shared scale.
 
-Continuous color gradients apply to these numeric point/fill channels. Line
-strokes do not expose a continuous color channel; their numeric channels are
-stroke width (`line_width` with `WidthScale`) and stroke alpha (`line_alpha`).
+For opaque points on white, each gradient had at least 4.7:1 contrast in a
+sample of 257 evenly spaced values. The two ends and midpoint of each gradient
+also gave different colors in grayscale and in protan, deutan and tritan
+simulations at full severity. Nearby values can still look alike. Check the
+actual points if you change the background, opacity or gradient.
+
+To use the area gradient for points, pass it to the scale or set it explicitly
+on the theme’s `ColorScales`. In Python, `copy_with` keeps the defaults for
+fields you omit. For lines, map numeric values to width (`line_width` with
+`WidthScale`) or opacity (`line_alpha`).
 
 For positive values, `Normalization::log(0.5)?` in Rust or
 `Normalization.log(0.5)` in Python keeps the declared base. Both 0.5 and 2 place

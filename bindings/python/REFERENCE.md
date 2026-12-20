@@ -1104,6 +1104,14 @@ a subset of boundaries or keep all boundaries by default. Format values with
 `heat.color_label_format(...)`. A whole-set formatter receives the selected
 values and the full domain even when both endpoints are omitted.
 
+Numeric points use darker default gradients than cells. When a heatmap and a
+beeswarm share a colorbar, both use the point gradient. To use the same light
+end as a standalone heatmap, pass
+`gradient=lp.Theme.publication().color_scales.sequential` to
+`ContinuousColorScale.sequential(...)`. An explicit gradient on the scale
+overrides the theme. All contributors to a shared colorbar must agree on the
+final gradient and tick settings.
+
 ### Swatches
 
 To choose three colors, use `QualitativePalette.named("tableau10").sample(3).colors`.
