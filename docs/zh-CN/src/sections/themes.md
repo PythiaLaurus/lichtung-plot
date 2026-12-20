@@ -90,29 +90,45 @@ bar(category=["A", "B"], estimate=[3.0, 5.0]).theme(outlined).svg("bars.svg")
 默认无描边。下面给图例加框，并用细线分隔热图单元格：
 
 ```rust
-use lichtung_plot::{Color, Theme, layout::RelativeSpacing, theme::{LegendFrameTheme, OutlineTheme}};
-let base = Theme::publication();
-let frame = LegendFrameTheme::new(
-    Color::rgba(255, 255, 255, 0.8)?,
-    Some(OutlineTheme::new(Color::rgb(200, 200, 200), 1.0)?),
-    RelativeSpacing::ratio(2, 11)?,
-)?;
-let outline = OutlineTheme::new(Color::rgb(255, 255, 255), 0.5)?;
-let cells = base.marks().get_cells().clone()
-    .cell_outline(Some(outline.clone()))?.missing_row_outline(Some(outline))?;
-let theme = base.customize()
-    .legend(base.legend().clone().frame(Some(frame))?)
-    .marks(base.marks().clone().cells(cells)?)
-    .build()?;
+use lichtung_plot::{
+    layout::RelativeSpacing,
+    theme::{LegendFrameTheme, OutlineTheme},
+    CategoryValues, Color, NumericValues, Plot, Theme,
+};
+
+fn main() -> lichtung_plot::Result<()> {
+    let base = Theme::publication();
+    let frame = LegendFrameTheme::new(
+        Color::rgba(255, 255, 255, 0.8)?,
+        Some(OutlineTheme::new(Color::rgb(200, 200, 200), 1.0)?),
+        RelativeSpacing::ratio(2, 11)?,
+    )?;
+    let outline = OutlineTheme::new(Color::rgb(255, 255, 255), 0.5)?;
+    let cells = base.marks().get_cells().clone()
+        .cell_outline(Some(outline.clone()))?.missing_row_outline(Some(outline))?;
+    let theme = base.customize()
+        .legend(base.legend().clone().frame(Some(frame))?)
+        .marks(base.marks().clone().cells(cells)?)
+        .build()?;
+    Plot::heatmap(
+        CategoryValues::new("Sample", ["A", "B", "A", "B"])?,
+        CategoryValues::new("Time", ["Before", "Before", "After", "After"])?,
+        NumericValues::new("Response", [0.4, 0.6, 0.8, 0.7]),
+    ).theme(theme).svg("response-grid.svg")?;
+    Ok(())
+}
 ```
 
 ### 颜色、渐变与色标
 
-数据映射使用不透明 `OpaqueColor`；精确与角色画笔使用带独立 alpha 的 RGBA
-`Color`。固定 `QualitativePalette` 必须覆盖原始域；可扩展色板保留前缀并确定性
-扩展，不循环复用。`CategoricalColorMap` 使用唯一、已去首尾空白且无控制符的原始
-键，不使用别名。未使用条目和重复颜色合法，但缺少实际使用的键即使隐藏图例也失败。
-`CategoricalColorScale` 选择完整色板或映射。
+要让同一处理组在多幅图中保持同样的颜色，可用 `CategoricalColorMap` 按组名指定
+颜色。即使图例显示别名，也要使用数据中的原名。每个名称只能出现一次，须去掉首尾
+空白，不能含控制字符。隐藏图例时也要列出数据中所有组。不同组可以共用颜色，
+某些组在一幅图中没有观测值也没关系。
+
+也可给 `CategoricalColorScale` 指定一套 `QualitativePalette`。固定色板至少要为
+每类提供一种颜色。可扩展色板保留已有颜色，按固定顺序补充新颜色。数据映射用
+不透明的 `OpaqueColor`，单个图形和主题设置可用带透明度的 RGBA `Color`。
 
 Heatmap、Beeswarm 和数值型 Scatter 的 `point_color` 共用
 `ContinuousColorScale`（`sequential`、`diverging`、`cyclic`、`binned`），
@@ -231,6 +247,11 @@ Log10 还要求两端都为正数，且取对数后仍能区分。即使全部�
 重复类别的文字、样式必须一致，各图的不透明度映射也要一致。先取消子图单独设置的
 图例位置。若需各图分别显示图例，选 `PerPlot`。`Hidden` 隐藏图例，图中使用的
 数据仍须与标尺匹配。热图、蜂群图和矩阵图各有一个专用图例区域。
+
+下例中，G1–G5 依次用圆形、方形、菱形、上三角和下三角，并辅以线型。
+H1–H4 用颜色区分。沿着菱形标记就能比较 G3 在四种条件下的变化。
+Python 可给 `InteractionStyle` 传 `point_shape="diamond"`，需要点形对象时
+使用 `PointShape.diamond()`。
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/06_legend_sections.rs:example}}

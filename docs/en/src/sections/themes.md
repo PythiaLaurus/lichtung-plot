@@ -100,31 +100,48 @@ no frame by default. Heatmap cells, including merged rows for missing values,
 also omit their usual outlines. To add a frame and thin cell borders:
 
 ```rust
-use lichtung_plot::{Color, Theme, layout::RelativeSpacing, theme::{LegendFrameTheme, OutlineTheme}};
-let base = Theme::publication();
-let frame = LegendFrameTheme::new(
-    Color::rgba(255, 255, 255, 0.8)?,
-    Some(OutlineTheme::new(Color::rgb(200, 200, 200), 1.0)?),
-    RelativeSpacing::ratio(2, 11)?,
-)?;
-let outline = OutlineTheme::new(Color::rgb(255, 255, 255), 0.5)?;
-let cells = base.marks().get_cells().clone()
-    .cell_outline(Some(outline.clone()))?.missing_row_outline(Some(outline))?;
-let theme = base.customize()
-    .legend(base.legend().clone().frame(Some(frame))?)
-    .marks(base.marks().clone().cells(cells)?)
-    .build()?;
+use lichtung_plot::{
+    layout::RelativeSpacing,
+    theme::{LegendFrameTheme, OutlineTheme},
+    CategoryValues, Color, NumericValues, Plot, Theme,
+};
+
+fn main() -> lichtung_plot::Result<()> {
+    let base = Theme::publication();
+    let frame = LegendFrameTheme::new(
+        Color::rgba(255, 255, 255, 0.8)?,
+        Some(OutlineTheme::new(Color::rgb(200, 200, 200), 1.0)?),
+        RelativeSpacing::ratio(2, 11)?,
+    )?;
+    let outline = OutlineTheme::new(Color::rgb(255, 255, 255), 0.5)?;
+    let cells = base.marks().get_cells().clone()
+        .cell_outline(Some(outline.clone()))?.missing_row_outline(Some(outline))?;
+    let theme = base.customize()
+        .legend(base.legend().clone().frame(Some(frame))?)
+        .marks(base.marks().clone().cells(cells)?)
+        .build()?;
+    Plot::heatmap(
+        CategoryValues::new("Sample", ["A", "B", "A", "B"])?,
+        CategoryValues::new("Time", ["Before", "Before", "After", "After"])?,
+        NumericValues::new("Response", [0.4, 0.6, 0.8, 0.7]),
+    ).theme(theme).svg("response-grid.svg")?;
+    Ok(())
+}
 ```
 
 ### Colors, gradients and scales
 
-Data mappings use opaque `OpaqueColor`; exact and role paint uses RGBA `Color`
-with independent alpha. A fixed `QualitativePalette` must cover the raw domain;
-an extendable palette preserves its prefix and extends deterministically without
-cycling. `CategoricalColorMap` uses unique trimmed control-free raw keys, not
-aliases. Unused entries and repeated colors are valid, but missing used keys fail
-even with hidden guides. `CategoricalColorScale` selects a complete palette or
-map.
+To keep treatments recognizable across plots, give each category a fixed
+color in a `CategoricalColorMap`. Use the original names, even when the
+legend shows aliases. Keys must be unique, trimmed and free of control
+characters. Include every category in the data, even with a hidden legend.
+You can reuse a color or list categories absent from one plot.
+
+Alternatively, give `CategoricalColorScale` a `QualitativePalette`.
+A fixed palette needs at least one color per category. An extendable palette
+adds colors in a consistent order while keeping the original ones. Use
+`OpaqueColor` for data mappings and RGBA `Color` for individual marks and
+theme settings.
 
 Heatmap, Beeswarm and numeric Scatter `point_color` share
 `ContinuousColorScale` (`sequential`, `diverging`, `cyclic`, `binned`),
@@ -264,6 +281,12 @@ labels and styles, and opacity mappings must agree across panels. Remove any
 per-panel legend positions first. Choose `PerPlot` to keep separate legends.
 `Hidden` removes the legend; the plotted data must still match the scales.
 Heatmaps, beeswarm plots and matrices each have one dedicated legend area.
+
+In the example, G1–G5 use a circle, square, diamond, upward triangle and
+downward triangle. Each also has a line pattern. H1–H4 use color. Trace
+the diamonds to compare all four conditions for G3. In Python, pass
+`point_shape="diamond"` to `InteractionStyle`, or use
+`PointShape.diamond()` when a marker object is needed.
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/06_legend_sections.rs:example}}
