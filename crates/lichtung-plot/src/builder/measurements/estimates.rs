@@ -50,6 +50,67 @@ impl PlotInput {
 }
 
 impl PlotDescription {
+    /// Train from the positions a producer actually uses. Auxiliary columns
+    /// have their own observation domain, even when mounted on the same axis.
+    pub(super) fn observation_extent(
+        &self,
+        column: &NumericValues,
+        source: &Unit,
+    ) -> Result<(f64, f64)> {
+        let mut extent = (f64::INFINITY, f64::NEG_INFINITY);
+        let paired = match self.input_ref() {
+            PlotInput::Marginal { x, y } | PlotInput::Regression { x, y } => {
+                if std::ptr::eq(column, x) {
+                    Some(y)
+                } else if std::ptr::eq(column, y) {
+                    Some(x)
+                } else {
+                    None
+                }
+            }
+            PlotInput::Waterfall { base, deltas, .. } if std::ptr::eq(column, deltas) => {
+                let difference = source.difference()?;
+                let convert = deltas
+                    .get_unit()
+                    .unwrap_or(&difference)
+                    .converter_to(&difference)?;
+                let mut position = *base;
+                extent = (position, position);
+                for (row, value) in deltas.iter().enumerate() {
+                    crate::operation::check()?;
+                    let Some(value) = value.filter(|v| v.is_finite()) else {
+                        return Err(Error::Data(
+                            format!("waterfall: expected a finite contribution at row {row}")
+                                .into(),
+                        ));
+                    };
+                    position += convert.convert(value)?;
+                    if !position.is_finite() {
+                        return Err(Error::Data(
+                            format!("waterfall: cumulative position overflows at row {row}").into(),
+                        ));
+                    }
+                    extent.0 = extent.0.min(position);
+                    extent.1 = extent.1.max(position);
+                }
+                return Ok(extent);
+            }
+            _ => None,
+        };
+        for (slot, value) in column.iter().enumerate() {
+            crate::operation::check()?;
+            let Some(value) = value.filter(|v| v.is_finite()) else {
+                continue;
+            };
+            if paired.is_some_and(|other| !other.get(slot).flatten().is_some_and(f64::is_finite)) {
+                continue;
+            }
+            extent.0 = extent.0.min(value);
+            extent.1 = extent.1.max(value);
+        }
+        Ok(extent)
+    }
+
     pub(crate) fn estimate_unit(&self, logical: usize) -> Option<&Unit> {
         let side = self.payload.axis_order.pair([0, 1])[logical];
         self.payload.axes[side].effective_unit()

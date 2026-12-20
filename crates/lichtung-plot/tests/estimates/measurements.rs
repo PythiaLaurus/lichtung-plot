@@ -451,3 +451,26 @@ fn fitted_models_keep_the_selected_physical_relations_for_signed_derivatives() -
         .is_err());
     Ok(())
 }
+
+#[test]
+fn automatic_units_train_on_complete_fit_rows_and_cumulative_waterfall_positions() -> Result<()> {
+    use lichtung_plot::{stats::WaterfallField as W, units::UnitTarget};
+    let fit = Plot::regression(
+        NumericValues::new("x", [0.001, 0.002, 0.003, 5000.]).unit("m")?,
+        NumericValues::new("y", [1., 3., 4., f64::NAN]),
+    )
+    .x_target_unit(UnitTarget::automatic())?
+    .stat_result()?;
+    measured(column(fit.stat_fields(), FitField::X), "mm");
+    let changes = Plot::waterfall(
+        CategoryValues::new("stage", ["first", "second"])?,
+        NumericValues::new("change", [500., -250.]).unit("mm")?,
+        2000.,
+    )
+    .x_unit("m")?
+    .x_target_unit(UnitTarget::automatic())?
+    .stat_result()?;
+    measured(column(&changes, W::End), "km");
+    assert_eq!(column(&changes, W::End).get(1), Some(Some(2.00025)));
+    Ok(())
+}

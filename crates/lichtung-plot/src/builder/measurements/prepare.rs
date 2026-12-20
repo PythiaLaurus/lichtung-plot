@@ -80,7 +80,7 @@ impl PlotDescription {
         side: usize,
         mut visit: impl FnMut(Option<&'a Unit>, &'a NumericValues) -> Result<()>,
     ) -> Result<()> {
-        self.visit_axis_inputs(side, false, |source, column| {
+        self.visit_axis_inputs(side, false, |_, source, column| {
             if let Some(variables) = column.variable_units() {
                 for field in variables.columns() {
                     visit(field.get_unit().or(source), field)?;
@@ -96,7 +96,7 @@ impl PlotDescription {
         &'a self,
         side: usize,
         training: bool,
-        mut visit: impl FnMut(Option<&'a Unit>, &'a NumericValues) -> Result<()>,
+        mut visit: impl FnMut(&'a Self, Option<&'a Unit>, &'a NumericValues) -> Result<()>,
     ) -> Result<()> {
         let host = self.source_unit(side);
         let mounted = self
@@ -121,27 +121,27 @@ impl PlotDescription {
                 ));
             }
             if let Some(column) = plot.measurement(side) {
-                visit(source, column)?;
+                visit(plot, source, column)?;
             }
             if training {
                 if plot.distribution_height_side() == Some(1 - side) {
                     if let Some(geometry) = plot.histogram_geometry_input() {
                         let upper = geometry.get_bins().bin_upper();
-                        visit(upper.get_unit().or(source), upper)?;
+                        visit(plot, upper.get_unit().or(source), upper)?;
                     }
                 }
                 for position in plot.estimate_positions(side).into_iter().flatten() {
-                    visit(position.get_unit().or(source), position)?;
+                    visit(plot, position.get_unit().or(source), position)?;
                 }
             }
             for points in &plot.payload.point_layers {
                 let values = [&points.x, &points.y][side];
-                visit(values.get_unit().or(source), values)?;
+                visit(plot, values.get_unit().or(source), values)?;
             }
             if plot.measurement(side).is_some() {
                 for points in &plot.payload.bar_point_layers {
                     let values = points.values();
-                    visit(values.get_unit().or(source), values)?;
+                    visit(plot, values.get_unit().or(source), values)?;
                 }
             }
         }
@@ -431,7 +431,7 @@ impl PlotDescription {
             }
         }
         for plot in plots {
-            plot.visit_axis_inputs(side, true, |unit, column| {
+            plot.visit_axis_inputs(side, true, |owner, unit, column| {
                 // A gathered rectangle still refers to the original field
                 // directory. Only its selected logical slots train this axis.
                 if let Some(fields) = column.variable_units() {
@@ -457,26 +457,7 @@ impl PlotDescription {
                         include_extent(&mut domain, from, source, (lo, hi))?;
                     }
                 } else if let Some(from) = unit {
-                    let mut extent = (f64::INFINITY, f64::NEG_INFINITY);
-                    let paired = match plot.input_ref() {
-                        PlotInput::Marginal { x, y } if std::ptr::eq(column, [x, y][side]) => {
-                            Some([y, x][side])
-                        }
-                        _ => None,
-                    };
-                    for (slot, value) in column.iter().enumerate() {
-                        crate::operation::check()?;
-                        let Some(value) = value.filter(|v| v.is_finite()) else {
-                            continue;
-                        };
-                        if paired.is_some_and(|other| {
-                            !other.get(slot).flatten().is_some_and(f64::is_finite)
-                        }) {
-                            continue;
-                        }
-                        extent.0 = extent.0.min(value);
-                        extent.1 = extent.1.max(value);
-                    }
+                    let extent = owner.observation_extent(column, from)?;
                     include_extent(&mut domain, from, source, extent)?;
                 }
                 Ok(())
