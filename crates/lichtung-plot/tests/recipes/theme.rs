@@ -3,7 +3,7 @@ use lichtung_plot::{
     operation::{CancelToken, OperationOptions},
     recipe::{Recipe, RECIPE_VERSION},
     text::{FontFamily, FontStack, TextWeight},
-    theme::SurfaceTheme,
+    theme::{SurfaceTheme, TickDirection},
     Color, Theme,
 };
 
@@ -139,6 +139,10 @@ font_size = 18.5
 [theme.axes]
 grid = false
 
+[theme.axes.ticks]
+x_major_direction = "both"
+y_minor_direction = "inward"
+
 [theme.composition]
 root_padding = {left = {px = 2}, top = {em = {numerator = 1, denominator = 3}}}
 "##,
@@ -147,6 +151,15 @@ root_padding = {left = {px = 2}, top = {em = {numerator = 1, denominator = 3}}}
     let recipe = Recipe::read(&path).unwrap();
     let theme = recipe.theme().unwrap();
     assert!(theme.axes().get_grid().is_none());
+    let ticks = theme.axes().get_ticks().unwrap();
+    assert_eq!(ticks.get_x_major_direction(), TickDirection::Both);
+    assert_eq!(ticks.get_y_minor_direction(), TickDirection::Inward);
+    assert_eq!(ticks.get_x_minor_direction(), TickDirection::Outward);
+    assert_eq!(ticks.get_y_major_direction(), TickDirection::Outward);
+    assert_eq!(
+        ticks.get_length(),
+        Theme::nature().axes().get_ticks().unwrap().get_length()
+    );
     assert_eq!(
         theme
             .typography()

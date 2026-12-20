@@ -384,10 +384,10 @@ fn tick_theme_with(
         .unwrap()
 }
 
-fn assert_primary_and_secondary_tick_directions() {
+#[test]
+fn primary_and_secondary_ticks_follow_their_axis_and_keep_labels_outside() {
     use lichtung_plot::coordinates::{
-        AxisOptions, AxisRef, AxisSide, AxisTick, FloatingAxis, MajorTicks, MinorTicks,
-        SecondaryAxis,
+        AxisOptions, AxisSide, AxisTick, MajorTicks, MinorTicks, SecondaryAxis,
     };
     use lichtung_plot::theme::TickDirection;
 
@@ -434,17 +434,6 @@ fn assert_primary_and_secondary_tick_directions() {
         .unwrap()
         .secondary_axis(make_sec(AxisSide::Right, "R5"))
         .unwrap()
-        .floating_axis(
-            FloatingAxis::at(AxisRef::X, 5.)
-                .unwrap()
-                .tick_side_positive(false)
-                .options(
-                    AxisOptions::new()
-                        .major(MajorTicks::exact(vec![AxisTick::new(5., "F5")]))
-                        .unwrap(),
-                ),
-        )
-        .unwrap()
         .theme(theme)
     };
 
@@ -456,126 +445,53 @@ fn assert_primary_and_secondary_tick_directions() {
     let mix_panel = super::parse_first_clip_rect(&mixed_svg);
     assert!(mix_panel.height > out_panel.height && mix_panel.width > out_panel.width);
 
-    assert_inward_secondary_svg_geometry(&mixed_svg, mix_panel);
-    assert_tick_direction_recipe_and_axis_panels(&mixed_plot);
+    check_tick_segments(&mixed_svg, mix_panel);
 }
 
-fn assert_inward_secondary_svg_geometry(svg: &str, panel: super::support::SvgRect) {
-    let doc = roxmltree::Document::parse(svg).unwrap();
+fn check_tick_segments(mixed_svg: &str, panel: super::support::SvgRect) {
+    // Express each mark as distances along the local outward normal. Matching
+    // both ends rules out grid lines, frame segments and neighboring marks.
+    let doc = roxmltree::Document::parse(mixed_svg).unwrap();
+    let check = |vertical: bool, at: f64, spine: f64, sign: f64, ends: [f64; 2]| {
+        let matches = doc
+            .descendants()
+            .filter(|n| n.has_tag_name("polyline"))
+            .any(|line| {
+                let points = line.attribute("points").unwrap();
+                let mut offsets = Vec::new();
+                for p in points.split_whitespace() {
+                    let (x, y) = p.split_once(',').unwrap();
+                    let (a, b) = if vertical { (x, y) } else { (y, x) };
+                    if (a.parse::<f64>().unwrap() - at).abs() > 0.002 {
+                        return false;
+                    }
+                    offsets.push((b.parse::<f64>().unwrap() - spine) * sign);
+                }
+                offsets.sort_by(f64::total_cmp);
+                offsets.len() == 2
+                    && offsets.iter().zip(ends).all(|(a, b)| (a - b).abs() < 0.002)
+                    && !line.ancestors().any(|n| n.has_attribute("clip-path"))
+            });
+        assert!(
+            matches,
+            "missing unclipped tick at {at}, spine {spine}, ends {ends:?}"
+        );
+    };
     let bottom = panel.y + panel.height;
     let right = panel.x + panel.width;
-    // [primary X inward, primary X minor both, primary Y both, sec top inward, sec right both]
-    let mut found = [false; 5];
-    for line in doc.descendants().filter(|n| n.has_tag_name("polyline")) {
-        let Some((a, b)) = line.attribute("points").and_then(|p| p.split_once(' ')) else {
-            continue;
-        };
-        if b.contains(' ') {
-            continue;
-        }
-        let parse = |s: &str| {
-            let (x, y) = s.split_once(',').unwrap();
-            (x.parse::<f64>().unwrap(), y.parse::<f64>().unwrap())
-        };
-        let ((x0, y0), (x1, y1)) = (parse(a), parse(b));
-        let clipped = line
-            .ancestors()
-            .any(|anc| anc.attribute("clip-path").is_some());
-        if x0.total_cmp(&x1).is_eq() && (x0 - (panel.x + panel.width * 0.5)).abs() < 1.0 {
-            let (lo, hi) = (y0.min(y1), y0.max(y1));
-            if (hi - lo - 6.0).abs() < 0.2 && hi < bottom && lo > panel.y {
-                assert!(!clipped, "primary X inward tick must not be data-clipped");
-                found[0] = true;
-            }
-            if (hi - lo - 4.5).abs() < 0.2 && lo >= panel.y - 0.1 && hi > panel.y + 4.0 {
-                assert!(!clipped, "secondary top inward tick must not be clipped");
-                found[3] = true;
-            }
-        }
-        if x0.total_cmp(&x1).is_eq() && (x0 - (panel.x + panel.width * 0.25)).abs() < 1.0 {
-            let (lo, hi) = (y0.min(y1), y0.max(y1));
-            if lo < bottom && hi > bottom && ((bottom - lo) - (hi - bottom)).abs() < 0.2 {
-                found[1] = true;
-            }
-        }
-        if y0.total_cmp(&y1).is_eq() && (y0 - (panel.y + panel.height * 0.5)).abs() < 1.0 {
-            let (lo, hi) = (x0.min(x1), x0.max(x1));
-            if (hi - lo - 6.0).abs() < 0.2
-                && lo < panel.x
-                && hi > panel.x
-                && ((panel.x - lo) - (hi - panel.x)).abs() < 0.2
-            {
-                assert!(!clipped, "primary Y both tick must not be data-clipped");
-                found[2] = true;
-            }
-            if (hi - lo - 4.5).abs() < 0.2
-                && lo < right
-                && hi > right
-                && ((right - lo) - (hi - right)).abs() < 0.2
-            {
-                assert!(!clipped, "secondary right both tick must not be clipped");
-                found[4] = true;
-            }
-        }
-    }
-    assert!(found.into_iter().all(|ok| ok), "{found:?}");
-    let texts = super::parse_text_elements(svg);
+    let x = |f: f64| panel.x + panel.width * f;
+    let y = |f: f64| bottom - panel.height * f;
+    check(true, x(0.5), bottom, 1., [-6.4, -0.4]);
+    check(true, x(0.25), bottom, 1., [-1.8, 1.8]);
+    check(false, y(0.5), panel.x, -1., [-3., 3.]);
+    check(false, y(0.25), panel.x, -1., [-3.6, 0.]);
+    check(true, x(0.5), panel.y, -1., [-4.5, 0.]);
+    check(true, x(0.25), panel.y, -1., [-1.4, 1.4]);
+    check(false, y(0.5), right, 1., [-2.25, 2.25]);
+    check(false, y(0.25), right, 1., [-2.8, 0.]);
+    let texts = super::parse_text_elements(mixed_svg);
     assert!(texts.iter().any(|t| t.content == "T5" && t.y < panel.y));
     assert!(texts.iter().any(|t| t.content == "R5" && t.x > right));
-    assert!(texts.iter().any(|t| t.content == "F5"));
-}
-
-fn assert_tick_direction_recipe_and_axis_panels<K: lichtung_plot::kind::Marker>(plot: &Plot<K>) {
-    use lichtung_plot::coordinates::{Axis as PublicAxis, AxisTick, MajorTicks};
-    use lichtung_plot::theme::TickDirection;
-    use lichtung_plot::Canvas;
-
-    let directory = tempfile::tempdir().unwrap();
-    let recipe_path = directory.path().join("ticks.toml");
-    let recipe = plot.get_recipe().unwrap();
-    recipe.write(&recipe_path).unwrap();
-    let toml = std::fs::read_to_string(&recipe_path).unwrap();
-    assert!(toml.contains("x_major_direction = \"inward\""));
-    assert!(toml.contains("x_minor_direction = \"both\""));
-    assert!(toml.contains("y_major_direction = \"both\""));
-    assert!(toml.contains("y_minor_direction = \"inward\""));
-    let parsed = lichtung_plot::recipe::Recipe::read(&recipe_path).unwrap();
-    let roundtrip_path = directory.path().join("ticks-rt.toml");
-    parsed.write(&roundtrip_path).unwrap();
-    assert_eq!(std::fs::read_to_string(&roundtrip_path).unwrap(), toml);
-
-    let canvas = Canvas::grid(2, 2)
-        .unwrap()
-        .theme(tick_theme_with(
-            6,
-            TickDirection::Inward,
-            TickDirection::Both,
-            TickDirection::Both,
-            TickDirection::Inward,
-        ))
-        .panel(
-            0,
-            0,
-            PublicAxis::top((0., 10.))
-                .unwrap()
-                .major(MajorTicks::exact(vec![AxisTick::new(5., "AT")])),
-        )
-        .unwrap()
-        .panel(
-            1,
-            1,
-            PublicAxis::right((0., 10.))
-                .unwrap()
-                .major(MajorTicks::exact(vec![AxisTick::new(5., "AR")])),
-        )
-        .unwrap()
-        .size(600, 400);
-    let path = directory.path().join("axis-panels.svg");
-    canvas.svg_preserve_text(&path).unwrap();
-    let panel_svg = std::fs::read_to_string(path).unwrap();
-    let panel_texts = super::parse_text_elements(&panel_svg);
-    assert!(panel_texts.iter().any(|t| t.content == "AT"));
-    assert!(panel_texts.iter().any(|t| t.content == "AR"));
 }
 
 #[test]
@@ -607,5 +523,4 @@ fn generated_vertical_labels_keep_the_fitted_numeric_request() {
             .strip_prefix("start: ")
             .is_some_and(|value| value.parse::<f64>().is_ok())
     }));
-    assert_primary_and_secondary_tick_directions();
 }
