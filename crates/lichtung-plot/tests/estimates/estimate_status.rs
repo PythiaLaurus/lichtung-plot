@@ -97,14 +97,17 @@ fn forest(data: &StatusData, status: bool) -> Plot<lichtung_plot::kind::Forest> 
 #[test]
 fn estimate_status_keeps_unavailable_rows_visible_without_numeric_marks() {
     use lichtung_plot::{
-        elements::{ElementQuery, ElementRole},
+        elements::{ElementEdit, ElementQuery, ElementRole},
         output::Format,
+        scales::ColorChannel,
+        style::LinePattern,
+        Color, Theme,
     };
     let frame = mixed_data();
-    for plot in [
-        point_interval(&frame, true).erase(),
-        coefficient(&frame, true).erase(),
-        forest(&frame, true).erase(),
+    for (kind, plot) in [
+        ("point_interval", point_interval(&frame, true).erase()),
+        ("coefficient", coefficient(&frame, true).erase()),
+        ("forest", forest(&frame, true).erase()),
     ] {
         let root = plot.element_ref(ElementQuery::root()).unwrap();
         let status = plot
@@ -124,7 +127,88 @@ fn estimate_status_keeps_unavailable_rows_visible_without_numeric_marks() {
         assert_eq!(output.matches("<circle ").count(), 2);
         assert!(text_y(output, "First") < text_y(output, "Unavailable"));
         assert!(text_y(output, "Unavailable") < text_y(output, "Third"));
+        let references = polylines_with_stroke(output, "#808080");
+        if kind == "point_interval" {
+            assert!(references.is_empty());
+        } else {
+            assert_eq!(
+                references,
+                [(Some("1".into()), Some("4 3".into()))],
+                "{kind}"
+            );
+        }
     }
+
+    for (preset, width) in [
+        ("publication", 1.0_f64),
+        ("nature", 0.8),
+        ("science", 1.0),
+        ("chi", 1.0),
+    ] {
+        let theme = match preset {
+            "publication" => Theme::publication(),
+            "nature" => Theme::nature(),
+            "science" => Theme::science(),
+            "chi" => Theme::chi(),
+            _ => unreachable!(),
+        };
+        let encoded = forest(&frame, true)
+            .theme(theme)
+            .render()
+            .unwrap()
+            .encode(Format::svg().preserve_text(true))
+            .unwrap();
+        let output = std::str::from_utf8(&encoded).unwrap();
+        let references = polylines_with_stroke(output, "#808080");
+        assert_eq!(references.len(), 1);
+        let rendered_width = references[0].0.as_deref().unwrap().parse::<f64>().unwrap();
+        assert!(
+            (rendered_width - width).abs() < 1e-3,
+            "{rendered_width} vs {width}"
+        );
+        assert_eq!(references[0].1.as_deref(), Some("4 3"));
+    }
+
+    let base = forest(&frame, true);
+    let root = base.element_ref(ElementQuery::root()).unwrap();
+    let reference = base
+        .element_ref(ElementQuery::children(&root).role(ElementRole::ReferenceLine))
+        .unwrap();
+    let edited = base
+        .edit_elements(
+            [reference],
+            [
+                ElementEdit::line_color(Some(ColorChannel::fixed(Color::rgb(180, 30, 20)))),
+                ElementEdit::line_width(2.5).unwrap(),
+                ElementEdit::line_pattern(Some(LinePattern::Solid)),
+            ],
+        )
+        .unwrap();
+    let encoded = edited
+        .render()
+        .unwrap()
+        .encode(Format::svg().preserve_text(true))
+        .unwrap();
+    let output = std::str::from_utf8(&encoded).unwrap();
+    let references = polylines_with_stroke(output, "#B41E14");
+    assert_eq!(references.len(), 1);
+    let rendered_width = references[0].0.as_deref().unwrap().parse::<f64>().unwrap();
+    assert!((rendered_width - 2.5).abs() < 1e-3, "{rendered_width}");
+    assert_eq!(references[0].1, None);
+}
+
+fn polylines_with_stroke(svg: &str, stroke: &str) -> Vec<(Option<String>, Option<String>)> {
+    let document = roxmltree::Document::parse(svg).unwrap();
+    document
+        .descendants()
+        .filter(|node| node.has_tag_name("polyline") && node.attribute("stroke") == Some(stroke))
+        .map(|node| {
+            (
+                node.attribute("stroke-width").map(str::to_owned),
+                node.attribute("stroke-dasharray").map(str::to_owned),
+            )
+        })
+        .collect()
 }
 
 #[test]

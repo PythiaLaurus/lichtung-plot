@@ -2,12 +2,69 @@ use lichtung_plot::{
     layout::{Insets, Length, RelativeSpacing},
     operation::{CancelToken, OperationOptions},
     recipe::{Recipe, RECIPE_VERSION},
+    style::LinePattern,
     text::{FontFamily, FontStack, TextWeight},
-    theme::{SurfaceTheme, TickDirection},
+    theme::{MarkTheme, StrokeTheme, SurfaceTheme, TickDirection},
     Color, Theme,
 };
 
+fn assert_builtin_reference_roles(preset: &Theme, name: &str) {
+    let references = preset.marks().get_strokes().get_references();
+    let estimate_reference = references.get_estimate_reference();
+    assert_eq!(estimate_reference.get_color(), Color::rgb(128, 128, 128));
+    assert_eq!(estimate_reference.get_pattern(), LinePattern::MediumDash);
+    let expected_width = if name == "nature" { 0.8_f32 } else { 1.0 };
+    assert!((estimate_reference.get_width() - expected_width).abs() < 1e-6);
+    let foreground = references.get_bar_zero().get_color();
+    assert_ne!(foreground, estimate_reference.get_color());
+    for baseline in [
+        references.get_bar_zero(),
+        references.get_waterfall_reference(),
+        references.get_beeswarm_reference(),
+        references.get_point_interval_reference(),
+        references.get_qq_reference(),
+    ] {
+        assert_eq!(baseline.get_color(), foreground);
+    }
+}
+
+fn marks_with_explicit_estimate_reference(preset: &Theme) -> (MarkTheme, StrokeTheme) {
+    let explicit_reference = preset
+        .marks()
+        .get_strokes()
+        .get_references()
+        .get_estimate_reference()
+        .clone()
+        .color(Color::rgb(17, 34, 51))
+        .unwrap()
+        .width(2.5)
+        .unwrap()
+        .pattern(LinePattern::Dashed)
+        .unwrap();
+    let references = preset
+        .marks()
+        .get_strokes()
+        .get_references()
+        .clone()
+        .estimate_reference(explicit_reference.clone())
+        .unwrap();
+    let strokes = preset
+        .marks()
+        .get_strokes()
+        .clone()
+        .references(references)
+        .unwrap();
+    (
+        preset.marks().clone().strokes(strokes).unwrap(),
+        explicit_reference,
+    )
+}
+
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one complete round-trip checks every preset and an explicit reference-role override"
+)]
 fn independent_preset_and_complete_custom_theme_round_trip_without_fonts() {
     let folder = tempfile::tempdir().unwrap();
     for (name, build) in [
@@ -17,6 +74,7 @@ fn independent_preset_and_complete_custom_theme_round_trip_without_fonts() {
         ("chi", Theme::chi as fn() -> Theme),
     ] {
         let preset = build();
+        assert_builtin_reference_roles(&preset, name);
         let path = folder.path().join(format!("{name}.toml"));
         let declaration = preset.recipe(&path).unwrap();
         assert_eq!(declaration.theme().unwrap(), preset);
@@ -73,11 +131,13 @@ fn independent_preset_and_complete_custom_theme_round_trip_without_fonts() {
             Color::rgba(25, 130, 100, 0.5).unwrap(),
         )
         .unwrap();
+        let (marks, explicit_reference) = marks_with_explicit_estimate_reference(&preset);
         let custom = preset
             .customize()
             .typography(typography)
             .composition(composition)
             .surfaces(surface)
+            .marks(marks)
             .build()
             .unwrap();
         let memory = custom.get_recipe().unwrap();
@@ -87,6 +147,14 @@ fn independent_preset_and_complete_custom_theme_round_trip_without_fonts() {
         let restored = Theme::publication()
             .with_context(|| Recipe::read(&custom_path).unwrap().theme().unwrap());
         assert_eq!(restored, custom);
+        assert_eq!(
+            restored
+                .marks()
+                .get_strokes()
+                .get_references()
+                .get_estimate_reference(),
+            &explicit_reference
+        );
         let title = restored.typography().get_root().get_title();
         assert_eq!(
             title

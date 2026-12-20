@@ -412,6 +412,19 @@ Inner summary is opaque white. Present neutral/fixed strokes and cell/missing
 paints are constructed explicitly in `crates/lichtung-plot/src/theme/resolved.rs`, not inferred late
 from another equal-valued component. Point/fill/stroke data-alpha attachments and
 their actual component census are specified in property ownership.
+
+All built-in presets construct `strokes.references.estimate_reference` with
+opaque neutral RGB 128,128,128, width 1 CSS px and MediumDash; reading-context
+sizing then applies its pen to the width without changing color or pattern.
+Publication, Science and CHI expose width 1 CSS px, Nature exposes 0.8 CSS px,
+and `for_reading` sets 0.75/1/1.6/2.4 CSS px for Paper/Screen/Presentation/Poster
+across presets. RGB 128,128,128 is neutral for grayscale observation and has
+3.95:1 contrast on opaque white. This role supplies Coefficient/Forest reference
+lines and omitted scientific guide-line paint. The other reference roles retain
+their preset-foreground paints and independent widths/patterns: `bar_zero`,
+`beeswarm_reference` and `point_interval_reference` are Solid,
+`waterfall_reference` is MediumDash, and `qq_reference` is Solid. Explicit role
+edits and exact element edits replace only their owned fields.
 Built-in heatmap value cells and annotated merged missing rows have no normal
 outline. Their independent highlight outline, missing-cell cross and missing-key
 outline remain present. A heatmap highlight outline is a complete inward stroke:

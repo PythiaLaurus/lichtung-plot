@@ -294,6 +294,9 @@ impl MarkTheme {
     ) -> Result<Self> {
         let paint = Color::from(foreground);
         let stroke = |width, pattern| StrokeTheme::new(paint, width, pattern);
+        // Estimate-family null references use one neutral medium gray across presets;
+        // other reference roles retain their independent foreground/baseline paints.
+        let estimate_reference = Color::rgb(128, 128, 128);
         let filled = |alpha, width| {
             DataFillTheme::new(
                 alpha,
@@ -353,7 +356,7 @@ impl MarkTheme {
                     stroke(0.7, LinePattern::MediumDash)?,
                     stroke(0.8, LinePattern::Solid)?,
                     stroke(0.8, LinePattern::Solid)?,
-                    stroke(1.0, LinePattern::MediumDash)?,
+                    StrokeTheme::new(estimate_reference, 1.0, LinePattern::MediumDash)?,
                     stroke(1.2, LinePattern::Solid)?,
                 )?,
                 ConnectorStrokeRoles::new(

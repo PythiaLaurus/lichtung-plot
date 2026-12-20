@@ -60,6 +60,12 @@ Rust 从 `lichtung_plot::theme` 导入 `ReadingContext`，
 要让一批新图使用同一套默认主题，Rust 用 `paper.with_context(|| ...)`，
 Python 用 `with Theme.context(paper): ...`。已有图及其副本保留原来的设置。
 
+森林图和系数图的参照线在所有预设中默认采用中性中灰（`#808080`）、按阅读场景
+缩放前的 1 CSS px 线宽及 `medium_dash` 虚线线型。要修改这种共享样式，可编辑主题中的
+`marks.strokes.references.estimate_reference`；要只修改单幅图，可编辑其
+`reference_line` 元素，显式设置的颜色、线宽和线型都会保留。柱形图零线、瀑布图
+参照线和点区间参照线等其他参照角色仍各自独立。
+
 单图和子图的标题、副标题默认相对坐标框居中。侧边有图例时，标题仍对准数据区域。
 长标题会在可用范围内调整位置，整张 Canvas 的总标题则相对整体内容居中。
 

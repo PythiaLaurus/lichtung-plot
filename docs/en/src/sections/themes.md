@@ -86,6 +86,14 @@ outlined = base.copy_with(marks=base.marks.copy_with(fills=fills))
 bar(category=["A", "B"], estimate=[3.0, 5.0]).theme(outlined).svg("bars.svg")
 ```
 
+Forest and Coefficient reference lines use a neutral medium gray (`#808080`),
+1 CSS px before reading-context scaling, and the dashed `medium_dash` pattern by
+default in every preset. To change that shared look, edit
+`marks.strokes.references.estimate_reference` in the theme; to change one plot,
+edit its `reference_line` element. Explicit colors, widths and patterns are
+preserved. Other reference roles, including bar zero lines, waterfall references
+and point-interval references, remain independent.
+
 Titles and subtitles center on the plotting area of a single plot or panel,
 even with a legend to one side. Long headings shift to stay within the
 available width. An overall Canvas title centers on the full content area.

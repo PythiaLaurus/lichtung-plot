@@ -252,7 +252,8 @@ and independent optional paint/alpha/range/facet fields. The geometry
 constructors need no paint. `style` supplies a complete GuideStyle, while color,
 width, pattern, fill and alpha can be overridden separately. Omitted fields use
 the effective receiver's estimate-reference stroke when preparing the scene; the
-getters retain explicit presence.
+getters retain explicit presence, and explicit color/width/pattern fields replace
+only their own components.
 A mounted guide declaration in an Added single-element layer retains that
 GuideSpec exactly through readback and re-adding. Readback/properties expose its
 explicit fields; edits update the native guide fields without freezing omitted

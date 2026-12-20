@@ -157,6 +157,23 @@ mod tests {
             assert_eq!(sized, sized.for_reading(context)?);
             assert_eq!(sized.color_scales(), base.color_scales());
             assert_eq!(sized, base.for_reading(Poster)?.for_reading(context)?);
+            let reference = sized
+                .marks()
+                .get_strokes()
+                .get_references()
+                .get_estimate_reference();
+            assert_eq!(reference.get_color(), crate::Color::rgb(128, 128, 128));
+            assert_eq!(
+                reference.get_pattern(),
+                crate::style::LinePattern::MediumDash
+            );
+            let expected = match context {
+                Paper => 0.75,
+                Screen => 1.0,
+                Presentation => 1.6,
+                Poster => 2.4,
+            };
+            assert!((reference.get_width() - expected).abs() < 1e-6);
             let tick = sized
                 .typography()
                 .get_axes()
