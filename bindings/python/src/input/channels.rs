@@ -865,7 +865,7 @@ pub(crate) fn point_color_numeric(
     config: &Config<kind::Scatter>,
     roots: &InputRoots,
     values: &Bound<'_, PyAny>,
-    unit: Option<String>,
+    unit: Option<core::units::Unit>,
     name: &str,
 ) -> PyResult<Prepared<kind::Scatter>> {
     let py = values.py();
@@ -934,7 +934,7 @@ pub(crate) fn point_color_components(
     roots: &InputRoots,
     items: &[Bound<'_, PyAny>],
     scale: core::scales::ComponentColorScale,
-    units: Option<Vec<Option<String>>>,
+    units: Option<Vec<Option<core::units::Unit>>>,
     py: Python<'_>,
 ) -> PyResult<Prepared<kind::Scatter>> {
     let mut staged = roots.stage(py)?;

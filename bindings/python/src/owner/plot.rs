@@ -4716,6 +4716,95 @@ owner_api! {
         })
     }
 
+    #[pyo3(signature = (reference, unit, *, equivalency=None))]
+    fn scale_target_unit(
+        slf: &Bound<'_, Self>,
+        reference: &crate::values::numeric::coords::PyScaleRef,
+        unit: Option<&Bound<'_, PyAny>>,
+        equivalency: Option<&PyEquivalency>,
+    ) -> PyResult<()> {
+        let target = unit.map(extract_target).transpose()?;
+        if equivalency.is_some()
+            && target
+                .as_ref()
+                .and_then(core::units::UnitTarget::fixed_unit)
+                .is_none()
+        {
+            return Err(PyValueError::new_err(
+                "equivalency requires a fixed scale target",
+            ));
+        }
+        let key = &reference.native;
+        Self::update(slf, |native| {
+            Ok(all_families!(map_configs, native, config => {
+                let mut config = config;
+                config.native = match (target, equivalency) {
+                    (Some(core::units::UnitTarget::Fixed(unit)), Some(eq)) => {
+                        config.native.scale_target_unit_with(key, unit, eq.0)
+                    }
+                    (Some(target), _) => config.native.scale_target_unit(key, target),
+                    (None, _) => config.native.clear_scale_target_unit(key),
+                }.map_err(crate::native_error)?;
+                config
+            }))
+        })
+    }
+
+    fn get_scale_unit(
+        &self,
+        reference: &crate::values::numeric::coords::PyScaleRef,
+    ) -> PyResult<Option<PyUnit>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let value = all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_scale_unit(&reference.native))
+            .map_err(crate::native_error)?;
+        Ok(value.map(PyUnit::from))
+    }
+
+    fn get_scale_target_unit(
+        &self,
+        reference: &crate::values::numeric::coords::PyScaleRef,
+    ) -> PyResult<Option<PyUnitTarget>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let value = all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_scale_target_unit(&reference.native))
+            .map_err(crate::native_error)?;
+        Ok(value.map(PyUnitTarget::from))
+    }
+
+    fn get_scale_equivalency(
+        &self,
+        reference: &crate::values::numeric::coords::PyScaleRef,
+    ) -> PyResult<Option<PyEquivalency>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let value = all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_scale_equivalency(&reference.native))
+            .map_err(crate::native_error)?;
+        Ok(value.map(PyEquivalency))
+    }
+
+    fn get_scale_physical_domain(
+        &self,
+        reference: &crate::values::numeric::coords::PyScaleRef,
+    ) -> PyResult<Option<((f64, f64), Option<PyUnit>)>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let value = all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_scale_physical_domain(&reference.native))
+            .map_err(crate::native_error)?;
+        Ok(value.map(|(domain, unit)| (domain, unit.map(PyUnit::from))))
+    }
+
+    fn get_effective_scale_unit(
+        &self,
+        reference: &crate::values::numeric::coords::PyScaleRef,
+    ) -> PyResult<Option<PyUnit>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let value = all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_effective_scale_unit(&reference.native))
+            .map_err(crate::native_error)?;
+        Ok(value.map(PyUnit))
+    }
+
     fn get_scale(
         &self,
         reference: &crate::values::numeric::coords::PyScaleRef,
@@ -4834,10 +4923,15 @@ owner_api! {
         colors: Option<Vec<PyRef<'_, PyColor>>>,
         components: Option<&Bound<'_, PyAny>>,
         scale: Option<PyRef<'_, crate::values::color_scales::PyComponentColorScale>>,
-        unit: Option<String>,
-        units: Option<Vec<Option<String>>>,
+        unit: Option<&Bound<'_,PyAny>>,
+        units: Option<Vec<Option<Bound<'_,PyAny>>>>,
         name: &str,
     ) -> PyResult<()> {
+        if unit.is_some() && numeric.is_none() || units.is_some() && components.is_none() {
+            return Err(PyTypeError::new_err("unit requires numeric=; units requires components="));
+        }
+        let unit=unit.map(extract_unit).transpose()?;
+        let units=crate::values::units::component_units(units)?;
         let count = usize::from(fixed.is_some())
             + usize::from(numeric.is_some())
             + usize::from(categories.is_some())

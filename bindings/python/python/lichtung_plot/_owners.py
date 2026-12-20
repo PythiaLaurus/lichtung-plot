@@ -653,6 +653,12 @@ _H = TypeVar("_H", bound=_Handle)
 _Self = TypeVar("_Self", bound="Plot | Canvas | Faceted")
 
 
+def _scale_ref(scale: ScaleChannel | ScaleRef) -> ScaleRef:
+    if isinstance(scale, ScaleChannel):
+        return ScaleRef.at(PanelPath.root(), channel=scale)
+    return scale
+
+
 class Plot(_Handle):
     """Common configuration and output operations of exact plot families."""
     __module__ = "lichtung_plot"
@@ -1197,8 +1203,40 @@ class Plot(_Handle):
         self._owner.scale_group(list(members), mode)
         return self
 
-    def get_scale(self, reference: ScaleRef) -> tuple[float, float] | None:
-        return self._owner.get_scale(reference)
+    def scale_target_unit(
+        self: _P, scale: ScaleChannel | ScaleRef, unit: UnitTarget | Unit | str | None,
+        *, equivalency: Equivalency | None = None,
+    ) -> _P:
+        """Train the addressed numeric scale in this unit. None clears the target."""
+        self._owner.scale_target_unit(_scale_ref(scale), unit, equivalency=equivalency)
+        return self
+
+    def clear_scale_target_unit(self: _P, scale: ScaleChannel | ScaleRef) -> _P:
+        """Restore the source representation without changing physical bounds."""
+        return self.scale_target_unit(scale, None)
+
+    def get_scale_unit(self, scale: ScaleChannel | ScaleRef) -> Unit | None:
+        """Read the source unit of the observations."""
+        return self._owner.get_scale_unit(_scale_ref(scale))
+
+    def get_scale_target_unit(self, scale: ScaleChannel | ScaleRef) -> UnitTarget | None:
+        return self._owner.get_scale_target_unit(_scale_ref(scale))
+
+    def get_effective_scale_unit(self, scale: ScaleChannel | ScaleRef) -> Unit | None:
+        return self._owner.get_effective_scale_unit(_scale_ref(scale))
+
+    def get_scale_equivalency(self, scale: ScaleChannel | ScaleRef) -> Equivalency | None:
+        return self._owner.get_scale_equivalency(_scale_ref(scale))
+
+    def get_scale_physical_domain(
+        self, scale: ScaleChannel | ScaleRef,
+    ) -> tuple[tuple[float, float], Unit | None] | None:
+        """Read exact authored bounds and their captured unit."""
+        return self._owner.get_scale_physical_domain(_scale_ref(scale))
+
+    def get_scale(self, reference: ScaleChannel | ScaleRef) -> tuple[float, float] | None:
+        """Read the trained domain in the effective display unit."""
+        return self._owner.get_scale(_scale_ref(reference))
 
     def scale_groups(self) -> tuple[tuple[Literal["full", "domain"], tuple[ScaleRef, ...]], ...]:
         return tuple((mode, tuple(members)) for mode, members in self._owner.scale_groups())
@@ -2792,8 +2830,8 @@ class Scatter(
         colors: Sequence[Color] | None = None,
         components: Sequence[_NumericColumnInput] | None = None,
         scale: _native.ComponentColorScale | None = None,
-        unit: str | None = None,
-        units: Sequence[str | None] | None = None,
+        unit: Unit | str | None = None,
+        units: Sequence[Unit | str | None] | None = None,
         name: str = "Color",
     ) -> Scatter:
         self._owner.point_color(
@@ -5270,8 +5308,39 @@ class Canvas(_Elements):
             self._owner.scale_group_refs(list(channel), mode=mode)
         return self
 
+    def scale_target_unit(
+        self, scale: ScaleRef, unit: UnitTarget | Unit | str | None,
+        *, equivalency: Equivalency | None = None,
+    ) -> Canvas:
+        """Train the addressed numeric scale in this unit. None clears the target."""
+        self._owner.scale_target_unit(scale, unit, equivalency=equivalency)
+        return self
+
+    def clear_scale_target_unit(self, scale: ScaleRef) -> Canvas:
+        """Restore the source representation without changing physical bounds."""
+        return self.scale_target_unit(scale, None)
+
+    def get_scale_unit(self, scale: ScaleRef) -> Unit | None:
+        """Read the source unit of the observations."""
+        return self._owner.get_scale_unit(scale)
+
+    def get_scale_target_unit(self, scale: ScaleRef) -> UnitTarget | None:
+        return self._owner.get_scale_target_unit(scale)
+
+    def get_effective_scale_unit(self, scale: ScaleRef) -> Unit | None:
+        return self._owner.get_effective_scale_unit(scale)
+
+    def get_scale_equivalency(self, scale: ScaleRef) -> Equivalency | None:
+        return self._owner.get_scale_equivalency(scale)
+
+    def get_scale_physical_domain(
+        self, scale: ScaleRef,
+    ) -> tuple[tuple[float, float], Unit | None] | None:
+        """Read exact authored bounds and their captured unit."""
+        return self._owner.get_scale_physical_domain(scale)
+
     def get_scale(self, reference: ScaleRef) -> tuple[float, float] | None:
-        """Query the trained or authored numeric domain for an addressed scale, or None."""
+        """Read the trained domain in the effective display unit."""
         return self._owner.get_scale(reference)
 
     def scale_groups(self) -> tuple[tuple[Literal["full", "domain"], tuple[ScaleRef, ...]], ...]:
