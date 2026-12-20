@@ -804,10 +804,13 @@ fn intrinsic_cell_ink(
         ));
     }
     let quantum = 1.0 / 1024.0;
-    let cell = |outline: Option<&crate::theme::OutlineTheme>| -> Result<_, Error> {
-        let fill =
+    let cell = |outline: Option<&crate::theme::OutlineTheme>, inward: bool| -> Result<_, Error> {
+        let mut fill =
             crate::theme::FixedFillTheme::new(crate::theme::Color::rgb(0, 0, 0), outline.cloned())?
                 .backend_style();
+        if inward {
+            fill = fill.inner_stroke();
+        }
         let (x, y) = crate::render::geometry::rectangular_fill_ink_outset(&fill)?;
         Ok((x + quantum, y + quantum))
     };
@@ -822,7 +825,7 @@ fn intrinsic_cell_ink(
             let ink = if let Some(ink) = missing_row {
                 ink
             } else {
-                let ink = cell(theme.marks.get_cells().get_missing_row_outline())?;
+                let ink = cell(theme.marks.get_cells().get_missing_row_outline(), false)?;
                 missing_row = Some(ink);
                 ink
             };
@@ -841,14 +844,17 @@ fn intrinsic_cell_ink(
                 if let Some(ink) = highlight {
                     ink
                 } else {
-                    let ink = cell(Some(theme.annotations.get_cells().get_highlight_outline()))?;
+                    let ink = cell(
+                        Some(theme.annotations.get_cells().get_highlight_outline()),
+                        true,
+                    )?;
                     highlight = Some(ink);
                     ink
                 }
             } else if let Some(ink) = normal {
                 ink
             } else {
-                let ink = cell(theme.marks.get_cells().get_cell_outline())?;
+                let ink = cell(theme.marks.get_cells().get_cell_outline(), false)?;
                 normal = Some(ink);
                 ink
             };
@@ -2593,21 +2599,28 @@ fn select_cells_spans(
                     Point2D::new(right, top),
                     Point2D::new(left, top),
                 ],
-                fill: crate::theme::FixedFillTheme::new(
-                    color,
+                fill: {
+                    let style = crate::theme::FixedFillTheme::new(
+                        color,
+                        if highlighted {
+                            Some(
+                                theme
+                                    .annotations
+                                    .get_cells()
+                                    .get_highlight_outline()
+                                    .clone(),
+                            )
+                        } else {
+                            theme.marks.get_cells().get_cell_outline().cloned()
+                        },
+                    )?
+                    .backend_style();
                     if highlighted {
-                        Some(
-                            theme
-                                .annotations
-                                .get_cells()
-                                .get_highlight_outline()
-                                .clone(),
-                        )
+                        style.inner_stroke()
                     } else {
-                        theme.marks.get_cells().get_cell_outline().cloned()
-                    },
-                )?
-                .backend_style(),
+                        style
+                    }
+                },
                 text: None,
                 text_owner: None,
                 observation: prepared.slots[cell_idx].map(|slot| {

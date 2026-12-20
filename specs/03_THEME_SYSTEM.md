@@ -408,7 +408,11 @@ from another equal-valued component. Point/fill/stroke data-alpha attachments an
 their actual component census are specified in property ownership.
 Built-in heatmap value cells and annotated merged missing rows have no normal
 outline. Their independent highlight outline, missing-cell cross and missing-key
-outline remain present.
+outline remain present. A heatmap highlight outline is a complete inward stroke:
+its configured width runs from the unchanged cell data boundary into the cell,
+clamping to the complete cell when it reaches half the shorter side. Ordinary cell
+and merged-row outlines remain centered, and highlight ink adds no outward cell
+extent.
 
 ## Axis, Guide And Composition Components
 
@@ -551,7 +555,7 @@ content/presence/targets remain policies.
 | --- | --- | --- |
 | significance.bracket_stroke | SolidStrokeTheme, positive width | F/preset bracket width |
 | significance.label_gap/tick_height/data_gap/level_step/panel_padding/attached_extra_clearance | effective significance-label em | 8/16;7/16;6/16;26/16;2/16;2/16 |
-| cells.highlight_outline | Independent positive OutlineTheme | F/2.5 |
+| cells.highlight_outline | Independent positive OutlineTheme, inward stroke | F/2.5 |
 | cells.value_padding | selected contrast em, four content edges | left/right 3/11, top/bottom 5/22 |
 | cells.null_row_padding | selected contrast em, four content edges | left/right 6/11, top/bottom 2/11 |
 | estimates.panel_inset / guide_clearance / numeric_label_gap | estimate_detail em; inset left/right only, numeric gap center-relative | 6/14 per horizontal edge;6/14;7/14 |

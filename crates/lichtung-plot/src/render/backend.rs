@@ -146,6 +146,9 @@ pub(crate) struct FillStyle {
     /// Stroke width in pixels (0.0 for no outline).
     pub(crate) stroke_width: f32,
     pub(crate) crisp_edges: bool,
+    /// Paint the complete stroke inward from the polygon boundary instead of
+    /// centering it on the boundary. Supported for axis-aligned rectangles.
+    pub(crate) stroke_inside: bool,
 }
 
 impl FillStyle {
@@ -162,7 +165,15 @@ impl FillStyle {
             stroke,
             stroke_width,
             crisp_edges: false,
+            stroke_inside: false,
         }
+    }
+
+    /// Keep the complete stroke within the polygon boundary.
+    #[must_use]
+    pub(crate) const fn inner_stroke(mut self) -> Self {
+        self.stroke_inside = true;
+        self
     }
 
     /// One axis-aligned cell in a contiguous tiling. Sample the shared

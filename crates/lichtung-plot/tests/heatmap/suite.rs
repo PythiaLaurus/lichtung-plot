@@ -66,7 +66,7 @@ fn default_cell_and_merged_row_outlines_are_absent_but_highlights_and_missing_ke
             .iter()
             .filter(|line| line.contains("stroke-width=\"2.5\""))
             .count(),
-        1
+        0
     );
     assert_eq!(
         default_cells
@@ -74,6 +74,27 @@ fn default_cell_and_merged_row_outlines_are_absent_but_highlights_and_missing_ke
             .filter(|line| line.contains("stroke-width=\"0.5\""))
             .count(),
         0
+    );
+    let inner_rings = |svg: &str| {
+        clipped_marks(svg)
+            .lines()
+            .filter(|line| line.starts_with("<path") && line.contains("fill-rule=\"evenodd\""))
+            .count()
+    };
+    assert_eq!(inner_rings(&default), 1);
+    let missing_highlighted = render(&data, |plot| {
+        configure(plot).highlight_cells(BooleanValues::new(
+            "highlight",
+            [true, false, true, false, false, false],
+        ))
+    })
+    .unwrap();
+    assert_eq!(inner_rings(&missing_highlighted), 2);
+    assert_eq!(
+        clipped_marks(&missing_highlighted)
+            .matches("stroke=\"#787878\"")
+            .count(),
+        2
     );
     assert!(default.contains(">No observations</text>"));
     assert!(default.contains(">Missing</text>"));
@@ -119,8 +140,9 @@ fn default_cell_and_merged_row_outlines_are_absent_but_highlights_and_missing_ke
             .iter()
             .filter(|line| line.contains("stroke-width=\"2.5\""))
             .count(),
-        1
+        0
     );
+    assert_eq!(inner_rings(&svg), 1);
     assert_eq!(clipped_marks(&svg).matches("stroke=\"#787878\"").count(), 2);
 }
 

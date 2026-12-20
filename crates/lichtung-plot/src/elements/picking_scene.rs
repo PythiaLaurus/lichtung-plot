@@ -2844,27 +2844,58 @@ impl Backend for PickSceneBuilder {
         let sa = style.stroke.get_alpha().clamp(0.0, 1.0);
         let sw = style.stroke_width.value();
         if sa > ALPHA_EPS && sw > 0.0 {
-            let pad =
-                stroke_conservative_pad(sw, LineCap::Butt, LineJoin::Miter, POLYGON_MITER_LIMIT);
-            self.push_leaf(PickLeaf {
-                op_order: 0,
-                owner,
-                bounds: bbox.inflate(pad, pad),
-                geom: PickLeafGeom::PathStroke {
-                    bez,
-                    stroke: Box::new(CompiledStroke {
-                        width: sw,
-                        dashes: Vec::new(),
-                        dashoffset: 0.0,
-                        cap: LineCap::Butt,
-                        join: LineJoin::Miter,
-                        miter_limit: POLYGON_MITER_LIMIT,
-                    }),
-                    paint: Box::new(CompiledPaint::Solid(sa)),
-                    object_bbox: bbox,
-                    expanded: OnceLock::new(),
-                },
-            });
+            if style.stroke_inside {
+                if let Some(geometry) =
+                    crate::render::primitives::inner_stroke_geometry(points, style.stroke_width)?
+                {
+                    let path = geometry.path()?;
+                    let bez = path.to_kurbo();
+                    let bounds = bez.bounding_box();
+                    let rule = if geometry.inner.is_some() {
+                        FillRule::EvenOdd
+                    } else {
+                        FillRule::NonZero
+                    };
+                    self.push_leaf(PickLeaf {
+                        op_order: 0,
+                        owner,
+                        bounds,
+                        geom: PickLeafGeom::PathFill {
+                            bez: Arc::new(bez),
+                            closed: OnceLock::new(),
+                            rule,
+                            paint: Box::new(CompiledPaint::Solid(sa)),
+                            object_bbox: bounds,
+                        },
+                    });
+                }
+            } else {
+                let pad = stroke_conservative_pad(
+                    sw,
+                    LineCap::Butt,
+                    LineJoin::Miter,
+                    POLYGON_MITER_LIMIT,
+                );
+                self.push_leaf(PickLeaf {
+                    op_order: 0,
+                    owner,
+                    bounds: bbox.inflate(pad, pad),
+                    geom: PickLeafGeom::PathStroke {
+                        bez,
+                        stroke: Box::new(CompiledStroke {
+                            width: sw,
+                            dashes: Vec::new(),
+                            dashoffset: 0.0,
+                            cap: LineCap::Butt,
+                            join: LineJoin::Miter,
+                            miter_limit: POLYGON_MITER_LIMIT,
+                        }),
+                        paint: Box::new(CompiledPaint::Solid(sa)),
+                        object_bbox: bbox,
+                        expanded: OnceLock::new(),
+                    },
+                });
+            }
         }
         Ok(())
     }

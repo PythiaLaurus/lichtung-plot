@@ -287,15 +287,25 @@ fn extent(
             }
         }
         PlannedCall::Polygon { points, style } => {
-            let stroke = if points.windows(2).any(|pair| pair[0] != pair[1]) {
+            let positive = crate::render::geometry::polygon_has_positive_area(points)?;
+            let stroke = if style.stroke_inside {
+                if positive {
+                    stroke(style.stroke, style.stroke_width.value())
+                } else {
+                    0.0
+                }
+            } else if points.windows(2).any(|pair| pair[0] != pair[1]) {
                 stroke(style.stroke, style.stroke_width.value())
             } else {
                 0.
             };
-            if stroke == 0.0
-                && (style.color.get_alpha() == 0.0
-                    || !crate::render::geometry::polygon_has_positive_area(points)?)
-            {
+            if style.stroke_inside {
+                if !positive || (style.color.get_alpha() == 0.0 && stroke == 0.0) {
+                    InkExtent::Empty
+                } else {
+                    bounds(coordinates(points), 0.0)?
+                }
+            } else if stroke == 0.0 && (style.color.get_alpha() == 0.0 || !positive) {
                 InkExtent::Empty
             } else {
                 bounds(
@@ -575,6 +585,7 @@ mod tests {
                 crisp_edges: false,
                 stroke: black,
                 stroke_width: CanonicalCoordinate::from_quanta(0),
+                stroke_inside: false,
             },
         };
         assert_eq!(

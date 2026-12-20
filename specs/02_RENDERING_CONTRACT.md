@@ -458,7 +458,15 @@ fill opacity, including a wholly transparent fixed Color.
 Point/cell alpha is independent of the scale's own RGBA gradient. Required
 labels are endpoints and an interior diverging center, or one constant,
 not every gradient stop. Heatmap missing blocks and fully-null-row annotations
-retain their distinct semantic owners.
+retain their distinct semantic owners. A highlighted heatmap cell keeps its fill
+boundary and fill paint unchanged and paints the independent highlight outline as
+one filled inner ring inside that rectangle. The ring uses the complete configured
+width inward; when that width reaches half the shorter cell side it clamps to the
+complete cell rectangle. It is not clipped per cell, does not overlap neighboring
+cells, is painted once without translucent double compositing, remains present on
+missing cells with their cross, and contributes no ink outside the cell. Semantic
+geometry, picking, frozen extraction, SVG and every other output device consume
+that same ring geometry.
 
 ### Facets And Composition
 

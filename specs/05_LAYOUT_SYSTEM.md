@@ -2963,7 +2963,9 @@ Detailed section/gradient allocation belongs to the guide system.
 
 Heatmap/Beeswarm use measured native right guide track; Matrix its trailing track.
 Heatmap column/row minima include actual final contrast text/stroke/cross/outline
-and label requirements, not global max-label-width times all columns. Marginal top
+and label requirements, not global max-label-width times all columns. Inward
+highlight rings contribute no outward cell extent; ordinary cell and merged-row
+outlines retain their centered half-stroke requirement. Marginal top
 height preference is max(hard,ceil(central natural height/4)); right width similarly
 central natural width/4. Derive once, no alternating subpanel search. Domain changes
 may rebuild render grids from retained samples, not recompute statistics.

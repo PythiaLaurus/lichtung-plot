@@ -2657,13 +2657,51 @@ impl<S: SvgSink> SvgSerializer<S> {
         self.ensure_begun("draw_polygon")?;
         self.record(|| Command::Polygon(points.to_vec(), *style))?;
         let fill = SvgPaint::from(style.color).attributes("fill");
-        let stroke = SvgPaint::from(style.stroke).attributes("stroke");
         let sampling = if style.crisp_edges {
             " shape-rendering=\"crispEdges\""
         } else {
             ""
         };
         let pts_str = PointTokens(points);
+        if style.stroke_inside {
+            let buf = self.buf();
+            let _ = writeln!(buf, "<polygon points=\"{pts_str}\"{sampling} {fill}/>");
+            if style.stroke.get_alpha() > 0.0 && style.stroke_width.units() > 0 {
+                if let Some(geometry) =
+                    primitives::inner_stroke_geometry(points, style.stroke_width)?
+                {
+                    let mut d = String::new();
+                    let mut ring = |corners: &[CanonicalPoint; 4]| {
+                        let _ = write!(
+                            d,
+                            "M {} {}L {} {}L {} {}L {} {}Z",
+                            corners[0].x,
+                            corners[0].y,
+                            corners[1].x,
+                            corners[1].y,
+                            corners[2].x,
+                            corners[2].y,
+                            corners[3].x,
+                            corners[3].y,
+                        );
+                    };
+                    ring(&geometry.outer);
+                    let rule = if let Some(inner) = &geometry.inner {
+                        ring(inner);
+                        "evenodd"
+                    } else {
+                        "nonzero"
+                    };
+                    let stroke = SvgPaint::from(style.stroke).attributes("fill");
+                    let _ = writeln!(
+                        buf,
+                        "<path d=\"{d}\"{sampling} {stroke} fill-rule=\"{rule}\"/>"
+                    );
+                }
+            }
+            return Ok(());
+        }
+        let stroke = SvgPaint::from(style.stroke).attributes("stroke");
         let buf = self.buf();
         let _ = writeln!(
             buf,

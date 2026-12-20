@@ -1536,6 +1536,73 @@ impl<'a> PrimaryOverrideBackend<'a> {
         self.record_drawn_op(DrawOp::Path(path));
         Ok(())
     }
+
+    fn record_polygon_drawn(&mut self, points: &[Point2D], style: &FillStyle) -> Result<()> {
+        if self.current_tag().is_none_or(|tag| tag.is_chrome) {
+            return Ok(());
+        }
+        let css_pts: Vec<(f64, f64)> = points.iter().map(|p| (p.x, self.y_css(p.y))).collect();
+        let Ok(path) = Path2D::from_points(css_pts, true) else {
+            return Ok(());
+        };
+        if style.stroke_inside {
+            let vp = CanonicalVectorPath {
+                contour: path.into(),
+                fill: (style.color.get_alpha() > 0.0)
+                    .then_some(CanonicalSvgPaint::Solid(style.color)),
+                fill_rule: FillRule::NonZero,
+                stroke: None,
+            };
+            self.record_drawn_op(DrawOp::Path(vp));
+            if style.stroke.get_alpha() > 0.0 && style.stroke_width > 0.0 {
+                let canonical = crate::render::primitives::path(
+                    points,
+                    crate::render::primitives::PathKind::Polygon,
+                    self.ctx.root_size.1,
+                    None,
+                )?;
+                let width = crate::render::coordinates::CanonicalCoordinate::nonnegative_length(
+                    f64::from(style.stroke_width),
+                    "polygon stroke width",
+                )?;
+                if let Some(geometry) =
+                    crate::render::primitives::inner_stroke_geometry(&canonical, width)?
+                {
+                    let ring = geometry.path()?;
+                    let rule = if geometry.inner.is_some() {
+                        FillRule::EvenOdd
+                    } else {
+                        FillRule::NonZero
+                    };
+                    let vp = CanonicalVectorPath {
+                        contour: crate::render::vector::FrozenPath::from(ring),
+                        fill: Some(CanonicalSvgPaint::Solid(style.stroke)),
+                        fill_rule: rule,
+                        stroke: None,
+                    };
+                    self.record_drawn_op(DrawOp::Path(vp));
+                }
+            }
+            return Ok(());
+        }
+        let vp = CanonicalVectorPath {
+            contour: path.into(),
+            fill: (style.color.get_alpha() > 0.0).then_some(CanonicalSvgPaint::Solid(style.color)),
+            fill_rule: FillRule::NonZero,
+            stroke: (style.stroke_width > 0.0).then_some(CanonicalSvgStroke {
+                paint: CanonicalSvgPaint::Solid(style.stroke),
+                width: f64::from(style.stroke_width),
+                dasharray: None,
+                dashoffset: 0.0,
+                gap_paint: None,
+                cap: LineCap::Butt,
+                join: LineJoin::Miter,
+                miter_limit: 4.0,
+            }),
+        };
+        self.record_drawn_op(DrawOp::Path(vp));
+        Ok(())
+    }
 }
 
 fn paint_to_canonical(
@@ -2443,51 +2510,16 @@ impl Backend for PrimaryOverrideBackend<'_> {
                     stroke = stroke.with_alpha(a);
                 }
             }
-            let modified = FillStyle::new(color, stroke, sw);
-            let css_pts: Vec<(f64, f64)> = points.iter().map(|p| (p.x, self.y_css(p.y))).collect();
-            if let Ok(path) = Path2D::from_points(css_pts, true) {
-                let vp = CanonicalVectorPath {
-                    contour: path.into(),
-                    fill: (modified.color.get_alpha() > 0.0)
-                        .then_some(CanonicalSvgPaint::Solid(modified.color)),
-                    fill_rule: FillRule::NonZero,
-                    stroke: (modified.stroke_width > 0.0).then_some(CanonicalSvgStroke {
-                        paint: CanonicalSvgPaint::Solid(modified.stroke),
-                        width: f64::from(modified.stroke_width),
-                        dasharray: None,
-                        dashoffset: 0.0,
-                        gap_paint: None,
-                        cap: LineCap::Butt,
-                        join: LineJoin::Miter,
-                        miter_limit: 4.0,
-                    }),
-                };
-                self.record_drawn_op(DrawOp::Path(vp));
+            let mut modified = FillStyle::new(color, stroke, sw);
+            if style.stroke_inside {
+                modified = modified.inner_stroke();
             }
+            self.record_polygon_drawn(points, &modified)?;
             return self.emit_owned(GeometryKind::Polygon, |b| b.draw_polygon(points, &modified));
         }
 
         if self.current_tag().is_some_and(|t| !t.is_chrome) {
-            let css_pts: Vec<(f64, f64)> = points.iter().map(|p| (p.x, self.y_css(p.y))).collect();
-            if let Ok(path) = Path2D::from_points(css_pts, true) {
-                let vp = CanonicalVectorPath {
-                    contour: path.into(),
-                    fill: (style.color.get_alpha() > 0.0)
-                        .then_some(CanonicalSvgPaint::Solid(style.color)),
-                    fill_rule: FillRule::NonZero,
-                    stroke: (style.stroke_width > 0.0).then_some(CanonicalSvgStroke {
-                        paint: CanonicalSvgPaint::Solid(style.stroke),
-                        width: f64::from(style.stroke_width),
-                        dasharray: None,
-                        dashoffset: 0.0,
-                        gap_paint: None,
-                        cap: LineCap::Butt,
-                        join: LineJoin::Miter,
-                        miter_limit: 4.0,
-                    }),
-                };
-                self.record_drawn_op(DrawOp::Path(vp));
-            }
+            self.record_polygon_drawn(points, style)?;
         }
         self.emit_owned(GeometryKind::Polygon, |b| b.draw_polygon(points, style))
     }

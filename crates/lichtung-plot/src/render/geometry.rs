@@ -380,12 +380,18 @@ impl GeometrySnapshot {
         let points = backend::validate_polygon_points(points)?;
         let style = super::primitives::CanonicalFillStyle::new(style)?;
         let ring = polygon_ring(&points)?;
-        let fill = (style.color.get_alpha() > 0.0 && polygon_has_positive_area(&ring)?)
+        let positive = polygon_has_positive_area(&ring)?;
+        let fill = (style.color.get_alpha() > 0.0 && positive)
             .then(|| GeometryBox::from_canonical_points(&ring, 0))
             .transpose()?
             .flatten();
-        let stroke = if style.stroke.get_alpha() > 0.0 {
-            polygon_stroke_bounds(&ring, style.stroke_width.units())?
+        let stroke = if style.stroke.get_alpha() > 0.0 && style.stroke_width.units() > 0 && positive
+        {
+            if style.stroke_inside {
+                GeometryBox::from_canonical_points(&ring, 0)?
+            } else {
+                polygon_stroke_bounds(&ring, style.stroke_width.units())?
+            }
         } else {
             None
         };
@@ -1523,15 +1529,21 @@ impl Backend for GeometryBackend {
         let points = backend::validate_polygon_points(points)?;
         let style = super::primitives::CanonicalFillStyle::new(style)?;
         let ring = polygon_ring(&points)?;
-        let fill_bounds = (style.color.get_alpha() > 0.0 && polygon_has_positive_area(&ring)?)
+        let positive = polygon_has_positive_area(&ring)?;
+        let fill_bounds = (style.color.get_alpha() > 0.0 && positive)
             .then(|| GeometryBox::from_canonical_points(&ring, 0))
             .transpose()?
             .flatten();
-        let stroke_bounds = if style.stroke.get_alpha() > 0.0 {
-            polygon_stroke_bounds(&ring, style.stroke_width.units())?
-        } else {
-            None
-        };
+        let stroke_bounds =
+            if style.stroke.get_alpha() > 0.0 && style.stroke_width.units() > 0 && positive {
+                if style.stroke_inside {
+                    GeometryBox::from_canonical_points(&ring, 0)?
+                } else {
+                    polygon_stroke_bounds(&ring, style.stroke_width.units())?
+                }
+            } else {
+                None
+            };
         self.record(match (fill_bounds, stroke_bounds) {
             (Some(fill), Some(stroke)) => Some(fill.union(stroke)),
             (fill, stroke) => fill.or(stroke),
@@ -1907,6 +1919,34 @@ mod tests {
                 }
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn inward_stroke_stays_inside_the_rectangle_even_with_transparent_fill() -> Result<(), Error> {
+        let corners = [
+            Point2D::new(0.0, 0.0),
+            Point2D::new(10.0, 0.0),
+            Point2D::new(10.0, 10.0),
+            Point2D::new(0.0, 10.0),
+        ];
+        let mut inward = GeometrySnapshot::new();
+        inward.polygon(&corners, &test_fill_style(1.0, 2.5).inner_stroke(), None)?;
+        assert_eq!(inward.bounds().len(), 1);
+        assert_eq!(inward.bounds()[0].left.to_bits(), 0.0_f64.to_bits());
+        assert_eq!(inward.bounds()[0].right.to_bits(), 10.0_f64.to_bits());
+        assert_eq!(inward.bounds()[0].bottom.to_bits(), 0.0_f64.to_bits());
+        assert_eq!(inward.bounds()[0].top.to_bits(), 10.0_f64.to_bits());
+
+        let mut transparent = GeometrySnapshot::new();
+        transparent.polygon(&corners, &test_fill_style(0.0, 2.5).inner_stroke(), None)?;
+        assert_eq!(transparent.bounds().len(), 1);
+        assert_eq!(transparent.bounds()[0].right.to_bits(), 10.0_f64.to_bits());
+
+        let mut centered = GeometrySnapshot::new();
+        centered.polygon(&corners, &test_fill_style(1.0, 2.5), None)?;
+        assert!(centered.bounds()[0].right > 10.0);
+        assert!(centered.bounds()[0].left < 0.0);
         Ok(())
     }
 
