@@ -7,7 +7,7 @@ import pytest
 
 import lichtung_plot as lp
 from lichtung_plot.coordinates import TimeTicks
-from lichtung_plot.data import LocalTimestamp, TimeValues, TimeZone
+from lichtung_plot.data import Date, LocalTimestamp, TimeValues, TimeZone
 from lichtung_plot.formatting import TimeFormat
 from lichtung_plot.recipe import Recipe
 
@@ -56,6 +56,9 @@ def test_calendar_policy_validation() -> None:
 def test_week_anchor_selects_weekday_and_survives_a_recipe(tmp_path) -> None:
     sunday = date(2024, 1, 7)
     base = TimeTicks.calendar("week", step=2)
+    extended = Date(10000, 1, 2)
+    assert TimeTicks.calendar("week", week_anchor=extended).week_anchor == extended
+    assert base.with_week_anchor(extended).week_anchor == extended
     ticks = base.with_week_anchor(sunday)
     assert base.week_anchor is None and ticks.week_anchor == sunday
     assert TimeTicks.calendar("week", week_anchor=sunday).week_anchor == sunday
