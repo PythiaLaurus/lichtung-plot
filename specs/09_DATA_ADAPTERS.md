@@ -1346,8 +1346,11 @@ precedence over inherited IDs. Sampling units are actual categorical inputs
 on that same observation domain.
 
 The selection grammar distinguishes original keys, signed logical indices,
-ordered collections, slices, all columns, and numeric-only discovery. Named
-members of a structured object have no implied table axis. Dynamic discovery
+ordered collections, slices, all columns, and numeric-only discovery. Resolve
+authored slice bounds against the current width without clipping. For a
+reverse slice the exclusive stop may resolve to the boundary before column
+zero; an explicit negative stop remains relative to the new width on replay.
+Named members of a structured object have no implied table axis. Dynamic discovery
 requires a real logical column axis and actual logical numeric types. Direct
 vectors preserve their declared semantic names separately from binding names.
 Automatic binding groups use actual logical-source and capture evidence.
@@ -1361,6 +1364,10 @@ positional selection, a tuple is one complete key, and an unresolved key
 cannot silently become another field. Portable keys preserve exact integer
 and temporal values and finite binary64 keys. A missing portable key is an
 explicit unresolved declaration rather than a guessed column.
+When a Python recipe vector supplies a NumPy floating scalar wider than
+binary64, numeric roles may use its binary64 projection. A finite scalar
+of that type retains an unavailable key identity, even when the projection
+equals an existing key.
 
 Wide and indexed Line/Scatter inputs, wide and column-category distribution
 inputs, rectangular Heatmap grids and ordered Matrix variables retain their
@@ -1447,9 +1454,11 @@ The six local readers are ordinary internal core dependencies. CSV and TSV
 retain original text tokens, with the declared delimiter, encoding, header,
 schema and missing-token policy. Each actual consuming role interprets the
 tokens independently, respecting declared binary32 precision for numeric
-interpretation. JSON uses explicit members and logical vector/rectangle
-shape; repeated object members are rejected. Integer tokens retain exact
-record identities, including integer zero written with a negative sign,
+interpretation. Boolean schema checks, typed keys and Boolean roles accept
+trimmed `true` and `false` in any ASCII letter case. Empty tokens remain
+missing for Boolean consumption. JSON uses explicit members and logical
+vector/rectangle shape; repeated object members are rejected. Integer tokens
+retain exact record identities, including integer zero written with a negative sign,
 while numeric consumption retains that sign. NPY and NPZ preserve the admitted
 array rank, dtype, logical coordinate order and declared byte order; NPZ
 members remain independently shaped and are selected by their real member
