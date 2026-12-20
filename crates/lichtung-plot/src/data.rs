@@ -48,6 +48,7 @@ pub use protocol::{
 };
 pub use roles::DataRole;
 pub use status::EstimateStatusBinding;
+pub(crate) use temporal::ResolvedZone;
 pub use temporal::{
     Date, DateValues, Duration, DurationUnit, DurationValues, LocalTimestamp, TimeValues, TimeZone,
     Timestamp,

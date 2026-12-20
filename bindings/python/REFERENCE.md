@@ -586,6 +586,20 @@ Quarter and week steps use month and day formatting. `TimeTicks.elapsed`
 and `TimeTicks.function` accept the same format. A plain pattern string is
 shorthand for `TimeFormat.pattern(...)`; explicit tick labels are verbatim.
 
+`TimeTicks.calendar("minute", step=15, ambiguous="both", nonexistent="skip")`
+keeps both occurrences of a repeated local time and skips missing readings.
+For `ambiguous`, choose `"earlier"` or `"later"` to select one occurrence
+before clipping, or `"error"` to reject ambiguity. For `nonexistent`,
+`"next_valid"` moves to the first valid time on the same date and `"error"`
+rejects a gap. Seconds, minutes and hours default to `"skip"`; day and
+larger units default to `"next_valid"`. Both omit a wholly skipped date.
+`TimeFormat.concise()` shows each repeated reading's actual UTC offset.
+
+Weekly ticks align to the Monday of the opening week. Set `week_anchor`
+to a `datetime.date` to choose a weekday and a fixed starting week. For
+example, `TimeTicks.calendar("week", step=2, week_anchor=date(2024, 1, 7))`
+keeps the same alternating Sundays when the window changes.
+
 ## Move a legend into the grid
 
 Use `Legend.from_panel` to move a Plot's whole legend to another panel.

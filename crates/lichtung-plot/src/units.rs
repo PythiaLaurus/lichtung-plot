@@ -30,6 +30,7 @@ mod algebra;
 mod calculus;
 mod catalog;
 mod convert;
+mod elapsed;
 mod logarithmic;
 mod math;
 mod parser;

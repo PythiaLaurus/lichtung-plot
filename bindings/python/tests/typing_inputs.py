@@ -204,6 +204,12 @@ def temporal_tick_boundaries(days: DateValues, times: TimeValues, unit: Calendar
         pattern: str = ticks.format.formats["day"]
         ticks.with_format(pattern)
         ticks.format.formats["day"] = "%Y"  # type: ignore[index]
+    assert_type(TimeTicks.calendar("minute", ambiguous="later", nonexistent="skip"), TimeTicks)
+    TimeTicks.calendar("hour", ambiguous="first")  # type: ignore[arg-type]
+    TimeTicks.calendar("day", nonexistent="later")  # type: ignore[arg-type]
+    weeks = TimeTicks.calendar("week", step=2, week_anchor=date(2024, 1, 7))
+    assert_type(weeks.week_anchor, date | None)
+    weeks.with_week_anchor("2024-01-07")  # type: ignore[arg-type]
     TimeTicks.calendar("subsecond")  # type: ignore[arg-type]
     TimeTicks.calendar("month", format=NumericFormat())  # type: ignore[arg-type]
     TimeFormat.concise(formats={"quarter": "%m"})  # type: ignore[dict-item]

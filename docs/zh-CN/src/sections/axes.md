@@ -235,6 +235,40 @@ Python 可用 `zone=TimeZone.iana("America/New_York")`（`TimeZone` 来自 `data
 日期轴和时长轴不接受时区覆盖。输入本地时间时会校验夏令时折叠和跳空，
 不接受无时区的日期时间。
 
+**重复时间与跳空。** 日历刻度默认按 UTC 顺序保留重复时间的两次出现。
+例如纽约在 2024-11-03 回拨时，UTC 06:00–06:45 每 15 分钟有四个刻度，
+都落在第二个本地 01 点内。用 `TimeFormat.concise()` 可显示 UTC 偏移。
+如果排班只用较晚的一次，并要求遇到不存在的时刻时报错，可以写：
+
+```python
+from lichtung_plot.coordinates import TimeTicks
+from lichtung_plot.data import TimeZone
+
+ticks = TimeTicks.calendar("minute", step=15, zone=TimeZone.iana("America/New_York"),
+                           ambiguous="later", nonexistent="error")
+```
+
+Rust 在日历策略上串接 `.ambiguous(CalendarAmbiguous::Later)?` 和
+`.nonexistent(CalendarNonexistent::Error)?`，两个枚举都从 `coordinates` 导入。
+完整配方使用与 Python 相同的拼写：
+
+```toml
+[plot.axes.x]
+time_generation = { kind = "calendar", unit = "minute", step = 15, zone = "America/New_York", ambiguous = "later", nonexistent = "error" }
+```
+
+`ambiguous` 可取 `both`（默认）、`earlier`、`later` 或 `error`，先选出现次序再按窗口裁剪。
+`nonexistent` 可取 `skip`（秒、分、时默认）、`next_valid`（日及更大单位默认）或 `error`。
+`next_valid` 取当天跳空结束后的首个有效时刻，即使午夜只跳过 15 分钟也能对齐。
+整日不存在时跳过该日，重合的刻度只计一次。要按 UTC 等间隔排列，请用 `elapsed`。
+
+**每周与每两周。** 默认从窗口下界所在周的周一起算。若希望平移窗口后仍在同一组
+隔周周日显示刻度，指定其中一个周日：`TimeTicks.calendar("week", step=2,
+week_anchor=date(2024, 1, 7))`。Rust 写法是
+`TimeTicks::calendar(CalendarUnit::Week).step(2)?.week_anchor(Date::new(2024, 1, 7)?)?`。
+周刻度配方可写 `week_anchor = "2024-01-07"`。刻度从该本地日期向前、向后排列，
+遇到时钟跳变仍按本地日期对齐。
+
 **精确位置。** 使用带类型的日期或瞬间，ndarray 和 Polars 折线图也一样。
 单凭整数不会推断时间轴。投影使用精确整数差。格式器读取 `automatic`、`calendar`、
 `elapsed` 或 `function` 生成的有序刻度，不移动指定位置。例如，回调若返回纽约
