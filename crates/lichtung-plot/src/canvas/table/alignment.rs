@@ -6,10 +6,11 @@ use crate::{
     data::source::collect_source,
     layout::{
         fit::{self, FitKind, PlanError},
-        AxisSide, PixelRect, Projection,
+        AuthoredAxisSpec, AxisSide, PixelRect, Projection,
     },
     orchestrator::registration::PlotRegistration,
     plots::table::ColumnAlignment,
+    units::Converter,
     Error, Result,
 };
 use std::sync::Arc;
@@ -18,6 +19,8 @@ pub(super) struct Binding {
     request: Arc<ColumnAlignment>,
     pub supplier: usize,
     reversed: bool,
+    physical: Option<Vec<f64>>,
+    decreasing: bool,
 }
 
 impl Binding {
@@ -29,11 +32,7 @@ impl Binding {
                 ))
             }
             Mount::Rail { host, .. } => {
-                return Ok(Self {
-                    request: request.clone(),
-                    supplier: host.scope.id.slot,
-                    reversed: host.local_ticks(0).0.reversed,
-                })
+                return Self::mounted(request, host.scope.id.slot, &host.local_ticks(0).0)
             }
             Mount::Grid {
                 placements, index, ..
@@ -64,21 +63,87 @@ impl Binding {
                 "aligned table and supplier must occupy the same Canvas grid columns".into(),
             ));
         }
-        let reversed = plot
-            .effective_primary_axis_spec(0, None, &crate::layout::PanelPath::root())
-            .0
-            .reversed;
-        Ok(Self {
+        let (spec, ..) =
+            plot.effective_primary_axis_spec(0, None, &crate::layout::PanelPath::root());
+        Self::mounted(request, supplier, &spec)
+    }
+
+    // Resolve on the operation's measured copy. Grid siblings and independent
+    // rails may mount the same immutable table against different X targets.
+    fn mounted(
+        request: &Arc<ColumnAlignment>,
+        supplier: usize,
+        spec: &AuthoredAxisSpec,
+    ) -> Result<Self> {
+        let mut binding = Self {
             request: request.clone(),
             supplier,
-            reversed,
-        })
+            reversed: spec.reversed,
+            physical: None,
+            decreasing: false,
+        };
+        let Some(units) = &request.references else {
+            return Ok(binding);
+        };
+        let target = spec.effective_unit().ok_or_else(|| {
+            Error::Data(
+                format!(
+                    "table column 0 position in {} requires a physical x axis unit at {:?}",
+                    units[0].expression(),
+                    request.panel
+                )
+                .into(),
+            )
+        })?;
+        let relation = spec.units.as_ref().and_then(|u| u.equivalency);
+        let mut converter: Option<Converter> = None;
+        let mut previous = None;
+        let values = collect_source(units.iter().enumerate().map(|(i, unit)| {
+            let context = |e: Error| {
+                e.with_prefix(&format!(
+                    "table column {i} position at {:?}, {} to x axis {}",
+                    request.panel,
+                    unit.expression(),
+                    target.expression()
+                ))
+            };
+            if converter.as_ref().is_none_or(|c| c.source() != unit) {
+                converter = Some(unit.converter_in(target, relation).map_err(context)?);
+            }
+            let convert = converter.as_ref().expect("compiled position conversion");
+            let value = convert
+                .convert(
+                    request.positions[i]
+                        .as_numeric()
+                        .expect("validated physical position"),
+                )
+                .map_err(context)?;
+            if i == 0 {
+                binding.decreasing = convert.is_decreasing();
+            }
+            if binding.decreasing != convert.is_decreasing()
+                || previous.replace(value).is_some_and(|last| {
+                    if binding.decreasing {
+                        last <= value
+                    } else {
+                        last >= value
+                    }
+                })
+            {
+                return Err(context(Error::Data(
+                    "converted positions must be strictly ordered".into(),
+                )));
+            }
+            Ok(value)
+        }))?;
+        binding.physical = Some(values);
+        Ok(binding)
     }
 
     pub(super) fn order(&self, entries: &mut [Entry], columns: usize) {
         for cell in entries {
             if let Some(c) = cell.owner.at.axes().1 {
-                if self.reversed {
+                if self.reversed != self.decreasing {
                     cell.column = columns - c - cell.span[1];
                 }
             }
@@ -148,7 +213,10 @@ impl Binding {
             let value = if let Some(t) = temporal {
                 t.to_display(p.exact_temporal().expect("checked temporal kind"))?
             } else {
-                let n = p.as_numeric().expect("checked numeric axis");
+                let n = self.physical.as_ref().map_or_else(
+                    || p.as_numeric().expect("checked numeric axis"),
+                    |values| values[i],
+                );
                 if forest {
                     AxisScale::Log10.forward(n)?
                 } else {
@@ -169,7 +237,10 @@ impl Binding {
     }
 
     fn operands(&self, plot: &PlotRegistration<'_>) -> Result<(Vec<f64>, Vec<f64>)> {
-        let raw = self.positions(plot)?;
+        let mut raw = self.positions(plot)?;
+        if self.decreasing {
+            raw.reverse();
+        }
         let (spec, _) = plot.local_ticks(0);
         let axes = &plot.axes;
         let forest = axes.logarithmic();
@@ -355,6 +426,141 @@ mod tests {
         plots::Cell,
         Canvas, NumericFormat, NumericValues, Plot, Result, Theme,
     };
+
+    #[test]
+    fn physical_columns_keep_their_fraction_across_target_changes_and_frozen_plans() -> Result<()> {
+        use crate::units::Quantity;
+        let table = Plot::table([["left", "sample", "right"]])?
+            .align_columns("clock", AxisRef::X, [0., 2., 10.])?
+            .column_position_reference("s")?;
+        let typed = table.clone().align_columns(
+            "clock",
+            AxisRef::X,
+            [
+                Quantity::new(0., "s")?,
+                Quantity::new(2000., "ms")?,
+                Quantity::new(10., "s")?,
+            ],
+        )?;
+        let clock = Plot::line(
+            NumericValues::new("time", [0., 10000.]),
+            NumericValues::new("v", [0., 1.]),
+        )
+        .x_unit("ms")?
+        .x_limits(0., 10000.);
+        let mount = |plot: Plot<crate::kind::Line>, t: &Plot<crate::kind::Table>| {
+            Canvas::grid(2, 1)?
+                .panel(1, 0, t)?
+                .panel(0, 0, plot)?
+                .name_panel(0, 0, "clock")?
+                .preflight_plan()
+        };
+        let first = mount(clock.clone(), &table)?;
+        let next = mount(clock.clone().x_target_unit("s")?, &table)?;
+        let last = mount(clock.x_target_unit("us")?.x_reversed(true), &typed)?;
+        for (scene, fraction) in [(&first, 0.2), (&next, 0.2), (&last, 0.8)] {
+            let rect = scene
+                .plan()
+                .layout_report
+                .as_ref()
+                .unwrap()
+                .rect(&RectRef::plot_area("clock"))?;
+            let texts = scene.plan().retained_text();
+            let (placed, _) = texts.iter().find(|(_, t)| t.source == "sample").unwrap();
+            assert!(
+                (placed.0.center.value().x - rect.left() - fraction * rect.width()).abs() < 0.002
+            );
+        }
+        assert_eq!(
+            typed.get_column_position_references().unwrap()[1].expression(),
+            "ms"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn physical_positions_convert_before_breaks_and_do_not_read_literal_units() -> Result<()> {
+        let table = Plot::table([["first", "sample", "last"]])?.align_columns(
+            (0, 0),
+            AxisRef::X,
+            [0., 2., 10.],
+        )?;
+        let seconds = table.clone().column_position_reference("s")?;
+        let clock = Plot::line(
+            NumericValues::new("time", [0., 10000.]),
+            NumericValues::new("value", [0., 1.]),
+        )
+        .x_unit("ms")?
+        .x_limits(0., 10000.)
+        .y_limits(0., 1.);
+        let broken = clock.x_breaks([AxisInterval::open(1000., 3000.)?])?;
+        let page = Canvas::grid(2, 1)?.panel(0, 0, broken)?;
+        let err = page
+            .clone()
+            .panel(1, 0, &seconds)?
+            .preflight()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("column 1") && err.contains("break"), "{err}");
+        let wrong = table.clone().column_position_reference("kg")?;
+        let err = page
+            .panel(1, 0, wrong)?
+            .preflight()
+            .unwrap_err()
+            .to_string();
+        for detail in ["column 0", "kg", "ms", "x axis"] {
+            assert!(err.contains(detail), "{err}");
+        }
+        // A parseable tick label alone must never supply a physical reference.
+        let fmt = NumericFormat::default()
+            .unit(Some(NumericUnit::new("s", NumericUnitPlacement::PerLabel)))?;
+        let bare = Plot::drawing()
+            .x_limits(0., 10.)
+            .y_limits(0., 1.)
+            .x_tick_format(fmt);
+        let plain = Canvas::grid(2, 1)?.panel(0, 0, bare)?;
+        assert!(plain.clone().panel(1, 0, &seconds)?.preflight().is_err());
+        plain
+            .panel(1, 0, table.column_position_unit("s")?)?
+            .preflight()?;
+        Ok(())
+    }
+
+    #[test]
+    fn decreasing_physical_relation_preserves_column_identity_on_a_plot_rail() -> Result<()> {
+        use crate::{
+            coordinates::AxisSide,
+            layout::{ComponentOptions, PanelPath},
+            orchestrator::{plan_scene, root::RootSource},
+            units::Equivalency,
+        };
+        let table = Plot::table([["slow", "fast"]])?
+            .align_columns(PanelPath::root(), AxisRef::X, [1., 2.])?
+            .column_position_reference("s")?;
+        let clock = Plot::line(
+            NumericValues::new("period", [1., 2.]),
+            NumericValues::new("v", [0., 1.]),
+        )
+        .x_unit("s")?
+        .x_limits(1., 2.)
+        .x_target_unit_with("Hz", Equivalency::period_frequency())?
+        .component_with(table, ComponentOptions::side(AxisSide::Bottom))?;
+        let scene = plan_scene(RootSource::Plot(clock.description()))?;
+        let rect = scene
+            .plan()
+            .layout_report
+            .as_ref()
+            .unwrap()
+            .rect(&RectRef::plot_area(PanelPath::root()))?;
+        let texts = scene.plan().retained_text();
+        for (label, fraction) in [("slow", 1.), ("fast", 0.)] {
+            let (placed, _) = texts.iter().find(|(_, t)| t.source == label).unwrap();
+            assert!(
+                (placed.0.center.value().x - rect.left() - fraction * rect.width()).abs() < 0.002
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn measured_columns_follow_the_plot_despite_header_and_unequal_midpoints() -> Result<()> {

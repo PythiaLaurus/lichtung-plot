@@ -10,9 +10,13 @@ documentation = "https://docs.rs/lichtung-plot-ndarray"
 readme = "README.md"
 publish.workspace = true
 
+[features]
+uom = ["dep:uom"]
+
 [dependencies]
 lichtung-plot.workspace = true
 ndarray.workspace = true
+uom = { workspace = true, optional = true }
 thiserror.workspace = true
 
 [lints]

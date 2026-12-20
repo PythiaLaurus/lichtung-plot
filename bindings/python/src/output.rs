@@ -89,13 +89,7 @@ impl PyPhysicalSize {
 
     #[getter]
     fn unit(&self) -> &'static str {
-        use lichtung_plot::layout::SizeUnit;
-        match self.native.unit() {
-            SizeUnit::Inch => "in",
-            SizeUnit::Centimeter => "cm",
-            SizeUnit::Millimeter => "mm",
-            SizeUnit::Point => "pt",
-        }
+        size_unit_name(self.native.unit())
     }
 }
 
@@ -571,4 +565,14 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     page::register(module)?;
     module.add_class::<region::PyExportRegion>()?;
     pixels::register(module)
+}
+
+pub(crate) fn size_unit_name(unit: lichtung_plot::layout::SizeUnit) -> &'static str {
+    use lichtung_plot::layout::SizeUnit;
+    match unit {
+        SizeUnit::Inch => "in",
+        SizeUnit::Centimeter => "cm",
+        SizeUnit::Millimeter => "mm",
+        SizeUnit::Point => "pt",
+    }
 }

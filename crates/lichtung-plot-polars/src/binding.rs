@@ -9,3 +9,5 @@ pub use crate::input::{
 pub use crate::labels::LabelInput;
 pub use crate::projection::ColumnProjection;
 pub use crate::significance::{SignificanceFacets, SignificanceMarks, SignificanceTargets};
+
+pub use crate::unit_input::{with_unit, WithUnit};

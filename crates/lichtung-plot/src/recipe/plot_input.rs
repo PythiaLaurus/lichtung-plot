@@ -24,6 +24,7 @@ use super::{
     resolve::Resolver,
 };
 
+mod cf_time;
 mod collection;
 pub(super) mod modes;
 pub(crate) use collection::{mode as collection_mode, CollectionMode};
@@ -73,6 +74,7 @@ pub(crate) fn read(
     path: &str,
     fallback: Option<&str>,
     requirements: &mut Vec<BindingRequirement>,
+    axes: [&crate::layout::AuthoredAxisSpec; 2],
 ) -> Result<BuildInput> {
     let input = input
         .as_table_like()
@@ -88,6 +90,7 @@ pub(crate) fn read(
     macro_rules! group {
         () => {
             Group::new(item, &allowed, &prefix, &domain, fallback, requirements)
+                .map(|group| group.input_axes(kind, axes))
         };
     }
 
@@ -109,7 +112,17 @@ pub(crate) fn read(
                 "wide" | "columns"
             )
     ) {
-        return collection::read(item, kind, mode, path, fallback, requirements, &allowed);
+        let group = Group::new(
+            item,
+            &allowed,
+            &prefix,
+            format!("{path}.cells"),
+            fallback,
+            requirements,
+        )?
+        .rectangular(path)
+        .input_axes(kind, axes);
+        return collection::read(group, kind, mode);
     }
     match (kind, mode) {
         (PlotKind::Table, _) => super::table::read_input(item, mode, path, fallback, requirements),
@@ -1201,7 +1214,14 @@ pub(crate) fn resolve_axis(
             Ok(AxisValues::Date(values.with_key_source(&category)))
         }
         "instant" => {
-            let category = role.key_category(resolver)?;
+            let (category, cf) = resolver
+                .keys_with_time_reference(&role.reference)
+                .map_err(|e| role.context(e))?;
+            if role.cf_reference().is_some() && cf.is_none() {
+                return Err(role.context(invalid(
+                    "expected a decoded CF instant column with a time reference",
+                )));
+            }
             let name = category.original_name().to_owned();
             let mut out = Vec::with_capacity(category.len());
             for slot in 0..category.len() {
@@ -1211,7 +1231,7 @@ pub(crate) fn resolve_axis(
                     Some(_) => return Err(mismatch(&category, slot)),
                 }
             }
-            let values = crate::data::TimeValues::nullable(name, out)?;
+            let values = crate::data::TimeValues::nullable(name, out)?.with_cf_reference(cf);
             Ok(AxisValues::Instant(values.with_key_source(&category)))
         }
         "duration" => {
@@ -1255,6 +1275,9 @@ pub(crate) fn capture_axis_at(
         AxisValues::Instant(values) => {
             fields.insert(name, context.temporal_instants(values, name, field_path)?);
             fields.insert(type_field, Value::from("instant"));
+            if let Some(reference) = values.cf_reference() {
+                fields.insert(format!("{name}_cf_time"), Encode::encode(reference));
+            }
         }
         AxisValues::Duration(values) => {
             fields.insert(name, context.temporal_durations(values, name, field_path)?);

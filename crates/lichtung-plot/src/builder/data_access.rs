@@ -1086,6 +1086,8 @@ impl<'a> RoleInventory<'a> {
                 }
             }
             PlotInput::Matrix { variables } => {
+                let variables =
+                    variables.with_source_units(|variable| plot.matrix_source(variable));
                 let domain = self.domain(
                     DomainSlot::Observations,
                     self.length,
@@ -1106,7 +1108,7 @@ impl<'a> RoleInventory<'a> {
                 );
                 self.push(
                     Role::Variables,
-                    DataPayload::Variables(variables.clone()),
+                    DataPayload::Variables(variables),
                     None,
                     None,
                     vec![domain],

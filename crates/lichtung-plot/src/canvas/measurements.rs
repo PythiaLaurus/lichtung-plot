@@ -6,7 +6,7 @@ use crate::{
     coordinates::AxisRef,
     data::source::collect_source,
     scales::RangeShare,
-    units::{Unit, UnitTarget},
+    units::{Unit, UnitTarget, UnitTargetDomain},
     Error, Result,
 };
 use std::collections::HashMap;
@@ -29,18 +29,18 @@ impl Canvas {
                 (*axis == AxisRef::Y).then_some((1, *share, indices))
             });
         for (side, share, indices) in xs.chain(ys) {
+            let policy = |i| {
+                self.placements.plot(i)?.payload.axes[side]
+                    .units
+                    .as_ref()?
+                    .target
+                    .as_ref()
+            };
+            let ticks = share == RangeShare::Ticks;
             if !indices
                 .iter()
-                .filter_map(|&i| self.placements.plot(i))
-                .any(|p| {
-                    p.payload.axes[side]
-                        .units
-                        .as_ref()
-                        .and_then(|u| u.target.as_ref())
-                        .is_some_and(|t| {
-                            matches!(t, UnitTarget::Automatic(_)) || share == RangeShare::Ticks
-                        })
-                })
+                .filter_map(|&i| policy(i))
+                .any(|t| ticks || t.target_domain().is_some())
             {
                 continue;
             }
@@ -49,14 +49,32 @@ impl Canvas {
                     .iter()
                     .filter_map(|&i| self.placements.plot(i).map(Ok)),
             )?;
-            if let Some(unit) = PlotDescription::shared_axis_target(&plots, side)? {
-                super::reserve_canvas_range_map(
-                    &mut targets,
-                    indices.len(),
-                    "Canvas measurement targets",
-                )?;
+            super::reserve_canvas_range_map(
+                &mut targets,
+                indices.len(),
+                "Canvas measurement targets",
+            )?;
+            if ticks {
+                if let Some(unit) = PlotDescription::shared_axis_target(&plots, side)? {
+                    for &i in indices {
+                        targets.entry(i).or_default()[side] = Some(unit.clone());
+                    }
+                }
+                continue;
+            }
+            // Sharing a domain leaves the display policy local. Each
+            // requested policy still trains on the complete physical group.
+            for domain in [UnitTargetDomain::Training, UnitTargetDomain::Visible] {
+                let requesting = |i| policy(i).and_then(UnitTarget::target_domain) == Some(domain);
+                if !indices.iter().copied().any(requesting) {
+                    continue;
+                }
+                let automatic = UnitTarget::Automatic(domain);
+                let unit = PlotDescription::resolve_axis_target(&plots, side, Some(&automatic))?;
                 for &i in indices {
-                    targets.entry(i).or_default()[side] = Some(unit.clone());
+                    if requesting(i) {
+                        targets.entry(i).or_default()[side].clone_from(&unit);
+                    }
                 }
             }
         }

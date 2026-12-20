@@ -19,6 +19,7 @@ pub use histogram::HistogramResult;
 pub(crate) mod horizontal_bar;
 pub(crate) mod interaction;
 pub(crate) mod interval_estimate;
+mod kde_units;
 pub(crate) mod line;
 pub(crate) mod marginal;
 pub(crate) mod matrix;

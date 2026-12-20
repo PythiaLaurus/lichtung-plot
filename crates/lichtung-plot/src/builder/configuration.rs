@@ -952,6 +952,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         K: crate::kind::ContinuousColor,
     {
         self.description.payload_mut().continuous_color_scale = Some(scale);
+        self.description.capture_color_reference();
         self
     }
 
@@ -1071,6 +1072,27 @@ impl<K: crate::kind::Marker> Plot<K> {
     #[must_use]
     pub const fn width(mut self, width: u32) -> Self {
         self.description.root_size = crate::layout::RootRequest::width(width as f64);
+        self
+    }
+
+    /// Set the exact outer height in CSS pixels at natural width.
+    /// Replaces any previous size. Zero or insufficient height fails preflight.
+    #[must_use]
+    pub const fn height(mut self, height: u32) -> Self {
+        self.description.root_size = crate::layout::RootRequest::height(height as f64);
+        self
+    }
+
+    /// Read the standalone request before layout, or None for natural sizing.
+    #[must_use]
+    pub fn get_size(&self) -> Option<crate::layout::SizeRequest> {
+        self.description.root_size.authored()
+    }
+
+    /// Restore natural width and measured height.
+    #[must_use]
+    pub const fn clear_size(mut self) -> Self {
+        self.description.root_size = crate::layout::RootRequest::Natural;
         self
     }
 
@@ -2243,7 +2265,10 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// the target panel, layer slot, component, or active numeric scale does not exist.
     #[must_use]
     pub fn get_scale(&self, reference: &crate::scales::ScaleRef) -> Option<(f64, f64)> {
-        self.description.effective_scale_domain(reference)
+        let copy = self.description.measured_scale_copy().ok()?;
+        copy.as_deref()
+            .unwrap_or(&self.description)
+            .effective_scale_domain(reference)
     }
 
     /// Evaluate inverse coordinate projection directly against this plot's configured [`crate::coordinates::Coordinates`].

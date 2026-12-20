@@ -20,6 +20,7 @@ use super::{
     collection::Rectangle,
     declaration::RowSelection,
     keys::{selector_pending, selector_record, selector_shape, SELECTOR_FIELDS},
+    measurements::Measurements,
     readers,
     source::{item_value, BindingSource, Source},
 };
@@ -41,6 +42,7 @@ pub(crate) struct DataReference {
     pub(crate) value_name: Option<String>,
     pub(crate) verbatim_label: bool,
     pub(crate) scope: Option<ValueScope>,
+    pub(super) measurements: Option<std::sync::Arc<Measurements>>,
 }
 
 const DATA_REFERENCE_FIELDS: &[grammar::Field] = &[
@@ -48,6 +50,12 @@ const DATA_REFERENCE_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Option<String>>("value_name"),
     grammar::optional::<bool>("verbatim_label"),
     grammar::optional::<Option<ValueScope>>("scope"),
+    grammar::custom("observed_unit", false, super::units::unit_schema),
+    grammar::custom(
+        "observed_column_units",
+        false,
+        super::measurements::column_schema,
+    ),
 ];
 
 impl DataReference {
@@ -68,9 +76,15 @@ impl DataReference {
         ctx.named("DataReference", |ctx| {
             grammar::any_of([
                 ctx.reference::<String>(),
-                selector_shape(ctx, DATA_REFERENCE_FIELDS, SELECTOR_FIELDS),
+                Self::reference_shape(ctx, SELECTOR_FIELDS),
             ])
         })
+    }
+    fn reference_shape(ctx: &mut Schema, selectors: &[grammar::Field]) -> serde_json::Value {
+        grammar::with(
+            selector_shape(ctx, DATA_REFERENCE_FIELDS, selectors),
+            grammar::at_most_one(&["observed_unit", "observed_column_units"]),
+        )
     }
     pub(crate) fn vector_schema(ctx: &mut Schema) -> serde_json::Value {
         ctx.named("VectorReference", |ctx| Self::unscoped_schema(ctx, false))
@@ -86,7 +100,10 @@ impl DataReference {
             .copied()
             .filter(|field| collection || matches!(field.name, "key" | "index"))
             .collect();
-        let mut record = selector_shape(ctx, DATA_REFERENCE_FIELDS, &fields);
+        let mut record = Self::reference_shape(ctx, &fields);
+        if !collection {
+            grammar::declare_property(&mut record, "observed_column_units", false.into());
+        }
         grammar::declare_property(&mut record, "scope", grammar::literal(false));
         grammar::any_of([ctx.reference::<String>(), record])
     }
@@ -120,6 +137,7 @@ impl DataReference {
                 value_name: None,
                 verbatim_label: false,
                 scope: None,
+                measurements: None,
             });
         }
         let mut allowed = SELECTOR_FIELDS.to_vec();
@@ -139,10 +157,11 @@ impl DataReference {
             value_name,
             verbatim_label: field(fields, "verbatim_label", Some(false))?,
             scope: field(fields, "scope", Some(None))?,
+            measurements: Measurements::read(fields)?,
         })
     }
 
-    pub(crate) fn encode(&self) -> Value {
+    pub(super) fn fields(&self) -> InlineTable {
         let mut fields = selector_record(&self.selector);
         fields.insert("binding", Value::from(self.binding.clone()));
         if let Some(name) = &self.value_name {
@@ -154,7 +173,15 @@ impl DataReference {
         if let Some(scope) = self.scope {
             fields.insert("scope", scope.encode());
         }
-        fields.into()
+        fields
+    }
+
+    pub(super) fn encode(&self) -> Result<Value> {
+        let mut fields = self.fields();
+        if let Some(units) = &self.measurements {
+            units.encode(&mut fields)?;
+        }
+        Ok(fields.into())
     }
 }
 
@@ -352,6 +379,7 @@ impl<'a> Resolver<'a> {
                                 || file.encoding.is_some()
                                 || file.has_header.is_some()
                                 || !file.schema.is_empty()
+                                || !file.column_units.is_empty()
                                 || !file.key_map.is_empty()
                                 || file.null_values != super::source::NullValues::None
                             {
@@ -386,7 +414,7 @@ impl<'a> Resolver<'a> {
                                 "native and frozen content require an actual in-memory snapshot",
                             ))
                         }
-                        None => readers::read(file, self.base)
+                        None => readers::read(file, self.base, current)
                             .map_err(|error| error.with_prefix(&format!("bindings.{current}")))?,
                     },
                     Source::Reference { name, selector } => {
@@ -429,6 +457,7 @@ impl<'a> Resolver<'a> {
                 || file.encoding.is_some()
                 || file.has_header.is_some()
                 || !file.schema.is_empty()
+                || !file.column_units.is_empty()
                 || !file.key_map.is_empty()
                 || file.null_values != super::source::NullValues::None
             {
@@ -449,7 +478,7 @@ impl<'a> Resolver<'a> {
             BindingObject::rgba8(width, height, pixels)
                 .map_err(|error| error.with_input_path(&expanded).with_prefix(&prefix))
         } else {
-            readers::read(file, self.base).map_err(|error| error.with_prefix(&prefix))
+            readers::read(file, self.base, current).map_err(|error| error.with_prefix(&prefix))
         }
     }
 
@@ -696,7 +725,8 @@ impl<'a> Resolver<'a> {
         primary: bool,
     ) -> Result<(Rectangle, BindingObject<'a>)> {
         let (selection, info) = self.selected(reference, true)?;
-        let rectangle = Rectangle::new(&selection, info)?;
+        let rectangle =
+            Rectangle::new(&selection, info)?.with_measurements(reference.measurements.clone());
         if !primary {
             self.rectangle
                 .as_ref()
@@ -865,7 +895,19 @@ impl<'a> Resolver<'a> {
                 reference.scope == Some(ValueScope::Wide),
             );
         }
-        let mut values = self.vector(reference, |column, name, _| column.numeric_values(name))?;
+        let (selection, info) = self.selected(reference, false)?;
+        let values = Self::convert_vector(
+            reference,
+            &selection,
+            info,
+            &mut self.projection,
+            self.inputs.panel.is_some(),
+            |_, name, _| selection.value.numeric_values(name),
+        )?;
+        if let Some(policy) = &reference.measurements {
+            policy.check(values.get_unit(), None)?;
+        }
+        let mut values = self.gather_vector(values)?;
         // Matrix variables without keys use their resolved logical position,
         // independently of the display name and the signed selector.
         if let (Some(_), Some(column)) = (&self.gather, values.get_source().anonymous_column()) {
@@ -934,14 +976,24 @@ impl<'a> Resolver<'a> {
     }
 
     pub(crate) fn key_category(&mut self, reference: &DataReference) -> Result<CategoryValues> {
+        self.keys_with_time_reference(reference)
+            .map(|(keys, _)| keys)
+    }
+
+    pub(super) fn keys_with_time_reference(
+        &mut self,
+        reference: &DataReference,
+    ) -> Result<(CategoryValues, Option<crate::data::CfTimeReference>)> {
         if reference.scope == Some(ValueScope::Cells) {
             let (rectangle, object) = self.selected_rectangle(reference, false)?;
-            return rectangle.category(
-                &object,
-                reference.value_name.as_deref().unwrap_or("Category"),
-                &mut super::bindings::KeyProjection::default(),
-                super::bindings::Column::key_category,
-            );
+            return rectangle
+                .category(
+                    &object,
+                    reference.value_name.as_deref().unwrap_or("Category"),
+                    &mut super::bindings::KeyProjection::default(),
+                    super::bindings::Column::key_category,
+                )
+                .map(|keys| (keys, None));
         }
         // Result-address, temporal-axis, and opacity-selector keys never own display labels
         // in the plot. Their internal category projection is call-local.
@@ -954,8 +1006,12 @@ impl<'a> Resolver<'a> {
             self.inputs.panel.is_some(),
             super::bindings::Column::key_category,
         )?;
+        let cf = match selection.value.column()? {
+            super::bindings::Column::Instant(values) => values.cf_reference().cloned(),
+            _ => None,
+        };
         let values = self.gather_vector(values)?;
-        self.project_rows(reference, values)
+        Ok((self.project_rows(reference, values)?, cf))
     }
 
     pub(crate) fn supplied_column_keys(
@@ -1184,6 +1240,18 @@ impl<'a> Resolver<'a> {
         // A nested draw already has the host's projected columns. Its
         // regional mount gathers the actual members a second time.
         if let Some(axis) = self.inputs.regional_columns(&role) {
+            if let (Some(policy), Some(first)) =
+                (&role.reference.measurements, axis.columns.first())
+            {
+                let keys = axis
+                    .columns
+                    .iter()
+                    .map(|v| v.field_key().cloned().unwrap_or_else(|| v.name().into()))
+                    .collect::<Vec<_>>();
+                policy
+                    .check_columns(&axis.columns, &keys, first.get_source().selected_indices())
+                    .map_err(|e| role.context(e))?;
+            }
             return Ok(axis.clone());
         }
         self.collection_path(&mut role)?;
@@ -1213,7 +1281,8 @@ impl<'a> Resolver<'a> {
                     )
                     .named(reference.binding.clone());
                 }
-                let rectangle = Rectangle::new(&selection, source)?;
+                let rectangle = Rectangle::new(&selection, source)?
+                    .with_measurements(reference.measurements.clone());
                 rectangle.variables(
                     &selection.value,
                     reference.verbatim_label,

@@ -1733,6 +1733,8 @@ pub(crate) struct SharedPayload {
         std::collections::HashMap<crate::data::DomainSlot, crate::data::InstanceId>,
     pub(crate) alpha: crate::alpha::AlphaInputs,
     pub(super) alpha_label_formats: [Option<Arc<NumericFormat>>; 3],
+    pub(super) matrix_units:
+        std::collections::HashMap<crate::data::RawKey, super::matrix_units::MatrixUnits>,
     pub(super) matrix_tick_formats:
         std::collections::HashMap<crate::data::RawKey, Arc<NumericFormat>>,
     /// A plot-level override takes precedence over inherited panel IDs.
@@ -1812,6 +1814,7 @@ pub(crate) struct SharedPayload {
     pub(crate) scale_color_formats:
         std::collections::HashMap<crate::scales::ScaleRef, Arc<NumericFormat>>,
     pub(crate) scale_groups: Vec<crate::scales::ScaleGroup>,
+    pub(crate) scale_targets: Vec<(crate::scales::ScaleRef, crate::units::UnitTarget)>,
     pub(crate) shared_channel_domains:
         std::collections::HashMap<crate::scales::resolve::SharedScaleKey, (f64, f64)>,
     pub(super) facet: Option<FacetSpec>,
@@ -1864,6 +1867,7 @@ impl SharedPayload {
         self.domain_revisions.clone_from(&src.domain_revisions);
         self.source_rows.clone_from(&src.source_rows);
         self.panel_rows.clone_from(&src.panel_rows);
+        self.matrix_units.clone_from(&src.matrix_units);
         self.matrix_regions.clone_from(&src.matrix_regions);
         self.strips.clone_from(&src.strips);
     }
@@ -1988,6 +1992,12 @@ impl PlotDescription {
         dst.point_size_legend = src.point_size_legend;
         dst.point_size_label.clone_from(&src.point_size_label);
         dst.point_color.clone_from(&src.point_color);
+        dst.scale_targets.extend(
+            src.scale_targets
+                .iter()
+                .filter(|(r, _)| matches!(r.slot(), crate::elements::LayerSlot::Primary))
+                .cloned(),
+        );
         dst.line_width.clone_from(&src.line_width);
         dst.line_width_legend = src.line_width_legend;
         dst.line_width_label.clone_from(&src.line_width_label);
@@ -2145,6 +2155,7 @@ impl PlotDescription {
                 domain_revisions: std::collections::HashMap::new(),
                 alpha: crate::alpha::AlphaInputs::default(),
                 alpha_label_formats: [None, None, None],
+                matrix_units: std::collections::HashMap::new(),
                 matrix_tick_formats: std::collections::HashMap::new(),
                 source_rows: None,
                 panel_rows: None,
@@ -2218,6 +2229,7 @@ impl PlotDescription {
                 line_width_label_format: None,
                 scale_color_formats: std::collections::HashMap::new(),
                 scale_groups: Vec::new(),
+                scale_targets: Vec::new(),
                 shared_channel_domains: std::collections::HashMap::new(),
                 facet: None,
                 interaction_styles: None,
@@ -2723,16 +2735,19 @@ impl PlotDescription {
 
     pub(crate) fn set_point_color(&mut self, channel: Option<crate::scales::ColorChannel>) {
         self.payload_mut().point_color = channel;
+        self.capture_color_reference();
         self.renew_role(crate::data::DataRole::PointColor);
     }
 
     pub(crate) fn set_point_size(&mut self, decl: Option<PointSizeDeclaration>) {
         self.payload_mut().point_size = decl;
+        self.capture_size_reference();
         self.renew_role(crate::data::DataRole::PointSize);
     }
 
     pub(crate) fn set_line_width(&mut self, decl: Option<LineWidthDeclaration>) {
         self.payload_mut().line_width = decl;
+        self.capture_width_reference();
         self.renew_role(crate::data::DataRole::LineWidth);
     }
 

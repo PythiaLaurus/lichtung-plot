@@ -114,11 +114,17 @@ impl DensityResult {
         let group = keys.key();
         let x = measured(
             numeric_column(values.name, values.grid.iter().copied())?,
-            values.measure.map(|m| m.position.target()),
+            values
+                .measure
+                .map(|m| m.position.target())
+                .or_else(|| values.display?.position_unit),
         )?;
         let density = measured(
             numeric_column("density", values.densities.iter().copied())?,
-            values.measure.map(|m| m.height.target()),
+            values
+                .measure
+                .map(|m| m.height.target())
+                .or_else(|| values.display?.density_unit),
         )?;
         let mut columns = vec![
             (DensityField::X.into(), DataPayload::Numeric(x)),
@@ -146,7 +152,10 @@ impl DensityResult {
         let display = values
             .display
             .map(|display| {
-                let values = numeric_column("display_density", display.values.iter().copied())?;
+                let mut values = numeric_column("display_density", display.values.iter().copied())?;
+                if let Some(unit) = display.density_unit {
+                    values = values.unit(unit)?;
+                }
                 let domain =
                     fields.domains()[0]
                         .clone()
@@ -227,6 +236,8 @@ pub(crate) struct DensityValues<'a> {
 
 #[derive(Clone, Copy)]
 pub(crate) struct DensityDisplay<'a> {
+    pub(crate) position_unit: Option<&'a crate::units::Unit>,
+    pub(crate) density_unit: Option<&'a crate::units::Unit>,
     pub(crate) values: &'a [f64],
     pub(crate) divisor: Option<f64>,
     pub(crate) weight: Option<f64>,

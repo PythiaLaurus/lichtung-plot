@@ -607,6 +607,9 @@ def test_table_column_alignment_preserves_exact_positions_units_and_reentry() ->
     )
     temporal = lp.table(rows=[["a", "b", "c"]])
     assert temporal.align_columns("curve", positions=stamps) is temporal
+    with pytest.raises(DataError, match="numeric"):
+        temporal.column_position_reference("s")
+    assert temporal.get_column_position_references() is None
     _, temporal_axis, readback = temporal.get_column_alignment()
     assert temporal_axis == AxisRef.x()
     assert all(type(value) is Timestamp for value in readback)
@@ -895,3 +898,86 @@ def test_table_rail_callback_roots_follow_lifetime_copy_readback_and_gc() -> Non
     del rebound, out, out2
     gc.collect()
     assert callback_ref() is None
+
+
+def test_table_physical_references_round_trip_and_reject_relabelling(tmp_path) -> None:
+    from lichtung_plot.recipe import Recipe
+    from lichtung_plot.units import Quantity, Unit
+
+    table = lp.table(rows=[["start", "middle", "end"]])
+    assert table.get_column_position_references() is None
+    with pytest.raises(DataError, match="align_columns"):
+        table.column_position_reference("s")
+    table.align_columns("clock", positions=[0, 2, 10]).column_position_unit("elapsed")
+    assert table.get_column_position_references() is None
+    assert table.column_position_reference(Unit("s")) is table
+    assert table.get_column_position_references() == (Unit("s"),) * 3
+    assert table.get_column_position_unit() == "elapsed"
+    table.align_columns("clock", positions=[
+        Quantity(0, "s"), Quantity(2000, "ms"), Quantity(10, "s"),
+    ])
+    assert table.get_column_position_unit() is None
+    assert table.get_column_alignment()[2] == (0., 2000., 10.)
+    units = Unit("s"), Unit("ms"), Unit("s")
+    assert table.get_column_position_references() == units
+    with pytest.raises(DataError, match="relabel"):
+        table.column_position_reference("s")
+    with pytest.raises(DataError, match="every numeric position"):
+        table.align_columns("clock", positions=[0, Quantity(2, "s"), 10])
+    with pytest.raises(DataError, match="increasing"):
+        table.align_columns("clock", positions=[
+            Quantity(0, "s"), Quantity(2, "s"), Quantity(10, "ms"),
+        ])
+    with pytest.raises(DataError, match="column 1"):
+        table.align_columns("clock", positions=[
+            Quantity(0, "s"), Quantity(2, "m"), Quantity(10, "s"),
+        ])
+    assert table.get_column_position_references() == units
+    path = tmp_path / "physical-table.toml"
+    table.recipe(path)
+    rebuilt = Recipe.read(path).build({"rows": [[4, 5, 6]]})
+    assert rebuilt.get_column_alignment() == table.get_column_alignment()
+    assert rebuilt.get_column_position_references() == units
+
+
+def test_table_positions_use_the_mounted_clock_before_breaks_and_freeze() -> None:
+    from lichtung_plot.coordinates import AxisInterval
+    from lichtung_plot.layout import PanelPath
+    from lichtung_plot.units import Unit
+
+    def clocks(nodes):
+        for node in nodes:
+            if node.x_unit is not None:
+                yield node
+            yield from clocks(node.children)
+
+    table = lp.table(rows=[["early", "middle", "late"]]).align_columns(
+        PanelPath.root(), positions=[0, 2, 10],
+    ).column_position_reference("s")
+    host = lp.line(x=[0., 10000.], y=[0., 1.]).x_unit("ms").x_limits(0., 10000.)
+    host.component(table, side="bottom")
+    frozen = host.render()
+    host.x_target_unit("s")
+    seconds, = clocks(host.render().layout_report().nodes)
+    millis, = clocks(frozen.layout_report().nodes)
+    assert seconds.x_unit == Unit("s") and seconds.x_physical_limits == (0., 10.)
+    assert millis.x_unit == Unit("ms") and millis.x_physical_limits == (0., 10000.)
+    host.x_breaks([AxisInterval.open(1., 3.)]).x_target_unit("ms")
+    with pytest.raises(DataError, match="column 1.*break"):
+        host.preflight()
+
+
+def test_table_positions_follow_an_automatic_grid_target_from_column_metadata() -> None:
+    from lichtung_plot.coordinates import AxisInterval
+    from lichtung_plot.data import DataRole
+    from lichtung_plot.units import UnitTarget
+
+    observations = lp.line(x=[0., 0.01], y=[0., 1.]).x_unit("s").data(DataRole.X).numeric()
+    clock = lp.line(x=observations, y=[0., 1.]).x_limits(0., 0.01)
+    clock.x_breaks([AxisInterval.open(0.001, 0.003)]).x_target_unit(UnitTarget.automatic())
+    table = lp.table(rows=[["a", "b", "c"]]).align_columns(
+        "clock", positions=[0., 0.002, 0.01],
+    ).column_position_reference("s")
+    page = lp.Canvas.grid(2, 1).panel(0, 0, clock).name_panel(0, 0, "clock")
+    with pytest.raises(DataError, match="column 1.*break"):
+        page.panel(1, 0, table).preflight()

@@ -2,6 +2,8 @@
 
 from typing import Literal as _Literal, TypeAlias as _TypeAlias
 
+CalendarAmbiguous: _TypeAlias = _Literal["both", "earlier", "later", "error"]
+CalendarNonexistent: _TypeAlias = _Literal["skip", "next_valid", "error"]
 CalendarUnit: _TypeAlias = _Literal[
     "year", "quarter", "month", "week", "day", "hour", "minute", "second"
 ]
@@ -51,6 +53,8 @@ __all__ = [
     "AxisScale",
     "AxisSide",
     "AxisWindow2D",
+    "CalendarAmbiguous",
+    "CalendarNonexistent",
     "CalendarUnit",
     "CategoryLabelSelection",
     "ClipName",

@@ -3962,6 +3962,9 @@
         {
           "additionalProperties": false,
           "properties": {
+            "column_units": {
+              "$ref": "#/$defs/ColumnUnits"
+            },
             "delimiter": {
               "$ref": "#/$defs/Option_String"
             },
@@ -7533,6 +7536,35 @@
       "required": [],
       "type": "object"
     },
+    "CfTimeReference": {
+      "additionalProperties": false,
+      "properties": {
+        "calendar": {
+          "enum": [
+            "standard",
+            "gregorian",
+            "proleptic_gregorian"
+          ]
+        },
+        "time_scale": {
+          "enum": [
+            "unix",
+            "posix",
+            "leap_seconds: none"
+          ]
+        },
+        "units": {
+          "maxLength": 512,
+          "type": "string"
+        }
+      },
+      "required": [
+        "units",
+        "calendar",
+        "time_scale"
+      ],
+      "type": "object"
+    },
     "CollectAxes": {
       "enum": [
         "none",
@@ -7622,6 +7654,40 @@
                   }
                 }
               ]
+            },
+            {
+              "anyOf": [
+                {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "observed_unit"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "observed_column_units"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "observed_unit"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "observed_column_units"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
             }
           ],
           "properties": {
@@ -7661,6 +7727,12 @@
             },
             "numeric_only": {
               "const": true
+            },
+            "observed_column_units": {
+              "$ref": "#/$defs/ColumnUnits"
+            },
+            "observed_unit": {
+              "$ref": "#/$defs/ScientificUnit"
             },
             "scope": {
               "const": false
@@ -7901,6 +7973,68 @@
             "required": [
               "index",
               "key"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      ]
+    },
+    "ColumnUnits": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/ScientificUnit"
+          },
+          "type": "object"
+        },
+        {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "source": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/String"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "allOf": [
+                      {
+                        "oneOf": [
+                          {
+                            "required": [
+                              "key"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "index"
+                            ]
+                          }
+                        ]
+                      }
+                    ],
+                    "properties": {
+                      "index": {
+                        "$ref": "#/$defs/isize"
+                      },
+                      "key": {
+                        "$ref": "#/$defs/RawKey"
+                      }
+                    },
+                    "required": [],
+                    "type": "object"
+                  }
+                ]
+              },
+              "unit": {
+                "$ref": "#/$defs/ScientificUnit"
+              }
+            },
+            "required": [
+              "source",
+              "unit"
             ],
             "type": "object"
           },
@@ -8701,6 +8835,40 @@
                   }
                 }
               ]
+            },
+            {
+              "anyOf": [
+                {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "observed_unit"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "observed_column_units"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "observed_unit"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "observed_column_units"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
             }
           ],
           "properties": {
@@ -8740,6 +8908,12 @@
             },
             "numeric_only": {
               "const": true
+            },
+            "observed_column_units": {
+              "$ref": "#/$defs/ColumnUnits"
+            },
+            "observed_unit": {
+              "$ref": "#/$defs/ScientificUnit"
             },
             "scope": {
               "$ref": "#/$defs/Option_ValueScope"
@@ -10971,6 +11145,9 @@
             "x": {
               "$ref": "#/$defs/VectorReference"
             },
+            "x_cf_time": {
+              "$ref": "#/$defs/CfTimeReference"
+            },
             "x_duration_unit": {
               "enum": [
                 "ns",
@@ -10994,6 +11171,9 @@
             },
             "y": {
               "$ref": "#/$defs/VectorReference"
+            },
+            "y_cf_time": {
+              "$ref": "#/$defs/CfTimeReference"
             },
             "y_duration_unit": {
               "enum": [
@@ -17083,6 +17263,9 @@
             "values": [
               "side"
             ],
+            "values_cf_time": [
+              "values_type"
+            ],
             "values_duration_unit": [
               "values_type"
             ],
@@ -17110,6 +17293,13 @@
                       "label"
                     ]
                   }
+                }
+              }
+            },
+            "values_cf_time": {
+              "properties": {
+                "values_type": {
+                  "const": "instant"
                 }
               }
             },
@@ -17704,6 +17894,9 @@
         },
         "values": {
           "$ref": "#/$defs/VectorReference"
+        },
+        "values_cf_time": {
+          "$ref": "#/$defs/CfTimeReference"
         },
         "values_duration_unit": {
           "enum": [
@@ -25516,6 +25709,9 @@
                   "x0": {
                     "$ref": "#/$defs/VectorReference"
                   },
+                  "x0_cf_time": {
+                    "$ref": "#/$defs/CfTimeReference"
+                  },
                   "x0_duration_unit": {
                     "enum": [
                       "ns",
@@ -25540,6 +25736,9 @@
                   "x1": {
                     "$ref": "#/$defs/VectorReference"
                   },
+                  "x1_cf_time": {
+                    "$ref": "#/$defs/CfTimeReference"
+                  },
                   "x1_duration_unit": {
                     "enum": [
                       "ns",
@@ -25563,6 +25762,9 @@
                   },
                   "x_axis": {
                     "$ref": "#/$defs/AxisRef"
+                  },
+                  "x_cf_time": {
+                    "$ref": "#/$defs/CfTimeReference"
                   },
                   "x_duration_unit": {
                     "enum": [
@@ -25591,6 +25793,9 @@
                   "y0": {
                     "$ref": "#/$defs/VectorReference"
                   },
+                  "y0_cf_time": {
+                    "$ref": "#/$defs/CfTimeReference"
+                  },
                   "y0_duration_unit": {
                     "enum": [
                       "ns",
@@ -25615,6 +25820,9 @@
                   "y1": {
                     "$ref": "#/$defs/VectorReference"
                   },
+                  "y1_cf_time": {
+                    "$ref": "#/$defs/CfTimeReference"
+                  },
                   "y1_duration_unit": {
                     "enum": [
                       "ns",
@@ -25638,6 +25846,9 @@
                   },
                   "y_axis": {
                     "$ref": "#/$defs/AxisRef"
+                  },
+                  "y_cf_time": {
+                    "$ref": "#/$defs/CfTimeReference"
                   },
                   "y_duration_unit": {
                     "enum": [
@@ -25789,8 +26000,19 @@
     },
     "Normalization": {
       "additionalProperties": false,
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "symlog"
+          }
+        }
+      },
       "properties": {
         "base": {
+          "exclusiveMinimum": 0.0,
+          "not": {
+            "const": 1.0
+          },
           "type": "number"
         },
         "boundaries": {
@@ -25820,9 +26042,11 @@
           "type": "number"
         },
         "linscale": {
+          "exclusiveMinimum": 0.0,
           "type": "number"
         },
         "linthresh": {
+          "exclusiveMinimum": 0.0,
           "type": "number"
         },
         "period": {
@@ -25853,6 +26077,16 @@
       "required": [
         "kind"
       ],
+      "then": {
+        "properties": {
+          "base": {
+            "exclusiveMinimum": 1.0
+          }
+        },
+        "required": [
+          "linthresh"
+        ]
+      },
       "type": "object"
     },
     "NullRowStyles": {
@@ -27953,6 +28187,20 @@
                     }
                   },
                   {
+                    "if": {
+                      "required": [
+                        "cf_time"
+                      ]
+                    },
+                    "then": {
+                      "properties": {
+                        "kind": {
+                          "const": "instant"
+                        }
+                      }
+                    }
+                  },
+                  {
                     "propertyNames": {
                       "not": {
                         "enum": [
@@ -27972,6 +28220,9 @@
                   },
                   "binding": {
                     "$ref": "#/$defs/String"
+                  },
+                  "cf_time": {
+                    "$ref": "#/$defs/CfTimeReference"
                   },
                   "column_identity": {
                     "$ref": "#/$defs/GeneratedColumns"
@@ -28587,6 +28838,20 @@
               {
                 "if": {
                   "required": [
+                    "cf_time"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "kind": {
+                      "const": "instant"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "required": [
                     "column_identity"
                   ]
                 },
@@ -28621,6 +28886,9 @@
               },
               "binding": {
                 "$ref": "#/$defs/String"
+              },
+              "cf_time": {
+                "$ref": "#/$defs/CfTimeReference"
               },
               "column_identity": {
                 "$ref": "#/$defs/GeneratedColumns"
@@ -29693,7 +29961,27 @@
               "oneOf": [
                 {
                   "items": {
-                    "$ref": "#/$defs/DataCoordinate"
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/DataCoordinate"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "unit": {
+                            "$ref": "#/$defs/ScientificUnit"
+                          },
+                          "value": {
+                            "$ref": "#/$defs/f64"
+                          }
+                        },
+                        "required": [
+                          "value",
+                          "unit"
+                        ],
+                        "type": "object"
+                      }
+                    ]
                   },
                   "maxItems": 2,
                   "minItems": 2,
@@ -31476,12 +31764,51 @@
                       "properties": {
                         "xy": {
                           "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "if": {
+                                "required": [
+                                  "x_cf_time"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "x_type": {
+                                    "const": "instant"
+                                  }
+                                },
+                                "required": [
+                                  "x_type"
+                                ]
+                              }
+                            },
+                            {
+                              "if": {
+                                "required": [
+                                  "y_cf_time"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "y_type": {
+                                    "const": "instant"
+                                  }
+                                },
+                                "required": [
+                                  "y_type"
+                                ]
+                              }
+                            }
+                          ],
                           "properties": {
                             "binding": {
                               "$ref": "#/$defs/String"
                             },
                             "x": {
                               "$ref": "#/$defs/VectorReference"
+                            },
+                            "x_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
                             },
                             "x_duration_unit": {
                               "enum": [
@@ -31505,6 +31832,9 @@
                             },
                             "y": {
                               "$ref": "#/$defs/VectorReference"
+                            },
+                            "y_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
                             },
                             "y_duration_unit": {
                               "enum": [
@@ -31544,6 +31874,25 @@
                       "properties": {
                         "wide": {
                           "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "if": {
+                                "required": [
+                                  "x_cf_time"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "x_type": {
+                                    "const": "instant"
+                                  }
+                                },
+                                "required": [
+                                  "x_type"
+                                ]
+                              }
+                            }
+                          ],
                           "properties": {
                             "binding": {
                               "$ref": "#/$defs/String"
@@ -31553,6 +31902,9 @@
                             },
                             "x": {
                               "$ref": "#/$defs/DataReference"
+                            },
+                            "x_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
                             },
                             "x_duration_unit": {
                               "enum": [
@@ -36367,12 +36719,51 @@
                       "properties": {
                         "xy": {
                           "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "if": {
+                                "required": [
+                                  "x_cf_time"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "x_type": {
+                                    "const": "instant"
+                                  }
+                                },
+                                "required": [
+                                  "x_type"
+                                ]
+                              }
+                            },
+                            {
+                              "if": {
+                                "required": [
+                                  "y_cf_time"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "y_type": {
+                                    "const": "instant"
+                                  }
+                                },
+                                "required": [
+                                  "y_type"
+                                ]
+                              }
+                            }
+                          ],
                           "properties": {
                             "binding": {
                               "$ref": "#/$defs/String"
                             },
                             "x": {
                               "$ref": "#/$defs/VectorReference"
+                            },
+                            "x_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
                             },
                             "x_duration_unit": {
                               "enum": [
@@ -36397,6 +36788,9 @@
                             },
                             "y": {
                               "$ref": "#/$defs/VectorReference"
+                            },
+                            "y_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
                             },
                             "y_duration_unit": {
                               "enum": [
@@ -36436,6 +36830,25 @@
                       "properties": {
                         "wide": {
                           "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "if": {
+                                "required": [
+                                  "x_cf_time"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "x_type": {
+                                    "const": "instant"
+                                  }
+                                },
+                                "required": [
+                                  "x_type"
+                                ]
+                              }
+                            }
+                          ],
                           "properties": {
                             "binding": {
                               "$ref": "#/$defs/String"
@@ -36445,6 +36858,9 @@
                             },
                             "x": {
                               "$ref": "#/$defs/DataReference"
+                            },
+                            "x_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
                             },
                             "x_duration_unit": {
                               "enum": [
@@ -37511,6 +37927,42 @@
                       "properties": {
                         "xy": {
                           "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "if": {
+                                "required": [
+                                  "x_cf_time"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "x_type": {
+                                    "const": "instant"
+                                  }
+                                },
+                                "required": [
+                                  "x_type"
+                                ]
+                              }
+                            },
+                            {
+                              "if": {
+                                "required": [
+                                  "y_cf_time"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "y_type": {
+                                    "const": "instant"
+                                  }
+                                },
+                                "required": [
+                                  "y_type"
+                                ]
+                              }
+                            }
+                          ],
                           "properties": {
                             "binding": {
                               "$ref": "#/$defs/String"
@@ -37520,6 +37972,9 @@
                             },
                             "x": {
                               "$ref": "#/$defs/VectorReference"
+                            },
+                            "x_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
                             },
                             "x_duration_unit": {
                               "enum": [
@@ -37544,6 +37999,9 @@
                             },
                             "y": {
                               "$ref": "#/$defs/VectorReference"
+                            },
+                            "y_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
                             },
                             "y_duration_unit": {
                               "enum": [
@@ -38576,6 +39034,42 @@
                       "properties": {
                         "xy": {
                           "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "if": {
+                                "required": [
+                                  "x_cf_time"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "x_type": {
+                                    "const": "instant"
+                                  }
+                                },
+                                "required": [
+                                  "x_type"
+                                ]
+                              }
+                            },
+                            {
+                              "if": {
+                                "required": [
+                                  "y_cf_time"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "y_type": {
+                                    "const": "instant"
+                                  }
+                                },
+                                "required": [
+                                  "y_type"
+                                ]
+                              }
+                            }
+                          ],
                           "properties": {
                             "binding": {
                               "$ref": "#/$defs/String"
@@ -38585,6 +39079,9 @@
                             },
                             "x": {
                               "$ref": "#/$defs/VectorReference"
+                            },
+                            "x_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
                             },
                             "x_duration_unit": {
                               "enum": [
@@ -38608,6 +39105,9 @@
                             },
                             "y": {
                               "$ref": "#/$defs/VectorReference"
+                            },
+                            "y_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
                             },
                             "y_duration_unit": {
                               "enum": [
@@ -51262,6 +51762,9 @@
                   "x0": {
                     "$ref": "#/$defs/VectorReference"
                   },
+                  "x0_cf_time": {
+                    "$ref": "#/$defs/CfTimeReference"
+                  },
                   "x0_duration_unit": {
                     "enum": [
                       "ns",
@@ -51286,6 +51789,9 @@
                   "x1": {
                     "$ref": "#/$defs/VectorReference"
                   },
+                  "x1_cf_time": {
+                    "$ref": "#/$defs/CfTimeReference"
+                  },
                   "x1_duration_unit": {
                     "enum": [
                       "ns",
@@ -51309,6 +51815,9 @@
                   },
                   "x_axis": {
                     "$ref": "#/$defs/AxisRef"
+                  },
+                  "x_cf_time": {
+                    "$ref": "#/$defs/CfTimeReference"
                   },
                   "x_duration_unit": {
                     "enum": [
@@ -51337,6 +51846,9 @@
                   "y0": {
                     "$ref": "#/$defs/VectorReference"
                   },
+                  "y0_cf_time": {
+                    "$ref": "#/$defs/CfTimeReference"
+                  },
                   "y0_duration_unit": {
                     "enum": [
                       "ns",
@@ -51361,6 +51873,9 @@
                   "y1": {
                     "$ref": "#/$defs/VectorReference"
                   },
+                  "y1_cf_time": {
+                    "$ref": "#/$defs/CfTimeReference"
+                  },
                   "y1_duration_unit": {
                     "enum": [
                       "ns",
@@ -51384,6 +51899,9 @@
                   },
                   "y_axis": {
                     "$ref": "#/$defs/AxisRef"
+                  },
+                  "y_cf_time": {
+                    "$ref": "#/$defs/CfTimeReference"
                   },
                   "y_duration_unit": {
                     "enum": [
@@ -69529,6 +70047,9 @@
             "x0": {
               "$ref": "#/$defs/VectorReference"
             },
+            "x0_cf_time": {
+              "$ref": "#/$defs/CfTimeReference"
+            },
             "x0_duration_unit": {
               "enum": [
                 "ns",
@@ -69553,6 +70074,9 @@
             "x1": {
               "$ref": "#/$defs/VectorReference"
             },
+            "x1_cf_time": {
+              "$ref": "#/$defs/CfTimeReference"
+            },
             "x1_duration_unit": {
               "enum": [
                 "ns",
@@ -69576,6 +70100,9 @@
             },
             "x_axis": {
               "$ref": "#/$defs/AxisRef"
+            },
+            "x_cf_time": {
+              "$ref": "#/$defs/CfTimeReference"
             },
             "x_duration_unit": {
               "enum": [
@@ -69604,6 +70131,9 @@
             "y0": {
               "$ref": "#/$defs/VectorReference"
             },
+            "y0_cf_time": {
+              "$ref": "#/$defs/CfTimeReference"
+            },
             "y0_duration_unit": {
               "enum": [
                 "ns",
@@ -69628,6 +70158,9 @@
             "y1": {
               "$ref": "#/$defs/VectorReference"
             },
+            "y1_cf_time": {
+              "$ref": "#/$defs/CfTimeReference"
+            },
             "y1_duration_unit": {
               "enum": [
                 "ns",
@@ -69651,6 +70184,9 @@
             },
             "y_axis": {
               "$ref": "#/$defs/AxisRef"
+            },
+            "y_cf_time": {
+              "$ref": "#/$defs/CfTimeReference"
             },
             "y_duration_unit": {
               "enum": [
@@ -72484,6 +73020,40 @@
                   }
                 }
               ]
+            },
+            {
+              "anyOf": [
+                {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "observed_unit"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "observed_column_units"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "observed_unit"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "observed_column_units"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
             }
           ],
           "properties": {
@@ -72495,6 +73065,10 @@
             },
             "key": {
               "$ref": "#/$defs/RawKey"
+            },
+            "observed_column_units": false,
+            "observed_unit": {
+              "$ref": "#/$defs/ScientificUnit"
             },
             "scope": {
               "const": false
@@ -73263,6 +73837,9 @@
             {
               "additionalProperties": false,
               "properties": {
+                "column_units": {
+                  "$ref": "#/$defs/ColumnUnits"
+                },
                 "delimiter": {
                   "$ref": "#/$defs/Option_String"
                 },

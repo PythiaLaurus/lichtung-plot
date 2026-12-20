@@ -1211,10 +1211,10 @@ impl Placement {
         match &self.target {
             Target::Connector => {}
             Target::At(at) => {
-                fields.insert("at", at.encode());
+                fields.insert("at", at.try_encode(None)?);
             }
             Target::Box(target) => {
-                fields.insert("box", target.encode());
+                fields.insert("box", target.try_encode(None)?);
             }
         }
         if let Some(fit) = self.fit {

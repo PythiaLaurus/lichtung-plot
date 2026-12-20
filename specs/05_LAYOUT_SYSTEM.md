@@ -495,18 +495,20 @@ origin; off-center/jittered observations retain continuous positions.
 | --- | --- |
 | Omitted | Choose natural preferred outer width once, measure at it, derive height |
 | width(w) | Exact positive integral CSS width, measured automatic height |
+| height(h) | Natural preferred outer width, exact positive integral CSS height; fit or fail |
 | max_width(m) | Natural preferred outer width capped by positive integral CSS m, measured automatic height |
 | size(w,h) | Exact positive integral CSS pair, fit or fail without changing either |
 | size_with_unit(w,h,unit) / Python size(w,h,unit=...) | Exact positive physical pair; retain author inputs and mathematical unit ratio |
 
-Latest sizing call replaces the entire request; width or max_width clears earlier
-exact height and physical provenance. An absolute root resolves once to binary64
+Plot, Canvas and standalone Faceted share these requests. Each sizing call
+replaces the entire request; a single-axis request drops physical provenance.
+`clear_size()` restores omitted sizing; `get_size()` reads the authored request. An absolute root resolves once to binary64
 CSS dimensions, retaining the represented original unit pair. The inward
 1/1024 CSS-pixel layout budget never exceeds the exact mathematical physical
 length; the remaining subquantum strip is root space.
 Zero rejects at preflight. Canvas ignores embedded standalone requests, including
 zero; they are not cell preferences. The owning Plot request also controls its
-facets. No public generic bounds, exact-height/auto-width, maximum-height or minimum-
+facets. No public generic bounds, maximum-height or minimum-
 dimension mode exists. A width cap alone enables no text shrink, abbreviation,
 spacing compression or topology change. Width selection and locking follow
 [root coordination](#root-coordination).
@@ -6372,6 +6374,22 @@ an in-memory native Output with that panel's actual projection. An image or
 an extracted fragment cannot provide it. Rebinding preserves the supplier's
 original binding and selector on subsequent capture. The target still resolves
 only against the first base.
+
+A frozen physical axis stores its effective unit and any explicit source
+default. A new primary layer from `read_element` or a bound `Layer` converts
+its own scientific coordinates to that effective unit before projection.
+Only a declared source default on the supplier can type bare measurements;
+the unit on a supplier's input column describes that column alone. Reject
+unknown or incompatible sources. Moving a frozen piece leaves its projected
+ink unchanged.
+
+Either component of a Rust `PlacePoint::project` tuple can be a `Quantity`.
+Resolve it against the selected destination axis's effective unit before
+applying the frozen projection. Bare numeric positions stay in the selected
+axis's own coordinates. `projected_units()` exposes the declarations beside
+the raw values in `projected_target()`. A placement recipe preserves each
+qualified coordinate as `{ value = 10.0, unit = "mm" }` or with a complete
+scientific unit declaration, including referenced custom definitions.
 
 `PlacePoint::project(point)` accepts sealed `IntoProjectedPosition` — complete
 scientific `DataPosition` values (owned, borrowed, or typed `(X, Y)` tuples,

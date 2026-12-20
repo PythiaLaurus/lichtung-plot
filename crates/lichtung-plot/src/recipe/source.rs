@@ -45,6 +45,7 @@ pub(super) struct FileSource {
     pub(super) encoding: Option<String>,
     pub(super) has_header: Option<bool>,
     pub(super) schema: Vec<(String, String)>,
+    pub(super) column_units: Vec<(BindingSelector, FileUnit)>,
     pub(super) null_values: NullValues,
     pub(super) key_map: Vec<(RawKey, BindingSelector)>,
 }
@@ -55,6 +56,24 @@ pub(super) enum NullValues {
     None,
     All(Vec<String>),
     Fields(Vec<(String, Vec<String>)>),
+}
+
+// Retain the exact portable declaration. Unknown expressions on unused
+// columns must not be interpreted on inventory or on a memory override.
+#[derive(Debug, Clone)]
+pub(super) struct FileUnit(std::sync::Arc<Value>);
+
+impl PartialEq for FileUnit {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.to_string() == other.0.to_string()
+    }
+}
+impl Eq for FileUnit {}
+
+impl FileUnit {
+    pub(super) fn decode(&self) -> Result<crate::units::Unit> {
+        super::units::decode_unit(&Item::Value((*self.0).clone()))
+    }
 }
 
 impl BindingSource {
@@ -69,6 +88,7 @@ impl BindingSource {
                 encoding: None,
                 has_header: None,
                 schema: Vec::new(),
+                column_units: Vec::new(),
                 null_values: NullValues::None,
                 key_map: Vec::new(),
             }),
@@ -145,6 +165,22 @@ impl BindingSource {
                 .collect();
         }
         self
+    }
+
+    /// Declare units on actual file fields before applying `key_map`.
+    /// Memory replacements supply their own metadata.
+    pub fn column_units<K: Into<BindingSelector>, U: crate::units::IntoUnit>(
+        mut self,
+        entries: impl IntoIterator<Item = (K, U)>,
+    ) -> Result<Self> {
+        let file = self
+            .file_option("column_units")
+            .ok_or_else(|| invalid("column_units requires a file source"))?;
+        file.column_units = super::measurements::declared_columns(entries)?
+            .into_iter()
+            .map(|(key, unit)| Ok((key, FileUnit(super::units::encode_unit(&unit)?.into()))))
+            .collect::<Result<_>>()?;
+        Ok(self)
     }
 
     /// Set missing text tokens for every file field.
@@ -396,6 +432,7 @@ const FILE_SOURCE_FIELDS: &[grammar::Field] = &[
             grammar::dictionary(ctx.reference::<Vec<String>>()),
         ])
     }),
+    grammar::custom("column_units", false, super::measurements::column_schema),
     grammar::custom("key_map", false, |ctx| {
         grammar::any_of([
             grammar::dictionary(single_selector_schema(ctx)),
@@ -445,6 +482,16 @@ impl Encode for BindingSource {
                     NullValues::Fields(fields_values) => {
                         fields.insert("null_values", encode_map(fields_values));
                     }
+                }
+                if !file.column_units.is_empty() {
+                    let values = file
+                        .column_units
+                        .iter()
+                        .map(|(selector, unit)| {
+                            super::measurements::column_record(selector, (*unit.0).clone())
+                        })
+                        .collect::<toml_edit::Array>();
+                    fields.insert("column_units", values.into());
                 }
                 if !file.key_map.is_empty() {
                     let values: toml_edit::Array = file
@@ -510,6 +557,15 @@ impl Codec for BindingSource {
                     .map(|value| bool::decode(value, None))
                     .transpose()?,
                 schema: decode_map(fields.get("schema"))?,
+                column_units: fields
+                    .get("column_units")
+                    .map(|item| {
+                        super::measurements::read_columns(item, |unit| {
+                            Ok(FileUnit(item_value(unit)?.into()))
+                        })
+                    })
+                    .transpose()?
+                    .unwrap_or_default(),
                 null_values,
                 key_map: decode_key_map(fields.get("key_map"))?,
             })

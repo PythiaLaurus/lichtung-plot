@@ -325,6 +325,48 @@ Unix nanoseconds and timezone metadata, or signed nanoseconds and the
 declared elapsed unit. These owning values do not depend on a borrowed host
 array or a machine-local timezone.
 
+`data::Duration::from_unit` and `from_ratio` accept fixed rational time
+units. `Quantity::to_duration` uses the exact represented binary64 input.
+Rounding to nanoseconds happens once, to nearest with ties to even. A
+nonzero interval rounding to zero, overflow, calendar units and incompatible
+quantity kinds fail. `whole_units` requires an integral result; `to_quantity`
+rounds only the final value. An elapsed day is 86,400 seconds.
+
+`data::CfTimeReference` admits a fixed-day subset of CF 1.12 §4.4.
+`TimeValues::from_cf` decodes nullable integer or binary64 offsets with
+their original row numbers. The reference retains `units`, `calendar` and
+`time_scale` and validates them on deserialization. `cf_reference()` reads
+it on the column, its source component or a single-column role. The epoch
+and decoded instants retain the fixed offset. A display timezone change
+does not affect these instants.
+
+- Accept `since` with nanoseconds, microseconds, milliseconds, seconds,
+  minutes, hours or days. Reference dates use `year-month-day`, optionally
+  followed by a space or `T`, `hour:minute[:second[.fraction]]` and an
+  optional fixed offset (`Z`, `UTC`, `±h`, `±hh`, `±hmm`, `±hhmm` or
+  `±h:mm`/`±hh:mm`). At most nine fractional digits are accepted.
+  An omitted clock or zone means midnight or zero offset respectively.
+- `standard` (default) and `gregorian` admit epochs and results from
+  1582-10-15 in both the reference zone and UTC. `proleptic_gregorian`
+  admits earlier Gregorian dates. Other calendars fail.
+- Absent time-scale metadata uses Unix civil coordinates. This convention
+  makes no assertion about leap seconds in the producer's observations.
+  Explicit `unix`, `posix` and `leap_seconds: none` use fixed seconds.
+  Other explicit scales or leap-second policies and second 60 fail.
+- `decode_integer` and `encode_integer` keep integral offsets exact.
+  `decode` and `decode_ratio` round the interval to native nanoseconds
+  before adding the exact epoch. `encode` subtracts exact instants before
+  rounding to binary64. Use integer encoding to retain large exact counts.
+
+Full recipes record the observed reference under `<role>_cf_time` for
+an instant input (including `values_cf_time` for a standalone axis) or
+`cf_time` on an instant panel field.
+The declaration contains the three strings `units`, `calendar` and
+`time_scale`. `BindingRequirement::cf_reference()` exposes this requirement.
+Rebinding supplies a decoded CF instant column. Its own validated reference
+follows the new data, including a changed epoch. Missing CF metadata fails;
+the saved reference never reinterprets raw numbers or shifts decoded instants.
+
 Explicit estimate availability retains the actual statuses and, when mapped,
 the original Boolean or category values and the complete ordered mapping.
 `get_estimate_status` reads this native declaration without looking up the

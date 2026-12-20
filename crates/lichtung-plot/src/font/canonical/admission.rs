@@ -262,6 +262,7 @@ pub(super) fn admit_file(
             identity: FaceIdentity {
                 sha256: file.sha256,
                 face_index: index,
+                weight_bits: None,
             },
             file_ordinal,
             database_id,
@@ -269,7 +270,7 @@ pub(super) fn admit_file(
             style,
             stretch: parsed.width(),
             weight: parsed.weight().to_number(),
-            metrics: design_metrics(&parsed),
+            instances: Instance::for_face(&parsed),
         });
     }
     Ok(())

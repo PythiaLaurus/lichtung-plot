@@ -43,6 +43,7 @@ results. Use the [family catalog](#families) to find a figure by scientific gram
 <li><a href="#python-alpha">Python alpha mappings</a></li>
 <li><a href="#python-results">Python independent observations and results</a></li>
 <li><a href="#numeric-policies">Numeric walkthrough</a></li>
+<li><a href="#measurements">Measurements and sound pressure references</a></li>
 <li><a href="#axes">Axes and numbers</a></li>
 <li><a href="#themes">Themes and guides</a></li>
 <li><a href="#text">Text and annotations</a></li>

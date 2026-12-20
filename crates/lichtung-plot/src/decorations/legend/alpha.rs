@@ -1143,7 +1143,16 @@ fn alpha_section(
         target: source.target,
         unit: source.unit,
     };
-    let title = title(labels, values.raw_name(), source.target, source.unit)?;
+    let mut title = title(labels, values.raw_name(), source.target, source.unit)?;
+    if let Some(unit) = values
+        .get_numeric_source()
+        .and_then(crate::NumericValues::get_unit)
+    {
+        reserve_source_string(&mut title, unit.expression().len() + 3)?;
+        title.push_str(" (");
+        title.push_str(unit.expression());
+        title.push(')');
+    }
     let pending_owner = match mode {
         AlphaMaterialization::DeferredLocal => Some(Arc::new(PendingAlphaOwner {
             owner: binding.owner.try_copy()?,

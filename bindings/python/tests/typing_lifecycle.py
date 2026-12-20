@@ -1467,3 +1467,41 @@ def publication_page_contract(output: Output) -> None:
             assert_type(item.glyphs[0].cluster, int)
         elif item.kind == "image":
             assert_type(item.image.decode_srgba8(), tuple[int, int, bytes])
+
+
+def scientific_units_contract(plot: Line, info: DataRoleInfo) -> None:
+    from lichtung_plot.units import Converter, Equivalency, Quantity, Unit, UnitRegistry, UnitTarget
+
+    scope = UnitRegistry.standard().define("lab_step", Quantity(0.5, "mm"))
+    assert_type(scope.parse("lab_step"), Unit)
+    assert_type(Unit("kg").mul("m").div(Unit("s").pow(2)), Unit)
+    assert_type(Unit("V").div(Unit("Hz").pow((1, 2))).dimension, dict[str, tuple[int, int]])
+    assert_type(Unit("nm").converter_to("Hz", equivalency=Equivalency.spectral()), Converter)
+    assert_type(Quantity(3.6, "km/h").to("m/s").value, float)
+    assert_type(plot.x_unit("s").y_unit(scope.parse("lab_step")).y_target_unit("mm"), Line)
+    assert_type(plot.x_limits(Quantity(0, "s"), Quantity(500, "ms")), Line)
+    assert_type(plot.get_y_unit(), Unit | None)
+    assert_type(plot.get_y_target_unit(), UnitTarget | None)
+    assert_type(plot.get_x_unit_declaration(), str | None)
+    assert_type(plot.y_target_unit(UnitTarget.automatic(domain="visible")).y_unit(None), Line)
+    assert_type(info.unit, Unit | None)
+    assert_type(info.domains[0].components[0].unit, Unit | None)
+    column = plot.data(DataRole.Y).numeric()
+    assert_type(column.unit, Unit | None)
+    assert_type(column.converted("mm"), NumericValues)
+    relation = Equivalency.spectral()
+    assert_type(column.converted("Hz", equivalency=relation), NumericValues)
+    assert_type(plot.x_target_unit("Hz", equivalency=relation), Line)
+    assert_type(plot.y_target_unit(Unit("Hz"), equivalency=relation), Line)
+    assert_type(plot.get_x_equivalency(), Equivalency | None)
+    assert_type(plot.get_y_equivalency(), Equivalency | None)
+    plot.x_target_unit("Hz", equivalency="spectral")  # type: ignore[arg-type]
+    if column.unit is not None:
+        assert_type(column.unit.expression, str)
+    panel = plot.render().layout_report().nodes[0]
+    assert_type(panel.y_unit, Unit | None)
+    assert_type(panel.y_physical_limits, tuple[float, float] | None)
+    plot.y_unit(UnitTarget.automatic())  # type: ignore[arg-type]
+    UnitTarget.automatic(domain="viewport")  # type: ignore[arg-type]
+    Unit("m").pow(0.5)  # type: ignore[arg-type]
+    Quantity(2, UnitTarget.fixed("s"))  # type: ignore[arg-type]

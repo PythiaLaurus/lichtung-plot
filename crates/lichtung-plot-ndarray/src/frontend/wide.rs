@@ -310,14 +310,17 @@ macro_rules! numeric_family {
             ) -> BindingResult<Self> {
                 let local = columns.local_identities();
                 let capture = Capture::new(source.as_deref());
-                let (bound_columns, origin) = capture.columns(columns)?;
+                let (bound_columns, origin, units) = capture.columns(columns)?;
                 let (values, shape) = crate::input::multiple(bound_columns, local, "y")?;
                 let (rows, indices, local) =
                     shape.ok_or_else(|| binding("indexed", "expected selected columns"))?;
-                let values = values.with_source(
-                    origin
-                        .clone()
-                        .generated(BindingGeneration::WideExpansion, vec![rows, indices.len()]),
+                let values = crate::unit_input::wide(
+                    values.with_source(
+                        origin
+                            .clone()
+                            .generated(BindingGeneration::WideExpansion, vec![rows, indices.len()]),
+                    )?,
+                    units,
                 )?;
                 #[allow(
                     clippy::cast_precision_loss,
@@ -445,14 +448,17 @@ macro_rules! distribution_family {
             ) -> BindingResult<Self> {
                 let local = columns.local_identities();
                 let capture = Capture::new(source.as_deref());
-                let (bound_columns, origin) = capture.columns(columns)?;
+                let (bound_columns, origin, units) = capture.columns(columns)?;
                 let (values, shape) = crate::input::multiple(bound_columns, local, "value")?;
                 let (rows, indices, local) =
                     shape.ok_or_else(|| binding("columns", "expected selected columns"))?;
-                let values = values.with_source(
-                    origin
-                        .clone()
-                        .generated(BindingGeneration::WideExpansion, vec![rows, indices.len()]),
+                let values = crate::unit_input::wide(
+                    values.with_source(
+                        origin
+                            .clone()
+                            .generated(BindingGeneration::WideExpansion, vec![rows, indices.len()]),
+                    )?,
+                    units,
                 )?;
                 let expansion = Expansion::new(
                     rows,

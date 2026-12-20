@@ -57,6 +57,7 @@ pub(crate) fn panel_columns(
 #[derive(Clone)]
 pub(super) struct Rectangle {
     origin: DataSourceInfo,
+    measurements: Option<std::sync::Arc<super::measurements::Measurements>>,
     rows: usize,
     keys: Vec<RawKey>,
     names: Vec<String>,
@@ -119,7 +120,23 @@ impl Rectangle {
             keys,
             names,
             cells: None,
+            measurements: None,
         })
+    }
+
+    pub(super) fn with_measurements(
+        mut self,
+        measurements: Option<std::sync::Arc<super::measurements::Measurements>>,
+    ) -> Self {
+        self.measurements = measurements;
+        self
+    }
+
+    fn check_units(&self, columns: &[NumericValues]) -> Result<()> {
+        if let Some(policy) = &self.measurements {
+            policy.check_columns(columns, &self.keys, self.origin.selected_indices())?;
+        }
+        Ok(())
     }
 
     pub(super) fn variables(
@@ -132,7 +149,7 @@ impl Rectangle {
     ) -> Result<(DataSourceInfo, Vec<NumericValues>)> {
         let (rows, fields) = object.table_fields()?;
         let mut result = Vec::with_capacity(fields.len());
-        for (index, (field, key)) in fields.iter().zip(self.keys).enumerate() {
+        for (index, (field, key)) in fields.iter().zip(self.keys.iter().cloned()).enumerate() {
             crate::operation::check()?;
             let slot = shared.as_deref_mut().map(|cache| {
                 let position = self
@@ -159,7 +176,7 @@ impl Rectangle {
             } else {
                 field.name().to_owned()
             };
-            let values = column.numeric_values(&token)?;
+            let values = field.object().numeric_values(&token)?;
             let values = if panel_only {
                 // A panel table is a directory of projected vectors, not a
                 // new dense cell domain. Each vector already owns its slots.
@@ -176,6 +193,7 @@ impl Rectangle {
             }
             result.push(values);
         }
+        self.check_units(&result)?;
         Ok((self.origin, result))
     }
 
@@ -228,14 +246,14 @@ impl Rectangle {
         Ok(self.keys.len())
     }
 
-    fn columns<T: CapturedValue>(
+    fn columns<'a, T: CapturedValue>(
         &self,
-        object: &BindingObject<'_>,
-        convert: impl Fn(&super::bindings::Column, &str) -> Result<T>,
+        object: &BindingObject<'a>,
+        mut convert: impl FnMut(&BindingObject<'a>, &str) -> Result<T>,
     ) -> Result<Vec<T>> {
         let (_, fields) = object.table_fields()?;
         crate::data::source::collect_source(fields.iter().map(|field| {
-            let values = convert(field.object().column()?, field.name())?;
+            let values = convert(field.object(), field.name())?;
             self.check_rows(values.len())?;
             Ok(values)
         }))
@@ -259,7 +277,8 @@ impl Rectangle {
         name: &str,
         wide: bool,
     ) -> Result<NumericValues> {
-        let columns = self.columns(object, super::bindings::Column::numeric_values)?;
+        let columns = self.columns(object, BindingObject::numeric_values)?;
+        self.check_units(&columns)?;
         let values = self.flatten(&columns, |column, row| {
             column.get(row).expect("validated rectangular row")
         })?;
@@ -278,7 +297,7 @@ impl Rectangle {
             if wide || self.keys.len() == 1 {
                 value.bind_panel(cells);
             }
-            return Ok(value);
+            return self.measured(value, columns);
         }
         let origin = if wide {
             self.origin.clone().generated(
@@ -288,11 +307,38 @@ impl Rectangle {
         } else {
             self.origin.clone()
         };
-        NumericValues::nullable(name, values).with_source(origin)
+        self.measured(
+            NumericValues::nullable(name, values).with_source(origin)?,
+            columns,
+        )
+    }
+
+    fn measured(
+        &self,
+        values: NumericValues,
+        columns: Vec<NumericValues>,
+    ) -> Result<NumericValues> {
+        if columns.iter().all(|column| column.get_unit().is_none()) {
+            return Ok(values);
+        }
+        if let Some(unit) = columns[0].get_unit() {
+            if columns
+                .iter()
+                .all(|v| v.get_unit().is_some_and(|u| u.same_representation(unit)))
+            {
+                return values.unit(unit);
+            }
+        }
+        let columns = if self.cells.is_some() {
+            columns
+        } else {
+            panel_columns(values.get_source().clone(), columns)?
+        };
+        values.with_measurement_columns(columns)
     }
 
     pub(super) fn boolean(&self, object: &BindingObject<'_>, name: &str) -> Result<BooleanValues> {
-        let columns = self.columns(object, super::bindings::Column::boolean_values)?;
+        let columns = self.columns(object, |input, name| input.column()?.boolean_values(name))?;
         let values = self.flatten(&columns, |column, row| {
             column.get(row).expect("validated rectangular row")
         })?;
@@ -304,7 +350,7 @@ impl Rectangle {
         object: &BindingObject<'_>,
         name: &str,
     ) -> Result<crate::data::TextValues> {
-        let columns = self.columns(object, super::bindings::Column::text_values)?;
+        let columns = self.columns(object, |input, name| input.column()?.text_values(name))?;
         let values = self.flatten(&columns, |column, row| {
             column.get(row).expect("validated rectangular row").cloned()
         })?;
@@ -316,7 +362,7 @@ impl Rectangle {
         object: &BindingObject<'_>,
         name: &str,
     ) -> Result<crate::data::IntegerValues> {
-        let columns = self.columns(object, super::bindings::Column::integer_values)?;
+        let columns = self.columns(object, |input, name| input.column()?.integer_values(name))?;
         let values = self.flatten(&columns, |column, row| {
             column.get(row).expect("validated rectangular row").cloned()
         })?;
@@ -324,7 +370,7 @@ impl Rectangle {
     }
 
     pub(super) fn records(&self, object: &BindingObject<'_>) -> Result<SourceRows> {
-        let columns = self.columns(object, |column, _| column.source_rows())?;
+        let columns = self.columns(object, |input, _| input.column()?.source_rows())?;
         let values = self.flatten(&columns, |column, row| {
             column.get(row).expect("validated rectangular row")
         })?;
@@ -338,12 +384,9 @@ impl Rectangle {
         projection: &mut KeyProjection,
         convert: impl Fn(&super::bindings::Column, &str, &mut KeyProjection) -> Result<CategoryValues>,
     ) -> Result<CategoryValues> {
-        let (_, fields) = object.table_fields()?;
-        let columns = crate::data::source::collect_source(fields.iter().map(|field| {
-            let values = convert(field.object().column()?, field.name(), projection)?;
-            self.check_rows(values.len())?;
-            Ok(values)
-        }))?;
+        let columns = self.columns(object, |input, name| {
+            convert(input.column()?, name, projection)
+        })?;
         let keys = self.flatten(&columns, CategoryValues::key_at)?;
         let tokens = self.flatten(&columns, |column, row| {
             column.get(row).flatten().map(str::to_owned)

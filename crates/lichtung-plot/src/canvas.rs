@@ -49,6 +49,7 @@ mod data_access;
 pub(crate) mod element_panel;
 pub(crate) mod faceted;
 pub use faceted::{FacetLayout, FacetMapMode, FacetPlotSource, Faceted};
+mod frame_units;
 pub(crate) mod guide_panel;
 mod mosaic;
 mod placement;
@@ -446,7 +447,7 @@ impl crate::elements::drawn::PlacementBase for ScopedPlacementBase<'_, '_> {
 
     fn project_point(
         &self,
-        point: &crate::layout::ProjectedPosition,
+        point: &crate::layout::ProjectedPoint,
         panel: Option<&PanelPath>,
         x_axis: Option<&crate::coordinates::AxisRef>,
         y_axis: Option<&crate::coordinates::AxisRef>,
@@ -4949,6 +4950,27 @@ impl Canvas {
     #[must_use]
     pub const fn width(mut self, width: u32) -> Self {
         self.root_size = crate::layout::RootRequest::width(width as f64);
+        self
+    }
+
+    /// Set the exact outer height in CSS pixels at natural width.
+    /// Replaces any previous size. Zero or insufficient height fails preflight.
+    #[must_use]
+    pub const fn height(mut self, height: u32) -> Self {
+        self.root_size = crate::layout::RootRequest::height(height as f64);
+        self
+    }
+
+    /// Read the standalone request before layout, or None for natural sizing.
+    #[must_use]
+    pub fn get_size(&self) -> Option<crate::layout::SizeRequest> {
+        self.root_size.authored()
+    }
+
+    /// Restore natural width and measured height.
+    #[must_use]
+    pub const fn clear_size(mut self) -> Self {
+        self.root_size = crate::layout::RootRequest::Natural;
         self
     }
 

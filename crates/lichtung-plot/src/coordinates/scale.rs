@@ -93,19 +93,19 @@ pub enum AxisScale {
     Linear,
     /// Base-10 logarithmic scale for strictly positive values.
     Log10,
-    /// General logarithmic scale for strictly positive values (`base > 0`, `base != 1`).
+    /// General logarithmic scale for strictly positive values with finite `base > 1`.
     Log {
-        /// Logarithm base (`> 0`, `!= 1`).
+        /// Finite logarithm base greater than one.
         base: f64,
     },
     /// Symmetric logarithmic scale: linear inside `[-linthresh, linthresh]`,
-    /// logarithmic outside with smooth scale factor `linscale`.
+    /// joined continuously to increasing logarithmic branches outside.
     SymLog {
         /// Positive half-width of the central linear region.
         linthresh: f64,
         /// Relative visual stretch of the linear region (Matplotlib convention, default `1.0`).
         linscale: f64,
-        /// Logarithm base outside `[-linthresh, linthresh]` (`> 0`, `!= 1`).
+        /// Finite logarithm base greater than one outside the central region.
         base: f64,
     },
     /// Inverse hyperbolic sine scale `asinh(x / linear_width)`.
@@ -176,7 +176,10 @@ impl AxisScale {
         Self::Log10
     }
 
-    /// Logarithmic scale with explicit base (`base > 0`, `base != 1`).
+    /// Logarithmic scale with finite `base > 1` on positive data.
+    ///
+    /// Axis transforms and tick values increase in data order. For a decreasing
+    /// display, use `x_reversed(true)` or `y_reversed(true)`.
     ///
     /// Passing exact `10.0` returns [`Self::Log10`] so a single canonical
     /// representation handles base-10 logarithmic axes.
@@ -189,7 +192,9 @@ impl AxisScale {
         }
     }
 
-    /// Symmetric logarithmic scale (`linthresh > 0`, `linscale > 0`, `base > 0`, `base != 1`).
+    /// Symmetric logarithmic scale with finite `base > 1` and positive finite
+    /// `linthresh` and `linscale`. The linear region reaches a magnitude of
+    /// `linscale / (1 - 1/base)` at each join.
     pub fn symlog(linthresh: f64, linscale: f64, base: f64) -> Result<Self> {
         if !linthresh.is_finite() || linthresh <= 0.0 {
             return Err(Error::Data(
@@ -600,6 +605,7 @@ impl AxisScale {
         reason = "handles linear, log, symlog, and inverse-spaced fallback tick generation together"
     )]
     pub(crate) fn automatic_ticks(&self, range: (f64, f64), max_ticks: usize) -> Result<Vec<f64>> {
+        self.validate()?;
         let max_ticks = max_ticks.clamp(2, 10);
         let (lo, hi) = range;
         if let Some(base) = self.log_base() {
@@ -805,6 +811,7 @@ impl AxisScale {
     }
 
     pub(crate) fn recipe_value(&self) -> Result<toml_edit::Value> {
+        self.validate()?;
         match *self {
             Self::Linear => Ok("linear".into()),
             Self::Log10 => Ok("log10".into()),
@@ -1935,6 +1942,34 @@ impl Aspect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logarithmic_axes_require_increasing_transforms() -> Result<()> {
+        for base in [0.5, 1.0, f64::INFINITY, f64::NAN] {
+            assert!(AxisScale::log(base).is_err());
+            assert!(AxisScale::symlog(1., 1., base).is_err());
+            for scale in [
+                AxisScale::Log { base },
+                AxisScale::SymLog {
+                    linthresh: 1.,
+                    linscale: 1.,
+                    base,
+                },
+            ] {
+                assert!(scale.validate_range((1., 4.), "x").is_err());
+                assert!(scale.inverse(1.).is_err());
+                assert!(scale.automatic_ticks((1., 4.), 5).is_err());
+                assert!(scale.recipe_value().is_err());
+            }
+        }
+        // The axis convention stretches the center by 1/(1 - 1/base).
+        let scale = AxisScale::symlog(2., 1.5, 2.)?;
+        for (x, expected) in [(-4., -4.), (-2., -3.), (0., 0.), (2., 3.), (4., 4.)] {
+            assert!((scale.forward(x)? - expected).abs() < 1e-12);
+            assert!((scale.inverse(expected)? - x).abs() < 1e-12);
+        }
+        Ok(())
+    }
 
     #[test]
     fn nonlinear_scales_invert_accurately_and_reject_singularities() {

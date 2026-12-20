@@ -225,3 +225,34 @@ fn table_recipe_bridge_keeps_polars_column_dtype_and_categories() -> Result<(), 
     );
     Ok(())
 }
+
+#[test]
+fn physical_positions_follow_body_columns_without_relabelling_their_source(
+) -> Result<(), AdapterError> {
+    use lichtung_plot::{
+        coordinates::AxisRef,
+        units::{Quantity, Unit},
+    };
+    let data = frame();
+    let table = Table::from_data(&data, ["n", "station"])?;
+    let key = table.column_key(0)?;
+    let table = table
+        .align_columns("clock", AxisRef::X, [0., 1.])?
+        .column_position_reference("s")?;
+    assert_eq!(
+        table.get_column_position_references().unwrap()[1],
+        Unit::parse("s")?
+    );
+    let table = table.align_columns(
+        "clock",
+        AxisRef::X,
+        [Quantity::new(500., "ms")?, Quantity::new(1., "s")?],
+    )?;
+    assert_eq!(
+        table.get_column_position_references().unwrap()[0],
+        Unit::parse("ms")?
+    );
+    assert_eq!(table.column_key(0)?, key);
+    assert!(table.get_column_position_unit().is_none());
+    Ok(())
+}
