@@ -1,8 +1,8 @@
 //! Owned measurement snapshots. Only the core resolves names and converts values.
 use crate::native_error;
 use lichtung_plot::units::{
-    Converter, Equivalency, Quantity, QuantityKind, Unit, UnitFormat, UnitRegistry, UnitSyntax,
-    UnitTarget, UnitTargetDomain,
+    Converter, Equivalency, LogKind, Quantity, QuantityKind, Unit, UnitFormat, UnitRegistry,
+    UnitSyntax, UnitTarget, UnitTargetDomain,
 };
 use pyo3::{
     exceptions::{PyTypeError, PyValueError},
@@ -85,6 +85,23 @@ const KINDS: &[(QuantityKind, &str)] = &[
     (QuantityKind::ApparentPower, "apparent_power"),
 ];
 
+const LOG_KINDS: &[(LogKind, &str)] = &[
+    (LogKind::Power, "power"),
+    (LogKind::Amplitude, "amplitude"),
+    (LogKind::Ratio, "ratio"),
+    (LogKind::FrequencyRatio, "frequency_ratio"),
+    (LogKind::RmsSoundPressure, "rms_sound_pressure"),
+    (LogKind::RmsVoltage, "rms_voltage"),
+    (LogKind::ElectricFieldStrength, "electric_field_strength"),
+];
+
+fn log_kind(name: &str) -> PyResult<LogKind> {
+    LOG_KINDS
+        .iter()
+        .find_map(|&(kind, token)| (token == name).then_some(kind))
+        .ok_or_else(|| PyValueError::new_err(format!("unknown logarithmic convention: {name}")))
+}
+
 #[pymethods]
 impl PyUnit {
     #[new]
@@ -93,6 +110,33 @@ impl PyUnit {
         Unit::parse_with(expression, parse_syntax(syntax)?)
             .map(Self)
             .map_err(native_error)
+    }
+    #[staticmethod]
+    fn log_level(expression: &str, reference: &PyQuantity, kind: &str) -> PyResult<Self> {
+        Unit::log_level(expression, reference.0.clone(), log_kind(kind)?)
+            .map(Self)
+            .map_err(native_error)
+    }
+    #[staticmethod]
+    fn log_ratio(expression: &str, kind: &str) -> PyResult<Self> {
+        Unit::log_ratio(expression, log_kind(kind)?)
+            .map(Self)
+            .map_err(native_error)
+    }
+    #[getter]
+    fn reference(&self) -> Option<PyQuantity> {
+        self.0.reference().map(PyQuantity)
+    }
+    #[getter]
+    fn log_kind(&self) -> Option<&'static str> {
+        let kind = self.0.log_kind()?;
+        LOG_KINDS
+            .iter()
+            .find_map(|&(k, token)| (k == kind).then_some(token))
+    }
+    /// Additive coordinate interval used for kernel widths and inverse measures.
+    fn interval_unit(&self) -> PyResult<Self> {
+        self.0.interval_unit().map(Self).map_err(native_error)
     }
     #[getter]
     fn expression(&self) -> &str {
@@ -361,6 +405,9 @@ impl PyConverter {
             self.0.convert(value.extract()?)
         }
         .map_err(native_error)
+    }
+    fn convert_density(&self, at: f64, density: f64) -> PyResult<f64> {
+        self.0.convert_density(at, density).map_err(native_error)
     }
     fn convert_interval(&self, interval: (f64, f64)) -> PyResult<(f64, f64)> {
         self.0.convert_interval(interval).map_err(native_error)

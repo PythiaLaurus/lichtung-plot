@@ -411,6 +411,20 @@ macro_rules! prepare_owner_input {
     };
 }
 
+macro_rules! matrix_measurement {
+    ($owner:expr, $variable:expr, $getter:ident, $convert:expr) => {{
+        let key = values::data::capture_key($variable)?;
+        let native = native_snapshot($owner.native.as_ref())?;
+        match native.as_ref() {
+            NativePlot::Matrix(config) => config.native.$getter(key),
+            NativePlot::MappedMatrix(config) => config.native.$getter(key),
+            _ => return Err(PyTypeError::new_err("expected a Matrix plot")),
+        }
+        .map_err(crate::native_error)?
+        .map($convert)
+    }};
+}
+
 // Compile-time method plumbing only. Signatures and exact Args fields remain
 // explicit; there is no runtime keyword bag, role inference or builder protocol.
 macro_rules! owner_api {
@@ -3862,6 +3876,48 @@ owner_api! {
             prepare_capability!(Histogram, native, config =>
                 input::composite_precomputed_kde(config, roots, Some(data), x, y))
         })
+    }
+
+    fn matrix_unit(
+        slf: &Bound<'_, Self>, variable: &Bound<'_, PyAny>, unit: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let key = values::data::capture_key(variable)?;
+        let unit = unit.map(extract_unit).transpose()?;
+        Self::update(slf, |native| {
+            try_map_kinds!(native, [Matrix, MappedMatrix], plot => match unit {
+                Some(unit) => plot.matrix_unit(key, unit),
+                None => plot.clear_matrix_unit(key),
+            })
+        })
+    }
+
+    #[pyo3(signature = (variable, unit, *, equivalency=None))]
+    fn matrix_target_unit(
+        slf: &Bound<'_, Self>, variable: &Bound<'_, PyAny>, unit: Option<&Bound<'_, PyAny>>,
+        equivalency: Option<&PyEquivalency>,
+    ) -> PyResult<()> {
+        let key = values::data::capture_key(variable)?;
+        let target = unit.map(extract_target).transpose()?;
+        Self::update(slf, |native| {
+            try_map_kinds!(native, [Matrix, MappedMatrix], plot => match (target, equivalency) {
+                (Some(core::units::UnitTarget::Fixed(unit)), Some(eq)) => plot.matrix_target_unit_with(key, unit, eq.0),
+                (_, Some(_)) => return Err(PyValueError::new_err("equivalency requires a fixed target unit")),
+                (Some(unit), None) => plot.matrix_target_unit(key, unit),
+                (None, None) => plot.clear_matrix_target_unit(key),
+            })
+        })
+    }
+
+    fn get_matrix_unit(&self, variable: &Bound<'_, PyAny>) -> PyResult<Option<PyUnit>> {
+        Ok(matrix_measurement!(self, variable, get_matrix_unit, Into::into))
+    }
+
+    fn get_matrix_target_unit(&self, variable: &Bound<'_, PyAny>) -> PyResult<Option<PyUnitTarget>> {
+        Ok(matrix_measurement!(self, variable, get_matrix_target_unit, Into::into))
+    }
+
+    fn get_matrix_equivalency(&self, variable: &Bound<'_, PyAny>) -> PyResult<Option<PyEquivalency>> {
+        Ok(matrix_measurement!(self, variable, get_matrix_equivalency, PyEquivalency))
     }
 
     fn x_unit(slf: &Bound<'_, Self>, unit: Option<&Bound<'_, PyAny>>) -> PyResult<()> {

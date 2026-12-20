@@ -623,6 +623,24 @@ impl PyDensityResult {
     }
 
     #[getter]
+    fn bandwidth_unit(&self) -> Option<super::units::PyUnit> {
+        self.native.bandwidth_unit().map(Into::into)
+    }
+
+    #[getter]
+    fn bandwidth_reference(&self) -> PyResult<Option<super::units::PyUnit>> {
+        self.native
+            .bandwidth_reference()
+            .map(|unit| unit.map(Into::into))
+            .map_err(native_error)
+    }
+
+    #[getter]
+    fn display_bandwidth(&self) -> PyResult<Option<f64>> {
+        self.native.display_bandwidth().map_err(native_error)
+    }
+
+    #[getter]
     fn denominator(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.native
             .denominator()
