@@ -36,22 +36,6 @@ fn svg(output: &Output) -> Result<String> {
     Ok(String::from_utf8(output.encode(Format::svg().preserve_text(true))?.to_vec()).unwrap())
 }
 
-fn shared_continuous_svg<
-    K: lichtung_plot::kind::Marker + lichtung_plot::kind::ExactFamily,
-    L: lichtung_plot::kind::Marker + lichtung_plot::kind::ExactFamily,
->(
-    left: Plot<K>,
-    right: Plot<L>,
-) -> Result<String> {
-    let out = Canvas::grid(1, 2)?
-        .size(1100, 520)
-        .legend_policy(CanvasLegendPolicy::Shared)
-        .panel(0, 0, left)?
-        .panel(0, 1, right)?
-        .render()?;
-    svg(&out)
-}
-
 #[test]
 fn continuous_titles_use_the_consuming_guide_and_reject_incompatible_shared_text() -> Result<()> {
     let vertical = TextLayout::default().rotation(lichtung_plot::text::TextRotation::degrees(90.)?);
@@ -1531,89 +1515,65 @@ fn build_symbol_frames_nonuniform_screen_stroke_and_picking() -> Result<()> {
 }
 
 #[test]
-fn shared_continuous_guide_unifies_mixed_point_and_area_defaults() -> Result<()> {
-    use lichtung_plot::{
-        scales::{ColorStop, SequentialGradient},
-        style::OpaqueColor,
-    };
-    let domain = Some(ColorDomain::exact(0., 1.)?);
-    let area = || -> Result<_> {
-        Ok(Plot::heatmap(
-            CategoryValues::new("x", ["a", "b"])?,
-            CategoryValues::new("y", ["r", "r"])?,
-            NumericValues::new("value", [0., 1.]),
-        )
-        .continuous_color_scale(ContinuousColorScale::sequential(None, domain.clone())?)
-        .color_label(Text::new("value")))
-    };
-    let points = || -> Result<_> {
-        Ok(Plot::beeswarm_colored(
-            CategoryValues::new("group", ["a", "a", "b", "b"])?,
-            NumericValues::new("y", [0., 1., 0., 1.]),
-            NumericValues::new("value", [0., 1., 0., 1.]),
-        )
-        .continuous_color_scale(ContinuousColorScale::sequential(None, domain.clone())?)
-        .color_label(Text::new("value")))
-    };
-    let area_svg = shared_continuous_svg(area()?, area()?)?;
-    assert!(area_svg.contains("stop-color=\"#F7FBFF\""));
-    assert!(area_svg.contains("stop-color=\"#08306B\""));
-    let point_svg = shared_continuous_svg(points()?, points()?)?;
-    assert!(point_svg.contains("stop-color=\"#58749F\""));
-    assert!(!point_svg.contains("stop-color=\"#F7FBFF\""));
-
-    let mixed = shared_continuous_svg(area()?, points()?)?;
-    assert!(mixed.contains("stop-color=\"#58749F\""));
-    assert!(mixed.contains("stop-color=\"#08306B\""));
-    assert!(!mixed.contains("stop-color=\"#F7FBFF\""));
-    assert!(mixed
-        .lines()
-        .any(|line| line.starts_with("<polygon") && line.contains("fill=\"#58749F\"")));
-    assert!(mixed
-        .lines()
-        .any(|line| line.starts_with("<circle") && line.contains("fill=\"#08306B\"")));
-
-    let ramp = |start, end| -> Result<SequentialGradient> {
-        SequentialGradient::new([
-            ColorStop::new(0., OpaqueColor::hex(start)?)?,
-            ColorStop::new(1., OpaqueColor::hex(end)?)?,
-        ])
-    };
-    let incompatible = Canvas::grid(1, 2)?
-        .legend_policy(CanvasLegendPolicy::Shared)
-        .panel(
-            0,
-            0,
-            area()?.continuous_color_scale(ContinuousColorScale::sequential(
-                Some(ramp("#112233", "#445566")?),
-                domain.clone(),
-            )?),
-        )?
-        .panel(
-            0,
-            1,
-            points()?.continuous_color_scale(ContinuousColorScale::sequential(
-                Some(ramp("#AABBCC", "#DDEEFF")?),
-                domain.clone(),
-            )?),
-        )?
-        .preflight()
-        .unwrap_err();
-    assert!(
-        incompatible.to_string().contains("incompatible"),
-        "{incompatible}"
+fn publish_mixed_heatmap_and_beeswarm_from_a_saved_theme() -> Result<()> {
+    use lichtung_plot::{recipe::Recipe, Theme};
+    let dir = tempfile::tempdir()?;
+    let area = Plot::heatmap(
+        CategoryValues::new("x", ["a", "b"])?,
+        CategoryValues::new("y", ["r", "r"])?,
+        NumericValues::new("signal", [0., 1.]),
     );
-
-    let shared_ramp = ramp("#E8F1F8", "#1D4E89")?;
-    let selected = || -> Result<ContinuousColorScale> {
-        ContinuousColorScale::sequential(Some(shared_ramp.clone()), domain.clone())
-    };
-    let explicit = shared_continuous_svg(
-        area()?.continuous_color_scale(selected()?),
-        points()?.continuous_color_scale(selected()?),
-    )?;
-    assert!(explicit.contains("stop-color=\"#E8F1F8\""));
-    assert!(explicit.contains("stop-color=\"#1D4E89\""));
-    assert!(!explicit.contains("stop-color=\"#58749F\""));
+    let points = Plot::beeswarm_colored(
+        CategoryValues::new("group", ["a", "a", "b", "b"])?,
+        NumericValues::new("y", [0., 1., 0., 1.]),
+        NumericValues::new("signal", [0., 1., 0., 1.]),
+    );
+    let base = Theme::publication();
+    let explicit = base
+        .clone()
+        .customize()
+        .color_scales(
+            base.color_scales()
+                .clone()
+                .sequential(base.color_scales().get_sequential().clone())?,
+        )
+        .build()?;
+    for (name, theme, low) in [
+        ("inherited", base, "#58749F"),
+        ("explicit", explicit, "#F7FBFF"),
+    ] {
+        let path = dir.path().join(format!("{name}.toml"));
+        theme.recipe(&path)?;
+        let restored = Recipe::read(path)?.theme()?;
+        let chart = Canvas::grid(1, 2)?
+            .size(1100, 520)
+            .legend_policy(CanvasLegendPolicy::Shared)
+            .panel(0, 0, area.clone().theme(restored.clone()))?
+            .panel(0, 1, points.clone().theme(restored))?;
+        let path = dir.path().join(format!("{name}.svg"));
+        let out = chart.svg_preserve_text(&path)?;
+        out.png_preview(dir.path().join(format!("{name}.png")))?;
+        let data = std::fs::read_to_string(path)?;
+        let doc = roxmltree::Document::parse(&data).unwrap();
+        assert_eq!(
+            doc.descendants()
+                .filter(|n| n.has_tag_name("linearGradient"))
+                .count(),
+            1
+        );
+        for color in [low, "#08306B"] {
+            for (tag, attr) in [
+                ("polygon", "fill"),
+                ("circle", "fill"),
+                ("stop", "stop-color"),
+            ] {
+                assert!(
+                    doc.descendants()
+                        .any(|n| n.has_tag_name(tag) && n.attribute(attr) == Some(color)),
+                    "{name}: {tag} {color}"
+                );
+            }
+        }
+    }
     Ok(())
 }

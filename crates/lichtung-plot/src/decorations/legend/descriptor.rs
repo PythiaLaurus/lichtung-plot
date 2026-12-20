@@ -368,6 +368,12 @@ impl<'v> ContinuousContributor<'v> {
     }
 }
 
+fn same_mapping(a: &ContinuousColorScale, b: &ContinuousColorScale) -> Result<bool, Error> {
+    Ok(a.without_domain().without_resolved_default()
+        == b.without_domain().without_resolved_default()
+        && same_stops(a.stops()?, b.stops()?))
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "one pass merges and validates continuous guide contributors before final shared formatting"
@@ -383,7 +389,33 @@ pub(crate) fn merge_continuous<'v>(
     let mut automatic = None;
     let mut samples = Vec::new();
     let mut numeric_owner: Option<crate::numeric::context::OwnerInfo> = None;
+    // Resolve inherited palettes independently of explicit gradients. Check
+    // the latter against the final palette once, regardless of panel order.
+    let mut inherited: Option<ContinuousColorScale> = None;
+    let mut explicit: Option<ContinuousColorScale> = None;
+    let incompatible = || {
+        Error::Data(
+        "shared continuous guide contributors have incompatible identity, title, scale, numeric format, or missing block".into(),
+    )
+    };
     for contributor in contributors {
+        let selection = &contributor.selection;
+        let role = selection.resolved_default_role();
+        let group = if role.is_some() {
+            &mut inherited
+        } else {
+            &mut explicit
+        };
+        match group {
+            Some(previous) if previous.same_builtin_default_definition(selection) => {
+                if role == Some(crate::theme::ContinuousColorRole::Point) {
+                    previous.clone_from(selection);
+                }
+            }
+            Some(previous) if !same_mapping(previous, selection)? => return Err(incompatible()),
+            Some(_) => {}
+            slot @ None => *slot = Some(selection.clone()),
+        }
         if let Some(owner) = &mut numeric_owner {
             if owner.kind != contributor.numeric.owner.kind {
                 owner.kind = None;
@@ -398,31 +430,13 @@ pub(crate) fn merge_continuous<'v>(
                 _ => false,
             };
             let (field, title) = existing.mapping()?;
-            let existing_scale = existing.selection.without_domain();
-            let contributor_scale = contributor.selection.without_domain();
-            let same_mapping = existing_scale.without_resolved_default()
-                == contributor_scale.without_resolved_default()
-                && same_stops(existing_scale.stops()?, contributor_scale.stops()?);
-            let mixed_defaults = !same_mapping
-                && existing
-                    .selection
-                    .same_builtin_default_definition(&contributor.selection);
             if field != &contributor.field
                 || title.as_ref() != &contributor.title
-                || (!same_mapping && !mixed_defaults)
                 || !same_center
                 || existing.missing != contributor.missing
                 || existing.format != contributor.format
             {
-                return Err(Error::Data(
-                    "shared continuous guide contributors have incompatible identity, title, scale, numeric format, or missing block".into(),
-                ));
-            }
-            if mixed_defaults
-                && contributor.selection.resolved_default_role()
-                    == Some(crate::theme::ContinuousColorRole::Point)
-            {
-                existing.selection = contributor.selection.clone();
+                return Err(incompatible());
             }
             if existing.channel != contributor.channel {
                 existing.channel = None;
@@ -485,6 +499,14 @@ pub(crate) fn merge_continuous<'v>(
         }
     }
     if let Some(existing) = &mut combined {
+        if let Some(default) = inherited {
+            if let Some(authored) = explicit {
+                if !same_mapping(&default, &authored)? {
+                    return Err(incompatible());
+                }
+            }
+            existing.selection = default;
+        }
         let owner = numeric_owner
             .as_mut()
             .ok_or_else(|| Error::Render("shared guide source identity missing".into()))?;

@@ -1313,21 +1313,19 @@ const COLOR_SCALES_FIELDS: &[grammar::Field] = &[
     grammar::mandatory::<QualitativePalette>("qualitative"),
     grammar::mandatory::<SequentialGradient>("sequential"),
     grammar::mandatory::<DivergingGradient>("diverging"),
-    grammar::optional::<bool>("sequential_explicit"),
-    grammar::optional::<bool>("diverging_explicit"),
 ];
 
 impl Encode for ColorScales {
     fn encode(&self) -> Value {
         let mut record = InlineTable::new();
         record.insert("qualitative", self.get_qualitative().encode());
-        record.insert("sequential", self.get_sequential().encode());
-        record.insert("diverging", self.get_diverging().encode());
-        record.insert(
-            "sequential_explicit",
-            self.sequential_is_explicit().encode(),
-        );
-        record.insert("diverging_explicit", self.diverging_is_explicit().encode());
+        // An omitted field inherits the preset's role-specific defaults.
+        if self.sequential_is_explicit() {
+            record.insert("sequential", self.get_sequential().encode());
+        }
+        if self.diverging_is_explicit() {
+            record.insert("diverging", self.get_diverging().encode());
+        }
         record.into()
     }
 }
@@ -1355,14 +1353,6 @@ impl Codec for ColorScales {
                             "diverging",
                             grammar::inherited_borrowed(ctx, Self::get_diverging),
                         ),
-                        (
-                            "sequential_explicit",
-                            grammar::inherited_getter(ctx, Self::sequential_is_explicit),
-                        ),
-                        (
-                            "diverging_explicit",
-                            grammar::inherited_getter(ctx, Self::diverging_is_explicit),
-                        ),
                     ],
                     &[],
                 )
@@ -1378,32 +1368,20 @@ impl Codec for ColorScales {
             "qualitative",
             base_ref.map(|value| value.get_qualitative().clone()),
         )?;
-        let sequential_present = fields.get("sequential").is_some();
+        let sequential_explicit = fields.get("sequential").is_some()
+            || base_ref.is_some_and(ColorScales::sequential_is_explicit);
+        let diverging_explicit = fields.get("diverging").is_some()
+            || base_ref.is_some_and(ColorScales::diverging_is_explicit);
         let sequential = field(
             fields,
             "sequential",
             base_ref.map(|value| value.get_sequential().clone()),
         )?;
-        let diverging_present = fields.get("diverging").is_some();
         let diverging = field(
             fields,
             "diverging",
             base_ref.map(|value| value.get_diverging().clone()),
         )?;
-        let sequential_explicit = if fields.get("sequential_explicit").is_some() {
-            field(fields, "sequential_explicit", None)?
-        } else if sequential_present {
-            true
-        } else {
-            base_ref.is_some_and(ColorScales::sequential_is_explicit)
-        };
-        let diverging_explicit = if fields.get("diverging_explicit").is_some() {
-            field(fields, "diverging_explicit", None)?
-        } else if diverging_present {
-            true
-        } else {
-            base_ref.is_some_and(ColorScales::diverging_is_explicit)
-        };
         Ok(Self::from_parts(
             qualitative,
             sequential,

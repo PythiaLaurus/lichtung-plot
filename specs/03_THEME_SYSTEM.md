@@ -669,8 +669,8 @@ readers. Read-only palette/stop/domain inspection retains its bare names.
 Built-in presets construct ColorScales with both role flags false;
 `ColorScales::new`, `sequential(value)` and `diverging(value)` set their supplied
 role flag true even when the gradient value equals a built-in default;
-`qualitative(value)` preserves both flags. Recipe declarations serialize
-`sequential_explicit` and `diverging_explicit` and decode them unchanged.
+`qualitative(value)` preserves both flags. Recipe declarations omit inherited gradient fields. A supplied gradient is
+always explicit, including one identical to the preset’s area gradient.
 Python `ColorScales.copy_with` preserves omitted role flags, marks supplied
 fields explicit, and its constructor marks sequential/diverging explicit.
 

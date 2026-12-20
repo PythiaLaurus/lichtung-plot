@@ -1692,6 +1692,7 @@ impl ContinuousColorScale {
             && other.resolved_default.is_some()
             && self.resolved_default != other.resolved_default
             && self.kind() == other.kind()
+            && self.ticks == other.ticks
             && self.get_center().map(f64::to_bits) == other.get_center().map(f64::to_bits)
             && self.normalization == other.normalization
             && self.extremes == other.extremes

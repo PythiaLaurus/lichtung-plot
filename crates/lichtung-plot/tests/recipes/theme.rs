@@ -132,8 +132,17 @@ fn independent_preset_and_complete_custom_theme_round_trip_without_fonts() {
         )
         .unwrap();
         let (marks, explicit_reference) = marks_with_explicit_estimate_reference(&preset);
+        // Restating the area gradient is an explicit choice for point marks.
+        // The other gradient is still inherited.
+        let colors = preset
+            .color_scales()
+            .clone()
+            .sequential(preset.color_scales().get_sequential().clone())
+            .unwrap();
+        assert_ne!(&colors, preset.color_scales());
         let custom = preset
             .customize()
+            .color_scales(colors)
             .typography(typography)
             .composition(composition)
             .surfaces(surface)
@@ -336,52 +345,4 @@ fn theme_owner_paths_follow_recipe_scope_and_panel_indices() {
         "[faceted]\nscope='style'\ntheme={}\n[faceted.map.draw.plot]\nscope='style'\nkind='drawing'\n[[faceted.map.edits]]\nfacet=1\ntheme={preset='bad'}",
         "faceted.map.edits[0].theme",
     );
-}
-
-#[test]
-fn explicit_color_scales_keep_legacy_gradient_values_through_recipe() -> lichtung_plot::Result<()> {
-    use lichtung_plot::{
-        output::Format,
-        scales::{ColorChannel, ColorDomain, ContinuousColorScale, QualitativePalette},
-        style::OpaqueColor,
-        NumericValues, Plot,
-    };
-    let base = Theme::publication();
-    let scales = base
-        .color_scales()
-        .clone()
-        .sequential(base.color_scales().get_sequential().clone())?
-        .diverging(base.color_scales().get_diverging().clone())?;
-    let explicit = base.customize().color_scales(scales).build()?;
-    let scatter = |theme: Theme| -> lichtung_plot::Result<String> {
-        let out = Plot::scatter(
-            NumericValues::new("x", [0., 1.]),
-            NumericValues::new("y", [0., 1.]),
-        )
-        .point_color(ColorChannel::numeric(NumericValues::new("z", [0., 1.])))
-        .continuous_color_scale(ContinuousColorScale::sequential(
-            None,
-            Some(ColorDomain::exact(0., 1.)?),
-        )?)
-        .theme(theme)
-        .size(520, 400)
-        .render()?;
-        Ok(String::from_utf8(out.encode(Format::svg().preserve_text(true))?.to_vec()).unwrap())
-    };
-    let builtin_svg = scatter(base.clone())?;
-    let explicit_svg = scatter(explicit.clone())?;
-    assert!(builtin_svg.contains("fill=\"#58749F\""));
-    assert!(explicit_svg.contains("fill=\"#F7FBFF\""));
-    assert!(!explicit_svg.contains("fill=\"#58749F\""));
-    let restored = explicit.get_recipe()?.theme()?;
-    assert_eq!(restored, explicit);
-    assert_eq!(scatter(restored)?, explicit_svg);
-
-    let qualitative = base
-        .color_scales()
-        .clone()
-        .qualitative(QualitativePalette::fixed([OpaqueColor::hex("#123456")?])?)?;
-    let authored_other = base.customize().color_scales(qualitative).build()?;
-    assert!(scatter(authored_other)?.contains("fill=\"#58749F\""));
-    Ok(())
 }
