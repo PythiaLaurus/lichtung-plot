@@ -274,7 +274,7 @@ pub(crate) enum ContinuousColorRole {
     Area,
 }
 
-/// Text or thin stroke roles need a built-in ramp that stays visible on white paper.
+/// Small point marks need a built-in ramp that stays visible on white paper.
 const MARK_SEQUENTIAL_TRUNCATION: f64 = 0.65;
 pub(crate) const MARK_DIVERGING_STOPS: [ColorStop; 3] = [
     ColorStop::builtin(0.0, OpaqueColor::rgb(12, 60, 120)),
@@ -1150,21 +1150,51 @@ pub struct ColorScales {
     qualitative: QualitativePalette,
     sequential: SequentialGradient,
     diverging: DivergingGradient,
+    sequential_explicit: bool,
+    diverging_explicit: bool,
 }
 
 impl ColorScales {
-    /// Construct three complete validated default mappings.
+    /// Construct three complete validated mappings with explicit sequential and
+    /// diverging role settings.
     pub fn new(
         qualitative: QualitativePalette,
         sequential: SequentialGradient,
         diverging: DivergingGradient,
     ) -> Result<Self> {
-        Ok(Self {
+        Ok(Self::from_parts(
             qualitative,
             sequential,
             diverging,
-        })
+            true,
+            true,
+        ))
     }
+
+    pub(crate) fn builtin(
+        qualitative: QualitativePalette,
+        sequential: SequentialGradient,
+        diverging: DivergingGradient,
+    ) -> Self {
+        Self::from_parts(qualitative, sequential, diverging, false, false)
+    }
+
+    pub(crate) fn from_parts(
+        qualitative: QualitativePalette,
+        sequential: SequentialGradient,
+        diverging: DivergingGradient,
+        sequential_explicit: bool,
+        diverging_explicit: bool,
+    ) -> Self {
+        Self {
+            qualitative,
+            sequential,
+            diverging,
+            sequential_explicit,
+            diverging_explicit,
+        }
+    }
+
     /// Borrow the default categorical palette, independent of mark accents.
     pub fn get_qualitative(&self) -> &QualitativePalette {
         &self.qualitative
@@ -1177,47 +1207,61 @@ impl ColorScales {
     pub fn get_diverging(&self) -> &DivergingGradient {
         &self.diverging
     }
+    pub(crate) const fn sequential_is_explicit(&self) -> bool {
+        self.sequential_explicit
+    }
+    pub(crate) const fn diverging_is_explicit(&self) -> bool {
+        self.diverging_explicit
+    }
     /// Replace only the complete default categorical palette.
     pub fn qualitative(self, value: QualitativePalette) -> Result<Self> {
-        Self::new(value, self.sequential, self.diverging)
+        Ok(Self::from_parts(
+            value,
+            self.sequential,
+            self.diverging,
+            self.sequential_explicit,
+            self.diverging_explicit,
+        ))
     }
     /// Replace only the complete default sequential gradient.
     pub fn sequential(self, value: SequentialGradient) -> Result<Self> {
-        Self::new(self.qualitative, value, self.diverging)
+        Ok(Self::from_parts(
+            self.qualitative,
+            value,
+            self.diverging,
+            true,
+            self.diverging_explicit,
+        ))
     }
     /// Replace only the complete default diverging gradient.
     pub fn diverging(self, value: DivergingGradient) -> Result<Self> {
-        Self::new(self.qualitative, self.sequential, value)
+        Ok(Self::from_parts(
+            self.qualitative,
+            self.sequential,
+            value,
+            self.sequential_explicit,
+            true,
+        ))
     }
 
     pub(crate) fn resolved_sequential(
         &self,
         role: ContinuousColorRole,
     ) -> Result<SequentialGradient> {
-        if role == ContinuousColorRole::Area {
+        if self.sequential_explicit || role == ContinuousColorRole::Area {
             return Ok(self.sequential.clone());
         }
-        let builtin = SequentialGradient::new(HEATMAP_SEQUENTIAL_STOPS)?;
-        if self.sequential == builtin {
-            self.sequential.truncated(MARK_SEQUENTIAL_TRUNCATION, 1.0)
-        } else {
-            Ok(self.sequential.clone())
-        }
+        self.sequential.truncated(MARK_SEQUENTIAL_TRUNCATION, 1.0)
     }
 
     pub(crate) fn resolved_diverging(
         &self,
         role: ContinuousColorRole,
     ) -> Result<DivergingGradient> {
-        if role == ContinuousColorRole::Area {
+        if self.diverging_explicit || role == ContinuousColorRole::Area {
             return Ok(self.diverging.clone());
         }
-        let builtin = DivergingGradient::new(HEATMAP_DIVERGING_STOPS)?;
-        if self.diverging == builtin {
-            DivergingGradient::new(MARK_DIVERGING_STOPS)
-        } else {
-            Ok(self.diverging.clone())
-        }
+        DivergingGradient::new(MARK_DIVERGING_STOPS)
     }
 }
 
@@ -1320,6 +1364,7 @@ pub struct ContinuousColorScale {
     normalization: Normalization,
     extremes: ColorExtremes,
     alpha_range: Option<(f64, f64)>,
+    resolved_default: Option<ContinuousColorRole>,
 }
 impl Eq for ContinuousColorScale {}
 
@@ -1397,6 +1442,7 @@ impl ContinuousColorScale {
             normalization: Normalization::Linear,
             extremes: ColorExtremes::new(),
             alpha_range: None,
+            resolved_default: None,
         })
     }
     /// Select a finite center and optional complete gradient/domain containing that center.
@@ -1417,6 +1463,7 @@ impl ContinuousColorScale {
             normalization: Normalization::Linear,
             extremes: ColorExtremes::new(),
             alpha_range: None,
+            resolved_default: None,
         };
         value.validate()?;
         Ok(value)
@@ -1435,6 +1482,7 @@ impl ContinuousColorScale {
             normalization: norm,
             extremes: ColorExtremes::new(),
             alpha_range: None,
+            resolved_default: None,
         })
     }
     /// Select a discrete boundary-binned mapping (`BoundaryNorm`, `22`).
@@ -1459,6 +1507,7 @@ impl ContinuousColorScale {
             normalization: norm,
             extremes: ColorExtremes::new(),
             alpha_range: None,
+            resolved_default: None,
         })
     }
     // A tick edit does not change the domain or normalization. In particular,
@@ -1539,6 +1588,9 @@ impl ContinuousColorScale {
             ContinuousSelection::Diverging { center, .. } => Some(center),
             _ => None,
         }
+    }
+    pub(crate) const fn resolved_default_role(&self) -> Option<ContinuousColorRole> {
+        self.resolved_default
     }
     /// Borrow the optional exact domain; None means automatic from active finite values.
     pub fn get_domain(&self) -> Option<&ColorDomain> {
@@ -1622,6 +1674,29 @@ impl ContinuousColorScale {
         cloned.reference = None;
         cloned.reference_relation = None;
         cloned
+    }
+
+    pub(crate) fn without_resolved_default(&self) -> Self {
+        let mut cloned = self.clone();
+        cloned.resolved_default = None;
+        cloned
+    }
+
+    pub(crate) fn with_resolved_default(mut self, role: Option<ContinuousColorRole>) -> Self {
+        self.resolved_default = role;
+        self
+    }
+
+    pub(crate) fn same_builtin_default_definition(&self, other: &Self) -> bool {
+        self.resolved_default.is_some()
+            && other.resolved_default.is_some()
+            && self.resolved_default != other.resolved_default
+            && self.kind() == other.kind()
+            && self.get_center().map(f64::to_bits) == other.get_center().map(f64::to_bits)
+            && self.normalization == other.normalization
+            && self.extremes == other.extremes
+            && self.alpha_range == other.alpha_range
+            && self.gradient_options() == other.gradient_options()
     }
 
     /// Clone the resolved selection without retaining user normalization callbacks.

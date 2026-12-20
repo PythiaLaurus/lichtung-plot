@@ -7,11 +7,7 @@ use lichtung_plot::{
     kind,
     layout::PanelPath,
     output::Format,
-    scales::{
-        ColorDomain, ColorStop, ContinuousColorScale, Normalization, ScaleChannel, ScaleRef,
-        SequentialGradient,
-    },
-    style::OpaqueColor,
+    scales::{ColorDomain, ContinuousColorScale, Normalization, ScaleChannel, ScaleRef},
     text::{FontFamily, FontStack, TextFit, TextLayout, TextVisibility},
     Canvas, CategoryValues, Color, NumericValues, Output, Plot, Result, Text, TextRun,
     TextRunStyle, TextSyntax, TextTarget,
@@ -40,11 +36,23 @@ fn svg(output: &Output) -> Result<String> {
     Ok(String::from_utf8(output.encode(Format::svg().preserve_text(true))?.to_vec()).unwrap())
 }
 
+fn shared_continuous_svg<
+    K: lichtung_plot::kind::Marker + lichtung_plot::kind::ExactFamily,
+    L: lichtung_plot::kind::Marker + lichtung_plot::kind::ExactFamily,
+>(
+    left: Plot<K>,
+    right: Plot<L>,
+) -> Result<String> {
+    let out = Canvas::grid(1, 2)?
+        .size(1100, 520)
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .panel(0, 0, left)?
+        .panel(0, 1, right)?
+        .render()?;
+    svg(&out)
+}
+
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "covers local and Shared continuous titles beside point/area compatibility and explicit gradients"
-)]
 fn continuous_titles_use_the_consuming_guide_and_reject_incompatible_shared_text() -> Result<()> {
     let vertical = TextLayout::default().rotation(lichtung_plot::text::TextRotation::degrees(90.)?);
     let heat = Plot::heatmap(
@@ -101,65 +109,6 @@ fn continuous_titles_use_the_consuming_guide_and_reject_incompatible_shared_text
         .legend_policy(CanvasLegendPolicy::Shared)
         .preflight()
         .is_err());
-
-    let domain = Some(ColorDomain::exact(0., 1.)?);
-    let swarm = || -> Result<_> {
-        Ok(Plot::beeswarm_colored(
-            CategoryValues::new("group", ["a", "a", "b", "b"])?,
-            NumericValues::new("y", [0., 1., 0., 1.]),
-            NumericValues::new("value", [0., 1., 0.5, 1.]),
-        )
-        .continuous_color_scale(ContinuousColorScale::sequential(None, domain.clone())?)
-        .color_label(Text::new("value")))
-    };
-    let point_shared = Canvas::grid(1, 2)?
-        .size(1100, 520)
-        .legend_policy(CanvasLegendPolicy::Shared)
-        .panel(0, 0, swarm()?)?
-        .panel(0, 1, swarm()?)?
-        .render()?;
-    let point_svg = svg(&point_shared)?;
-    assert!(point_svg.contains("stop-color=\"#58749F\""));
-    assert!(point_svg.contains("stop-color=\"#08306B\""));
-    assert!(!point_svg.contains("stop-color=\"#F7FBFF\""));
-
-    let area = || -> Result<_> {
-        Ok(Plot::heatmap(
-            CategoryValues::new("x", ["a", "b"])?,
-            CategoryValues::new("y", ["r", "r"])?,
-            NumericValues::new("value", [0., 1.]),
-        )
-        .continuous_color_scale(ContinuousColorScale::sequential(None, domain.clone())?)
-        .color_label(Text::new("value")))
-    };
-    let mixed_defaults = Canvas::grid(1, 2)?
-        .legend_policy(CanvasLegendPolicy::Shared)
-        .panel(0, 0, area()?)?
-        .panel(0, 1, swarm()?)?
-        .preflight()
-        .unwrap_err();
-    assert!(
-        mixed_defaults.to_string().contains("incompatible"),
-        "{mixed_defaults}"
-    );
-
-    let explicit = SequentialGradient::new([
-        ColorStop::new(0., OpaqueColor::hex("#E8F1F8")?)?,
-        ColorStop::new(1., OpaqueColor::hex("#1D4E89")?)?,
-    ])?;
-    let selected = || -> Result<ContinuousColorScale> {
-        ContinuousColorScale::sequential(Some(explicit.clone()), domain.clone())
-    };
-    let mixed_explicit = Canvas::grid(1, 2)?
-        .size(1100, 520)
-        .legend_policy(CanvasLegendPolicy::Shared)
-        .panel(0, 0, area()?.continuous_color_scale(selected()?))?
-        .panel(0, 1, swarm()?.continuous_color_scale(selected()?))?
-        .render()?;
-    let mixed_svg = svg(&mixed_explicit)?;
-    assert!(mixed_svg.contains("stop-color=\"#E8F1F8\""));
-    assert!(mixed_svg.contains("stop-color=\"#1D4E89\""));
-    assert!(!mixed_svg.contains("stop-color=\"#58749F\""));
     Ok(())
 }
 
@@ -1578,5 +1527,93 @@ fn build_symbol_frames_nonuniform_screen_stroke_and_picking() -> Result<()> {
         )
     }));
     assert!(frame.hit_test((left + 30., top + 12.2))?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn shared_continuous_guide_unifies_mixed_point_and_area_defaults() -> Result<()> {
+    use lichtung_plot::{
+        scales::{ColorStop, SequentialGradient},
+        style::OpaqueColor,
+    };
+    let domain = Some(ColorDomain::exact(0., 1.)?);
+    let area = || -> Result<_> {
+        Ok(Plot::heatmap(
+            CategoryValues::new("x", ["a", "b"])?,
+            CategoryValues::new("y", ["r", "r"])?,
+            NumericValues::new("value", [0., 1.]),
+        )
+        .continuous_color_scale(ContinuousColorScale::sequential(None, domain.clone())?)
+        .color_label(Text::new("value")))
+    };
+    let points = || -> Result<_> {
+        Ok(Plot::beeswarm_colored(
+            CategoryValues::new("group", ["a", "a", "b", "b"])?,
+            NumericValues::new("y", [0., 1., 0., 1.]),
+            NumericValues::new("value", [0., 1., 0., 1.]),
+        )
+        .continuous_color_scale(ContinuousColorScale::sequential(None, domain.clone())?)
+        .color_label(Text::new("value")))
+    };
+    let area_svg = shared_continuous_svg(area()?, area()?)?;
+    assert!(area_svg.contains("stop-color=\"#F7FBFF\""));
+    assert!(area_svg.contains("stop-color=\"#08306B\""));
+    let point_svg = shared_continuous_svg(points()?, points()?)?;
+    assert!(point_svg.contains("stop-color=\"#58749F\""));
+    assert!(!point_svg.contains("stop-color=\"#F7FBFF\""));
+
+    let mixed = shared_continuous_svg(area()?, points()?)?;
+    assert!(mixed.contains("stop-color=\"#58749F\""));
+    assert!(mixed.contains("stop-color=\"#08306B\""));
+    assert!(!mixed.contains("stop-color=\"#F7FBFF\""));
+    assert!(mixed
+        .lines()
+        .any(|line| line.starts_with("<polygon") && line.contains("fill=\"#58749F\"")));
+    assert!(mixed
+        .lines()
+        .any(|line| line.starts_with("<circle") && line.contains("fill=\"#08306B\"")));
+
+    let ramp = |start, end| -> Result<SequentialGradient> {
+        SequentialGradient::new([
+            ColorStop::new(0., OpaqueColor::hex(start)?)?,
+            ColorStop::new(1., OpaqueColor::hex(end)?)?,
+        ])
+    };
+    let incompatible = Canvas::grid(1, 2)?
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .panel(
+            0,
+            0,
+            area()?.continuous_color_scale(ContinuousColorScale::sequential(
+                Some(ramp("#112233", "#445566")?),
+                domain.clone(),
+            )?),
+        )?
+        .panel(
+            0,
+            1,
+            points()?.continuous_color_scale(ContinuousColorScale::sequential(
+                Some(ramp("#AABBCC", "#DDEEFF")?),
+                domain.clone(),
+            )?),
+        )?
+        .preflight()
+        .unwrap_err();
+    assert!(
+        incompatible.to_string().contains("incompatible"),
+        "{incompatible}"
+    );
+
+    let shared_ramp = ramp("#E8F1F8", "#1D4E89")?;
+    let selected = || -> Result<ContinuousColorScale> {
+        ContinuousColorScale::sequential(Some(shared_ramp.clone()), domain.clone())
+    };
+    let explicit = shared_continuous_svg(
+        area()?.continuous_color_scale(selected()?),
+        points()?.continuous_color_scale(selected()?),
+    )?;
+    assert!(explicit.contains("stop-color=\"#E8F1F8\""));
+    assert!(explicit.contains("stop-color=\"#1D4E89\""));
+    assert!(!explicit.contains("stop-color=\"#58749F\""));
     Ok(())
 }

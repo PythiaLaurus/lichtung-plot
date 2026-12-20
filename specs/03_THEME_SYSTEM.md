@@ -658,28 +658,44 @@ on both sides. Extra ordered stops are valid. No sorting, repair, epsilon merge,
 transparent stop or arbitrary count cap occurs. `neutral()` derives from 0.5.
 Interpolation is the fixed first-party OKLab model in `crates/lichtung-plot/src/theme/color.rs`.
 
-ColorScales owns qualitative, sequential and diverging values. Every built-in
-sequential sequence is `0:#F7FBFF -> 1:#08306B`; diverging is
+ColorScales owns qualitative, sequential and diverging values plus explicit
+sequential/diverging role-setting flags. Every built-in sequential sequence is
+`0:#F7FBFF -> 1:#08306B`; diverging is
 `0:(49,130,189), 0.5:(247,247,247), 1:(222,45,38)`. Built-in qualitative/independent
 accent seeds are constructed in `crates/lichtung-plot/src/theme/resolved.rs`, with stable exact prefixes.
 Its consuming `qualitative(value)`, `sequential(value)` and `diverging(value)` edits
 pair with borrowed `get_qualitative()`, `get_sequential()` and `get_diverging()`
 readers. Read-only palette/stop/domain inspection retains its bare names.
+Built-in presets construct ColorScales with both role flags false;
+`ColorScales::new`, `sequential(value)` and `diverging(value)` set their supplied
+role flag true even when the gradient value equals a built-in default;
+`qualitative(value)` preserves both flags. Recipe declarations serialize
+`sequential_explicit` and `diverging_explicit` and decode them unchanged.
+Python `ColorScales.copy_with` preserves omitted role flags, marks supplied
+fields explicit, and its constructor marks sequential/diverging explicit.
 
 Omitted continuous gradients resolve by consumer role against the owning
-ColorScales. `Point` roles (Scatter, Beeswarm, numeric point layers, and their
-attached guides) substitute contrast-safe built-ins only while ColorScales still
-holds the built-in sequential or diverging default: sequential truncates the
-built-in ramp to `[0.65, 1]` in its declared space (`0:#58749F -> 1:#08306B`),
-and diverging is `0:(12,60,120), 0.5:(112,112,112), 1:(166,30,30)` with an opaque
-achromatic neutral at exactly 0.5. Every color in those built-in point defaults
-has at least 4.7:1 contrast against white and remains distinct under CVD and
-grayscale observation. `Area` roles (Heatmap cells, PixelData scalar/component
-grids, and standalone colorbars) retain the ColorScales values and therefore the
-original `#F7FBFF -> #08306B` and `#3182BD -> #F7F7F7 -> #DE2D26` ranges.
-Scale-supplied explicit gradients and customized Theme ColorScales gradients
-bypass built-in role substitution verbatim for both roles; normalization,
-domain, unit, extremes and alpha range remain unchanged.
+ColorScales. `Point` roles (numeric Scatter `point_color`, Beeswarm, numeric
+point layers/channels, and their attached guides) substitute contrast-safe
+built-ins only while the sequential or diverging role flag is false: sequential
+truncates the built-in ramp to `[0.65, 1]` in its declared space
+(`0:#58749F -> 1:#08306B`), and diverging is
+`0:(12,60,120), 0.5:(112,112,112), 1:(166,30,30)` with an opaque achromatic
+neutral at exactly 0.5. The built-in point sequential and diverging ramps keep
+at least 4.7:1 contrast against white. Distinguishability is only a finite-sample
+statement: the two sequential endpoints and the three diverging stop colors are
+pairwise distinct under simulated protan/deutan/tritan at severity 1 and
+grayscale observation; arbitrary close continuous-gradient values are not
+guaranteed distinguishable after quantized output. `Area` roles (Heatmap cells,
+PixelData scalar/component grids, and standalone colorbars) retain the ColorScales
+values and therefore the original `#F7FBFF -> #08306B` and
+`#3182BD -> #F7F7F7 -> #DE2D26` ranges. Scale-supplied explicit gradients and
+explicit ColorScales role settings bypass built-in role substitution verbatim for
+both roles, including values identical to a built-in default; normalization,
+domain, unit, extremes and alpha range remain unchanged. Continuous color applies
+to the numeric point/fill channels above; Line strokes expose numeric
+`line_width` (WidthScale) and `line_alpha` channels, not a continuous color
+gradient.
 
 ContinuousColorScale sequential/diverging factories own kind, optional matching
 gradient, optional ColorDomain and finite diverging center. ColorDomain is finite
@@ -714,9 +730,11 @@ or one constant, independently of stop count.
 Marks, guides and Heatmap contrast consume the same final-domain mapping and
 the same role-resolved gradient selection: point marks agree with their
 attached guides, and Heatmap cells agree with their attached guides. Shared
-compatibility compares those resolved selections, so same-role built-in
-defaults remain compatible while a mixed point/area shared guide requires one
-explicit matching gradient. Shared compatibility/domain installation is
+compatibility compares resolved mappings. Same-role built-in defaults remain
+compatible; a shared group mixing built-in point and area defaults resolves to
+one point-contrast mapping and installs that same selection for both marks and
+the shared guide, including Heatmap cells. Differing explicit scale or theme
+gradients remain incompatible. Shared compatibility/domain installation is
 preparation before labels/contrast/fonts, not feedback or a merge of already
 projected local stops. The gradient's source stops are opaque. Apply the
 scale's own `alpha_range` at the original normalized fraction to obtain each

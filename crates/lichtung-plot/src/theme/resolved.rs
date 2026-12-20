@@ -1399,11 +1399,11 @@ fn resolved_theme(
     let foreground_paint = color_from_rgb(foreground);
     let muted_paint = color_from_rgb(MUTED_TEXT);
     let opaque = |&(r, g, b): &(u8, u8, u8)| OpaqueColor::rgb(r, g, b);
-    let color_scales = ColorScales::new(
+    let color_scales = ColorScales::builtin(
         QualitativePalette::extendable(colors.iter().map(opaque))?,
         SequentialGradient::new(crate::theme::HEATMAP_SEQUENTIAL_STOPS)?,
         DivergingGradient::new(crate::theme::HEATMAP_DIVERGING_STOPS)?,
-    )?;
+    );
     let accents = AccentPalette::new(colors.iter().map(opaque))?;
     let stroke = |width, pattern| StrokeTheme::new(foreground_paint, width, pattern);
     let text = |paint, font_size: u32, line_height| {

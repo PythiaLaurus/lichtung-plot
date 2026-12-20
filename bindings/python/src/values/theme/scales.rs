@@ -642,11 +642,107 @@ impl PyDivergingGradient {
     }
 }
 
-theme_record!(PyColorScales, "ColorScales", core::theme::ColorScales, "lichtung_plot.theme", {
-    qualitative: PyRef<'_, PyQualitativePalette> => get_qualitative (PyQualitativePalette) [borrow PyQualitativePalette],
-    sequential: PyRef<'_, PySequentialGradient> => get_sequential (PySequentialGradient) [borrow PySequentialGradient],
-    diverging: PyRef<'_, PyDivergingGradient> => get_diverging (PyDivergingGradient) [borrow PyDivergingGradient],
-});
+#[pyclass(
+    name = "ColorScales",
+    module = "lichtung_plot.theme",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq)]
+pub(crate) struct PyColorScales {
+    pub(crate) native: core::theme::ColorScales,
+}
+
+#[pymethods]
+impl PyColorScales {
+    #[new]
+    #[pyo3(signature = (*, qualitative, sequential, diverging))]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 extracts owned PyRef wrappers and the constructor clones their native values"
+    )]
+    fn new(
+        qualitative: PyRef<'_, PyQualitativePalette>,
+        sequential: PyRef<'_, PySequentialGradient>,
+        diverging: PyRef<'_, PyDivergingGradient>,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            native: core::theme::ColorScales::new(
+                qualitative.native.clone(),
+                sequential.native.clone(),
+                diverging.native.clone(),
+            )
+            .map_err(native_error)?,
+        })
+    }
+
+    #[getter]
+    fn qualitative(&self) -> PyQualitativePalette {
+        PyQualitativePalette {
+            native: self.native.get_qualitative().clone(),
+        }
+    }
+
+    #[getter]
+    fn sequential(&self) -> PySequentialGradient {
+        PySequentialGradient {
+            native: self.native.get_sequential().clone(),
+        }
+    }
+
+    #[getter]
+    fn diverging(&self) -> PyDivergingGradient {
+        PyDivergingGradient {
+            native: self.native.get_diverging().clone(),
+        }
+    }
+
+    #[pyo3(signature = (*, qualitative = omitted(), sequential = omitted(), diverging = omitted()))]
+    fn copy_with(
+        &self,
+        py: Python<'_>,
+        qualitative: Py<PyAny>,
+        sequential: Py<PyAny>,
+        diverging: Py<PyAny>,
+    ) -> PyResult<Self> {
+        let qualitative = &qualitative.into_bound(py);
+        let sequential = &sequential.into_bound(py);
+        let diverging = &diverging.into_bound(py);
+        let mut native = self.native.clone();
+        if !is_omitted(qualitative) {
+            native = native
+                .qualitative(
+                    qualitative
+                        .extract::<PyRef<'_, PyQualitativePalette>>()?
+                        .native
+                        .clone(),
+                )
+                .map_err(native_error)?;
+        }
+        if !is_omitted(sequential) {
+            native = native
+                .sequential(
+                    sequential
+                        .extract::<PyRef<'_, PySequentialGradient>>()?
+                        .native
+                        .clone(),
+                )
+                .map_err(native_error)?;
+        }
+        if !is_omitted(diverging) {
+            native = native
+                .diverging(
+                    diverging
+                        .extract::<PyRef<'_, PyDivergingGradient>>()?
+                        .native
+                        .clone(),
+                )
+                .map_err(native_error)?;
+        }
+        Ok(Self { native })
+    }
+}
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyAccentPalette>()?;

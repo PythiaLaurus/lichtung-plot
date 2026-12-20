@@ -1309,11 +1309,110 @@ record!(try DataLineTheme {
     pattern => get_pattern [copy],
 });
 
-record!(ColorScales {
-    qualitative => get_qualitative [borrow],
-    sequential => get_sequential [borrow],
-    diverging => get_diverging [borrow],
-});
+const COLOR_SCALES_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<QualitativePalette>("qualitative"),
+    grammar::mandatory::<SequentialGradient>("sequential"),
+    grammar::mandatory::<DivergingGradient>("diverging"),
+    grammar::optional::<bool>("sequential_explicit"),
+    grammar::optional::<bool>("diverging_explicit"),
+];
+
+impl Encode for ColorScales {
+    fn encode(&self) -> Value {
+        let mut record = InlineTable::new();
+        record.insert("qualitative", self.get_qualitative().encode());
+        record.insert("sequential", self.get_sequential().encode());
+        record.insert("diverging", self.get_diverging().encode());
+        record.insert(
+            "sequential_explicit",
+            self.sequential_is_explicit().encode(),
+        );
+        record.insert("diverging_explicit", self.diverging_is_explicit().encode());
+        record.into()
+    }
+}
+
+impl Codec for ColorScales {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, COLOR_SCALES_FIELDS)
+    }
+
+    fn schema_with_default(ctx: &mut Schema) -> serde_json::Value {
+        ctx.named(
+            &format!("Inherited<{}>", std::any::type_name::<Self>()),
+            |ctx| {
+                grammar::object(
+                    [
+                        (
+                            "qualitative",
+                            grammar::inherited_borrowed(ctx, Self::get_qualitative),
+                        ),
+                        (
+                            "sequential",
+                            grammar::inherited_borrowed(ctx, Self::get_sequential),
+                        ),
+                        (
+                            "diverging",
+                            grammar::inherited_borrowed(ctx, Self::get_diverging),
+                        ),
+                        (
+                            "sequential_explicit",
+                            grammar::inherited_getter(ctx, Self::sequential_is_explicit),
+                        ),
+                        (
+                            "diverging_explicit",
+                            grammar::inherited_getter(ctx, Self::diverging_is_explicit),
+                        ),
+                    ],
+                    &[],
+                )
+            },
+        )
+    }
+
+    fn decode(item: &Item, base: Option<Self>) -> Result<Self> {
+        let fields = grammar::record_fields(item, COLOR_SCALES_FIELDS)?;
+        let base_ref = base.as_ref();
+        let qualitative = field(
+            fields,
+            "qualitative",
+            base_ref.map(|value| value.get_qualitative().clone()),
+        )?;
+        let sequential_present = fields.get("sequential").is_some();
+        let sequential = field(
+            fields,
+            "sequential",
+            base_ref.map(|value| value.get_sequential().clone()),
+        )?;
+        let diverging_present = fields.get("diverging").is_some();
+        let diverging = field(
+            fields,
+            "diverging",
+            base_ref.map(|value| value.get_diverging().clone()),
+        )?;
+        let sequential_explicit = if fields.get("sequential_explicit").is_some() {
+            field(fields, "sequential_explicit", None)?
+        } else if sequential_present {
+            true
+        } else {
+            base_ref.is_some_and(ColorScales::sequential_is_explicit)
+        };
+        let diverging_explicit = if fields.get("diverging_explicit").is_some() {
+            field(fields, "diverging_explicit", None)?
+        } else if diverging_present {
+            true
+        } else {
+            base_ref.is_some_and(ColorScales::diverging_is_explicit)
+        };
+        Ok(Self::from_parts(
+            qualitative,
+            sequential,
+            diverging,
+            sequential_explicit,
+            diverging_explicit,
+        ))
+    }
+}
 
 // The author can start from any actual built-in Theme, including a
 // complete custom value expressed as a matching preset plus all fields.

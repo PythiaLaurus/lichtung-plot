@@ -398,10 +398,18 @@ pub(crate) fn merge_continuous<'v>(
                 _ => false,
             };
             let (field, title) = existing.mapping()?;
+            let existing_scale = existing.selection.without_domain();
+            let contributor_scale = contributor.selection.without_domain();
+            let same_mapping = existing_scale.without_resolved_default()
+                == contributor_scale.without_resolved_default()
+                && same_stops(existing_scale.stops()?, contributor_scale.stops()?);
+            let mixed_defaults = !same_mapping
+                && existing
+                    .selection
+                    .same_builtin_default_definition(&contributor.selection);
             if field != &contributor.field
                 || title.as_ref() != &contributor.title
-                || existing.selection.without_domain() != contributor.selection.without_domain()
-                || !same_stops(existing.selection.stops()?, contributor.selection.stops()?)
+                || (!same_mapping && !mixed_defaults)
                 || !same_center
                 || existing.missing != contributor.missing
                 || existing.format != contributor.format
@@ -409,6 +417,12 @@ pub(crate) fn merge_continuous<'v>(
                 return Err(Error::Data(
                     "shared continuous guide contributors have incompatible identity, title, scale, numeric format, or missing block".into(),
                 ));
+            }
+            if mixed_defaults
+                && contributor.selection.resolved_default_role()
+                    == Some(crate::theme::ContinuousColorRole::Point)
+            {
+                existing.selection = contributor.selection.clone();
             }
             if existing.channel != contributor.channel {
                 existing.channel = None;

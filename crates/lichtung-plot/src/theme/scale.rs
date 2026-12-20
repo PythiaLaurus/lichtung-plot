@@ -28,11 +28,17 @@ impl ContinuousColorScale {
         owner: &ColorScales,
         role: super::ContinuousColorRole,
     ) -> Result<Self, Error> {
+        use super::scale_values::ContinuousScaleKind;
+        let mut resolved_default = None;
         let mut resolved = match self.kind() {
-            super::scale_values::ContinuousScaleKind::Diverging => {
-                let gradient = match self.get_diverging_gradient() {
-                    Some(gradient) => gradient.clone(),
-                    None => owner.resolved_diverging(role)?,
+            ContinuousScaleKind::Diverging => {
+                let gradient = if let Some(gradient) = self.get_diverging_gradient() {
+                    gradient.clone()
+                } else {
+                    if !owner.diverging_is_explicit() {
+                        resolved_default = Some(role);
+                    }
+                    owner.resolved_diverging(role)?
                 };
                 Self::diverging(
                     self.get_center().expect("diverging center"),
@@ -40,18 +46,25 @@ impl ContinuousColorScale {
                     self.get_domain().cloned(),
                 )?
             }
-            super::scale_values::ContinuousScaleKind::Sequential => {
-                let gradient = match self.get_sequential_gradient() {
-                    Some(gradient) => gradient.clone(),
-                    None => owner.resolved_sequential(role)?,
+            ContinuousScaleKind::Sequential => {
+                let gradient = if let Some(gradient) = self.get_sequential_gradient() {
+                    gradient.clone()
+                } else {
+                    if !owner.sequential_is_explicit() {
+                        resolved_default = Some(role);
+                    }
+                    owner.resolved_sequential(role)?
                 };
                 Self::sequential(Some(gradient), self.get_domain().cloned())?
             }
-            super::scale_values::ContinuousScaleKind::Cyclic
-            | super::scale_values::ContinuousScaleKind::Binned => {
-                let gradient = match self.get_sequential_gradient() {
-                    Some(gradient) => gradient.clone(),
-                    None => owner.resolved_sequential(role)?,
+            ContinuousScaleKind::Cyclic | ContinuousScaleKind::Binned => {
+                let gradient = if let Some(gradient) = self.get_sequential_gradient() {
+                    gradient.clone()
+                } else {
+                    if !owner.sequential_is_explicit() {
+                        resolved_default = Some(role);
+                    }
+                    owner.resolved_sequential(role)?
                 };
                 self.clone().sequential_gradient(Some(gradient))?
             }
@@ -60,7 +73,7 @@ impl ContinuousColorScale {
         resolved = resolved.normalization(self.get_normalization().clone())?;
         resolved = resolved.extremes(self.get_extremes());
         resolved = resolved.alpha_range(self.get_alpha_range())?;
-        Ok(resolved)
+        Ok(resolved.with_resolved_default(resolved_default))
     }
 
     pub(crate) fn prepared_domain(
