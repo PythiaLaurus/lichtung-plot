@@ -5593,10 +5593,28 @@ fn emit_leaf_element(
             } else {
                 layer_scales.and_then(|ctx| ctx.source.payload.axes[0].effective_unit())
             };
-            let snapshot =
-                super::layers::GuideSnapshot::measure(guide, &projection, forest_log, effective)?;
+            let line_width = guide
+                .paints(theme, false)
+                .1
+                .map_or(0.0, |stroke| stroke.get_width());
+            let margins = super::layers::scale_bar_margins(
+                theme
+                    .axes
+                    .get_frame()
+                    .or_else(|| theme.axes.get_cell_frame()),
+                line_width,
+            );
+            let snapshot = super::layers::GuideSnapshot::measure(
+                guide,
+                &projection,
+                forest_log,
+                effective,
+                margins,
+            )?;
             if let Some(anchor) = snapshot.scale_label {
-                let label = scale_bar::label(el, guide, anchor, panel_clip, frame, request, scope)?;
+                let label = scale_bar::label(
+                    el, guide, anchor, panel_clip, margins, frame, request, scope,
+                )?;
                 if let Some(ctx) = layer_scales {
                     ctx.guide_geometry
                         .borrow_mut()

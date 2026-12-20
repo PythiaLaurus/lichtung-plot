@@ -12,6 +12,7 @@ use crate::render::backend::{FillStyle, LineStyle, Point2D};
 use crate::spec::PlotKind;
 use crate::{Color, Error};
 use num_bigint::BigInt;
+pub(crate) use scale_bar::margins as scale_bar_margins;
 
 impl PlotDescription {
     pub(crate) fn forest_log(&self) -> bool {
@@ -114,9 +115,10 @@ impl GuideSnapshot {
         projection: &Projection,
         forest_log: bool,
         effective: Option<&crate::units::Unit>,
+        margins: [f64; 4],
     ) -> Result<Self, Error> {
         if guide.is_scale_bar() {
-            return scale_bar::measure(guide, projection, forest_log, effective);
+            return scale_bar::measure(guide, projection, forest_log, effective, margins);
         }
         validate_guide_source(guide, projection, forest_log)?;
         let mut snapshot = Self::default();

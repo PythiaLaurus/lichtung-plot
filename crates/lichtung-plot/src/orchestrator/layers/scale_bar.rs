@@ -15,11 +15,46 @@ fn invalid(message: &str) -> Error {
     Error::Data(format!("scale_bar: {message}").into())
 }
 
+/// Required panel-edge margins for the segment and its complete label:
+/// left, right, bottom, top. The 12px corner inset remains the base margin;
+/// a visible frame stroke and line ink may require more room so the complete
+/// footprint keeps a reading gap from the frame's inner edge.
+pub(crate) fn margins(frame: Option<&crate::theme::FrameTheme>, line_width: f64) -> [f64; 4] {
+    let mut margins = [INSET; 4];
+    let line_half = if line_width.is_finite() && line_width > 0.0 {
+        line_width / 2.0
+    } else {
+        0.0
+    };
+    if let Some(frame) = frame {
+        let stroke = frame.get_stroke();
+        if stroke.get_width() > 0.0 && stroke.get_color().get_alpha() > 0.0 {
+            let needed =
+                f64::from(stroke.get_width()) / 2.0 + crate::layout::LABEL_CLEARANCE + line_half;
+            let sides = frame.get_sides();
+            if sides.get_left() {
+                margins[0] = margins[0].max(needed);
+            }
+            if sides.get_right() {
+                margins[1] = margins[1].max(needed);
+            }
+            if sides.get_bottom() {
+                margins[2] = margins[2].max(needed);
+            }
+            if sides.get_top() {
+                margins[3] = margins[3].max(needed);
+            }
+        }
+    }
+    margins
+}
+
 pub(super) fn measure(
     guide: &GuideSpec,
     projection: &Projection,
     forest_log: bool,
     effective: Option<&Unit>,
+    margins: [f64; 4],
 ) -> Result<GuideSnapshot> {
     let GuideGeometry::ScaleBar { anchor, .. } = *guide.geometry() else {
         unreachable!()
@@ -33,7 +68,8 @@ pub(super) fn measure(
     );
     let top = matches!(anchor, DataAreaCorner::TopLeft | DataAreaCorner::TopRight);
     let panel = projection.panel_box();
-    if panel.width() <= 2. * INSET || panel.height() <= 2. * INSET {
+    let [left_margin, right_margin, bottom_margin, top_margin] = margins;
+    if panel.width() <= left_margin + right_margin || panel.height() <= bottom_margin + top_margin {
         return Err(invalid("panel has no space for a scale bar"));
     }
     if projection.has_custom_coordinates()
@@ -47,7 +83,8 @@ pub(super) fn measure(
     let edge = AxisSide::Bottom;
     let mapping = projection.axis_mapping(edge);
     let descending = right != projection.x_reversed();
-    let inset = INSET / panel.width();
+    let horizontal_margin = if right { right_margin } else { left_margin };
+    let inset = horizontal_margin / panel.width();
     let fraction = if descending { 1. - inset } else { inset };
     let (lo, hi) = mapping.scaled_range;
     let scaled = match mapping.map {
@@ -85,26 +122,27 @@ pub(super) fn measure(
     let x0 = projection.try_project_axis(edge, start)?;
     let x1 = projection.try_project_axis(edge, end)?;
     let expected = if right {
-        panel.x1 - INSET
+        panel.x1 - right_margin
     } else {
-        panel.x0 + INSET
+        panel.x0 + left_margin
     };
     if (x0 - expected).abs() > 1. / 1024.
         || (if right { x0 - x1 } else { x1 - x0 }) <= 0.
-        || x1 < panel.x0 + INSET
-        || x1 > panel.x1 - INSET
+        || x1 < panel.x0 + left_margin
+        || x1 > panel.x1 - right_margin
     {
         return Err(invalid(
             "endpoints collapse or exceed the available panel space",
         ));
     }
+    let vertical_margin = if top { top_margin } else { bottom_margin };
     let y = if top {
-        panel.y1 - INSET
+        panel.y1 - top_margin
     } else {
-        panel.y0 + INSET
+        panel.y0 + bottom_margin
     };
     if let Some(map) = projection.axis_mapping(AxisSide::Left).map {
-        let fraction = INSET / panel.height();
+        let fraction = vertical_margin / panel.height();
         let fraction = if top == projection.y_reversed() {
             fraction
         } else {
@@ -135,9 +173,45 @@ mod tests {
     fn span(projection: &Projection, length: f64, anchor: DataAreaCorner) -> Result<f64> {
         let bar =
             GuideSpec::scale_bar(length, ScaleBarOptions::default().unit("m")?.anchor(anchor))?;
-        let snapshot = measure(&bar, projection, false, Some(&Unit::parse("km")?))?;
+        let snapshot = measure(
+            &bar,
+            projection,
+            false,
+            Some(&Unit::parse("km")?),
+            [INSET; 4],
+        )?;
         let points = &snapshot.pieces[0].points;
         Ok(points[1].x - points[0].x)
+    }
+
+    #[test]
+    fn scale_bar_margins_cover_the_frame_inner_edge_and_line_ink() -> Result<()> {
+        use crate::style::LinePattern;
+        use crate::theme::{Color, FrameSides, FrameTheme, StrokeTheme};
+
+        let frame = FrameTheme::new(
+            FrameSides::new(true, false, true, true)?,
+            StrokeTheme::new(Color::rgb(0, 0, 0), 30.0, LinePattern::Solid)?,
+        )?;
+        let result = margins(Some(&frame), 4.0);
+        assert_eq!(
+            result.map(f64::to_bits),
+            [19.0_f64, 12.0, 19.0, 19.0].map(f64::to_bits)
+        );
+
+        let projection = Projection::new((0., 10.), (0., 1.), (0., 400., 0., 100.));
+        let bar = GuideSpec::scale_bar(
+            500.0,
+            ScaleBarOptions::default()
+                .unit("m")?
+                .anchor(DataAreaCorner::TopRight),
+        )?;
+        let snapshot = measure(&bar, &projection, false, Some(&Unit::parse("km")?), result)?;
+        let points = &snapshot.pieces[0].points;
+        assert_eq!(points[0].x.to_bits(), 388.0_f64.to_bits());
+        assert_eq!(points[1].x.to_bits(), 368.0_f64.to_bits());
+        assert_eq!(points[0].y.to_bits(), 81.0_f64.to_bits());
+        Ok(())
     }
 
     #[test]

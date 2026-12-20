@@ -310,6 +310,17 @@ endpoints, insufficient space for the interval or its label, and mappings
 without a verifiable horizontal inverse. Never trim a distance to fit.
 This contract covers the primary x axis; it does not define a geodesic.
 
+Check the segment and complete label footprint together against the
+panel frame. A visible frame stroke reserves its inward half-width plus
+a 2 CSS px reading clearance, and the segment includes its own stroke
+half-width; when that required margin exceeds the 12 CSS px corner
+inset, move the anchor inward and invert and re-project the physical
+length from the new anchor instead of shortening it. Otherwise preserve
+the 12 CSS px anchor. Shift the complete label inward just enough to
+keep its ink within those four margins; if it cannot fit uncut, reject.
+Do not crop or shrink the label and do not move the line to make room
+for a label that only needs horizontal inward adjustment.
+
 Reading and remounting retain the length, reference, corner and target.
 A full recipe serializes this declaration, including a portable unit
 definition when bound. Style transfer preserves the receiver's distance.
