@@ -217,10 +217,23 @@ const DATA_COORDINATE_INSTANT_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Option<u32>>("fold"),
 ];
 
+const QUANTITY_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<f64>("value"),
+    grammar::custom("unit", true, super::units::unit_schema),
+];
+
 impl Encode for DataCoordinate {
     fn encode(&self) -> Value {
         match &self.0 {
-            DataValue::Numeric(value) => value.get().encode(),
+            DataValue::Numeric(value) => {
+                let Some(unit) = value.unit.as_ref() else {
+                    return value.get().encode();
+                };
+                let mut fields = InlineTable::new();
+                fields.insert("value", value.get().encode());
+                fields.insert("unit", super::units::coordinate_unit(unit));
+                fields.into()
+            }
             DataValue::Category(key) => match key.as_ref() {
                 crate::data::RawKey::String(category) => category.encode(),
                 other => {
@@ -256,6 +269,7 @@ impl Codec for DataCoordinate {
             ctx.reference::<String>(),
             ctx.reference::<f64>(),
             grammar::record(ctx, DATA_COORDINATE_FIELDS),
+            grammar::record(ctx, QUANTITY_FIELDS),
             grammar::record(ctx, DATA_COORDINATE_KEY_FIELDS),
             grammar::record(ctx, DATA_COORDINATE_KEY_SERIES_FIELDS),
             grammar::record(ctx, DATA_COORDINATE_DATE_FIELDS),
@@ -272,6 +286,14 @@ impl Codec for DataCoordinate {
             return Self::numeric(f64::decode(item, None)?);
         }
         if let Some(tbl) = item.as_table_like() {
+            if tbl.contains_key("unit") {
+                let fields = grammar::record_fields(item, QUANTITY_FIELDS)?;
+                let unit = super::units::decode_unit(fields.get("unit").expect("checked unit"))?;
+                return Self::numeric(crate::units::Quantity::new(
+                    field(fields, "value", None)?,
+                    unit,
+                )?);
+            }
             if tbl.contains_key("key") {
                 let fields = grammar::record_fields(item, DATA_COORDINATE_KEY_FIELDS)?;
                 return Ok(Self::key(field::<crate::data::RawKey>(

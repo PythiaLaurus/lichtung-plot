@@ -33,6 +33,7 @@ pub(super) fn admits(key: &str) -> bool {
     matches!(
         key,
         "kind"
+            | "coordinate_units"
             | "text"
             | "guide"
             | "name"

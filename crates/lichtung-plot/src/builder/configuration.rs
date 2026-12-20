@@ -1515,7 +1515,10 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// Append an unbounded reference line clipped dynamically against the resolved window and breaks.
     pub fn guide_line(
         self,
-        anchor: (f64, f64),
+        anchor: (
+            impl Into<crate::coordinates::NumericCoordinate>,
+            impl Into<crate::coordinates::NumericCoordinate>,
+        ),
         definition: impl Into<crate::elements::InfiniteLineSpec>,
     ) -> crate::Result<Self>
     where
@@ -1526,7 +1529,11 @@ impl<K: crate::kind::Marker> Plot<K> {
     }
 
     /// Append a shaded vertical reference band spanning `[lower, upper]` in x.
-    pub fn guide_x_band(self, lower: f64, upper: f64) -> crate::Result<Self>
+    pub fn guide_x_band(
+        self,
+        lower: impl Into<crate::coordinates::NumericCoordinate>,
+        upper: impl Into<crate::coordinates::NumericCoordinate>,
+    ) -> crate::Result<Self>
     where
         K: crate::kind::Guides,
     {
@@ -1535,7 +1542,11 @@ impl<K: crate::kind::Marker> Plot<K> {
     }
 
     /// Append a shaded horizontal reference band spanning `[lower, upper]` in y.
-    pub fn guide_y_band(self, lower: f64, upper: f64) -> crate::Result<Self>
+    pub fn guide_y_band(
+        self,
+        lower: impl Into<crate::coordinates::NumericCoordinate>,
+        upper: impl Into<crate::coordinates::NumericCoordinate>,
+    ) -> crate::Result<Self>
     where
         K: crate::kind::Guides,
     {

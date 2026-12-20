@@ -8,6 +8,7 @@ use crate::{
     Error, NumericValues, Result,
 };
 
+mod anchors;
 mod prepare;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -138,6 +139,7 @@ impl PlotDescription {
                 format!("{axis} unit requires a numeric axis").into(),
             ));
         }
+        self.capture_attached_coordinates(side);
         let before = self.configuration_unit(side).cloned();
         let spec = &mut self.payload_mut().axes[side];
         if let Some(unit) = before {
@@ -174,6 +176,7 @@ impl PlotDescription {
             }
         }
         self.capture_axis_config(side);
+        self.capture_attached_coordinates(side);
         Ok(())
     }
 }

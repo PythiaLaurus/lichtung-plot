@@ -22,6 +22,9 @@ impl PlotDescription {
     fn has_measured_axes(&self) -> bool {
         self.payload.axes.iter().any(|a| a.units.is_some())
             || self
+                .authored_layers()
+                .any(crate::elements::AuthoredLayer::has_measurements)
+            || self
                 .input_ref()
                 .measurements()
                 .into_iter()
@@ -79,6 +82,28 @@ impl PlotDescription {
         Ok(())
     }
 
+    pub(super) fn visit_all_measurements<'a>(
+        &'a self,
+        side: usize,
+        mut visit: impl FnMut(Option<&'a Unit>, &'a NumericValues) -> Result<()>,
+    ) -> Result<()> {
+        self.visit_measurements(side, &mut visit)?;
+        for plot in std::iter::once(self).chain(self.measured_layers(side)) {
+            let source = plot.source_unit(side).or_else(|| self.source_unit(side));
+            plot.visit_authored_columns(side, |column| {
+                if let Some(variables) = column.variable_units() {
+                    for field in variables.columns() {
+                        visit(field.get_unit().or(source), field)?;
+                    }
+                    Ok(())
+                } else {
+                    visit(column.get_unit().or(source), column)
+                }
+            })?;
+        }
+        Ok(())
+    }
+
     fn resolve_unit(&self, side: usize) -> Result<Option<Unit>> {
         Self::shared_axis_target(&[self], side)
     }
@@ -132,7 +157,7 @@ impl PlotDescription {
             if let Some(unit) = plot.source_unit(side) {
                 include(unit)?;
             }
-            plot.visit_measurements(side, |source, column| {
+            plot.visit_all_measurements(side, |source, column| {
                 if let Some(unit) = source {
                     include(unit)?;
                 } else {
@@ -195,6 +220,9 @@ impl PlotDescription {
                     domain.1 = domain.1.max(window.upper);
                     continue;
                 }
+            }
+            for member in std::iter::once(*plot).chain(plot.measured_layers(side)) {
+                member.train_authored(side, source, &mut domain)?;
             }
             plot.visit_measurements(side, |unit, column| {
                 let convert = unit
@@ -289,6 +317,7 @@ impl PlotDescription {
         inherited: [Option<&Unit>; 2],
         targets: [Option<&Unit>; 2],
     ) -> Result<()> {
+        self.prepare_authored(inherited, targets)?;
         for (side, target) in targets.into_iter().enumerate() {
             let Some(target) = target else { continue };
             let source = self.source_unit(side).or(inherited[side]).cloned();

@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use crate::composition::{ImageAsset, ImageRendering};
-use crate::coordinates::{AxisRef, DataClip, Transform2D};
+use crate::coordinates::{AxisRef, DataClip, NumericCoordinate, Transform2D};
 use crate::data::{AxisValues, InstanceId, RawKey, SourceRows};
 use crate::elements::path::{
     canon_bits, check_finite_pair, AngleUnit, CurveShape, Geometry2D, MultiPolygon, Path2D, Polygon,
@@ -1439,6 +1439,7 @@ impl ElementKind {
 /// An authorable, immutable-when-shared native vector element (`01` / `03` / `03a` / `04`).
 #[derive(Debug)]
 pub struct Element {
+    pub(crate) references: Option<Box<super::measurements::References>>,
     pub(crate) id: InstanceId,
     pub(crate) name: Option<String>,
     pub(crate) kind: ElementKind,
@@ -1646,6 +1647,7 @@ impl Element {
     pub(super) fn new(kind: ElementKind) -> Self {
         Self {
             id: InstanceId::new(),
+            references: None,
             name: None,
             kind,
             visible: None,
@@ -1684,6 +1686,7 @@ impl Element {
     fn clone_shallow(&self, kind: ElementKind) -> Self {
         Self {
             id: self.id.clone(),
+            references: self.references.clone(),
             name: self.name.clone(),
             kind,
             visible: self.visible,
@@ -1761,9 +1764,13 @@ impl Element {
     }
 
     /// Single point at `(x, y)`.
-    pub fn point_at(x: f64, y: f64) -> Result<Self> {
+    pub fn point_at(
+        x: impl Into<NumericCoordinate>,
+        y: impl Into<NumericCoordinate>,
+    ) -> Result<Self> {
+        let (NumericCoordinate(x, xu), NumericCoordinate(y, yu)) = (x.into(), y.into());
         let (x, y) = check_finite_pair((x, y), "point")?;
-        Self::points([x], [y])
+        Ok(Self::points([x], [y])?.with_units([xu, yu], [None, None]))
     }
 
     /// Unbound open polyline template (reads `x`/`y` from its owning `Layer`).
@@ -1807,7 +1814,17 @@ impl Element {
     }
 
     /// Single finite line segment `(x0, y0) -> (x1, y1)`.
-    pub fn segment(x0: f64, y0: f64, x1: f64, y1: f64) -> Result<Self> {
+    pub fn segment(
+        x0: impl Into<NumericCoordinate>,
+        y0: impl Into<NumericCoordinate>,
+        x1: impl Into<NumericCoordinate>,
+        y1: impl Into<NumericCoordinate>,
+    ) -> Result<Self> {
+        let NumericCoordinate(x0, x0_unit) = x0.into();
+        let NumericCoordinate(y0, y0_unit) = y0.into();
+        let NumericCoordinate(x1, x1_unit) = x1.into();
+        let NumericCoordinate(y1, y1_unit) = y1.into();
+
         let (x0, y0) = check_finite_pair((x0, y0), "segment start")?;
         let (x1, y1) = check_finite_pair((x1, y1), "segment end")?;
         Ok(Self::new(ElementKind::Segment {
@@ -1815,7 +1832,8 @@ impl Element {
             y0: Some(vec![y0]),
             x1: Some(vec![x1]),
             y1: Some(vec![y1]),
-        }))
+        })
+        .with_units([x0_unit, y0_unit], [x1_unit, y1_unit]))
     }
 
     /// Multiple independent finite segments.
@@ -1875,10 +1893,17 @@ impl Element {
     }
 
     /// Single open curvature connector (`27cb`, `grid::curveGrob`).
-    pub fn curve(start: (f64, f64), end: (f64, f64), shape: CurveShape) -> Result<Self> {
-        let (x0, y0) = check_finite_pair(start, "curve start")?;
-        let (x1, y1) = check_finite_pair(end, "curve end")?;
-        if (x1 - x0).hypot(y1 - y0) < 1e-12 {
+    pub fn curve(
+        start: (impl Into<NumericCoordinate>, impl Into<NumericCoordinate>),
+        end: (impl Into<NumericCoordinate>, impl Into<NumericCoordinate>),
+        shape: CurveShape,
+    ) -> Result<Self> {
+        let (NumericCoordinate(x0, xu), NumericCoordinate(y0, yu)) =
+            (start.0.into(), start.1.into());
+        let (NumericCoordinate(x1, xv), NumericCoordinate(y1, yv)) = (end.0.into(), end.1.into());
+        let (x0, y0) = check_finite_pair((x0, y0), "curve start")?;
+        let (x1, y1) = check_finite_pair((x1, y1), "curve end")?;
+        if xu == xv && yu == yv && (x1 - x0).hypot(y1 - y0) < 1e-12 {
             return Err(Error::Data(
                 "curve endpoints are coincident and cannot be oriented".into(),
             ));
@@ -1889,7 +1914,8 @@ impl Element {
             x1: Some(vec![x1]),
             y1: Some(vec![y1]),
             shape,
-        }))
+        })
+        .with_units([xu, yu], [xv, yv]))
     }
 
     /// Unbound curvature connector template (reads `endpoints` from `Layer`).
@@ -1940,7 +1966,20 @@ impl Element {
     }
 
     /// Explicit rectangle `(x, y, width, height)`.
-    pub fn rect(x: f64, y: f64, width: f64, height: f64) -> Result<Self> {
+    /// In data space, bare values use the axis reference at installation.
+    /// The origin is a position; width and height are differences, so a
+    /// temperature offset only shifts the origin. Other frames stay local.
+    pub fn rect(
+        x: impl Into<NumericCoordinate>,
+        y: impl Into<NumericCoordinate>,
+        width: impl Into<NumericCoordinate>,
+        height: impl Into<NumericCoordinate>,
+    ) -> Result<Self> {
+        let NumericCoordinate(x, x_unit) = x.into();
+        let NumericCoordinate(y, y_unit) = y.into();
+        let NumericCoordinate(width, width_unit) = width.into();
+        let NumericCoordinate(height, height_unit) = height.into();
+
         let (x, y) = check_finite_pair((x, y), "rect origin")?;
         if !width.is_finite() || !height.is_finite() || width < 0.0 || height < 0.0 {
             return Err(Error::Data(
@@ -1952,7 +1991,8 @@ impl Element {
             y,
             width,
             height,
-        }))
+        })
+        .with_units([x_unit, y_unit], [width_unit, height_unit]))
     }
 
     /// Explicit polygon, multi-polygon, or `Geometry2D`.
@@ -2341,8 +2381,22 @@ impl Element {
     }
 
     /// Anchor this element at `(x, y)` resolved through `transform` (`04`).
-    pub fn at(mut self, point: (f64, f64), transform: Transform2D) -> Result<Self> {
-        let point = check_finite_pair(point, "element at")?;
+    pub fn at(
+        mut self,
+        point: (impl Into<NumericCoordinate>, impl Into<NumericCoordinate>),
+        transform: Transform2D,
+    ) -> Result<Self> {
+        let (NumericCoordinate(x, xu), NumericCoordinate(y, yu)) = (point.0.into(), point.1.into());
+        let point = check_finite_pair((x, y), "element at")?;
+        if (xu.is_some() && !transform.uses_data_x()) || (yu.is_some() && !transform.uses_data_y())
+        {
+            return Err(Error::Data(
+                "element anchor: Quantity requires a data coordinate".into(),
+            ));
+        }
+        if self.references.is_some() || xu.is_some() || yu.is_some() {
+            self.references.get_or_insert_with(Default::default).at = [xu, yu];
+        }
         self.at = Some((point, transform));
         Ok(self)
     }
@@ -2364,6 +2418,9 @@ impl Element {
     #[must_use]
     pub fn clip(mut self, clip: DataClip) -> Self {
         self.clip = Some(clip);
+        if let Some(refs) = &mut self.references {
+            refs.clip = [None, None];
+        }
         self
     }
 
@@ -2869,6 +2926,7 @@ impl Element {
             && self.transform == other.transform
             && self.anchor == other.anchor
             && self.at == other.at
+            && self.references == other.references
             && self.offset.map(|p| (canon_bits(p.0), canon_bits(p.1)))
                 == other.offset.map(|p| (canon_bits(p.0), canon_bits(p.1)))
             && self.clip == other.clip
@@ -3545,6 +3603,7 @@ pub(crate) struct AuthoredLayer {
     pub(crate) point_size: Option<(NumericValues, SizeScale)>,
     pub(crate) line_width: Option<(NumericValues, WidthScale)>,
     pub(crate) clip: DataClip,
+    pub(crate) clip_units: super::measurements::Pair,
     pub(crate) x_axis: Option<AxisRef>,
     pub(crate) y_axis: Option<AxisRef>,
     pub(crate) transform: Option<Transform2D>,
@@ -3659,6 +3718,7 @@ impl AuthoredLayer {
             point_size: None,
             line_width: None,
             clip: DataClip::Panel,
+            clip_units: [None, None],
             x_axis: None,
             y_axis: None,
             transform: None,
@@ -3704,6 +3764,7 @@ impl AuthoredLayer {
             point_size: self.point_size.clone(),
             line_width: self.line_width.clone(),
             clip: self.clip.clone(),
+            clip_units: self.clip_units.clone(),
             x_axis: self.x_axis.clone(),
             y_axis: self.y_axis.clone(),
             transform: self.transform.clone(),
@@ -3995,15 +4056,18 @@ impl AuthoredLayer {
         };
         super::ops::visit_authored(
             &self.elements,
-            (self.transform.as_ref(), include),
-            |el, (parent, include)| {
+            (self.transform.as_ref(), include, false),
+            |el, (parent, include, local)| {
                 if el.visible == Some(false) {
                     return Ok(None);
                 }
                 let include = include && el.range_effect != Some(GuideRangeEffect::Exclude);
                 let tf = el.transform.as_ref().or(parent);
                 if matches!(el.kind, ElementKind::Group { .. }) {
-                    return Ok(Some((tf, include)));
+                    return Ok(Some((tf, include, local || el.at.is_some())));
+                }
+                if local && el.transform.is_none() {
+                    return Ok(None);
                 }
                 let (uses_data, selected) = if horizontal {
                     (

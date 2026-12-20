@@ -531,8 +531,12 @@ pub(crate) fn bar_point_layer_data(
 pub(crate) fn authored_layer_data(
     layer: &crate::elements::AuthoredLayer,
     owner: &ElementRef,
+    host: Option<&PlotDescription>,
 ) -> Vec<DataValue> {
     let mut roles = RoleInventory::added(owner, layer.row_count().unwrap_or(0));
+    if let Some(host) = host {
+        roles.authored_sources = layer.primary_sources(host);
+    }
     let marker_fallback = layer.single_markers();
     roles.explicit_rows = layer
         .source_rows
@@ -646,6 +650,7 @@ fn category_from_raw_keys(keys: &data::RawKeyValues) -> Result<CategoryValues> {
 }
 
 struct RoleInventory<'a> {
+    authored_sources: [Option<&'a crate::units::Unit>; 2],
     description: Option<&'a PlotDescription>,
     authored_revisions: Option<&'a std::collections::HashMap<DataRole, InstanceId>>,
     owner: &'a ElementRef,
@@ -661,6 +666,7 @@ impl<'a> RoleInventory<'a> {
     fn new(description: &'a PlotDescription, owner: &'a ElementRef) -> Self {
         Self {
             description: Some(description),
+            authored_sources: [None; 2],
             authored_revisions: None,
             owner,
             length: description.row_count(),
@@ -673,6 +679,7 @@ impl<'a> RoleInventory<'a> {
     fn added(owner: &'a ElementRef, length: usize) -> Self {
         Self {
             description: None,
+            authored_sources: [None; 2],
             authored_revisions: None,
             owner,
             length,
@@ -820,6 +827,11 @@ impl<'a> RoleInventory<'a> {
                     None
                 }
             })
+        });
+        let declaration = declaration.or(match role {
+            Role::X | Role::X0 | Role::X1 => self.authored_sources[0],
+            Role::Y | Role::Y0 | Role::Y1 | Role::Lower | Role::Upper => self.authored_sources[1],
+            _ => None,
         });
         let original =
             declaration.map_or_else(|| values.clone(), |unit| values.with_default_unit(unit));

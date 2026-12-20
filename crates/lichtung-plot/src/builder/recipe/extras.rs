@@ -632,6 +632,7 @@ const GUIDE_LINE: &[grammar::Field] = &[
 ];
 
 const GUIDE_FIELDS: &[grammar::Field] = &[
+    grammar::custom("coordinate_units", false, super::anchor_units::schema),
     grammar::optional::<f64>("horizontal"),
     grammar::optional::<f64>("vertical"),
     grammar::custom("segment", false, |ctx| grammar::record(ctx, GUIDE_SEGMENT)),
@@ -660,6 +661,7 @@ const GUIDE_FIELDS: &[grammar::Field] = &[
 impl TryEncode for GuideSpec {
     fn try_encode(&self, writer: Writer<'_>) -> Result<Value> {
         let mut fields = InlineTable::new();
+        super::anchor_units::write(&mut fields, &self.references, &[None, None], &[None, None])?;
         match *self.geometry() {
             GuideGeometry::Horizontal { y } => fields.insert("horizontal", y.encode()),
             GuideGeometry::Vertical { x } => fields.insert("vertical", x.encode()),
@@ -755,6 +757,7 @@ impl Codec for GuideSpec {
     )]
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let fields = grammar::record_fields(item, GUIDE_FIELDS)?;
+        let units = super::anchor_units::guide(fields.get("coordinate_units"))?;
         let geometry = [
             "horizontal",
             "vertical",
@@ -770,8 +773,8 @@ impl Codec for GuideSpec {
             return Err(invalid("guide requires exactly one geometry"));
         };
         let mut value = match *geometry {
-            "horizontal" => Self::horizontal(field(fields, "horizontal", None)?),
-            "vertical" => Self::vertical(field(fields, "vertical", None)?),
+            "horizontal" => Self::horizontal(field::<f64>(fields, "horizontal", None)?),
+            "vertical" => Self::vertical(field::<f64>(fields, "vertical", None)?),
             "segment" => {
                 let segment = grammar::record_fields(
                     fields.get("segment").expect("validated geometry"),
@@ -798,6 +801,10 @@ impl Codec for GuideSpec {
                     line.get("anchor")
                         .ok_or_else(|| invalid("missing line anchor"))?,
                 )?;
+                let anchor = (
+                    crate::coordinates::NumericCoordinate(anchor.0, units.start[0].clone()),
+                    crate::coordinates::NumericCoordinate(anchor.1, units.start[1].clone()),
+                );
                 let defs = ["through", "slope", "direction"]
                     .into_iter()
                     .filter(|name| line.contains_key(name))
@@ -830,14 +837,21 @@ impl Codec for GuideSpec {
             }
             "x_band" => {
                 let (lo, hi) = point_pair(fields.get("x_band").expect("validated geometry"))?;
-                Self::x_band(lo, hi)?
+                Self::x_band(
+                    crate::coordinates::NumericCoordinate(lo, units.start[0].clone()),
+                    crate::coordinates::NumericCoordinate(hi, units.end[0].clone()),
+                )?
             }
             "y_band" => {
                 let (lo, hi) = point_pair(fields.get("y_band").expect("validated geometry"))?;
-                Self::y_band(lo, hi)?
+                Self::y_band(
+                    crate::coordinates::NumericCoordinate(lo, units.start[1].clone()),
+                    crate::coordinates::NumericCoordinate(hi, units.end[1].clone()),
+                )?
             }
             _ => unreachable!("guide geometry"),
         };
+        super::anchor_units::restore(&mut value, units)?;
         if let Some(color) = fields.get("color") {
             value = value.color(Codec::decode(color, None)?);
         }

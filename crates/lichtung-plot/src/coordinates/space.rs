@@ -221,6 +221,7 @@ enum TransformKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Transform2D {
     kind: TransformKind,
+    pub(crate) before_units: [Option<crate::units::Unit>; 2],
     before: Vec<Affine2D>,
     after: Vec<Affine2D>,
     x_axis: Option<AxisRef>,
@@ -237,6 +238,7 @@ impl Transform2D {
     fn from_space(space: CoordSpace) -> Self {
         Self {
             kind: TransformKind::Space(space),
+            before_units: [None, None],
             before: Vec::new(),
             after: Vec::new(),
             x_axis: None,
@@ -297,11 +299,31 @@ impl Transform2D {
                 x: Box::new(x),
                 y: Box::new(y),
             },
+            before_units: [None, None],
             before: Vec::new(),
             after: Vec::new(),
             x_axis: None,
             y_axis: None,
         })
+    }
+
+    pub(crate) fn has_before(&self) -> bool {
+        !self.before.is_empty()
+            || self
+                .blended_parts()
+                .is_some_and(|(x, y)| x.has_before() || y.has_before())
+    }
+
+    pub(crate) fn map_before(&mut self, map: &impl Fn(Affine2D) -> Result<Affine2D>) -> Result<()> {
+        for matrix in &mut self.before {
+            crate::operation::check()?;
+            *matrix = map(*matrix)?;
+        }
+        if let TransformKind::Blend { x, y } = &mut self.kind {
+            x.map_before(map)?;
+            y.map_before(map)?;
+        }
+        Ok(())
     }
 
     /// Apply `affine` in source space **before** coordinate projection.

@@ -1090,7 +1090,9 @@ impl Layer {
 
     /// Set the visual clipping region for this layer.
     pub fn clip(mut self, clip: crate::coordinates::DataClip) -> Result<Self> {
-        self.authored_mut()?.clip = clip;
+        let layer = self.authored_mut()?;
+        layer.clip = clip;
+        layer.clip_units = [None, None];
         Ok(self)
     }
 
@@ -1363,7 +1365,9 @@ impl Layer {
             LayerDeclaration::BarPoints(snapshot) => {
                 crate::builder::data_access::bar_point_layer_data(&snapshot.layer, &owner)
             }
-            LayerDeclaration::Authored(layer) => super::ops::authored_layer_data(layer, &owner),
+            LayerDeclaration::Authored(layer) => {
+                super::ops::authored_layer_data(layer, &owner, None)
+            }
         }
     }
 

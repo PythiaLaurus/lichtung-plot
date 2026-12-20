@@ -193,6 +193,9 @@ fn transpose_layer(layer: &mut crate::elements::AuthoredLayer) -> Result<()> {
     swap(&mut layer.x1, &mut layer.y1);
     for element in &mut layer.elements {
         check_clip(element.clip.as_ref())?;
+        if let Some(units) = &mut element.references {
+            units.transpose();
+        }
         if let Some(((x, y), transform)) = &mut element.at {
             check_transform(Some(transform))?;
             swap(x, y);

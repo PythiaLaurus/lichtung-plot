@@ -420,6 +420,14 @@ pub(crate) fn encode_transform(tf: &Transform2D) -> Value {
         t.insert("blend_x", encode_transform(tx));
         t.insert("blend_y", encode_transform(ty));
     }
+    for (key, unit) in ["before_x_unit", "before_y_unit"]
+        .into_iter()
+        .zip(&tf.before_units)
+    {
+        if let Some(unit) = unit {
+            t.insert(key, crate::recipe::units::coordinate_unit(unit));
+        }
+    }
     if !tf.before_affines().is_empty() {
         let mut arr = Array::new();
         for &a in tf.before_affines() {
@@ -450,7 +458,15 @@ pub(crate) fn decode_transform(item: &Item) -> Result<Transform2D> {
     let t = table(
         item,
         &[
-            "space", "blend_x", "blend_y", "before", "after", "x_axis", "y_axis",
+            "space",
+            "blend_x",
+            "blend_y",
+            "before",
+            "after",
+            "x_axis",
+            "y_axis",
+            "before_x_unit",
+            "before_y_unit",
         ],
     )?;
     let mut tf = if let Some(s) = t.get("space") {
@@ -465,6 +481,14 @@ pub(crate) fn decode_transform(item: &Item) -> Result<Transform2D> {
     if let Some(bef) = t.get("before") {
         for a in array_items(bef)? {
             tf = tf.before(decode_affine(a)?);
+        }
+    }
+    for (i, key) in ["before_x_unit", "before_y_unit"].into_iter().enumerate() {
+        if let Some(item) = t.get(key) {
+            if !tf.has_before() || ![tf.uses_data_x(), tf.uses_data_y()][i] {
+                return Err(invalid("before units require a data transform"));
+            }
+            tf.before_units[i] = Some(crate::recipe::units::decode_unit(item)?);
         }
     }
     if let Some(aft) = t.get("after") {
@@ -2226,6 +2250,9 @@ fn capture_element_body(
         )));
     }
     let mut t = InlineTable::new();
+    if let Some(refs) = &el.references {
+        super::anchor_units::write(&mut t, &refs.geometry, &refs.at, &refs.clip)?;
+    }
     match &el.kind {
         ElementKind::Connector { .. } => {
             return Err(invalid(format!(
@@ -2759,6 +2786,7 @@ fn capture_appearance(el: &Element, t: &mut InlineTable, mut writer: Writer<'_>)
 
 const GUIDE_ELEMENT_FIELDS: &[&str] = &[
     "kind",
+    "coordinate_units",
     "guide",
     "name",
     "visible",
@@ -2777,6 +2805,7 @@ const GUIDE_ELEMENT_FIELDS: &[&str] = &[
 
 const MARKERS_ELEMENT_FIELDS: &[&str] = &[
     "kind",
+    "coordinate_units",
     "binding",
     "name",
     "visible",
@@ -2811,6 +2840,7 @@ const MARKERS_ELEMENT_FIELDS: &[&str] = &[
 
 const PIXEL_SCALAR_FIELDS: &[&str] = &[
     "kind",
+    "coordinate_units",
     "mode",
     "binding",
     "values",
@@ -2845,6 +2875,7 @@ const PIXEL_SCALAR_FIELDS: &[&str] = &[
 
 const PIXEL_RGBA8_FIELDS: &[&str] = &[
     "kind",
+    "coordinate_units",
     "mode",
     "pixels",
     "extent",
@@ -2875,6 +2906,7 @@ const PIXEL_RGBA8_FIELDS: &[&str] = &[
 
 const PIXEL_COMPONENTS_FIELDS: &[&str] = &[
     "kind",
+    "coordinate_units",
     "mode",
     "binding",
     "components",
@@ -2907,6 +2939,7 @@ const PIXEL_COMPONENTS_FIELDS: &[&str] = &[
 
 const FROZEN_ELEMENT_FIELDS: &[&str] = &[
     "kind",
+    "coordinate_units",
     "frozen",
     "name",
     "visible",
@@ -3124,6 +3157,7 @@ fn read_element_template(
                     | "isolation"
                     | "transform"
                     | "clip"
+                    | "coordinate_units"
                     | "at"
                     | "anchor"
                     | "offset"
@@ -3140,6 +3174,9 @@ fn read_element_template(
         })?
     } else {
         table_checked(item, |k| {
+            if k == "coordinate_units" {
+                return allow_data_bindings;
+            }
             if local {
                 return local::admits(kind_str, k);
             }
@@ -3198,6 +3235,7 @@ fn read_element_template(
                     | "isolation"
                     | "transform"
                     | "clip"
+                    | "coordinate_units"
                     | "at"
                     | "anchor"
                     | "offset"
@@ -3752,6 +3790,22 @@ fn read_element_template(
                 ));
             }
         });
+    }
+    if let Some(item) = t.get("coordinate_units") {
+        let refs = super::anchor_units::read(item)?;
+        if refs.at != [None, None] && el.at.is_none() {
+            return Err(invalid("coordinate_units: missing element anchor"));
+        }
+        if refs.clip != [None, None] && t.get("clip").is_none() {
+            return Err(invalid("coordinate_units: missing clip"));
+        }
+        let (first, second) = crate::elements::measurements::inline(&el.kind);
+        if (!first && pending_pixel.is_none() && refs.geometry.start != [None, None])
+            || (!second && refs.geometry.end != [None, None])
+        {
+            return Err(invalid("coordinate_units: missing inline geometry"));
+        }
+        el.references = Some(Box::new(refs));
     }
     if let Some((source, width, height, rendering)) = pending_image_asset {
         return Ok(PendingElement::ImageAsset {
@@ -4324,6 +4378,7 @@ fn element_schema_for(ctx: &mut Schema, local: bool) -> serde_json::Value {
         let stage_schema = grammar::choices(&["rgba", "values"]);
         let child_ref = element_schema_for(ctx, local);
         let style_props: Vec<(&str, serde_json::Value)> = vec![
+            ("coordinate_units", super::anchor_units::schema(ctx)),
             ("name", serde_json::json!({ "type": "string" })),
             ("visible", serde_json::json!({ "type": "boolean" })),
             ("fill", serde_json::json!({})),
@@ -4613,6 +4668,7 @@ fn element_schema_for(ctx: &mut Schema, local: bool) -> serde_json::Value {
                 "properties": {
                     "kind": { "const": "frozen" },
                     "frozen": content_ref,
+                    "coordinate_units":super::anchor_units::schema(ctx),
                     "name": { "type": "string" },
                     "visible": { "type": "boolean" },
                     "opacity": ctx.reference::<f64>(),
@@ -4750,6 +4806,7 @@ fn layer_variants(ctx: &mut Schema) -> [serde_json::Value; 2] {
                 ),
             ),
             ("clip", clip_schema(ctx)),
+            ("coordinate_units", super::anchor_units::schema(ctx)),
             ("x_axis", ctx.reference::<AxisRef>()),
             ("y_axis", ctx.reference::<AxisRef>()),
             ("transform", serde_json::json!({})),
@@ -4836,6 +4893,7 @@ const SCIENTIFIC_LAYER_FIELDS: &[&str] = &[
 ];
 
 const AUTHORED_LAYER_FIELDS: &[&str] = &[
+    "coordinate_units",
     "kind",
     "slot",
     "binding",
@@ -4936,6 +4994,7 @@ struct PendingAuthoredLayer {
     point_size: Option<(BindingRequirement, SizeScale)>,
     line_width: Option<(BindingRequirement, WidthScale)>,
     clip: paths::Input<DataClip>,
+    clip_units: crate::elements::measurements::Pair,
     x_axis: Option<AxisRef>,
     y_axis: Option<AxisRef>,
     transform: Option<Transform2D>,
@@ -4985,6 +5044,7 @@ impl PendingAddedLayer {
                     categorical_color_scale,
                     point_size,
                     line_width,
+                    clip_units,
                     clip,
                     x_axis,
                     y_axis,
@@ -5031,6 +5091,10 @@ impl PendingAddedLayer {
                         .map(|(req, sc)| Ok::<_, Error>((req.numeric(res)?, sc)))
                         .transpose()?;
                     layer.clip = clip.build(res)?;
+                    if clip_units != [None, None] && !matches!(layer.clip, DataClip::Path { .. }) {
+                        return Err(invalid("clip units require a layer clip path"));
+                    }
+                    layer.clip_units = clip_units;
                     layer.x_axis = x_axis;
                     layer.y_axis = y_axis;
                     layer.transform = transform;
@@ -5365,6 +5429,12 @@ fn encode_added_layer(
             Ok(())
         })
     })?;
+    super::anchor_units::write(
+        &mut t,
+        &crate::elements::measurements::Coordinates::default(),
+        &[None, None],
+        &l.clip_units,
+    )?;
     if l.clip != DataClip::Panel {
         t.insert("clip", encode_clip(&l.clip));
     }
@@ -5736,6 +5806,7 @@ fn decode_added_layer(
     let from_read_element = field(t, "from_read_element", Some(false))?;
     Ok(PendingAddedLayer::Authored(Box::new(
         PendingAuthoredLayer {
+            clip_units: super::anchor_units::layer_clip(t.get("coordinate_units"))?,
             source_filters: source_filters::read(
                 item,
                 path,

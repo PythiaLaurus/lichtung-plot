@@ -315,6 +315,7 @@ impl CapturedPanelProjection {
 /// Captured per-axis scientific projection metadata for one frozen panel.
 #[derive(Debug, Default)]
 pub(crate) struct PanelProjectionMetadata {
+    units: [Option<crate::units::Unit>; 2],
     pub(crate) forest_log: bool,
     pub(crate) temporal: [Option<PreparedTemporalAxis>; 2],
     pub(crate) categories: [Option<CategoryProjectionMetadata>; 2],
@@ -450,6 +451,12 @@ impl PanelProjectionMetadata {
     ) -> Result<Arc<Self>> {
         crate::operation::checkpoint()?;
         let mut metadata = Self {
+            units: registered
+                .source
+                .payload
+                .axes
+                .each_ref()
+                .map(|a| a.effective_unit().cloned()),
             forest_log: registered.source.forest_log(),
             secondary: secondary.unwrap_or_default(),
             ..Self::default()
@@ -480,6 +487,7 @@ impl PanelProjectionMetadata {
             .iter()
             .all(|source| source.temporal.is_none() && source.categories.is_none())
             && metadata.secondary.is_empty()
+            && metadata.units.iter().all(Option::is_none)
             && metadata.primary.iter().all(Option::is_none)
         {
             crate::operation::checkpoint()?;
@@ -592,7 +600,7 @@ impl PanelProjectionMetadata {
             };
         }
         match &coordinate.0 {
-            DataValue::Numeric(value) => Ok(Some(value.get())),
+            DataValue::Numeric(value) => value.resolve(self.units[side].as_ref(),axis_name).map(Some),
             _ => Err(Error::Data(
                 format!(
                     "project {axis_name}: expected finite numeric coordinate matching the actual axis"

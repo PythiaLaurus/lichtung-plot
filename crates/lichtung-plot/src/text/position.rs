@@ -3,12 +3,57 @@
 use super::layout::Finite;
 use crate::coordinates::DataAreaCorner;
 use crate::data::{Date, Duration, RawKey, Timestamp};
+use crate::units::{Quantity, Unit};
 use crate::Result;
+
+/// Numeric argument for authored geometry. A bare number takes its physical
+/// reference from the receiving data axis at installation. A [`Quantity`]
+/// retains its own unit; device coordinates accept bare numbers only.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NumericCoordinate(pub(crate) f64, pub(crate) Option<Unit>);
+
+impl From<f64> for NumericCoordinate {
+    fn from(value: f64) -> Self {
+        Self(value, None)
+    }
+}
+
+impl From<Quantity> for NumericCoordinate {
+    fn from(value: Quantity) -> Self {
+        Self(value.value(), Some(value.unit().clone()))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Number {
+    pub(crate) value: Finite,
+    pub(crate) unit: Option<Unit>,
+}
+
+impl Number {
+    pub(crate) fn resolve(&self, target: Option<&Unit>, axis: &str) -> Result<f64> {
+        let Some(unit) = &self.unit else {
+            return Ok(self.get());
+        };
+        let target = target.ok_or_else(|| {
+            crate::Error::Data(format!("{axis}: Quantity requires a measured numeric axis").into())
+        })?;
+        if unit.same_representation(target) {
+            return Ok(self.get());
+        }
+        unit.converter_to(target)?.convert(self.get())
+    }
+
+    pub(crate) const fn get(&self) -> f64 {
+        self.value.get()
+    }
+}
 pub(crate) mod resolve;
 
 mod sealed {
     pub trait Sealed {}
     impl Sealed for f64 {}
+    impl Sealed for crate::units::Quantity {}
     impl Sealed for crate::data::Date {}
     impl Sealed for crate::data::Timestamp {}
     impl Sealed for &crate::data::Timestamp {}
@@ -31,6 +76,12 @@ pub trait IntoDataCoordinate: sealed::Sealed {
 }
 
 impl IntoDataCoordinate for f64 {
+    fn into_data_coordinate(self) -> Result<DataCoordinate> {
+        DataCoordinate::numeric(self)
+    }
+}
+
+impl IntoDataCoordinate for Quantity {
     fn into_data_coordinate(self) -> Result<DataCoordinate> {
         DataCoordinate::numeric(self)
     }
@@ -163,7 +214,7 @@ impl DataPosition {
 pub struct DataCoordinate(pub(crate) DataValue);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DataValue {
-    Numeric(Finite),
+    Numeric(Number),
     Category(Box<RawKey>),
     Series(Box<(RawKey, RawKey)>),
     Date(Date),
@@ -172,8 +223,20 @@ pub(crate) enum DataValue {
 }
 impl DataCoordinate {
     /// A finite numeric data value, transformed by the actual scientific scale.
-    pub fn numeric(value: f64) -> Result<Self> {
-        Ok(Self(DataValue::Numeric(Finite::new(value)?)))
+    pub fn numeric(value: impl Into<NumericCoordinate>) -> Result<Self> {
+        let NumericCoordinate(value, unit) = value.into();
+        Ok(Self(DataValue::Numeric(Number {
+            value: Finite::new(value)?,
+            unit,
+        })))
+    }
+    /// Physical reference captured for a numeric coordinate, if established.
+    #[must_use]
+    pub fn get_unit(&self) -> Option<&Unit> {
+        match &self.0 {
+            DataValue::Numeric(n) => n.unit.as_ref(),
+            _ => None,
+        }
     }
     /// An exact raw string category identity, resolved against the actual local domain.
     pub fn category(raw: impl Into<String>) -> Self {
