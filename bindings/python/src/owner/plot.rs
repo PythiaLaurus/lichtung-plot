@@ -4835,7 +4835,7 @@ owner_api! {
     fn get_scale_physical_domain(
         &self,
         reference: &crate::values::numeric::coords::PyScaleRef,
-    ) -> PyResult<Option<((f64, f64), Option<PyUnit>)>> {
+    ) -> PyResult<Option<crate::values::units::PyPhysicalDomain>> {
         let native = native_snapshot(self.native.as_ref())?;
         let value = all_families!(call_configs, native.as_ref(), config =>
             config.native.get_scale_physical_domain(&reference.native))

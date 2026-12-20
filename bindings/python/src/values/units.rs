@@ -16,6 +16,8 @@ use std::collections::BTreeMap;
 #[derive(PartialEq)]
 pub(crate) struct PyUnit(pub(crate) Unit);
 
+pub(crate) type PyPhysicalDomain = ((f64, f64), Option<PyUnit>);
+
 #[pyclass(name = "Quantity", module = "lichtung_plot.units", frozen, eq)]
 #[derive(PartialEq)]
 pub(crate) struct PyQuantity(pub(crate) Quantity);
