@@ -62,7 +62,7 @@ Categorical `hue` accepts strings/nulls at construction or through `.hue(...)`.
 NumPy strided/reversed views and MaskedArray inputs retain logical order and
 validity; a true NumPy mask means missing. pandas nullable columns retain their
 available null/NaN distinction. Dates, timezone-aware datetimes and durations
-bind as exact temporal coordinates from native Python values and NumPy, pandas or
+bind as exact temporal coordinates from built-in Python values and NumPy, pandas or
 Polars data. NumPy `datetime64[D]` and `datetime64[W]` arrays supply calendar
 dates; `NaT` and masked entries are missing. Sub-day `datetime64` columns
 carry no timezone and cannot supply instants. Decimal/nested observations and NumPy object arrays require
@@ -89,7 +89,7 @@ For already computed histograms, supply `bin_lower`, `bin_upper`,
 are independent optional components: use `kde_x/kde_y` and
 `rug_x/rug_baseline/rug_top` with their own `kde_data` and `rug_data`
 if selecting fields. Without an auxiliary source, those components require
-direct values. `get_geometry()` reads owned original components; use
+direct values. `get_geometry()` reads the retained original components; use
 `value_dimension` and `height_dimension` to override scientific names
 independently of display labels.
 
@@ -151,7 +151,7 @@ direct values only. Use `facet="site A"` or `facet=(row, column)` for one actual
 panel, `split=...` for per-result facet keys, or `split_row=..., split_column=...`
 for per-result grid keys. These scope forms are mutually exclusive.
 Explicit `target_value`/`left_value`/`right_value`, `mark` and `facet`
-select native scalar broadcasting;
+select scalar broadcasting;
 ordinary length-one variables stay vectors. Targets and facets use raw levels,
 not display aliases.
 
@@ -188,8 +188,8 @@ rows in `stat_result()` and omit sample counts.
 `FitDiagnostics.r_squared` is `float | None`. Equal responses have zero
 total variation, so R² is undefined even when every prediction is exact.
 The fitted coefficients and residuals remain available. If a downstream
-score must be finite, choose a policy explicitly. This example assigns 1.0
-to an exact constant fit and preserves a defined score of 0.0:
+score must be finite, choose a convention explicitly. This example counts an
+exact constant fit as 1.0 and otherwise preserves the defined R²:
 
 ```python
 from lichtung_plot import regression
@@ -301,9 +301,11 @@ preserve the cuts of a split canvas.
 
 For facets, `facet_space` accepts `"equal"`, `"by_x_span"`, `"by_y_span"`
 or `"by_both"`. `facet_empty("keep")` preserves unobserved grid crossings;
-`"drop"` omits them. `facet_shrink(True)` trains positions on computed
-geometry; `False` uses raw samples. Pass a Python `bool`.
-`get_facet_shrink()` returns `None` until explicitly set.
+`"drop"` omits them. `facet_shrink(True)` trains automatic positions on
+statistical outputs, intervals and required geometry; `False` also includes
+raw observations of the same quantity. Pass a Python `bool`.
+`get_facet_shrink()` returns `None` when no policy applies, otherwise the
+stored or effective `bool`.
 
 ### Position and reorder free panels
 
@@ -534,10 +536,12 @@ clock.x_target_unit("s")  # "sample" stays at 2 s, previously 2000 ms
 ```
 
 For different units in the same table, pass a `Quantity` for each position.
-`get_column_alignment()` returns the original magnitudes and
-`get_column_position_references()` returns the units in column order.
+`get_column_alignment()` returns the `(panel_path, axis, positions)` tuple
+with the original magnitudes, and `get_column_position_references()` returns
+the units in column order.
 Bare numbers without a reference use the panel's current coordinates.
-`column_position_unit()` only checks the literal unit on major tick labels.
+`column_position_unit()` declares a literal tick-unit constraint that must
+match major tick labels when present; it never converts positions.
 
 ### Logarithmic levels and densities
 
@@ -563,9 +567,9 @@ carry their own reference. Bare `SPL` needs a reference pressure. Bare
 `dBu` is ambiguous. Use `dBu_audio` for voltage relative to 775 mV RMS,
 `dBu_field` for field strength relative to 1 µV/m, or `dBµW` for power
 relative to 1 µW. Read the original spelling with `expression` and use
-`format("unicode")` for a canonical label. Automatic axis titles retain the
-input spelling. Use `plot.y_label(air.format("unicode"))` to display
-`dB re 20 µPa` when the target was supplied as `dB_SPL_20uPa`.
+`format("unicode")` for a canonical label. Automatic axis titles use the
+canonical unit spelling; `plot.y_label(air.format("unicode"))` sets an
+explicit title.
 
 Inspect `Unit.family`, `kind`, `dimension` and `symbolic_factors` to identify
 the measurement and its remaining dependencies. `contexts` maps conditional
@@ -585,8 +589,8 @@ spectrum converted from W/nm to W/THz.
 ### Bind measurements and Arrow columns
 
 Pass a one-dimensional quantity directly, or select a column by its original
-key. The binding copies the magnitudes, mask and source unit at selection
-time. Changing the original array later leaves the bound measurements intact.
+key. Selecting a quantity copies the magnitudes, mask and source unit, so
+changing the original array later leaves the bound measurements intact.
 Keep the source table available for subsequent selectors, such as `.hue("site")`.
 
 ```python
@@ -601,17 +605,17 @@ plot = scatter(x=[1, 2, 3], y=length)
 assert list(plot.data(DataRole.Y)) == [10, None, 20]
 ```
 
-The optional bridges use these producer versions:
+The optional producer integrations support these versions:
 
 - **Pint 0.24.4 or 0.26.2**: `Quantity` with a NumPy magnitude, including masked
-  arrays. The bridge checks scale, offset, converter type and dependencies
+  arrays. Scale, offset, converter type and dependencies are checked
   for standard units, including metre, second, gram, mole, derived SI units,
   electronvolts, Celsius, Fahrenheit and their differences. A verified Pint
   year of 365.25 days imports as `yr`. Simple positive scale definitions
   such as `lab_step = 0.5 * mm` retain their own registry dependencies.
   Arbitrary converters, fractional powers and redefined standard units fail.
 - **Pint-Pandas 0.7.1 or 0.8.0**: `PintArray` or a Series with `PintType`, including
-  DataFrame columns. The extension's storage and `isna()` determine which
+  DataFrame columns. Its storage and `isna()` determine which
   values are available. Data already merged into a missing entry remain missing.
 - **Astropy 6.1.7 or 8.0.3**: `Quantity`, masked quantities, `Column`, `MaskedColumn`,
   `Table` and `QTable`. Built-in unit identity is checked for supported SI
@@ -624,8 +628,8 @@ The optional bridges use these producer versions:
 - **PyArrow 22.0.0**: `Array` and `RecordBatch` export Arrow C Data;
   `ChunkedArray` and `Table` export C streams. Numeric, Boolean, UTF-8 and
   dictionary columns preserve logical order, offsets and validity. Timezone-aware
-  timestamps and durations retain integer precision. Native table cells and
-  row IDs preserve large integers.
+  timestamps and durations retain integer precision. Table cells and row IDs
+  preserve large integers.
 
 When plotting Arrow or Astropy integer columns, the numeric values must
 fit exactly in binary64, including when you rebind a recipe. For example,
@@ -648,9 +652,12 @@ assert Unit.from_arrow_metadata(metadata[b"org.lichtung.plot.unit"].decode()) ==
 
 Pass `metadata=metadata` when constructing the PyArrow field. Keep the
 field on a table or record batch and preserve the Arrow schema when writing
-Parquet. Extracting just the array discards its field declaration. The
-[native reader contract](../../specs/09_DATA_ADAPTERS.md) lists the supported
-CF spellings. An unrelated `units` key alone does not declare a unit.
+Parquet. Extracting just the array discards its field declaration.
+An Arrow schema with `Conventions` set to `CF-1.10`, `CF-1.11` or `CF-1.12`
+can also use recognized CF field `units`, such as `m s-1`, `kg m-2 s-1`,
+`degree_Celsius` or a fixed-interval time coordinate like
+`days since 2000-01-01`. An unrelated `units` key alone does not declare a
+unit.
 
 For a displayed table, `table.table_field(i).unit` gives the original unit
 text. Read `measurement_unit` for the resolved scientific `Unit`, including
@@ -704,8 +711,10 @@ a date, instant or duration even when no values are present. Other roles
 return `None`. A full CF recipe expects another decoded CF time column.
 It keeps the replacement column's own epoch and reference.
 
-The [shared time contract](../../specs/09_DATA_ADAPTERS.md) defines the
-fixed-day Gregorian subset. Missing scale uses Unix civil time. UTC/TAI
+CF time uses a fixed-day Gregorian subset. Supported calendars are
+`standard`, `gregorian` and `proleptic_gregorian`; `standard` and `gregorian`
+apply only after the Gregorian reform, while `proleptic_gregorian` also covers
+earlier Gregorian dates. Missing scale uses Unix civil time. UTC/TAI
 conversion needs an authoritative offset history and leap-second policy.
 Keep other calendar coordinates with their source offsets and metadata.
 
@@ -730,12 +739,13 @@ original = detail.get_values()
 assert isinstance(original, TimeValues) and tuple(original) == tuple(times)
 ```
 
-`values` accepts one quantitative column: a native vector, a list or tuple,
-a one-dimensional NumPy array or a pandas or Polars Series. Nulls stay in the
-snapshot but do not set limits. `get_values()` returns the original
-`NumericValues`, `DateValues`, `TimeValues` or `DurationValues`, or `None`
-for a window alone. Even two observations use automatic limits when passed
-as `values`.
+`values` accepts one quantitative column: a `NumericValues`, `DateValues`,
+`TimeValues` or `DurationValues` object, a list or tuple, a one-dimensional
+NumPy array or a pandas or Polars Series. Nulls stay in the
+snapshot but do not set limits. On a numeric or temporal ruler,
+`get_values()` returns the original `NumericValues`, `DateValues`,
+`TimeValues` or `DurationValues`, or `None` for a window alone. Even two
+observations use automatic limits when passed as `values`.
 
 For a numeric window with exact labels:
 
@@ -878,7 +888,8 @@ reuse on another plot. See [complete_numeric.py](examples/complete_numeric.py).
 
 `TimeFormat.concise()` shares common date and zone information in an axis
 note. Set `show_context=False` to keep the necessary fields on the ticks.
-The default is invariant; a supported BCP 47 locale selects bundled ICU data.
+The default format is locale-invariant; a supported BCP 47 locale selects
+that locale's date and time conventions.
 
 ```python
 from datetime import date
@@ -980,7 +991,7 @@ anchor = PanelPath.root().panel("change")
 center = out.text_metrics(TextTarget.guide_number(0, 1), panel=anchor)
 ```
 
-`format=None` uses the native numeric defaults. A set formatter sees the
+`format=None` uses the default numeric formatting. A set formatter sees the
 complete tick set for each placement, with `context.owner.canvas_cell`
 identifying its anchor. Query an optional explanation with
 `TextTarget.guide_explanation(0)`. Frozen output queries do not call the
@@ -1084,7 +1095,8 @@ inherits its marker outline; `fill()` inherits the bar outline, while
 `fill(color)` alone is a plain swatch. Set `outline=None` to disable a
 stroke, or supply `lichtung_plot.theme.PointOutlineTheme` for a point and
 `lichtung_plot.theme.OutlineTheme` for a fill. Point radius is a positive
-integer in CSS pixels. Lines accept native dash patterns without gap paint.
+integer in CSS pixels. Lines accept `LinePattern` values or the built-in
+pattern names; gap paint is not supported.
 
 For a custom drawing, `LegendSymbol.build(callback)` calls a no-argument
 function returning an `Element`. A single `LegendEntry` or bare `LegendSymbol`
@@ -1095,7 +1107,7 @@ can also occupy a panel directly.
 Use `Legend.groups([...])` to stack independent `LegendGroup` sections in
 one panel in declaration order. Each section keeps its own orientation,
 title, labels and callbacks; shared callback objects and equal colorbar
-domains are still prepared separately for each section.
+domains are still evaluated separately for each section.
 
 ```python
 from lichtung_plot import Canvas, Color, Text
@@ -1155,15 +1167,16 @@ only. Omit `domain` for an alpha interval.
 
 For each hit from `frame.hit_test(x, y)`, read `guide = hit.guide`. It is
 `None` for an element hit. Otherwise `hit.panel` identifies the destination
-panel, including for a moved legend. The read-only `guide.section` and
-`guide.index` are zero-based positions in the complete guide and its section.
-Use `guide.kind` to select the applicable fields:
+panel, including for a moved legend. Indices refer to the complete guide
+before hiding or clipping: `guide.section` is the zero-based section, and
+`guide.index` is the zero-based key ordinal in that section (or the source
+tick or bin for colorbars). Use `guide.kind` to select the applicable fields:
 
 | `guide.kind` | Fields |
 | --- | --- |
 | `"swatch"` | `color` is the original RGBA `Color`. |
-| `"symbol"` | `part` is the zero-based position in the flattened key, including transparent parts. `color` is the fill or line RGBA and `outline` is the outline RGBA or `None`. |
-| `"image"`, `"custom"` | `part` is the zero-based position in the flattened key; `color` and `outline` are `None`. |
+| `"symbol"` | `part` is the zero-based paint order in the flattened key (back to front), including transparent parts. `color` is the fill or line RGBA and `outline` is the outline RGBA or `None`. |
+| `"image"`, `"custom"` | `part` is the zero-based paint order in the flattened key (back to front); `color` and `outline` are `None`. |
 | `"colorbar_tick"` | `value` is the original float, before scaling or label formatting. |
 | `"colorbar_bin"` | `lower` and `upper` are the original boundaries, `closed` identifies the included endpoints, and `color` is the bin's RGBA `Color` before compositing. |
 | `"axis_tick"` | `section` is `None`. Read `axis`, `is_minor`, `index`, `value`, `numeric_operand` or `category_key`. |
@@ -1174,7 +1187,7 @@ describing which endpoints belong to the bin.
 ## Customize themes and measure text
 
 `with Theme.context(theme): ...` sets the default for new figures in that
-Python context. Each new figure captures it before calling user input converters.
+Python context. Each new figure captures the current theme when constructed.
 A new asyncio task inherits the context at task creation. `asyncio.to_thread`
 propagates the context when its coroutine runs. For a thread pool, use
 `copy_context().run` from `contextvars` when you need explicit propagation.
@@ -1314,11 +1327,11 @@ out = filled.render()
 data = out.encode("png", width=960)
 ```
 
-Recipes retain original selections, native configuration and named input
+Recipes retain original selections, plot configuration and named input
 requirements without serializing observation rows. `Recipe.read`,
-`Recipe.template`, `check` and `run` use the native grammar. Local CSV/TSV,
-JSON, NPY/NPZ and Parquet readers require no optional provider. Explicit memory
-inputs replace the corresponding default file source.
+`Recipe.template`, `check` and `run` use the same TOML recipe format. Local
+CSV/TSV, JSON, NPY/NPZ and Parquet readers require no optional provider.
+Explicit memory inputs replace the corresponding default file source.
 
 For CSV/TSV, `add_binding` and `set_binding_source` accept `schema` and
 per-column `null_values` dictionaries keyed by plain `str` or `int`. Use
@@ -1376,8 +1389,8 @@ requested result domain's shape, group and statistic, including histogram
 
 Set `page = output.publication_page()` to inspect the drawing operations.
 `page.accessibility()` reads the same report. For each `index, item` in
-`enumerate(page.items)`, `page.item_node(index)` returns the owning node
-index or `None` for operations without a semantic owner.
+`enumerate(page.items)`, `page.item_node(index)` returns the matching node
+index or `None` when an operation has no corresponding accessibility node.
 
 To carry that description into a publication, use the same frozen output:
 
@@ -1481,7 +1494,7 @@ A frozen page can be published again but has no editable layout.
 
 ### Include PiCTeX pictures in LaTeX
 
-Use a native drawing with black ink on white paper. Load `pictexwd` in
+Use a `Drawing` with black ink on white paper. Load `pictexwd` in
 the LaTeX preamble and include the result with `\input{plates.tex}`.
 Each occurrence keeps its own size. The first picture below is one inch
 wide and the second is two inches wide.
@@ -1602,9 +1615,10 @@ keeps the units and projection of that particular render.
 
 Each pair gives a figure and a positive display time. You can also append
 an existing `ConfiguredFrame` or `TimedOutput` without passing another duration.
-For example, `Frames([first]).push(second)` builds a new two-frame sequence.
-Integers and floats denote seconds; floats round to nanoseconds. Use `Duration` for an exact
-integer number of nanoseconds. A time that rounds to zero fails. Here the
+For example, `Frames([first]).push(second)` adds the second frame in place
+and returns the same sequence. Integers and floats denote seconds; floats
+round to nanoseconds. Use `Duration` for an exact integer number of
+nanoseconds. A time that rounds to zero fails. Here the
 picture cuts directly to February at 0.2 s and stays there for 0.35 s.
 
 For exact rational seconds, pass `fractions.Fraction` to either `Frames`
@@ -1871,7 +1885,7 @@ no script or interactive controls. Use `out.encode("html")` for bytes or
 ### Hand a figure to a designer
 
 To let someone hide an annotation in a layer editor, keep the original
-drawing and ask for native PSD layers. Here the blue background and the
+drawing and export PSD layers. Here the blue background and the
 red highlight can be switched on and off separately.
 
 ```python
