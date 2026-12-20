@@ -650,6 +650,21 @@ gain no attachment. Actual categorical axes reject non-Automatic choices before
 fonts; interval scale-kind mismatch rejects. Counts do not change scientific
 limits, transforms, format or automatic display-range policy.
 
+Axis `Log` and `SymLog` require a finite base `b > 1`. The forward
+transform must increase in raw data order. For positive data, `Log` uses
+`log_b(x)` with inverse `b^u`. Exact base 10 retains the `Log10` policy.
+Visual reversal changes projected direction only. Keep the raw domain,
+generated powers, minor subdivisions and exact ticks in increasing data
+order; invert the reversal when mapping page positions back to data.
+Reject bases below one explicitly, without substituting their reciprocals.
+
+Axis `SymLog` uses finite positive `h = linthresh` and `linscale`. Its
+join magnitude is `a = linscale / (1 - 1/b)`. Use `x * (a/h)` inside
+`[-h,h]`, and `sign(x) * (a + log_b(abs(x)/h))` outside. The inverse
+uses `u * (h/a)` for `abs(u) <= a` and `sign(u) * h * b^(abs(u)-a)`
+elsewhere. [Color normalization](03_THEME_SYSTEM.md) defines its own
+join magnitude and allows decreasing scalar logs for ordinary `Log`.
+
 An independent categorical Canvas axis uses supplied category ticks even
 with explicit `TickGeneration::automatic()`. Before replacing a slot, reject
 continuous limits, explicit numeric or temporal ticks, scale and break

@@ -25,6 +25,7 @@ pub(crate) mod measurements;
 pub(crate) mod mount;
 mod panel_selection;
 mod panel_themes;
+mod scale_units;
 mod table;
 mod text_clear;
 mod text_layout;

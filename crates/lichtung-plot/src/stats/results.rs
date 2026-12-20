@@ -140,6 +140,7 @@ pub struct StatFieldInfo {
     field: StatField,
     domain: DataDomainRef,
     value_type: DataValueType,
+    unit: Option<crate::units::Unit>,
 }
 
 impl StatFieldInfo {
@@ -154,6 +155,10 @@ impl StatFieldInfo {
     /// Canonical field spelling.
     pub fn name(&self) -> &'static str {
         self.field.name()
+    }
+    /// Physical representation of the actual result field, when measured.
+    pub fn get_unit(&self) -> Option<&crate::units::Unit> {
+        self.unit.as_ref()
     }
     /// Actual native values held by the field.
     pub const fn value_type(&self) -> DataValueType {
@@ -416,11 +421,31 @@ impl StatResult {
                 info = info.with_keys(keys);
             }
             let reference = domains.push_info(info, input.members)?;
+            let measured_bins = input.columns.iter().any(|(field, value)| {
+                matches!((field, value), (StatField::Bin(BinField::Lower), DataPayload::Numeric(position)) if position.get_unit().is_some())
+            });
             for (field, value) in input.columns {
                 fields.push(StatFieldInfo {
                     field,
                     domain: reference.clone(),
                     value_type: value.value_type(),
+                    unit: match &value {
+                        DataPayload::Numeric(column) => column.get_unit().cloned(),
+                        DataPayload::Integer(_)
+                            if measured_bins
+                                && matches!(
+                                    field,
+                                    StatField::Bin(BinField::Count | BinField::Mass)
+                                ) =>
+                        {
+                            Some(crate::units::Unit::parse("count")?)
+                        }
+                        DataPayload::Axis(axis) => axis
+                            .as_numeric()
+                            .and_then(crate::NumericValues::get_unit)
+                            .cloned(),
+                        _ => None,
+                    },
                 });
                 values.push(value);
             }

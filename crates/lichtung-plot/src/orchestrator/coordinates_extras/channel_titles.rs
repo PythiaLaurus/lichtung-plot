@@ -54,10 +54,12 @@ pub(super) fn numeric_title(
     if text.is_provided() {
         return text.try_copy();
     }
-    text.resolve_source(match unit {
-        Some(unit) => format!("{} ({unit})", values.name()),
-        None => crate::data::source::copy_source_string(values.name())?,
-    })
+    text.resolve_source(
+        match unit.or_else(|| values.get_unit().map(crate::units::Unit::expression)) {
+            Some(unit) => format!("{} ({unit})", values.name()),
+            None => crate::data::source::copy_source_string(values.name())?,
+        },
+    )
 }
 
 // Preserve the small tick-derived face for default literal columns.

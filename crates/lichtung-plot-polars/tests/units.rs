@@ -1,7 +1,8 @@
 use lichtung_plot_polars::{
     binding::{with_unit, ColumnProjection},
     data::{DataPayload, DataRole, RawKey},
-    units::Unit,
+    recipe::{BindingInfo, BindingRequirement, BindingSelector, Bindings, RecipeFigure},
+    units::{Equivalency, Quantity, Unit},
     Line, Matrix,
 };
 use polars_core::prelude::df;
@@ -99,6 +100,39 @@ fn wide_order_and_independent_matrix_units_follow_original_keys(
         b.iter().collect::<Vec<_>>()
     );
     plot.render()?;
+    let recipe = plot.get_recipe()?;
+    let next = df!("B" => [10.,20.], "A" => [1.,2.], "time" => [0.,1.])?;
+    let expected = [BindingSelector::key("A"), BindingSelector::key("B")];
+
+    let mut memory = Bindings::new();
+    for entry in recipe.bindings() {
+        memory = memory
+            .bind(entry.name(), &next)?
+            .column_units(entry.name(), [("B", "mm"), ("A", "cm"), ("time", "s")])?;
+    }
+    let observed = recipe
+        .bindings()
+        .iter()
+        .flat_map(BindingInfo::requirements)
+        .flat_map(BindingRequirement::observed_column_units)
+        .collect::<Vec<_>>();
+    assert_eq!(observed.len(), 2);
+    for (i, (selector, unit)) in observed.into_iter().enumerate() {
+        assert_eq!(selector, &expected[i]);
+        assert_eq!(unit.expression(), ["mm", "cm"][i]);
+    }
+    let RecipeFigure::Line(rebuilt) = recipe.build_with(&memory)? else {
+        panic!("line")
+    };
+    let rebound = rebuilt.data(DataRole::Y)?;
+    let DataPayload::Variables(columns) = rebound.value() else {
+        panic!("wide selection")
+    };
+    let first = &columns.get_at(0).unwrap().values;
+    assert_eq!(first.get_unit().unwrap().expression(), "cm");
+    assert_eq!(first.get(0), Some(Some(1.)));
+    rebuilt.render()?;
+
     let independent = projection()?.with_units([("A", "mm"), ("B", "kg")])?;
     let matrix = Matrix::new(&independent)?;
     let data = matrix.data(DataRole::Variables)?;
@@ -130,5 +164,56 @@ fn measured_overlay_and_drawing_accept_bound_inputs() -> Result<(), Box<dyn std:
         .add(layer)?
         .y_target_unit("cm")?
         .render()?;
+    Ok(())
+}
+
+#[test]
+fn spectral_windows_and_observed_units_survive_rebinding() -> Result<(), Box<dyn std::error::Error>>
+{
+    let relation = Equivalency::spectral();
+    let raw = df!("left" => [500.,600.], "right" => [600.,500.])?;
+    let plot = Line::from_data(&raw, with_unit("left", "nm")?, with_unit("right", "nm")?)?
+        .x_target_unit_with("Hz", relation)?
+        .x_limits(Quantity::new(400., "nm")?, Quantity::new(0.8, "µm")?)
+        .y_limits(Quantity::new(400., "nm")?, Quantity::new(800., "nm")?)
+        .y_target_unit_with(Unit::parse("Hz")?, relation)?;
+    assert_eq!(plot.get_x_equivalency(), Some(relation));
+    assert_eq!(plot.get_y_equivalency(), Some(relation));
+    assert_eq!(
+        plot.get_x_physical_limits().unwrap()[1]
+            .1
+            .unwrap()
+            .expression(),
+        "µm"
+    );
+    let recipe = plot.get_recipe()?;
+    let [binding] = recipe.bindings() else {
+        panic!("one source")
+    };
+    assert!(binding
+        .requirements()
+        .iter()
+        .any(|r| r.observed_unit().is_some_and(|u| u.expression() == "nm")));
+    let next = df!("right" => [0.6,0.5], "left" => [0.5,0.6])?;
+    let supply = |unit| {
+        Bindings::new()
+            .bind(binding.name(), &next)?
+            .column_units(binding.name(), [("right", unit), ("left", "µm")])
+    };
+    assert!(recipe.build_with(&supply("kg")?).is_err());
+    let RecipeFigure::Line(rebuilt) = recipe.build_with(&supply("µm")?)? else {
+        panic!("line")
+    };
+    assert_eq!(rebuilt.get_x_equivalency(), Some(relation));
+    assert_eq!(rebuilt.get_y_equivalency(), Some(relation));
+    assert_eq!(
+        rebuilt.data(DataRole::Y)?.numeric()?.get(0),
+        Some(Some(0.6))
+    );
+    assert_eq!(rebuilt.get_y_unit_declaration(), Some("µm"));
+    rebuilt.render()?;
+    let reset = plot.x_target_unit("nm")?.clear_y_target_unit()?;
+    assert_eq!(reset.get_x_equivalency(), None);
+    assert_eq!(reset.get_y_equivalency(), None);
     Ok(())
 }

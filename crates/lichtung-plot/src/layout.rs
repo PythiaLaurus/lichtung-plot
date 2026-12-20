@@ -34,6 +34,7 @@ pub use panel_placement::PanelPlacement;
 pub(crate) mod panel;
 mod path;
 mod place;
+pub(crate) use place::ProjectedPoint;
 mod position;
 pub use place::{
     Anchor, BoxTarget, IntoProjectedPosition, PlacePoint, ProjectedPosition, RectAxisPosition,

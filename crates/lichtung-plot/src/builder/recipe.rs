@@ -433,6 +433,15 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
         overrides::element_overrides_schema(ctx, false)
     }),
     grammar::custom("scale_groups", false, overrides::scale_groups_schema),
+    grammar::custom("scale_targets", false, |ctx| {
+        grammar::array(grammar::object(
+            [
+                ("scale", ctx.reference::<crate::scales::ScaleRef>()),
+                ("target", crate::recipe::units::target_schema(ctx)),
+            ],
+            &["scale", "target"],
+        ))
+    }),
     grammar::custom("added_layers", false, overrides::added_layers_schema),
     grammar::optional::<Vec<crate::elements::LayerSlot>>("layer_draw_order"),
     grammar::optional::<bool>("primary_present"),

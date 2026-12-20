@@ -234,10 +234,10 @@ fn capture_channel(ctx: &mut Capture, edit: ElementEdit, path: &str) -> Result<V
     match edit.value {
         ElementEditValue::ColorChannel(color) => super::capture_color_channel(&color, ctx, path),
         ElementEditValue::SizeMapped(values, scale) => {
-            numeric(ctx, &values, encode_size_scale(&scale))
+            numeric(ctx, &values, encode_size_scale(&scale)?)
         }
         ElementEditValue::WidthMapped(values, scale) => {
-            numeric(ctx, &values, encode_width_scale(&scale))
+            numeric(ctx, &values, encode_width_scale(&scale)?)
         }
         ElementEditValue::Alpha(alpha) => opacity::capture(&alpha, ctx, name, path),
         _ => return Err(invalid(format!("{path}: unsupported mapped channel"))),

@@ -431,6 +431,25 @@ impl NumericValues {
         Ok(result)
     }
 
+    /// Replace validated finite coordinates after a producer transformation,
+    /// retaining the column's field key, source selection and slot identities.
+    pub(crate) fn measured_result(
+        &self,
+        values: impl Iterator<Item = f64>,
+        unit: &crate::units::Unit,
+    ) -> crate::Result<Self> {
+        let values = collect_source(values.map(Ok))?;
+        if values.len() != self.len() || self.has_nulls() {
+            return Err(Error::Render(
+                "measured result does not align with its input".into(),
+            ));
+        }
+        let mut result = self.clone();
+        result.values = values.into();
+        result.unit = Some(Arc::new(Measurement::Single(unit.clone())));
+        Ok(result)
+    }
+
     pub(crate) fn with_value_name(mut self, name: &str) -> Self {
         self.name = Arc::from(name);
         self.field_key = None;

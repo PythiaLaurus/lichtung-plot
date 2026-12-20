@@ -1,7 +1,8 @@
 use lichtung_plot_ndarray::{
     binding::{with_unit, ArraySource, ColumnProjection},
     data::{DataPayload, DataRole, RawKey},
-    units::Unit,
+    recipe::{BindingInfo, BindingRequirement, BindingSelector, Bindings, RecipeFigure},
+    units::{Equivalency, Quantity, Unit},
     Line, Matrix,
 };
 use ndarray::{array, s};
@@ -102,6 +103,44 @@ fn wide_order_and_independent_matrix_units_follow_original_keys(
         b.iter().collect::<Vec<_>>()
     );
     plot.render()?;
+    let recipe = plot.get_recipe()?;
+    let next = array![[0., -1., 10., 1.], [1., -1., 20., 2.]];
+    let expected = [BindingSelector::index(3), BindingSelector::index(2)];
+
+    let mut memory = Bindings::new();
+    for entry in recipe.bindings() {
+        memory = memory.bind(entry.name(), next.view())?.column_units(
+            entry.name(),
+            [
+                (BindingSelector::index(0), "s"),
+                (BindingSelector::index(2), "mm"),
+                (BindingSelector::index(3), "cm"),
+            ],
+        )?;
+    }
+    let observed = recipe
+        .bindings()
+        .iter()
+        .flat_map(BindingInfo::requirements)
+        .flat_map(BindingRequirement::observed_column_units)
+        .collect::<Vec<_>>();
+    assert_eq!(observed.len(), 2);
+    for (i, (selector, unit)) in observed.into_iter().enumerate() {
+        assert_eq!(selector, &expected[i]);
+        assert_eq!(unit.expression(), ["mm", "cm"][i]);
+    }
+    let RecipeFigure::Line(rebuilt) = recipe.build_with(&memory)? else {
+        panic!("line")
+    };
+    let rebound = rebuilt.data(DataRole::Y)?;
+    let DataPayload::Variables(columns) = rebound.value() else {
+        panic!("wide selection")
+    };
+    let first = &columns.get_at(0).unwrap().values;
+    assert_eq!(first.get_unit().unwrap().expression(), "cm");
+    assert_eq!(first.get(0), Some(Some(1.)));
+    rebuilt.render()?;
+
     let matrix = Matrix::from_data(projection()?.with_units([(3, "mm"), (2, "kg")])?, [3, 2])?;
     let data = matrix.data(DataRole::Variables)?;
     let DataPayload::Variables(vars) = data.value() else {
@@ -234,5 +273,66 @@ fn typed_si_storage_units_match_the_native_catalog() -> Result<(), Box<dyn std::
         Energy, si::energy::joule, "J";
         Power, si::power::watt, "W";
     }
+    Ok(())
+}
+
+#[test]
+fn spectral_windows_and_observed_units_survive_rebinding() -> Result<(), Box<dyn std::error::Error>>
+{
+    let relation = Equivalency::spectral();
+    let raw = array![[500., 600.], [600., 500.]];
+    let plot = Line::from_data(
+        raw.view(),
+        with_unit(0usize, "nm")?,
+        with_unit(1usize, "nm")?,
+    )?
+    .x_target_unit_with("Hz", relation)?
+    .x_limits(Quantity::new(400., "nm")?, Quantity::new(0.8, "µm")?)
+    .y_limits(Quantity::new(400., "nm")?, Quantity::new(800., "nm")?)
+    .y_target_unit_with(Unit::parse("Hz")?, relation)?;
+    assert_eq!(plot.get_x_equivalency(), Some(relation));
+    assert_eq!(plot.get_y_equivalency(), Some(relation));
+    assert_eq!(
+        plot.get_x_physical_limits().unwrap()[1]
+            .1
+            .unwrap()
+            .expression(),
+        "µm"
+    );
+    let recipe = plot.get_recipe()?;
+    let [binding] = recipe.bindings() else {
+        panic!("one source")
+    };
+    assert!(binding
+        .requirements()
+        .iter()
+        .any(|r| r.observed_unit().is_some_and(|u| u.expression() == "nm")));
+    let next = array![[0.6, 0.5], [0.5, 0.6]];
+    let supply = |unit| {
+        Bindings::new()
+            .bind(binding.name(), next.slice(s![..;-1,..]))?
+            .column_units(
+                binding.name(),
+                [
+                    (BindingSelector::index(1), unit),
+                    (BindingSelector::index(0), "µm"),
+                ],
+            )
+    };
+    assert!(recipe.build_with(&supply("kg")?).is_err());
+    let RecipeFigure::Line(rebuilt) = recipe.build_with(&supply("µm")?)? else {
+        panic!("line")
+    };
+    assert_eq!(rebuilt.get_x_equivalency(), Some(relation));
+    assert_eq!(rebuilt.get_y_equivalency(), Some(relation));
+    assert_eq!(
+        rebuilt.data(DataRole::Y)?.numeric()?.get(0),
+        Some(Some(0.6))
+    );
+    assert_eq!(rebuilt.get_y_unit_declaration(), Some("µm"));
+    rebuilt.render()?;
+    let reset = plot.x_target_unit("nm")?.clear_y_target_unit()?;
+    assert_eq!(reset.get_x_equivalency(), None);
+    assert_eq!(reset.get_y_equivalency(), None);
     Ok(())
 }

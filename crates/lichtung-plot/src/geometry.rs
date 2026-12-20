@@ -97,6 +97,7 @@ impl PartialEq for RaincloudGeometry {
 
 pub(crate) fn numeric_equal(left: &NumericValues, right: &NumericValues) -> bool {
     left.name() == right.name()
+        && left.get_unit() == right.get_unit()
         && left.len() == right.len()
         && (0..left.len()).all(|row| left.get(row) == right.get(row))
 }
