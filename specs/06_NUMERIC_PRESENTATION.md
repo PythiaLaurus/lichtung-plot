@@ -514,14 +514,16 @@ For a complete current-domain automatic axis source whose operands are all
 Binary64, choose one common decimal grid quantum from the whole group instead of
 from each value's magnitude. Let the step be the least positive adjacent
 difference of the distinct positions. Select the largest power of ten `10^q`
-for which both the step and every nonzero position align to an integer multiple
-within the binary64 representation tolerance of the group magnitude; require the
-decimal coefficient magnitude to be at most 1e12 and at most 20 fractional
-digits. This binds the
-common precision to the actual grid step and prevents binary rounding noise from
-appearing as extra decimal tails. If no such quantum exists (for example a
-nondecimal fixed step, a singleton, a symbolic power/geometric source, or an
-unrepresentable precision), keep the existing per-value omitted profile/retry.
+for which the step aligns within the group magnitude's binary64 representation
+tolerance and each nonzero position aligns to a nonzero integer multiple using
+tolerance based on that position's own magnitude; both tolerances are at most
+`1e-5` of the quantum, the step coefficient is bounded by `1e12`, and the
+result uses at most 20 fractional digits. This keeps true nonzero grid positions
+from rounding to zero, including nonuniform explicit positions, and prevents
+binary rounding noise from exposing extra decimal tails. If no such quantum
+exists (for example a nondecimal step, a singleton, a symbolic power/geometric
+source, or an unrepresentable precision), keep the existing per-value omitted
+profile/retry.
 
 Choose one branch from the group's maximum `abs(v)`, normalizing signed zero to
 `0`, and format every member with that branch:
@@ -529,18 +531,24 @@ Choose one branch from the group's maximum `abs(v)`, normalizing signed zero to
 | Group max abs, in order | Conversion / trim |
 | --- | --- |
 | >=1e12 or <0.01 | Scientific fractional `max(2, max_decade-q)` (at most 20), keep mantissa zeros; zero is `0` |
-| >=1000000 | Binary64 v/1000000.0, then exact conversion to Fixed Fractional(`max(0,6-q)`, at most 20); trim and append M |
-| >=10000 | Binary64 v/1000.0, then exact conversion to Fixed Fractional(`max(0,3-q)`, at most 20); trim and append k |
+| >=1000000 | Exact decimal scale by `10^-6` in one quantization, Fixed Fractional(`max(0,6-q)`, at most 20); trim and append M |
+| >=10000 | Exact decimal scale by `10^-3` in one quantization, Fixed Fractional(`max(0,3-q)`, at most 20); trim and append k |
 | Otherwise | Fixed Fractional(`max(0,-q)`, at most 20); trim |
 
-The whole group shares one notation, suffix and precision, including across 1,
-zero, negative signs, affine offsets, unit conversion results, compact k/M
-thresholds and scientific magnitude thresholds. Equidistant grid positions
+Compact M/k scaling uses the exact decimal shift (`decimal_scale`), never a
+binary64 division that could merge nearby representable positions before
+rounding. The whole group shares one notation, suffix and precision, including
+across 1, zero, negative signs, affine offsets, unit conversion results, compact
+k/M thresholds and scientific magnitude thresholds. Equidistant grid positions
 therefore stay equally spaced on screen and do not manufacture a false step.
 For example step 0.25 from 1 through 2 renders `1, 1.25, 1.5, 1.75, 2`;
 a compact k grid renders `12k, 12.25k, 12.5k`; crossing the M threshold
-renders `0.9M, 1M`. An explicit NumericFormat (including rounding, precision,
-locale and affixes) bypasses this omitted profile unchanged.
+renders `0.9M, 1M`. Nearby representable positions whose compact-scaled values
+would merge under a binary64 quotient fall back to the per-value omitted retry,
+which retains exact decimal rounding and increases scientific precision until
+all distinct positions remain distinct. Major, minor and fallback omitted tick
+paths share this grid/retry selection. An explicit NumericFormat (including
+rounding, precision, locale and affixes) bypasses this omitted profile unchanged.
 
 #### Automatic Magnitude Grammar
 

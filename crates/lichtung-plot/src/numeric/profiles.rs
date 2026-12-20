@@ -1,5 +1,6 @@
-//! Prescribed omitted-policy grammars of the one decimal engine. Compact
-//! operands retain their historical rounded binary64 division before conversion.
+//! Prescribed omitted-policy grammars of the one decimal engine. The legacy
+//! compact magnitude profile retains its historical rounded binary64 division;
+//! the automatic grid profile uses exact decimal_scale compaction.
 
 use super::decimal::{
     format_finite, NegativeZero, NumericNotation, ResolvedFormat, ResolvedPrecision, TrailingZeros,
@@ -8,29 +9,47 @@ use super::decimal::{
 use crate::{data::ExactInteger, Error, Result};
 
 const MAX_GRID_COEFFICIENT: f64 = 1.0e12;
+const GRID_TOLERANCE_FRACTION: f64 = 1.0e-5;
 
 /// Format a complete automatic axis source from one common step-aligned grid
-/// profile. Symbolic operands and single-position sets return None so the
-/// caller retains the per-value omitted profiles.
+/// profile, or the legacy per-value omitted retry for symbolic sources and
+/// positions that cannot share a clean decimal grid.
 pub(crate) fn format_automatic_operands(
     operands: &[super::operand::Operand],
+    integral: bool,
 ) -> Result<Option<(Vec<String>, u8)>> {
     let mut values = Vec::new();
     crate::data::source::reserve_source(&mut values, operands.len())?;
     for operand in operands {
-        match operand {
-            super::operand::Operand::Binary64(bits) => values.push(f64::from_bits(*bits)),
-            _ => return Ok(None),
+        if let super::operand::Operand::Binary64(bits) = operand {
+            values.push(f64::from_bits(*bits));
+        } else {
+            let mut formatter = super::power::certified::PowerFormatter::default();
+            for precision in std::iter::once(0).chain(2..=17) {
+                let labels = crate::data::source::collect_source(
+                    operands
+                        .iter()
+                        .map(|value| format_operand(value, integral, precision, &mut formatter)),
+                )?;
+                let mut order = crate::data::source::collect_source((0..labels.len()).map(Ok))?;
+                if super::set::labels_distinguish(operands, &labels, &mut order)? {
+                    return Ok(Some((
+                        labels,
+                        u8::try_from(precision).expect("bounded precision"),
+                    )));
+                }
+            }
+            return Ok(None);
         }
     }
-    automatic_grid(&values)
+    automatic_binary64(&values)
 }
 
 /// Format a complete automatic axis value slice with the step-aligned grid
 /// profile, falling back to the historical magnitude profile when no common
 /// decimal grid applies.
 pub(crate) fn format_automatic_values(values: &[f64]) -> Result<Vec<String>> {
-    if let Some((labels, _)) = automatic_grid(values)? {
+    if let Some((labels, _)) = automatic_binary64(values)? {
         return Ok(labels);
     }
     let mut labels = Vec::new();
@@ -201,10 +220,6 @@ fn automatic(value: f64, scientific: Option<u8>, prefix: Option<&str>) -> Result
     format_finite(operand, &format)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one complete automatic grid selection and emission policy"
-)]
 fn automatic_grid(values: &[f64]) -> Result<Option<(Vec<String>, u8)>> {
     for &value in values {
         if !value.is_finite() {
@@ -241,71 +256,53 @@ fn automatic_grid(values: &[f64]) -> Result<Option<(Vec<String>, u8)>> {
     let Some(exponent) = grid_exponent(values, step, max_abs) else {
         return Ok(None);
     };
-    let (format, divisor, digits) = if !(0.01..1e12).contains(&max_abs) {
-        let max_decade = floor_log10(max_abs).ok_or_else(|| {
-            Error::Render("automatic numeric grid lost its decimal magnitude".into())
-        })?;
-        let required = (i64::from(max_decade) - i64::from(exponent)).max(2);
-        let Some(digits) = fractional_digits(required) else {
+    let (notation, decimal_scale, suffix, required) = if !(0.01..1e12).contains(&max_abs) {
+        let Some(max_decade) = floor_log10(max_abs) else {
             return Ok(None);
         };
         (
-            ResolvedFormat {
-                notation: NumericNotation::Scientific,
-                precision: ResolvedPrecision::Fractional(digits),
-                negative_zero: NegativeZero::Normalize,
-                ..ResolvedFormat::default()
-            },
+            NumericNotation::Scientific,
+            0,
             None,
-            digits,
+            (i64::from(max_decade) - i64::from(exponent)).max(2),
         )
     } else if max_abs >= 1_000_000.0 {
-        let required = (6_i64 - i64::from(exponent)).max(0);
-        let Some(digits) = fractional_digits(required) else {
-            return Ok(None);
-        };
         (
-            ResolvedFormat {
-                precision: ResolvedPrecision::Fractional(digits),
-                trailing_zeros: TrailingZeros::Trim,
-                negative_zero: NegativeZero::Normalize,
-                suffix: Some("M"),
-                ..ResolvedFormat::default()
-            },
-            Some(1_000_000.0),
-            digits,
+            NumericNotation::Decimal,
+            -6,
+            Some("M"),
+            (6_i64 - i64::from(exponent)).max(0),
         )
     } else if max_abs >= 10_000.0 {
-        let required = (3_i64 - i64::from(exponent)).max(0);
-        let Some(digits) = fractional_digits(required) else {
-            return Ok(None);
-        };
         (
-            ResolvedFormat {
-                precision: ResolvedPrecision::Fractional(digits),
-                trailing_zeros: TrailingZeros::Trim,
-                negative_zero: NegativeZero::Normalize,
-                suffix: Some("k"),
-                ..ResolvedFormat::default()
-            },
-            Some(1000.0),
-            digits,
+            NumericNotation::Decimal,
+            -3,
+            Some("k"),
+            (3_i64 - i64::from(exponent)).max(0),
         )
     } else {
-        let required = (-i64::from(exponent)).max(0);
-        let Some(digits) = fractional_digits(required) else {
-            return Ok(None);
-        };
         (
-            ResolvedFormat {
-                precision: ResolvedPrecision::Fractional(digits),
-                trailing_zeros: TrailingZeros::Trim,
-                negative_zero: NegativeZero::Normalize,
-                ..ResolvedFormat::default()
-            },
+            NumericNotation::Decimal,
+            0,
             None,
-            digits,
+            (-i64::from(exponent)).max(0),
         )
+    };
+    let Some(digits) = fractional_digits(required) else {
+        return Ok(None);
+    };
+    let format = ResolvedFormat {
+        notation,
+        precision: ResolvedPrecision::Fractional(digits),
+        decimal_scale,
+        suffix,
+        trailing_zeros: if notation == NumericNotation::Scientific {
+            TrailingZeros::Keep
+        } else {
+            TrailingZeros::Trim
+        },
+        negative_zero: NegativeZero::Normalize,
+        ..ResolvedFormat::default()
     };
     let mut labels = Vec::new();
     crate::data::source::reserve_source(&mut labels, values.len())?;
@@ -314,14 +311,36 @@ fn automatic_grid(values: &[f64]) -> Result<Option<(Vec<String>, u8)>> {
             labels.push(crate::data::source::copy_source_string("0")?);
             continue;
         }
-        let operand = divisor.map_or(value, |divisor| value / divisor);
-        if operand == 0.0 {
-            labels.push(crate::data::source::copy_source_string("0")?);
-            continue;
-        }
-        labels.push(format_finite(operand, &format)?);
+        labels.push(format_finite(value, &format)?);
     }
     Ok(Some((labels, digits)))
+}
+
+fn automatic_binary64(values: &[f64]) -> Result<Option<(Vec<String>, u8)>> {
+    if let Some(result) = automatic_grid(values)? {
+        return Ok(Some(result));
+    }
+    let operands = crate::data::source::collect_source(
+        values
+            .iter()
+            .map(|&value| Ok(super::operand::Operand::number(value, false))),
+    )?;
+    for precision in std::iter::once(0).chain(2..=17) {
+        let digits = (precision != 0).then(|| u8::try_from(precision).expect("bounded precision"));
+        let labels = crate::data::source::collect_source(
+            values
+                .iter()
+                .map(|&value| BuiltinProfile::Automatic(digits).format(value)),
+        )?;
+        let mut order = crate::data::source::collect_source((0..labels.len()).map(Ok))?;
+        if super::set::labels_distinguish(&operands, &labels, &mut order)? {
+            return Ok(Some((
+                labels,
+                u8::try_from(precision).expect("bounded precision"),
+            )));
+        }
+    }
+    Ok(None)
 }
 
 fn fractional_digits(digits: i64) -> Option<u8> {
@@ -345,14 +364,15 @@ fn grid_exponent(values: &[f64], step: f64, max_abs: f64) -> Option<i32> {
         let Some(quantum) = decimal_power(exponent) else {
             continue;
         };
-        let tolerance = (64.0 * f64::EPSILON * max_abs.max(step)).min(quantum * 0.1);
+        let limit = quantum * GRID_TOLERANCE_FRACTION;
+        let step_tolerance = (64.0 * f64::EPSILON * max_abs.max(step)).min(limit);
         let coefficient = step / quantum;
         let nearest = coefficient.round();
         if !nearest.is_finite() || !(1.0..=MAX_GRID_COEFFICIENT).contains(&nearest) {
             continue;
         }
         let residual = (step - nearest * quantum).abs();
-        if !residual.is_finite() || residual > tolerance {
+        if !residual.is_finite() || residual > step_tolerance {
             continue;
         }
         let aligned = values
@@ -360,10 +380,11 @@ fn grid_exponent(values: &[f64], step: f64, max_abs: f64) -> Option<i32> {
             .filter(|value| value.abs().to_bits() != 0)
             .all(|&value| {
                 let nearest = (value / quantum).round();
-                if !nearest.is_finite() {
+                if !nearest.is_finite() || nearest == 0.0 {
                     return false;
                 }
                 let restored = nearest * quantum;
+                let tolerance = (64.0 * f64::EPSILON * value.abs()).min(limit);
                 restored.is_finite() && (value - restored).abs() <= tolerance
             });
         if aligned {
@@ -409,7 +430,8 @@ mod tests {
                 .iter()
                 .map(|&value| super::super::operand::Operand::number(value, false))
                 .collect::<Vec<_>>();
-            if let Some((operand_labels, precision)) = format_automatic_operands(&operands).unwrap()
+            if let Some((operand_labels, precision)) =
+                format_automatic_operands(&operands, false).unwrap()
             {
                 assert_eq!(operand_labels, labels);
                 assert!(precision <= MAX_FRACTIONAL_DIGITS);
@@ -448,5 +470,22 @@ mod tests {
             &["0", "0.1", "0.2", "0.3", "0.4", "0.5"],
         );
         check(&[0., 1. / 3., 2. / 3., 1.], &["0", "0.33", "0.67", "1"]);
+        check(
+            &[1e-12, 1., 2., 1e6],
+            &["0.000000000000000001M", "0.000001M", "0.000002M", "1M"],
+        );
+        check(&[1e-14, 1., 2.], &["1.00e-14", "1", "2"]);
+        check(
+            &[1_000_000., 1_000_000. + 1e-10, 1_000_000. + 2e-10],
+            &[
+                "1.0000000000000000e6",
+                "1.0000000000000001e6",
+                "1.0000000000000002e6",
+            ],
+        );
+        check(
+            &[1_000_000., 1_000_000.25, 1_000_000.5],
+            &["1M", "1.00000025M", "1.0000005M"],
+        );
     }
 }

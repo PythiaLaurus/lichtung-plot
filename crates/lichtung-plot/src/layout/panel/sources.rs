@@ -887,53 +887,26 @@ impl NumericTickPlan {
         integral: bool,
         mut source: TickSource,
     ) -> Result<Option<Self>, Error> {
-        if let Some((labels, precision)) =
-            crate::numeric::profiles::format_automatic_operands(operands)?
-        {
-            let mut order = crate::data::source::collect_source((0..labels.len()).map(Ok))?;
-            if crate::numeric::set::labels_distinguish(operands, &labels, &mut order)? {
-                source.precision = Some(precision);
-                let ticks = Self::generated_ticks(positions, &labels)?;
-                let set = crate::numeric::set::FormattedSet {
-                    members: crate::data::source::collect_source(operands.iter().cloned().map(Ok))?,
-                    labels,
-                    precision,
-                    ..crate::numeric::set::FormattedSet::default()
-                };
-                return Ok(Some(Self {
-                    ticks,
-                    source,
-                    numeric: Some(crate::data::source::source_arc(set)?),
-                    unlabelled: None,
-                    temporal_context: None,
-                }));
-            }
-        }
-        let mut formatter = crate::numeric::power::certified::PowerFormatter::default();
-        for precision in std::iter::once(0).chain(2..=17) {
-            let labels = crate::data::source::collect_source(operands.iter().map(|value| {
-                crate::numeric::profiles::format_operand(value, integral, precision, &mut formatter)
-            }))?;
-            let mut order = crate::data::source::collect_source((0..labels.len()).map(Ok))?;
-            if crate::numeric::set::labels_distinguish(operands, &labels, &mut order)? {
-                source.precision = Some(u8::try_from(precision).expect("bounded precision"));
-                let ticks = Self::generated_ticks(positions, &labels)?;
-                let set = crate::numeric::set::FormattedSet {
-                    members: crate::data::source::collect_source(operands.iter().cloned().map(Ok))?,
-                    labels,
-                    precision: source.precision.expect("selected precision"),
-                    ..crate::numeric::set::FormattedSet::default()
-                };
-                return Ok(Some(Self {
-                    ticks,
-                    source,
-                    numeric: Some(crate::data::source::source_arc(set)?),
-                    unlabelled: None,
-                    temporal_context: None,
-                }));
-            }
-        }
-        Ok(None)
+        let Some((labels, precision)) =
+            crate::numeric::profiles::format_automatic_operands(operands, integral)?
+        else {
+            return Ok(None);
+        };
+        source.precision = Some(precision);
+        let ticks = Self::generated_ticks(positions, &labels)?;
+        let set = crate::numeric::set::FormattedSet {
+            members: crate::data::source::collect_source(operands.iter().cloned().map(Ok))?,
+            labels,
+            precision,
+            ..crate::numeric::set::FormattedSet::default()
+        };
+        Ok(Some(Self {
+            ticks,
+            source,
+            numeric: Some(crate::data::source::source_arc(set)?),
+            unlabelled: None,
+            temporal_context: None,
+        }))
     }
     fn formatted(
         positions: &[f64],
