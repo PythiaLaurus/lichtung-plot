@@ -148,9 +148,23 @@ frames.archive("river.zip", format="png", scale=1)
 开始播放后会无限循环（`loop_count=0`）。若需要 MP4 视频，可用
 `frames.mp4("river.mp4", codec="h264", fps=20)`，播放次数由播放器控制。
 
-`Frames` 以整数纳秒记录时长。Python 中的 `1/30` 秒会舍入到 33,333,333 纳秒，
-约分后的分母超过 65,535，导出 APNG 时会报错。`0.04` 秒（1/25 秒）则可精确
-保存。视频的 `fps` 只接受整数，无法指定 30000/1001 帧/秒。
+要精确指定 1/30 秒或分数帧率，用整数构造 `Fraction`。Python 浮点数
+`1 / 30` 仍会舍入到 33,333,333 纳秒，APNG 无法精确保存这个值。
+
+```python
+from fractions import Fraction
+
+short = Frames([(jan, Fraction(1, 30)), (feb, Fraction(1, 30))])
+assert short.frame(0).duration_fraction == Fraction(1, 30)
+short.apng("short.apng")
+short.mp4("short.mp4", fps=Fraction(30000, 1001))
+```
+
+这两帧的时长不是整数纳秒，读取 `duration_ns` 会抛出 `DataError`。配方中写
+`duration = "1/30s"`，视频需要重采样时加上 `fps = "30000/1001"`。
+MP4、MOV 和 AVIF 可以精确记录这些时间间隔。WebM 和 MKV 默认要求整数毫秒；
+显式指定 `fps` 后，每个采样边界分别舍入到最近的毫秒。GIF 要求整厘秒，
+WebP 要求整毫秒。
 
 若同事需要逐张查看或复用图片，可交付 ZIP 图包，每帧对应一张 PNG。
 按 `manifest.json` 中 `items` 的顺序读取文件名和每帧的 `duration_seconds`，

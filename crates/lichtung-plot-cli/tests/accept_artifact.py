@@ -155,6 +155,13 @@ animation="profiles.mp4"
         table = movie.index(b"stts")
         assert struct.unpack_from(">I", movie, table + 8) == (2,)
         assert struct.unpack_from(">IIII", movie, table + 12) == (1, 4, 1, 7)
+        fractional = profiles.read_text(encoding="utf-8").replace("0.20s", "1/30s").replace("0.35s", "1/30s")
+        profiles.write_text(fractional + 'animation_options={fps="30000/1001"}\n', encoding="utf-8")
+        assert not invoke("check", "inputs/profiles.toml")
+        assert not invoke("run", "inputs/profiles.toml")
+        exact = (sources / "profiles.mp4").read_bytes()
+        assert struct.unpack_from(">I", exact, exact.index(b"mdhd") + 16) == (30000,)
+        assert struct.unpack_from(">III", exact, exact.index(b"stts") + 8) == (1, 2, 1001)
         data.unlink()
         error = invoke("check", "inputs/figure.toml", succeeds=False)
         assert b"observations.csv" in error and b"plot.input.xy.x" in error

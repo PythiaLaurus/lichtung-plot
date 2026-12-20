@@ -3,6 +3,7 @@ from builtins import tuple as _tuple
 from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
 from datetime import date as _date, datetime, time as _time, timedelta
 from decimal import Decimal
+from fractions import Fraction
 from os import PathLike
 from pathlib import Path
 from typing import ClassVar, ContextManager, Generic, Literal, NoReturn, Protocol, SupportsIndex, TypeAlias, TypeVar, final, overload
@@ -3668,7 +3669,7 @@ class Recipe:
         self, *, action: Literal["animation"], output: _Path,
         device: Literal["mp4"] | None = None,
         codec: Literal["h264"] = "h264", matte: OpaqueColor | Color | None = None,
-        fps: int | None = None, sizing: Literal["source"] | None = None, dpi: float | None = None,
+        fps: int | Fraction | None = None, sizing: Literal["source"] | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
     ) -> Recipe: ...
@@ -3677,7 +3678,7 @@ class Recipe:
         self, *, action: Literal["animation"], output: _Path,
         device: Literal["webm"] | None = None,
         codec: Literal["vp9"] = "vp9", crf: int | None = None, alpha: None = None,
-        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        matte: OpaqueColor | Color | None = None, fps: int | Fraction | None = None,
         sizing: Literal["source"] | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -3687,7 +3688,7 @@ class Recipe:
         self, *, action: Literal["animation"], output: _Path,
         device: Literal["webm"] | None = None,
         codec: Literal["vp9"] = "vp9", crf: int | None = None, alpha: Literal["preserve"],
-        matte: None = None, fps: int | None = None, sizing: Literal["source"] | None = None,
+        matte: None = None, fps: int | Fraction | None = None, sizing: Literal["source"] | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False,
@@ -3697,7 +3698,7 @@ class Recipe:
         self, *, action: Literal["animation"], output: _Path,
         device: Literal["mkv"] | None = None,
         codec: Literal["ffv1"] = "ffv1", pixel_format: Literal["bgra8"] = "bgra8",
-        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        matte: OpaqueColor | Color | None = None, fps: int | Fraction | None = None,
         sizing: Literal["source"] | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -3708,7 +3709,7 @@ class Recipe:
         device: Literal["mov"] | None = None,
         codec: Literal["prores"] = "prores",
         profile: Literal["prores_422_hq", "prores_4444"] = "prores_422_hq", alpha: None = None,
-        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        matte: OpaqueColor | Color | None = None, fps: int | Fraction | None = None,
         sizing: Literal["source"] | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -3718,7 +3719,7 @@ class Recipe:
         self, *, action: Literal["animation"], output: _Path,
         device: Literal["mov"] | None = None,
         codec: Literal["prores"] = "prores", profile: Literal["prores_4444"],
-        alpha: Literal["preserve"], matte: None = None, fps: int | None = None,
+        alpha: Literal["preserve"], matte: None = None, fps: int | Fraction | None = None,
         sizing: Literal["source"] | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -8931,7 +8932,7 @@ class PageSnapshot:
 
 _FrameFigure = _Plot | _Canvas | _Faceted
 _FrameSource = _FrameFigure | Output | Composite | PageSnapshot
-_FrameDuration = int | float | Duration
+_FrameDuration = int | float | Fraction | Duration
 
 @final
 class TimedOutput:
@@ -8944,6 +8945,8 @@ class TimedOutput:
     def duration(self) -> float: ...
     @property
     def duration_ns(self) -> int: ...
+    @property
+    def duration_fraction(self) -> Fraction: ...
 
 @final
 class ConfiguredFrame:
@@ -8956,6 +8959,8 @@ class ConfiguredFrame:
     def duration(self) -> float: ...
     @property
     def duration_ns(self) -> int: ...
+    @property
+    def duration_fraction(self) -> Fraction: ...
 
 @final
 class Frames:
@@ -9047,7 +9052,7 @@ class Frames:
     def mp4(
         self, path: _Path, *,
         codec: Literal["h264"] = "h264", matte: OpaqueColor | Color | None = None,
-        fps: int | None = None, sizing: Literal["source"] | None = None, dpi: float | None = None,
+        fps: int | Fraction | None = None, sizing: Literal["source"] | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -9056,7 +9061,7 @@ class Frames:
     def webm(
         self, path: _Path, *,
         codec: Literal["vp9"] = "vp9", crf: int | None = None, alpha: None = None,
-        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        matte: OpaqueColor | Color | None = None, fps: int | Fraction | None = None,
         sizing: Literal["source"] | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -9066,7 +9071,7 @@ class Frames:
     def webm(
         self, path: _Path, *,
         codec: Literal["vp9"] = "vp9", crf: int | None = None, alpha: Literal["preserve"],
-        matte: None = None, fps: int | None = None, sizing: Literal["source"] | None = None,
+        matte: None = None, fps: int | Fraction | None = None, sizing: Literal["source"] | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
@@ -9074,7 +9079,7 @@ class Frames:
     def mkv(
         self, path: _Path, *,
         codec: Literal["ffv1"] = "ffv1", pixel_format: Literal["bgra8"] = "bgra8",
-        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        matte: OpaqueColor | Color | None = None, fps: int | Fraction | None = None,
         sizing: Literal["source"] | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -9085,7 +9090,7 @@ class Frames:
         self, path: _Path, *,
         codec: Literal["prores"] = "prores",
         profile: Literal["prores_422_hq", "prores_4444"] = "prores_422_hq", alpha: None = None,
-        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        matte: OpaqueColor | Color | None = None, fps: int | Fraction | None = None,
         sizing: Literal["source"] | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -9095,7 +9100,7 @@ class Frames:
     def mov(
         self, path: _Path, *,
         codec: Literal["prores"] = "prores", profile: Literal["prores_4444"],
-        alpha: Literal["preserve"], matte: None = None, fps: int | None = None,
+        alpha: Literal["preserve"], matte: None = None, fps: int | Fraction | None = None,
         sizing: Literal["source"] | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -9375,7 +9380,7 @@ class Frames:
     def encode(
         self, format: Literal["mp4"], *,
         codec: Literal["h264"] = "h264", matte: OpaqueColor | Color | None = None,
-        fps: int | None = None, sizing: Literal["source"] | None = None, dpi: float | None = None,
+        fps: int | Fraction | None = None, sizing: Literal["source"] | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -9384,7 +9389,7 @@ class Frames:
     def encode(
         self, format: Literal["webm"], *,
         codec: Literal["vp9"] = "vp9", crf: int | None = None, alpha: None = None,
-        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        matte: OpaqueColor | Color | None = None, fps: int | Fraction | None = None,
         sizing: Literal["source"] | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -9394,7 +9399,7 @@ class Frames:
     def encode(
         self, format: Literal["webm"], *,
         codec: Literal["vp9"] = "vp9", crf: int | None = None, alpha: Literal["preserve"],
-        matte: None = None, fps: int | None = None, sizing: Literal["source"] | None = None,
+        matte: None = None, fps: int | Fraction | None = None, sizing: Literal["source"] | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
@@ -9403,7 +9408,7 @@ class Frames:
     def encode(
         self, format: Literal["mkv"], *,
         codec: Literal["ffv1"] = "ffv1", pixel_format: Literal["bgra8"] = "bgra8",
-        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        matte: OpaqueColor | Color | None = None, fps: int | Fraction | None = None,
         sizing: Literal["source"] | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -9414,7 +9419,7 @@ class Frames:
         self, format: Literal["mov"], *,
         codec: Literal["prores"] = "prores",
         profile: Literal["prores_422_hq", "prores_4444"] = "prores_422_hq", alpha: None = None,
-        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        matte: OpaqueColor | Color | None = None, fps: int | Fraction | None = None,
         sizing: Literal["source"] | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -9424,7 +9429,7 @@ class Frames:
     def encode(
         self, format: Literal["mov"], *,
         codec: Literal["prores"] = "prores", profile: Literal["prores_4444"],
-        alpha: Literal["preserve"], matte: None = None, fps: int | None = None,
+        alpha: Literal["preserve"], matte: None = None, fps: int | Fraction | None = None,
         sizing: Literal["source"] | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -9707,7 +9712,7 @@ class Frames:
     def write_to(
         self, writer: BinaryWriter, format: Literal["mp4"], *,
         codec: Literal["h264"] = "h264", matte: OpaqueColor | Color | None = None,
-        fps: int | None = None, sizing: Literal["source"] | None = None, dpi: float | None = None,
+        fps: int | Fraction | None = None, sizing: Literal["source"] | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -9716,7 +9721,7 @@ class Frames:
     def write_to(
         self, writer: BinaryWriter, format: Literal["webm"], *,
         codec: Literal["vp9"] = "vp9", crf: int | None = None, alpha: None = None,
-        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        matte: OpaqueColor | Color | None = None, fps: int | Fraction | None = None,
         sizing: Literal["source"] | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -9726,7 +9731,7 @@ class Frames:
     def write_to(
         self, writer: BinaryWriter, format: Literal["webm"], *,
         codec: Literal["vp9"] = "vp9", crf: int | None = None, alpha: Literal["preserve"],
-        matte: None = None, fps: int | None = None, sizing: Literal["source"] | None = None,
+        matte: None = None, fps: int | Fraction | None = None, sizing: Literal["source"] | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
@@ -9735,7 +9740,7 @@ class Frames:
     def write_to(
         self, writer: BinaryWriter, format: Literal["mkv"], *,
         codec: Literal["ffv1"] = "ffv1", pixel_format: Literal["bgra8"] = "bgra8",
-        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        matte: OpaqueColor | Color | None = None, fps: int | Fraction | None = None,
         sizing: Literal["source"] | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -9746,7 +9751,7 @@ class Frames:
         self, writer: BinaryWriter, format: Literal["mov"], *,
         codec: Literal["prores"] = "prores",
         profile: Literal["prores_422_hq", "prores_4444"] = "prores_422_hq", alpha: None = None,
-        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        matte: OpaqueColor | Color | None = None, fps: int | Fraction | None = None,
         sizing: Literal["source"] | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -9756,7 +9761,7 @@ class Frames:
     def write_to(
         self, writer: BinaryWriter, format: Literal["mov"], *,
         codec: Literal["prores"] = "prores", profile: Literal["prores_4444"],
-        alpha: Literal["preserve"], matte: None = None, fps: int | None = None,
+        alpha: Literal["preserve"], matte: None = None, fps: int | Fraction | None = None,
         sizing: Literal["source"] | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -10039,7 +10044,7 @@ class Frames:
     def save_with(
         self, path: _Path, format: Literal["mp4"], *,
         codec: Literal["h264"] = "h264", matte: OpaqueColor | Color | None = None,
-        fps: int | None = None, sizing: Literal["source"] | None = None, dpi: float | None = None,
+        fps: int | Fraction | None = None, sizing: Literal["source"] | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -10048,7 +10053,7 @@ class Frames:
     def save_with(
         self, path: _Path, format: Literal["webm"], *,
         codec: Literal["vp9"] = "vp9", crf: int | None = None, alpha: None = None,
-        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        matte: OpaqueColor | Color | None = None, fps: int | Fraction | None = None,
         sizing: Literal["source"] | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -10058,7 +10063,7 @@ class Frames:
     def save_with(
         self, path: _Path, format: Literal["webm"], *,
         codec: Literal["vp9"] = "vp9", crf: int | None = None, alpha: Literal["preserve"],
-        matte: None = None, fps: int | None = None, sizing: Literal["source"] | None = None,
+        matte: None = None, fps: int | Fraction | None = None, sizing: Literal["source"] | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
@@ -10067,7 +10072,7 @@ class Frames:
     def save_with(
         self, path: _Path, format: Literal["mkv"], *,
         codec: Literal["ffv1"] = "ffv1", pixel_format: Literal["bgra8"] = "bgra8",
-        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        matte: OpaqueColor | Color | None = None, fps: int | Fraction | None = None,
         sizing: Literal["source"] | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -10078,7 +10083,7 @@ class Frames:
         self, path: _Path, format: Literal["mov"], *,
         codec: Literal["prores"] = "prores",
         profile: Literal["prores_422_hq", "prores_4444"] = "prores_422_hq", alpha: None = None,
-        matte: OpaqueColor | Color | None = None, fps: int | None = None,
+        matte: OpaqueColor | Color | None = None, fps: int | Fraction | None = None,
         sizing: Literal["source"] | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
@@ -10088,7 +10093,7 @@ class Frames:
     def save_with(
         self, path: _Path, format: Literal["mov"], *,
         codec: Literal["prores"] = "prores", profile: Literal["prores_4444"],
-        alpha: Literal["preserve"], matte: None = None, fps: int | None = None,
+        alpha: Literal["preserve"], matte: None = None, fps: int | Fraction | None = None,
         sizing: Literal["source"] | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,

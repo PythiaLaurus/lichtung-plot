@@ -1501,6 +1501,24 @@ Integers and floats denote seconds; floats round to nanoseconds. Use `Duration` 
 integer number of nanoseconds. A time that rounds to zero fails. Here the
 picture cuts directly to February at 0.2 s and stays there for 0.35 s.
 
+For exact rational seconds, pass `fractions.Fraction` to either `Frames`
+or `TimedOutput`. Configured and frozen frames both expose the exact
+`duration_fraction` and a floating-point `duration`. Reading `duration_ns`
+raises `DataError` if the hold includes a fractional nanosecond.
+
+```python
+from fractions import Fraction
+
+clip = Frames([(jan, Fraction(1, 30)), (feb, Fraction(1, 30))])
+assert clip.render()[0].duration_fraction == Fraction(1, 30)
+clip.apng("clip.apng")
+clip.mp4("clip.mp4", fps=Fraction(30000, 1001))
+```
+
+Use `Fraction(1, 30)` directly. The float `1 / 30` rounds to a hold that
+APNG cannot represent. In TOML the corresponding settings are
+`duration = "1/30s"` and `fps = "30000/1001"` for video.
+
 `Frames` captures each configuration at insertion. The defaults,
 `.domains("shared")` and `.layout("fixed")`, pool corresponding automatic
 axis ranges and align plotting areas, allowing room for labels across the
@@ -1571,7 +1589,9 @@ opaque format encounters transparency, supply an opaque `matte` such as
 
 Without `fps`, WebM and MKV require whole milliseconds; MP4 and MOV choose
 a time scale for the supplied durations. Setting `fps` samples the timeline
-at a fixed rate. At 20 fps the example yields four January frames and seven
+at an integer or `Fraction` rate. MP4 and MOV keep the exact cadence;
+WebM and MKV round absolute sample boundaries to milliseconds. At 20 fps
+the example yields four January frames and seven
 February frames. A shorter hold can fall between sample times. Set repeat
 behavior in the video player; a video file export rejects `loop_count`.
 

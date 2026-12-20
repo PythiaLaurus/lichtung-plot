@@ -1,5 +1,5 @@
 //! Inspect the actual containers emitted through the Rust device boundary.
-use super::{avif, ffi, Mode, Timing};
+use super::{avif, ffi, FrameDuration, Mode, Timing};
 use crate::{
     operation::{CancelToken, OperationOptions},
     output::{
@@ -310,7 +310,8 @@ fn samples() -> PixelBuffer {
 fn timed_avif_uses_real_color_and_alpha_tracks_and_exact_durations() -> Result<()> {
     let format = Format::from(AvifOptions::default().lossless(true));
     let frames = [samples(), samples()];
-    let durations = [Duration::from_millis(200), Duration::from_millis(350)];
+    let durations =
+        [Duration::from_millis(200), Duration::from_millis(350)].map(FrameDuration::from);
     for (loop_count, total) in [(1, 550), (3, 1650), (0, u64::MAX)] {
         let bytes = avif(
             &frames,
@@ -340,11 +341,19 @@ fn timed_avif_uses_real_color_and_alpha_tracks_and_exact_durations() -> Result<(
             assert_eq!(times, [2, 1, 200, 1, 350]);
         }
     }
+    let exact = Timing::new(
+        &[
+            FrameDuration::from_ratio(1, 30)?,
+            FrameDuration::from_ratio(1001, 30000)?,
+        ],
+        1,
+    )?;
+    assert_eq!((exact.timescale, exact.ticks), (30000, vec![1000, 1001]));
     let one = avif(
         &frames[..1],
         &format,
         Mode::Timed {
-            durations: &[Duration::from_nanos(1)],
+            durations: &[Duration::from_nanos(1).into()],
             loop_count: 1,
         },
     )?;
@@ -352,10 +361,17 @@ fn timed_avif_uses_real_color_and_alpha_tracks_and_exact_durations() -> Result<(
         word(&payload(payload(&one, *b"moov"), *b"mvhd")[20..]),
         1_000_000_000
     );
-    assert!(Timing::new(&[Duration::from_nanos(1), Duration::from_secs(5)], 1).is_err());
-    assert!(Timing::new(&[Duration::ZERO], 1).is_err());
+    assert!(Timing::new(
+        &[
+            Duration::from_nanos(1).into(),
+            Duration::from_secs(5).into()
+        ],
+        1
+    )
+    .is_err());
+    assert!(Timing::new(&[FrameDuration::ZERO], 1).is_err());
     assert!(Timing::new(&durations, u32::MAX).is_err());
-    let long = Timing::new(&[Duration::from_secs(4_000_000); 3], 2_000_000_000)?;
+    let long = Timing::new(&[Duration::from_secs(4_000_000).into(); 3], 2_000_000_000)?;
     assert_eq!(long.timescale, 1);
     assert_eq!(long.ticks, [4_000_000; 3]);
     Ok(())

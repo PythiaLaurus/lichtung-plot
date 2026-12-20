@@ -47,7 +47,7 @@ def box(data, kind):
     return matches[0]
 
 
-def timeline(data, codec, resampled=False):
+def timeline(data, codec, expected=DELAYS):
     avif = codec == b"av01"
     brand = {b"av01": b"avis", b"avc1": b"isom"}.get(codec, b"qt  ")
     assert box(data, b"ftyp")[:4] == brand and box(data, b"mdat")
@@ -66,14 +66,14 @@ def timeline(data, codec, resampled=False):
         if codec == b"ap4h":
             assert unpack_from(">H", entry, 74) == (32,)  # includes alpha
         runs = list(iter_unpack(">II", box(table, b"stts")[8:]))
-        assert sum(n for n, _ in runs) == (11 if resampled else 2)
+        assert sum(n for n, _ in runs) == len(expected)
         delays = [Fraction(ticks, hz) for n, ticks in runs for _ in range(n)]
-        assert delays == ([Fraction(1, 20)] * 11 if resampled else DELAYS)
+        assert delays == expected
     assert sorted(handlers) == ([b"auxv", b"pict"] if avif else [b"vide"])
     if avif:
         h = box(movie, b"mvhd")
         hz, total = unpack_from(">IQ" if h[0] else ">II", h, 20 if h[0] else 12)
-        assert Fraction(total, hz) == 3 * sum(DELAYS)
+        assert Fraction(total, hz) == 3 * sum(expected)
 
 
 def matroska(data, webm, alpha=False):
@@ -228,7 +228,7 @@ def players(emit, frames, expected):
     for mode in ("frames", "webm", "mp4"):
         opts = dict(playback="frames") if mode == "frames" else dict(playback="video", video=mode)
         html = emit(frames, mode + ".html", loop_count=3, scale=1, **opts)
-        assert b'data-loops="3"' in html and b'data-ends-ns="200000000 550000000"' in html
+        assert b'data-loops="3"' in html and b'data-ends-seconds="1/5 11/20"' in html
         mime = b"image/png" if mode == "frames" else b"video/" + mode.encode()
         sources = re.findall(rb'\bsrc="([^"]+)"', html)
         assert sources and all(s.startswith(b"data:" + mime + b";base64,") for s in sources)
@@ -288,7 +288,7 @@ def publication(emit, lp):
     archive(emit(pages, "pages.zip", image="png", scale=1), expected, False)
     archive(emit(frames, "frames.zip", image="png", scale=1), expected, True)
     animations(emit, frames)
-    timeline(emit(frames, "video.mp4", fps=20), b"avc1", resampled=True)
+    timeline(emit(frames, "video.mp4", fps=20), b"avc1", [Fraction(1, 20)] * 11)
     matroska(emit(frames, "video.webm"), True)
     matroska(emit(frames, "alpha.webm", transparent=True, alpha="preserve"), True, True)
     opaque = emit(frames, "video.mkv", pixel_format="bgra8")
@@ -299,6 +299,16 @@ def publication(emit, lp):
     timeline(emit(frames, "video.mov", profile="prores_422_hq"), b"apch")
     timeline(emit(frames, "alpha.mov", profile="prores_4444", transparent=True, alpha="preserve"), b"ap4h")
     players(emit, frames, expected)
+
+    rate = Fraction(30000, 1001)
+    holds = [Fraction(1, 30), 1 / rate]
+    exact = Frames(zip((a, b), holds))
+    data = emit(exact, "rational.apng")
+    assert [Fraction(*unpack_from(">HH", data, m.end() + 20))
+            for m in re.finditer(b"fcTL", data)] == holds
+    timeline(emit(exact, "rational.avif", transparent=True, loop_count=3, speed=10), b"av01", holds)
+    for device, codec in (("mp4", b"avc1"), ("mov", b"apch")):
+        timeline(emit(exact, "rational." + device, fps=rate), codec, [1 / rate] * 2)
 
 
 def main():

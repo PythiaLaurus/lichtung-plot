@@ -1,5 +1,6 @@
 //! Publication occurrences and their independent dependency closures.
-use std::{collections::HashSet, path::Path, time::Duration};
+use crate::animation::FrameDuration;
+use std::{collections::HashSet, path::Path};
 
 use serde_json::json;
 use toml_edit::{Array, InlineTable, Item, Value};
@@ -39,7 +40,7 @@ fn items_schema(ctx: &mut Schema, timed: bool) -> serde_json::Value {
         .retain(|(key, _)| SOURCE_FIELDS.contains(key) || matches!(*key, "use" | "binding_map"));
     properties.push(("name", json!({"type":"string","minLength":1})));
     if timed {
-        properties.push(("duration", ctx.reference::<Duration>()));
+        properties.push(("duration", ctx.reference::<FrameDuration>()));
     }
     let mut choices = SOURCE_FIELDS.to_vec();
     choices.push("use");
@@ -110,7 +111,7 @@ choice!(FrameLayout {Fixed=>"fixed",PerFrame=>"per_frame"});
 
 struct Timing {
     selected: Option<usize>,
-    durations: Vec<Duration>,
+    durations: Vec<FrameDuration>,
     domains: FrameDomains,
     layout: FrameLayout,
 }
@@ -162,9 +163,8 @@ impl Blueprint {
             })
             .map_err(|e| at_owner(e, &path))?;
             if let Some(timing) = &mut timing {
-                timing.durations.push(
-                    field::<Duration>(fields, "duration", None).map_err(|e| at_owner(e, &path))?,
-                );
+                let duration = field(fields, "duration", None).map_err(|e| at_owner(e, &path))?;
+                timing.durations.push(duration);
             }
             let name = super::codec::optional_at::<String>(fields, &path, "name")?;
             if let Some(name) = &name {
@@ -475,7 +475,7 @@ fn capture_item(
     prefix: &str,
     index: usize,
     page: &PageSnapshot,
-    duration: Option<Duration>,
+    duration: Option<FrameDuration>,
 ) -> Result<InlineTable> {
     operation::check()?;
     let mut item = InlineTable::new();

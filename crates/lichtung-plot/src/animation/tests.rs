@@ -6,6 +6,7 @@ use crate::{
     CategoryValues, NumericFormat, NumericValues,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 mod physical_ranges;
 
@@ -32,6 +33,30 @@ fn projection(frame: &TimedOutput, path: impl Into<PanelPath>) -> &Projection {
 }
 
 #[test]
+fn rational_seconds_survive_replacement_freezing_and_checked_addition() -> Result<()> {
+    let plot = scatter(3.);
+    let dt = FrameDuration::from_ratio(2, 60)?;
+    assert_eq!((dt.numerator(), dt.denominator()), (1, 30));
+    assert!(dt.to_duration().is_err());
+    assert_eq!(
+        FrameDuration::from(Duration::MAX).to_duration()?,
+        Duration::MAX
+    );
+    assert!(FrameDuration::from_ratio(0, 1).is_err());
+    assert!(FrameDuration::from_ratio(1, 0).is_err());
+    assert!(FrameDuration::from_ratio(u128::MAX, u64::MAX).is_err());
+    let mut frames = Frames::from_figures([(&plot, dt)])?.replace(0, &plot)?;
+    frames.push(&plot, Duration::from_millis(5))?;
+    let frozen = Frames::from_outputs(frames.render()?);
+    assert_eq!(frozen.frame(0)?.duration(), dt);
+    assert_eq!(frozen.frame(1)?.duration().as_nanos()?, 5_000_000);
+    let mut large = Frames::from_figures([(&plot, FrameDuration::from_ratio(1, u64::MAX)?)])?;
+    assert!(large.push(&plot, FrameDuration::from_ratio(1, 2)?).is_err());
+    assert_eq!(large.len(), 1);
+    Ok(())
+}
+
+#[test]
 fn owned_occurrences_keep_exact_times_names_and_family() -> Result<()> {
     let mut frames = Frames::new();
     assert!(frames.render().is_err());
@@ -44,8 +69,11 @@ fn owned_occurrences_keep_exact_times_names_and_family() -> Result<()> {
     let changed = plot.title("Later");
     let first = frames.frame("1")?.clone();
     frames.push_frame(first)?;
-    assert_eq!(frames.frame("1")?.duration(), Duration::from_nanos(1));
-    assert_eq!(frames.frame(1)?.duration(), FEB);
+    assert_eq!(
+        frames.frame("1")?.duration().to_duration()?,
+        Duration::from_nanos(1)
+    );
+    assert_eq!(frames.frame(1)?.duration().to_duration()?, FEB);
     assert!(frames.frame("0").is_err());
     let frames = frames.replace("1", &changed)?;
     for (index, changed) in [(0, true), (1, false), (2, false)] {
@@ -55,10 +83,10 @@ fn owned_occurrences_keep_exact_times_names_and_family() -> Result<()> {
         assert_eq!(item.get_plot().unwrap().get_title().is_some(), changed);
         assert!(item.get_canvas().is_none());
     }
-    assert_eq!(frames.frame("1")?.duration().as_nanos(), 1);
+    assert_eq!(frames.frame("1")?.duration().as_nanos()?, 1);
     let replacement = ConfiguredFrame::from_figure(&changed, JAN)?;
     let frames = frames.replace_frame("1", replacement)?;
-    assert_eq!(frames.frame("1")?.duration(), JAN);
+    assert_eq!(frames.frame("1")?.duration().to_duration()?, JAN);
     let mut full = Frames::from_figures([(&changed, Duration::MAX)])?;
     assert!(full.push(&changed, JAN).is_err());
     assert_eq!(full.len(), 1);
@@ -80,7 +108,7 @@ fn fixed_layout_reserves_prose_and_shared_axes_cover_both_frames() -> Result<()>
             .iter()
             .map(TimedOutput::duration)
             .collect::<Vec<_>>(),
-        [JAN, FEB]
+        [JAN.into(), FEB.into()]
     );
     let a = projection(&rendered[0], PanelPath::root());
     let b = projection(&rendered[1], PanelPath::root());
@@ -389,7 +417,7 @@ fn native_faceted_snapshots_and_frozen_page_replacements_keep_their_owners() -> 
         .replace("start", outputs[1].output())?
         .replace(1, outputs[0].output())?;
     let swapped = frozen.render()?;
-    assert_eq!(swapped[0].duration(), JAN);
+    assert_eq!(swapped[0].duration().to_duration()?, JAN);
     assert!(std::ptr::eq(
         swapped[0].output().scene(),
         outputs[1].output().scene()

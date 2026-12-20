@@ -61,5 +61,6 @@ pub(crate) use publication::{save_inner, write_stream};
 pub(crate) use region::RegionPlan;
 pub use region::{ExportRegion, PointFrame, RegionTarget};
 pub use video::{
-    MkvOptions, MovOptions, MovProfile, Mp4Options, VideoOptions, VideoTiming, WebmOptions,
+    FrameRate, MkvOptions, MovOptions, MovProfile, Mp4Options, VideoOptions, VideoTiming,
+    WebmOptions,
 };

@@ -4,6 +4,7 @@ import io
 import json
 import struct
 import weakref
+from fractions import Fraction
 from zipfile import ZipFile
 
 import pytest
@@ -295,3 +296,73 @@ def test_spectral_frames_require_each_source_to_authorize_its_own_conversion():
         plain.output.compose(lp.Text("line"), at=pin)
     with pytest.raises(lp.DataError, match="frame index 1.*x axis"):
         series.replace(1, wavelength).render()
+
+
+def test_fractional_seconds_and_rate_survive_freezing_and_recipe_replay(tmp_path):
+    dt = Fraction(1, 30)
+    rate = Fraction(30000, 1001)
+    frames = Frames([(sheet(), dt)]).push(sheet(240), 1 / rate)
+    assert frames.replace(0, sheet(32)).frame(0).duration_fraction == dt
+    first, second = frames.render()
+    assert first.duration_fraction == dt
+    assert second.duration_fraction == 1 / rate
+    assert frames.frame(0).duration == float(dt)
+    for item in [first, frames.frame(0)]:
+        with pytest.raises(lp.DataError, match="nanosecond"):
+            _ = item.duration_ns
+    frozen = Frames([TimedOutput(first.output, dt), second])
+    assert frozen.encode("apng") == frames.encode("apng")
+    source = tmp_path / "frozen.toml"
+    recipe = frozen.recipe(source)
+    inputs = {info.name: first.output for info in recipe.bindings()}
+    restored = Recipe.read(source).build(inputs)
+    assert [item.duration_fraction for item in restored.render()] == [dt, 1 / rate]
+    assert b'data-ends-seconds="1/30 667/10000"' in frozen.encode("html")
+    with ZipFile(io.BytesIO(frozen.encode("zip", scale=1))) as archive:
+        items = json.loads(archive.read("manifest.json"))["items"]
+        assert [item["duration_seconds"] for item in items] == ["1/30", "1001/30000"]
+    recipe = frames.get_recipe()
+    path = tmp_path / "rate.mp4"
+    recipe.set_output(action="animation", output=path, device="mp4", fps=rate)
+    source = tmp_path / "rate.toml"
+    recipe.write(source)
+    assert "30000/1001" in source.read_text() and "1/30s" in source.read_text()
+    rebuilt = Recipe.read(source)
+    assert rebuilt.build().frame(1).duration_fraction == 1 / rate
+    rebuilt.run()
+    assert path.read_bytes() == frozen.encode("mp4", fps=rate)
+
+
+def test_fractional_timing_rejects_inexact_devices_before_publication(tmp_path):
+    calls = []
+    plot = lp.line(x=[1, 2], y=[2, 3]).x_scale(AxisScale.function(
+        lambda v: calls.append(v) or v, lambda v: v,
+    ))
+    frames = Frames([(plot, Fraction(1, 30))])
+    stream = io.BytesIO(b"existing")
+    with pytest.raises(lp.DataError, match="centiseconds"):
+        frames.write_to(stream, "gif")
+    assert stream.getvalue() == b"existing"
+    token = CancelToken()
+    token.cancel()
+    with pytest.raises(CancelledError):
+        frames.encode("mp4", fps=Fraction(30000, 1001), cancel=token)
+    for device in ("gif", "webp", "mkv", "webm"):
+        path = tmp_path / ("existing." + device)
+        path.write_bytes(b"old")
+        with pytest.raises(lp.DataError):
+            frames.save_with(path, device)
+        assert path.read_bytes() == b"old"
+    assert not calls
+    with pytest.raises(lp.DataError):
+        Frames([(sheet(), 1 / 30)]).encode("apng")
+    for invalid in (Fraction(0), Fraction(-1, 2), Fraction(1, 2**64)):
+        with pytest.raises(lp.DataError):
+            frames.push(sheet(), invalid)
+    for invalid in (Fraction(0), Fraction(-1, 2), Fraction(2001, 2)):
+        with pytest.raises(lp.DataError):
+            frames.encode("webm", fps=invalid)
+    for invalid in (True, "30000/1001", 30000 / 1001):
+        with pytest.raises(TypeError):
+            frames.encode("mp4", fps=invalid)
+    assert len(frames) == 1

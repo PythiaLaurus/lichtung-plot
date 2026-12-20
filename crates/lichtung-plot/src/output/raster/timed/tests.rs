@@ -1,7 +1,11 @@
 use super::*;
+use std::time::Duration;
 use std::{io::Cursor, num::NonZeroU16};
 
-const DELAYS: [Duration; 2] = [Duration::from_millis(200), Duration::from_millis(350)];
+const DELAYS: [FrameDuration; 2] = [
+    FrameDuration::from_duration(Duration::from_millis(200)),
+    FrameDuration::from_duration(Duration::from_millis(350)),
+];
 const RED: [u8; 4] = [255, 0, 0, 255];
 const BLUE: [u8; 4] = [0, 0, 255, 255];
 
@@ -21,6 +25,22 @@ fn frames(dpi: Option<f64>) -> [PixelBuffer; 2] {
         row(&[RED, BLUE, RED], dpi),
         row(&[[0; 4], [0, 255, 0, 128], BLUE], dpi),
     ]
+}
+
+#[test]
+fn one_thirtieth_is_an_exact_apng_hold_only() -> Result<()> {
+    let dt = FrameDuration::from_ratio(1, 30)?;
+    let pixels = frames(None);
+    let bytes = apng(&pixels, &[dt; 2], 1, None)?;
+    let mut reader = png::Decoder::new(Cursor::new(bytes)).read_info().unwrap();
+    for _ in 0..2 {
+        reader.next_frame(&mut [0; 12]).unwrap();
+        let fc = reader.info().frame_control.unwrap();
+        assert_eq!((fc.delay_num, fc.delay_den), (1, 30));
+    }
+    assert!(gif(&pixels, &[dt; 2], 1, &Gif::default()).is_err());
+    assert!(webp(&pixels, &[dt; 2], 1, Webp::default()).is_err());
+    Ok(())
 }
 
 #[test]
@@ -119,7 +139,7 @@ fn webp_decodes_both_codecs_with_and_without_extended_static_headers() -> Result
 #[test]
 fn single_frame_still_has_timing() -> Result<()> {
     let pixels = [row(&[RED], None)];
-    let bytes = apng(&pixels, &[Duration::from_micros(125)], 3, None)?;
+    let bytes = apng(&pixels, &[Duration::from_micros(125).into()], 3, None)?;
     let reader = png::Decoder::new(Cursor::new(bytes)).read_info().unwrap();
     assert_eq!(reader.info().animation_control.unwrap().num_frames, 1);
     let frame = reader.info().frame_control.unwrap();
@@ -145,14 +165,20 @@ fn rejects_invalid_canvas_inexact_delays_overflow_and_partial_gif_alpha() {
     let mixed = [pixels[0].clone(), row(&[RED], None)];
     assert!(gif(&mixed, &DELAYS, 0, &Gif::default()).is_err());
     for d in [Duration::ZERO, Duration::from_nanos(1), Duration::MAX] {
-        assert!(apng(one, &[d], 0, None).is_err());
-        assert!(gif(one, &[d], 0, &Gif::default()).is_err());
-        assert!(webp(one, &[d], 0, Webp::default()).is_err());
+        assert!(apng(one, &[d.into()], 0, None).is_err());
+        assert!(gif(one, &[d.into()], 0, &Gif::default()).is_err());
+        assert!(webp(one, &[d.into()], 0, Webp::default()).is_err());
     }
-    assert!(gif(one, &[Duration::from_millis(655_360)], 0, &Gif::default()).is_err());
+    assert!(gif(
+        one,
+        &[Duration::from_millis(655_360).into()],
+        0,
+        &Gif::default()
+    )
+    .is_err());
     assert!(webp(
         one,
-        &[Duration::from_millis(16_777_216)],
+        &[Duration::from_millis(16_777_216).into()],
         0,
         Webp::default()
     )

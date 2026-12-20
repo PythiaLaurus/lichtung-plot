@@ -9326,13 +9326,6 @@
       ],
       "type": "object"
     },
-    "Duration": {
-      "not": {
-        "pattern": "^0+(?:[.]0+)?s$"
-      },
-      "pattern": "^[0-9]+(?:[.][0-9]{1,9}0*)?s$",
-      "type": "string"
-    },
     "EditStyle": {
       "oneOf": [
         {
@@ -15983,6 +15976,13 @@
         "shared",
         "per_frame"
       ]
+    },
+    "FrameDuration": {
+      "not": {
+        "pattern": "^0+(?:[.]0+)?s$"
+      },
+      "pattern": "^(?:[0-9]+(?:[.][0-9]{1,9}0*)?|0*[1-9][0-9]*/0*[1-9][0-9]*)s$",
+      "type": "string"
     },
     "FrameFormat": {
       "anyOf": [
@@ -73454,9 +73454,17 @@
               "$ref": "#/$defs/f64"
             },
             "fps": {
-              "maximum": 1000000000,
-              "minimum": 1,
-              "type": "integer"
+              "anyOf": [
+                {
+                  "maximum": 1000000000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^0*[1-9][0-9]*/0*[1-9][0-9]*$",
+                  "type": "string"
+                }
+              ]
             },
             "height": {
               "$ref": "#/$defs/u32"
@@ -73507,9 +73515,17 @@
               "$ref": "#/$defs/f64"
             },
             "fps": {
-              "maximum": 1000,
-              "minimum": 1,
-              "type": "integer"
+              "anyOf": [
+                {
+                  "maximum": 1000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^0*[1-9][0-9]*/0*[1-9][0-9]*$",
+                  "type": "string"
+                }
+              ]
             },
             "height": {
               "$ref": "#/$defs/u32"
@@ -73552,9 +73568,17 @@
               "$ref": "#/$defs/f64"
             },
             "fps": {
-              "maximum": 1000,
-              "minimum": 1,
-              "type": "integer"
+              "anyOf": [
+                {
+                  "maximum": 1000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^0*[1-9][0-9]*/0*[1-9][0-9]*$",
+                  "type": "string"
+                }
+              ]
             },
             "height": {
               "$ref": "#/$defs/u32"
@@ -73622,9 +73646,17 @@
               "$ref": "#/$defs/f64"
             },
             "fps": {
-              "maximum": 1000000000,
-              "minimum": 1,
-              "type": "integer"
+              "anyOf": [
+                {
+                  "maximum": 1000000000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^0*[1-9][0-9]*/0*[1-9][0-9]*$",
+                  "type": "string"
+                }
+              ]
             },
             "height": {
               "$ref": "#/$defs/u32"
@@ -74388,7 +74420,7 @@
                     "$ref": "#/$defs/Canvas"
                   },
                   "duration": {
-                    "$ref": "#/$defs/Duration"
+                    "$ref": "#/$defs/FrameDuration"
                   },
                   "faceted": {
                     "$ref": "#/$defs/Faceted"

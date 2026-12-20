@@ -1,4 +1,5 @@
 use super::super::{ExportRegion, PixelFormat, PixelOptions, PngSizing};
+use super::FrameRate;
 use crate::{style::OpaqueColor, Error, Result};
 
 /// Silent video publication, with one codec per container.
@@ -23,7 +24,7 @@ macro_rules! video_options {
         #[must_use]
         pub struct $name {
             pub(crate) pixels: PixelOptions,
-            pub(crate) fps: Option<u32>,
+            pub(crate) fps: Option<FrameRate>,
             $(pub(crate) $field: $ty,)*
         }
 
@@ -46,8 +47,8 @@ macro_rules! video_options {
             /// Sample the source at k/fps, starting at zero, while k/fps is
             /// less than the total duration. Short holds may be skipped and the
             /// last sample may extend past the source end. See [`VideoOptions::timing`].
-            pub const fn fps(mut self, fps: u32) -> Self {
-                self.fps = Some(fps);
+            pub fn fps(mut self, fps: impl Into<FrameRate>) -> Self {
+                self.fps = Some(fps.into());
                 self
             }
 
@@ -170,7 +171,8 @@ impl VideoOptions {
         }
     }
 
-    pub(crate) fn fps(&self) -> Option<u32> {
+    /// Exact requested sample rate, or `None` to preserve original holds.
+    pub fn fps(&self) -> Option<FrameRate> {
         match self {
             Self::Mp4(o) => o.fps,
             Self::Webm(o) => o.fps,

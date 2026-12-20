@@ -168,11 +168,25 @@ three times in total. The HTML player starts paused and repeats indefinitely
 once started (`loop_count=0`). For an MP4 video, use
 `frames.mp4("river.mp4", codec="h264", fps=20)` and set repetition in the player.
 
-`Frames` stores whole nanoseconds. In Python, a hold of `1/30` second
-rounds to 33,333,333 ns. APNG export rejects this value because its
-reduced denominator exceeds 65,535. A hold of `0.04` seconds works
-exactly (1/25 second). Video `fps` takes whole numbers; it cannot
-request 30000/1001 fps.
+For an exact 1/30 second hold or a fractional video rate, supply integers
+to `Fraction`. A Python float such as `1 / 30` rounds to 33,333,333 ns,
+which APNG cannot store exactly.
+
+```python
+from fractions import Fraction
+
+short = Frames([(jan, Fraction(1, 30)), (feb, Fraction(1, 30))])
+assert short.frame(0).duration_fraction == Fraction(1, 30)
+short.apng("short.apng")
+short.mp4("short.mp4", fps=Fraction(30000, 1001))
+```
+
+`duration_ns` raises `DataError` for these holds. In a recipe, write
+`duration = "1/30s"` and, for video resampling, `fps = "30000/1001"`.
+MP4, MOV and AVIF can preserve these exact time intervals. WebM and MKV
+require whole milliseconds unless you specify `fps`; then each sample
+boundary rounds to the nearest millisecond. GIF requires whole centiseconds
+and WebP whole milliseconds.
 
 For a colleague who needs individual plots, the ZIP contains one PNG per
 frame. Read `items` in `manifest.json` in order. Each entry gives the file

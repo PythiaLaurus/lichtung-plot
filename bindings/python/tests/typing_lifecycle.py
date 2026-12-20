@@ -4,6 +4,7 @@ from typing import Literal
 from typing_extensions import assert_type
 from datetime import date, datetime, timedelta
 from io import BytesIO
+from fractions import Fraction
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -1053,6 +1054,10 @@ def owner_contract(destination: str) -> None:
     assert_type(frames.replace(1, output, duration=timed.duration), Frames)
     assert_type(frames.domains("per_frame").layout("per_frame").render(), tuple[TimedOutput, ...])
     assert_type(frames.render()[0].duration_ns, int)
+    assert_type(frames.frame(0).duration_fraction, Fraction)
+    assert_type(TimedOutput(output, Fraction(1, 30)).duration_fraction, Fraction)
+    assert_type(frames.replace(0, plot, duration=Fraction(1, 30)), Frames)
+    assert_type(frames.mp4(destination, fps=Fraction(30000, 1001)), None)
     assert_type(frames.write_to(BytesIO(), "apng", loop_count=3), None)
     assert_type(frames.encode("zip", image="svg"), bytes)
     assert_type(frames.mp4(destination, fps=20), None)

@@ -1,6 +1,7 @@
 use super::*;
 use oxideav_core::{Demuxer, NullCodecResolver};
 use std::io::Cursor;
+use std::time::Duration;
 
 fn fixture(w: u32, h: u32, swap: bool, alpha: bool) -> PixelBuffer {
     let mut data = Vec::new();
@@ -32,8 +33,63 @@ fn fixture(w: u32, h: u32, swap: bool, alpha: bool) -> PixelBuffer {
     PixelBuffer::new(data, w, h, PixelFormat::Rgba8, RowOrder::TopDown, None)
 }
 
-const A: Duration = Duration::from_millis(200);
-const B: Duration = Duration::from_millis(350);
+const A: FrameDuration = FrameDuration::from_duration(Duration::from_millis(200));
+const B: FrameDuration = FrameDuration::from_duration(Duration::from_millis(350));
+
+#[test]
+fn rational_cadence_uses_exact_source_boundaries_and_absolute_block_rounding() -> Result<()> {
+    let dt = FrameDuration::from_ratio(1001, 30000)?;
+    let fps = FrameRate::from_ratio(60000, 2002)?;
+    assert_eq!((fps.numerator(), fps.denominator()), (30000, 1001));
+    let a = fixture(32, 32, false, false);
+    let b = fixture(32, 32, true, false);
+    let frames = [(&a, dt), (&b, dt), (&a, dt), (&b, dt)];
+    for options in [
+        VideoOptions::from(Mp4Options::h264().fps(fps)),
+        MovOptions::prores_422_hq().fps(fps).into(),
+        MkvOptions::ffv1().fps(fps).into(),
+        WebmOptions::vp9().fps(fps).into(),
+    ] {
+        let timing = options.timing([dt; 4])?;
+        assert_eq!(
+            timing.source_duration,
+            FrameDuration::from_ratio(1001, 7500)?
+        );
+        assert_eq!(timing.sample_count, 4);
+        let samples = timing.samples(&frames, options.fps()).collect::<Vec<_>>();
+        assert_eq!(samples.len(), 4);
+        for (sample, frame) in samples.iter().zip(&frames) {
+            assert!(std::ptr::eq(sample.pixels, frame.0));
+        }
+        if matches!(options, VideoOptions::Mkv(_) | VideoOptions::Webm(_)) {
+            assert_eq!((timing.timescale, timing.duration_ticks), (1000, 133));
+            assert_eq!(
+                samples
+                    .iter()
+                    .map(|s| (s.pts, s.duration))
+                    .collect::<Vec<_>>(),
+                [(0, 33), (33, 34), (67, 33), (100, 33)]
+            );
+        } else {
+            assert_eq!((timing.timescale, timing.duration_ticks), (30000, 4004));
+            assert!(samples.iter().all(|s| s.duration == 1001));
+        }
+    }
+    let mode = VideoOptions::from(Mp4Options::h264());
+    let timing = mode.timing([FrameDuration::from_ratio(1, 30)?, dt])?;
+    assert_eq!((timing.timescale, timing.duration_ticks), (30000, 2001));
+    assert!(mode
+        .timing([
+            FrameDuration::from_ratio(1, 65537)?,
+            FrameDuration::from_ratio(1, 65539)?
+        ])
+        .is_err());
+    assert!(VideoOptions::from(MkvOptions::ffv1()).timing([dt]).is_err());
+    assert!(VideoOptions::from(Mp4Options::h264().fps(fps))
+        .timing([Duration::MAX])
+        .is_err());
+    Ok(())
+}
 
 #[test]
 fn source_intervals_are_half_open_and_rounding_is_absolute() {
@@ -55,7 +111,7 @@ fn source_intervals_are_half_open_and_rounding_is_absolute() {
         .all(|s| s.pixels.as_bytes() == b.as_bytes()));
     assert_eq!(samples[6].pts, 200);
     assert_eq!(samples[16].pts + samples[16].duration, 567);
-    let tiny = Duration::from_nanos(1);
+    let tiny = FrameDuration::from(Duration::from_nanos(1));
     let frames = [(&a, tiny), (&b, tiny), (&a, A)];
     let timing = options.timing([tiny, tiny, A]).unwrap();
     let samples: Vec<_> = timing.samples(&frames, options.fps()).collect();
@@ -71,7 +127,10 @@ fn source_intervals_are_half_open_and_rounding_is_absolute() {
             .timescale,
         1_000_000_000
     );
-    for durations in [[Duration::ZERO, A], [Duration::MAX, A]] {
+    for durations in [
+        [Duration::ZERO, Duration::from_secs(1)],
+        [Duration::MAX, Duration::from_secs(1)],
+    ] {
         assert!(options.timing(durations).is_err());
     }
 }
@@ -195,6 +254,7 @@ fn video_recipe_keeps_timing_sampling_and_device_identity() -> Result<()> {
     use toml_edit::{DocumentMut, Item};
 
     for mode in [
+        VideoOptions::from(Mp4Options::h264().fps(FrameRate::from_ratio(30000, 1001)?)),
         VideoOptions::from(Mp4Options::h264().matte(OpaqueColor::rgb(1, 2, 3))),
         WebmOptions::vp9()
             .fps(30)
@@ -250,6 +310,9 @@ fn video_recipe_rejects_incompatible_fields_and_sampling() {
         "device='mp4'\nalpha='preserve'",
         "device='mp4'\ncodec='vp9'",
         "device='mp4'\nfps=0",
+        "device='webm'\nfps='2001/2'",
+        "device='mov'\nfps='1/0'",
+        "device='mp4'\nfps=29.97",
         "device='webm'\nfps=1001",
         "device='webm'\ncrf=64",
         "device='webm'\nalpha='preserve'\nmatte='#ffffff'",

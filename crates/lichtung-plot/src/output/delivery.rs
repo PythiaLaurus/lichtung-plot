@@ -1,10 +1,10 @@
 //! Delivery of independent images in occurrence order.
 
+use crate::animation::FrameDuration;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
 };
 
 use super::zip_writer::Package;
@@ -256,15 +256,6 @@ pub(crate) fn write_sequence(
     Ok(())
 }
 
-fn seconds(duration: Duration) -> String {
-    let nanos = duration.as_nanos();
-    let (mut divisor, mut remainder) = (1_000_000_000, nanos);
-    while remainder != 0 {
-        (divisor, remainder) = (remainder, divisor % remainder);
-    }
-    format!("{}/{}", nanos / divisor, 1_000_000_000 / divisor)
-}
-
 fn dimensions(
     output: &Output,
     format: &Format,
@@ -343,7 +334,7 @@ fn write_member(
 
 pub(crate) fn archive(
     outputs: &[Output],
-    durations: Option<&[Duration]>,
+    durations: Option<&[FrameDuration]>,
     options: &ArchiveOptions,
     defaults: Option<&[PngSizing]>,
 ) -> Result<Arc<[u8]>> {
@@ -351,8 +342,9 @@ pub(crate) fn archive(
     format.validate_single()?;
     let sampling = sampling(outputs.len(), defaults)?;
     if outputs.is_empty()
-        || durations
-            .is_some_and(|times| times.len() != outputs.len() || times.contains(&Duration::ZERO))
+        || durations.is_some_and(|times| {
+            times.len() != outputs.len() || times.contains(&FrameDuration::ZERO)
+        })
     {
         return Err(Error::Data(
             "archive requires images and, if timed, one positive duration per image".into(),
@@ -366,7 +358,7 @@ pub(crate) fn archive(
         let mut item = write_member(&mut zip, &name, output, format, sampling(index))
             .map_err(|error| error.with_prefix(&format!("archive item {} ({name})", index + 1)))?;
         if let Some(times) = durations {
-            item["duration_seconds"] = seconds(times[index]).into();
+            item["duration_seconds"] = times[index].to_string().into();
         }
         items.push(item);
     }
