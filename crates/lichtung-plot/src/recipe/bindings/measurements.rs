@@ -66,6 +66,7 @@ impl BindingObject<'_> {
 
     /// Keep exact key storage until the selected field is used numerically.
     #[doc(hidden)]
+    #[must_use]
     pub fn measured_field(self, name: &str, unit: Unit) -> Self {
         Self(Rc::new(Object::Measured {
             input: self,
