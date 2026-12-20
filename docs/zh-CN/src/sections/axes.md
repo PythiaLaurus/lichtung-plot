@@ -253,6 +253,11 @@ Rust 使用 `point_alpha_label_format(f)` 或
 与 `projected` 空间）、换算型与独立型 `SecondaryAxis`、自定义二维 `Coordinates`、叠加
 `CoordinateGrid` 以及 `FloatingAxis`。
 
+轴的 `log` 和 `symlog` 底数须有限且大于 1。要按降序显示 2 的幂，Rust 使用
+`.x_scale(AxisScale::log(2.0)?).x_reversed(true)`，Python 使用
+`.x_scale(AxisScale.log(2.0)).x_reversed(True)`。轴限和刻度值仍按升序提供。
+`symlog` 轴的线性段在 `linthresh` 处达到 `linscale / (1 - 1/base)`。
+
 自适应精度对完整语义集合统一确定，
 不是为每个标签适配尺寸而单独选择。生成轴遇到文本碰撞可尝试另一完整来源，固定
 数值标签则可以重复。Forest Log10 格式化认证的数学幂，而不是舍入过的物理 f64 幂。

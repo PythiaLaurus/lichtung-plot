@@ -291,6 +291,13 @@ and bands (`GuideSpec::line` / `x_band` / `y_band` in `data` or `projected`
 space), converted and independent `SecondaryAxis` tracks, custom 2D
 `Coordinates`, overlay `CoordinateGrid` lines, and `FloatingAxis` guides.
 
+For `log` and `symlog` axes choose a finite base greater than 1.
+To display powers of two in descending order, use
+`.x_scale(AxisScale::log(2.0)?).x_reversed(true)` in Rust or
+`.x_scale(AxisScale.log(2.0)).x_reversed(True)` in Python.
+Keep limits and tick values in ascending order. On a `symlog` axis,
+the linear part reaches `linscale / (1 - 1/base)` at `linthresh`.
+
 Adaptive precision is uniform over the complete semantic set, not chosen
 per label to fit. Generated axes may try a different full source on text collision;
 fixed value labels may repeat. Forest Log10 formats certified mathematical powers,
