@@ -37,6 +37,7 @@ fn primary(axis: Option<&AxisRef>) -> bool {
 impl PlotDescription {
     pub(super) fn has_measured_axes(&self) -> bool {
         self.payload.axes.iter().any(|a| a.units.is_some())
+            || (0..2).any(|side| self.supplied_positions_have_units(side))
             || self
                 .input_ref()
                 .measurements()
@@ -79,7 +80,7 @@ impl PlotDescription {
         side: usize,
         mut visit: impl FnMut(Option<&'a Unit>, &'a NumericValues) -> Result<()>,
     ) -> Result<()> {
-        self.visit_axis_inputs(side, |source, column| {
+        self.visit_axis_inputs(side, false, |source, column| {
             if let Some(variables) = column.variable_units() {
                 for field in variables.columns() {
                     visit(field.get_unit().or(source), field)?;
@@ -94,6 +95,7 @@ impl PlotDescription {
     fn visit_axis_inputs<'a>(
         &'a self,
         side: usize,
+        training: bool,
         mut visit: impl FnMut(Option<&'a Unit>, &'a NumericValues) -> Result<()>,
     ) -> Result<()> {
         let host = self.source_unit(side);
@@ -109,8 +111,28 @@ impl PlotDescription {
             .chain(mounted)
         {
             let source = plot.source_unit(side).or(host);
+            if source.is_none() && plot.supplied_positions_have_units(side) {
+                return Err(Error::Data(
+                    format!(
+                        "{} estimate requires a source unit when its endpoints have units",
+                        axis_name(side)
+                    )
+                    .into(),
+                ));
+            }
             if let Some(column) = plot.measurement(side) {
                 visit(source, column)?;
+            }
+            if training {
+                if plot.distribution_height_side() == Some(1 - side) {
+                    if let Some(geometry) = plot.histogram_geometry_input() {
+                        let upper = geometry.get_bins().bin_upper();
+                        visit(upper.get_unit().or(source), upper)?;
+                    }
+                }
+                for position in plot.estimate_positions(side).into_iter().flatten() {
+                    visit(position.get_unit().or(source), position)?;
+                }
             }
             for points in &plot.payload.point_layers {
                 let values = [&points.x, &points.y][side];
@@ -126,13 +148,42 @@ impl PlotDescription {
         Ok(())
     }
 
+    // Resolve the physical axis carrying the measurement first. This can be
+    // either side for a mounted strip. A density on a layer uses the same
+    // position unit as its host when they occupy the same primary axis.
+    fn resolve_targets(&self, shared: [Option<&Unit>; 2]) -> Result<[Option<Unit>; 2]> {
+        let derived = [0, 1].map(|side| {
+            std::iter::once(self)
+                .chain(self.measured_layers(side))
+                .any(|plot| plot.distribution_height_side() == Some(side))
+        });
+        let order = if derived[0] { [1, 0] } else { [0, 1] };
+        let mut result: [Option<Unit>; 2] = [None, None];
+        for side in order {
+            let position = result[1 - side].as_ref();
+            result[side] = if let Some(unit) = shared[side] {
+                Some(unit.clone())
+            } else if derived[side] {
+                Self::resolve_with_position(&[self], side, self.target_unit(side), position)?
+            } else {
+                self.resolve_unit(side)?
+            };
+        }
+        Ok(result)
+    }
+
     fn resolve_unit(&self, side: usize) -> Result<Option<Unit>> {
         Self::shared_axis_target(&[self], side)
     }
 
-    /// One policy is resolved once for all physical members. Never use the
-    /// result of independently rounding each member to a display prefix.
     pub(crate) fn shared_axis_target(plots: &[&Self], side: usize) -> Result<Option<Unit>> {
+        Self::resolve_axis_target(plots, side, Self::shared_unit_policy(plots, side)?)
+    }
+
+    fn shared_unit_policy<'a>(
+        plots: &[&'a Self],
+        side: usize,
+    ) -> Result<Option<&'a crate::units::UnitTarget>> {
         use crate::units::UnitTarget;
         let axis = axis_name(side);
         let mut policy: Option<&UnitTarget> = None;
@@ -153,7 +204,7 @@ impl PlotDescription {
                 _ => policy = Some(request),
             }
         }
-        Self::resolve_axis_target(plots, side, policy)
+        Ok(policy)
     }
 
     pub(crate) fn resolve_axis_target(
@@ -161,11 +212,20 @@ impl PlotDescription {
         side: usize,
         policy: Option<&crate::units::UnitTarget>,
     ) -> Result<Option<Unit>> {
+        Self::resolve_with_position(plots, side, policy, None)
+    }
+
+    fn resolve_with_position(
+        plots: &[&Self],
+        side: usize,
+        policy: Option<&crate::units::UnitTarget>,
+        position: Option<&Unit>,
+    ) -> Result<Option<Unit>> {
         use crate::units::UnitTarget;
         let axis = axis_name(side);
         if let Some(target) = policy.and_then(UnitTarget::fixed_unit) {
             for plot in plots {
-                plot.validate_measurement_target(side, target)?;
+                plot.validate_measurement_target(side, target, position)?;
             }
             return Ok(Some(target.clone()));
         }
@@ -194,9 +254,12 @@ impl PlotDescription {
             Ok(())
         };
         for plot in plots {
-            if let Some(unit) = plot.source_unit(side) {
-                include(unit)?;
+            if plot.distribution_height_side() != Some(side) {
+                if let Some(unit) = plot.source_unit(side) {
+                    include(unit)?;
+                }
             }
+            plot.visit_heights(side, position, &mut include)?;
             plot.visit_measurements(side, |source, column| {
                 if let Some(unit) = source {
                     include(unit)?;
@@ -280,7 +343,35 @@ impl PlotDescription {
         Ok(base)
     }
 
-    fn validate_measurement_target(&self, side: usize, target: &Unit) -> Result<()> {
+    fn visit_heights(
+        &self,
+        side: usize,
+        position: Option<&Unit>,
+        mut visit: impl FnMut(&Unit) -> Result<()>,
+    ) -> Result<()> {
+        for layer in std::iter::once(self).chain(self.measured_layers(side)) {
+            if layer.distribution_height_side() == Some(side) {
+                let position = position
+                    .or_else(|| layer.configuration_unit(1 - side))
+                    .or_else(|| self.configuration_unit(1 - side));
+                if let Some(height) = layer.distribution_height_unit(position)? {
+                    visit(&height)?;
+                } else if layer.source_unit(side).is_some() {
+                    return Err(Error::Data(
+                        "distribution height requires a source position unit".into(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_measurement_target(
+        &self,
+        side: usize,
+        target: &Unit,
+        position: Option<&Unit>,
+    ) -> Result<()> {
         let relation = self.axis_equivalency(side);
         let mut seen = false;
         let mut check = |source: &Unit| {
@@ -291,6 +382,7 @@ impl PlotDescription {
         if let Some(source) = self.source_unit(side) {
             check(source)?;
         }
+        self.visit_heights(side, position, &mut check)?;
         self.visit_measurements(side, |unit, column| {
             let unit = unit.ok_or_else(|| {
                 Error::Data(
@@ -335,7 +427,7 @@ impl PlotDescription {
             }
         }
         for plot in plots {
-            plot.visit_axis_inputs(side, |unit, column| {
+            plot.visit_axis_inputs(side, true, |unit, column| {
                 // A gathered rectangle still refers to the original field
                 // directory. Only its selected logical slots train this axis.
                 if let Some(fields) = column.variable_units() {
@@ -410,11 +502,7 @@ impl PlotDescription {
         let mut copy = self.measured_scale_copy()?;
         if active {
             crate::operation::checkpoint()?;
-            let resolve = |side: usize| match shared[side] {
-                Some(unit) => Ok(Some(unit.clone())),
-                None => self.resolve_unit(side),
-            };
-            let targets = [resolve(0)?, resolve(1)?];
+            let targets = self.resolve_targets(shared)?;
             let plot = copy.get_or_insert_with(|| Box::new(self.clone()));
             let targets = targets.each_ref().map(Option::as_ref);
             plot.apply_targets([None; 2], targets)?;
@@ -485,11 +573,32 @@ impl PlotDescription {
     ) -> Result<()> {
         for (side, target) in targets.into_iter().enumerate() {
             let Some(target) = target else { continue };
-            let source = self.source_unit(side).or(inherited[side]).cloned();
+            let derived = self.distribution_height_side() == Some(side);
+            let source = self
+                .source_unit(side)
+                .or(inherited[side].filter(|_| !derived))
+                .cloned();
             let reference = self
                 .configuration_unit(side)
                 .cloned()
-                .or_else(|| source.clone());
+                .or_else(|| source.clone())
+                .or(self.distribution_axis_unit(side)?);
+            let distribution = matches!(
+                self.input_ref(),
+                PlotInput::Histogram { .. }
+                    | PlotInput::Density { .. }
+                    | PlotInput::Boxplot { .. }
+                    | PlotInput::Raincloud { .. }
+                    | PlotInput::Violin { .. }
+            );
+            if distribution
+                && self
+                    .measurement(side)
+                    .and_then(NumericValues::variable_units)
+                    .is_some()
+            {
+                return Err(Error::Data("a distribution requires a common source unit before combining mixed measurement columns".into()));
+            }
             // A fully typed mixed collection has no common source. Each
             // column supplies its own converter; the fallback is unused.
             let source = source.or_else(|| {
@@ -504,9 +613,24 @@ impl PlotDescription {
             if let Some(reference) = &reference {
                 spec.capture_pending(reference);
             }
+            if let Some(source) = &source {
+                if distribution && !derived {
+                    spec.units_mut().source = Some(source.clone());
+                }
+            }
             spec.convert_axis(target)?;
             if let Some(source) = &source {
                 let input = Arc::make_mut(&mut payload.input);
+                if matches!(
+                    input,
+                    PlotInput::Waterfall { .. }
+                        | PlotInput::Bar { .. }
+                        | PlotInput::HorizontalBar { .. }
+                ) {
+                    // The base belongs to the original position space, even
+                    // when the working column holds converted estimates or deltas.
+                    spec.units_mut().source = Some(source.clone());
+                }
                 input.convert_measurement(logical, source, target, relation)?;
                 if logical == 1 {
                     if let Some(band) = &mut payload.line_band {
@@ -622,25 +746,7 @@ fn convert_bounds(
     target: &Unit,
     relation: Option<Equivalency>,
 ) -> Result<()> {
-    let orientation = |values: &NumericValues| {
-        values
-            .get_unit()
-            .unwrap_or(source)
-            .converter_in(target, relation)
-            .map(|c| c.is_decreasing())
-    };
-    let decreasing = orientation(&bounds.lower)?;
-    if orientation(&bounds.upper)? != decreasing {
-        return Err(Error::Data(
-            "interval endpoints must have the same physical orientation".into(),
-        ));
-    }
-    convert(&mut bounds.lower, source, target, relation)?;
-    convert(&mut bounds.upper, source, target, relation)?;
-    if decreasing {
-        std::mem::swap(&mut bounds.lower, &mut bounds.upper);
-    }
-    Ok(())
+    bounds.convert_estimate_positions(source, target, relation)
 }
 
 impl PlotInput {
@@ -661,19 +767,28 @@ impl PlotInput {
                 }
             }
             Self::Regression { x, y } => {
-                convert(if side == 0 { x } else { y }, source, target, relation)?;
+                Self::retain_observations(if side == 0 { x } else { y }, source, target)?;
             }
-            Self::Qq { values }
-            | Self::Boxplot { value: values, .. }
-            | Self::Beeswarm { value: values, .. }
-            | Self::Violin { value: values, .. }
-            | Self::StackedBar { value: values, .. }
-            | Self::StackedHorizontalBar { value: values, .. } => {
-                convert(values, source, target, relation)?;
+            Self::Qq { values } => {
+                if side == 1 {
+                    Self::retain_observations(values, source, target)?;
+                } else if !source.same_representation(&Unit::parse("1")?)
+                    || !source.same_representation(target)
+                {
+                    return Err(Error::Data(
+                        "Q-Q theoretical quantiles require the standard normal scale".into(),
+                    ));
+                }
+            }
+            Self::Beeswarm { value: values, .. } => convert(values, source, target, relation)?,
+            Self::StackedBar { value, .. } | Self::StackedHorizontalBar { value, .. } => {
+                Self::retain_addends(value, source, target)?;
             }
             Self::Bar { input, .. } | Self::HorizontalBar { input, .. } => {
                 match &mut input.source {
-                    BarSource::Samples { values, .. } => convert(values, source, target, relation)?,
+                    BarSource::Samples { values, .. } => {
+                        Self::retain_observations(values, source, target)?;
+                    }
                     BarSource::Estimates { values, bounds } => {
                         convert(values, source, target, relation)?;
                         if let Some(bounds) = bounds {
@@ -711,23 +826,22 @@ impl PlotInput {
                 convert_bounds(bounds, source, target, relation)?;
                 *reference = source.converter_in(target, relation)?.convert(*reference)?;
             }
-            Self::Waterfall { deltas, base, .. } => {
-                *base = source.converter_in(target, relation)?.convert(*base)?;
-                convert(
-                    deltas,
-                    &source.difference()?,
-                    &target.difference()?,
-                    relation,
-                )?;
+            Self::Waterfall { deltas, .. } => {
+                // The base and ordered cumulative pass stay in their original
+                // space. Only normalize independently declared contributions.
+                let difference = source.difference()?;
+                convert(deltas, &difference, &difference, None)?;
             }
-            // Marginal keeps original paired observations through Scott estimation.
-            Self::Drawing | Self::Marginal { .. } => {}
-            Self::Histogram { .. }
+            // Distribution input and statistical parameters stay in the
+            // authored space. The prepared producer maps its finished fields.
+            Self::Drawing
+            | Self::Marginal { .. }
+            | Self::Histogram { .. }
             | Self::Raincloud { .. }
             | Self::Density { .. }
-            | Self::Matrix { .. }
-            | Self::Table(_)
-            | Self::Heatmap { .. } => {
+            | Self::Boxplot { .. }
+            | Self::Violin { .. } => {}
+            Self::Matrix { .. } | Self::Table(_) | Self::Heatmap { .. } => {
                 if !source.same_representation(target) {
                     return Err(Error::Data(
                         "this producer requires a conversion of its computed geometry".into(),

@@ -69,6 +69,7 @@ fn diagonal_results(
         let display = crate::data::source::collect_source(curve.weighted_values().map(Ok))?;
         DensityResult::from_curve(
             DensityValues {
+                measure: None,
                 name: variable.values.name(),
                 grid: &density.positions,
                 densities: &curve.values,
@@ -204,9 +205,17 @@ macro_rules! matrix_results {
             ) -> Result<DensityResult> {
                 let chart = self.description();
                 let column = column_index(chart, panel)?;
-                crate::orchestrator::science::with_scope(chart, panel, options, |data, owner| {
-                    DensityResult::select(prepare_result(chart, data, owner, column, group)?, group)
-                })
+                crate::orchestrator::science::with_scope(
+                    chart,
+                    panel,
+                    options,
+                    |chart, data, owner| {
+                        DensityResult::select(
+                            prepare_result(chart, data, owner, column, group)?,
+                            group,
+                        )
+                    },
+                )
             }
         }
     };

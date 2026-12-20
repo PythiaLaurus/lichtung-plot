@@ -56,6 +56,7 @@ struct BoxStats {
 pub(crate) struct PreparedBoxplot {
     pub(crate) sample: crate::plots::distribution_sample::DistributionSample,
     stats: Vec<BoxStats>,
+    unit: Option<crate::units::Unit>,
     pub(crate) range: (f64, f64),
 }
 
@@ -198,11 +199,12 @@ pub(crate) fn prepare(
     data: PlotData<'_, '_>,
     facet: Option<crate::data::FacetAxisSources<'_>>,
 ) -> Result<(PreparedBoxplot, Vec<String>, Vec<String>), Error> {
-    let (sample, categories, hue_levels) =
+    let position = chart.distribution_position(1)?;
+    let (mut sample, categories, hue_levels) =
         crate::plots::distribution_sample::prepare_scoped(chart, data, "boxplot", facet)?;
 
     // Display stats per group: Q1, median, Q3, lower whisker, upper whisker.
-    let stats = crate::data::source::collect_source(sample.groups.iter().map(
+    let mut stats = crate::data::source::collect_source(sample.groups.iter().map(
         |group| -> Result<BoxStats, Error> {
             let mut ys = crate::data::source::collect_source(
                 group.observations.iter().map(|o| Ok(o.value)),
@@ -235,6 +237,24 @@ pub(crate) fn prepare(
         },
     ))?;
 
+    if let Some(convert) = &position {
+        for stat in &mut stats {
+            super::distribution_units::summary(
+                convert,
+                &mut stat.median,
+                [
+                    (&mut stat.q1, &mut stat.q3),
+                    (&mut stat.lo_whisker, &mut stat.hi_whisker),
+                    (&mut stat.lo_fence, &mut stat.hi_fence),
+                ],
+            )?;
+            for flier in &mut stat.fliers {
+                flier.value = convert.convert(flier.value)?;
+            }
+        }
+        sample.convert_observations(convert)?;
+    }
+
     let y_min = stats.iter().fold(f64::INFINITY, |min, stat| {
         stat.fliers
             .iter()
@@ -252,6 +272,7 @@ pub(crate) fn prepare(
         PreparedBoxplot {
             sample,
             stats,
+            unit: position.map(|convert| convert.target().clone()),
             range: (y_min, y_max),
         },
         categories,

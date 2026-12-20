@@ -415,8 +415,24 @@ pub(crate) fn prepare(
     // caller-window clipping. Bar records are the original row slots above.
 
     let alpha = chart.prepare_alpha(AlphaTarget::Fill, AlphaUnitKind::Observation, &[])?;
-    let (spans, range) = prepare_spans(base, &deltas, data, &alpha)?;
-    let running = spans.last().map_or(base, |span| span.end);
+    let (mut spans, mut range) = prepare_spans(base, &deltas, data, &alpha)?;
+    if let Some(points) = chart.estimate_converter(0)? {
+        let differences = points
+            .source()
+            .difference()?
+            .converter_to(&points.target().difference()?)?;
+        let mut start = points.convert(base)?;
+        for span in &mut spans {
+            crate::operation::check()?;
+            span.start = start;
+            span.end = points.convert(span.end)?;
+            span.delta = differences.convert(span.delta)?;
+            start = span.end;
+        }
+        range = points.convert_interval(range)?;
+    }
+    let base = spans[0].start;
+    let running = spans.last().expect("nonempty contributions").end;
     let [base_label, terminal_label] = chart.waterfall_labels_spec().map_or_else(
         || {
             Ok::<_, Error>([

@@ -22,6 +22,9 @@ use crate::spec::{
 #[cfg(test)]
 use crate::Plot;
 
+use crate::plots::{distribution_units::Measure, HistogramGeometry};
+
+mod measure;
 mod result;
 pub use result::HistogramResult;
 
@@ -62,6 +65,9 @@ pub(crate) struct HistogramSemantics {
     contributions: Option<HistogramContributions>,
     bin_rows: Option<BinRows>,
     kde_bandwidth: Option<f64>,
+    measure: Option<Box<Measure>>,
+    // Preserve the scaled difference independently of the rounded endpoints.
+    measured_widths: Option<Vec<f64>>,
 }
 
 pub(crate) fn intrinsic_body_minimum(
@@ -182,7 +188,11 @@ impl HistogramSemantics {
         let mut contributions = None;
         let mut bin_rows = None;
         let mut kde_bandwidth = None;
-        let (range, bins, curve, rugs) = if let Some(input) = source.histogram_geometry_input() {
+        let measure = Measure::new(source, 0)?;
+        let (mut range, mut bins, mut curve, mut rugs) = if let Some(input) =
+            source.histogram_geometry_input()
+        {
+            let input = measure::author_geometry(source, input, measure.as_deref())?;
             let range = input.validate()?;
             (
                 range,
@@ -237,8 +247,12 @@ impl HistogramSemantics {
                 contributions = prepared.contributions;
             }
             let range = (prepared.edges[0], prepared.edges[prepared.edges.len() - 1]);
-            let (curve, bandwidth) =
-                prepare_density_curve(source.histogram_composite_spec(), &values, range)?;
+            let (curve, bandwidth) = prepare_density_curve(
+                source.histogram_composite_spec(),
+                &values,
+                range,
+                measure.as_deref(),
+            )?;
             kde_bandwidth = bandwidth;
             let bins = crate::data::source::collect_source(
                 prepared.heights.iter().enumerate().map(|(i, height)| {
@@ -294,6 +308,28 @@ impl HistogramSemantics {
         let bin_alphas = crate::data::source::collect_source(
             bins.iter().map(|bin| alpha.bin((bin.lower, bin.upper))),
         )?;
+        let mut measured_widths = None;
+        if let Some(units) = measure.as_deref() {
+            if data.source_resources().captures_results() {
+                measured_widths = Some(crate::data::source::collect_source(bins.iter().map(
+                    |bin| {
+                        let width = bin.upper - bin.lower;
+                        if width.is_finite() {
+                            units.width.convert(width)
+                        } else {
+                            Ok(width)
+                        }
+                    },
+                ))?);
+            }
+            units.histogram(
+                &mut bins,
+                curve.as_deref_mut(),
+                &mut rugs,
+                &mut kde_bandwidth,
+            )?;
+            range = (bins[0].lower, bins[bins.len() - 1].upper);
+        }
         let maximum = bins
             .iter()
             .map(|b| b.height)
@@ -321,6 +357,8 @@ impl HistogramSemantics {
                 contributions,
                 bin_rows,
                 kde_bandwidth,
+                measure,
+                measured_widths,
             },
             ranges,
         ))
@@ -561,6 +599,7 @@ fn prepare_density_curve(
     composite: &HistogramComposite,
     values: &[f64],
     x_range: (f64, f64),
+    measure: Option<&Measure>,
 ) -> Result<(Option<Vec<KdePoint>>, Option<f64>), Error> {
     let HistogramComposite::KdeAndRug(kde) = composite else {
         return Ok((None, None));
@@ -586,8 +625,9 @@ fn prepare_density_curve(
             curve
         }
         HistogramKde::Precomputed { x, y } => {
-            crate::geometry::validate_kde(x, y, x_range)?;
-            supplied_curve(x, y)?
+            let (x, y) = measure::author_curve(x, y, measure)?;
+            crate::geometry::validate_kde(&x, &y, x_range)?;
+            supplied_curve(&x, &y)?
         }
     };
     Ok((Some(curve), actual_bandwidth))

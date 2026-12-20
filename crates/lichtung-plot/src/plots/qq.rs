@@ -167,6 +167,22 @@ impl PreparedQq {
             chart.qq_line_spec(),
             data.source_resources().captures_results(),
         )?;
+        // Keep the rank order and the fitted reference in observation space.
+        // The independent standard normal quantiles have no physical scale.
+        if let Some(map) = chart.estimate_converter(1)? {
+            for value in &mut prepared.observed {
+                crate::operation::check()?;
+                *value = map.convert(*value)?;
+            }
+            if let Some(line) = &mut prepared.line {
+                line.slope = map
+                    .source()
+                    .difference()?
+                    .converter_to(&map.target().difference()?)?
+                    .convert(line.slope)?;
+                line.intercept = map.convert(line.intercept)?;
+            }
+        }
         prepared.order = chart.payload.axis_order;
         prepared.line_alpha = line_alpha;
         for source in &mut prepared.alphas {
