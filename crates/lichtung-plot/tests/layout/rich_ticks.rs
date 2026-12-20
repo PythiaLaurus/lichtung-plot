@@ -163,10 +163,10 @@ fn natural_columns_reserve_the_wrapped_vertical_title_before_width_selection() -
         CategoryValues::new("group", ["a", "a"])?,
         BarInput::samples(NumericValues::new("reading", [0., 20.])),
     );
-    for chart in [
-        plot.clone().y_label("reading (mW)"),
-        plot.clone().y_unit("mW")?,
-        plot.y_unit("dBm")?.y_target_unit("mW")?,
+    for (chart, name) in [
+        (plot.clone().y_label("reading (mW)"), "reading"),
+        (plot.clone().y_unit("mW")?, "Reading"),
+        (plot.y_unit("dBm")?.y_target_unit("mW")?, "Reading"),
     ] {
         let out = chart.render()?;
         let label = svg(&out)?;
@@ -176,7 +176,7 @@ fn natural_columns_reserve_the_wrapped_vertical_title_before_width_selection() -
             .filter(|node| node.has_tag_name("text"))
             .filter_map(|node| node.text())
             .collect::<String>();
-        assert!(text.contains("reading") && text.contains("mW"), "{text}");
+        assert!(text.contains(name) && text.contains("mW"), "{text}");
         assert!(chart.width(15).render().is_err());
     }
     Ok(())
