@@ -388,6 +388,24 @@ axes.y.target_unit="cm"
 }
 
 #[test]
+fn inherited_matrix_units_are_required_on_rebinding_even_for_unselected_columns() -> Result<()> {
+    let x = N::new("x", [0.001, 0.002, 0.004]).unit("m")?;
+    let y = N::new("y", [1., 2., 4.]);
+    let plot = Plot::matrix(vec![x.clone(), y.clone().unit("kg")?])
+        .matrix_target_unit("x", UnitTarget::automatic())?
+        .matrix_target_unit("y", "g")?;
+    let recipe = round_trip(&plot.get_recipe()?)?;
+    let replace = |column| recipe.build_with([("variables", &vec![x.clone(), column])]);
+    assert!(replace(y.clone()).is_err());
+    assert!(replace(y.clone().unit("s")?).is_err());
+    let RecipeFigure::Matrix(restored) = replace(y.unit("g")?)? else {
+        panic!("matrix")
+    };
+    assert_eq!(restored.get_matrix_unit_declaration("y")?, Some("g"));
+    Ok(())
+}
+
+#[test]
 fn positional_variable_requirements_survive_reordered_selection_and_renamed_headers() -> Result<()>
 {
     let recipe = read(

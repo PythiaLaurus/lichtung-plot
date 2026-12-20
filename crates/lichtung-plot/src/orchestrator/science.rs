@@ -297,7 +297,13 @@ pub(crate) fn with_scope<T>(
 ) -> Result<T> {
     crate::operation::run(options, || {
         crate::operation::phase(OperationPhase::Prepare)?;
-        let measured = source.measured_copy()?;
+        // Regional estimators resolve the selected variable or strip themselves.
+        // Preparing the whole plot here would train unrelated axes and mounts.
+        let measured = match (source.kind(), panel.steps()) {
+            (crate::plots::PlotKind::Matrix, [PanelStep::Matrix(..)])
+            | (crate::plots::PlotKind::Marginal, [PanelStep::Marginal(_)]) => None,
+            _ => source.measured_copy()?,
+        };
         let source = measured.as_deref().unwrap_or(source);
         let base = crate::elements::OccurrenceIdentity::root_plot(source);
         let resolved = source.resolve_inset_path(&base, panel.steps())?;
