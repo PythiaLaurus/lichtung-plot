@@ -1770,6 +1770,13 @@ determinable, reliable native scatter marker point bounds, native font
 embedding and subsetting counts, and structured `PublicationFinding` records
 classified as `Warning`, `Advisory`, or `Limitation`.
 
+Native scatter markers retain their identity when emitted as vector paths.
+Each marker, including an outline-only marker, contributes the larger of its
+two unoutlined bounding-box dimensions once. Use the original non-transparent
+normal pass, otherwise the first non-transparent replacement at the original
+position or, failing that, the first non-transparent offset replacement. Apply
+clipping to that contour. Additional passes and shadows do not add markers.
+
 Inspection respects nested transforms and active clipping: invisible and
 completely clipped-out marks are excluded, while non-uniform or sheared
 transforms, partial clipping, mathematical runs and assembled glyph

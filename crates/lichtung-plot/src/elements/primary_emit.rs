@@ -1470,6 +1470,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
         }
         let emit_res = self.emit_vector_passes(VectorPasses {
             path: &path_css,
+            marker: matches!(geom_kind, GeometryKind::Point),
             fill: fill.as_ref(),
             fill_rule,
             stroke: stroke.as_ref(),
@@ -1496,7 +1497,12 @@ impl<'a> PrimaryOverrideBackend<'a> {
     fn emit_vector_passes(&mut self, vector: VectorPasses<'_>) -> Result<()> {
         let reservation = self.connector_gap();
         let mut gap_stroke = GapStroke::default();
-        for effect in effect::passes(vector.effects) {
+        let marker_pass = if vector.marker {
+            effect::marker_pass(vector.effects, vector.fill, vector.stroke)
+        } else {
+            None
+        };
+        for (index, effect) in effect::passes(vector.effects).iter().enumerate() {
             let Some(pass) = EffectPass::resolve(
                 effect,
                 vector.fill,
@@ -1518,6 +1524,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             let result = self.emit_resolved_pass(
                 VectorEffectPass {
                     vector: &vector,
+                    marker: marker_pass == Some(index),
                     effect,
                     pass,
                     shifted: shifted.as_ref(),
@@ -1543,6 +1550,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
         gap_stroke: &mut GapStroke,
     ) -> Result<()> {
         let VectorEffectPass {
+            marker,
             vector,
             effect,
             pass,
@@ -1607,7 +1615,11 @@ impl<'a> PrimaryOverrideBackend<'a> {
             return Ok(());
         }
         self.emit_path(CanonicalVectorPath {
-            contour: shifted.clone().into(),
+            contour: if marker {
+                FrozenPath::marker(shifted.clone())
+            } else {
+                shifted.clone().into()
+            },
             fill: pass_fill,
             fill_rule: vector.fill_rule,
             stroke: pass_stroke,
@@ -1929,6 +1941,7 @@ struct VectorEmission {
 }
 
 struct VectorPasses<'a> {
+    marker: bool,
     path: &'a Path2D,
     fill: Option<&'a CanonicalSvgPaint>,
     fill_rule: FillRule,
@@ -1939,6 +1952,7 @@ struct VectorPasses<'a> {
 }
 
 struct VectorEffectPass<'a, 'b> {
+    marker: bool,
     vector: &'a VectorPasses<'b>,
     effect: &'a PathEffect,
     pass: EffectPass,
@@ -2817,7 +2831,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
                         })
                     });
                     self.record_drawn_op(DrawOp::Path(CanonicalVectorPath {
-                        contour: marker.into(),
+                        contour: crate::render::vector::FrozenPath::marker(marker),
                         fill: Some(CanonicalSvgPaint::Solid(modified.color)),
                         fill_rule: FillRule::NonZero,
                         stroke: st,

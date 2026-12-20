@@ -1117,7 +1117,7 @@ fn scatter_point_to_draw_op_cached(
         crate::elements::primary_emit::build_marker_css(&style.shape, cx, cy, radius_f, None)
             .ok()?;
     Some(DrawOp::Path(CanonicalVectorPath {
-        contour: marker.into(),
+        contour: crate::render::vector::FrozenPath::marker(marker),
         fill: Some(CanonicalSvgPaint::Solid(style.color)),
         fill_rule: FillRule::NonZero,
         stroke: outline.cloned(),

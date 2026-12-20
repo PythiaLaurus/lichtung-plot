@@ -184,6 +184,7 @@ fn nested_transforms_scale_measurements_and_flag_anisotropy() -> Result<()> {
         NumericValues::new("y", [1.0, 2.0]),
     )
     .size_with_unit(183.0, 100.0, SizeUnit::Millimeter)?
+    .point_shape(crate::style::PointShape::Diamond)
     .point_size(
         NumericValues::new("s", [1.0, 1.0]),
         SizeScale::radius(4.0, 4.0)?,
@@ -212,6 +213,7 @@ fn nested_transforms_scale_measurements_and_flag_anisotropy() -> Result<()> {
         .output()
         .clone();
     let uniform_report = uniform.publication_report(spec)?;
+    assert_eq!(uniform_report.marker_count(), 2);
     assert_close(uniform_report.min_marker_pt().unwrap(), 3.0, 0.05);
     assert_close(uniform_report.min_raster_dpi().unwrap(), 400.0, 2.0);
     assert!(!uniform_report

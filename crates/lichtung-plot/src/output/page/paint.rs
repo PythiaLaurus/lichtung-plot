@@ -282,8 +282,20 @@ impl Builder {
             return Ok(());
         }
         let path = PublicationPath(vector.contour.native.clone());
-        if let Some(paint) = &vector.fill {
-            let paint = self.paint(paint)?;
+        // The fill and outline share one marker. Attribute its unstroked extent
+        // to the first visible paint, including an outline-only marker.
+        let mut marker = if vector.contour.is_marker {
+            vector.contour.native.bounds().map(|(x0, y0, x1, y1)| {
+                super::build::MarkOrigin::ScatterMarker((x1 - x0).max(y1 - y0))
+            })
+        } else {
+            None
+        };
+        if let Some(fill) = &vector.fill {
+            let paint = self.paint(fill)?;
+            if let Some(origin) = marker.take_if(|_| fill.visible()) {
+                self.next_mark = origin;
+            }
             self.push(Op::Fill(path.clone(), paint, vector.fill_rule, false))?;
         }
         if let Some(pen) = &vector.stroke {
@@ -300,6 +312,9 @@ impl Builder {
                     let (dashes, dash_offset) =
                         gap_cycle(&arr.lengths, pen.dashoffset).unwrap_or_default();
                     let paint = self.paint(gap)?;
+                    if let Some(origin) = marker.take_if(|_| gap.visible()) {
+                        self.next_mark = origin;
+                    }
                     self.push(Op::Stroke(
                         path.clone(),
                         paint,
@@ -314,6 +329,9 @@ impl Builder {
                 style.dashes = arr.lengths.to_vec();
             }
             let paint = self.paint(&pen.paint)?;
+            if let Some(origin) = marker {
+                self.next_mark = origin;
+            }
             self.push(Op::Stroke(path, paint, style))?;
         }
         Ok(())

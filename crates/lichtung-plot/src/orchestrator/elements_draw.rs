@@ -5006,7 +5006,10 @@ pub(crate) fn build_scatter_vector_ops(
         )?;
         let fill_rule = rec.fill_rule.unwrap_or_else(|| marker_path.get_fill_rule());
         prepared_all.push(PreparedShape {
-            path_css: ShapePath::Plain(marker_path),
+            path_css: ShapePath::Marker(
+                marker_path,
+                effect::marker_pass(&rec.effects, base_fill.as_ref(), base_stroke.as_ref()),
+            ),
             base_fill,
             base_stroke,
             fill_rule,
@@ -5030,7 +5033,7 @@ pub(crate) fn build_scatter_vector_ops(
             let mut rec_sink = crate::elements::drawn_store::MemberSpanRecorder::default();
             emit_shapes_pass_major(
                 &prepared_all,
-                eff,
+                effect::passes(eff).iter().enumerate(),
                 &tf,
                 &frame,
                 theme,
@@ -5075,7 +5078,7 @@ pub(crate) fn build_scatter_vector_ops(
                         if pass + 1 == max_passes {
                             emit_shapes_pass_major(
                                 std::slice::from_ref(shape),
-                                &[],
+                                std::iter::once((0, &PathEffect::Normal)),
                                 &tf,
                                 &frame,
                                 theme,
@@ -5086,7 +5089,7 @@ pub(crate) fn build_scatter_vector_ops(
                     } else if let Some(fx) = rec.effects.get(pass) {
                         emit_shapes_pass_major(
                             std::slice::from_ref(shape),
-                            std::slice::from_ref(fx),
+                            std::iter::once((pass, fx)),
                             &tf,
                             &frame,
                             theme,
@@ -5228,6 +5231,7 @@ fn emit_authored_layer(
 
 enum ShapePath<'a> {
     Plain(Path2D),
+    Marker(Path2D, Option<usize>),
     Branch(Box<guide::Branch>),
     Carrier(&'a path_text::gap::Route<'a>, &'static str),
 }
@@ -5235,7 +5239,7 @@ enum ShapePath<'a> {
 impl ShapePath<'_> {
     fn original(&self) -> &Path2D {
         match self {
-            Self::Plain(path) => path,
+            Self::Plain(path) | Self::Marker(path, _) => path,
             Self::Branch(branch) => &branch.path,
             Self::Carrier(route, _) => &route.path,
         }
@@ -5821,7 +5825,14 @@ fn emit_leaf_element(
                     }
                 }
                 shapes.push(PreparedShape {
-                    path_css: ShapePath::Plain(marker_path),
+                    path_css: ShapePath::Marker(
+                        marker_path,
+                        effect::marker_pass(
+                            &el.path_effects,
+                            base_fill.as_ref(),
+                            row_stroke.as_ref(),
+                        ),
+                    ),
                     base_fill,
                     base_stroke: row_stroke,
                     fill_rule,
@@ -6433,7 +6444,7 @@ fn emit_leaf_element(
     if !shapes.is_empty() {
         emit_shapes_pass_major(
             &shapes,
-            &el.path_effects,
+            effect::passes(&el.path_effects).iter().enumerate(),
             &eff_tf,
             frame,
             theme,
@@ -6791,9 +6802,9 @@ fn emit_pixel_image(
     }
 }
 
-fn emit_shapes_pass_major(
+fn emit_shapes_pass_major<'a>(
     shapes: &[PreparedShape<'_>],
-    effects: &[PathEffect],
+    effects: impl Iterator<Item = (usize, &'a PathEffect)>,
     tf: &Transform2D,
     frame: &FrameContext<'_>,
     theme: &ResolvedTheme,
@@ -6814,7 +6825,7 @@ fn emit_shapes_pass_major(
             _ => None,
         })
         .collect::<Vec<_>>();
-    for fx in effect::passes(effects) {
+    for (pass_index, fx) in effects {
         let mut cuts = reserved.iter_mut().peekable();
         for (index, s) in shapes.iter().enumerate() {
             let cut = cuts.next_if(|c| c.index == index);
@@ -6840,9 +6851,15 @@ fn emit_shapes_pass_major(
             };
             ops.extend_from_slice(clips);
             let offset = fx.get_offset();
+            let marker = matches!(s.path_css, ShapePath::Marker(_, Some(selected)) if pass_index == selected);
             let contour = || {
-                effect::shifted(s.path_css.original(), offset)
-                    .map(|p| crate::render::vector::FrozenPath::from(p.into_owned()))
+                effect::shifted(s.path_css.original(), offset).map(|p| {
+                    if marker {
+                        crate::render::vector::FrozenPath::marker(p.into_owned())
+                    } else {
+                        p.into_owned().into()
+                    }
+                })
             };
             if let Some(opacity) = pass.shadow_opacity {
                 ops.push(DrawOp::BeginGroup {
@@ -7849,7 +7866,15 @@ pub(crate) fn label_leader(
     if let Some(arrow) = arrow {
         append_arrowheads(arrow, tips, Some(&pen), None, &mut shapes)?;
     }
-    emit_shapes_pass_major(&shapes, &[], &tf, frame, theme, None, &mut ops)?;
+    emit_shapes_pass_major(
+        &shapes,
+        std::iter::once((0, &PathEffect::Normal)),
+        &tf,
+        frame,
+        theme,
+        None,
+        &mut ops,
+    )?;
     Ok(ops)
 }
 fn append_arrowheads(

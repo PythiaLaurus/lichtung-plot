@@ -1567,7 +1567,9 @@ without changing it. It exposes `spec`, `source_width_mm`, `source_height_mm`,
 `stroke_count`, marker bounds (`min_marker_pt`, `max_marker_pt`) and
 `marker_count`, `min_raster_dpi`, `max_raster_dpi`, `raster_image_count`,
 `external_svg_count`, and font counts (`font_count`, `embeddable_font_count`,
-`subsettable_font_count`). Each fixed image contributes the lower of its
+`subsettable_font_count`). Marker size is the larger of the width and height
+of the marker shape before adding an outline. A shadow or a separate outline
+does not add to the marker count. Each fixed image contributes the lower of its
 horizontal and vertical DPI to the reported range. An advisory gives the number of
 images whose resolution depends on the export DPI. The report accounts for
 nested transforms and clipping. It flags measurements that may be incomplete

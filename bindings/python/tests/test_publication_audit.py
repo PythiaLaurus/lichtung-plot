@@ -11,6 +11,7 @@ from lichtung_plot.output import (
     PublicationSpec,
 )
 from lichtung_plot.scales import SizeScale
+from lichtung_plot.style import PathEffect, Stroke
 from lichtung_plot.theme import TextTheme
 
 
@@ -71,6 +72,13 @@ def test_reuse_a_published_scatter_at_half_size_and_recheck_the_raster(tmp_path)
         .size(science.width_mm, 80.0, unit="mm")
         .point_size([1.0, 1.0, 1.0], SizeScale.radius(2.0, 2.0))
         .point_size_legend(False)
+        .x_limits(0, 4).y_limits(0, 4)
+        .point_shape("circle")
+        .primary_path_effects([
+            # A clipped halo must not hide the three normal markers.
+            PathEffect.stroke(Stroke(lp.Color(12, 30, 40), width=0.75), offset=(500, 0)),
+            PathEffect.normal(),
+        ])
         .panel_tag(lp.Text("a", style=_text_style(8.0, "normal")))
         .render()
     )
@@ -78,6 +86,7 @@ def test_reuse_a_published_scatter_at_half_size_and_recheck_the_raster(tmp_path)
     raster = ImageAsset.from_png_bytes(png_bytes)
     composed = scatter.compose([Placement(raster, box=Rect(10.0, 10.0, 96.0, 48.0), fit="fill")]).output
     sci_rep = composed.publication_report(science)
+    assert sci_rep.marker_count == 3
     assert sci_rep.min_marker_pt == pytest.approx(3.0, abs=0.05)
     assert sci_rep.min_raster_dpi == pytest.approx(100.0, abs=1.0)
     # A 100 × 200 dpi placement contributes its lower resolution to both bounds.
