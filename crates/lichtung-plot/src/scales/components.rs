@@ -495,7 +495,7 @@ impl ComponentColorScale {
                     }
                 }
                 ComponentScaleKind::Combine { scales, .. } => {
-                    scales[i].capture_reference(unit.clone())
+                    scales[i].capture_reference(unit.clone());
                 }
             }
         }

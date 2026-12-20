@@ -125,16 +125,14 @@ impl PlotDescription {
                 Channel::PointSize => {
                     if let Some(PointSizeDeclaration::Mapped(v, _)) = &mut payload.point_size {
                         return v.select_scale_rows(rows);
-                    } else {
-                        None
                     }
+                    None
                 }
                 Channel::LineWidth => {
                     if let Some(LineWidthDeclaration::Mapped(v, _)) = &mut payload.line_width {
                         return v.select_scale_rows(rows);
-                    } else {
-                        None
                     }
+                    None
                 }
                 Channel::PointColor if payload.point_color.is_none() => {
                     if let super::PlotInput::Beeswarm {

@@ -580,6 +580,45 @@ fn read_v04_style(fields: &dyn TableLike, kind: PlotKind, outline: bool) -> Resu
     }))
 }
 
+fn check_color_reference(
+    description: &PlotDescription,
+    continuous: Option<&crate::scales::ContinuousColorScale>,
+    color_unit: Option<&str>,
+) -> Result<()> {
+    if let Some(scale) = continuous
+        .filter(|scale: &&crate::scales::ContinuousColorScale| scale.has_physical_parameters())
+    {
+        let source = description
+            .scalar_color()
+            .and_then(crate::NumericValues::get_unit);
+        match (scale.get_reference_unit(), source) {
+            (Some(from), Some(to)) => {
+                from.converter_in(
+                    to,
+                    description.scale_relation(&description.color_channel().into()),
+                )
+                .map_err(|e| e.with_prefix("continuous_color_scale"))?;
+            }
+            (None, None) => {
+                let target_unit = description
+                    .color_label_format_spec()
+                    .and_then(|format| format.unit_reference());
+                if color_unit != target_unit {
+                    return Err(invalid(
+                        "explicit color scale has an incompatible literal unit reference",
+                    ));
+                }
+            }
+            _ => {
+                return Err(invalid(
+                    "explicit color scale and target require compatible measurement units",
+                ))
+            }
+        }
+    }
+    Ok(())
+}
+
 fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
     let prose = read_prose(fields)?;
     let input = input_paint(fields, kind)?;
@@ -623,38 +662,7 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         .transpose()?
         .and_then(|style| style.format.unit_reference().map(str::to_owned));
     Ok(Box::new(move |description| {
-        if let Some(scale) = continuous
-            .as_ref()
-            .filter(|scale: &&crate::scales::ContinuousColorScale| scale.has_physical_parameters())
-        {
-            let source = description
-                .scalar_color()
-                .and_then(crate::NumericValues::get_unit);
-            match (scale.get_reference_unit(), source) {
-                (Some(from), Some(to)) => {
-                    from.converter_in(
-                        to,
-                        description.scale_relation(&description.color_channel().into()),
-                    )
-                    .map_err(|e| e.with_prefix("continuous_color_scale"))?;
-                }
-                (None, None) => {
-                    let target_unit = description
-                        .color_label_format_spec()
-                        .and_then(|format| format.unit_reference());
-                    if color_unit.as_deref() != target_unit {
-                        return Err(invalid(
-                            "explicit color scale has an incompatible literal unit reference",
-                        ));
-                    }
-                }
-                _ => {
-                    return Err(invalid(
-                        "explicit color scale and target require compatible measurement units",
-                    ))
-                }
-            }
-        }
+        check_color_reference(description, continuous.as_ref(), color_unit.as_deref())?;
         prose(description)?;
         input(description)?;
         if let Some(table) = table {

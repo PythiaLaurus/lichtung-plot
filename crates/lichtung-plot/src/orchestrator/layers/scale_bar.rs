@@ -105,10 +105,10 @@ pub(super) fn measure(
     };
     if let Some(map) = projection.axis_mapping(AxisSide::Left).map {
         let fraction = INSET / panel.height();
-        let fraction = if top != projection.y_reversed() {
-            1. - fraction
-        } else {
+        let fraction = if top == projection.y_reversed() {
             fraction
+        } else {
+            1. - fraction
         };
         if map.unproject_fraction(fraction).is_none() {
             return Err(invalid("anchor lies inside a y axis break"));
