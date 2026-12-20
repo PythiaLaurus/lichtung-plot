@@ -297,7 +297,12 @@ pub(crate) fn with_scope<T>(
 ) -> Result<T> {
     crate::operation::run(options, || {
         crate::operation::phase(OperationPhase::Prepare)?;
-        let measured = source.measured_copy()?;
+        // Regional producers resolve just the selected variable or strip.
+        // Other regions may have unrelated or incomplete unit declarations.
+        let measured = match source.kind() {
+            crate::plots::PlotKind::Matrix | crate::plots::PlotKind::Marginal => None,
+            _ => source.measured_copy()?,
+        };
         let source = measured.as_deref().unwrap_or(source);
         let base = crate::elements::OccurrenceIdentity::root_plot(source);
         let resolved = source.resolve_inset_path(&base, panel.steps())?;
