@@ -20,8 +20,8 @@ Add the renderer with Rust 1.96 or newer:
 cargo add lichtung-plot@0.7.0
 ```
 
-Published crates and prebuilt artifacts do not need native build tools. Building
-from source needs Rust 1.96+, C11 and C++17 compilers, CMake 3.24+, a build tool
+Cargo builds the renderer from source, including when you use crates.io.
+You need Rust 1.96+, C11 and C++17 compilers, CMake 3.24+, a build tool
 such as Make or Ninja, and Perl 5; video encoding uses source-built OpenH264
 without an external FFmpeg executable. Before redistribution, see the
 [build and distribution notes](https://github.com/PythiaLaurus/lichtung-plot/blob/main/docs/codec-distribution.md)

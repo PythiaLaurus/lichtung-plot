@@ -12,8 +12,7 @@ responses.
 
 ## Plot every other column
 
-Use Rust 1.96 or newer. Published crates need no native build tools; building
-from source uses the renderer's
+Use Rust 1.96 or newer. Cargo compiles the renderer from source and needs its
 [native build tools](https://github.com/PythiaLaurus/lichtung-plot/blob/main/docs/codec-distribution.md#building-from-source).
 
 ```sh

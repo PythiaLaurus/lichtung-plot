@@ -7,15 +7,16 @@ and a third to distinguish groups. The adapter reads eager frames, `Series` and
 [![Scatter plot comparing baseline and stimulated responses across concentrations](https://raw.githubusercontent.com/PythiaLaurus/lichtung-plot/main/docs/readme-images/grouped_observations.svg)](https://github.com/PythiaLaurus/lichtung-plot/blob/main/crates/lichtung-plot-polars/examples/grouped_observations.rs)
 
 **Does stimulation change the response?** The orange points sit above the blue
-points at matched concentrations. One baseline reading is missing. The
+points at matched concentrations. The
 [complete example](https://github.com/PythiaLaurus/lichtung-plot/blob/main/crates/lichtung-plot-polars/examples/grouped_observations.rs)
-shows how to keep the original sample IDs with these synthetic observations.
+shows how to keep sample IDs when a baseline measurement is missing at 1.2 µM.
+The shorter example below uses six complete observations.
 
 ## Compare two groups
 
 Use Polars 0.55 types with this adapter. If you already use the matching Polars
-crate, you can keep your existing frame. Use Rust 1.96 or newer; published crates
-need no native build tools, and source builds use the renderer's
+crate, you can keep your existing frame. Use Rust 1.96 or newer. Cargo compiles the
+renderer from source and needs its
 [native build tools](https://github.com/PythiaLaurus/lichtung-plot/blob/main/docs/codec-distribution.md#building-from-source).
 
 ```sh
