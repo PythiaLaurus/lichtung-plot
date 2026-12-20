@@ -3,33 +3,35 @@
 
 [English](../en/index.html#output)
 
-一次渲染冻结一个场景，随后可发布为 SVG、PNG、PDF、EPS、PGF、PiCTeX、PSD、
-ZIP 图包、像素缓冲或动画，也可换尺寸和区域发布。复用同一 `Output` 不会重复统计、
-字体发现、回调或布局。
+渲染一次会冻结一个场景。之后可以把它发布为 SVG、PNG、PDF、EPS、PGF、PiCTeX、
+PSD、ZIP 图包、像素缓冲或动画，也可以换用其他尺寸或裁剪局部区域。再次发布
+同一个 `Output` 时，不会重新计算统计量、查找字体、执行回调或重新布局。
 
 ### 发布冻结场景
 
-`.svg` 使用本次操作持有的已安装字体字节，把所有文字转为轮廓并检查不再有 text
-元素。接收者不需要字体，但可见字形路径不是可选择、可搜索的文本，且依赖生成环境
-字体。`.svg_preserve_text` 发布包含可选择、可搜索、可编辑文字及有序回退声明的
-规范 SVG，不嵌入字体数据，查看者需要合适字体。两种形式来自同一个冻结 `Output`。
+`.svg` 会用本次渲染所用的已安装字体文件，把所有文字转成轮廓，并检查结果中不再
+包含文本元素。接收方无需安装字体，但可见的字形轮廓无法选择或搜索，外观也取决于
+生成时使用的字体。`.svg_preserve_text` 写出保留可选择、可搜索、可编辑文字以及
+有序回退字体列表的 SVG，但不嵌入字体数据，因此查看方需要安装合适的字体。两种
+形式都可以从同一个冻结的 `Output` 发布。
 
-Plot 与 Canvas 导出借用配置，成功或失败后仍可继续编辑和使用。`preflight()` 只
-预检不发布，`render()` 冻结成 `Output` 而不写文件。重复直接调用导出会执行两次
-新渲染；只有显式复用 `Output` 才重放冻结结果。`Output` 可克隆，各句柄共享同一个
-不可变场景；发布方法借用句柄并返回共享句柄以便链式调用，转换或 I/O 失败不会消费
-原句柄。之后修改配置或回调外部状态都不会改变已冻结场景。
+Plot 和 Canvas 导出时读取当前配置，不会让原对象失效：无论导出成功还是失败，之后
+仍可继续编辑和导出。`preflight()` 只校验而不写出文件；`render()` 返回冻结的
+`Output`，同样不写文件。连续两次直接调用导出会渲染两次；只有复用同一个
+`Output` 才会沿用已冻结的场景。`Output` 可以复制，副本共享同一个不可变场景。
+各发布方法返回的结果可以继续链式调用；转换或 I/O 出错时，原来的 `Output` 仍可
+使用。之后再修改配置，或改变回调所依赖的外部状态，都不会影响已经冻结的场景。
 
-PNG 栅格化轮廓场景。`.png` 默认使用 300 DPI、平衡压缩并写入物理密度元数据；
-`.png_preview` 使用规范 CSS 像素尺寸、平衡压缩，不写密度元数据。
-`.png_with_options` 在每次调用独立选择精确 `PngSizing` 与
-`PngCompression`。无论栅格尺寸如何，`Output::width`／`height` 始终报告规范
-CSS 尺寸。
+PNG 会把转成轮廓的场景栅格化。`.png` 默认按 300 DPI、平衡压缩导出，并把物理
+像素密度写入文件；`.png_preview` 使用图的 CSS 像素尺寸和平衡压缩，不写入密度
+元数据。`.png_with_options` 可以在每次调用时分别指定 `PngSizing` 和
+`PngCompression`。无论导出时请求多大的栅格尺寸，`Output::width` 和
+`Output::height` 始终给出图的 CSS 尺寸。
 
-Python 用 `svg(path, preserve_text=True)` 保留可选择文字，并通过
-`png(path, dpi=300)`、`png(path, width=960)`、`png(path, height=480)` 或
-`png(path, scale=1)` 选择互斥的栅格尺寸策略；可选 `compression` 指定压缩
-预设，默认仍为 300 DPI。同一冻结 `Output` 可独立选择格式和目的地：
+在 Python 中，给 `svg` 传 `preserve_text=True` 可保留可选择文字。导出 PNG 时，
+`dpi=300`、`width=960`、`height=480` 与 `scale=1` 是互斥的尺寸选项，只能选
+一个；`compression` 关键字选择压缩预设，PNG 默认仍为 300 DPI。同一个冻结的
+`Output` 可以不重新渲染，直接编码为字节、写入内存流或保存到文件：
 
 ```python
 import io
@@ -43,30 +45,31 @@ out.write_to(stream, "png", width=960)
 out.save_with("plot", "png", width=960)
 assert attachment == stream.getvalue()
 
-px = out.pixels()                   # 源尺寸、直通 RGBA8
+px = out.pixels()                   # 源尺寸、非预乘 RGBA8
 view = px.view                      # 只读 memoryview，形状 (h,w,4)
 dst = bytearray(view.nbytes)
 out.pixels_into(dst, width=px.width, height=px.height)
 ```
 
-Rust 使用 `output::Format::png().sizing(PngSizing::Width(960))`，交给
+在 Rust 中，用 `output::Format::png().sizing(PngSizing::Width(960))` 配合
 `encode`、`write_to(&mut writer, format)` 或 `save_with(path, format)`。
-明确 `PngOptions` 会转换为同一个 `Format` 并保留全部选项。扁平底图
-`Composite` 的 PNG 省略尺寸时为 1×；取得其 `Output` 后恢复普通 300 DPI 缺省。
-各接收者的像素读取默认均为 1×。
+把显式 `PngOptions` 转换为 `Format` 时会保留全部选项。以扁平位图为基图的
+`Composite` 省略 PNG 尺寸时按 1× 导出；取出它的 `Output` 后会恢复普通的
+300 DPI 默认值。各个图对象的像素读取默认都按 1× 进行。
 
-`PixelBuffer` 保留实际行跨度、行序、像素格式及可选请求密度，其视图可在原图之后
-继续存在。需要时可选择预乘通道或不透明 RGB8；RGB8 有残余透明时须提供不透明
-matte。已有带行跨度缓冲时，Rust 用
-`PixelTarget::rgba8(&mut dst, width, height, stride)?`；Python 接受可写的带形状
-字节缓冲，或给一维缓冲的宽高及可选有符号 stride。只修改活动像素字节。二进制流
-失败可能留下已确认的前缀，像素写入开始后的失败可能使活动区域结果未定。保留
-`Output`，即可换目标重试同一冻结画面。
+`PixelBuffer` 记录实际的像素行跨度、行序、像素格式，以及可选的请求密度；它的
+视图在图对象释放后仍可使用。需要时可读取预乘通道或不透明 RGB8；若 RGB8 中仍有
+透明像素，必须提供不透明底色（matte）来合成。读写已有行跨度的缓冲时，Rust 使用
+`PixelTarget::rgba8(&mut dst, width, height, stride)?`；Python 接受带形状的
+可写字节缓冲，也接受一维缓冲加宽度、高度和可选的有符号 stride。只有当前写入范围
+内的像素字节会被修改。二进制流写入失败时，流中可能已经留下部分已写入的内容；
+像素写入一旦开始，中途失败可能让活动区域处于未定状态。保留 `Output`，就可以换
+一个目标重试同一张冻结图片。
 
 ### 报告、图版与独立图片
 
-读者需要在多页之间跳转时导出 PDF。Python 中书签指向从零开始的页序号；同一张图
-可多次出现，这里的书签跳到第二次出现的春季图：
+读者需要在多页之间跳转时用 PDF。在 Python 中，书签页码从 0 开始；下例的书签会
+跳到第二次出现的 Spring：
 
 ```python
 from lichtung_plot import line
@@ -78,18 +81,21 @@ book = Pages([a, b, a]).bookmark(2, "Spring revisited")
 book.pdf("seasons.pdf", text="embedded")
 ```
 
-PDF 默认把文字转为轮廓，两种文字模式都能使用书签。需要搜索和复制标签时像上例
-嵌入字体。若字体禁止嵌入，或字形序列无法还原为 Unicode，导出会报错并指出页和
-文字。单独导出轮廓版春季图可用 `a.pdf("spring.pdf")`。
+PDF 默认把标签转为轮廓，两种文字模式下书签都可用。需要搜索和复制标签时，按上例
+使用 `text="embedded"` 嵌入文字。如果字体不允许嵌入，或某段字形无法还原为
+Unicode，导出会失败，并指出页码和文字。单张图需要轮廓文字时，可用
+`a.pdf("spring.pdf")`。
 
-嵌字 PDF 保留连字对应原文；即使一个大括号由多个字形拼成，复制也只出现一次。
-字体字重可变时，导出按图中实际使用的字重分别生成静态字体子集，适用于可变
-TrueType 和 CFF2 字体。发布多语言报告前，建议在读者使用的阅读器中搜索带正负号的
-数值，再复制所在标签；不同阅读器对阿拉伯文与拉丁字母混排的选区处理可能不同。
+嵌入文字的 PDF 会让连字保持为原词的字母组合；即使大号数学定界符由多个字形拼成，
+也只在文件中记录一次。可变字体会按图中实际用到的每个字重生成静态子集；可变
+TrueType 和 CFF2 字体同样如此。发布多语言报告前，建议在目标阅读器中搜索带正负号
+的数值，再复制它周围的标签，因为不同阅读器选取阿拉伯文与拉丁文混排文字的方式
+可能不同。
 
-印刷时 `a.eps("spring.eps")` 导出单图，PostScript 保留每页各自尺寸。PS 和独立
-图片都不接受书签；为保留 PDF 导航，可另建一组图。Python 的
-`book.clear_bookmarks()` 会清除原集合中的全部书签：
+打印时用 `a.eps("spring.eps")` 导出单张轮廓图，PostScript 会保留每张图版的
+尺寸。PS 文件和图片归档不能携带书签，因此应把带书签的 PDF 单独保留。若要原地
+清除已有 `Pages` 集合中的书签，可调用 `book.clear_bookmarks()`。仍用
+前面的 `a`、`b` 两张图，把三页导出为 PostScript 文件和两种图片归档：
 
 ```python
 plates = Pages([a, b, a])
@@ -98,18 +104,18 @@ plates.archive("plates.zip", format="png", scale=1)
 svg_zip = plates.encode("zip", image="svg", preserve_text=True)
 ```
 
-两个 ZIP 各含三张图。按 `manifest.json` 中 `items` 的顺序读取文件名即可。
-文件辅助方法用 `format=`，ZIP 编码用 `image=`，两者默认导出 PNG。
+两个 ZIP 中各有三张图片。按 `manifest.json` 中 `items` 的顺序读取文件名即可。
+写入文件的方法用 `format=`，返回字节的编码方法用 `image=`，两者默认都是 PNG。
 
-### 在阿拉伯语标签中让数值和单位保持整体
+### 让阿拉伯语标签中的数值和单位保持完整
 
-从右向左的文字中，负号或度号可能出现在数字另一侧；按从左到右看，`°C` 甚至会
-显示为 `C°`。这是导出 PDF 之前的 Unicode 双向排版结果。要让整个测量值从左向右
-显示，用 LRI（U+2066）和 PDI（U+2069）一起包住符号、数值和单位；只包住 `°C`
-会把负号留在外面。
+从右向左书写时，负号或度数符号可能跑到数字的另一侧；按从左到右阅读时，`°C`
+甚至可能显示成 `C°`。这是 Unicode 双向排版造成的，在导出 PDF 之前就已经完成
+排序。要让整个测量值从左到右保持一体，请用 LRI（U+2066）和 PDI（U+2069）把
+符号、数字和单位一起包住；只包住 `°C` 会把负号留在隔离范围之外。
 
-安装 DejaVu Sans 后可运行下面 Rust 示例。程序打印每个实际使用字体文件的 SHA-256
-和字体索引；结果不同时可据此核对本机字体：
+下面这个 Rust 示例需要已安装 DejaVu Sans。运行后它会打印实际使用的每个字体文件
+的 SHA-256 和字体面索引；如果结果不同，可对照本机字体文件检查：
 
 ```rust
 use lichtung_plot::{
@@ -143,43 +149,44 @@ fn main() -> Result<()> {
 ```
 
 使用 DejaVu Sans 2.37 时，两个测量值从左到右分别显示为 `−45°` 和
-`−12.5 °C`。隔离符属于源字符串。嵌入字体的 PDF 保留逻辑拼写，包括
-`dB re 20 µPa` 与 `dB re 1 µPa` 中的微符号（U+00B5）。阅读器仍可能丢弃
-隔离符、重排单词或连字中的字符，或另加换行。例如 PDFium 126 复制示例温度时，在
-阿拉伯语标签后给出 `C° −12.5`；MuPDF 1.28.2 可搜到 `−12.5 °C`。请在目标
-阅读器中同时核对显示、复制和搜索结果。
+`−12.5 °C`，隔离控制符仍保留在源文本中。嵌入文字的 PDF 会保留逻辑拼写，包括
+`dB re 20 µPa` 和 `dB re 1 µPa` 中的微符号（U+00B5）。阅读器仍可能丢弃
+控制符、重排单词或连字各部分，或插入换行。例如 PDFium 126 复制示例中的温度时，
+会在阿拉伯语标签后得到 `C° −12.5`，而 MuPDF 1.28.2 能搜到 `−12.5 °C`。
+请在目标阅读器中同时检查显示效果以及复制、搜索的结果。
 
-请按阅读顺序输入阿拉伯语。例如即使 PDFium 126 把 `سلام` 复制成 `سالم`，
-也应保留原文；MuPDF 1.28.2 能读出正确拼写。对于
-`ضغط الصوت −12.5 dB re 20 µPa`，两个阅读器都能搜到完整参考声压，但 MuPDF
-会把负号和数字分行。需要搜索带符号数值时，请同时试搜完整数值和单位。
+阿拉伯语单词按正常阅读顺序输入。例如即使 PDFium 126 把 `سلام` 复制成 `سالم`，
+也请保留原文；MuPDF 1.28.2 可以读出原词。对于
+`ضغط الصوت −12.5 dB re 20 µPa`，两个阅读器都能搜到完整的参考声压，但 MuPDF
+会把负号与数字拆开。需要搜索带符号数值时，请同时用完整数值和单位测试搜索。
 
 ### 按接收方用途选择格式
 
-网页用 `a.svgz("spring.svgz", compression_level=6)` 将 SVG 压缩成 gzip，
-级别 0–9。服务器应发送 `image/svg+xml` 和 `Content-Encoding: gzip`。交给
-设计师时，`a.save_with("spring.psd", "psd", layers="native")` 把支持的图层
-保存为像素层；默认合并成一层。省略 `dpi` 保留原尺寸，指定 `dpi=300` 还会
-按该密度重新采样。
+网页使用 `a.svgz("spring.svgz", compression_level=6)` 导出 gzip 压缩的 SVG
+（压缩级别 0–9），服务器发送时使用 `image/svg+xml` 和
+`Content-Encoding: gzip`。交给图层编辑器时，
+`a.save_with("spring.psd", "psd", layers="native")` 会把受支持的图层保留为
+像素图层；默认会合并为一层。省略 `dpi` 保留原尺寸；指定 `dpi=300` 还会按该
+分辨率重新采样。
 
 LaTeX 中加载 `pgf` 和 `graphicx`，用
-`a.pgf("spring", graphics="vector_only")` 导出后写 `\input{spring.pgf}`；
-轮廓保留字形。需要外部图片时，用
-`a.pgf_bundle("paper.zip", text="document", raster_dpi=192)` 导出含资源的单张
-图；解压整个 ZIP 到论文旁，再写 `\input{figure.pgf}`。论文字体会改变保存位置
-上的标签宽度。混合模式默认以 300 DPI 采样局部栅格内容；纯矢量模式须省略
-`raster_dpi`。
+`a.pgf("spring", graphics="vector_only")` 导出后写入
+`\input{spring.pgf}`。转成轮廓的文字能保留字形。图里需要外部图片时，用
+`a.pgf_bundle("paper.zip", text="document", raster_dpi=192)` 连同资源一起
+导出，把整个 ZIP 解压到论文所在目录，再写 `\input{figure.pgf}`。论文所用
+字体会改变保存位置上的标签宽度。混合模式默认按 300 DPI 采样局部栅格内容；使用
+`graphics="vector_only"` 时省略 `raster_dpi`。
 
-PiCTeX 稿件加载 `pictexwd`。另备一张白纸黑墨、标签只用可打印 ASCII 的图
-`plate`，用 `plate.save_with("plate.tex", "pictex")` 导出后写
-`\input{plate.tex}`。彩色或用白色覆盖已有内容时，还需加载 `xcolor` 并传
-`mode="color_package"`。`Pages` 依次排放图片，不插入分页。
+PiCTeX 稿件中加载 `pictexwd`。若有一张独立的白底黑字图 `plate`，且标签只用
+可打印 ASCII 字符，就用 `plate.save_with("plate.tex", "pictex")` 导出，再写
+`\input{plate.tex}`。需要彩色或用白色覆盖已有内容时，还要加载 `xcolor` 并传
+`mode="color_package"`。`Pages` 会依次排放各张图片，不插入分页。
 
-### 比较不同时期的观测值
+### 比较不同时期的测量值
 
-沿河五个站点的水温从一月到二月都升高了 3 °C。每月单独确定纵轴范围可能掩盖这个
-变化。把两张图直接交给 `Frames` 一起渲染；默认各帧共享坐标轴范围并采用固定布局，
-切换时绘图区保持对齐：
+沿河五个站点的水温从一月到二月都升高了 3 °C。如果两个月各自决定纵轴范围，这个
+变化可能看不出来。渲染前把两张图一起交给 `Frames`；默认它们共享坐标轴范围，并
+使用固定布局，使各帧绘图区保持对齐：
 
 ```python
 from lichtung_plot import line
@@ -195,14 +202,15 @@ frames.html("river.html", playback="frames", loop_count=0)
 frames.archive("river.zip", format="png", scale=1)
 ```
 
-每一对参数给出图和停留秒数。动画在 0.2 秒后直接从一月切到二月，二月停留 0.35 秒，
-一遍共 0.55 秒。动图选 APNG；需要暂停和拖动进度条时选带播放器的独立 HTML。两者
-默认播放一遍；上例 APNG 播放三遍，HTML 打开时暂停，开始后无限循环
-（`loop_count=0`）。需要 MP4 时用
+每一对参数是图和它的显示时长（秒）。动画先显示一月 0.2 秒，随即直接切到二月并
+停留 0.35 秒，一遍共 0.55 秒。动图选 APNG；需要暂停和拖动进度条的独立播放器时
+选 HTML。两者默认都播放一遍；上例的 APNG 播放三遍，HTML 播放器打开时暂停，开始
+后无限循环（`loop_count=0`）。需要 MP4 时用
 `frames.mp4("river.mp4", codec="h264", fps=20)`，播放次数由播放器设置。
 
-精确 1/30 秒停留或分数帧率请用整数构造 `Fraction`。Python 浮点数 `1 / 30`
-舍入为 33,333,333 纳秒，APNG 无法精确保存：
+需要精确的 1/30 秒停留或分数视频帧率时，请用整数构造 `Fraction`。Python
+浮点数 `1 / 30` 会舍入为 33,333,333 纳秒，APNG 无法精确保存这个时长。沿用
+上面的 `jan` 和 `feb`：
 
 ```python
 from fractions import Fraction
@@ -213,18 +221,19 @@ short.apng("short.apng")
 short.mp4("short.mp4", fps=Fraction(30000, 1001))
 ```
 
-这些帧的时长不是整数纳秒，读取 `duration_ns` 会抛出 `DataError`。配方写
-`duration = "1/30s"`，视频重采样时加 `fps = "30000/1001"`。MP4、MOV 和 AVIF
-可精确记录这些时间间隔；WebM 和 MKV 默认要求整数毫秒，指定 `fps` 后每个采样
-边界舍入到最近毫秒。GIF 要求整厘秒，WebP 要求整毫秒。
+读取这些帧的 `duration_ns` 会抛出 `DataError`。配方中写
+`duration = "1/30s"`，视频重采样时写 `fps = "30000/1001"`。MP4、MOV 和 AVIF
+可以保留这些精确时间间隔。WebM 和 MKV 默认要求整数毫秒；指定 `fps` 后，每个
+采样边界舍入到最近的毫秒。GIF 要求整厘秒，WebP 要求整毫秒。
 
-若同事需要逐张图片，ZIP 每帧对应一张 PNG。按 `manifest.json` 中 `items` 的
-顺序读取文件名和每帧 `duration_seconds`，本例分别为 `"1/5"` 与 `"7/20"` 秒。
+ZIP 中每帧对应一张 PNG，适合需要逐张图片的同事。按 `manifest.json` 中
+`items` 的顺序读取文件名和 `duration_seconds`，本例分别为 `"1/5"` 和
+`"7/20"` 秒。
 
-### 出版区域与背景
+### 导出局部区域与背景
 
-沿用本节开头带 `survey` 面板的 Python 示例中的 `out`。可以按矩形、实际绘图区
-或紧贴内容边界导出：
+沿用本节开头第一个 Python 示例中的冻结 `out`，它有一个名为 `survey` 的面板。
+可以导出固定矩形、实际绘图区，或紧贴内容边界的裁剪区域：
 
 ```python
 from lichtung_plot.layout import Rect, RectRef, Insets, Length
@@ -239,69 +248,75 @@ out.png("paper", region="tight", pad=Insets(
 px = out.pixels(region="tight", pad=0, transparent=True)
 ```
 
-数字 `pad` 以 CSS 像素计；逐边设置用 `Insets` 中的 `Length.px`，因为普通
-主题简写以字体 em 为单位。`pad="layout"` 复用同次根实际解析的内距。Rust 在
-`Format` 或 `PixelOptions` 上附 `ExportRegion::rect(rect)` 或
-`ExportRegion::tight().pad(insets)`。
+数字 `pad` 以 CSS 像素为单位。需要分别设置四条边时，在 `Insets` 中使用
+`Length.px`，因为主题里的简写长度以字号为基准。`pad="layout"` 沿用根图实际
+解析出的留白。Rust 中把 `ExportRegion::rect(rect)` 或
+`ExportRegion::tight().pad(insets)` 加到 `Format` 或 `PixelOptions` 上。
 
-紧边求界不让结构纸面撑边，使用实际冻结图元、笔画支撑、字形轮廓、裁剪与图片 alpha。
-可用 `ExportRegion.tight().include(ref)`、`.exclude(batch.reference)` 或
-`.within(rect)` 保留实际分配矩形、排除已闭合批次对边界的贡献或限定搜索范围。
-无法确定的效果可改用明确矩形，或用
-`ExportRegion.tight().pixel_coverage(scale=2)` 按该分辨率的实际像素 alpha
-求界。留白不会重新露出已裁剪内容。`transparent=True` 移除原生结构纸面（包括
-固定原生面板内）；`matte=Color(...)` 给最终画面提供不透明底色。这些选择都不改
-原定稿，指定矩形可越出原视口。
+紧贴内容的区域不把纸面背景计入内容边界，而是使用实际冻结的图形、笔画范围、字形
+轮廓、裁剪范围和图片 alpha 通道。`ExportRegion.tight().include(ref)` 把已分配
+的矩形也纳入边界搜索，`.exclude(batch.reference)` 忽略已闭合批次的边界贡献，
+`.within(rect)` 限定搜索范围。无法确定的效果可以给出明确矩形，或用
+`ExportRegion.tight().pixel_coverage(scale=2)` 按该分辨率采样透明度边界。增加
+留白不会让已经被裁剪的内容重新出现。`transparent=True` 去掉图的纸面背景（包括
+固定嵌入面板内部的纸面），`matte=Color(...)` 用不透明颜色填充最终背景。这些
+选择都不会改变原场景，即使指定矩形超出原视口。
 
-WebP 和 TIFF 默认保留透明度。用
-`transparent=True, matte=Color(255, 250, 230)` 可把纸面换成米黄色；动画 WebP
-每帧和多页 TIFF 每页使用同一底色。需要精确保留 WebP 颜色时用 `lossless=True`。
+WebP 和 TIFF 默认保留透明。要用米黄色背景替换纸面，可传
+`transparent=True, matte=Color(255, 250, 230)`；动画 WebP 的每一帧和多页 TIFF
+的每一页都会使用这个背景。需要精确保持 WebP 颜色时用 `lossless=True`。
 
-JPEG 2000（`.jp2`）默认使用源尺寸。用 `out.encode("jp2", dpi=300)` 或
-`Format::jp2().sizing(PngSizing::Dpi(300.))` 可把一英寸见方发布为 300 × 300
-像素，记录采样和显示分辨率。JP2 字段无法还原请求密度时报错；只需像素尺寸时选择
-宽度、高度或缩放比例。
+JPEG 2000（`.jp2`）默认使用源尺寸。要把一英寸见方发布为 300 × 300 像素，可用
+`out.encode("jp2", dpi=300)`，或在 Rust 中用
+`Format::jp2().sizing(PngSizing::Dpi(300.))`。这样会同时记录采样分辨率和显示
+分辨率。JP2 不接受无法原样保存和读回的密度；若只需要特定像素尺寸，请改选宽度、
+高度或缩放比例。
 
-### 尺寸与目的地
+### 尺寸与输出目标
 
-Plot、Canvas 和独立分面根默认按内容定尺寸。`width(600)` 设置精确外部 CSS 宽度
-并推导高度；`height(800)` 保留自然宽度，要求内容恰好放入 800 CSS 像素高度；
-`max_width(600)` 限制完整自然宽度而不拉伸较小图；`size(600, 400)` 请求精确
-尺寸对。每次调用替换完整旧请求，因此 `size(...).max_width(...)` 会清除显式高度。
-零尺寸在预检时拒绝，尺寸约束不会启用未请求的缩小或省略。嵌入图尺寸属于 Canvas。
+Plot、Canvas 和独立的 Faceted 默认按内容决定尺寸。`width(600)` 设定精确的
+外部 CSS 宽度并推导高度；`height(800)` 保留自然宽度，要求内容恰好放进
+800 CSS 像素的高度；`max_width(600)` 限制自然宽度上限，不会拉伸较小的图；
+`size(600, 400)` 请求精确的宽高。每次设置都会替换之前的完整请求，因此
+`size(...).max_width(...)` 会清除显式高度。尺寸为 0 会在预检时报错；尺寸限制
+本身不会缩小或截断文字，除非另行显式要求。嵌入到 Canvas 中的图由 Canvas 决定
+尺寸。
 
-渲染前用 `get_size()` 读取请求。例如调用 `height(800)` 后，Rust 返回
-`Some(layout::SizeRequest::Height(800.0))`，Python 返回
-`{"height": 800.0}`。用 `clear_size()` 恢复自然尺寸并返回 `None`。配方
-重绑数据时保留尺寸请求。
+渲染前可以用 `get_size()` 读取已设置的尺寸请求。例如调用 `height(800)` 后，
+Rust 返回 `Some(layout::SizeRequest::Height(800.0))`，Python 返回
+`{"height": 800.0}`。用 `clear_size()` 可恢复按内容定尺寸，此后再读取返回
+`None`。配方在重新绑定数据时会保留尺寸请求。
 
-纸幅单位独立于科学坐标轴单位。绝对出版尺寸在 Rust 用
+页面单位独立于科学坐标轴单位。要指定绝对尺寸，Rust 用
 `size_with_unit(210., 297., SizeUnit::Millimeter)?`（导入
 `layout::SizeUnit`），Python 用 `size(210, 297, unit="mm")`。支持英寸、
-厘米、毫米及 CSS/PDF point；通过 `Output::physical_size()` 或 Python
-`output.physical_size` 读取原请求。逻辑尺寸为 binary64 CSS 像素，A4 保留
-非整数视口，300 DPI 导出 2480 × 3508 像素。
+厘米、毫米以及 CSS/PDF point。通过 `Output::physical_size()` 或 Python 属性
+`output.physical_size` 读回原始请求。逻辑尺寸是 binary64 CSS 像素，所以 A4
+会保留非整数视口，在 300 DPI 下导出为 2480 × 3508 像素。
 
-SVG 调用追加 `.svg`，PNG 调用追加 `.png`；只有最终原生文件名已以完整后缀结尾
-（ASCII 大小写不敏感）时才不追加。已有文字不被替换：`plot.v1` 变成
-`plot.v1.svg`，传给 svg 的 `plot.png` 变成 `plot.png.svg`，`.plot` 变成
-`.plot.svg`。后缀补全不要求 UTF-8，发生在转换之后。父目录必须已存在；目录目的地
-（包括指向目录的符号链接）失败。示例命令行辅助程序默认使用当前工作目录，并会为
-方便创建显式请求的可选目录。
+SVG 导出在文件名末尾补上 `.svg`，PNG 补上 `.png`，除非最终文件名已经以完整
+后缀结尾（按 ASCII 忽略大小写比较）。已有后缀不会被替换：`plot.v1` 变成
+`plot.v1.svg`，把 `plot.png` 传给 `svg` 会得到 `plot.png.svg`，`.plot`
+变成 `.plot.svg`。后缀处理不要求路径是 UTF-8，并且在格式转换之后进行。父目录
+必须已经存在；目标是目录（包括指向目录的符号链接）时会失败。示例的命令行辅助
+程序默认写入当前工作目录，也可以传入一个目录参数，由它创建该目录。
 
-每个文件先在相邻暂存路径完成，再原子发布。预检或转换失败保留已有目的文件并清理
-暂存残留。链式调用不是所有文件的统一事务，各次发布彼此独立。
+每个文件都先写到目标旁边的暂存路径，再原子发布。预检或格式转换失败时，已有目标
+文件保持不变，暂存文件会被清理。链式调用不是所有文件共用的事务，每次发布彼此
+独立。
 
 ### 字体与失败
 
-每个使用中的文字角色有独立的类型化字体栈。默认顺序为 Noto Sans、Noto Sans CJK SC、
-DejaVu Sans、Liberation Sans、Arial、sans-serif。缺少可见字形或匹配候选集为空会
-报错，不能据此替换成无关字体。请在渲染前安装所需字体；被替换且未使用的旧角色不会
-要求旧字体。
+每个实际用到的文字角色都有自己的字体栈，默认顺序为 Noto Sans、Noto Sans CJK SC、
+DejaVu Sans、Liberation Sans、Arial、sans-serif。缺少可见字形，或栈中没有任何
+可用候选字体时会报错，而不会换用无关字族。请在渲染前安装所需字体；替换主题的
+字体栈后，没有实际绘制的文字角色不会再要求旧字体。
 
-构造函数验证与数据无关的不变量；准备阶段尽可能在字体工作前检查科学对齐、域和
-适用性。实际几何与文字适配使用选定字体和约束。算术、分配、I/O、字体及适配错误
-向外传播，没有另一个渲染器或减少内容的重试。确定性要求相同来源、配置、依赖版本
-和字体环境，不保证跨版本、操作系统或字体安装的字节一致性。
+构造函数检查与数据无关的约束。准备阶段会尽量在字体工作之前检查科学对齐、定义域
+和适用性。实际几何和文字适配使用选定的字体与约束。算术、内存分配、I/O、字体和
+适配错误都会直接抛出，不会改用另一套渲染器，也不会删减内容后重试。要得到可重复
+的结果，来源、配置、依赖版本和字体环境都必须一致；不要期望不同版本、操作系统或
+字体安装环境生成逐字节相同的文件。
 
-可下载[文字排版示例](#text-layout)的两份 SVG，在浏览器中比较轮廓文字与可选择文字。
+可下载[文字排版示例](#text-layout)的两种 SVG，在浏览器里对照轮廓文字和可选择
+文字。
