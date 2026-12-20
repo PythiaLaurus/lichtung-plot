@@ -281,7 +281,11 @@ fn push_plot_source_guide_census(
     if let Some(ch) = desc.point_color_spec() {
         match ch {
             ColorChannel::Numeric { values, unit } => {
-                let title = numeric_title(desc.color_label_spec(), values, unit.as_deref())?;
+                let title = numeric_title(
+                    desc.color_label_spec(),
+                    values,
+                    unit.as_ref().map(crate::units::Unit::expression),
+                )?;
                 push(
                     ChannelText::Title(&title, slot, Kind::Color),
                     GUIDE_NUMERIC_ALPHABET,
@@ -432,7 +436,7 @@ pub(crate) fn collect_channel_guide_census_texts(
                     match ch {
                         ColorChannel::Numeric { values, unit } => {
                             let title = match unit {
-                                Some(u) => format!("{} ({u})", values.name()),
+                                Some(u) => format!("{} ({})", values.name(), u.expression()),
                                 None => values.name().to_owned(),
                             };
                             push(ChannelText::Literal(&title), GUIDE_NUMERIC_ALPHABET)?;
@@ -3769,7 +3773,11 @@ fn emit_plot_source_channel_guides(
             values,
             &selection,
         )?;
-        let title = numeric_title(source.color_label_spec(), values, unit.as_deref())?;
+        let title = numeric_title(
+            source.color_label_spec(),
+            values,
+            unit.as_ref().map(crate::units::Unit::expression),
+        )?;
         let fmt_arc = scales
             .color_format(primary, ScaleChannel::PointColor, None)
             .cloned()
@@ -4061,7 +4069,7 @@ fn emit_authored_layer_channel_guides(
                     &selection,
                 )?;
                 let title = crate::Text::new(match unit {
-                    Some(u) => format!("{} ({u})", values.name()),
+                    Some(u) => format!("{} ({})", values.name(), u.expression()),
                     None => values.name().to_owned(),
                 });
                 let fmt_arc = host_scales

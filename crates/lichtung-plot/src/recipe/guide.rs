@@ -316,7 +316,7 @@ fn group_value(group: &LegendGroup, mut writer: Writer<'_>, style: bool) -> Resu
                     "colorbar.normalization callback cannot be serialized",
                 ));
             }
-            t.insert("colorbar", scale.encode());
+            t.insert("colorbar", scale.try_encode(None)?);
         }
         LegendBody::Swatches(strip) => {
             t.insert("swatches", array(&strip.colors));

@@ -888,7 +888,7 @@ pub(crate) fn point_color_numeric(
     .expect("single numeric input");
     let mut channel = core::scales::ColorChannel::numeric(nv.clone());
     if let Some(u) = unit {
-        channel = channel.unit(u);
+        channel = channel.unit(u).map_err(crate::native_error)?;
     }
     let config = match config.clone().origin {
         Origin::Core => Config {

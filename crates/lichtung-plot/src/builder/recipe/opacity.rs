@@ -206,6 +206,7 @@ fn read_values(
 ) -> Result<Supply<AlphaValues>> {
     let mapping = field(group.fields, "mapping", Some(AlphaMapping::Undeclared))?;
     mapping.validate_declaration()?;
+    let unit = read_reference(group.fields, &mapping)?;
     if let AlphaMapping::Categorical(entries) = mapping {
         let values = crate::recipe::collection::CategoryRequest::optional(group, "values")?
             .ok_or_else(|| invalid("alpha requires categorical values"))?;
@@ -236,11 +237,58 @@ fn read_values(
         } else {
             resolver.row_positions()?
         };
-        numeric_mapping(source, mapping)
+        numeric_mapping(source, mapping, unit)
     }))
 }
 
-fn numeric_mapping(source: crate::NumericValues, mapping: AlphaMapping) -> Result<AlphaValues> {
+fn read_reference(
+    fields: &dyn toml_edit::TableLike,
+    mapping: &AlphaMapping,
+) -> Result<Option<crate::units::Unit>> {
+    let unit = fields
+        .get("reference_unit")
+        .map(crate::recipe::units::decode_unit)
+        .transpose()?;
+    if unit.is_some() && !mapping.has_numeric_guide() {
+        return Err(invalid("opacity reference_unit requires a numeric mapping"));
+    }
+    Ok(unit)
+}
+
+fn capture_reference(fields: &mut InlineTable, values: &AlphaValues) -> Result<()> {
+    if let Some(unit) = values.get_reference_unit() {
+        fields.insert("reference_unit", crate::recipe::units::encode_unit(unit)?);
+    }
+    Ok(())
+}
+
+fn numeric_mapping(
+    source: crate::NumericValues,
+    mapping: AlphaMapping,
+    unit: Option<crate::units::Unit>,
+) -> Result<AlphaValues> {
+    // Rebinding evaluates the declared mapping in its original coordinates,
+    // including exact callback table keys and logarithmic reference zero.
+    if mapping.has_numeric_guide() {
+        match (unit, source.get_unit()) {
+            (Some(reference), Some(input)) if reference.same_representation(input) => {}
+            (Some(reference), Some(_)) => {
+                let mut values = materialize_mapping(source.converted(reference)?, mapping)?;
+                values.retain_measurements(source);
+                return Ok(values);
+            }
+            (None, None) => {}
+            _ => {
+                return Err(invalid(
+                    "opacity mapping and input require compatible measurement units",
+                ))
+            }
+        }
+    }
+    materialize_mapping(source, mapping)
+}
+
+fn materialize_mapping(source: crate::NumericValues, mapping: AlphaMapping) -> Result<AlphaValues> {
     match mapping {
         AlphaMapping::Undeclared => AlphaValues::try_from(source),
         AlphaMapping::Linear {
@@ -336,6 +384,7 @@ const ALPHA_ROLE_FIELDS: &[grammar::Field] = &[
         ])
     }),
     grammar::optional::<AlphaMapping>("mapping"),
+    grammar::custom("reference_unit", false, crate::recipe::units::unit_schema),
     grammar::role("lower", false),
     grammar::role("upper", false),
     grammar::custom("keys", false, |ctx| {
@@ -347,6 +396,7 @@ const ALPHA_STYLE_FIELDS: &[grammar::Field] = &[
     grammar::mandatory::<MappedKind>("kind"),
     grammar::optional::<Vec<RawKey>>("fields"),
     grammar::optional::<AlphaMapping>("mapping"),
+    grammar::custom("reference_unit", false, crate::recipe::units::unit_schema),
 ];
 
 pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
@@ -479,19 +529,37 @@ pub(super) fn read(
         "observations" => (
             observation_domain,
             main_binding,
-            &["binding", "kind", "values", "mapping"][..],
+            &["binding", "kind", "values", "mapping", "reference_unit"][..],
         ),
-        "single" => ("1", fallback, &["binding", "kind", "values", "mapping"][..]),
+        "single" => (
+            "1",
+            fallback,
+            &["binding", "kind", "values", "mapping", "reference_unit"][..],
+        ),
         "keyed" => (
             independent.as_str(),
             fallback,
-            &["binding", "kind", "values", "mapping", "keys"][..],
+            &[
+                "binding",
+                "kind",
+                "values",
+                "mapping",
+                "reference_unit",
+                "keys",
+            ][..],
         ),
         "bins" => (
             independent.as_str(),
             fallback,
             &[
-                "binding", "kind", "values", "mapping", "keys", "lower", "upper",
+                "binding",
+                "kind",
+                "values",
+                "mapping",
+                "reference_unit",
+                "keys",
+                "lower",
+                "upper",
             ][..],
         ),
         _ => return Err(invalid("unknown opacity-unit relationship")),
@@ -659,6 +727,7 @@ pub(super) fn capture(
         fields.insert("kind", kind.into());
         let values = encoding.values().expect("actual bound opacity");
         fields.insert("values", capture_values(values, capture, name, path)?);
+        capture_reference(&mut fields, values)?;
         if !matches!(values.get_mapping(), AlphaMapping::Undeclared) {
             fields.insert("mapping", values.get_mapping().encode());
         }
@@ -683,6 +752,7 @@ pub(super) enum AlphaStyle {
         kind: MappedKind,
         fields: Vec<RawKey>,
         mapping: AlphaMapping,
+        unit: Option<crate::units::Unit>,
     },
 }
 
@@ -711,6 +781,7 @@ impl AlphaStyle {
         if let Some((kind, keys)) = mapped_shape(encoding) {
             let mut fields = InlineTable::new();
             fields.insert("kind", kind.encode());
+            capture_reference(&mut fields, encoding.values().expect("bound opacity"))?;
             if !keys.is_empty() {
                 let keys = keys
                     .iter()
@@ -766,6 +837,7 @@ impl AlphaStyle {
         Ok(Self::Mapped {
             kind,
             fields: keys,
+            unit: read_reference(fields, &mapping)?,
             mapping,
         })
     }
@@ -784,6 +856,7 @@ impl AlphaStyle {
                 kind,
                 fields,
                 mapping,
+                unit,
             } => {
                 let Some((target_kind, target_fields)) = mapped_shape(target) else {
                     return Err(invalid(
@@ -813,7 +886,7 @@ impl AlphaStyle {
                         let source = original.get_numeric_source().ok_or_else(|| {
                             invalid("opacity style requires the target's numeric source")
                         })?;
-                        numeric_mapping(source.clone(), mapping)?
+                        numeric_mapping(source.clone(), mapping, unit)?
                     }
                 };
                 target.clone().replace_mapped_values(values)
@@ -826,7 +899,7 @@ pub(super) fn project_style(item: &Item) -> Result<Value> {
     use crate::recipe::style::copy_fields;
     if let Some(fields) = item.as_table_like() {
         let mut style = InlineTable::new();
-        copy_fields(fields, &mut style, &["kind", "mapping"])?;
+        copy_fields(fields, &mut style, &["kind", "mapping", "reference_unit"])?;
         if let Some(keys) = fields.get("keys") {
             let keys = array_items(keys)?
                 .map(|item| {

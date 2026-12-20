@@ -172,6 +172,18 @@ impl AlphaEncoding {
         }
     }
 
+    pub(crate) fn convert_measurement(&mut self, target: &crate::units::Unit) -> Result<()> {
+        match &mut self.binding {
+            Binding::Theme | Binding::Fixed(_) => {
+                Err(Error::Data("alpha has no numeric mapping".into()))
+            }
+            Binding::Observations(v)
+            | Binding::Single(v)
+            | Binding::Keyed(_, v)
+            | Binding::Bins(_, v) => v.convert_measurement(target),
+        }
+    }
+
     /// Borrow underlying mapped [`AlphaValues`], or `None` for theme/fixed alpha.
     #[must_use]
     pub(crate) const fn mapped_values(&self) -> Option<&AlphaValues> {
