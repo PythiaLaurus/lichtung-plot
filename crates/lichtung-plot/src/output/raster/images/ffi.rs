@@ -99,6 +99,7 @@ impl Drop for Allocation {
 unsafe fn encode(
     name: &str,
     free: unsafe extern "C" fn(*mut u8),
+    finish: impl FnOnce(&[u8]) -> Result<Arc<[u8]>>,
     call: impl FnOnce(*mut *mut u8, *mut usize, *mut c_char, usize) -> i32,
 ) -> Result<Arc<[u8]>> {
     let mut output = Allocation {
@@ -123,9 +124,9 @@ unsafe fn encode(
         ));
     }
     // SAFETY: on success the bridge supplies exactly len initialized bytes
-    // in a single live allocation. Arc::from copies before the guard drops.
+    // in a single live allocation. finish returns owned data before the guard drops.
     let bytes = unsafe { std::slice::from_raw_parts(output.data, len) };
-    let result = Arc::from(bytes);
+    let result = finish(bytes)?;
     operation::checkpoint()?;
     Ok(result)
 }
@@ -156,11 +157,16 @@ pub(super) fn jp2(pixels: &PixelBuffer, settings: Jp2, icc: &[u8]) -> Result<Arc
         (PixelFormat::Rgb8, 3)
     };
     let bytes = checked(pixels, format)?;
+    let resolution = pixels.dpi().map(super::jp2::resolution).transpose()?;
+    let finish = |bytes: &[u8]| match resolution {
+        Some(fields) => super::jp2::with_resolution(bytes, fields),
+        None => Ok(Arc::from(bytes)),
+    };
     // SAFETY: the checked RGB(A) and ICC slices outlive this synchronous
     // call. encode supplies distinct writable outputs. The JP2 bridge
     // transfers its result to us for release by modern_jp2_free.
     unsafe {
-        encode("JP2", modern_jp2_free, |out, len, error, cap| {
+        encode("JP2", modern_jp2_free, finish, |out, len, error, cap| {
             modern_jp2_encode(
                 bytes.as_ptr(),
                 pixels.width(),
@@ -271,12 +277,13 @@ pub(super) fn avif(
         });
     }
     let opts = options(settings, meta, exif, timing);
+    let finish = |bytes: &[u8]| Ok(Arc::from(bytes));
     // SAFETY: pixels own the checked RGBA slices, and meta/exif borrow
     // the payloads in opts. All stay alive through the call. encode supplies
     // distinct writable outputs. C reads exactly frames.len() descriptors
     // and transfers its result for release by modern_avif_free.
     unsafe {
-        encode("AVIF", modern_avif_free, |out, len, error, cap| {
+        encode("AVIF", modern_avif_free, finish, |out, len, error, cap| {
             if let Some(primary) = settings.primary {
                 modern_avif_encode_collection(
                     frames.as_ptr(),

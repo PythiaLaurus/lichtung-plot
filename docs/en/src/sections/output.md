@@ -168,6 +168,12 @@ three times in total. The HTML player starts paused and repeats indefinitely
 once started (`loop_count=0`). For an MP4 video, use
 `frames.mp4("river.mp4", codec="h264", fps=20)` and set repetition in the player.
 
+`Frames` stores whole nanoseconds. In Python, a hold of `1/30` second
+rounds to 33,333,333 ns. APNG export rejects this value because its
+reduced denominator exceeds 65,535. A hold of `0.04` seconds works
+exactly (1/25 second). Video `fps` takes whole numbers; it cannot
+request 30000/1001 fps.
+
 For a colleague who needs individual plots, the ZIP contains one PNG per
 frame. Read `items` in `manifest.json` in order. Each entry gives the file
 name and `duration_seconds`, here `"1/5"` and `"7/20"`.
@@ -207,6 +213,17 @@ previously clipped content visible. `transparent=True` removes native
 structural paper (including within fixed native panels); `matte=Color(...)`
 uses an opaque final background. These choices do not modify the original
 scene, even when the chosen rectangle extends outside its viewport.
+
+WebP and TIFF keep transparency by default. To replace the paper with
+a cream background, use `transparent=True, matte=Color(255, 250, 230)`.
+The same background applies to every animated WebP frame or TIFF page.
+Use `lossless=True` for exact WebP colors.
+
+JPEG 2000 (`.jp2`) uses the source size by default. To publish a
+one-inch square as 300 × 300 pixels, use `out.encode("jp2", dpi=300)`
+or Rust `Format::jp2().sizing(PngSizing::Dpi(300.))`. This records
+capture and display resolution. JP2 rejects a density it cannot store
+and recover. For pixel dimensions alone, choose width, height or scale.
 
 ### Dimensions and destinations
 

@@ -123,7 +123,7 @@ macro_rules! image_options {
             fn metadata(&mut self) -> &mut ImageMetadata {
                 Arc::make_mut(self.0.image_metadata.get_or_insert_with(Arc::default))
             }
-            /// Sample the requested dimensions. Physical DPI is supported by AVIF via Exif.
+            /// Sample the requested dimensions. DPI sets AVIF Exif or JP2 capture and display resolution.
             pub fn sizing(mut self, sizing: PngSizing) -> Self {
                 self.0 = self.0.sizing(sizing);
                 self

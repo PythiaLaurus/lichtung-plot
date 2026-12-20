@@ -1517,6 +1517,9 @@
                 "device": {
                   "const": "jp2"
                 },
+                "dpi": {
+                  "$ref": "#/$defs/f64"
+                },
                 "height": {
                   "$ref": "#/$defs/u32"
                 },
@@ -1616,6 +1619,9 @@
                 "lossless": {
                   "$ref": "#/$defs/bool"
                 },
+                "matte": {
+                  "$ref": "#/$defs/Option_OpaqueColor"
+                },
                 "pad": {
                   "$ref": "#/$defs/Padding"
                 },
@@ -1659,6 +1665,9 @@
                 },
                 "height": {
                   "$ref": "#/$defs/u32"
+                },
+                "matte": {
+                  "$ref": "#/$defs/Option_OpaqueColor"
                 },
                 "pad": {
                   "$ref": "#/$defs/Padding"
@@ -15459,6 +15468,9 @@
             "device": {
               "const": "jp2"
             },
+            "dpi": {
+              "$ref": "#/$defs/f64"
+            },
             "height": {
               "$ref": "#/$defs/u32"
             },
@@ -15554,6 +15566,9 @@
             "lossless": {
               "$ref": "#/$defs/bool"
             },
+            "matte": {
+              "$ref": "#/$defs/Option_OpaqueColor"
+            },
             "pad": {
               "$ref": "#/$defs/Padding"
             },
@@ -15595,6 +15610,9 @@
             },
             "height": {
               "$ref": "#/$defs/u32"
+            },
+            "matte": {
+              "$ref": "#/$defs/Option_OpaqueColor"
             },
             "pad": {
               "$ref": "#/$defs/Padding"
@@ -16388,6 +16406,9 @@
                 },
                 "lossless": {
                   "$ref": "#/$defs/bool"
+                },
+                "matte": {
+                  "$ref": "#/$defs/Option_OpaqueColor"
                 },
                 "pad": {
                   "$ref": "#/$defs/Padding"
@@ -74748,6 +74769,9 @@
                         "height": {
                           "$ref": "#/$defs/u32"
                         },
+                        "matte": {
+                          "$ref": "#/$defs/Option_OpaqueColor"
+                        },
                         "pad": {
                           "$ref": "#/$defs/Padding"
                         },
@@ -75668,6 +75692,9 @@
                             "device": {
                               "const": "jp2"
                             },
+                            "dpi": {
+                              "$ref": "#/$defs/f64"
+                            },
                             "height": {
                               "$ref": "#/$defs/u32"
                             },
@@ -75767,6 +75794,9 @@
                             "lossless": {
                               "$ref": "#/$defs/bool"
                             },
+                            "matte": {
+                              "$ref": "#/$defs/Option_OpaqueColor"
+                            },
                             "pad": {
                               "$ref": "#/$defs/Padding"
                             },
@@ -75810,6 +75840,9 @@
                             },
                             "height": {
                               "$ref": "#/$defs/u32"
+                            },
+                            "matte": {
+                              "$ref": "#/$defs/Option_OpaqueColor"
                             },
                             "pad": {
                               "$ref": "#/$defs/Padding"

@@ -3617,6 +3617,7 @@ class Recipe:
         device: Literal["webp"] | None = None,
         loop_count: int = 1, lossless: Literal[False] = False, quality: int | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False,
     ) -> Recipe: ...
@@ -3626,6 +3627,7 @@ class Recipe:
         device: Literal["webp"] | None = None,
         loop_count: int = 1, lossless: bool = False, quality: None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False,
     ) -> Recipe: ...
@@ -3840,6 +3842,7 @@ class Recipe:
     def set_output(
         self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['jp2'], lossless: bool | None = None,
         ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        dpi: float | None = None,
         matte: OpaqueColor | Color | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False,
@@ -3866,6 +3869,7 @@ class Recipe:
     def set_output(
         self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['webp'], lossless: bool = False,
         quality: int | None = None, dpi: float | None = None, width: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False,
     ) -> Recipe: ...
@@ -3873,6 +3877,7 @@ class Recipe:
     def set_output(
         self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['tiff'],
         compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
 
@@ -4020,6 +4025,7 @@ class Recipe:
     def set_output(
         self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['jp2'], lossless: bool | None = None,
         ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        dpi: float | None = None,
         matte: OpaqueColor | Color | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False,
@@ -4046,6 +4052,7 @@ class Recipe:
     def set_output(
         self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['webp'], lossless: bool = False,
         quality: int | None = None, dpi: float | None = None, width: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False,
     ) -> Recipe: ...
@@ -4053,6 +4060,7 @@ class Recipe:
     def set_output(
         self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['tiff'],
         compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
 
@@ -8975,6 +8983,7 @@ class Frames:
         self, path: _Path, *,
         loop_count: int = 1, lossless: Literal[False] = False, quality: int | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> None: ...
@@ -8983,6 +8992,7 @@ class Frames:
         self, path: _Path, *,
         loop_count: int = 1, lossless: bool = False, quality: None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> None: ...
@@ -9193,6 +9203,7 @@ class Frames:
     def encode(
         self, format: Literal["zip"], *, image: Literal['jp2'], lossless: bool | None = None,
         ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        dpi: float | None = None,
         matte: OpaqueColor | Color | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
@@ -9219,6 +9230,7 @@ class Frames:
     def encode(
         self, format: Literal["zip"], *, image: Literal['webp'], lossless: bool = False,
         quality: int | None = None, dpi: float | None = None, width: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
     ) -> bytes: ...
@@ -9226,6 +9238,7 @@ class Frames:
     def encode(
         self, format: Literal["zip"], *, image: Literal['tiff'],
         compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -9297,6 +9310,7 @@ class Frames:
         self, format: Literal["webp"], *,
         loop_count: int = 1, lossless: Literal[False] = False, quality: int | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> bytes: ...
@@ -9305,6 +9319,7 @@ class Frames:
         self, format: Literal["webp"], *,
         loop_count: int = 1, lossless: bool = False, quality: None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> bytes: ...
@@ -9519,6 +9534,7 @@ class Frames:
         self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['jp2'],
         lossless: bool | None = None, ratio: float | None = None, alpha: bool = True,
         icc: bytes | None = None, matte: OpaqueColor | Color | None = None,
+        dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -9545,6 +9561,7 @@ class Frames:
     def write_to(
         self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['webp'],
         lossless: bool = False, quality: int | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -9553,6 +9570,7 @@ class Frames:
     def write_to(
         self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['tiff'],
         compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -9624,6 +9642,7 @@ class Frames:
         self, writer: BinaryWriter, format: Literal["webp"], *,
         loop_count: int = 1, lossless: Literal[False] = False, quality: int | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> None: ...
@@ -9632,6 +9651,7 @@ class Frames:
         self, writer: BinaryWriter, format: Literal["webp"], *,
         loop_count: int = 1, lossless: bool = False, quality: None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> None: ...
@@ -9846,6 +9866,7 @@ class Frames:
         self, path: _Path, format: Literal["zip"], *, image: Literal['jp2'],
         lossless: bool | None = None, ratio: float | None = None, alpha: bool = True,
         icc: bytes | None = None, matte: OpaqueColor | Color | None = None,
+        dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -9872,6 +9893,7 @@ class Frames:
     def save_with(
         self, path: _Path, format: Literal["zip"], *, image: Literal['webp'],
         lossless: bool = False, quality: int | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -9880,6 +9902,7 @@ class Frames:
     def save_with(
         self, path: _Path, format: Literal["zip"], *, image: Literal['tiff'],
         compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -9951,6 +9974,7 @@ class Frames:
         self, path: _Path, format: Literal["webp"], *,
         loop_count: int = 1, lossless: Literal[False] = False, quality: int | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> None: ...
@@ -9959,6 +9983,7 @@ class Frames:
         self, path: _Path, format: Literal["webp"], *,
         loop_count: int = 1, lossless: bool = False, quality: None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> None: ...
@@ -10171,6 +10196,7 @@ class Frames:
     def archive(
         self, path: _Path, *, format: Literal['jp2'], lossless: bool | None = None,
         ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        dpi: float | None = None,
         matte: OpaqueColor | Color | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
@@ -10197,6 +10223,7 @@ class Frames:
     def archive(
         self, path: _Path, *, format: Literal['webp'], lossless: bool = False,
         quality: int | None = None, dpi: float | None = None, width: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
     ) -> None: ...
@@ -10204,6 +10231,7 @@ class Frames:
     def archive(
         self, path: _Path, *, format: Literal['tiff'],
         compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -10351,6 +10379,7 @@ class Frames:
     def write_sequence(
         self, paths: Iterable[_Path], format: Literal['jp2'], *, lossless: bool | None = None,
         ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        dpi: float | None = None,
         matte: OpaqueColor | Color | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
@@ -10377,6 +10406,7 @@ class Frames:
     def write_sequence(
         self, paths: Iterable[_Path], format: Literal['webp'], *, lossless: bool = False,
         quality: int | None = None, dpi: float | None = None, width: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
     ) -> None: ...
@@ -10384,6 +10414,7 @@ class Frames:
     def write_sequence(
         self, paths: Iterable[_Path], format: Literal['tiff'], *,
         compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -10535,6 +10566,7 @@ class Pages:
     def write_sequence(
         self, paths: Iterable[_Path], format: Literal['jp2'], *, lossless: bool | None = None,
         ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        dpi: float | None = None,
         matte: OpaqueColor | Color | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
@@ -10561,6 +10593,7 @@ class Pages:
     def write_sequence(
         self, paths: Iterable[_Path], format: Literal['webp'], *, lossless: bool = False,
         quality: int | None = None, dpi: float | None = None, width: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
     ) -> None: ...
@@ -10568,6 +10601,7 @@ class Pages:
     def write_sequence(
         self, paths: Iterable[_Path], format: Literal['tiff'], *,
         compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -10716,6 +10750,7 @@ class Pages:
     def archive(
         self, path: _Path, *, format: Literal['jp2'], lossless: bool | None = None,
         ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        dpi: float | None = None,
         matte: OpaqueColor | Color | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
@@ -10742,6 +10777,7 @@ class Pages:
     def archive(
         self, path: _Path, *, format: Literal['webp'], lossless: bool = False,
         quality: int | None = None, dpi: float | None = None, width: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
     ) -> None: ...
@@ -10749,6 +10785,7 @@ class Pages:
     def archive(
         self, path: _Path, *, format: Literal['tiff'],
         compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -10800,6 +10837,7 @@ class Pages:
         self, path: _Path, *,
         compression: Literal["none", "deflate", "lzw"] | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> None: ...
@@ -10927,6 +10965,7 @@ class Pages:
     def encode(
         self, format: Literal["zip"], *, image: Literal['jp2'], lossless: bool | None = None,
         ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        dpi: float | None = None,
         matte: OpaqueColor | Color | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
@@ -10953,6 +10992,7 @@ class Pages:
     def encode(
         self, format: Literal["zip"], *, image: Literal['webp'], lossless: bool = False,
         quality: int | None = None, dpi: float | None = None, width: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
     ) -> bytes: ...
@@ -10960,6 +11000,7 @@ class Pages:
     def encode(
         self, format: Literal["zip"], *, image: Literal['tiff'],
         compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -11031,6 +11072,7 @@ class Pages:
         self, format: Literal["tiff"], *,
         compression: Literal["none", "deflate", "lzw"] | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> bytes: ...
@@ -11146,6 +11188,7 @@ class Pages:
         self, path: _Path, format: Literal["zip"], *, image: Literal['jp2'],
         lossless: bool | None = None, ratio: float | None = None, alpha: bool = True,
         icc: bytes | None = None, matte: OpaqueColor | Color | None = None,
+        dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -11172,6 +11215,7 @@ class Pages:
     def save_with(
         self, path: _Path, format: Literal["zip"], *, image: Literal['webp'],
         lossless: bool = False, quality: int | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -11180,6 +11224,7 @@ class Pages:
     def save_with(
         self, path: _Path, format: Literal["zip"], *, image: Literal['tiff'],
         compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -11251,6 +11296,7 @@ class Pages:
         self, path: _Path, format: Literal["tiff"], *,
         compression: Literal["none", "deflate", "lzw"] | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> None: ...
@@ -11366,6 +11412,7 @@ class Pages:
         self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['jp2'],
         lossless: bool | None = None, ratio: float | None = None, alpha: bool = True,
         icc: bytes | None = None, matte: OpaqueColor | Color | None = None,
+        dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -11392,6 +11439,7 @@ class Pages:
     def write_to(
         self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['webp'],
         lossless: bool = False, quality: int | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -11400,6 +11448,7 @@ class Pages:
     def write_to(
         self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['tiff'],
         compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -11471,6 +11520,7 @@ class Pages:
         self, writer: BinaryWriter, format: Literal["tiff"], *,
         compression: Literal["none", "deflate", "lzw"] | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> None: ...

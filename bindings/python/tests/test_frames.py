@@ -158,6 +158,23 @@ def test_frame_archive_sequence_and_recipe_share_the_same_order(tmp_path):
         assert path.read_bytes() == receiver.encode("zip", image="svg")
 
 
+def test_matte_replays_on_every_webp_frame_and_tiff_page(tmp_path):
+    a, b = sheet(32), sheet(196)
+    for receiver, action, device in [
+        (Frames([(a, 0.2), (b, 0.35)]), "animation", "webp"),
+        (Pages([a, b]), "pages", "tiff"),
+    ]:
+        path = tmp_path / f"paper.{device}"
+        options = dict(transparent=True, matte=lp.Color(12, 34, 56))
+        recipe = receiver.get_recipe()
+        recipe.set_output(action=action, output=path, **options)
+        source = path.with_suffix(".toml")
+        recipe.write(source)
+        Recipe.read(source).run()
+        assert path.read_bytes() == receiver.encode(device, **options)
+        assert path.read_bytes() != receiver.encode(device, transparent=True)
+
+
 def test_timed_delivery_validates_before_writing_and_reports_the_actual_prefix(tmp_path):
     frames = Frames([(sheet(255), 0.2), (sheet(), 0.35)])
     data = frames.encode("apng", loop_count=3)

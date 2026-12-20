@@ -69,6 +69,12 @@ macro_rules! timed {
                 self
             }
 
+            /// Composite each frame over the same opaque sRGB background.
+            pub fn matte(mut self, matte: OpaqueColor) -> Self {
+                self.format = self.format.matte(matte);
+                self
+            }
+
             /// Omit the figure paper where possible.
             pub fn transparent(mut self, transparent: bool) -> Self {
                 self.format = self.format.transparent(transparent);
@@ -112,19 +118,6 @@ impl ApngOptions {
         self
     }
 }
-
-macro_rules! matte {
-    ($($ty:ty),+) => {$(
-        impl $ty {
-            /// Composite the source on this opaque background.
-            pub fn matte(mut self, matte:OpaqueColor) -> Self {
-                self.format=self.format.matte(matte);
-                self
-            }
-        }
-    )+}
-}
-matte!(ApngOptions, GifAnimationOptions, AvifAnimationOptions);
 
 macro_rules! video {
     ($($ty:ty),+) => {$(

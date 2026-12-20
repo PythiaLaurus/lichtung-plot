@@ -50,6 +50,7 @@ fn animated(py: Python<'_>, name: &str, args: &Kwargs<'_, '_>) -> PyResult<Frame
     // The still-image parser owns all value conversions and format validation.
     let mut fields = vec![
         "loop_count",
+        "matte",
         "width",
         "height",
         "scale",
@@ -58,8 +59,8 @@ fn animated(py: Python<'_>, name: &str, args: &Kwargs<'_, '_>) -> PyResult<Frame
         "transparent",
     ];
     let extra: &[&str] = match name {
-        "apng" => &["dpi", "compression", "matte"],
-        "gif" => &["palette", "dither", "threshold", "comment", "matte"],
+        "apng" => &["dpi", "compression"],
+        "gif" => &["palette", "dither", "threshold", "comment"],
         "webp" => &["dpi", "quality", "lossless"],
         "avif" => &[
             "dpi",
@@ -73,7 +74,6 @@ fn animated(py: Python<'_>, name: &str, args: &Kwargs<'_, '_>) -> PyResult<Frame
             "chroma",
             "full_range",
             "pasp",
-            "matte",
         ],
         _ => unreachable!(),
     };
