@@ -148,7 +148,9 @@ def test_axis_tick_picking_exposes_detached_operands_slots_and_preserves_legend_
         minor=MinorTicks.positions([0.001, 0.01, 0.1, 0.1, 2]),
         minor_format=NumericFormat.set_function(_fail),
     )
-    bar = LegendGroup.colorbar(ContinuousColorScale.sequential(domain=ColorDomain(0, 10)))
+    bar = LegendGroup.colorbar(
+        ContinuousColorScale.sequential(domain=ColorDomain(0, 10)).with_ticks([0., 2., 10.])
+    )
     frame = (
         Canvas.grid(1, 2).size(360, 360).panel(0, 0, axis).panel(0, 1, bar).render_for_picking()
     )
@@ -188,6 +190,7 @@ def test_axis_tick_picking_exposes_detached_operands_slots_and_preserves_legend_
     bar_guide = bar_hit.guide
     assert bar_guide is not None and bar_guide.kind == "colorbar_tick"
     assert bar_guide.section == 0 and bar_guide.index == 1 and type(bar_guide.value) is float
+    assert bar_guide.value == 2.0
     assert (bar_guide.axis, bar_guide.is_minor, bar_guide.numeric_operand, bar_guide.category_key) == (
         None, None, None, None,
     )
