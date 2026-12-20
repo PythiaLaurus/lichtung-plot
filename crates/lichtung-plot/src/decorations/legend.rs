@@ -748,6 +748,7 @@ pub(crate) struct GuideWidths {
 #[derive(Debug)]
 struct LegendSlot {
     key: [i64; 2],
+    key_offset: i64,
     label: [i64; 2],
     block: TextBlock,
     width: i64,

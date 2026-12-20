@@ -158,6 +158,15 @@ fn double_zero_nominal_metrics_can_render_from_actual_ink() {
     assert_eq!((run.ascender_quanta, run.descender_quanta), (0, 0));
     assert_eq!(measured.height_quanta, 7 * 1024);
     assert_eq!(measured.first_baseline_quanta, Some(7 * 1024));
+    assert_eq!(
+        measured.first_line_font_extents_quanta(),
+        Some((7 * 1024, 0))
+    );
+    assert_eq!(
+        measured.first_line_center_above_baseline_quanta(),
+        Some(7 * 1024 / 2)
+    );
+    assert_eq!(measured.first_line_center_from_middle_quanta(), Some(0));
     let scene = scene(&environment, &measured);
     let outlined = scene.svg_with_text_as_paths().unwrap();
     assert!(!outlined.windows(5).any(|bytes| bytes == b"<text"));
@@ -187,6 +196,11 @@ fn pure_blank_lines_use_leading_for_total_height_and_frozen_output() {
     assert_eq!(measured.height_quanta, 12 * 1024);
     assert_eq!(measured.first_baseline_quanta, Some(0));
     assert_eq!(measured.last_baseline_quanta, Some(12 * 1024));
+    assert_eq!(measured.first_line_font_extents_quanta(), Some((0, 0)));
+    assert_eq!(
+        measured.first_line_center_from_middle_quanta(),
+        Some(6 * 1024)
+    );
     environment.operation().unwrap().seal_fonts().unwrap();
     let frozen = scene(&environment, &measured);
     let png = frozen

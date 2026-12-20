@@ -102,6 +102,17 @@ impl KeyExtent {
             descent: crate::layout::kernel::ceil_spatial_quanta((-ink.bottom).max(0.))?,
         })
     }
+
+    fn baseline_extents(&self, offset_above_baseline: i64) -> Result<(i64, i64), Error> {
+        let top = offset_above_baseline
+            .checked_add(self.ascent)
+            .ok_or_else(|| Error::Render("guide key ascent overflow".into()))?;
+        let bottom = self
+            .descent
+            .checked_sub(offset_above_baseline)
+            .ok_or_else(|| Error::Render("guide key descent overflow".into()))?;
+        Ok((top.max(0), bottom.max(0)))
+    }
 }
 
 struct SectionIntrinsics {
@@ -245,6 +256,7 @@ fn text_extents(plan: &ResolvedTextPlan) -> Result<(i64, i64), Error> {
 struct MeasuredEntry {
     width: ExactLength,
     key_origin: i64,
+    key_offset: i64,
     chrome: ExactLength,
     ascent: i64,
     descent: i64,
@@ -733,6 +745,7 @@ fn measure_section(
                 Ok(MeasuredEntry {
                     width: allocated,
                     key_origin: width.key.origin,
+                    key_offset: 0,
                     chrome: width.key.chrome.clone(),
                     ascent: width.key.ascent,
                     descent: width.key.descent,
@@ -746,8 +759,11 @@ fn measure_section(
     crate::layout::text::font_fit::uniform(theme, &mut text, scope)?;
     for ((entry, text), intrinsic) in entries.iter_mut().zip(text).zip(&intrinsic.entries) {
         let (ascent, descent) = text_extents(&text)?;
-        entry.ascent = ascent.max(intrinsic.key.ascent);
-        entry.descent = descent.max(intrinsic.key.descent);
+        let key_offset = text.first_line_center_above_baseline_quanta().unwrap_or(0);
+        let (key_ascent, key_descent) = intrinsic.key.baseline_extents(key_offset)?;
+        entry.key_offset = key_offset;
+        entry.ascent = ascent.max(key_ascent);
+        entry.descent = descent.max(key_descent);
         entry.block = TextBlock::from_resolved(text);
     }
     let explanation = section
@@ -1128,10 +1144,17 @@ fn measure_layout(
             for (entry, source) in section.entries.iter_mut().zip(source.entries()) {
                 let key = KeyExtent::new(&source.key, metrics)?;
                 let (ascent, descent) = text_extents(entry.block.plan())?;
+                let key_offset = entry
+                    .block
+                    .plan()
+                    .first_line_center_above_baseline_quanta()
+                    .unwrap_or(0);
+                let (key_ascent, key_descent) = key.baseline_extents(key_offset)?;
                 entry.key_origin = key.origin;
                 entry.chrome = key.chrome;
-                entry.ascent = ascent.max(key.ascent);
-                entry.descent = descent.max(key.descent);
+                entry.key_offset = key_offset;
+                entry.ascent = ascent.max(key_ascent);
+                entry.descent = descent.max(key_descent);
             }
             if let Some(plan) = &section.explanation {
                 section.explanation_height = metrics.exact.row_gap.add_pixels(plan.height)?;

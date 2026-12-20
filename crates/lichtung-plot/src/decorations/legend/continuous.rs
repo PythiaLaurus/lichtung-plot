@@ -5,7 +5,9 @@ use super::{GuideText, GuideTextRole, LegendCall, LegendMetrics};
 use crate::layout::fit::{self, FitKind, FitScope, PlanError};
 use crate::layout::kernel::{SpatialRounding, TrackSpec};
 use crate::layout::{AddressRole, PhysicalTextAlignment, PixelRect, ResolvedTextPlan};
-use crate::render::backend::{self, FillStyle, PlacedText, Point2D, TextAnchor};
+use crate::render::backend::{
+    self, FillStyle, PlacedText, PlannedTextPlacement, Point2D, TextAnchor,
+};
 use crate::theme::spacing::ExactLength;
 use crate::theme::ColorbarPaint;
 use crate::Error;
@@ -15,7 +17,24 @@ fn hard(value: &ExactLength) -> Result<i64, Error> {
 }
 
 fn centered_text(plan: ResolvedTextPlan, x: f64, y: f64) -> Result<PlacedText, Error> {
-    PlacedText::middle(plan, Point2D::new(x, y), TextAnchor::Middle, 0.0)
+    let offset =
+        super::measurement::pixels(plan.first_line_center_above_baseline_quanta().unwrap_or(0));
+    let placement = crate::layout::text::placement::resolve(
+        PlannedTextPlacement::baseline(Point2D::new(x, y - offset), TextAnchor::Middle, 0.0),
+        &plan,
+        None,
+    )?;
+    Ok(PlacedText { placement, plan })
+}
+
+fn top_aligned_text(plan: ResolvedTextPlan, x: f64, top: f64) -> Result<PlacedText, Error> {
+    let baseline = top - super::measurement::pixels(plan.first_baseline_quanta.unwrap_or(0));
+    let placement = crate::layout::text::placement::resolve(
+        PlannedTextPlacement::baseline(Point2D::new(x, baseline), TextAnchor::Middle, 0.0),
+        &plan,
+        None,
+    )?;
+    Ok(PlacedText { placement, plan })
 }
 
 fn projected_minimum(
@@ -175,7 +194,15 @@ impl ColorContent {
             .and_then(|key| key.outline.as_ref())
             .map_or(0.0, |outline| f64::from(outline.get_width()) / 2.0);
         let missing_height = if let Some(plan) = &missing {
-            let key = metrics.exact.key_width.add_pixels(missing_inset)?;
+            let first_line_offset = super::measurement::pixels(
+                plan.first_line_center_from_middle_quanta()
+                    .unwrap_or(0)
+                    .max(0),
+            );
+            let key = metrics
+                .exact
+                .key_width
+                .add_pixels(2.0 * first_line_offset + missing_inset)?;
             let text = ExactLength::pixels(plan.height())?;
             if key.compare(&text).is_lt() {
                 text
@@ -217,10 +244,12 @@ impl ColorContent {
                 })
                 .fold(0.0_f64, f64::max);
             let half_box = if horizontal {
-                plan.width().max(plan.fit_width())
+                plan.width().max(plan.fit_width()) / 2.0
             } else {
-                plan.height()
-            } / 2.0;
+                let bounds =
+                    crate::layout::text::placement::logical_bounds(placed.placement, &placed.plan)?;
+                (-bounds.y0).max(bounds.y1)
+            };
             along.push(half_box.max(painted));
         }
         let fractions = &descriptor.ticks.fractions;
@@ -468,18 +497,16 @@ impl ColorContent {
             "placed continuous guide labels",
         )?;
         for (plan, &fraction) in self.labels.into_iter().zip(&descriptor.ticks.fractions) {
-            let (x, y) = if self.horizontal {
-                (
+            if self.horizontal {
+                labels.push(top_aligned_text(
+                    plan,
                     gradient.x0 + length * fraction,
-                    -thickness - row_gap - self.label_height / 2.0,
-                )
+                    -thickness - row_gap,
+                )?);
             } else {
-                (
-                    label_x + plan.width() / 2.0,
-                    gradient.y0 + length * fraction,
-                )
-            };
-            labels.push(centered_text(plan, x, y)?);
+                let x = label_x + plan.width() / 2.0;
+                labels.push(centered_text(plan, x, gradient.y0 + length * fraction)?);
+            }
         }
         let indices = crate::data::source::collect_source((0..labels.len()).map(Ok))?;
         let region = PixelRect::new(
@@ -503,14 +530,28 @@ impl ColorContent {
                     + self
                         .explanation_height
                         .pixels_rounded(SpatialRounding::NearestEven)?;
-                let row_height = plan.height().max(thickness + self.missing_inset);
+                let first_line_offset = super::measurement::pixels(
+                    plan.first_line_center_from_middle_quanta()
+                        .unwrap_or(0)
+                        .max(0),
+                );
+                let row_height = plan
+                    .height()
+                    .max(thickness + 2.0 * first_line_offset + self.missing_inset);
+                let center = bottom + row_height / 2.0;
+                let first_center = center + first_line_offset;
                 Ok::<_, Error>((
-                    PixelRect::new(0.0, thickness, bottom, bottom + thickness),
+                    PixelRect::new(
+                        0.0,
+                        thickness,
+                        first_center - thickness / 2.0,
+                        first_center + thickness / 2.0,
+                    ),
                     crate::theme::FixedFillTheme::new(key.fill, key.outline.clone())?
                         .backend_style(),
                     PlacedText::middle(
                         plan,
-                        Point2D::new(label_x, bottom + row_height / 2.0),
+                        Point2D::new(label_x, center),
                         TextAnchor::Start,
                         0.0,
                     )?,

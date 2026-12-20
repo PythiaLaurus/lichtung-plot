@@ -976,6 +976,42 @@ impl ResolvedTextPlan {
             _ => false,
         }
     }
+    /// Common font-metric ascent and descent of a line box in canonical
+    /// quanta, excluding frame edges. Absent when no line is retained.
+    pub(crate) fn first_line_font_extents_quanta(&self) -> Option<(i64, i64)> {
+        let first = self.first_baseline_quanta?;
+        let last = self.last_baseline_quanta?;
+        let edges = self
+            .frame
+            .as_ref()
+            .map_or(frame::Edges::default(), |frame| frame.edges);
+        let ascent = first.checked_sub(edges.top)?;
+        let descent = self
+            .height_quanta
+            .checked_sub(edges.bottom)?
+            .checked_sub(last)?;
+        Some((ascent, descent))
+    }
+
+    /// Signed visual center of the first line box above its baseline, in
+    /// canonical y-up quanta, rounded nearest-even from exact font metrics.
+    pub(crate) fn first_line_center_above_baseline_quanta(&self) -> Option<i64> {
+        let (ascent, descent) = self.first_line_font_extents_quanta()?;
+        nearest_even_half(i128::from(ascent).checked_sub(i128::from(descent))?)
+    }
+
+    /// Signed y-up offset from the block middle (middle origin) to the first
+    /// line box's visual center, in canonical quanta rounded nearest-even.
+    pub(crate) fn first_line_center_from_middle_quanta(&self) -> Option<i64> {
+        let (ascent, descent) = self.first_line_font_extents_quanta()?;
+        let first = self.first_baseline_quanta?;
+        let delta = i128::from(self.height_quanta)
+            .checked_sub(i128::from(first).checked_mul(2)?)?
+            .checked_add(i128::from(ascent))?
+            .checked_sub(i128::from(descent))?;
+        nearest_even_half(delta)
+    }
+
     #[expect(
         clippy::cast_precision_loss,
         reason = "immutable plans retain exact i64 quanta; layout adapters use pixels"
@@ -3102,6 +3138,15 @@ fn finalize_plan(
         }),
         None,
     ))
+}
+
+fn nearest_even_half(value: i128) -> Option<i64> {
+    let magnitude = value.unsigned_abs();
+    let quotient = magnitude / 2;
+    let remainder = magnitude % 2;
+    let rounded = quotient + u128::from(remainder == 1 && quotient % 2 == 1);
+    let signed = i128::try_from(rounded).ok()?;
+    i64::try_from(if value < 0 { -signed } else { signed }).ok()
 }
 
 #[derive(Debug, Clone)]
