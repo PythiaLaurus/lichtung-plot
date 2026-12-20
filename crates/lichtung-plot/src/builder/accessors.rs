@@ -2331,12 +2331,33 @@ impl PlotDescription {
         )
     }
 
+    pub(crate) fn legend_point_style(
+        &self,
+        theme: &crate::theme::ResolvedTheme,
+        color: (u8, u8, u8),
+        radius: u32,
+    ) -> PointStyle {
+        let mut style = self.point_style(theme, color, radius);
+        style.color = crate::Color::rgb(color.0, color.1, color.2);
+        style
+    }
+
     pub(crate) fn distribution_point_style(
         &self,
         role: &crate::theme::mark::SizedPointTheme,
         color: (u8, u8, u8),
     ) -> PointStyle {
         role.backend_style(color, self.payload.point_outline_visible)
+    }
+
+    pub(crate) fn legend_distribution_point_style(
+        &self,
+        role: &crate::theme::mark::SizedPointTheme,
+        color: (u8, u8, u8),
+    ) -> PointStyle {
+        let mut style = self.distribution_point_style(role, color);
+        style.color = crate::Color::rgb(color.0, color.1, color.2);
+        style
     }
 
     pub(crate) fn legend_policy_spec(&self) -> LegendPolicy {

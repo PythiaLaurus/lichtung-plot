@@ -322,7 +322,7 @@ impl PreparedScatter {
             let color = map.color(label)?;
             entries.push(
                 GuideSourceKey::hue_only(chart.point_legend_identity(label)?)?.with_point(
-                    chart.point_style(
+                    chart.legend_point_style(
                         theme,
                         color,
                         theme.marks.get_points().get_radii().get_scatter(),

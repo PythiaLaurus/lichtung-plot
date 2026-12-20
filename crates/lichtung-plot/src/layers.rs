@@ -1037,6 +1037,26 @@ impl PointLayer {
         }
     }
 
+    pub(crate) fn legend_point_style(
+        &self,
+        automatic_color: (u8, u8, u8),
+        defaults: &crate::theme::mark::SupplementalPointTheme,
+    ) -> crate::render::backend::PointStyle {
+        let automatic = crate::theme::color_from_rgb(automatic_color);
+        let color = match (self.color, self.alpha) {
+            (Some(color), Some(alpha)) => color.with_alpha(alpha),
+            (Some(color), None) => color,
+            (None, Some(alpha)) => automatic.with_alpha(alpha),
+            (None, None) => automatic,
+        };
+        crate::render::backend::PointStyle {
+            color,
+            radius: self.radius.unwrap_or(defaults.get_radius()),
+            outline: None,
+            shape: crate::style::PointShape::Circle,
+        }
+    }
+
     pub(crate) fn label_appearance(
         &self,
         role: &crate::theme::TextTheme,

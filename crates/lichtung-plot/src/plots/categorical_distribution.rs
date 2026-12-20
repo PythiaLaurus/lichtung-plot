@@ -201,7 +201,7 @@ impl PreparedDistribution {
                     key
                 } else {
                     key.with_point(
-                        chart.distribution_point_style(
+                        chart.legend_distribution_point_style(
                             theme.marks.get_points().get_mandatory_strip(),
                             color,
                         ),

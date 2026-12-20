@@ -1628,7 +1628,7 @@ fn matrix_guide_entries(
         )?;
         if chart.matrix_has_points() {
             entry = entry.with_point(
-                chart.point_style(
+                chart.legend_point_style(
                     theme,
                     color,
                     theme.marks.get_points().get_radii().get_matrix(),

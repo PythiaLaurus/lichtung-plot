@@ -286,7 +286,7 @@ impl Glyph {
                     StyleOverride::Set(paint) => Some(paint),
                 };
                 Self::Point(PointStyle {
-                    color: paint(*color, primary.get_fill_alpha()),
+                    color: color.unwrap_or_else(|| Color::from(marks.get_accents().seeds()[0])),
                     radius: radius.unwrap_or_else(|| points.get_radii().get_scatter()),
                     shape,
                     outline: outline.map(crate::theme::PointOutlineTheme::backend_style),

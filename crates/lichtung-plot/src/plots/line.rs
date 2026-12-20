@@ -598,7 +598,7 @@ impl PreparedLine {
                 .with_line(line.backend_style(color), line_role);
             if chart.markers_visible() {
                 key = key.with_point(
-                    chart.point_style(
+                    chart.legend_point_style(
                         theme,
                         color,
                         if chart.kind() == PlotKind::Line {
@@ -629,7 +629,7 @@ impl PreparedLine {
             {
                 entries.push(
                     GuideSourceKey::row_hue(chart.point_legend_identity(label)?)?.with_point(
-                        chart.point_style(
+                        chart.legend_point_style(
                             theme,
                             map.color(label)?,
                             theme.marks.get_points().get_radii().get_trajectory(),
@@ -647,7 +647,7 @@ impl PreparedLine {
             }
             if let Some(label) = source.legend_content() {
                 crate::data::source::reserve_source(&mut entries, 1)?;
-                let style = source.point_style(
+                let style = source.legend_point_style(
                     accent.color(self.primary_accent_slots + index)?,
                     theme.marks.get_points().get_supplemental(),
                 );

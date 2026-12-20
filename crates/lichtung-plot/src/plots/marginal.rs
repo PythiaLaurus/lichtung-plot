@@ -210,7 +210,7 @@ impl PreparedMarginal {
             )?;
             if !group.alphas.is_empty() {
                 entry = entry.with_point(
-                    chart.point_style(
+                    chart.legend_point_style(
                         theme,
                         color,
                         theme.marks.get_points().get_radii().get_marginal(),

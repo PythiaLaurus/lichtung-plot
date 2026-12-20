@@ -217,7 +217,7 @@ pub(crate) fn guide_entries(
         let color = colors.color(hue)?;
         Ok(GuideSourceKey::hue_only(chart.point_legend_identity(hue)?)?
             .with_point(
-                chart.distribution_point_style(
+                chart.legend_distribution_point_style(
                     theme.marks.get_points().get_mandatory_strip(),
                     color,
                 ),

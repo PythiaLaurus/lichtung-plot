@@ -280,7 +280,7 @@ impl PreparedInteraction {
             let color = colors.color(key)?;
             let identity = chart.collective_legend_identity(&trace.identity)?;
             let point = chart
-                .point_style(
+                .legend_point_style(
                     theme,
                     color,
                     theme.marks.get_points().get_radii().get_interaction(),

@@ -772,7 +772,7 @@ fn append_added_layer_guide_keys(
             };
             gkey.with_role_line(style, LineRole::SeriesLine)
         } else {
-            let style = host.point_style(
+            let style = host.legend_point_style(
                 host_appearance,
                 rgb,
                 host_appearance.marks.get_points().get_radii().get_scatter(),

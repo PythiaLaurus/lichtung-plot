@@ -119,7 +119,7 @@ fn series_point(
         return Ok(None);
     }
     let radii = theme.marks.get_points().get_radii();
-    let mut point = plot.point_style(
+    let mut point = plot.legend_point_style(
         theme,
         rgb,
         if plot.kind() == PlotKind::Line {
