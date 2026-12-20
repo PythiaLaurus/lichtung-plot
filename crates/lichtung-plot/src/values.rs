@@ -398,6 +398,22 @@ impl NumericValues {
         self.convert_in(source, target, None)
     }
 
+    /// Keep original slots in a panel working copy, excluding observations
+    /// outside this owner's domain before applying a partial physical relation.
+    pub(crate) fn restrict_measurements(&mut self, rows: Option<&[usize]>) -> crate::Result<()> {
+        let Some(rows) = rows else { return Ok(()) };
+        let mut valid = Vec::new();
+        reserve_source(&mut valid, self.len())?;
+        valid.resize(self.len(), false);
+        for &slot in rows {
+            if let Some(flag) = valid.get_mut(slot) {
+                *flag = self.validity.is_valid(slot);
+            }
+        }
+        self.validity = Validity::try_from_flags(&valid)?;
+        Ok(())
+    }
+
     pub(crate) fn convert_in(
         &self,
         source: &crate::units::Unit,

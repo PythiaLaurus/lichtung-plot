@@ -236,6 +236,35 @@ impl PartialEq for Axis {
     }
 }
 
+impl AxisOptions {
+    /// Explicit major positions paired with their authored labels.
+    #[must_use]
+    pub fn get_major(&self) -> Option<Vec<(AxisValue, Text)>> {
+        if let Some(ticks) = &self.temporal_exact_ticks {
+            return Some(
+                ticks
+                    .iter()
+                    .map(|t| (t.position.clone(), t.label.clone()))
+                    .collect(),
+            );
+        }
+        if let Some(ticks) = &self.inherited_ticks {
+            return Some(
+                ticks
+                    .iter()
+                    .map(|t| (t.position.into(), t.label.clone()))
+                    .collect(),
+            );
+        }
+        self.exact_ticks.as_ref().map(|ticks| {
+            ticks
+                .iter()
+                .map(|t| (t.position.into(), Text::new(t.label.clone())))
+                .collect()
+        })
+    }
+}
+
 impl Axis {
     /// Horizontal axis with labels below the spine.
     pub fn bottom<K>(input: impl AxisInput<K>) -> Result<Self> {
@@ -432,29 +461,7 @@ impl Axis {
 
     /// Read exact positions and original labels before projection or formatting.
     pub fn get_major(&self) -> Option<Vec<(AxisValue, Text)>> {
-        let options = &self.options;
-        if let Some(ticks) = &options.temporal_exact_ticks {
-            return Some(
-                ticks
-                    .iter()
-                    .map(|t| (t.position.clone(), t.label.clone()))
-                    .collect(),
-            );
-        }
-        if let Some(ticks) = &options.inherited_ticks {
-            return Some(
-                ticks
-                    .iter()
-                    .map(|t| (t.position.into(), t.label.clone()))
-                    .collect(),
-            );
-        }
-        options.exact_ticks.as_ref().map(|ticks| {
-            ticks
-                .iter()
-                .map(|t| (t.position.into(), Text::new(t.label.clone())))
-                .collect()
-        })
+        self.options.get_major()
     }
 
     pub(crate) fn admit(self) -> Result<AxisSource> {

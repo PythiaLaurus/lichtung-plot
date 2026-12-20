@@ -4053,6 +4053,7 @@ pub(crate) fn axis_options_portable_schema(
             "unit": {"anyOf":[{"const":false}, crate::recipe::units::unit_schema(ctx)]},
             "target_unit": {"anyOf":[{"const":false}, crate::recipe::units::target_schema(ctx)]},
             "result_unit": {"anyOf":[{"const":false}, crate::recipe::units::unit_schema(ctx)]},
+            "equivalency": ctx.reference::<crate::units::Equivalency>(),
             "references": super::measurements::schema(ctx)
         },
         "additionalProperties": false
@@ -8759,6 +8760,7 @@ pub(crate) fn decode_axis_options_portable(item: &Item) -> Result<AxisOptions> {
             "visible",
             "unit",
             "target_unit",
+            "equivalency",
             "references",
             "result_unit",
         ],
@@ -8893,7 +8895,17 @@ pub(crate) fn decode_axis_options_portable(item: &Item) -> Result<AxisOptions> {
         let mut spec = crate::layout::AuthoredAxisSpec::default();
         opts.apply_to_authored(&mut spec, &mut None, &mut true);
         super::measurements::read_references(references, &spec, opts.units_mut())?;
-        opts.validate_units()?;
+    }
+    let relation = t
+        .get("equivalency")
+        .map(|v| crate::units::Equivalency::decode(v, None))
+        .transpose()?;
+    if let Some(u) = t.get("target_unit").filter(|u| u.as_bool() != Some(false)) {
+        opts = opts.set_target(crate::recipe::units::decode_target(u)?, relation)?;
+    } else if relation.is_some() {
+        return Err(invalid("equivalency requires a fixed target_unit"));
+    } else if t.contains_key("target_unit") {
+        opts = opts.clear_target_unit();
     }
     if let Some(u) = t.get("unit") {
         opts = if u.as_bool() == Some(false) {
@@ -8902,13 +8914,7 @@ pub(crate) fn decode_axis_options_portable(item: &Item) -> Result<AxisOptions> {
             opts.unit(crate::recipe::units::decode_unit(u)?)?
         };
     }
-    if let Some(u) = t.get("target_unit") {
-        opts = if u.as_bool() == Some(false) {
-            opts.clear_target_unit()
-        } else {
-            opts.target_unit(crate::recipe::units::decode_target(u)?)?
-        };
-    }
+    opts.validate_units()?;
     if let Some(u) = t.get("result_unit") {
         if u.as_bool() == Some(false) {
             opts = opts.clear_result_unit();

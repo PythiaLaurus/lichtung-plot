@@ -443,3 +443,171 @@ fn facet_controls_keep_physical_positions_on_their_own_panel() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn spectral_secondary_projects_decreasing_endpoints_and_replays_each_tick() -> Result<()> {
+    let eq = crate::units::Equivalency::spectral();
+    let observed = scatter([500., 600.]).y_unit("nm")?.y_limits(400., 800.);
+    assert!(observed
+        .clone()
+        .secondary_axis(SecondaryAxis::converted_unit(AxisSide::Right, "Hz")?)
+        .is_err());
+    let plot = observed
+        .secondary_axis(SecondaryAxis::converted_unit_with(
+            AxisSide::Right,
+            "Hz",
+            eq,
+        )?)?
+        .secondary_axis(
+            SecondaryAxis::converted_unit(AxisSide::Right, "nm")?.ticks(vec![
+                AxisTick::new(400., "short"),
+                AxisTick::new(800., "long"),
+            ]),
+        )?
+        .axis_in(
+            ViewTarget::Each,
+            right(1),
+            AxisOptions::new().target_unit_with("Hz", eq)?,
+        )?;
+    let file = tempfile::tempdir()?;
+    let path = file.path().join("spectral.toml");
+    plot.recipe(&path)?;
+    let RecipeFigure::Scatter(rebuilt) = Recipe::read(path)?.build_with([
+        ("x", NumericValues::new("time", [1., 2.])),
+        ("y", NumericValues::new("wavelength", [500., 600.])),
+    ])?
+    else {
+        panic!()
+    };
+    for plot in [plot, rebuilt] {
+        let output = plot.render()?;
+        let panel = output
+            .scene()
+            .drawn_registry()
+            .unwrap()
+            .panel_projection(&PanelPath::root())?;
+        for i in [0, 1] {
+            assert_eq!(
+                plot.get_secondary_axis_in(&PanelPath::root(), &right(i))?
+                    .get_equivalency(),
+                Some(eq)
+            );
+            let selected = panel
+                .select_axes(None, Some(&right(i)))?
+                .effective_projection(&panel.projection.0)?;
+            for (nm, hz) in [
+                (400., 749_481_145_000_000.),
+                (500., 599_584_916_000_000.),
+                (800., 374_740_572_500_000.),
+            ] {
+                let primary = panel.projection.0.try_project(1., nm)?;
+                let secondary = selected.try_project(1., hz)?;
+                assert!((primary.1 - secondary.1).abs() < 1e-8);
+            }
+        }
+        let ticks = &panel.metadata.secondary[1].frozen.axis.ticks;
+        assert_eq!(ticks[0].label.required_source("low frequency")?, "long");
+        assert_eq!(ticks[1].label.required_source("high frequency")?, "short");
+    }
+    Ok(())
+}
+
+#[test]
+fn free_facet_targets_follow_original_rows_and_independent_quantities() -> Result<()> {
+    use crate::layout::{FacetScales, FacetSpec};
+    let values = NumericValues::new("temperature", [0., 20., 30., 40.]).unit("°C")?;
+    let plot = Plot::scatter(NumericValues::new("x", [1., 2., 1., 2.]), values.clone())
+        .size(1100, 500)
+        .facet(
+            FacetSpec::column(crate::CategoryValues::new("key", ["a", "a", "b", "b"])?)
+                .scales(FacetScales::FreeY),
+        )
+        .y_limits(0., 100.)
+        .secondary_axis(
+            SecondaryAxis::independent(AxisSide::Right)
+                .options(AxisOptions::new().unit("mm")?.limits(0., 50.)?)?,
+        )?
+        .axis_in(
+            ViewTarget::facet("b"),
+            AxisRef::Y,
+            AxisOptions::new().target_unit("°F")?,
+        )?
+        .axis_in(
+            ViewTarget::facet("b"),
+            right(0),
+            AxisOptions::new().target_unit("cm")?,
+        )?;
+    let output = plot.render()?;
+    for (key, temp, rain) in [("a", (0., 100.), (0., 50.)), ("b", (32., 212.), (0., 5.))] {
+        let panel = output
+            .scene()
+            .drawn_registry()
+            .unwrap()
+            .panel_projection(&PanelPath::root().facet(key))?;
+        assert_eq!(panel.projection.0.y_range(), temp);
+        let CapturedSecondaryProjection::Independent { range, .. } =
+            &panel.metadata.secondary[0].projection
+        else {
+            panic!()
+        };
+        assert_eq!(*range, rain);
+    }
+    assert_eq!(plot.get_y_unit().map(Unit::expression), Some("°C"));
+    assert_eq!(
+        plot.description.measurement(1).unwrap().get(2),
+        values.get(2)
+    );
+    assert_eq!(
+        plot.description.measurement(1).unwrap().source_slot(2),
+        values.source_slot(2)
+    );
+    assert!(plot
+        .axis_in(
+            ViewTarget::facet("b"),
+            AxisRef::Y,
+            AxisOptions::new().unit("°F")?
+        )
+        .is_err());
+    Ok(())
+}
+
+#[test]
+fn secondary_canvas_domain_uses_local_units_while_ticks_need_one_representation() -> Result<()> {
+    use crate::{scales::RangeShare, Canvas};
+    let panel = |unit, window| {
+        let mut axis = AxisOptions::new().unit(unit)?;
+        if let Some(max) = window {
+            axis = axis.limits(0., max)?;
+        }
+        scatter([15., 25.])
+            .y_unit("°C")?
+            .secondary_axis(SecondaryAxis::independent(AxisSide::Right).options(axis)?)
+    };
+    let page = |mode| {
+        Canvas::grid(1, 2)?
+            .panel(0, 0, panel("mm", Some(50.))?)?
+            .name_panel(0, 0, "a")?
+            .panel(0, 1, panel("cm", None)?)?
+            .name_panel(0, 1, "b")?
+            .size(1150, 520)
+            .range_group_with(right(0), mode, ["a", "b"])
+    };
+    let output = page(RangeShare::Domain)?.render()?;
+    for (key, upper) in [((0, 0), 50.), ((0, 1), 5.)] {
+        let panel = output
+            .scene()
+            .drawn_registry()
+            .unwrap()
+            .panel_projection(&PanelPath::from(key))?;
+        let CapturedSecondaryProjection::Independent { range, .. } =
+            &panel.metadata.secondary[0].projection
+        else {
+            panic!()
+        };
+        assert_eq!(*range, (0., upper));
+    }
+    assert!(page(RangeShare::Ticks)
+        .and_then(|canvas| canvas.render())
+        .is_err());
+    Ok(())
+}

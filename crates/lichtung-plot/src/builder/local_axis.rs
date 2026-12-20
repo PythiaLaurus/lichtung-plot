@@ -27,6 +27,8 @@ impl super::Plot {
             let payload = self.description.payload_mut();
             let spec = &mut payload.axes[usize::from(axis == AxisRef::Y)];
             if edit.units.is_some() || spec.units.is_some() {
+                spec.units_mut().captured.window =
+                    edit.units.as_mut().and_then(|u| u.captured.window.take());
                 spec.units_mut().window = edit
                     .units
                     .as_mut()
@@ -42,6 +44,7 @@ impl super::Plot {
                     prior.window = None;
                     if let Some(units) = &mut prior.units {
                         units.window = [None, None];
+                        units.captured.window = None;
                     }
                     prior.temporal_window = None;
                     prior.patch.window_auto = false;
@@ -78,7 +81,7 @@ impl PlotDescription {
             super::merge_axis_options(&mut options, &edit);
             candidate.capture_local_units(&ViewTarget::Each, &axis, &mut options)?;
             if let Some(unit) = candidate.configuration_unit(side) {
-                edit.capture_positions(unit);
+                edit.capture_in(unit, candidate.axis_equivalency(side));
             }
         } else {
             self.capture_local_units(&ViewTarget::Each, &axis, &mut edit)?;

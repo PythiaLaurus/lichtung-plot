@@ -4,7 +4,7 @@ use super::{AxisSide, SecondaryAxis, SecondaryAxisKind, UnitTransform};
 use crate::{
     builder::recipe::overrides,
     recipe::{
-        codec::{field, invalid, Writer},
+        codec::{field, invalid, Codec, Writer},
         schema::{self as grammar, Schema},
         units::{decode_unit, encode_unit, unit_schema},
     },
@@ -48,7 +48,7 @@ impl SecondaryAxis {
             {"allOf":[grammar::required(&["unit"]),
                 grammar::forbidden(&["transform", "result_unit", "input_unit"])]},
             {"allOf":[grammar::required(&["transform"]),
-                grammar::forbidden(&["unit", "references"])]}
+                grammar::forbidden(&["unit", "references", "equivalency"])]}
         ]);
         grammar::one_of([converted, independent])
     }
@@ -115,7 +115,16 @@ impl SecondaryAxis {
                 let unit = fields.remove("unit").ok_or_else(|| {
                     invalid("converted secondary axis requires unit or transform")
                 })?;
-                Self::converted_unit(side, decode_unit(&unit)?)?
+                let unit = decode_unit(&unit)?;
+                if let Some(item) = fields.remove("equivalency") {
+                    Self::converted_unit_with(
+                        side,
+                        unit,
+                        crate::units::Equivalency::decode(&item, None)?,
+                    )?
+                } else {
+                    Self::converted_unit(side, unit)?
+                }
             }
             ("independent", None) if input.is_none() => {
                 let inner = fields.remove("independent").ok_or_else(|| {

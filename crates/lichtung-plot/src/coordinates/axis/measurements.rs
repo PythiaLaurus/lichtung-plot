@@ -78,15 +78,20 @@ impl Axis {
                     );
                 }
             }
-            policy.resolve(source, domain)?
+            if let (Some(target), Some(relation)) = (policy.fixed_unit(), options.get_equivalency())
+            {
+                source.converter_to_with(target, relation)?;
+                target.clone()
+            } else {
+                policy.resolve(source, domain)?
+            }
         } else {
             source.clone()
         };
         prepared.convert_positions(&target)?;
         if let (Some((a, b)), AxisOrigin::Data(data)) = (observed, &mut measured.origin) {
-            let converter = source.converter_to(&target)?;
-            Arc::make_mut(data).observed =
-                Observed::Numeric((converter.convert(a)?, converter.convert(b)?));
+            let converter = source.converter_in(&target, options.get_equivalency())?;
+            Arc::make_mut(data).observed = Observed::Numeric(converter.convert_interval((a, b))?);
         }
         Ok(Some(measured))
     }

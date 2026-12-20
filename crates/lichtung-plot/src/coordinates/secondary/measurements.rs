@@ -3,7 +3,7 @@ use super::{AxisOptions, SecondaryAxis, SecondaryAxisKind, UnitTransform};
 use crate::{
     builder::measurements::AxisUnits,
     layout::AuthoredAxisSpec,
-    units::{Converter, IntoUnit, IntoUnitTarget, Unit, UnitTarget},
+    units::{Converter, Equivalency, IntoUnit, IntoUnitTarget, Unit, UnitTarget},
     Error, Result,
 };
 use std::sync::Arc;
@@ -23,8 +23,27 @@ impl AxisOptions {
 
     /// Set a display target. Bare limits and ticks in this same edit use its
     /// fixed target regardless of setter order. Earlier edits retain their units.
-    pub fn target_unit(mut self, target: impl IntoUnitTarget) -> Result<Self> {
-        self.units_mut().target = Some(target.into_unit_target()?);
+    pub fn target_unit(self, target: impl IntoUnitTarget) -> Result<Self> {
+        self.set_target(target.into_unit_target()?, None)
+    }
+
+    /// Convert to a fixed display unit through an explicit physical relation.
+    pub fn target_unit_with(self, target: impl IntoUnit, relation: Equivalency) -> Result<Self> {
+        self.set_target(UnitTarget::fixed(target)?, Some(relation))
+    }
+
+    pub(crate) fn set_target(
+        mut self,
+        target: UnitTarget,
+        relation: Option<Equivalency>,
+    ) -> Result<Self> {
+        if relation.is_some() && target.fixed_unit().is_none() {
+            return Err(Error::Data(
+                "equivalency requires a fixed target_unit".into(),
+            ));
+        }
+        self.units_mut().target = Some(target);
+        self.units_mut().equivalency = relation;
         self.patch.target_unit_clear = false;
         self.validate_units()?;
         Ok(self)
@@ -45,6 +64,7 @@ impl AxisOptions {
     pub fn clear_target_unit(mut self) -> Self {
         if let Some(units) = &mut self.units {
             units.target = None;
+            units.equivalency = None;
         }
         self.patch.target_unit_clear = true;
         self
@@ -66,6 +86,12 @@ impl AxisOptions {
     #[must_use]
     pub fn get_target_unit(&self) -> Option<&UnitTarget> {
         self.units.as_ref()?.target.as_ref()
+    }
+
+    /// Physical relation selected for this display target.
+    #[must_use]
+    pub fn get_equivalency(&self) -> Option<Equivalency> {
+        self.units.as_ref()?.equivalency
     }
 
     /// Declared output of a manual transform.
@@ -102,7 +128,11 @@ impl AxisOptions {
 
     pub(crate) fn validate_units(&self) -> Result<()> {
         if let (Some(source), Some(target)) = (self.get_unit(), self.fixed_target()) {
-            source.converter_to(target)?;
+            if let Some(relation) = self.get_equivalency() {
+                source.converter_to_with(target, relation)?;
+            } else {
+                source.converter_to(target)?;
+            }
         }
         if let Some([(lo, Some(lower)), (hi, Some(upper))]) = self.get_physical_limits() {
             crate::coordinates::AxisWindow::numeric(lo, upper.converter_to(lower)?.convert(hi)?)?;
@@ -110,7 +140,7 @@ impl AxisOptions {
         if let Some(units) = &self.units {
             if let Some(reference) = self.reference() {
                 for unit in units.window.iter().flatten() {
-                    unit.converter_to(reference)?;
+                    unit.converter_in(reference, units.captured.window.or(units.equivalency))?;
                 }
             }
         }
@@ -159,21 +189,27 @@ impl AxisOptions {
         }
         if self.patch.target_unit_clear || self.get_target_unit().is_some() {
             units.target = self.get_target_unit().cloned();
+            units.equivalency = self.get_equivalency();
         }
         if self.window.is_some() || self.temporal_window.is_some() || self.patch.window_auto {
             units.window = source.map(|u| u.window.clone()).unwrap_or_default();
+            units.captured.window = source.and_then(|u| u.captured.window);
         }
         if self.exact_ticks.is_some() || self.has_display_ticks() || self.patch.exact_ticks_clear {
             units.ticks = source.and_then(|u| u.ticks.clone());
+            units.captured.ticks = source.and_then(|u| u.captured.ticks);
         }
         if self.patch.minor_ticks || self.minor_ticks != crate::coordinates::MinorTicks::none() {
             units.minor_ticks = source.and_then(|u| u.minor_ticks.clone());
+            units.captured.minor_ticks = source.and_then(|u| u.captured.minor_ticks);
         }
         if self.patch.breaks || !self.breaks.is_empty() {
             units.breaks = source.and_then(|u| u.breaks.clone());
+            units.captured.breaks = source.and_then(|u| u.captured.breaks);
         }
         if self.patch.generation || !self.generation.is_automatic() {
             units.generation = source.and_then(|u| u.generation.clone());
+            units.captured.generation = source.and_then(|u| u.captured.generation);
         }
     }
 
@@ -192,30 +228,23 @@ impl AxisOptions {
     }
 
     pub(crate) fn capture_positions(&mut self, unit: &Unit) {
+        self.capture_in(unit, self.get_equivalency());
+    }
+
+    pub(crate) fn capture_in(&mut self, unit: &Unit, relation: Option<Equivalency>) {
+        if !self.has_pending_positions() && !self.has_physical_window() {
+            return;
+        }
+        let mut spec = AuthoredAxisSpec::default();
+        self.apply_to_authored(&mut spec, &mut None, &mut true);
+        let own = self.get_equivalency();
+        spec.units_mut().equivalency = relation;
+        spec.capture_pending(unit);
         if self.window.is_some() {
-            for slot in &mut self.units_mut().window {
-                slot.get_or_insert_with(|| unit.clone());
-            }
+            spec.units_mut().captured.window = spec.units_mut().captured.window.or(relation);
         }
-        if self.exact_ticks.is_some() || self.inherited_ticks.is_some() {
-            self.units_mut().ticks.get_or_insert_with(|| unit.clone());
-        }
-        if matches!(
-            self.minor_ticks.kind,
-            crate::coordinates::scale::MinorTickKind::Positions(_)
-        ) {
-            self.units_mut()
-                .minor_ticks
-                .get_or_insert_with(|| unit.clone());
-        }
-        if !self.breaks.is_empty() {
-            self.units_mut().breaks.get_or_insert_with(|| unit.clone());
-        }
-        if self.generation.has_data_positions() {
-            self.units_mut()
-                .generation
-                .get_or_insert_with(|| unit.clone());
-        }
+        spec.units_mut().equivalency = own;
+        self.units = spec.units;
     }
 
     /// Use the same checked position conversions as the primary axis. Copy
@@ -223,6 +252,17 @@ impl AxisOptions {
     pub(crate) fn convert_positions(&mut self, target: &Unit) -> Result<()> {
         let mut spec = AuthoredAxisSpec::default();
         self.apply_to_authored(&mut spec, &mut None, &mut true);
+        spec.units_mut().equivalency = self.get_equivalency();
+        let reverse_ticks = self
+            .units
+            .as_ref()
+            .and_then(|u| {
+                u.ticks
+                    .as_ref()
+                    .map(|from| from.converter_in(target, u.captured.ticks.or(u.equivalency)))
+            })
+            .transpose()?
+            .is_some_and(|c| c.is_decreasing());
         spec.convert_axis(target)?;
         // A later panel-local target edit starts from these converted positions.
         self.units = spec.units;
@@ -249,6 +289,9 @@ impl AxisOptions {
         self.breaks = spec.breaks;
         self.generation = spec.generation;
         if let Some(exact) = &mut self.exact_ticks {
+            if reverse_ticks {
+                exact.reverse();
+            }
             for (tick, converted) in exact.iter_mut().zip(spec.exact_ticks.into_iter().flatten()) {
                 tick.position = converted.position;
             }
@@ -260,6 +303,23 @@ impl AxisOptions {
 }
 
 impl SecondaryAxis {
+    /// Display the primary measurement through an explicit physical relation.
+    pub fn converted_unit_with(
+        side: super::AxisSide,
+        unit: impl IntoUnit,
+        relation: Equivalency,
+    ) -> Result<Self> {
+        let mut axis = Self::converted_unit(side, unit)?;
+        axis.options.units_mut().equivalency = Some(relation);
+        Ok(axis)
+    }
+
+    /// Explicit relation of a standard or independent axis.
+    #[must_use]
+    pub fn get_equivalency(&self) -> Option<Equivalency> {
+        self.options.get_equivalency()
+    }
+
     /// Standard conversion target, distinct from a manual result declaration.
     #[must_use]
     pub fn get_unit(&self) -> Option<&Unit> {
@@ -321,7 +381,7 @@ impl SecondaryAxis {
             }
             SecondaryAxisKind::ConvertedUnit(target) => {
                 if let Some(primary) = primary {
-                    primary.converter_to(target)?;
+                    self.standard_converter(primary, target)?;
                 }
                 self.options.capture_positions(target);
             }
@@ -332,6 +392,13 @@ impl SecondaryAxis {
             }
         }
         Ok(())
+    }
+
+    pub(crate) fn standard_converter(&self, primary: &Unit, target: &Unit) -> Result<Converter> {
+        match self.get_equivalency() {
+            Some(relation) => primary.converter_to_with(target, relation),
+            None => primary.converter_to(target),
+        }
     }
 
     pub(crate) fn prepare_mapping(&mut self, primary: Option<&Unit>) -> Result<()> {
@@ -345,7 +412,7 @@ impl SecondaryAxis {
         if manual.is_some() && primary.same_representation(reference) {
             return Ok(());
         }
-        let forward = primary.converter_to(reference)?;
+        let forward = self.standard_converter(primary, reference)?;
         let inverse = forward.inverse()?;
         self.resolved = Some(UnitTransform::Measured(Arc::new(MeasuredTransform {
             forward,
@@ -396,7 +463,10 @@ impl MeasuredTransform {
     pub(super) fn validate_domain(&self, range: (f64, f64), extra: &[f64]) -> Result<()> {
         let a = self.forward.convert(range.0)?;
         let b = self.forward.convert(range.1)?;
-        if range.0 < range.1 && a >= b {
+        if range.0 < range.1
+            && (a.partial_cmp(&b) == Some(std::cmp::Ordering::Equal)
+                || (a > b) != self.forward.is_decreasing())
+        {
             return Err(Error::Data(
                 "secondary conversion collapses distinct domain endpoints".into(),
             ));
@@ -408,7 +478,7 @@ impl MeasuredTransform {
                 .filter(|x| x.is_finite())
                 .map(|x| self.forward.convert(x))
                 .collect::<Result<Vec<_>>>()?;
-            manual.validate_domain((a, b), &values)?;
+            manual.validate_domain((a.min(b), a.max(b)), &values)?;
         }
         self.inverse.convert(a)?;
         self.inverse.convert(b)?;

@@ -1287,8 +1287,17 @@ impl<K: crate::kind::Marker> Plot<K> {
         self.description
             .capture_local_units(&target, &axis, &mut edit)?;
         let overrides = &mut self.description.payload_mut().local_axis_overrides;
+        let independent_source = match axis {
+            crate::coordinates::AxisRef::Secondary { side, .. } if edit.get_unit().is_some() => {
+                Some(usize::from(!side.is_horizontal()))
+            }
+            _ => None,
+        };
         overrides.push((target, axis, edit));
         local_axis::retire_callbacks(overrides);
+        if let Some(side) = independent_source {
+            self.description.capture_layer_sources(side);
+        }
         Ok(self)
     }
 

@@ -168,7 +168,12 @@ impl PlotDescription {
     }
 
     pub(crate) fn axis_equivalency(&self, side: usize) -> Option<Equivalency> {
-        self.payload.axes[side].units.as_ref()?.equivalency
+        self.mounted_axis_edits(side)
+            .find(|edit| edit.get_target_unit().is_some() || edit.patch.target_unit_clear)
+            .map_or_else(
+                || self.payload.axes[side].units.as_ref()?.equivalency,
+                crate::coordinates::AxisOptions::get_equivalency,
+            )
     }
 
     pub(super) fn configuration_unit(&self, side: usize) -> Option<&Unit> {

@@ -1840,6 +1840,10 @@ pub(crate) struct SharedPayload {
     pub(crate) point_shape_override: Option<crate::style::PointShape>,
     pub(crate) point_outline_stroke: crate::style::StyleOverride<crate::style::Stroke>,
     pub(crate) primary_path_effects: Vec<crate::style::PathEffect>,
+    /// Operation-local copies keyed by original facet, before presentation labels.
+    pub(crate) measured_facets:
+        std::collections::HashMap<crate::layout::FacetCell, PlotDescription>,
+    pub(crate) measurement_rows: [Option<Arc<[usize]>>; 2],
     pub(crate) local_axis_overrides: Vec<(
         crate::elements::ViewTarget,
         crate::coordinates::AxisRef,
@@ -2246,6 +2250,8 @@ impl PlotDescription {
                 point_shape_override: None,
                 point_outline_stroke: crate::style::StyleOverride::Inherited,
                 primary_path_effects: Vec::new(),
+                measured_facets: std::collections::HashMap::new(),
+                measurement_rows: Default::default(),
                 local_axis_overrides: Vec::new(),
             }),
         }
@@ -2559,6 +2565,8 @@ impl PlotDescription {
         // slot allocation. Publish axes, order, edits and births together.
         let mut staged = (transfer.is_some()
             || !self.secondary_axes_spec().is_empty()
+            || self.source_unit(0).is_some()
+            || self.source_unit(1).is_some()
             || new_horiz_sec.is_some()
             || new_vert_sec.is_some())
         .then(|| self.clone());

@@ -632,6 +632,7 @@ impl AxisOptions {
         }
         if let Some(units) = &mut self.units {
             units.window = [None, None];
+            units.captured.window = None;
         }
         self.window = Some((min, max));
         self.temporal_window = None;
@@ -644,6 +645,7 @@ impl AxisOptions {
     pub fn window_auto(mut self) -> Self {
         if let Some(units) = &mut self.units {
             units.window = [None, None];
+            units.captured.window = None;
         }
         self.window = None;
         self.temporal_window = None;
@@ -659,6 +661,7 @@ impl AxisOptions {
         window.validate("axis")?;
         if let Some(units) = &mut self.units {
             units.window = [None, None];
+            units.captured.window = None;
         }
         self.temporal_window = Some(window);
         self.window = None;
@@ -755,6 +758,7 @@ impl AxisOptions {
         self.breaks = crate::coordinates::scale::normalize_breaks(&raw, "secondary axis")?;
         if let Some(units) = &mut self.units {
             units.breaks = None;
+            units.captured.breaks = None;
         }
         self.patch.breaks = true;
         Ok(self)
@@ -765,6 +769,7 @@ impl AxisOptions {
     pub fn ticks(mut self, ticks: Vec<AxisTick>) -> Self {
         if let Some(units) = &mut self.units {
             units.ticks = None;
+            units.captured.ticks = None;
         }
         self.exact_ticks = Some(ticks);
         self.temporal_exact_ticks = None;
@@ -788,6 +793,7 @@ impl AxisOptions {
         self.temporal_exact_ticks = Some(ticks);
         if let Some(units) = &mut self.units {
             units.ticks = None;
+            units.captured.ticks = None;
         }
         self.exact_ticks = None;
         self.inherited_ticks = None;
@@ -800,6 +806,7 @@ impl AxisOptions {
     pub fn clear_ticks(mut self) -> Self {
         if let Some(units) = &mut self.units {
             units.ticks = None;
+            units.captured.ticks = None;
         }
         self.exact_ticks = None;
         self.temporal_exact_ticks = None;
@@ -813,6 +820,7 @@ impl AxisOptions {
     pub fn generation(mut self, generation: TickGeneration) -> Self {
         if let Some(units) = &mut self.units {
             units.generation = None;
+            units.captured.generation = None;
         }
         self.generation = generation;
         self.patch.generation = true;
@@ -840,6 +848,7 @@ impl AxisOptions {
     pub fn minor_ticks(mut self, mut minor: MinorTicks) -> Self {
         if let Some(units) = &mut self.units {
             units.minor_ticks = None;
+            units.captured.minor_ticks = None;
         }
         if minor.format.is_none() {
             minor.format.clone_from(&self.minor_ticks.format);
@@ -1247,8 +1256,13 @@ impl SecondaryAxis {
     }
 
     /// Replace all options on this secondary axis.
-    pub fn options(mut self, options: AxisOptions) -> Result<Self> {
+    pub fn options(mut self, mut options: AxisOptions) -> Result<Self> {
         self.check_unit_edit(&options)?;
+        if self.get_unit().is_some() && options.get_target_unit().is_none() {
+            if let Some(relation) = self.get_equivalency() {
+                options.units_mut().equivalency = Some(relation);
+            }
+        }
         self.options = options;
         if let SecondaryAxisKind::ConvertedUnit(target) = &mut self.kind {
             if let Some(new) = self
