@@ -97,6 +97,8 @@
 - Automatic numeric ticks avoid frame corners even with explicit limits,
   a target count or a maximum count. Decimal labels retain the precision of
   the grid, including quarter steps such as 1.25 and 1.75.
+- Tick labels stay centered on their marks, including endpoints and dates.
+  Built-in major tick formats keep repeated units with their values by default.
 - Heatmap highlights stay inside their cells. Scale bars leave room for the
   entire label, and channel legends reserve space for their actual symbols
   and text.

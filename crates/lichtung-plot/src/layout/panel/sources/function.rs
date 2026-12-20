@@ -88,6 +88,7 @@ pub(super) fn plan(
             &operands,
             request,
             theme,
+            side,
             source,
             Some(&indices),
         )?

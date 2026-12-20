@@ -422,21 +422,21 @@ impl AxisSystemPlan {
         self.requirements
     }
 
-    /// Only exposed endpoint ink can change the horizontal allocation when
-    /// a new temporal lattice changes the digits or the first/last position.
-    pub(crate) fn temporal_endpoint_band(&self, gutters: [f64; 4]) -> [f64; 4] {
-        let axis = &self.x_axis;
-        let mut band = [0.0; 4];
-        if axis.source == TickSource::temporal(true) {
-            // Compare at the same outward rounding as the frozen requirements.
-            let outward = |ink: f64| (ink * 1024.0).ceil() / 1024.0;
-            if axis.start_overhang > self.y_axis.gutter
-                && outward(axis.start_overhang) >= self.requirements.left
-            {
-                band[0] = gutters[0];
-            }
-            if axis.end_overhang > 0.0 && outward(axis.end_overhang) >= self.requirements.right {
-                band[1] = gutters[1];
+    /// Retain only the sides where overhanging axis ink controls the
+    /// allocation. A different density can bring the last label inside
+    /// the frame and otherwise re-enable the previous, denser lattice.
+    pub(crate) fn endpoint_band(&self, gutters: [f64; 4]) -> [f64; 4] {
+        let mut band = [0.; 4];
+        let r = self.requirements;
+        let extents = [
+            (self.x_axis.start_overhang, self.y_axis.gutter, r.left),
+            (self.x_axis.end_overhang, 0., r.right),
+            (self.y_axis.start_overhang, self.x_axis.gutter, r.bottom),
+            (self.y_axis.end_overhang, 0., r.top),
+        ];
+        for (side, (ink, other, required)) in extents.into_iter().enumerate() {
+            if ink > other && (ink * 1024.).ceil() / 1024. >= required {
+                band[side] = gutters[side];
             }
         }
         band
@@ -2062,6 +2062,11 @@ impl Axis {
         for (plan, placement) in ticks
             .iter()
             .filter_map(|tick| tick.label.as_ref())
+            .chain(
+                minor_ticks
+                    .iter()
+                    .filter_map(|(_, _, label)| label.as_ref()),
+            )
             .chain(title.iter())
             .chain(explanations.iter().map(|(_, placed)| placed))
             .chain(temporal_context.iter())

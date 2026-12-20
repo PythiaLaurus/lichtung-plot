@@ -34,8 +34,16 @@ The point at 0.125 still lies at 12.5% of one unit:
 Compare the heatmap cells with the color scale: the cells show fractions,
 while the scale shows percentages. The remaining panels show how to label
 close estimates, format waterfall totals in pounds, display powers of ten
-on a forest plot, and share a scale factor. Both SVG files come from a
-single rendered `Output`:
+on a forest plot, and share a scale factor.
+
+The lower left uses `Scientific` with three significant digits. `1.00e0`
+means 1.00 × 10⁰. To show `1.00` instead, use `Decimal` with two fractional
+digits. The lower right deliberately repeats `km` on x and prints the common
+factor ×10⁶ once on y. If all distances use kilometres, a single axis label
+such as `Distance (km)` usually reads more easily. When values are in metres,
+convert the axis to kilometres before labelling it that way.
+
+Both SVG files come from a single rendered `Output`:
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/05_numeric_formats.rs:numeric-composition}}
@@ -624,6 +632,9 @@ up across a boundary. With `WholeSet` the order of the values has no effect.
 `Fixed` requires `KeepThreshold`. You can also use compact decimal notation,
 custom thresholds and divisors, powers of ten, or `AutomaticDecimal`. Choose
 `Shared` to print a common unit or factor once, or `PerLabel` to repeat it.
+Built-in major tick formats keep each value and its unit on one line by
+default. Automatic ticks can become less dense to make room. With fixed
+positions, widen the plot or shorten the labels if they do not fit.
 
 #### Customize formatted labels
 

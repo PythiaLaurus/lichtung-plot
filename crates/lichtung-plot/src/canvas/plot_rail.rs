@@ -822,7 +822,7 @@ fn reserve_endpoints(
         // again as owned ink would shorten an already fitted ruler.
         let (kind, reserve) = if horizontal {
             (
-                FeedbackKind::AxisHorizontalEnvelope,
+                FeedbackKind::AxisEnvelope,
                 [
                     old[0].max(next[0]) + extra[0],
                     old[1].max(next[1]) + extra[1],

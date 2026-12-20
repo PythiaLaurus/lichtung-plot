@@ -178,6 +178,7 @@ pub(super) fn plan(
             &operands,
             format,
             theme,
+            side,
             source,
             None,
         )?

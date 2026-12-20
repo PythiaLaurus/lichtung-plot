@@ -245,7 +245,11 @@ The [scientific measurement](10_SCIENTIFIC_UNITS.md) determines the value
 and effective unit before formatting. NumericUnit never infers a conversion from its text. PerLabel SI combines the
 selected symbol and unit after the configured separator (`1 km`); other units
 follow the complete prefix/number/suffix text. Without a unit request, selected
-prefixes remain ordinary per-label affixes. Shared requires equal resolved factors
+prefixes remain ordinary per-label affixes. For built-in major tick formatting
+with a nonempty PerLabel unit, keep each quantity together by default during
+locator selection and placement. Respect explicit wrapping, mandatory line
+breaks in authored text, custom formatter output and exact
+labels. Shared requires equal resolved factors
 and affixes throughout the complete set, removes those repeated selected affixes
 and retains one required explanation. Literal outer prefix/suffix and automatic
 rate/currency presentation remain independent.

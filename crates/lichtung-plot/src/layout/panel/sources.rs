@@ -916,6 +916,7 @@ impl NumericTickPlan {
         operands: &[crate::numeric::operand::Operand],
         format: &crate::numeric::source::AxisRequest<'_>,
         theme: &crate::text::TextRequestContext<'_, '_>,
+        side: AxisSide,
         mut source: TickSource,
         source_indices: Option<&[usize]>,
     ) -> Result<Option<Self>, Error> {
@@ -931,7 +932,28 @@ impl NumericTickPlan {
             return Ok(None);
         };
         source.precision = Some(set.precision);
-        let ticks = Self::generated_ticks(positions, &set.labels)?;
+        let mut ticks = Self::generated_ticks(positions, &set.labels)?;
+        // Treat a generated value and its unit as one quantity before the
+        // locator chooses density. Authored text and hard breaks stay literal.
+        if policy.is_declarative()
+            && set.unit.as_ref().is_some_and(|unit| {
+                unit.placement() == crate::formatting::NumericUnitPlacement::PerLabel
+                    && !unit.text().is_empty()
+            })
+        {
+            let mut layout = theme
+                .tick_text_appearance(side)
+                .layout
+                .cloned()
+                .unwrap_or_default();
+            layout
+                .edit_instructions()
+                .wrapping
+                .get_or_insert(crate::text::TextWrapping::NoSoftWrap);
+            for tick in &mut ticks {
+                tick.label.edit_layout(layout.clone());
+            }
+        }
         set.admit_explanation(
             theme,
             format
@@ -1019,7 +1041,7 @@ impl NumericTickPlan {
                     return Ok(view.unlabelled(&positions, operands, None, source)?);
                 }
                 let plan = if let Some(format) = format {
-                    Self::formatted(&positions, &operands, format, theme, source, None)?
+                    Self::formatted(&positions, &operands, format, theme, side, source, None)?
                 } else {
                     let integral = view.log
                         && matches!(

@@ -88,6 +88,7 @@ fn selected(
             &positions.operands,
             format,
             theme,
+            side,
             source,
             None,
         )?

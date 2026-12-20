@@ -590,8 +590,11 @@ fn check_tick_segments(mixed_svg: &str, panel: super::support::SvgRect) {
 }
 
 #[test]
-fn generated_vertical_labels_keep_the_fitted_numeric_request() {
+fn generated_labels_keep_the_fitted_numeric_request() {
+    use lichtung_plot::coordinates::AxisRef;
+    use lichtung_plot::formatting::{NumericUnit, NumericUnitPlacement};
     use lichtung_plot::NumericFormat;
+    use lichtung_plot::TextTarget;
 
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("formatted.svg");
@@ -618,4 +621,28 @@ fn generated_vertical_labels_keep_the_fitted_numeric_request() {
             .strip_prefix("start: ")
             .is_some_and(|value| value.parse::<f64>().is_ok())
     }));
+
+    for (lower, upper) in [(1000., 2500.), (900., 1300.)] {
+        let unit = NumericUnit::new("m", NumericUnitPlacement::PerLabel);
+        let format = NumericFormat::from_specifier(".3s")
+            .unwrap()
+            .unit(Some(unit))
+            .unwrap();
+        for width in [430, 620, 1120] {
+            let out = Plot::scatter(
+                NumericValues::new("x", [lower, upper]),
+                NumericValues::new("y", [1., 2.]),
+            )
+            .size(width, 360)
+            .x_tick_format(format.clone())
+            .render()
+            .unwrap();
+            let mut count = 0;
+            while let Ok(label) = out.text_metrics(TextTarget::tick_label(AxisRef::X, count)) {
+                assert_eq!(label.lines().len(), 1, "width {width}, tick {count}");
+                count += 1;
+            }
+            assert!(count >= 2);
+        }
+    }
 }

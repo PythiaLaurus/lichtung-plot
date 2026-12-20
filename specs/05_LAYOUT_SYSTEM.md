@@ -6865,7 +6865,7 @@ Only these named consequences transfer:
 | Consequence | Update |
 | --- | --- |
 | Axis gutter | Actual complete thickness replaces estimate |
-| Axis horizontal envelope | Automatic-height panel/track retains the coordinatewise maximum of its measured left/right gutter band |
+| Axis envelope | Retain measured bands on sides controlled by exposed endpoint ink. Automatic-height panels/tracks also retain their measured left/right gutter bands. |
 | Shared alignment | Coordinatewise maxima of nonnegative member leading/trailing panel-to-cell extents raise corresponding tracks |
 | Owned ink | Nearest containing sequence/Grid gains outward reserves by coordinatewise max with already consumed cumulative reserves, applied once |
 | Automatic domain | Union prepared base, prior cumulative envelope and new source-backed request; exact-domain changes are terminal |
@@ -6880,7 +6880,10 @@ Otherwise a wider vertical tick set selected at a taller height could narrow
 the remaining body, reduce the preferred row height, and then alternate with a
 narrower tick set. The larger already measured band is legitimate space even
 when the final axis ink is narrower. This policy does not lock a tick set,
-borrow a failed plan, or affect exact-height sizing.
+borrow a failed plan, or reselect the root width. With either fixed or automatic
+height, a coarser lattice can move a label inside the frame and remove an
+endpoint reserve that forced that lattice. Retain the measured reserve on
+each exposed side to prevent this cycle, independently of the active gutter.
 
 Requests name source,target,kind and resolvable predicate; conflicting nonaggregating
 identities are internal errors. Shared guide merging is preparation, not feedback.
