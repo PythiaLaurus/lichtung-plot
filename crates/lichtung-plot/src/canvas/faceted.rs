@@ -570,6 +570,17 @@ impl Faceted {
         edit(plot, edits);
     }
 
+    /// Place a measured x difference on the selected panels. Each panel
+    /// captures its own current reference before any installation.
+    pub fn scale_bar_with(
+        mut self,
+        length: impl Into<crate::coordinates::AxisBound>,
+        options: crate::elements::ScaleBarOptions,
+    ) -> Result<Self> {
+        self.install_guide(GuideSpec::scale_bar(length, options)?)?;
+        Ok(self)
+    }
+
     /// Install a native guide in the addressed scientific occurrences.
     #[must_use]
     pub fn guide(mut self, guide: GuideSpec) -> Self {
@@ -587,17 +598,19 @@ impl Faceted {
     #[doc(hidden)]
     pub fn install_guide(&mut self, mut guide: GuideSpec) -> Result<()> {
         let indices = self.annotation_targets(guide.take_target())?;
+        let mut guides = Vec::new();
         for &index in &indices {
-            self.positions().require_axes(
-                index,
-                self.canvas.placements.plot(index).expect("occupied facet"),
-            )?;
+            let plot = self.canvas.placements.plot(index).expect("occupied facet");
+            self.positions().require_axes(index, plot)?;
+            let mut local = guide.clone();
+            plot.bind_scale_bar(&mut local)?;
+            guides.push(local);
         }
-        for index in indices {
+        for (index, guide) in indices.into_iter().zip(guides) {
             let cell = self.positions().cells[index].cell.as_ref().clone();
             self.edit_at(index, |plot, edits| {
                 edits.annotation_slots.push(plot.payload.next_added_slot);
-                plot.push_guide(guide.clone().facet(cell));
+                plot.push_guide(guide.facet(cell));
             });
         }
         Ok(())

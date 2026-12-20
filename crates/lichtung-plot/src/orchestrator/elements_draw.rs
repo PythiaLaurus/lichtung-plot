@@ -13,6 +13,7 @@ mod measurements;
 pub(crate) mod panel_annotation;
 mod path_text;
 mod placement;
+mod scale_bar;
 pub(crate) use placement::{
     validate_live_placement_axes, PanelCapture, StandaloneInput, StandaloneOutput,
 };
@@ -2275,6 +2276,9 @@ fn collect_leaf_text_requirements(
     let row_allowed = |i: usize| row_mask.is_none_or(|m| m.get(i).copied().unwrap_or(false));
 
     match &el.kind {
+        ElementKind::Guide { guide } if guide.is_scale_bar() => {
+            census.push_element(&guide.scale_bar_label()?)?;
+        }
         ElementKind::Bracket { .. } => {
             bracket::visit_labels(
                 el,
@@ -3731,6 +3735,7 @@ fn geometry_kind_for_element(el: &Element) -> Vec<crate::elements::GeometryKind>
     use crate::elements::GeometryKind as G;
     match &el.kind {
         ElementKind::Point { .. } | ElementKind::Markers { .. } => vec![G::Point],
+        ElementKind::Guide { guide } if guide.is_scale_bar() => vec![G::Segment, G::Text],
         ElementKind::Guide { guide } if guide.is_band() => vec![G::Polygon],
         ElementKind::Line { .. } | ElementKind::Guide { .. } => vec![G::Line],
         ElementKind::Bracket { .. } => vec![G::Path, G::Text],
@@ -5572,7 +5577,27 @@ fn emit_leaf_element(
                 &eff_tf,
                 layer_scales.map(|ctx| ctx.source),
             )?;
-            let snapshot = super::layers::GuideSnapshot::measure(guide, &projection, forest_log)?;
+            let effective = if let Some(panel) = frame.frozen_panel {
+                panel
+                    .metadata
+                    .measurement(&AxisRef::X)
+                    .map(|m| &m.effective)
+            } else {
+                layer_scales.and_then(|ctx| ctx.source.payload.axes[0].effective_unit())
+            };
+            let snapshot =
+                super::layers::GuideSnapshot::measure(guide, &projection, forest_log, effective)?;
+            if let Some(anchor) = snapshot.scale_label {
+                let label = scale_bar::label(el, guide, anchor, panel_clip, frame, request, scope)?;
+                if let Some(ctx) = layer_scales {
+                    ctx.guide_geometry
+                        .borrow_mut()
+                        .get_or_insert_with(GeometrySnapshot::new)
+                        .text(label.placement, &label.plan, Some(panel_clip))?;
+                }
+                let size = label.plan.style.font_size;
+                text::append(ops, member_recorder.as_deref_mut(), None, Some(label), size)?;
+            }
             if let Some(ctx) = layer_scales {
                 let mut ink = ctx.guide_geometry.borrow_mut();
                 snapshot.record(
@@ -8182,12 +8207,17 @@ fn guide_projection(
     ];
     let mut axes = [None; 2];
     for (side, default) in defaults.into_iter().enumerate() {
-        if guide.anchors(side == 0).is_none() {
+        if !guide.uses_axis(side == 0) {
             continue;
         }
         let axis = effective_transform_axis(transform, side, default)
             .ok_or_else(|| Error::Data("guide requires its original data axes".into()))?;
         let is_primary = matches!((side, axis), (0, AxisRef::X) | (1, AxisRef::Y));
+        if guide.is_scale_bar() && (!is_primary || *transform != guide.default_transform()) {
+            return Err(Error::Data(
+                "scale_bar requires the unmodified primary x projection".into(),
+            ));
+        }
         // Frozen placements have already checked their selected axis metadata.
         if frame.frozen_panel.is_none() {
             let numeric = if is_primary {
@@ -8478,7 +8508,7 @@ fn element_has_numeric_axis_value(
     use ElementKind;
 
     match &element.kind {
-        ElementKind::Guide { guide } => Ok(guide.anchors(horizontal).is_some()),
+        ElementKind::Guide { guide } => Ok(guide.uses_axis(horizontal)),
         ElementKind::Point { x, y } | ElementKind::Line { x, y } => {
             let column = if horizontal { x } else { y };
             optional_finite_values_have_kept_row(column.as_ref(), row_mask)

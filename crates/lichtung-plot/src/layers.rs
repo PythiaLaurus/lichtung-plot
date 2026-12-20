@@ -1,7 +1,9 @@
 //! Typed supplemental geometry for numeric charts.
 
 mod points;
+mod scale_bar;
 pub(crate) use points::{PointRoute, SupplementalLayer};
+pub use scale_bar::ScaleBarOptions;
 
 use crate::{elements::ViewTarget, Error};
 
@@ -135,6 +137,13 @@ pub enum GuideRangeEffect {
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum GuideGeometry {
+    /// A physical x difference at a panel corner. See [`GuideSpec::get_scale_bar_unit`].
+    ScaleBar {
+        /// Original positive length in the captured reference.
+        length: f64,
+        /// Corner at which to evaluate the local scale.
+        anchor: crate::coordinates::DataAreaCorner,
+    },
     /// A horizontal line across the resolved panel range.
     Horizontal {
         /// Authored numeric y coordinate.
@@ -186,6 +195,7 @@ pub enum GuideGeometry {
 #[derive(Debug, Clone, PartialEq)]
 pub struct GuideSpec {
     geometry: GuideGeometry,
+    pub(crate) scale_bar_unit: Option<crate::units::Unit>,
     color: Option<Color>,
     width: Option<f32>,
     pattern: Option<LinePattern>,
@@ -202,7 +212,9 @@ impl GuideSpec {
             GuideGeometry::Horizontal { .. } | GuideGeometry::YBand { .. } => {
                 Transform2D::blend(Transform2D::panel(), Transform2D::data())
             }
-            GuideGeometry::Vertical { .. } | GuideGeometry::XBand { .. } => {
+            GuideGeometry::Vertical { .. }
+            | GuideGeometry::XBand { .. }
+            | GuideGeometry::ScaleBar { .. } => {
                 Transform2D::blend(Transform2D::data(), Transform2D::panel())
             }
             _ => Ok(Transform2D::data()),
@@ -210,10 +222,15 @@ impl GuideSpec {
         .expect("data and panel axes are separable")
     }
 
-    pub(crate) fn transpose_axes(&mut self) {
+    pub(crate) fn transpose_axes(&mut self) -> crate::Result<()> {
         use GuideGeometry as G;
         let swap = |(x, y)| (y, x);
         self.geometry = match self.geometry {
+            G::ScaleBar { .. } => {
+                return Err(Error::Data(
+                    "scale_bar measures x; transpose the axes before adding it".into(),
+                ))
+            }
             G::Horizontal { y } => G::Vertical { x: y },
             G::Vertical { x } => G::Horizontal { y: x },
             G::XBand { lower, upper } => G::YBand { lower, upper },
@@ -238,6 +255,12 @@ impl GuideSpec {
                 space,
             },
         };
+        Ok(())
+    }
+
+    /// A bar needs a scientific x domain but supplies no training coordinates.
+    pub(crate) fn uses_axis(&self, horizontal: bool) -> bool {
+        self.anchors(horizontal).is_some() || horizontal && self.is_scale_bar()
     }
 
     pub(crate) fn is_band(&self) -> bool {
@@ -273,6 +296,7 @@ impl GuideSpec {
     const fn new(geometry: GuideGeometry) -> Self {
         Self {
             geometry,
+            scale_bar_unit: None,
             color: None,
             width: None,
             pattern: None,
@@ -573,10 +597,13 @@ impl GuideSpec {
         crate::render::backend::LineStyle {
             color: self.color.unwrap_or(defaults.get_color()),
             width: self.width.unwrap_or(defaults.get_width()),
-            pattern: self
-                .pattern
-                .clone()
-                .unwrap_or_else(|| defaults.get_pattern()),
+            pattern: self.pattern.clone().unwrap_or_else(|| {
+                if self.is_scale_bar() {
+                    LinePattern::Solid
+                } else {
+                    defaults.get_pattern()
+                }
+            }),
         }
     }
 }

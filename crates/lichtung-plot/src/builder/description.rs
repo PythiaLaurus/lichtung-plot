@@ -2614,6 +2614,7 @@ impl PlotDescription {
                 .insert(cursor, crate::elements::LayerSlot::Added(slot));
             slots.push(slot);
         }
+        destination.capture_scale_bars()?;
         if let Some(mut staged) = staged {
             if let Some(t) = transfer {
                 t.finish(&mut staged)?;
@@ -2692,6 +2693,7 @@ impl PlotDescription {
             .ok_or_else(|| crate::Error::Data("added layer slot counter overflow".into()))?;
         payload.install_snapshot_edits(&mut content)?;
         payload.install_added_entry(AddedLayerEntry { slot, content });
+        self.capture_scale_bars()?;
         Ok(slot)
     }
 
@@ -2699,7 +2701,14 @@ impl PlotDescription {
         self.push_annotation_layer(annotation.into_layer());
     }
 
-    pub(crate) fn push_guide(&mut self, guide: GuideSpec) {
+    pub(crate) fn push_guide(&mut self, mut guide: GuideSpec) {
+        // The infallible guide API can receive a clone from an unbound Drawing.
+        // Leave an ambiguous reference unresolved so preflight diagnoses it.
+        if guide.is_scale_bar() && guide.get_scale_bar_unit().is_none() {
+            if let Ok(reference) = self.scale_bar_reference() {
+                guide.scale_bar_unit = reference;
+            }
+        }
         self.push_annotation_layer(crate::elements::AuthoredLayer::new(vec![
             crate::Element::guide(guide),
         ]));

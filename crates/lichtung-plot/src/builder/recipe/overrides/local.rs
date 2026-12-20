@@ -476,7 +476,13 @@ const STYLE: &[grammar::Field] = &[
     grammar::optional::<crate::composition::ImageRendering>("rendering"),
 ];
 
-const SCIENTIFIC_ROLES: &[&str] = &["panel_tag", "bracket", "reference_band", "reference_line"];
+const SCIENTIFIC_ROLES: &[&str] = &[
+    "panel_tag",
+    "bracket",
+    "reference_band",
+    "reference_line",
+    "scale_bar",
+];
 const SCIENTIFIC: &[grammar::Field] = &[
     grammar::custom("guide", false, |ctx| grammar::record(ctx, STYLE_GUIDE)),
     grammar::custom("symbol", false, style_schema),
@@ -510,7 +516,7 @@ impl Detail {
         if guide.is_some()
             != matches!(
                 role,
-                ElementRole::ReferenceBand | ElementRole::ReferenceLine
+                ElementRole::ReferenceBand | ElementRole::ReferenceLine | ElementRole::ScaleBar
             )
             || (symbol.is_some() && role != ElementRole::Point)
             || (role != ElementRole::Bracket && BRACKET.iter().any(|f| fields.contains_key(f.name)))
@@ -663,7 +669,9 @@ impl Style {
                 "guide" => {
                     let guide = field::<crate::elements::GuideSpec>(source, "guide", None)?;
                     fields.insert("guide", GuideAppearance::capture(&guide)?);
-                    if guide.is_band() {
+                    if guide.is_scale_bar() {
+                        ElementRole::ScaleBar
+                    } else if guide.is_band() {
                         ElementRole::ReferenceBand
                     } else {
                         ElementRole::ReferenceLine

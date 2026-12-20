@@ -18,6 +18,7 @@ mod outlines;
 mod pages;
 mod regional_units;
 mod run;
+mod scale_bar;
 mod significance;
 mod source_view;
 mod theme;

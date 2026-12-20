@@ -6156,6 +6156,7 @@ fn guarded_style_role(role: ElementRole) -> Option<ElementRole> {
             | ElementRole::PathText
             | ElementRole::PanelTag
             | ElementRole::ReferenceLine
+            | ElementRole::ScaleBar
             | ElementRole::ReferenceBand
     )
     .then_some(role)
@@ -8730,13 +8731,13 @@ pub(crate) fn project_style_overrides_from_source(source: &dyn TableLike) -> Res
                     let guide = leaf
                         .get("guide")
                         .ok_or_else(|| invalid("missing guide declaration"))?;
-                    selector.role = Some(
-                        if guide.get("x_band").is_some() || guide.get("y_band").is_some() {
-                            ElementRole::ReferenceBand
-                        } else {
-                            ElementRole::ReferenceLine
-                        },
-                    );
+                    selector.role = Some(if guide.get("scale_bar").is_some() {
+                        ElementRole::ScaleBar
+                    } else if guide.get("x_band").is_some() || guide.get("y_band").is_some() {
+                        ElementRole::ReferenceBand
+                    } else {
+                        ElementRole::ReferenceLine
+                    });
                 }
                 _ => {}
             }

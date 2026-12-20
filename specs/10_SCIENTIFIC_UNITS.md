@@ -253,3 +253,36 @@ including any logarithmic reference, and `display_bandwidth()` is absent.
 Density is per additive coordinate interval. For example, dBm and dBW
 share `delta_dB[power]`; amplitude decibels use `delta_dB[amplitude]`.
 A position-only panel needs neither a bandwidth nor a density measure.
+
+## Local x scale bars
+
+`Plot::scale_bar(length)` adds one `ElementRole::ScaleBar` guide in an
+added layer. Without that request there is no scale bar. Its x interval
+and generated text share one element identity, visibility and pick owner.
+The guide contributes no observations to training and does not expand a
+window. `scale_bar_with` selects a corner, unit and guide destination.
+The default anchor is the lower left of the resolved mark panel.
+
+Require a finite positive difference and an actual measured numeric x
+axis. Apply the capture rules above to a bare length. A `Quantity` or an
+explicit unit supplies one reference; specifying both is an error. For
+mixed sources without a unique reference, require an explicit quantity
+or fixed target. Convert between **difference units**: a 10 °C interval
+spans 18 °F. The label shows the declared magnitude and its difference
+unit. The axis title follows the effective display unit unless overridden.
+
+Inset the anchor 12 CSS px from both edges of the selected corner.
+Invert the x mapping there, including reversal and any retained break
+map. Add the converted difference toward the panel interior, then project
+both endpoints. A log or symmetric log bar describes that local interval
+only. Reject a gap at the anchor, a segment spanning a break, collapsed
+endpoints, insufficient space for the interval or its label, and mappings
+without a verifiable horizontal inverse. Never trim a distance to fit.
+This contract covers the primary x axis; it does not define a geodesic.
+
+Reading and remounting retain the length, reference, corner and target.
+A full recipe serializes this declaration, including a portable unit
+definition when bound. Style transfer preserves the receiver's distance.
+Rebuilds measure again on the receiving axes. Frozen replay retains the
+measured geometry and text, and placement on a frozen projection uses
+that panel's captured effective unit.

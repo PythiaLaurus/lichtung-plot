@@ -201,7 +201,7 @@ fn transpose_layer(layer: &mut crate::elements::AuthoredLayer) -> Result<()> {
         // Rebuild that blend from the exchanged geometry, never a custom one.
         if let ElementKind::Guide { guide } = &mut element.kind {
             if element.transform.as_ref() == Some(&guide.default_transform()) {
-                guide.transpose_axes();
+                guide.transpose_axes()?;
                 element.transform = Some(guide.default_transform());
                 continue;
             }
@@ -229,7 +229,7 @@ fn transpose_layer(layer: &mut crate::elements::AuthoredLayer) -> Result<()> {
                 swap(x, y);
                 swap(width, height);
             }
-            ElementKind::Guide { guide } => guide.transpose_axes(),
+            ElementKind::Guide { guide } => guide.transpose_axes()?,
             ElementKind::Text { position, .. } => {
                 if let Some(Position::Coordinates(x, y)) = position.as_deref_mut().map(|p| &mut p.0)
                 {
