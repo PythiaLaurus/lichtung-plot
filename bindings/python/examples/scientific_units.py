@@ -13,12 +13,23 @@ def sound_levels(directory: Path) -> None:
     # One measured RMS pressure, expressed relative to three different pressures.
     readings = [20., 50., 100., 200., 100.]
     pressure = line(x=[0., 1., 2., 3., 4.], y=readings).x_unit("s").y_unit("µPa")
-    for reference in (20, 1, 5):
-        level = Unit.log_level("SPL", Quantity(reference, "µPa"), kind="rms_sound_pressure")
+    levels = (
+        Unit("dB_SPL_20uPa"),
+        Unit("dB_SPL_1uPa"),
+        Unit.log_level("SPL", Quantity(5, "µPa"), kind="rms_sound_pressure"),
+    )
+    for level in levels:
+        reference = level.reference
+        assert reference is not None
         plot = pressure.copy().y_target_unit(level).title("RMS sound pressure")
         plot.x_label("Time (s)").y_label(level.format("unicode"))
-        plot.svg(directory / f"pressure-re-{reference}uPa")
+        plot.svg(directory / f"pressure-re-{reference.value:g}uPa")
         assert list(plot.data(DataRole.Y).numeric()) == readings
+
+    # The reference determines what the zero level measures.
+    assert Quantity(0, "dBu_audio").to("mV").value == 775
+    assert Quantity(0, "dBu_field").to("µV/m").value == 1
+    assert Quantity(0, "dBµW").to("µW").value == 1
 
     # A factor of ten in power and a factor of ten in amplitude differ in dB.
     ratio = Quantity(10, "1")

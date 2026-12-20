@@ -74,8 +74,9 @@ def test_ratio_conventions_named_levels_and_custom_power_reference():
     assert Quantity(0, level).to("dBm").value == 0
     with pytest.raises(lp.DataError):
         power.converter_to(amplitude)
-    with pytest.raises(lp.DataError):
-        Unit("dB")
+    for name in ("dB", "Np"):
+        with pytest.raises(lp.DataError):
+            Unit(name)
     with pytest.raises(lp.DataError):
         Unit.log_level("dBW", Quantity(1, "mW"), "power")
     with pytest.raises(ValueError):
@@ -83,13 +84,17 @@ def test_ratio_conventions_named_levels_and_custom_power_reference():
 
 
 def test_rms_pressure_references_and_axis_snapshot():
-    air, water, custom = (
-        Unit.log_level("SPL", Quantity(value, "µPa"), kind="rms_sound_pressure")
-        for value in (20, 1, 5)
-    )
+    air = Unit("dB_SPL_20uPa")
+    water = Unit("dB_SPL_1uPa")
+    custom = Unit.log_level("SPL", Quantity(5, "µPa"), kind="rms_sound_pressure")
     assert air.log_kind == "rms_sound_pressure"
     assert air.is_compatible(water) and not air.same_representation(water)
     assert air.reference == Quantity(20, "µPa")
+    assert water.reference == Quantity(1, "µPa")
+    assert custom.reference == Quantity(5, "µPa")
+    assert Quantity(1, "Pa").to(water).value == 120
+    assert Quantity(1, "Pa").to(air).value == pytest.approx(93.97940008672037)
+    assert air.converter_to(water).inverse().convert(0.) == pytest.approx(-26.020599913279625)
     assert custom.canonical_expression == "dB re 5 µPa"
     assert custom.delta().log_kind == "amplitude"
     measurement = Quantity(20, "µPa")
@@ -100,9 +105,11 @@ def test_rms_pressure_references_and_axis_snapshot():
     assert Quantity(0, custom).to("µPa").value == 5
     plot = lp.line(x=[0., 1.], y=[20., 200.]).y_unit("µPa").y_target_unit(air)
     assert plot.get_y_target_unit().fixed_unit.reference == air.reference
-    plot.render()
+    output = plot.y_label(air.format("unicode")).render()
+    assert "dB re 20 µPa" in output.encode("svg", preserve_text=True).decode()
     values = plot.data(DataRole.Y).numeric()
     assert list(values.converted(air)) == [0., 20.]
+    assert list(values.converted("dB_SPL_water")) == pytest.approx([26.020599913279625, 46.020599913279625])
     assert list(values) == [20., 200.]
 
 
@@ -115,15 +122,54 @@ def test_invalid_sound_pressure_references(value, unit):
         Unit.log_level("SPL", Quantity(value, unit), kind="rms_sound_pressure")
 
 
+@pytest.mark.parametrize("expression, canonical, reference", [
+    ("dB_SPL_air", "dB re 20 µPa", Quantity(20, "µPa")),
+    ("dB (1 μPa)", "dB re 1 µPa", Quantity(1, "µPa")),
+    ("dB re 0.775 V", "dBu_audio", Quantity(775, "mV")),
+    ("dBuV/m", "dBu_field", Quantity(1, "µV/m")),
+    ("dBuV", "dBµV", Quantity(1, "µV")),
+    ("dBuW", "dBµW", Quantity(1, "µW")),
+])
+def test_named_level_aliases_preserve_spelling_and_display_reference(expression, canonical, reference):
+    level = UnitRegistry.standard().parse(expression)
+    assert level.expression == expression
+    assert level.canonical_expression == level.format("unicode") == canonical
+    assert level.format("ascii") == canonical.replace("µ", "u")
+    assert level.same_representation(Unit(canonical))
+    assert Unit(canonical).format("unicode") == canonical
+    assert level.reference == reference
+    assert Quantity(0, level).to(reference.unit) == reference
+    assert reference.to(level).value == 0
+    with pytest.raises(lp.DataError):
+        level.format("ucum")
+
+
+@pytest.mark.parametrize("name", ["SPL", "dB_SPL", "sound_pressure_level"])
+def test_bare_sound_pressure_does_not_choose_a_medium(name):
+    with pytest.raises(lp.DataError) as error:
+        Unit(name)
+    assert "20 µPa" in str(error.value) and "1 µPa" in str(error.value)
+    plot = lp.line(x=[0., 1.], y=[20., 200.]).y_unit("µPa").y_target_unit("dB_SPL_air")
+    with pytest.raises(lp.DataError):
+        plot.y_target_unit(name)
+    assert plot.get_y_target_unit().fixed_unit.reference == Quantity(20, "µPa")
+
+
 def test_dbu_requires_explicit_voltage_field_or_power_interpretation():
     with pytest.raises(lp.DataError) as error:
         Unit("dBu")
     for candidate in ("dBu_audio", "dBu_field", "dBµW"):
         assert candidate in str(error.value)
-    audio = Unit.log_level("dB", Quantity(775, "mV"), kind="rms_voltage")
-    field = Unit.log_level("dB", Quantity(1, "µV/m"), kind="electric_field_strength")
+    audio = Unit("dBu_audio")
+    field = Unit("dBu_field")
     power = Unit("dBµW")
     assert Quantity(0, audio).to("mV").value == 775
+    assert Quantity(0, audio).to("dBV").value == pytest.approx(-2.2139659498737942)
+    assert Quantity(0, "dBV").to("dBµV").value == 120
+    assert Quantity(10, "µV/m").to(field).value == 20
+    assert Quantity(10, "µW").to(power).value == 10
+    with pytest.raises(lp.DataError):
+        Unit.log_level("dBu_audio", Quantity(1, "V"), "rms_voltage")
     assert Quantity(0, field).to("V/m").value == 1e-6
     assert Quantity(0, power).to("µW").value == 1
     assert power.log_kind == "power"

@@ -416,22 +416,28 @@ pass `equivalency=spectral` to `NumericValues.converted("Hz", ...)`.
 ```python
 from lichtung_plot.units import Quantity, Unit
 
-air = Unit.log_level("SPL", Quantity(20, "µPa"), kind="rms_sound_pressure")
-water = Unit.log_level("SPL", Quantity(1, "µPa"), kind="rms_sound_pressure")
+air = Unit("dB_SPL_20uPa")
+water = Unit("dB_SPL_1uPa")
+custom = Unit.log_level("SPL", Quantity(5, "µPa"), kind="rms_sound_pressure")
 reading = Quantity(20, "µPa")
 assert reading.to(air).value == 0
 assert round(reading.to(water).value, 4) == 26.0206
 assert air.reference == Quantity(20, "µPa")
+assert air.format("unicode") == "dB re 20 µPa"
+assert Quantity(50, "µPa").to(custom).value == 20
 assert air.delta().log_kind == "amplitude"
 ```
 
 A level captures a positive linear reference with physical dimensions.
 Use `Unit.log_ratio("dB", kind="power")` for a power ratio or
 `kind="amplitude"` for an amplitude ratio. Named levels such as `dBm`
-carry their own reference. Bare `dBu` is ambiguous. For a voltage level
-use `Unit.log_level("dB", Quantity(775, "mV"), "rms_voltage")`; for field
-strength use `Unit.log_level("dB", Quantity(1, "µV/m"), "electric_field_strength")`.
-For power relative to 1 µW use `Unit("dBµW")`.
+carry their own reference. Bare `SPL` needs a reference pressure. Bare
+`dBu` is ambiguous. Use `dBu_audio` for voltage relative to 775 mV RMS,
+`dBu_field` for field strength relative to 1 µV/m, or `dBµW` for power
+relative to 1 µW. Read the original spelling with `expression` and use
+`format("unicode")` for a canonical label. Automatic axis titles retain the
+input spelling. Use `plot.y_label(air.format("unicode"))` to display
+`dB re 20 µPa` when the target was supplied as `dB_SPL_20uPa`.
 
 Inspect `Unit.family`, `kind`, `dimension` and `symbolic_factors` to identify
 the measurement and its remaining dependencies. `contexts` maps conditional
