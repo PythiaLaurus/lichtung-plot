@@ -187,6 +187,14 @@ explicitly before constructing the plot: averaging dBm readings and
 averaging their powers answer different questions. Preserve original
 field slots, masks and fit observations for readback.
 
+For measured sample reductions, a full recipe stores the resolved
+`analysis_unit` on the corresponding physical axis. A compatible replacement
+retains its own source unit and is converted to this coordinate on the
+operation's working copy before reduction. This preserves bin widths and
+the distinction between averaging levels and averaging powers. Validate
+the source independently of the display relation. Reject an analysis
+unit on a non-sample role or in the absence of a measured source.
+
 Capture a bare configuration coordinate in the fixed target in force at
 the edit, otherwise in the unique established source reference. If neither
 exists yet, bind it at the first unambiguous declaration. An explicit

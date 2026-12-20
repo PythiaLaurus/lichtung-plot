@@ -413,15 +413,27 @@ impl NumericValues {
     /// outside this owner's domain before applying a partial physical relation.
     pub(crate) fn restrict_measurements(&mut self, rows: Option<&[usize]>) -> crate::Result<()> {
         let Some(rows) = rows else { return Ok(()) };
-        let mut valid = Vec::new();
-        reserve_source(&mut valid, self.len())?;
-        valid.resize(self.len(), false);
-        for &slot in rows {
-            if let Some(flag) = valid.get_mut(slot) {
-                *flag = self.validity.is_valid(slot);
+        self.retain_measurements(rows.iter().copied(), |_| true)
+    }
+
+    /// Build one bitmap for rows that also satisfy a paired observation
+    /// constraint. Selection slots can be repeated or out of order.
+    pub(crate) fn retain_measurements(
+        &mut self,
+        rows: impl Iterator<Item = usize>,
+        include: impl Fn(usize) -> bool,
+    ) -> crate::Result<()> {
+        let count = self.len().div_ceil(64);
+        let mut words = Vec::new();
+        reserve_source(&mut words, count)?;
+        words.resize(count, 0_u64);
+        for slot in rows {
+            crate::operation::check()?;
+            if slot < self.len() && self.validity.is_valid(slot) && include(slot) {
+                words[slot / 64] |= 1_u64 << (slot % 64);
             }
         }
-        self.validity = Validity::try_from_flags(&valid)?;
+        self.validity = Validity::Bitmap(words.into());
         Ok(())
     }
 

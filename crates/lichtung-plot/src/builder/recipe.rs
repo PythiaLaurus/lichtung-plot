@@ -861,6 +861,7 @@ impl Blueprint {
                     .transpose()?;
                 for (side, key) in ["x", "y"].into_iter().enumerate() {
                     if description.payload.axes[side].units.is_some() {
+                        description.reduction_unit(side)?;
                         description
                             .edit_units(side, |_| {})
                             .map_err(|e| e.with_prefix(&format!("axes.{key}")))?;
@@ -1076,6 +1077,7 @@ const EXACT_TICK_FIELDS: &[grammar::Field] = &[
 
 const AXIS_FIELDS: &[grammar::Field] = &[
     grammar::custom("source_unit", false, crate::recipe::units::unit_schema),
+    grammar::custom("analysis_unit", false, crate::recipe::units::unit_schema),
     grammar::custom("target_unit", false, crate::recipe::units::target_schema),
     grammar::optional::<crate::units::Equivalency>("equivalency"),
     grammar::custom("references", false, measurements::schema),
@@ -1527,11 +1529,14 @@ fn read_axes(item: &Item) -> Result<[AuthoredAxisSpec; 2]> {
     clippy::too_many_lines,
     reason = "serializes numeric and temporal axis windows, ticks, scale, reversal, breaks, and minor ticks"
 )]
-fn encode_axes(axes: &[AuthoredAxisSpec; 2], mut writer: Writer<'_>) -> Result<Value> {
+fn encode_axes(plot: &PlotDescription, mut writer: Writer<'_>) -> Result<Value> {
     let mut fields = InlineTable::new();
-    for (axis, key) in axes.iter().zip(["x", "y"]) {
+    for (side, (axis, key)) in plot.payload.axes.iter().zip(["x", "y"]).enumerate() {
         let mut value = InlineTable::new();
         measurements::write(axis, &mut value)?;
+        if let Some(unit) = plot.reduction_unit(side)? {
+            value.insert("analysis_unit", crate::recipe::units::encode_unit(&unit)?);
+        }
         if let Some(window) = axis.window {
             value.insert("window", vec![window.lower, window.upper].encode());
         } else if let Some(window) = &axis.temporal_window {
@@ -2011,7 +2016,7 @@ impl PlotDescription {
         matrix::capture(self, context, path, &mut fields)?;
         components::capture(self, &mut fields, path, Some(context))?;
         insets::capture(self, &mut fields, Some(context), path)?;
-        let axes = encode_axes(&payload.axes, writer)?;
+        let axes = encode_axes(self, writer)?;
         if axes
             .as_inline_table()
             .is_some_and(|fields| !fields.is_empty())

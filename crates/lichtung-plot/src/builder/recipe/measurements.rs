@@ -43,6 +43,7 @@ pub(super) fn read(fields: &dyn TableLike, spec: &mut AuthoredAxisSpec) -> Resul
     };
     let mut units = AxisUnits {
         source: read(fields, "source_unit")?,
+        analysis: read(fields, "analysis_unit")?,
         equivalency: fields
             .get("equivalency")
             .map(|value| crate::units::Equivalency::decode(value, None))

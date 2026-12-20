@@ -463,6 +463,22 @@ measured quantity. The spectral relation applies only to the display.
 For a group of columns, `observed_column_units` pairs each original
 selector with its measurement unit.
 
+A sample recipe also remembers the unit used for the statistic. Here the
+instrument switches from millimetres to centimetres between runs. The
+10 mm bins still span 1 cm after rebinding.
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.data import NumericValues
+from lichtung_plot.stats import BinField
+
+first = NumericValues.measured([0., 4., 10., 20.], "mm")
+chart = lp.histogram(samples=first).bins(width=10.).x_target_unit("cm")
+second = NumericValues.measured([0., 0.4, 1., 2.], "cm")
+updated = chart.get_recipe().build({"values": second})
+assert list(updated.stat_result().bins.values(BinField.WIDTH)) == [1., 1.]
+```
+
 ### Matrix variables and marginal densities
 
 Use original column keys to set the measurement on both axes of a matrix

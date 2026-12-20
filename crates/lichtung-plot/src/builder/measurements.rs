@@ -28,6 +28,8 @@ pub(crate) struct CoordinateRelations {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct AxisUnits {
     pub(crate) source: Option<Unit>,
+    /// Statistical coordinate captured by a recipe, independent of its next binding.
+    pub(crate) analysis: Option<Unit>,
     pub(crate) target: Option<UnitTarget>,
     pub(crate) equivalency: Option<Equivalency>,
     pub(crate) captured: CoordinateRelations,

@@ -537,3 +537,50 @@ fn logarithmic_coordinates_keep_their_reference_and_distinct_interval_measures()
     );
     Ok(())
 }
+
+#[test]
+fn replacement_preserves_the_estimator_coordinate_and_original_columns() -> Result<()> {
+    use lichtung_plot::{
+        plots::{BarInput, HistogramInput},
+        stats::{BinField, HistogramBins, SummaryField},
+        CategoryValues,
+    };
+
+    let length = N::new("length", [0., 4., 10., 20.]).unit("mm")?;
+    let histogram = Plot::histogram(HistogramInput::samples(length.clone()))
+        .bins(HistogramBins::Width(10.))
+        .x_target_unit("cm")?;
+    let mut recipe = round_trip(&histogram.get_recipe()?)?;
+    for unit in ["cm", "m"] {
+        let column = length.converted(unit)?;
+        let RecipeFigure::Histogram(rebuilt) = recipe.build_with([("values", &column)])? else {
+            panic!("histogram")
+        };
+        assert_eq!(rebuilt.data(DataRole::Samples)?.numeric()?, column);
+        let result = rebuilt.stat_result()?;
+        let DataPayload::Numeric(widths) = result.bins().values(BinField::Width)? else {
+            panic!("numeric bin widths")
+        };
+        assert_eq!(widths.iter().collect::<Vec<_>>(), [Some(1.), Some(1.)]);
+        assert_eq!(widths.get_unit(), Some(&Unit::parse("cm")?));
+        recipe = rebuilt.get_recipe()?;
+    }
+
+    // Averaging levels and averaging powers estimate different quantities.
+    let group = CategoryValues::new("group", ["a", "a"])?;
+    let levels = N::new("power", [0., 20.]).unit("dBm")?;
+    let power = levels.converted("mW")?;
+    let bar = Plot::bar(group.clone(), BarInput::samples(levels)).y_target_unit("mW")?;
+    let bindings = Bindings::new()
+        .bind("category", &group)?
+        .bind("value", &power)?;
+    let RecipeFigure::Bar(rebuilt) = bar.get_recipe()?.build_with(&bindings)? else {
+        panic!("sample bar")
+    };
+    let result = rebuilt.stat_result()?;
+    let DataPayload::Numeric(values) = result.values(SummaryField::Estimate)? else {
+        panic!("numeric estimate")
+    };
+    assert_eq!(values.get(0), Some(Some(10.)));
+    Ok(())
+}
