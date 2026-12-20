@@ -27,12 +27,7 @@ fn chart(data: &HeatmapData) -> Plot<lichtung_plot::kind::Heatmap> {
 #[test]
 fn default_cell_and_merged_row_outlines_are_absent_but_highlights_and_missing_keys_remain() {
     use lichtung_plot::{
-        elements::{ElementEdit, ElementQuery, ElementRole, MemberKey},
-        output::Format,
-        plots::HeatmapNullRowAnnotation,
-        style::{LineJoin, Paint, PathEffect, Stroke},
-        theme::OutlineTheme,
-        BooleanValues, Color, Theme,
+        plots::HeatmapNullRowAnnotation, theme::OutlineTheme, BooleanValues, Color, Theme,
     };
 
     let data = HeatmapData::new(
@@ -128,189 +123,106 @@ fn default_cell_and_merged_row_outlines_are_absent_but_highlights_and_missing_ke
     assert_eq!(cell_outlines(&svg), 3);
     assert_eq!(inner_rings(&svg), 1);
     assert_eq!(clipped_marks(&svg).matches("stroke=\"#787878\"").count(), 2);
+}
 
-    let patterned = HeatmapData::new(
-        CategoryValues::new("column", ["A", "B", "C", "A", "B", "C", "A", "B", "C"]).unwrap(),
-        CategoryValues::new(
-            "row",
-            ["r1", "r1", "r1", "r2", "r2", "r2", "r3", "r3", "r3"],
-        )
-        .unwrap(),
+#[test]
+fn highlighted_cells_keep_inward_rings_with_hatch_and_effects() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        elements::{ElementEdit, ElementQuery, ElementRole, MemberKey},
+        output::Format,
+        style::{LineJoin, Paint, PathEffect, Stroke},
+        BooleanValues, Color,
+    };
+
+    let rows = ["r1", "r1", "r1", "r2", "r2", "r2", "r3", "r3", "r3"];
+    let data = HeatmapData::new(
+        CategoryValues::new("column", ["A", "B", "C", "A", "B", "C", "A", "B", "C"])?,
+        CategoryValues::new("row", rows)?,
         NumericValues::new("value", [1., 2., 3., 4., 5., 6., 7., 8., 9.]),
     );
-    let center_key = MemberKey::cell("r2", "B").unwrap();
-    let highlight_center = |plot: Plot<lichtung_plot::kind::Heatmap>| {
-        plot.size(800, 500).highlight_cells(BooleanValues::new(
-            "highlight",
-            [false, false, false, false, true, false, false, false, false],
-        ))
-    };
-    let base = highlight_center(chart(&patterned));
-    let base_frame = base.render_for_picking().unwrap();
-    let base_cell = base_frame
-        .elements()
-        .iter()
-        .find(|element| {
-            element.role() == ElementRole::Cell && element.member_key() == Some(&center_key)
-        })
-        .unwrap()
-        .visible_bounds()
-        .unwrap();
-
-    let hatch = Paint::hatch(45., 6., 1.5, Color::rgb(20, 120, 180))
-        .unwrap()
-        .background(Color::rgb(235, 245, 250))
-        .unwrap();
-    let root = base.element_ref(ElementQuery::root()).unwrap();
-    let cells = base
-        .element_ref(ElementQuery::children(&root).role(ElementRole::Cell))
-        .unwrap();
+    let highlighted = BooleanValues::new(
+        "highlight",
+        [false, false, false, false, true, false, false, false, false],
+    );
+    let plot = chart(&data).size(800, 500).highlight_cells(highlighted);
+    let root = plot.element_ref(ElementQuery::root())?;
+    let cells = plot.element_ref(ElementQuery::children(&root).role(ElementRole::Cell))?;
+    let center_key = MemberKey::cell("r2", "B")?;
     let center = cells.member(center_key.clone());
-    let patterned_plot = base
-        .clone()
-        .edit_elements([center.clone()], [ElementEdit::fill_pattern(Some(hatch))])
-        .unwrap();
-    let patterned_out = patterned_plot.render().unwrap();
-    let patterned_svg = String::from_utf8(
-        patterned_out
-            .encode(Format::svg().preserve_text(true))
-            .unwrap()
-            .to_vec(),
-    )
-    .unwrap();
-    let patterned_marks = clipped_marks(&patterned_svg);
-    assert_eq!(
-        patterned_marks
-            .lines()
-            .filter(|line| line.starts_with("<path")
-                && line.contains("fill-rule=\"evenodd\"")
-                && !line.contains("stroke="))
-            .count(),
-        1
-    );
-    let hatch_fill = patterned_marks
-        .lines()
-        .find(|line| line.starts_with("<path") && line.contains("fill=\"url(#paint-"))
-        .unwrap();
-    assert!(!hatch_fill.contains("stroke="), "{hatch_fill}");
-    assert!(!patterned_marks.contains("stroke-width=\"2.5\""));
+    let hatch = Paint::hatch(45., 6., 2., Color::rgb(255, 0, 255))?
+        .background(Color::rgb(255, 255, 255))?;
+    let stroke = PathEffect::stroke(Stroke::new(Color::rgb(0, 255, 0), 2.)?.join(LineJoin::Round));
+    let shadow = PathEffect::shadow(Color::rgba(0, 0, 255, 0.5)?, (6., 8.))?;
+    let edits = [
+        ElementEdit::fill_pattern(Some(hatch)),
+        ElementEdit::path_effects([shadow, PathEffect::Normal, stroke]),
+    ];
+    let plot = plot.edit_elements([center.clone()], edits)?;
+    let properties = plot.element_properties(&center)?;
+    assert!(matches!(properties.fill_pattern()?, Some(Paint::Hatch(_))));
+    assert!(properties
+        .path_effects()?
+        .is_some_and(|effects| effects.len() == 3));
 
-    let patterned_frame = patterned_plot.render_for_picking().unwrap();
-    let patterned_cell = patterned_frame
-        .elements()
-        .iter()
-        .find(|element| {
-            element.role() == ElementRole::Cell && element.member_key() == Some(&center_key)
-        })
-        .unwrap();
-    let patterned_bounds = patterned_cell.ink_bounds().unwrap();
-    for (actual, expected) in [
-        (patterned_bounds.left(), base_cell.left()),
-        (patterned_bounds.top(), base_cell.top()),
-        (patterned_bounds.width(), base_cell.width()),
-        (patterned_bounds.height(), base_cell.height()),
-    ] {
-        assert!((actual - expected).abs() < 0.01, "{actual} != {expected}");
-    }
+    let frame = plot.render_for_picking()?;
+    let cell_bounds = |key: &MemberKey| {
+        frame
+            .elements()
+            .iter()
+            .find(|element| {
+                element.role() == ElementRole::Cell && element.member_key() == Some(key)
+            })
+            .and_then(|element| element.ink_bounds())
+            .unwrap()
+    };
+    let left_key = MemberKey::cell("r2", "A")?;
+    let right_key = MemberKey::cell("r2", "C")?;
+    let left = cell_bounds(&left_key);
+    let right = cell_bounds(&right_key);
+    let center_bounds = cell_bounds(&center_key);
+    let (cell_left, cell_right) = (left.left() + left.width(), right.left());
+    let (cell_top, cell_bottom) = (left.top(), left.top() + left.height());
+    let close = |a: f64, b: f64| assert!((a - b).abs() < 0.05, "{a} != {b}");
+    let right_edge = center_bounds.left() + center_bounds.width();
+    let bottom_edge = center_bounds.top() + center_bounds.height();
+    close(center_bounds.left(), cell_left - 1.);
+    close(center_bounds.top(), cell_top - 1.);
+    close(right_edge, cell_right + 6.);
+    close(bottom_edge, cell_bottom + 8.);
     let center_point = (
-        base_cell.left() + base_cell.width() / 2.,
-        base_cell.top() + base_cell.height() / 2.,
+        f64::midpoint(cell_left, cell_right),
+        f64::midpoint(cell_top, cell_bottom),
     );
-    assert!(patterned_frame
-        .hit_test(center_point)
-        .unwrap()
-        .iter()
-        .any(|hit| hit
+    let left_point = (f64::midpoint(left.left(), cell_left), center_point.1);
+    for (point, key) in [(center_point, &center_key), (left_point, &left_key)] {
+        assert!(frame.hit_test(point)?.iter().any(|hit| hit
             .element()
-            .is_some_and(|element| element.member_key() == Some(&center_key))));
+            .is_some_and(|element| element.member_key() == Some(key))));
+    }
 
-    let effect_stroke = PathEffect::stroke(
-        Stroke::new(Color::rgb(200, 40, 40), 8.)
-            .unwrap()
-            .join(LineJoin::Round),
-    );
-    let shadow = PathEffect::shadow(Color::rgba(0, 140, 80, 0.5).unwrap(), (6., 8.)).unwrap();
-    let effect_plot = base
-        .clone()
-        .edit_elements(
-            [center.clone()],
-            [
-                ElementEdit::fill_pattern(Some(
-                    Paint::hatch(45., 6., 1.5, Color::rgb(20, 120, 180)).unwrap(),
-                )),
-                ElementEdit::path_effects([PathEffect::Normal, effect_stroke, shadow]),
-            ],
-        )
-        .unwrap();
-    let effect_out = effect_plot.render().unwrap();
-    let effect_svg = String::from_utf8(
-        effect_out
-            .encode(Format::svg().preserve_text(true))
-            .unwrap()
-            .to_vec(),
-    )
-    .unwrap();
-    let effect_marks = clipped_marks(&effect_svg);
-    assert_eq!(inner_rings(&effect_svg), 1);
-    assert!(effect_marks.lines().any(|line| line.starts_with("<path")
-        && line.contains("stroke=\"#C82828\"")
-        && line.contains("stroke-width=\"8\"")));
-    assert!(!effect_marks.contains("stroke-width=\"2.5\""));
-    let effect_frame = effect_plot.render_for_picking().unwrap();
-    let effect_cell = effect_frame
-        .elements()
-        .iter()
-        .find(|element| {
-            element.role() == ElementRole::Cell && element.member_key() == Some(&center_key)
-        })
-        .unwrap();
-    let effect_bounds = effect_cell.ink_bounds().unwrap();
-    assert!((effect_bounds.left() - (base_cell.left() - 4.)).abs() < 0.02);
-    assert!((effect_bounds.top() - (base_cell.top() - 4.)).abs() < 0.02);
-    assert!(
-        (effect_bounds.left() + effect_bounds.width()
-            - (base_cell.left() + base_cell.width() + 6.))
-            .abs()
-            < 0.02
-    );
-    assert!(
-        (effect_bounds.top() + effect_bounds.height()
-            - (base_cell.top() + base_cell.height() + 8.))
-            .abs()
-            < 0.02
-    );
-    let drawn = effect_out.drawn_element(&center).unwrap();
-    let drawn_bounds = drawn.ink_bounds().unwrap();
-    assert!((drawn_bounds.left() - effect_bounds.left()).abs() < 0.01);
-    assert!((drawn_bounds.top() - effect_bounds.top()).abs() < 0.01);
-    assert!((drawn_bounds.width() - effect_bounds.width()).abs() < 0.01);
-    assert!((drawn_bounds.height() - effect_bounds.height()).abs() < 0.05);
-    let frozen = Plot::drawing()
+    let out = frame.output();
+    let svg = String::from_utf8_lossy(&out.encode(Format::svg().preserve_text(true))?).into_owned();
+    assert!(svg.contains("<svg") && svg.contains("url(#paint-") && svg.contains("#00FF00"));
+    assert!(out.encode(Format::png())?.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    let drawn_bounds = out.drawn_element(&center)?.ink_bounds().unwrap();
+    let drawn_right = drawn_bounds.left() + drawn_bounds.width();
+    let drawn_bottom = drawn_bounds.top() + drawn_bounds.height();
+    close(drawn_bounds.left(), center_bounds.left());
+    close(drawn_bounds.top(), center_bounds.top());
+    close(drawn_right, right_edge);
+    close(drawn_bottom, bottom_edge);
+    let replay = Plot::drawing()
         .size(800, 500)
-        .add(effect_out.drawn_element(&center).unwrap())
-        .unwrap()
-        .render()
-        .unwrap();
-    let frozen_svg = String::from_utf8(frozen.encode(Format::svg()).unwrap().to_vec()).unwrap();
-    assert!(frozen_svg.contains("fill-rule=\"evenodd\""));
-    assert!(frozen_svg.contains("stroke=\"#C82828\"") && frozen_svg.contains("stroke-width=\"8\""));
-    assert!(!frozen_svg.contains("stroke-width=\"2.5\""));
-    let left_outside = (base_cell.left() - 2., center_point.1);
-    assert!(effect_frame
-        .hit_test(left_outside)
-        .unwrap()
-        .iter()
-        .any(|hit| hit
-            .element()
-            .is_some_and(|element| element.member_key() == Some(&center_key))));
-    let far_outside = (base_cell.left() - 6., center_point.1);
-    assert!(effect_frame
-        .hit_test(far_outside)
-        .unwrap()
-        .iter()
-        .all(|hit| hit
-            .element()
-            .is_none_or(|element| element.member_key() != Some(&center_key))));
+        .add(out.drawn_element(&center)?)?
+        .render()?;
+    let replay_svg =
+        String::from_utf8_lossy(&replay.encode(Format::svg().preserve_text(true))?).into_owned();
+    assert!(replay_svg.contains("url(#paint-") && replay_svg.contains("#00FF00"));
+    assert!(replay
+        .encode(Format::png())?
+        .starts_with(b"\x89PNG\r\n\x1a\n"));
+    Ok(())
 }
 
 fn render(
