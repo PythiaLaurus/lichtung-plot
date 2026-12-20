@@ -3,55 +3,101 @@
 
 [简体中文](../zh-CN/index.html#themes)
 
-A theme is a complete immutable value containing surface, typography, axis,
-legend, composition, mark, annotation and color-scale settings. The presets
-`publication`, `nature`, `science` and `chi` are ordinary complete
-constructors. Plot and Canvas keep separate explicit `theme` and local
-`default_theme` slots. An explicit local theme wins over the parent's effective
-theme, which wins over the local default, then Publication. `theme_in` overrides
-the inherited theme of a derived row facet; detaching an independent Plot from a
-`Faceted` figure keeps both of its slots. Clear either slot with `None` and read
-the authored slots with `get_theme()` and `get_default_theme()`.
+Choose a theme for the appearance of the figure, then set its reading distance
+and physical dimensions. For example, a small journal figure and a slide can
+use the same colors with different text sizes and line widths.
 
-### Apply a theme and customize components
+| Start with | Appearance |
+| --- | --- |
+| `publication` (default) | A frame on four sides, light dashed grid and the eight Okabe–Ito colors |
+| `nature` | Compact lettering, bottom and left axes, no background grid |
+| `science` | Large solid points, bottom and left axes, no background grid |
+| `chi` | Dark category colors, bold title and legend headings, light solid grid |
+
+These are starting points. Check the current instructions for your venue,
+including lettering at the final size, file format and accessibility. Use the
+same observations to compare all four presets:
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/02_themes.rs:example}}
 ```
 
-Use `paper.with_context(|| ...)` in Rust to set the construction default inside a
-synchronous closure. Python uses `with Theme.context(paper): ...` and follows
-`ContextVar` task propagation. New owners capture the value once; copying or
-rendering an existing configuration never selects a new ambient default.
+### Choose a reading distance
 
-`Theme::new` accepts all components. `customize` makes a working copy, and
-`ThemeBuilder::new` accepts a complete base. Component edits such as
-`property(value)` validate complete values, and paired readers use
-`get_property()`; read-only components keep names such as `typography()`.
-`build()` validates without searching for fonts.
+`for_reading` adjusts text, line widths, point radii, tick lengths and spacing
+that depends on the font size. It keeps your colors, fonts, shapes and line
+patterns. Set the page size separately. This example lays out a figure at
+89 mm wide, then prepares a larger version for projection.
 
-All eighteen text roles own a font stack, RGBA color, positive fractional CSS
-font size, weight and leading. `FontFamily::named` is one literal identity, not
-a CSS stack expression; `GenericFontFamily` explicitly chooses Serif, SansSerif
-or Monospace. `FontStack` keeps a nonempty ordered list, including duplicates.
-Availability is checked when a render consumes the role, not during theme
-construction. `ThemeBuilder::font_stack` edits all roles at once; later local
-replacements win normally. `RelativeSpacing::new` retains the exact binary
-rational and `ratio(u32, u32)` the reduced mathematical ratio; spacing resolves
-against the owning text role, not root dimensions or approximate `as_f64`
-inspection. Shared guide chrome uses Canvas, while source mark appearance remains
-Plot-owned.
+```python
+import lichtung_plot as lp
 
-`AnnotationTheme.text_frame` is a complete `TextFrameTheme` with padding,
-optional fill and stroke, and `copy_with`; it resolves inherited fields of
-measured text frames. `AnnotationTheme.label_leader` is an independent complete
-`Stroke`, initialized by each preset from its annotation foreground at 0.75 CSS
-px, used only by repelled leaders that inherit their pen. Change it through
-`Theme.annotations.copy_with(label_leader=...)`; explicit leader strokes ignore
-it.
+base = lp.Theme.nature()
+plot = lp.scatter(x=[0.2, 0.5, 0.9, 1.2], y=[0.1, 0.24, 0.42, 0.58])
+plot.x_label("Concentration (mg/L)").y_label("Absorbance")
+plot.theme(base.for_reading("paper")).size(89, 58, unit="mm").svg("paper.svg")
+plot.theme(base.for_reading("presentation")).size(1200, 675).svg("slides.svg")
+```
 
-Built-in legends are frameless, and Heatmap value cells and annotated missing rows
-omit their ordinary outlines. To restore the 0.1.0 appearance explicitly:
+In Rust, use `theme.for_reading(ReadingContext::Paper)?` with
+`lichtung_plot::theme::ReadingContext`. Select a context before making local
+size adjustments. Reapplying the same context resets those sizes.
+
+| Python | Rust | Tick labels | Legend entries | Scatter radius |
+| --- | --- | ---: | ---: | ---: |
+| `paper` | `Paper` | 8.5 | 7.5 | 2 |
+| `screen` | `Screen` | 16 | 14 | 3 |
+| `presentation` | `Presentation` | 24 | 22 | 5 |
+| `poster` | `Poster` | 36 | 32 | 8 |
+
+Sizes are CSS pixels. At the original print size, 8.5 CSS px is about 6.4 pt.
+Reducing a whole page to half its width would halve that text size. Lay out
+the figure again at its new dimensions if labels become hard to read.
+
+### Customize a figure or a single panel
+
+Set a theme on the Canvas to give its panels a consistent appearance. A panel
+with its own `theme` keeps it. Use `theme_in` to change a facet. Setting
+`theme` to `None` restores inheritance. Without an inherited theme, the plot
+uses its `default_theme` or falls back to Publication. `get_theme()` and
+`get_default_theme()` tell you which choices were set on that plot.
+
+For a series of new plots, use `paper.with_context(|| ...)` in Rust or
+`with Theme.context(paper): ...` in Python. This sets defaults for plots
+created in that scope. Existing plots and their copies keep their settings.
+
+For individual changes use `customize()` and `build()` in Rust, or `copy_with`
+in Python. For instance, ordinary, grouped and stacked bars and their legend
+keys have no outline by default. To add a dark edge without changing the
+error bars, histogram bins or waterfall bars:
+
+```python
+from lichtung_plot import Color, Theme, bar
+from lichtung_plot.theme import DataOutlineTheme, OutlineTheme
+
+base = Theme.publication()
+fills = base.marks.fills
+edge = DataOutlineTheme.fixed(OutlineTheme(color=Color(35, 45, 55), width=0.8))
+body = fills.bodies.bar_body.copy_with(outline=edge)
+fills = fills.copy_with(bodies=fills.bodies.copy_with(bar_body=body))
+outlined = base.copy_with(marks=base.marks.copy_with(fills=fills))
+bar(category=["A", "B"], estimate=[3.0, 5.0]).theme(outlined).svg("bars.svg")
+```
+
+Each text role has its own font list, size, weight, line spacing and color.
+For example, `typography.annotations.panel_tag` controls bold panel letters
+independently of `panel_text` for corner notes. Choose the lettering explicitly
+when using automatic tags. `ThemeBuilder::font_stack` sets all roles together.
+Use `FontFamily::named` for one installed family or `GenericFontFamily` for a
+generic preference. The renderer tries the `FontStack` in order when the
+figure uses that text. For a gap of half a local font size, use
+`RelativeSpacing::ratio(1, 2)?`.
+
+`annotations.text_frame` controls padding, fill and stroke around text.
+`annotations.label_leader` sets the default line connecting a displaced
+label to its point. You can override the line for one label. Legends have
+no frame by default. Heatmap cells, including merged rows for missing values,
+also omit their usual outlines. To add a frame and thin cell borders:
 
 ```rust
 use lichtung_plot::{Color, Theme, layout::RelativeSpacing, theme::{LegendFrameTheme, OutlineTheme}};
@@ -165,54 +211,59 @@ that remain difficult to distinguish.
 
 ### Data alpha and legend explanations
 
-`point_alpha`, `line_alpha` and `fill_alpha` accept a fixed coefficient or a
-complete `AlphaEncoding` value on supported exact families, returning
-`Result`. Original observation slots remain aligned, including unavailable or
-filtered rows; `SourceRows` IDs are diagnostic, not indices. Supplied Raincloud
-points follow original group and point order. `single` explicitly broadcasts one
-value. Collective series and aggregates require complete unique raw keyed
-tuples; Histogram bins use exact finite lower < upper intervals, optionally
-owning facet keys. No mean, first, last reduction or repeated-row agreement is
-inferred.
+Use `point_alpha`, `line_alpha` or `fill_alpha` to show an additional variable.
+For example, you can make less reliable observations fainter. A value of 0
+makes a mark transparent while keeping it in the analysis. A value of 1 makes
+it opaque. The last alpha setting replaces the previous value, including the
+theme's opacity. Use `AlphaEncoding::theme()` to restore the theme.
 
-`AlphaValues::new` owns finite coefficients in [0, 1] without an explanation.
-Linear and Log10 declare finite increasing domains; constant data and ascending,
-descending or constant coefficient ranges are valid. Outside finite values clamp
-to the boundary, while invalid, null or non-finite inputs fail with a source
-index; Log10 additionally needs positive distinguishable transformed endpoints.
-Quarters over [0, 1] retain [0, 0.25, 0.5, 0.75, 1] without early quantization.
-Continuous functions evaluate distinct required source or example values once in
-numeric order; categorical functions use first-observed keys. Callbacks are not
-retained. Threshold equality belongs to the right interval, and `select`
-preserves a complete pooled declaration for compatible Shared guides.
+Choose how to match values to marks:
 
-Zero alpha retains scientific membership, geometry and statistics. Data alpha
-replaces, rather than multiplies, the resolved coefficient. Repeated setters
-replace the complete instruction; `AlphaEncoding::theme()` resets it. Declared
-Point, Line and Fill sections follow existing guide content. Continuous alpha uses
-at most five explicit domain examples, not an inferred inverse ramp. Context keys
-neutralize data-bound alpha to 1; undeclared coefficients do not invent an
-explanation. Shared compatibility requires complete recipes, not merely matching
-coefficients; Hidden does not skip binding validation.
+- For one value per observation, supply values in input order, including
+  positions for missing and filtered rows. Source row IDs help diagnose errors.
+  For supplied raincloud points, keep the original group and point order.
+- Use `single` to apply one value to every mark.
+- For a whole series or a summary, give one value per unique combination of
+  grouping keys. For histogram bins, use their exact lower and upper edges and
+  include facet keys where needed. Compute any averaging yourself.
+
+`AlphaValues::new` accepts finite coefficients from 0 to 1. To show the
+underlying variable in a legend, use a mapping. Linear and Log10 mappings
+require finite increasing domain limits. For Log10 both limits must be positive
+and distinguishable after conversion. Opacity can increase, decrease or remain
+constant, even when all observed values are equal. Finite values outside the
+domain use the nearest endpoint. Missing or nonfinite inputs report their
+position. At a threshold, equality selects the upper interval.
+
+A continuous callback receives distinct observations and legend examples in
+numeric order, once per value. A categorical callback receives keys in order
+of first appearance. The mapping stores the resulting values. `select` lets
+subsets keep a common mapping for a shared legend.
+
+The example compares per-observation and per-series opacity. The legend shows
+up to five representative values for a continuous mapping. Ordinary series
+keys stay legible while the opacity examples display the mapping. A fixed
+coefficient alone adds no legend section.
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/08_data_alpha.rs:example}}
 ```
 
-`LegendComposition::Combined` keeps complete observed keys. Separate explains
-group-style, joint, hue-color, literal and supplemental sections in order, then
-continuous color and declared alpha, within one frame and placement owner. A
-dense five-group/four-hue Interaction can explain 20 observed keys or 5+4
-marginal keys; sparse input need not make Separate smaller. Neither invents
-unobserved combinations.
+### Combine or separate legend entries
 
-Independent Interaction group-style and hue mappings can separate; same-field
-mappings stay joint, and unsupported independent pairs fail before fonts. Shared
-uses Canvas composition and chrome with source Plot mark geometry; PerPlot
-retains child choices. Repeated identities must agree on labels, styles and
-complete keys, and explicit child guide positions remain incompatible with
-Shared. Hidden skips explanatory semantics, not scientific scales. Heatmap,
-Beeswarm and Matrix retain one native guide track.
+If a point's shape identifies its group and its color identifies a second
+variable, readers can look up each combination or decode the two features
+separately. With five groups and four colors, `LegendComposition::Combined`
+can show 20 entries. `Separate` needs only five shape keys and four color
+keys. For sparse data the combined legend may be shorter: it lists just the
+combinations present. Mappings of the same variable stay together.
+
+Use `Shared` to give panels a common legend. The Canvas determines its layout
+and frame; the plots supply the symbols. Repeated categories need matching
+labels and styles, and opacity mappings must agree across panels. Remove any
+per-panel legend positions first. Choose `PerPlot` to keep separate legends.
+`Hidden` removes the legend; the plotted data must still match the scales.
+Heatmaps, beeswarm plots and matrices each have one dedicated legend area.
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/06_legend_sections.rs:example}}
@@ -220,14 +271,14 @@ Beeswarm and Matrix retain one native guide track.
 
 ### Save and reuse a complete theme
 
-A complete `Theme` can be shared as a native declaration without resolving
-fonts or rendering a figure:
+Share your layout and colors by saving a theme to a TOML file. Saving the
+settings requires neither the selected fonts nor a rendered figure:
 
 ```python
 from lichtung_plot import Theme
 from lichtung_plot.recipe import Recipe
 
-paper = Theme.nature()
+paper = Theme.nature().for_reading("paper")
 saved = paper.recipe("paper.toml")
 same = saved.theme()
 another = Recipe.read("paper.toml").theme()

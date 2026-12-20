@@ -3,45 +3,91 @@
 
 [English](../en/index.html#themes)
 
-主题是包含表面、文字排版、坐标轴、图例、组合、图元、注释与色标设置的完整不可变值。
-`publication`、`nature`、`science` 与 `chi` 都是普通的完整构造函数。
-Plot 和 Canvas 分别保存显式 `theme` 与本地 `default_theme` 槽。本地显式主题优先于
-父级有效主题，后者优先于本地缺省，最后是 Publication。`theme_in` 覆盖按行派生的
-分面板继承主题；从 `Faceted` 取回独立 Plot 时，它仍保留自己的两个槽。两槽都可用
-`None` 清除，`get_theme()` 与 `get_default_theme()` 读取原声明。
+先选配色、边框和网格，再按阅读距离设置字号、线宽和点径，最后确定画幅。
+例如，同一张图用于论文和报告幻灯片时，可以沿用配色，分别调整文字和线条。
 
-### 应用主题与自定义组件
+| 预设 | 外观 |
+| --- | --- |
+| `publication`（默认） | 四边框、浅色虚线网格、Okabe–Ito 八色 |
+| `nature` | 文字紧凑，保留左、下坐标轴，省略背景网格 |
+| `science` | 较大的实心点，保留左、下坐标轴，省略背景网格 |
+| `chi` | 深色分类色板、粗体主标题和图例标题、浅色实线网格 |
+
+这些预设提供制图起点。投稿前请按最新要求核对成品字号、文件格式和无障碍说明。
+用同一批观测值比较四套预设：
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/02_themes.rs:example}}
 ```
 
-Rust 用 `paper.with_context(|| ...)` 在同步闭包内设置构造缺省；Python 用
-`with Theme.context(paper): ...`，遵循 `ContextVar` 的任务传播。新拥有者只捕获
-一次缺省值；复制或渲染已有配置不会重新读取当前作用域。
+### 按阅读距离调整大小
 
-`Theme::new` 接收全部组件；`customize` 创建工作副本，`ThemeBuilder::new`
-接收完整基值。组件 `property(value)` 编辑会验证完整值，配对读取器使用
-`get_property()`；只读组件保留 `typography()` 等名称。`build()` 只做验证，
-不查找字体。
+`for_reading` 一起调整字号、线宽、点径、刻度线长度和随字号变化的间距，
+保留原有配色、字体、点形和线型。画幅另行设置。下面先按 89 mm 栏宽排版，
+再用同一组数据制作投影用图。
 
-十八个文字角色都独立持有字体栈、RGBA 颜色、正的可含小数 CSS 字号、字重与行高。
-`FontFamily::named` 是单个字面身份，不是 CSS 字体栈表达式；`GenericFontFamily`
-显式选择 Serif、SansSerif 或 Monospace。`FontStack` 保留非空有序条目，包括重复
-项。可用性在渲染实际消费角色时检查，不在主题构造时检查。`ThemeBuilder::font_stack`
-一次编辑全部角色，之后的局部替换按通常规则优先。`RelativeSpacing::new` 保留精确
-二进制有理数，`ratio(u32, u32)` 保留约分后的数学比值；间距相对拥有它的文字角色
-解析，不依赖根尺寸或近似 `as_f64` 查看值。Shared 图例外框使用 Canvas，来源图元
-外观仍由 Plot 拥有。
+```python
+import lichtung_plot as lp
 
-`AnnotationTheme.text_frame` 是完整 `TextFrameTheme`，包含内距、可选填充与描边
-及 `copy_with`，用于解析随文字度量背景框的继承字段。`AnnotationTheme.label_leader`
-是独立完整 `Stroke`，各预设按自身注释前景以 0.75 CSS 像素初始化，只供继承画笔的
-避碰引线使用。可通过 `Theme.annotations.copy_with(label_leader=...)` 修改；
-显式引线画笔不继承它。
+base = lp.Theme.nature()
+plot = lp.scatter(x=[0.2, 0.5, 0.9, 1.2], y=[0.1, 0.24, 0.42, 0.58])
+plot.x_label("Concentration (mg/L)").y_label("Absorbance")
+plot.theme(base.for_reading("paper")).size(89, 58, unit="mm").svg("paper.svg")
+plot.theme(base.for_reading("presentation")).size(1200, 675).svg("slides.svg")
+```
 
-内置图例默认无外框，热图值格及已标注的整缺值行默认无普通描边。要显式恢复 0.1.0
-外观：
+Rust 从 `lichtung_plot::theme` 导入 `ReadingContext`，
+调用 `theme.for_reading(ReadingContext::Paper)?`。建议先选阅读场景，再微调
+各项尺寸。重复选择同一场景会把尺寸重置为该场景的设定值。
+
+| Python | Rust | 刻度标签字号 | 图例条目字号 | 散点半径 |
+| --- | --- | ---: | ---: | ---: |
+| `paper` | `Paper` | 8.5 | 7.5 | 2 |
+| `screen` | `Screen` | 16 | 14 | 3 |
+| `presentation` | `Presentation` | 24 | 22 | 5 |
+| `poster` | `Poster` | 36 | 32 | 8 |
+
+表中单位均为 CSS 像素。按原尺寸打印，8.5 CSS px 约为 6.4 pt。
+若把整图缩到一半宽，文字也会缩小一半。缩小后难以阅读时，请按目标画幅重新排版。
+
+### 修改整图或单个面板
+
+在 Canvas 上设置主题，各子图便能共用同一套外观。单独设过 `theme` 的子图会
+沿用自己的主题。可用 `theme_in` 改某个分面，传 `None` 恢复继承。若没有可继承的
+主题，子图使用自己的 `default_theme`，最后回退到 Publication。
+`get_theme()` 和 `get_default_theme()` 可查看在该图上做过的设置。
+
+要让一批新图使用同一套默认主题，Rust 用 `paper.with_context(|| ...)`，
+Python 用 `with Theme.context(paper): ...`。已有图及其副本保留原来的设置。
+
+局部修改时，Rust 用 `customize()` 与 `build()`，Python 用 `copy_with`。
+例如，普通柱、分组柱、堆叠柱及其图例色块默认省略描边。下面为柱体加一道深色边，
+误差棒、直方图和瀑布图的样式保持不变：
+
+```python
+from lichtung_plot import Color, Theme, bar
+from lichtung_plot.theme import DataOutlineTheme, OutlineTheme
+
+base = Theme.publication()
+fills = base.marks.fills
+edge = DataOutlineTheme.fixed(OutlineTheme(color=Color(35, 45, 55), width=0.8))
+body = fills.bodies.bar_body.copy_with(outline=edge)
+fills = fills.copy_with(bodies=fills.bodies.copy_with(bar_body=body))
+outlined = base.copy_with(marks=base.marks.copy_with(fills=fills))
+bar(category=["A", "B"], estimate=[3.0, 5.0]).theme(outlined).svg("bars.svg")
+```
+
+各类文字都可以单独指定字体列表、字号、字重、行距与颜色。例如，
+`typography.annotations.panel_tag` 控制粗体面板编号，`panel_text` 控制角注。
+使用自动编号时，可自行选择大小写和编号方式。`ThemeBuilder::font_stack` 可一次
+更改所有文字的字体。`FontFamily::named` 指定一个已安装的字体家族，
+`GenericFontFamily` 指定通用字体类别。绘图时会按 `FontStack` 中的顺序依次尝试。
+若希望间距始终为相应文字字号的一半，可用 `RelativeSpacing::ratio(1, 2)?`。
+
+`annotations.text_frame` 控制文字背景框的内距、填充与描边。
+`annotations.label_leader` 设置避让标签后连接标签与数据点的默认引线，
+也可以单独为某个标签指定线条。图例默认无外框，热图单元格和合并的缺失行
+默认无描边。下面给图例加框，并用细线分隔热图单元格：
 
 ```rust
 use lichtung_plot::{Color, Theme, layout::RelativeSpacing, theme::{LegendFrameTheme, OutlineTheme}};
@@ -143,40 +189,48 @@ distance, i, j = sample.min_perceptual_distance(cvd=view)
 
 ### 数据透明度与图例解释
 
-`point_alpha`、`line_alpha` 和 `fill_alpha` 在支持的精确图族上接受固定比例
-或完整 `AlphaEncoding`，返回 `Result`。观测按完整原始槽位对齐，包括不可用或
-被过滤的行；`SourceRows` ID 是诊断身份，不是下标。给定 Raincloud 点使用原始
-组与点顺序。`single` 显式广播一个值。集合式系列与聚合必须提供完整唯一的原始键
-元组；Histogram 分箱使用精确有限的 lower < upper 区间，可附带所属分面键。不会推断
-mean、first、last 缩减或逐行相等规则。
+可以用 `point_alpha`、`line_alpha` 或 `fill_alpha` 表达另一个变量。
+例如，可靠性越低的观测点可以画得越淡。0 表示完全透明，1 表示完全不透明。
+透明点仍参与统计。最后一次设置的值会覆盖先前设置和主题中的不透明度。
+用 `AlphaEncoding::theme()` 恢复主题设置。
 
-`AlphaValues::new` 拥有 [0, 1] 内的有限比例但不提供解释。Linear 与 Log10 显式
-声明有限递增域；常数数据以及递增、递减、常数比例范围都合法。域外有限值截断到边界，
-非法、null 或非有限输入按来源下标报错；Log10 还要求正值及可区分的变换端点。
-[0, 1] 上的四分位点直接保留 [0, 0.25, 0.5, 0.75, 1]，不提前量化。连续函数按数值
-顺序对不同的必需来源或示例各计算一次；分类函数按首次观察键计算。回调不保留。
-Threshold 等于边界时归右区间，`select` 保留完整合并声明以供 Shared 兼容。
+先确定数值与图形的对应方式：
 
-零 alpha 不删除科学成员、几何或统计。数据 alpha 替换而非乘以已解析比例。重复
-setter 替换完整指令，`AlphaEncoding::theme()` 重置它。声明的 Point、Line 和
-Fill 解释段位于已有图例内容之后。连续 alpha 使用至多五个显式原始域示例，不推断
-逆向色带。上下文键将数据 alpha 中和为 1；未声明比例不会凭空产生解释。Shared 兼容
-要求完整配方一致，不只是比例一致；Hidden 不跳过绑定验证。
+- 每行观测对应一个值时，按原始行序提供，缺失行和被筛掉的行也要保留位置。
+  来源行 ID 便于查错。若直接提供雨云图中的散点，保持原来的分组和点序。
+- 所有图形共用一个值时，使用 `single`。
+- 如果一个值对应整个系列或一项汇总结果，请为每种分组键组合明确给出一个值。
+  直方图按分箱的实际下界和上界匹配，必要时还要给出分面键。如需平均，请先自行计算。
+
+`AlphaValues::new` 接受 0 到 1 之间的有限数。若图例还需说明这些深浅对应的
+原始读数，请使用映射。Linear 和 Log10 的输入范围由两个递增的有限值确定。
+Log10 还要求两端都为正数，且取对数后仍能区分。即使全部观测值相同，
+也可以设定递增、递减或恒定的不透明度。超出范围的有限值采用最近端点的设置；
+缺失值和非有限值会报错并指出位置。使用阈值时，等于阈值的读数归入右侧区间。
+
+连续映射函数按数值顺序处理观测值和图例示例值，每个不同的值只计算一次；
+分类映射函数按类别首次出现的顺序处理。映射保存计算结果。通过 `select`
+选取子集时，可以沿用完整映射，便于共用图例。
+
+下例比较按观测点和按系列设置不透明度的效果。连续映射的图例最多列出五个代表值。
+一般系列的图例符号保持清晰，表示不透明度的示例则保留实际深浅。
+仅指定固定不透明度时，不会额外生成图例分区。
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/08_data_alpha.rs:example}}
 ```
 
-`LegendComposition::Combined` 保留完整的实际观察键。Separate 在同一外框与放置
-拥有者内，按组样式、联合、hue 颜色、字面及补充系列顺序解释，再接连续颜色和声明
-alpha。密集的五组／四色 Interaction 可以展示 20 个观察键或 5+4 个边际键；稀疏
-输入不保证 Separate 更小。两者都不创造未观察到的组合。
+### 合并或拆分图例条目
 
-独立的 Interaction 组样式与 hue 映射可以拆段；同字段映射保持联合，不支持的独立组合
-在字体计算前失败。Shared 使用 Canvas 的组合策略和外框，以及来源 Plot 的图元几何；
-PerPlot 保留各子图选择。重复身份必须有相同标签、样式和完整键；显式子图图例位置与
-Shared 仍不兼容。Hidden 只省略解释语义，不跳过科学色标。Heatmap、Beeswarm 和
-Matrix 保留各自唯一的原生图例轨道。
+若点形表示组别，颜色表示另一个变量，读者既可以逐个查找组合，也可以分别查找点形
+和颜色。五组、四色在 `LegendComposition::Combined` 下最多有 20 项；用
+`Separate` 可以分成五个点形和四个色块。组合稀疏时，合并图例可能更短，
+因为它只列出实际出现的组合。同一变量的多种样式仍放在一起。
+
+多幅图共用图例时选择 `Shared`。Canvas 决定图例布局和边框，各图提供符号。
+重复类别的文字、样式必须一致，各图的不透明度映射也要一致。先取消子图单独设置的
+图例位置。若需各图分别显示图例，选 `PerPlot`。`Hidden` 隐藏图例，图中使用的
+数据仍须与标尺匹配。热图、蜂群图和矩阵图各有一个专用图例区域。
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/06_legend_sections.rs:example}}
@@ -184,13 +238,13 @@ Matrix 保留各自唯一的原生图例轨道。
 
 ### 保存并复用完整主题
 
-完整 `Theme` 可作为独立原生声明共享，不需查找字体或渲染：
+把主题保存为 TOML 文件，合作者就能读入同样的设置。保存时无需绘图或安装相同字体：
 
 ```python
 from lichtung_plot import Theme
 from lichtung_plot.recipe import Recipe
 
-paper = Theme.nature()
+paper = Theme.nature().for_reading("paper")
 saved = paper.recipe("paper.toml")
 same = saved.theme()
 another = Recipe.read("paper.toml").theme()
