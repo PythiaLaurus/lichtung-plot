@@ -324,6 +324,8 @@ const CONTINUOUS_SEQUENTIAL: &[grammar::Field] = &[
     grammar::optional::<crate::scales::Normalization>("normalization"),
     grammar::optional::<crate::scales::ColorExtremes>("extremes"),
     grammar::optional::<Vec<f64>>("alpha_range"),
+    grammar::optional::<Vec<f64>>("tick_positions"),
+    grammar::optional::<usize>("tick_count"),
     grammar::custom("reference_unit", false, crate::recipe::units::unit_schema),
     grammar::optional::<crate::units::Equivalency>("reference_equivalency"),
 ];
@@ -336,6 +338,8 @@ const CONTINUOUS_DIVERGING: &[grammar::Field] = &[
     grammar::optional::<crate::scales::Normalization>("normalization"),
     grammar::optional::<crate::scales::ColorExtremes>("extremes"),
     grammar::optional::<Vec<f64>>("alpha_range"),
+    grammar::optional::<Vec<f64>>("tick_positions"),
+    grammar::optional::<usize>("tick_count"),
     grammar::custom("reference_unit", false, crate::recipe::units::unit_schema),
     grammar::optional::<crate::units::Equivalency>("reference_equivalency"),
 ];
@@ -347,6 +351,8 @@ const CONTINUOUS_CYCLIC: &[grammar::Field] = &[
     grammar::optional::<Option<crate::scales::SequentialGradient>>("gradient"),
     grammar::optional::<crate::scales::ColorExtremes>("extremes"),
     grammar::optional::<Vec<f64>>("alpha_range"),
+    grammar::optional::<Vec<f64>>("tick_positions"),
+    grammar::optional::<usize>("tick_count"),
     grammar::custom("reference_unit", false, crate::recipe::units::unit_schema),
     grammar::optional::<crate::units::Equivalency>("reference_equivalency"),
 ];
@@ -358,6 +364,7 @@ const CONTINUOUS_BINNED: &[grammar::Field] = &[
     grammar::optional::<Option<crate::scales::SequentialGradient>>("gradient"),
     grammar::optional::<crate::scales::ColorExtremes>("extremes"),
     grammar::optional::<Vec<f64>>("alpha_range"),
+    grammar::optional::<Vec<f64>>("tick_positions"),
     grammar::custom("reference_unit", false, crate::recipe::units::unit_schema),
     grammar::optional::<crate::units::Equivalency>("reference_equivalency"),
 ];
@@ -365,6 +372,12 @@ const CONTINUOUS_BINNED: &[grammar::Field] = &[
 impl TryEncode for ContinuousColorScale {
     fn try_encode(&self, _: Writer<'_>) -> Result<Value> {
         let mut fields = InlineTable::new();
+        if let Some(positions) = self.get_tick_positions() {
+            fields.insert("tick_positions", positions.to_vec().encode());
+        }
+        if let Some(count) = self.get_tick_count() {
+            fields.insert("tick_count", count.encode());
+        }
         if let Some(unit) = self.get_reference_unit() {
             fields.insert("reference_unit", crate::recipe::units::encode_unit(unit)?);
             if let Some(eq) = self.reference_relation {
@@ -439,6 +452,18 @@ impl TryEncode for ContinuousColorScale {
     }
 }
 
+fn decode_colorbar_ticks(
+    fields: &dyn toml_edit::TableLike,
+    scale: ContinuousColorScale,
+) -> Result<ContinuousColorScale> {
+    match (fields.get("tick_positions"), fields.get("tick_count")) {
+        (Some(_), Some(_)) => Err(invalid("choose either tick_positions or tick_count")),
+        (Some(values), None) => scale.tick_positions(Vec::<f64>::decode(values, None)?),
+        (None, Some(count)) => scale.tick_count(usize::decode(count, None)?),
+        (None, None) => Ok(scale),
+    }
+}
+
 impl Codec for ContinuousColorScale {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::one_of([
@@ -460,6 +485,8 @@ impl Codec for ContinuousColorScale {
                 "normalization",
                 "extremes",
                 "alpha_range",
+                "tick_positions",
+                "tick_count",
                 "start",
                 "period",
                 "boundaries",
@@ -529,6 +556,7 @@ impl Codec for ContinuousColorScale {
             _ => return Err(invalid("unknown continuous color scale")),
         };
         scale = scale.extremes(extremes).alpha_range(alpha_pair)?;
+        scale = decode_colorbar_ticks(fields, scale)?;
         if let Some(item) = fields.get("reference_unit") {
             scale = scale.reference_unit(crate::recipe::units::decode_unit(item)?)?;
         }

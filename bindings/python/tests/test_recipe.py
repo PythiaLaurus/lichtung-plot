@@ -320,7 +320,15 @@ def test_rectangular_heatmap_recipe_preserves_grid_axes_and_cell_domains():
     data = np.array([[-0., 2., 5.], [3., 4., 6.]])
     highlights = np.array([[False, True, False], [True, False, True]])
     ids = np.array([[11, 12, 13], [21, 22, 2**63 + 1]], dtype=np.uint64)
+    from lichtung_plot.scales import ContinuousColorScale
+    from lichtung_plot.layout import RelativeSpacing
+
+    theme = lp.Theme.publication()
+    lengths = theme.legend.gradient_lengths.copy_with(heatmap_fraction=0.75, thickness=RelativeSpacing(1.2))
+    theme = theme.copy_with(legend=theme.legend.copy_with(gradient_lengths=lengths, colorbar_tick_direction="both"))
     plot = (lp.heatmap(grid=data)
+            .theme(theme)
+            .continuous_color_scale(ContinuousColorScale.sequential().with_ticks([1., 3., 5.]))
             .x_labels(["X1", "X2", "X3"])
             .y_labels(["Y1", "Y2"])
             .highlight_cells(highlights)
@@ -329,6 +337,7 @@ def test_rectangular_heatmap_recipe_preserves_grid_axes_and_cell_domains():
     recipe = plot.get_recipe()
     supplied = {"fill": data, "highlight_cells": highlights, "source_rows": ids}
     built = recipe.build(supplied)
+    assert built.encode("svg", preserve_text=True) == plot.encode("svg", preserve_text=True)
     fill = built.data(DataRole.FILL)
     assert list(fill) == list(data.ravel())
     assert math.copysign(1., fill[0]) == -1.

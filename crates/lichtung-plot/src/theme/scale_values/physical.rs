@@ -35,7 +35,8 @@ impl ContinuousColorScale {
     }
 
     pub(crate) fn has_physical_parameters(&self) -> bool {
-        self.domain.is_some()
+        self.get_tick_positions().is_some()
+            || self.domain.is_some()
             || self.get_center().is_some()
             || !matches!(
                 self.normalization,
@@ -62,6 +63,16 @@ impl ContinuousColorScale {
             return Ok(());
         }
         let convert = from.converter_in(target, relation)?;
+        if let Some(values) = self.get_tick_positions() {
+            let mut positions =
+                crate::data::source::collect_source(values.iter().map(|&v| convert.convert(v)))?;
+            if positions.first() > positions.last() {
+                positions.reverse();
+            }
+            self.ticks = Some(crate::data::source::source_arc(
+                super::ColorbarTicks::Positions(positions),
+            )?);
+        }
         if let Some(domain) = &mut self.domain {
             let (a, b) = convert.convert_interval(domain.as_pair())?;
             *domain = std::sync::Arc::new(ColorDomain::exact(a, b)?);

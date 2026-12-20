@@ -1018,9 +1018,11 @@ record!(@construct from_parts; LegendSpacing {
     outside_inset => get_outside_inset [borrow],
 });
 
-record!(GradientLengths {
+record!(@construct from_parts; GradientLengths {
     minimum => get_minimum [borrow],
     preferred => get_preferred [borrow],
+    thickness => get_thickness [optional],
+    heatmap_fraction => get_heatmap_fraction [optional_copy],
 });
 
 record!(LegendFrameTheme {
@@ -1029,10 +1031,11 @@ record!(LegendFrameTheme {
     radius => get_radius [borrow],
 });
 
-record!(LegendTheme {
+record!(@construct from_parts; LegendTheme {
     spacing => get_spacing [borrow],
     gradient_lengths => get_gradient_lengths [borrow],
     frame => get_frame [optional],
+    colorbar_tick_direction => get_colorbar_tick_direction [optional_copy],
 });
 
 record!(RootTitleSpacing {

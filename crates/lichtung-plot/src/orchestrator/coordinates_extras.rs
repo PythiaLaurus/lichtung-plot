@@ -4390,7 +4390,8 @@ fn emit_numeric_colorbar_block(
     let cursor_y = &mut layout_cursor.cursor_y;
     let resolved_color = crate::theme::ContinuousColors::selected(domain, selection)?;
     let bar_h = key.span;
-    let bar_w = key.em;
+    let bar = crate::decorations::legend::ColorbarStyle::new(request, key.em)?;
+    let bar_w = bar.thickness;
     let bar_top = *cursor_y - key.inset;
     let bar_bot = bar_top - bar_h;
     let mut block = |f0: f64, f1: f64, fill| {
@@ -4460,6 +4461,11 @@ fn emit_numeric_colorbar_block(
     }
 
     for (index, (offset, label)) in key.labels.into_iter().enumerate() {
+        if let Some((points, stroke)) =
+            bar.tick(Point2D::new(base_x + bar_w, *cursor_y - offset), false)
+        {
+            snap.unclipped_lines.push((points.to_vec(), stroke));
+        }
         if let Some(placed) = label {
             snap.push_guide_text(
                 numbers.guide.number(index),
@@ -4621,6 +4627,16 @@ fn emit_categorical_color_block(
     Ok(())
 }
 
+fn component_anchor(fraction: f64) -> TextAnchor {
+    if fraction <= 0. {
+        TextAnchor::Start
+    } else if fraction >= 1. {
+        TextAnchor::End
+    } else {
+        TextAnchor::Middle
+    }
+}
+
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -4646,14 +4662,24 @@ fn emit_component_color_block(
     };
     let mut numbers = Vec::new();
     crate::data::source::reserve_source(&mut numbers, scale.arity())?;
+    let mut positions = Vec::new();
+    crate::data::source::reserve_source(&mut positions, scale.arity())?;
     let mut height = 0.;
     for (index, &dom) in domains.iter().enumerate().take(scale.arity()) {
+        let selection = scale.get_scales().map(|scales| &scales[index]);
+        let (values, fractions) =
+            crate::decorations::legend::descriptor::domain_tick_values_and_fractions(
+                dom,
+                selection.and_then(crate::scales::ContinuousColorScale::get_center),
+                selection,
+            )?;
+        positions.push(fractions);
         let set = format_guide_values(
             binding,
             NumericRole::ContinuousColor,
             dom,
             comp_fmt(index),
-            &[dom.0, dom.1],
+            &values,
         )?;
         let member = layout_cursor.measure_numbers(
             guide.component(index),
@@ -4672,34 +4698,54 @@ fn emit_component_color_block(
     let em = label_style(theme, factor)?.get_font_size();
     let mut row = 1.5 * em;
     let mut span = 5. * em;
-    let mut measure = |text: &str, factor: f64| -> std::result::Result<_, fit::PlanError> {
-        let label = plan_label(
-            request,
-            theme,
-            scope,
-            text,
-            factor,
-            Point2D::new(0., 0.),
-            TextAnchor::Start,
-            0.,
-        )?;
-        row = row.max(channel_titles::label_height(label.as_ref())? + 0.25 * em);
-        Ok(label.map_or(0., |l| l.plan.occupied_size().0))
-    };
+    let measure =
+        |text: &str, factor: f64, row: &mut f64| -> std::result::Result<_, fit::PlanError> {
+            let label = plan_label(
+                request,
+                theme,
+                scope,
+                text,
+                factor,
+                Point2D::new(0., 0.),
+                TextAnchor::Start,
+                0.,
+            )?;
+            *row = row.max(channel_titles::label_height(label.as_ref())? + 0.25 * em);
+            Ok(label.map_or(0., |l| l.plan.occupied_size().0))
+        };
     for (i, member) in numbers.iter().enumerate() {
-        let mut endpoints = 0.5 * em;
-        for label in &member.set.labels {
-            endpoints += measure(label, factor)?;
-        }
-        if !bivariate || i == 0 {
-            span = span.max(endpoints);
+        let mut previous: Option<(f64, f64)> = None;
+        for (label, &fraction) in member.set.labels.iter().zip(&positions[i]) {
+            let width = measure(label, factor, &mut row)?;
+            let (before, after) = if bivariate && i == 1 {
+                (0.5 * row, 0.5 * row)
+            } else {
+                match component_anchor(fraction) {
+                    TextAnchor::Start => (0., width),
+                    TextAnchor::End => (width, 0.),
+                    TextAnchor::Middle => (width / 2., width / 2.),
+                }
+            };
+            if let Some((prev, extent)) = previous {
+                let need = (extent + before + 0.5 * em) / (fraction - prev);
+                if fraction <= prev || !need.is_finite() {
+                    return Err(scope
+                        .failure(
+                            fit::FitKind::LegendOrGuide,
+                            "component colorbar labels have no usable separation",
+                        )
+                        .into());
+                }
+                span = span.max(need);
+            }
+            previous = Some((fraction, after));
         }
     }
     if let Some(mode) = scale.get_combination() {
         if bivariate {
-            measure(&format!("mode: {}", mode.as_str()), 0.70)?;
+            measure(&format!("mode: {}", mode.as_str()), 0.70, &mut row)?;
         } else {
-            measure(&format!("combine: {}", mode.as_str()), 0.80)?;
+            measure(&format!("combine: {}", mode.as_str()), 0.80, &mut row)?;
         }
     }
     let mut headings = Vec::new();
@@ -4730,15 +4776,21 @@ fn emit_component_color_block(
             text.shifted(x + dx, y)
         })
     };
-    let bar_h = 0.75 * em;
+    let bar = crate::decorations::legend::ColorbarStyle::new(theme, em)?;
+    let bar_h = bar.thickness;
+    let ticks = if bivariate && scale.get_shape() == Some(crate::scales::TableShape::Circle) {
+        0.
+    } else {
+        bar.outward
+    };
     // A hidden heading occupies no row, including when checking for a column break.
     let title_row = |idx: usize| if headings[idx].is_some() { row } else { 0. };
     if bivariate {
-        height += span + 3. * row + title_row(0) + title_row(1);
+        height += span + ticks + 3. * row + title_row(0) + title_row(1);
     } else {
         height += row;
         for k in 0..numbers.len() {
-            height += 1.5 * row + bar_h + title_row(k);
+            height += 1.5 * row + bar_h + ticks + title_row(k);
         }
     }
     let base_x = layout_cursor.reserve(height, snap, scope)?;
@@ -4851,39 +4903,46 @@ fn emit_component_color_block(
                 frame_style,
             ));
         }
-        // Each axis retains its own scale and endpoint labels.
+        // Project each component independently on its own axis.
         for (idx, lab) in numbers[0].set.labels.iter().enumerate() {
-            let tx = if idx == 0 { kx0 } else { kx0 + key_size };
-            let anchor = if idx == 0 {
-                TextAnchor::Start
-            } else {
-                TextAnchor::End
-            };
+            let fraction = positions[0][idx];
+            let tx = kx0 + fraction * key_size;
+            let anchor = component_anchor(fraction);
+            if !is_circle {
+                if let Some((line, style)) = bar.tick(Point2D::new(tx, ky0), true) {
+                    snap.unclipped_lines.push((line.to_vec(), style));
+                }
+            }
             if let Some(placed) = plan_label(
                 request,
                 theme,
                 scope,
                 lab,
                 0.72,
-                Point2D::new(tx, ky0 - row * 0.6),
+                Point2D::new(tx, ky0 - ticks - row * 0.6),
                 anchor,
                 0.0,
             )? {
                 snap.push_guide_text(numbers[0].guide.number(idx), placed)?;
             }
         }
-        if let Some(placed) = heading_at(0, kx0, ky0 - row * 1.6) {
+        if let Some(placed) = heading_at(0, kx0, ky0 - ticks - row * 1.6) {
             snap.push_guide_text(numbers[0].guide.title(), placed)?;
         }
         for (idx, lab) in numbers[1].set.labels.iter().enumerate() {
-            let ty = if idx == 0 { ky0 } else { ky0 + key_size };
+            let ty = ky0 + positions[1][idx] * key_size;
+            if !is_circle {
+                if let Some((line, style)) = bar.tick(Point2D::new(kx0 + key_size, ty), false) {
+                    snap.unclipped_lines.push((line.to_vec(), style));
+                }
+            }
             if let Some(placed) = plan_label(
                 request,
                 theme,
                 scope,
                 lab,
                 0.72,
-                Point2D::new(kx0 + key_size + 4.0, ty),
+                Point2D::new(kx0 + key_size + ticks + 4.0, ty),
                 TextAnchor::Start,
                 0.0,
             )? {
@@ -4897,14 +4956,14 @@ fn emit_component_color_block(
                 scope,
                 &format!("mode: {}", mode.as_str()),
                 0.70,
-                Point2D::new(kx0, ky0 - row * 1.6 - title_row(0)),
+                Point2D::new(kx0, ky0 - ticks - row * 1.6 - title_row(0)),
                 TextAnchor::Start,
                 0.0,
             )? {
                 snap.push_guide_text(LayoutTextSlot::Scale(guide, GuideText::Combination), placed)?;
             }
         }
-        layout_cursor.cursor_y = ky0 - row * 2.5 - title_row(0);
+        layout_cursor.cursor_y = ky0 - ticks - row * 2.5 - title_row(0);
         for set in numbers {
             layout_cursor.finish_numbers(set, snap)?;
         }
@@ -4948,26 +5007,26 @@ fn emit_component_color_block(
                 ));
             }
             for (li, lab) in member.set.labels.iter().enumerate() {
-                let lx = if li == 0 { base_x } else { base_x + bar_w };
-                let anchor = if li == 0 {
-                    TextAnchor::Start
-                } else {
-                    TextAnchor::End
-                };
+                let fraction = positions[k][li];
+                let lx = base_x + fraction * bar_w;
+                let anchor = component_anchor(fraction);
+                if let Some((line, style)) = bar.tick(Point2D::new(lx, cy - bar_h), true) {
+                    snap.unclipped_lines.push((line.to_vec(), style));
+                }
                 if let Some(placed) = plan_label(
                     request,
                     theme,
                     scope,
                     lab,
                     0.68,
-                    Point2D::new(lx, cy - bar_h - row * 0.5),
+                    Point2D::new(lx, cy - bar_h - ticks - row * 0.5),
                     anchor,
                     0.0,
                 )? {
                     snap.push_guide_text(member.guide.number(li), placed)?;
                 }
             }
-            layout_cursor.cursor_y = cy - bar_h - row * 1.5;
+            layout_cursor.cursor_y = cy - bar_h - ticks - row * 1.5;
             layout_cursor.finish_numbers(member, snap)?;
             cy = layout_cursor.cursor_y;
         }
@@ -5057,6 +5116,11 @@ fn format_guide_values(
             None,
             false,
         )
+    } else if matches!(role, NumericRole::ContinuousColor) {
+        Ok(FormattedSet {
+            labels: crate::numeric::profiles::format_automatic_values(values)?,
+            ..Default::default()
+        })
     } else {
         Ok(FormattedSet {
             labels: crate::data::source::collect_source(

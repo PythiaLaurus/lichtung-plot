@@ -142,7 +142,7 @@ impl NumericTickPlan {
 
 /// Decimal literals are parsed by Rust's correctly rounded decimal conversion,
 /// rather than libm pow/log at a decimal boundary.
-pub(super) fn decimal_power(exponent: i32) -> f64 {
+pub(crate) fn decimal_power(exponent: i32) -> f64 {
     // A bounded stack formatter avoids allocating a source string.
     let mut bytes = [0_u8; 16];
     let mut cursor = std::io::Cursor::new(bytes.as_mut_slice());
@@ -212,7 +212,7 @@ fn endpoints(range: (f64, f64), maximum: usize) -> Result<Option<Vec<f64>>, Erro
     Ok(Some(positions))
 }
 
-pub(super) fn adaptive_positions(
+pub(crate) fn adaptive_positions(
     range: (f64, f64),
     seed: usize,
     maximum: usize,

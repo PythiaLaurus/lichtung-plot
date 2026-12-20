@@ -165,7 +165,20 @@ Seaborn BSD-3-Clause），绝不跨目录回退。工作空间转换、预乘 RG
 非 sRGB 与复合（`truncated`／`concat`）梯度在 SVG 色条中按不超过
 `0.5/255` RGB8 误差生成自适应节点。`binned` 色标在 Heatmap、Beeswarm 和
 Scatter 上绘制离散色块，在各分箱边界标出数值，并可添加 `under`／`over` 端帽。
-色条旁有数字标签，没有刻度短线。多分量
+色条刻线默认朝外。图例的 `colorbar_tick_direction` 可设为 `inward`（朝内）、
+`both`（双向）或 `outward`（朝外），设为 `None` 只保留数字。热力图和独立色条使用自动数字格式时，
+刻度密度随可用长度调整。指定数字格式、控制点或自定义归一化函数时，刻度集合
+保持稳定。紧凑的通道图例默认标出两端和范围内的中心值。指定位置可用 Rust `scale.tick_positions([1., 10., 100.])?`
+或 Python `scale.with_ticks([1., 10., 100.])`。`tick_count(5)?` 或
+`with_ticks(count=5)` 在数据范围内等距取五个值（包括两端），再按颜色归一化
+规则确定它们在色条上的位置。
+
+单幅热力图的竖向色带默认与单元格阵列等高。标题、端点文字和缺失值键另留空间。
+`GradientLengths` 的 `heatmap_fraction` 设为 `0.75` 可将色带缩至矩阵高度的
+四分之三并居中，设为 `None` 使用紧凑长度。`thickness` 接受以标签字号为单位的
+`RelativeSpacing`，默认 1 em，独立于普通图例的符号宽度。
+
+多分量
 `ComponentColorScale`（`table` 消费 `[ny, nx, 3|4]` 查表，支持 `cells` 或
 无中间 RGB8 量化的单遍工作空间 `bilinear` 采样及方形／圆形径向钳制；`combine`
 按 `srgb_add`／`srgb_sub` 与精确浮点 alpha 乘积组合）驱动

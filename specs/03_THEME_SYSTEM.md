@@ -471,7 +471,11 @@ no length/stroke, not absent requested label content.
 
 LegendTheme owns LegendSpacing, GradientLengths and optional LegendFrameTheme.
 The frame owns fill Color, optional OutlineTheme and nonnegative relative radius.
-Gradient minimum/preferred and key_width are positive; preferred>=minimum.
+Gradient minimum/preferred, any explicit thickness and key_width are positive;
+preferred>=minimum. The default thickness is one legend-label em, independent of
+key_width. A local heatmap fraction is in (0,1] (default 1); absence selects
+compact length. Colorbar tick direction defaults to outward; absence removes
+the strokes independently of numeric labels.
 Other gaps/padding/radius are nonnegative. LegendTheme `shared_gap` access/edit
 delegates to spacing.shared_gap; it is the sole Shared-gap owner, valid with any
 Canvas legend policy. No Canvas override or policy compatibility check exists.
@@ -507,7 +511,7 @@ times 11 has placement 11264 and hard 11265 quanta. Do not round its composite v
 binary64 first. Section gap is the independent section_gap under legend_label
 metrics; title_gap remains the section title-to-body gap. Discrete line handles
 span twice key_width (2em with the built-in ratio); points, fills, swatches,
-continuous thickness and native image/build key boxes use key_width itself.
+and native image/build key boxes use key_width itself.
 Actual key glyph ink can exceed key_width and remains a hard requirement.
 
 Continuous-guide maximum is derived from assigned capacity minus actual title,

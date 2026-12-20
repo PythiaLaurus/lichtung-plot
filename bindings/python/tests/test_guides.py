@@ -67,6 +67,70 @@ def test_legend_entries_capture_order_and_freeze_at_the_named_anchor():
 
 
 def test_colorbar_retains_scale_and_format_callbacks_per_placement():
+    from lichtung_plot import Theme, heatmap
+    from lichtung_plot.layout import RelativeSpacing
+
+    theme = Theme.publication()
+    lengths = theme.legend.gradient_lengths
+    assert lengths.heatmap_fraction == 1.0
+    half = lengths.copy_with(heatmap_fraction=0.5, thickness=RelativeSpacing(1.5))
+    assert half.copy_with(preferred=lengths.preferred) == half
+    with pytest.raises(TypeError):
+        half.copy_with(heatmap_fraction=True)
+    with pytest.raises(TypeError):
+        type(half)(minimum=half.minimum, preferred=half.preferred, heatmap_fraction=True)
+    with pytest.raises(DataError, match="binary64"):
+        ContinuousColorScale.sequential().with_ticks([2**53 + 1])
+    with pytest.raises(DataError, match="fraction"):
+        half.copy_with(heatmap_fraction=1.1)
+    log = ContinuousColorScale.sequential(
+        normalization=Normalization.log(10.0), domain=ColorDomain(1.0, 100.0),
+    ).with_ticks([1.0, 10.0, 100.0])
+    assert log.copy_with().tick_positions == [1.0, 10.0, 100.0]
+    assert log.with_ticks(count=3).tick_positions is None
+    assert log.with_ticks(count=3).tick_count == 3
+    with pytest.raises(TypeError):
+        log.with_ticks(count=True)
+    with pytest.raises(TypeError):
+        log.with_ticks([True, 10.0])
+    with pytest.raises(DataError, match="increasing"):
+        log.with_ticks([1.0, 1.0])
+
+    def measured(direction):
+        legend = theme.legend.copy_with(gradient_lengths=half, colorbar_tick_direction=direction)
+        plot = heatmap(grid=[[1.0, 10.0], [100.0, None]]).size(540, 480)
+        output = plot.theme(theme.copy_with(legend=legend)).continuous_color_scale(log).render()
+        root = ElementTree.fromstring(output.encode("svg", preserve_text=True))
+        bar = next(r for r in root.findall(".//{*}rect") if r.get("fill", "").startswith("url("))
+        cells = root.find(".//{*}clipPath/{*}rect")
+        assert float(bar.get("height")) == pytest.approx(float(cells.get("height")) / 2, abs=0.001)
+        right = float(bar.get("x")) + float(bar.get("width"))
+        ticks = []
+        for line in root.findall(".//{*}polyline"):
+            points = [tuple(map(float, p.split(","))) for p in line.get("points").split()]
+            if len(points) == 2 and points[0][0] <= right <= points[1][0] and points[0][1] == points[1][1]:
+                ticks.append((points[0][1] - float(bar.get("y"))) / float(bar.get("height")))
+        return sorted(ticks)
+
+    assert measured("both") == pytest.approx([0, 0.5, 1], abs=0.001)
+    assert measured(None) == []
+
+    boundaries = ContinuousColorScale.binned([-4., -2., 0., 2., 4.])
+    with pytest.raises(DataError):
+        boundaries.with_ticks([-3., 4.])
+    with pytest.raises(DataError):
+        boundaries.with_ticks(count=3)
+    supplied = []
+
+    def boundary_labels(ctx):
+        supplied.append((ctx.domain.scale_limits, len(ctx.values)))
+        return ctx.format_builtin()
+
+    partial = heatmap(grid=[[-4., -1.], [1., 4.]]).size(600, 400)
+    partial.continuous_color_scale(boundaries.with_ticks([-2., 0., 2.]))
+    partial.color_label_format(NumericFormat.set_function(boundary_labels)).render()
+    assert supplied == [((-4., 4.), 3)]
+
     cells = []
     calls = []
 

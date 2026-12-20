@@ -187,7 +187,22 @@ palette generators (`hls`, `husl`, `named`, `sample`) and gradient helpers
 Non-sRGB and composite (`truncated`/`concat`) gradients emit adaptive SVG stops
 within `0.5/255` RGB8 error. `binned` scales render discrete filled blocks with
 labels at bin boundaries and optional `under`/`over` caps on heatmaps, beeswarm
-plots and scatter plots. Colorbars show numeric labels without short tick lines.
+plots and scatter plots. Colorbar ticks point outwards. Set the legend’s
+`colorbar_tick_direction` to `inward`, `both` or `outward`, or use `None` to
+keep the numbers alone. With automatic formatting, heatmaps and standalone bars
+adjust the number of labels to the available length. Explicit formats,
+control points and custom normalization functions keep a fixed set of values.
+Compact channel keys show the ends and any interior center by default. For exact positions, use `scale.tick_positions([1., 10., 100.])?`
+in Rust or `scale.with_ticks([1., 10., 100.])` in Python. Use `tick_count(5)?`
+or `with_ticks(count=5)` for five equally spaced data values including the ends.
+The color normalization determines the corresponding distances on the bar.
+
+A single heatmap’s vertical colorbar matches its cell array. The title, end
+labels and missing key have their own space. In `GradientLengths`, set
+`heatmap_fraction` to `0.75` for a centered three-quarter bar or to `None` for
+a compact bar. `thickness` takes a `RelativeSpacing` in label em (default 1);
+it does not resize ordinary legend keys.
+
 Multi-component `ComponentColorScale` (`table` for `[ny, nx, 3|4]` LUTs
 with `cells` or single-pass working-space `bilinear` sampling and
 square/circular radial clamping; `combine` for `srgb_add`/`srgb_sub` and

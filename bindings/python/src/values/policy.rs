@@ -429,6 +429,53 @@ impl PyContinuousColorScale {
         ))
     }
 
+    #[pyo3(signature=(positions=None, *, count=None))]
+    fn with_ticks(
+        &self,
+        py: Python<'_>,
+        positions: Option<&Bound<'_, PyAny>>,
+        count: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        let native = match (positions, count) {
+            (Some(values), None) => {
+                native.tick_positions(crate::values::map_ordered_sequence(values, |item| {
+                    let value = crate::input::numeric_argument::<f64>(item)?;
+                    if (item.is_instance_of::<pyo3::types::PyInt>()
+                        || crate::input::instance(item, "numpy", "integer")?)
+                        && !item
+                            .py()
+                            .get_type::<pyo3::types::PyInt>()
+                            .call1((item,))?
+                            .eq(value)?
+                    {
+                        return Err(crate::data_error(
+                            "colorbar position is not exactly representable in binary64",
+                        ));
+                    }
+                    Ok(value)
+                })?)
+            }
+            (None, Some(count)) => native.tick_count(crate::input::numeric_argument(count)?),
+            _ => return Err(PyValueError::new_err("choose either positions or count")),
+        }
+        .map_err(native_error)?;
+        Ok(Self::from_parts(native, roots))
+    }
+
+    #[getter]
+    fn tick_positions(&self, py: Python<'_>) -> PyResult<Option<Vec<f64>>> {
+        Ok(self
+            .live_native(py)?
+            .get_tick_positions()
+            .map(<[f64]>::to_vec))
+    }
+
+    #[getter]
+    fn tick_count(&self, py: Python<'_>) -> PyResult<Option<usize>> {
+        Ok(self.live_native(py)?.get_tick_count())
+    }
+
     #[getter]
     fn reference_unit(&self, py: Python<'_>) -> PyResult<Option<super::units::PyUnit>> {
         Ok(self.live_native(py)?.get_reference_unit().map(Into::into))
@@ -676,13 +723,21 @@ impl PyContinuousColorScale {
             core::operation::OperationOptions::default(),
             move |_| base.normalization(next_norm),
         )?;
+        if let Some(values) = cur_native.get_tick_positions() {
+            base = base
+                .tick_positions(values.iter().copied())
+                .map_err(native_error)?;
+        } else if let Some(count) = cur_native.get_tick_count() {
+            base = base.tick_count(count).map_err(native_error)?;
+        }
         base = base.extremes(next_ext);
         base = base.alpha_range(next_alpha).map_err(native_error)?;
         if let Some(unit) = cur_native
             .get_reference_unit()
             .filter(|_| base.get_reference_unit().is_none())
         {
-            if base.get_domain().is_some()
+            if base.get_tick_positions().is_some()
+                || base.get_domain().is_some()
                 || base.get_center().is_some()
                 || !matches!(
                     base.get_normalization(),

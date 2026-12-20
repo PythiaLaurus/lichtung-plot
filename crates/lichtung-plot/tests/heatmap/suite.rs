@@ -282,6 +282,13 @@ fn asymmetric_diverging_guide_preserves_numeric_center_clearance_and_raster_colo
         attr(gradient, "y1"),
         attr(gradient, "y2"),
     );
+    let clip = svg
+        .lines()
+        .find(|line| line.starts_with("<clipPath "))
+        .unwrap();
+    let y = attr(clip, "y");
+    let height = attr(clip, "height");
+    assert!((high - y).abs() <= 1. / 1024. && (low - y - height).abs() <= 1. / 1024.);
     assert!((high - low).abs() >= 250.0);
     let fraction = (text_attr(&svg, "-1", "y") - text_attr(&svg, "0", "y"))
         / (text_attr(&svg, "-1", "y") - text_attr(&svg, "19", "y"));

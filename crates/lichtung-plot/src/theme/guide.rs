@@ -107,6 +107,7 @@ pub(crate) struct LegendLengths {
     pub(crate) section_gap: ExactLength,
     pub(crate) glyph_edge_padding: ExactLength,
     pub(crate) outside_inset: ResolvedInsets,
+    pub(crate) thickness: ExactLength,
     pub(crate) minimum: ExactLength,
     pub(crate) preferred: ExactLength,
     pub(crate) radius: Option<ExactLength>,
@@ -129,6 +130,10 @@ impl LegendTheme {
             section_gap: spacing.get_section_gap().product(em),
             glyph_edge_padding: spacing.get_glyph_edge_padding().product(em),
             outside_inset: spacing.get_outside_inset().resolve(em, None)?,
+            thickness: self
+                .gradient_lengths
+                .get_thickness()
+                .map_or_else(|| ExactLength::pixels(label_size), |v| Ok(v.product(em)))?,
             minimum: self.get_gradient_lengths().get_minimum().product(em),
             preferred: self.get_gradient_lengths().get_preferred().product(em),
             radius: self.get_frame().map(|frame| frame.get_radius().product(em)),
@@ -137,20 +142,46 @@ impl LegendTheme {
 }
 
 /// Positive minimum and at-least-minimum preferred continuous-guide lengths.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct GradientLengths {
     minimum: RelativeSpacing,
     preferred: RelativeSpacing,
+    thickness: Option<RelativeSpacing>,
+    heatmap_fraction: Option<f64>,
 }
+
+// The fraction, when present, is finite and strictly positive.
+impl Eq for GradientLengths {}
 
 impl GradientLengths {
     /// Construct positive lengths with preferred at least minimum under exact comparison.
     pub fn new(minimum: RelativeSpacing, preferred: RelativeSpacing) -> Result<Self> {
-        let value = Self { minimum, preferred };
+        Self::from_parts(minimum, preferred, None, Some(1.0))
+    }
+    pub(crate) fn from_parts(
+        minimum: RelativeSpacing,
+        preferred: RelativeSpacing,
+        thickness: Option<RelativeSpacing>,
+        heatmap_fraction: Option<f64>,
+    ) -> Result<Self> {
+        let value = Self {
+            minimum,
+            preferred,
+            thickness,
+            heatmap_fraction,
+        };
         value.validate_in()?;
         Ok(value)
     }
     fn validate_in(&self) -> Result<()> {
+        if let Some(thickness) = &self.thickness {
+            positive(thickness, "gradient thickness")?;
+        }
+        if self.heatmap_fraction.is_some_and(|f| !(f > 0. && f <= 1.)) {
+            return Err(Error::Data(
+                "heatmap colorbar fraction must be in (0, 1]".into(),
+            ));
+        }
         positive(self.get_minimum(), "gradient minimum")?;
         positive(self.get_preferred(), "gradient preference")?;
         if self.get_minimum().compare(self.get_preferred()) == Ordering::Greater {
@@ -168,13 +199,40 @@ impl GradientLengths {
     pub fn get_preferred(&self) -> &RelativeSpacing {
         &self.preferred
     }
+    /// Colorbar thickness in label em, independent of ordinary legend keys. None uses one em.
+    pub fn get_thickness(&self) -> Option<&RelativeSpacing> {
+        self.thickness.as_ref()
+    }
+    /// Fraction of a single heatmap's cell array, or None for compact placement.
+    pub fn get_heatmap_fraction(&self) -> Option<f64> {
+        self.heatmap_fraction
+    }
+    /// Set an independent positive colorbar thickness in label em.
+    pub fn thickness(self, value: Option<RelativeSpacing>) -> Result<Self> {
+        Self::from_parts(self.minimum, self.preferred, value, self.heatmap_fraction)
+    }
+    /// Match a single heatmap's height (1), center a shorter bar (0 < f < 1),
+    /// or use the compact preferred length (None). Label minima still apply.
+    pub fn heatmap_fraction(self, value: Option<f64>) -> Result<Self> {
+        Self::from_parts(self.minimum, self.preferred, self.thickness, value)
+    }
     /// Replace minimum, preserving the positive ordered length invariant.
     pub fn minimum(self, minimum: RelativeSpacing) -> Result<Self> {
-        Self::new(minimum, self.preferred)
+        Self::from_parts(
+            minimum,
+            self.preferred,
+            self.thickness,
+            self.heatmap_fraction,
+        )
     }
     /// Replace preference, preserving the positive ordered length invariant.
     pub fn preferred(self, preferred: RelativeSpacing) -> Result<Self> {
-        Self::new(self.minimum, preferred)
+        Self::from_parts(
+            self.minimum,
+            preferred,
+            self.thickness,
+            self.heatmap_fraction,
+        )
     }
 }
 
@@ -239,6 +297,7 @@ pub struct LegendTheme {
     spacing: LegendSpacing,
     gradient_lengths: GradientLengths,
     frame: Option<LegendFrameTheme>,
+    colorbar_tick_direction: Option<super::TickDirection>,
 }
 
 impl LegendTheme {
@@ -269,10 +328,24 @@ impl LegendTheme {
         gradient_lengths: GradientLengths,
         frame: Option<LegendFrameTheme>,
     ) -> Result<Self> {
+        Self::from_parts(
+            spacing,
+            gradient_lengths,
+            frame,
+            Some(super::TickDirection::Outward),
+        )
+    }
+    pub(crate) fn from_parts(
+        spacing: LegendSpacing,
+        gradient_lengths: GradientLengths,
+        frame: Option<LegendFrameTheme>,
+        colorbar_tick_direction: Option<super::TickDirection>,
+    ) -> Result<Self> {
         let value = Self {
             spacing,
             gradient_lengths,
             frame,
+            colorbar_tick_direction,
         };
         value.validate_in()?;
         Ok(value)
@@ -297,26 +370,55 @@ impl LegendTheme {
     pub fn get_frame(&self) -> Option<&LegendFrameTheme> {
         self.frame.as_ref()
     }
+    /// Short colorbar strokes, independent of axis visibility and the numeric labels.
+    pub fn get_colorbar_tick_direction(&self) -> Option<super::TickDirection> {
+        self.colorbar_tick_direction
+    }
+    /// Set colorbar tick direction or omit just the strokes with None.
+    pub fn colorbar_tick_direction(mut self, value: Option<super::TickDirection>) -> Result<Self> {
+        self.colorbar_tick_direction = value;
+        Ok(self)
+    }
     /// Borrow the Canvas-owned shared-guide gap relationship.
     pub fn get_shared_gap(&self) -> &RelativeSpacing {
         self.get_spacing().get_shared_gap()
     }
     /// Replace the complete guide-spacing value.
     pub fn spacing(self, spacing: LegendSpacing) -> Result<Self> {
-        Self::new(spacing, self.gradient_lengths, self.frame)
+        Self::from_parts(
+            spacing,
+            self.gradient_lengths,
+            self.frame,
+            self.colorbar_tick_direction,
+        )
     }
     /// Replace the complete continuous-guide length value.
     pub fn gradient_lengths(self, value: GradientLengths) -> Result<Self> {
-        Self::new(self.spacing, value, self.frame)
+        Self::from_parts(
+            self.spacing,
+            value,
+            self.frame,
+            self.colorbar_tick_direction,
+        )
     }
     /// Replace only the optional guide-container appearance.
     pub fn frame(self, frame: Option<LegendFrameTheme>) -> Result<Self> {
-        Self::new(self.spacing, self.gradient_lengths, frame)
+        Self::from_parts(
+            self.spacing,
+            self.gradient_lengths,
+            frame,
+            self.colorbar_tick_direction,
+        )
     }
     /// Replace only the Canvas-owned shared-guide gap relationship.
     pub fn shared_gap(self, value: RelativeSpacing) -> Result<Self> {
         let spacing = self.spacing.shared_gap(value)?;
-        Self::new(spacing, self.gradient_lengths, self.frame)
+        Self::from_parts(
+            spacing,
+            self.gradient_lengths,
+            self.frame,
+            self.colorbar_tick_direction,
+        )
     }
 
     pub(crate) fn same(&self, other: &Self) -> bool {
@@ -325,6 +427,12 @@ impl LegendTheme {
     pub(crate) fn observe_feedback(&self, round: &mut FeedbackRound) -> Result<()> {
         round.observe_count(usize::from(self.get_frame().is_some()))?;
         self.get_spacing().observe_feedback(round)?;
+        round.observe_count(self.colorbar_tick_direction.map_or(0, |d| d as usize + 1))?;
+        round.observe_number(self.gradient_lengths.heatmap_fraction.unwrap_or(0.))?;
+        round.observe_count(usize::from(self.gradient_lengths.thickness.is_some()))?;
+        if let Some(value) = &self.gradient_lengths.thickness {
+            value.observe_feedback(round)?;
+        }
         self.get_gradient_lengths()
             .get_minimum()
             .observe_feedback(round)?;

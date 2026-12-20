@@ -4,6 +4,13 @@
 
 ### Migration from 0.6
 
+- A single heatmap now matches its colorbar to the cell array. Set
+  `GradientLengths.heatmap_fraction` to `None` for compact sizing. Adjust
+  `thickness` separately from ordinary legend keys. To hide the new tick
+  marks, set `LegendTheme.colorbar_tick_direction` to `None`. Automatic
+  continuous labels adapt to the available length; set positions or an
+  exact count on `ContinuousColorScale` for a fixed set.
+
 - Set `recipe_version = "0.7.0"`, use the [0.7 schema](specs/recipe-0.7.0.schema.json)
   and run `lichtung-plot check figure.toml`. Review any units previously
   attached as text to a color channel or secondary axis. Use a scientific

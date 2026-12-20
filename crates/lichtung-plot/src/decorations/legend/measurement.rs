@@ -1491,7 +1491,11 @@ pub(super) fn measure_assigned(
     )
 }
 
-fn measure_uncached(
+#[expect(
+    clippy::too_many_arguments,
+    reason = "native heatmaps supply a cell-aligned length after the common section measurement"
+)]
+pub(super) fn measure_uncached(
     descriptor: Arc<PreparedGuide>,
     available: (f64, Option<f64>),
     placement: GuidePlacement,
@@ -1499,11 +1503,15 @@ fn measure_uncached(
     theme: &crate::text::TextRequestContext<'_, '_>,
     compact_changes: &mut bool,
     scope: &FitScope,
+    ramp_length: Option<f64>,
 ) -> Result<FitOutcome<Legend>, Error> {
     if !compact {
         *compact_changes = false;
     }
     let (mut metrics, frame_minimum) = Legend::allocation_metrics(&descriptor, theme, placement)?;
+    if let Some(length) = ramp_length {
+        metrics.preferred = length;
+    }
     let available = match (placement, available.1) {
         (GuidePlacement::Inside, Some(height)) if available.0 > 0.0 && height > 0.0 => {
             let region = metrics.inside_region(crate::layout::PixelRect::new(

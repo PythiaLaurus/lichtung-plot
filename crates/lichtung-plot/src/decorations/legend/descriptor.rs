@@ -67,6 +67,8 @@ impl PartialEq for ContinuousContributor<'_> {
 pub(crate) struct ContinuousTicks {
     pub numeric: FormattedSet,
     pub fractions: Vec<f64>,
+    /// Empty for fixed sets. Otherwise identifies the mandatory endpoints and center.
+    pub mandatory: Vec<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,6 +161,7 @@ impl ContinuousTicks {
         crate::operation::check()?;
         Ok(Self {
             numeric: self.numeric.try_copy_detached()?,
+            mandatory: self.mandatory.clone(),
             fractions: crate::data::source::collect_source(self.fractions.iter().copied().map(Ok))?,
         })
     }
@@ -574,84 +577,5 @@ pub(crate) fn same_value(left: f64, right: f64) -> bool {
     left.total_cmp(&right).is_eq() || (left.abs().to_bits() == 0 && right.abs().to_bits() == 0)
 }
 
-pub(crate) fn domain_tick_values_and_fractions(
-    domain: (f64, f64),
-    center: Option<f64>,
-    selection: Option<&crate::theme::ContinuousColorScale>,
-) -> Result<(Vec<f64>, Vec<f64>), Error> {
-    if let Some(sel) = selection {
-        if let crate::theme::Normalization::Binned { boundaries, .. } = sel.get_normalization() {
-            if boundaries.len() >= 2 {
-                let bounds = (boundaries[0], boundaries[boundaries.len() - 1]);
-                let fracs = crate::data::source::collect_source(
-                    boundaries
-                        .iter()
-                        .map(|&b| crate::numeric::mapping::normalized_fraction(bounds, b)),
-                )?;
-                return Ok((boundaries.to_vec(), fracs));
-            }
-        }
-    }
-    if same_value(domain.0, domain.1) {
-        return Ok((vec![domain.0], vec![0.5]));
-    }
-    let effective_mid = center.or_else(|| {
-        selection.and_then(|sel| match sel.get_normalization() {
-            crate::theme::Normalization::TwoSlope { vcenter } => Some(*vcenter),
-            _ => None,
-        })
-    });
-    let mut vals = Vec::with_capacity(3);
-    let mut fracs = Vec::with_capacity(3);
-    vals.push(domain.0);
-    fracs.push(0.0);
-    if let Some(mid) = effective_mid.filter(|m| *m > domain.0 && *m < domain.1) {
-        let f = if let Some(sel) = selection {
-            let norm = sel.get_normalization();
-            if norm.is_linear() {
-                crate::numeric::mapping::normalized_fraction(domain, mid)?
-            } else {
-                let span = norm.guide_span(domain)?;
-                let position = norm.normalize_unclamped(domain, mid)?;
-                crate::numeric::mapping::normalized_fraction(span, position)?
-            }
-        } else {
-            crate::numeric::mapping::normalized_fraction(domain, mid)?
-        };
-        if !(f > 0.0 && f < 1.0) {
-            return Err(Error::Data(
-                "continuous guide center has no distinct position".into(),
-            ));
-        }
-        vals.push(mid);
-        fracs.push(f);
-    }
-    vals.push(domain.1);
-    fracs.push(1.0);
-    Ok((vals, fracs))
-}
-
-pub(crate) fn domain_presentation_for_selection(
-    domain: (f64, f64),
-    center: Option<f64>,
-    selection: Option<&crate::theme::ContinuousColorScale>,
-    format: Option<(
-        &NumericFormat,
-        crate::numeric::source::NumericBinding<'_>,
-        crate::formatting::NumericRangeOrigin,
-    )>,
-) -> Result<Arc<ContinuousTicks>, Error> {
-    let (values, fractions) = domain_tick_values_and_fractions(domain, center, selection)?;
-    let numeric = crate::numeric::set::guide_presentation(
-        &values,
-        format.map(|(format, binding, origin)| {
-            (
-                format,
-                binding,
-                origin,
-                crate::formatting::NumericRole::ContinuousColor,
-            )
-        }),
-    )?;
-    crate::data::source::source_arc(ContinuousTicks { numeric, fractions })
-}
+mod ticks;
+pub(crate) use ticks::{domain_presentation_for_selection, domain_tick_values_and_fractions};

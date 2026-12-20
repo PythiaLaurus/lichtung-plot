@@ -1049,7 +1049,7 @@ identifying its anchor. Query an optional explanation with
 `TextTarget.guide_explanation(0)`. Frozen output queries do not call the
 formatter again. Vertical colorbar numbers center on each tick's first-line
 visual center; horizontal colorbar labels share a common top-aligned first line
-below the bar. Colorbars display the numbers without short tick lines.
+below the bar. Colorbar ticks point outwards by default.
 
 For an attached heatmap colorbar, omit the title when the caption already
 identifies the quantity and unit. Hide the title to release its space; an
@@ -1070,10 +1070,39 @@ To hide only a particular color title, supply the same layout to
 use `TextLayout(alignment="start")`, `"center"` (default) or `"end"`.
 The title role also applies to categorical and multi-component color keys.
 
-`theme.legend.gradient_lengths` specifies the minimum and preferred length in
-legend-label em. The labels may require a longer bar. Increasing the matrix
-height alone does not stretch the colorbar. `theme.legend.spacing.key_width`
-controls its thickness and also affects other legend keys.
+A single vertical heatmap bar matches the cell array by default. Use
+`heatmap_fraction` in `(0, 1]` to center a shorter bar, or `None` for the
+compact `minimum` and `preferred` lengths in label em. Required labels
+can increase the minimum. `thickness` is independent of other legend keys
+and defaults to one label em. Set `colorbar_tick_direction` to `"inward"`,
+`"outward"`, `"both"` or `None` (numbers only).
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.layout import RelativeSpacing
+from lichtung_plot.scales import ContinuousColorScale, Normalization
+
+theme = lp.Theme.publication()
+bar = theme.legend.gradient_lengths.copy_with(
+    heatmap_fraction=0.75, thickness=RelativeSpacing(1.2),
+)
+legend = theme.legend.copy_with(gradient_lengths=bar, colorbar_tick_direction="both")
+scale = ContinuousColorScale.sequential(normalization=Normalization.log(10.0))
+heat = lp.heatmap(grid=[[1., 10.], [25., 100.]]).size(640, 420)
+heat.theme(theme.copy_with(legend=legend))
+heat.continuous_color_scale(scale.with_ticks([1., 10., 100.]))
+out = heat.render()
+```
+
+Heatmaps and standalone bars adapt the default numeric labels to the bar length.
+Explicit formats, control points and custom normalization functions keep a stable
+set. Compact channel keys keep the endpoints and any interior center by default.
+`with_ticks(count=5)` requests five equally spaced data values including the
+ends; a single tick marks the midpoint. Explicit positions use the scale’s
+reference unit and must increase strictly within its domain. For bins, choose
+a subset of boundaries or keep all boundaries by default. Format values with
+`heat.color_label_format(...)`. A whole-set formatter receives the selected
+values and the full domain even when both endpoints are omitted.
 
 ### Swatches
 

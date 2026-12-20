@@ -118,6 +118,7 @@ pub(super) fn measure_assigned(
         theme,
         compact_changes,
         scope,
+        None,
     )?;
     let cached = CachedMeasurement {
         layouts: theme.text_layouts.guide.clone(),

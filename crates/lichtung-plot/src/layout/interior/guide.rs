@@ -118,8 +118,9 @@ pub(crate) fn native_right(
             plot, registered, intrinsic, operation, theme, hard,
         )?;
         panel.y0
-            + plot
-                .natural_body_height(
+            + guide.height_for_body(
+                plot.kind(),
+                plot.natural_body_height(
                     registered,
                     intrinsic,
                     operation,
@@ -127,8 +128,8 @@ pub(crate) fn native_right(
                     body_right - panel.x0,
                     preference.1,
                     context.assignment.local.ranges(),
-                )?
-                .max(guide.allocation_height())
+                )?,
+            )?
     } else {
         panel.y1
     };

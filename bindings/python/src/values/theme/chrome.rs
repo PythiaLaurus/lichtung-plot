@@ -212,10 +212,34 @@ theme_record!(PyLegendSpacing, "LegendSpacing", core::theme::LegendSpacing, "lic
     outside_inset: &Bound<'_,PyAny> => get_outside_inset (PyInsets) [coerce PyInsets parse_insets],
 } default section_gap: PyRelativeSpacing => get_section_gap);
 
+const FULL_HEIGHT: Option<f64> = Some(1.);
+const OUTWARD: Option<&str> = Some("outward");
+fn gradient_lengths(
+    minimum: core::layout::RelativeSpacing,
+    preferred: core::layout::RelativeSpacing,
+    thickness: Option<core::layout::RelativeSpacing>,
+    heatmap_fraction: Option<f64>,
+) -> core::Result<core::theme::GradientLengths> {
+    core::theme::GradientLengths::new(minimum, preferred)?
+        .thickness(thickness)?
+        .heatmap_fraction(heatmap_fraction)
+}
+fn legend_theme(
+    spacing: core::theme::LegendSpacing,
+    gradient_lengths: core::theme::GradientLengths,
+    frame: Option<core::theme::LegendFrameTheme>,
+    direction: Option<core::theme::TickDirection>,
+) -> core::Result<core::theme::LegendTheme> {
+    core::theme::LegendTheme::new(spacing, gradient_lengths, frame)?
+        .colorbar_tick_direction(direction)
+}
+
 theme_record!(PyGradientLengths, "GradientLengths", core::theme::GradientLengths, "lichtung_plot.theme", {
     minimum: PyRef<'_, PyRelativeSpacing> => get_minimum (PyRelativeSpacing) [borrow PyRelativeSpacing],
     preferred: PyRef<'_, PyRelativeSpacing> => get_preferred (PyRelativeSpacing) [borrow PyRelativeSpacing],
-});
+    thickness: Option<PyRef<'_, PyRelativeSpacing>> = None => get_thickness (Option<PyRelativeSpacing>) [optional PyRelativeSpacing],
+    #[from_py_with = crate::input::numeric_argument] heatmap_fraction: Option<f64> = FULL_HEIGHT => get_heatmap_fraction (Option<f64>) [scalar],
+} using gradient_lengths);
 
 theme_record!(PyLegendFrameTheme, "LegendFrameTheme", core::theme::LegendFrameTheme, "lichtung_plot.theme", {
     fill: PyRef<'_, PyColor> => get_fill (PyColor) [value PyColor],
@@ -227,7 +251,8 @@ theme_record!(PyLegendTheme, "LegendTheme", core::theme::LegendTheme, "lichtung_
     spacing: PyRef<'_, PyLegendSpacing> => get_spacing (PyLegendSpacing) [borrow PyLegendSpacing],
     gradient_lengths: PyRef<'_, PyGradientLengths> => get_gradient_lengths (PyGradientLengths) [borrow PyGradientLengths],
     frame: Option<PyRef<'_, PyLegendFrameTheme>> = None => get_frame (Option<PyLegendFrameTheme>) [optional PyLegendFrameTheme],
-});
+    colorbar_tick_direction: Option<&str> = OUTWARD => get_colorbar_tick_direction (Option<&'static str>) [optional_choice tick_direction tick_direction_name],
+} using legend_theme);
 
 theme_record!(PyRootTitleSpacing, "RootTitleSpacing", core::theme::RootTitleSpacing, "lichtung_plot.theme", {
     title_subtitle_gap: PyRef<'_, PyRelativeSpacing> => get_title_subtitle_gap (PyRelativeSpacing) [borrow PyRelativeSpacing],

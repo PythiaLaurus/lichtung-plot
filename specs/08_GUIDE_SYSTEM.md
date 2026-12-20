@@ -1350,7 +1350,7 @@ No per-section position/variant/search.
 Key measurement visits the same complete frozen-call grammar as drawing. Fill
 handle half-height is 0.32 label-em; common handle width is guide-local key_width
 and discrete line handles span twice key_width (2em built-in) while points, fills,
-swatches, continuous thickness and native image/build boxes keep key_width.
+swatches and native image/build boxes keep key_width.
 Actual stroke caps/outline/point shape/radius add their full ink. Key center aligns
 the first text line's visual center using its unified font metrics (common line
 ascent/descent, not per-word glyph ink), keeping label baselines consistent across
@@ -1413,8 +1413,16 @@ Independent colorbars use their declared direction. The section owns its
 optional title; the color body measures gradient, labels and an optional
 missing row without another frame.
 Prepare final lo/interior-center/hi, one constant or every bin boundary with
-their normalized positions. Keep those positions with the formatted set across
-measurement and replay. Binned labels and blocks use the same finite domain
+their normalized positions. Automatic continuous bars admit decimal-lattice
+candidates before font selection; filter by actual length and shaped clearance,
+retaining the mandatory anchors. Keep source indices for text and picking.
+Explicit numeric formats, control points and custom normalization callbacks
+retain a single stable semantic set. Compact channel keys keep the domain
+anchors by default. A combined key projects the ticks for each scale separately;
+circular lookup tables omit tick marks outside the circle. An explicit count uses the axis exact data-space locator; explicit
+positions are ordered, in-domain and follow the scale's physical reference;
+binned overrides can select boundaries. Keep the complete domain for formatting.
+Freeze the selected positions and labels for replay. Binned labels and blocks use the same finite domain
 projection, including subnormal and opposite-extreme spans. For control points
 and boundary-centered two-slope scales, crop the gradient to the normalized
 interval actually reached by the domain. Project interior ticks and observed
@@ -1427,7 +1435,12 @@ Theme minimum. Endpoint overhang is included outside gradient span, never clippe
 For finite assignment derive maximum from available width/height after measured
 title/gaps/missing row/endpoint overhang. If below hard R, miss; normal length
 max(R,min(preferred,maximum)), compact R. Natural unbounded measurement uses
-max(R,preferred). Thickness is key_width. Missing row uses exact missing-fill/
+max(R,preferred). For a local heatmap with one vertical colorbar, measure the
+non-ramp content separately. Apply the requested fraction to the remaining
+matrix height and center the ramp on that matrix, respecting R. Absence of a
+fraction retains compact sizing. Use independent gradient thickness. Draw the
+optional short strokes at each selected projection; reserve the outward part
+before the label gap. Missing row uses exact missing-fill/
 outline, measured label and key gap, with one row separation; no fixed family
 cap, detached swatch or origin clamp. Freeze fractions/stops/labels/row placements
 and recheck actual adjacent ink clearance at final length.

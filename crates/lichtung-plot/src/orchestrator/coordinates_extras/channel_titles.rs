@@ -305,7 +305,10 @@ impl Key<'_> {
         let label_x = match self {
             Self::Size(scale, ..) => 2. * scale.radius_range().1.max(4.) + 0.45 * em,
             Self::Width(..) => 2.45 * em,
-            Self::Color(..) => 1.4 * em,
+            Self::Color(..) => {
+                let bar = crate::decorations::legend::ColorbarStyle::new(request, em)?;
+                bar.thickness + bar.outward + 0.4 * em
+            }
         };
         Ok(KeyPlan {
             label_x,

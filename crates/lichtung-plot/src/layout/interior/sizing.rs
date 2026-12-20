@@ -45,8 +45,8 @@ impl GuidedPreference {
         width: f64,
         theme: &crate::text::TextRequestContext<'_, '_>,
         scope: &FitScope,
-    ) -> Result<(f64, f64), Error> {
-        let guide = fit::measured(crate::decorations::legend::Legend::measure_assigned(
+    ) -> Result<Legend, Error> {
+        fit::measured(crate::decorations::legend::Legend::measure_assigned(
             std::sync::Arc::clone(&self.descriptor),
             (width, None),
             crate::decorations::legend::GuidePlacement::Outside {
@@ -57,8 +57,7 @@ impl GuidedPreference {
             &mut false,
             scope,
         ))
-        .map_err(fit::PlanError::into_error)?;
-        Ok((guide.allocation_width(), guide.allocation_height()))
+        .map_err(fit::PlanError::into_error)
     }
 }
 
@@ -132,7 +131,7 @@ pub(crate) fn guided_body_height(
             width,
             preference.1,
             ranges,
-        )? + measured.1
+        )? + measured.allocation_height()
             + gap);
     }
     let available = width - hard.0 - gap;
@@ -155,17 +154,18 @@ pub(crate) fn guided_body_height(
     }
     let allocated = natural.0.min(available);
     let measured = guide.at_width(allocated, theme, scope)?;
-    Ok(plot
-        .natural_body_height(
+    measured.height_for_body(
+        plot.kind(),
+        plot.natural_body_height(
             registered,
             intrinsic,
             operation,
             theme,
-            width - measured.0 - gap,
+            width - measured.allocation_width() - gap,
             preference.1,
             ranges,
-        )?
-        .max(measured.1))
+        )?,
+    )
 }
 
 #[expect(

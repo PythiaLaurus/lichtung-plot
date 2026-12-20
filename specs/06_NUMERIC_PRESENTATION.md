@@ -481,7 +481,7 @@ presentation error; real arithmetic/certification/allocation failure is fatal.
 | Owner set | Membership |
 | --- | --- |
 | Generated axis candidate | Every selected position in that complete current-domain source, with exponent identity for Log10 |
-| Continuous guide | Final domain lo/interior-center/hi, one constant or all bin boundaries; not missing key or stop samples |
+| Continuous guide | Explicit positions or exact count, otherwise final lo/interior-center/hi, one constant or bin boundaries. Automatic numeric labels can include extra projected candidates. Missing keys and stop samples are excluded. |
 | Heatmap Values | Every finite Some active prepared cell, with every occurrence; no saturation/window/narrow-cell filtering |
 | Coefficient labels | Every available point-only estimate in panel, including outside exact x window; not bounds/reference/unavailable/significance |
 | Waterfall totals | Base/ordered cumulative terminal eligible in closed effective x/y window, with separate named occurrences |

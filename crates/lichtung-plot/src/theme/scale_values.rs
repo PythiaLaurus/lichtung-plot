@@ -1267,6 +1267,7 @@ pub enum ContinuousScaleKind {
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContinuousColorScale {
+    pub(crate) ticks: Option<Arc<ColorbarTicks>>,
     pub(crate) reference: Option<crate::units::Unit>,
     pub(crate) reference_relation: Option<crate::units::Equivalency>,
     selection: ContinuousSelection,
@@ -1276,6 +1277,12 @@ pub struct ContinuousColorScale {
     alpha_range: Option<(f64, f64)>,
 }
 impl Eq for ContinuousColorScale {}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ColorbarTicks {
+    Positions(Vec<f64>),
+    Count(usize),
+}
 
 #[derive(Debug, Clone, PartialEq)]
 enum ContinuousSelection {
@@ -1290,12 +1297,54 @@ enum ContinuousSelection {
 impl Eq for ContinuousSelection {}
 
 impl ContinuousColorScale {
+    /// Set strictly increasing colorbar positions in the scale's reference unit.
+    /// This replaces any requested tick count. A binned bar accepts boundaries only.
+    pub fn tick_positions(mut self, values: impl IntoIterator<Item = f64>) -> Result<Self> {
+        let values = crate::data::source::collect_source(values.into_iter().map(Ok))?;
+        self.ticks = Some(crate::data::source::source_arc(ColorbarTicks::Positions(
+            values,
+        ))?);
+        self.validate()?;
+        Ok(self)
+    }
+    /// Request an exact count, evenly spaced in data units including both ends.
+    /// A singleton marks the domain midpoint. Binned scales use boundary positions.
+    pub fn tick_count(mut self, count: usize) -> Result<Self> {
+        if count == 0 || matches!(self.normalization, Normalization::Binned { .. }) {
+            return Err(invalid(
+                "a positive tick count requires an unbinned color scale",
+            ));
+        }
+        self.ticks = Some(crate::data::source::source_arc(ColorbarTicks::Count(
+            count,
+        ))?);
+        if !self.has_physical_parameters() {
+            self.reference = None;
+            self.reference_relation = None;
+        }
+        Ok(self)
+    }
+    /// Inspect the authored positions, before any display-unit conversion.
+    pub fn get_tick_positions(&self) -> Option<&[f64]> {
+        match self.ticks.as_deref() {
+            Some(ColorbarTicks::Positions(values)) => Some(values),
+            _ => None,
+        }
+    }
+    /// Inspect the authored exact tick count, if any.
+    pub fn get_tick_count(&self) -> Option<usize> {
+        match self.ticks.as_deref() {
+            Some(ColorbarTicks::Count(count)) => Some(*count),
+            _ => None,
+        }
+    }
     /// Select sequential mapping; None gradient/domain means owner default/automatic domain.
     pub fn sequential(
         gradient: Option<SequentialGradient>,
         domain: Option<ColorDomain>,
     ) -> Result<Self> {
         Ok(Self {
+            ticks: None,
             reference_relation: None,
             reference: domain.as_ref().and_then(ColorDomain::get_unit).cloned(),
             selection: ContinuousSelection::Sequential(gradient),
@@ -1312,6 +1361,7 @@ impl ContinuousColorScale {
         domain: Option<ColorDomain>,
     ) -> Result<Self> {
         let value = Self {
+            ticks: None,
             reference_relation: None,
             reference: domain.as_ref().and_then(ColorDomain::get_unit).cloned(),
             selection: ContinuousSelection::Diverging {
@@ -1332,6 +1382,7 @@ impl ContinuousColorScale {
         let domain = Some(ColorDomain::exact(start, start + period)?);
         let grad = gradient.map(|g| g.with_cyclic(true));
         Ok(Self {
+            ticks: None,
             reference_relation: None,
             reference: None,
             selection: ContinuousSelection::Cyclic(grad),
@@ -1355,6 +1406,7 @@ impl ContinuousColorScale {
             _ => unreachable!(),
         };
         Ok(Self {
+            ticks: None,
             reference_relation: None,
             reference: None,
             selection: ContinuousSelection::Binned(gradient),
@@ -1365,6 +1417,40 @@ impl ContinuousColorScale {
         })
     }
     fn validate(&self) -> Result<()> {
+        if self.get_tick_count().is_some()
+            && matches!(self.normalization, Normalization::Binned { .. })
+        {
+            return Err(invalid(
+                "binned colorbars require boundary positions instead of a count",
+            ));
+        }
+        if let Some(positions) = self.get_tick_positions() {
+            if positions.is_empty() || positions.windows(2).any(|p| p[0] >= p[1]) {
+                return Err(invalid(
+                    "colorbar positions must be nonempty and strictly increasing",
+                ));
+            }
+            for &value in positions {
+                crate::operation::check()?;
+                if !value.is_finite()
+                    || self
+                        .get_domain()
+                        .is_some_and(|d| value < d.minimum || value > d.maximum)
+                {
+                    return Err(invalid(
+                        "colorbar position must be finite and inside the color domain",
+                    ));
+                }
+                if let Normalization::Binned { boundaries, .. } = &self.normalization {
+                    if boundaries
+                        .binary_search_by(|v| v.partial_cmp(&value).expect("finite boundary"))
+                        .is_err()
+                    {
+                        return Err(invalid("binned colorbar positions must be boundaries"));
+                    }
+                }
+            }
+        }
         if let Some(center) = self.get_center() {
             if !center.is_finite()
                 || self

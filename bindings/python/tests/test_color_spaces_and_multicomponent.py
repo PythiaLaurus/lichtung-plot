@@ -67,3 +67,17 @@ def test_22a_bivariate_lut_circle_combine_alpha_and_2d_guide() -> None:
     assert ">temperature</text>" in svg_guide and ">humidity</text>" in svg_guide
     # First axis must NOT get the RH= formatter!
     assert svg_guide.count("RH=") == 2
+
+    # The chosen interior tick belongs to the first component only, on
+    # either a square key or three separate ramps.
+    from lichtung_plot.scales import ContinuousColorScale
+
+    base = ContinuousColorScale.sequential()
+    for n in (2, 3):
+        combined = ComponentColorScale.combine(
+            [base.with_ticks([0., 0.375, 1.])] + [base] * (n - 1)
+        )
+        plot = lp.scatter(x=[1., 2.], y=[2., 4.]).size(790, 500)
+        plot.point_color(components=[[0., 1.]] * n, scale=combined)
+        root = ElementTree.fromstring(plot.encode("svg", preserve_text=True))
+        assert [node.text for node in root.findall(".//{*}text")].count("0.375") == 1

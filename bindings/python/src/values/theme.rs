@@ -114,10 +114,14 @@ macro_rules! record_extract {
 }
 
 macro_rules! theme_record {
+    (@extract $value:expr, [$($kind:ident)+], $reader:path) => { $reader($value)? };
+    (@extract $value:expr, [$($kind:ident)+]) => { record_extract!($($kind)+, $value) };
+    (@constructor $native:path, $custom:ident) => { $custom };
+    (@constructor $native:path,) => { <$native>::new };
     ($wrapper:ident, $name:literal, $native:path, $module:literal, {
-        $($field:ident: $input:ty $(= $default:tt)? =>
+        $($(#[from_py_with = $reader_fn:path])? $field:ident: $input:ty $(= $default:tt)? =>
             $get:ident ($output:ty) [$($kind:ident)+]),+ $(,)?
-    } $(default $extra:ident: $ty:ident => $reader:ident)?) => {
+    } $(using $custom:ident)? $(default $extra:ident: $ty:ident => $reader:ident)?) => {
         #[pyclass(name = $name, module = $module, frozen, eq, skip_from_py_object)]
         #[derive(Clone, PartialEq)]
         pub(crate) struct $wrapper {
@@ -133,8 +137,8 @@ macro_rules! theme_record {
                 clippy::fn_params_excessive_bools,
                 reason = "complete native records name each independent keyword field"
             )]
-            fn new($($field: $input),+ $(, $extra: Option<PyRef<'_, $ty>>)?) -> PyResult<Self> {
-                let native = <$native>::new($(record_input!($($kind)+, $field)),+)
+            fn new($($(#[pyo3(from_py_with = $reader_fn)])? $field: $input),+ $(, $extra: Option<PyRef<'_, $ty>>)?) -> PyResult<Self> {
+                let native = theme_record!(@constructor $native, $($custom)?)($(record_input!($($kind)+, $field)),+)
                     .map_err(native_error)?;
                 $(let native = match $extra {
                     Some(value) => native.$extra(value.native.clone()).map_err(native_error)?,
@@ -168,10 +172,10 @@ macro_rules! theme_record {
                     let $field = if is_omitted($field) {
                         record_retain!($($kind)+, self.native.$get())
                     } else {
-                        record_extract!($($kind)+, $field)
+                        theme_record!(@extract $field, [$($kind)+] $(, $reader_fn)?)
                     };
                 )+
-                let native = <$native>::new($($field),+).map_err(native_error)?;
+                let native = theme_record!(@constructor $native, $($custom)?)($($field),+).map_err(native_error)?;
                 $(
                     let value = $extra.into_bound(py);
                     let native = native.$extra(if is_omitted(&value) {

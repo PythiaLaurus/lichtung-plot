@@ -83,7 +83,9 @@ pub(super) fn reserve_horizontal_guide(
         width
     };
     let scope = super::FitScope::new(&plot.scope.address, 0);
-    let (_, height) = guide.at_width(available, theme, &scope)?;
+    let height = guide
+        .at_width(available, theme, &scope)?
+        .allocation_height();
     let extra = required(height + guide.gap(theme)?)?;
     child.hard = checked(i128::from(child.hard) + i128::from(extra))?;
     child.preferred = child.preferred.max(child.hard);

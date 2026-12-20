@@ -22,7 +22,8 @@ def test_explicit_color_unit_accepts_bare_replacement_and_preserves_domain(tmp_p
     assert domain.unit == Unit("°C") and domain.maximum == 20
     assert domain.copy_with().unit == domain.unit
     plot = points().point_color(numeric=[0., 10., 20.], unit=Unit("°C"))
-    plot.continuous_color_scale(ContinuousColorScale.sequential(domain=domain))
+    scale = ContinuousColorScale.sequential(domain=domain).with_ticks([0., 10., 20.])
+    plot.continuous_color_scale(scale)
     plot.scale_target_unit(C.POINT_COLOR, "°F")
     assert plot.get_scale(C.COLOR) == (32., 68.)
     assert plot.get_scale_physical_domain(C.COLOR) == ((0., 20.), Unit("°C"))
@@ -41,6 +42,9 @@ def test_explicit_color_unit_accepts_bare_replacement_and_preserves_domain(tmp_p
     )
     assert rebuilt.get_scale_unit(C.COLOR) == Unit("°C")
     assert rebuilt.get_effective_scale_unit(C.COLOR) == Unit("°F")
+    svg = rebuilt.encode("svg", preserve_text=True)
+    assert all(label in svg for label in (b">32</text>", b">50</text>", b">68</text>"))
+    assert scale.tick_positions == [0., 10., 20.]
     assert rebuilt.clear_scale_target_unit(C.COLOR).get_scale(C.COLOR) == (0., 20.)
     assert plot.get_effective_scale_unit(C.COLOR) == Unit("°F")
     rebuilt.render()

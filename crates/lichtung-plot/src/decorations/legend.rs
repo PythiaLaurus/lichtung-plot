@@ -28,6 +28,7 @@ use crate::Error;
 pub(crate) mod alpha;
 pub(crate) mod build;
 mod continuous;
+pub(crate) use continuous::ColorbarStyle;
 pub(crate) mod discrete;
 mod glyph;
 use glyph::{BuildCall, Glyph, KeyAddress};
@@ -447,6 +448,7 @@ pub(crate) struct LegendMetrics {
     pub column_gap: f64,
     pub row_gap: f64,
     pub section_gap: f64,
+    colorbar: ColorbarStyle,
     pub minimum: f64,
     pub preferred: f64,
     pub frame: Option<LegendFrameMetrics>,
@@ -472,6 +474,9 @@ impl LegendFrameMetrics {
 }
 
 impl LegendMetrics {
+    pub(crate) fn heatmap_fraction(&self) -> Option<f64> {
+        self.source.get_gradient_lengths().get_heatmap_fraction()
+    }
     /// Complete role-local metrics do not depend on the outer root dimensions.
     pub(crate) fn from_theme(
         theme: &crate::theme::ResolvedTheme,
@@ -536,6 +541,7 @@ impl LegendMetrics {
             column_gap: s(&exact.column_gap)?,
             row_gap: s(&exact.row_gap)?,
             section_gap: s(&exact.section_gap)?,
+            colorbar: ColorbarStyle::new(theme, label_size)?,
             minimum: exact.minimum.pixels_rounded(Ceil)?,
             preferred: s(&exact.preferred)?,
             frame,
@@ -576,6 +582,7 @@ impl LegendMetrics {
             column_gap: 0.0,
             row_gap: 0.0,
             section_gap: 0.0,
+            colorbar: ColorbarStyle::new(theme, label_size)?,
             minimum: 0.0,
             preferred: 0.0,
             frame: None,
@@ -960,6 +967,55 @@ impl Legend {
             compact_changes,
             scope,
         )
+    }
+
+    /// Only a single vertical colorbar can be aligned to a native cell array.
+    pub(crate) fn heatmap_ramp(&self) -> crate::Result<Option<PixelRect>> {
+        let [section] = self.layout.sections.as_slice() else {
+            return Ok(None);
+        };
+        let Some(color) = section.color.as_ref().filter(|c| !c.horizontal) else {
+            return Ok(None);
+        };
+        let (_, top) = self.box_at(0., 0.)?.anchor();
+        let y = top - measurement::pixels(section.body_top);
+        let bar = color.gradient;
+        Ok(Some(PixelRect::new(bar.x0, bar.x1, y + bar.y0, y + bar.y1)))
+    }
+
+    /// Natural cell tracks coexist with the ramp, while its end labels,
+    /// title and missing key need space outside those tracks.
+    pub(crate) fn height_for_body(
+        &self,
+        kind: crate::plots::PlotKind,
+        natural: f64,
+    ) -> crate::Result<f64> {
+        let height = self.allocation_height();
+        if kind == crate::plots::PlotKind::Heatmap && self.metrics.heatmap_fraction().is_some() {
+            if let Some(ramp) = self.heatmap_ramp()? {
+                return Ok(height + (natural - ramp.height()).max(0.));
+            }
+        }
+        Ok(height.max(natural))
+    }
+
+    pub(crate) fn with_ramp_length(
+        &self,
+        height: f64,
+        length: f64,
+        theme: &crate::text::TextRequestContext<'_, '_>,
+        scope: &crate::layout::fit::FitScope,
+    ) -> Result<Self, crate::layout::fit::PlanError> {
+        crate::layout::fit::measured(measurement::measure_uncached(
+            self.descriptor.clone(),
+            (measurement::pixels(self.available_width), Some(height)),
+            self.placement,
+            false,
+            theme,
+            &mut false,
+            scope,
+            Some(length),
+        ))
     }
 
     /// Original outer-width measurement capacity, in 1/1024 CSS pixels.

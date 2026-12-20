@@ -43,6 +43,7 @@ impl ContinuousColorScale {
                 self.clone().sequential_gradient(Some(g))?
             }
         };
+        resolved.ticks.clone_from(&self.ticks);
         resolved = resolved.normalization(self.get_normalization().clone())?;
         resolved = resolved.extremes(self.get_extremes());
         resolved = resolved.alpha_range(self.get_alpha_range())?;

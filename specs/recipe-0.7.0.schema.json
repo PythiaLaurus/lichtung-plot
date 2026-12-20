@@ -8563,6 +8563,12 @@
             },
             "reference_unit": {
               "$ref": "#/$defs/ScientificUnit"
+            },
+            "tick_count": {
+              "$ref": "#/$defs/usize"
+            },
+            "tick_positions": {
+              "$ref": "#/$defs/Vec_f64"
             }
           },
           "required": [
@@ -8599,6 +8605,12 @@
             },
             "reference_unit": {
               "$ref": "#/$defs/ScientificUnit"
+            },
+            "tick_count": {
+              "$ref": "#/$defs/usize"
+            },
+            "tick_positions": {
+              "$ref": "#/$defs/Vec_f64"
             }
           },
           "required": [
@@ -8633,6 +8645,12 @@
             },
             "start": {
               "$ref": "#/$defs/f64"
+            },
+            "tick_count": {
+              "$ref": "#/$defs/usize"
+            },
+            "tick_positions": {
+              "$ref": "#/$defs/Vec_f64"
             }
           },
           "required": [
@@ -8668,6 +8686,9 @@
             },
             "right_closed": {
               "$ref": "#/$defs/bool"
+            },
+            "tick_positions": {
+              "$ref": "#/$defs/Vec_f64"
             }
           },
           "required": [
@@ -19109,11 +19130,31 @@
     "Inherited_GradientLengths": {
       "additionalProperties": false,
       "properties": {
+        "heatmap_fraction": {
+          "anyOf": [
+            {
+              "const": false
+            },
+            {
+              "$ref": "#/$defs/f64"
+            }
+          ]
+        },
         "minimum": {
           "$ref": "#/$defs/RelativeSpacing"
         },
         "preferred": {
           "$ref": "#/$defs/RelativeSpacing"
+        },
+        "thickness": {
+          "anyOf": [
+            {
+              "const": false
+            },
+            {
+              "$ref": "#/$defs/RelativeSpacing"
+            }
+          ]
         }
       },
       "required": [],
@@ -19214,6 +19255,16 @@
     "Inherited_LegendTheme": {
       "additionalProperties": false,
       "properties": {
+        "colorbar_tick_direction": {
+          "anyOf": [
+            {
+              "const": false
+            },
+            {
+              "$ref": "#/$defs/TickDirection"
+            }
+          ]
+        },
         "frame": {
           "anyOf": [
             {
