@@ -1,6 +1,6 @@
 //! Resolve connected Full groups before training any member. A member is
 //! identified by the mounted occurrence, sparse layer slot and actual channel.
-use super::{Channel, ColorChannel, PanelPath, PlotDescription, ScaleRef, Unit, UnitTarget};
+use super::{Channel, ColorChannel, PlotDescription, ScaleRef, Unit, UnitTarget};
 use crate::scales::{resolve::DisjointSet, ScaleGroup, ScaleShare};
 use crate::{Error, NumericValues, Result};
 use std::collections::HashMap;
@@ -39,9 +39,7 @@ impl<'a> ScalePlan<'a> {
         for member in &group.members {
             crate::operation::check()?;
             let (occurrence, plot, key) = locate(member)?;
-            let key = plot
-                .normalize_color_scale_ref(&key)
-                .relocated(PanelPath::root(), key.slot());
+            let key = plot.normalize_color_scale_ref(&key);
             let color = key.channel() == Channel::PointColor && key.component_index().is_none();
             let components = if color {
                 match plot.numeric_color(key.slot()) {
@@ -62,6 +60,16 @@ impl<'a> ScalePlan<'a> {
                 let Ok((_, values)) = plot.scale_input(&scalar) else {
                     continue;
                 };
+                if scalar.panel().steps().is_empty()
+                    && plot.payload.scale_targets.iter().any(|(other, _)| {
+                        !other.panel().steps().is_empty() && plot.shares_scale(other, &scalar)
+                    })
+                {
+                    return Err(Error::Data(
+                        format!("a facet-local target overlaps a full scale_group on {scalar:?}")
+                            .into(),
+                    ));
+                }
                 let idx = *self
                     .indices
                     .entry((occurrence, scalar.clone()))
@@ -129,7 +137,7 @@ fn target(members: &[Member<'_>]) -> Result<Option<Unit>> {
             e.with_prefix(&format!("scale_group member {} {:?}", m.occurrence, m.key))
         })?;
         mixed |= !source.same_representation(reference);
-        if let Some(declared) = m.plot.scale_policy(&m.key) {
+        if let Some(declared) = m.plot.inherited_scale_policy(&m.key) {
             if let Some(previous) = policy {
                 if declared != previous
                     && !declared

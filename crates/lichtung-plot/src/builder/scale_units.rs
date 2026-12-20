@@ -13,6 +13,7 @@ use crate::{
     Error, NumericValues, Result,
 };
 use std::sync::Arc;
+mod facets;
 mod groups;
 pub(crate) use groups::ScalePlan;
 
@@ -34,14 +35,16 @@ impl<K: crate::kind::Marker> Plot<K> {
         scale: impl Into<ScaleRef>,
         target: impl IntoUnitTarget,
     ) -> Result<Self> {
+        let key = self.description.independent_scale(&scale.into())?;
         self.description
-            .edit_scale_target(&scale.into(), Some(target.into_unit_target()?))?;
+            .edit_scale_target(&key, Some(target.into_unit_target()?))?;
         Ok(self)
     }
 
     /// Remove a display policy, retaining the source and captured physical settings.
     pub fn clear_scale_target_unit(mut self, scale: impl Into<ScaleRef>) -> Result<Self> {
-        self.description.edit_scale_target(&scale.into(), None)?;
+        let key = self.description.independent_scale(&scale.into())?;
+        self.description.edit_scale_target(&key, None)?;
         Ok(self)
     }
 
@@ -163,7 +166,7 @@ impl PlotDescription {
     }
 
     fn effective_unit_for(&self, key: &ScaleRef, values: &NumericValues) -> Result<Option<Unit>> {
-        let policy = self.scale_policy(key);
+        let policy = self.inherited_scale_policy(key);
 
         let Some(source) = values.get_unit() else {
             if policy.is_some() {
@@ -249,9 +252,13 @@ impl PlotDescription {
         let components = key
             .component_index()
             .and_then(|_| self.numeric_color(key.slot()));
+        let selected = self.facet_scale_rows(key, values.len())?;
         let mut domain = (f64::INFINITY, f64::NEG_INFINITY);
         for (i, v) in values.iter().enumerate() {
             crate::operation::check()?;
+            if selected.as_ref().is_some_and(|rows| !rows[i]) {
+                continue;
+            }
             let Some(v) = v.filter(|v| v.is_finite()) else {
                 continue;
             };
@@ -296,7 +303,11 @@ impl PlotDescription {
     pub(crate) fn scale_input(&self, reference: &ScaleRef) -> Result<(ScaleRef, &NumericValues)> {
         let key = self.normalize_color_scale_ref(reference);
         let channel = key.channel();
-        if !reference.panel().steps().is_empty() {
+        self.check_panel(reference.panel().steps())?;
+        if !matches!(
+            reference.panel().steps(),
+            [] | [crate::layout::PanelStep::Facet(_)]
+        ) {
             return Err(Error::Data(
                 "a scale target requires the owning layer's plot panel".into(),
             ));
@@ -343,8 +354,10 @@ impl PlotDescription {
     }
 
     pub(crate) fn scale_policy(&self, key: &ScaleRef) -> Option<&UnitTarget> {
-        if let Some(AddedLayerContent::Scientific(s)) = self.layer_content(key.slot()) {
-            return s.source.scale_policy(&primary(key));
+        if key.panel().steps().is_empty() {
+            if let Some(AddedLayerContent::Scientific(s)) = self.layer_content(key.slot()) {
+                return s.source.scale_policy(&primary(key));
+            }
         }
         self.payload
             .scale_targets
@@ -360,6 +373,7 @@ impl PlotDescription {
     ) -> Result<()> {
         let (key, values) = self.scale_input(reference)?;
         if let Some(policy) = &target {
+            self.facet_scale_rows(&key, values.len())?;
             let source = values.get_unit().ok_or_else(|| {
                 Error::Data(
                     format!(
@@ -376,7 +390,7 @@ impl PlotDescription {
                     .map_err(|e| e.with_prefix(key.channel().as_str()))?;
             }
         }
-        if let LayerSlot::Added(id) = key.slot() {
+        if let (LayerSlot::Added(id), []) = (key.slot(), key.panel().steps()) {
             if let Some(AddedLayerContent::Scientific(s)) = self
                 .payload_mut()
                 .added_layers
@@ -452,6 +466,13 @@ impl PlotDescription {
 
     /// Detach only when a representation or physical setting needs conversion.
     pub(crate) fn measured_scale_copy(&self) -> Result<Option<Box<Self>>> {
+        self.measured_scales_with(None)
+    }
+
+    pub(crate) fn measured_scales_with(
+        &self,
+        axes: Option<[Option<&Unit>; 2]>,
+    ) -> Result<Option<Box<Self>>> {
         let targets = self.shared_scale_targets()?;
         let mut staged;
         let source = if targets.is_empty() {
@@ -464,6 +485,7 @@ impl PlotDescription {
             &staged
         };
         let mut copy = source.prepare_scales()?;
+        source.prepare_facet_scales(&mut copy, axes)?;
         if let Some(plot) = copy.as_deref_mut() {
             crate::scales::resolve::refresh_prepared_groups(plot)?;
         }
@@ -497,7 +519,7 @@ impl PlotDescription {
         // Authored overlays can inherit the host's color definition. Prepare
         // them from its original reference before converting the host itself.
         for (key, _) in &self.payload.scale_targets {
-            if key.slot() != LayerSlot::Primary {
+            if key.slot() != LayerSlot::Primary && key.panel().steps().is_empty() {
                 prepare(key)?;
             }
         }
@@ -514,7 +536,7 @@ impl PlotDescription {
             Ok(())
         })?;
         for (key, _) in &self.payload.scale_targets {
-            if key.slot() == LayerSlot::Primary {
+            if key.slot() == LayerSlot::Primary && key.panel().steps().is_empty() {
                 prepare(key)?;
             }
         }

@@ -877,6 +877,7 @@ pub(crate) fn resolve_plot_scale_in_panel(
     local_panel: &crate::layout::PanelPath,
     reference: &ScaleRef,
 ) -> Result<ResolvedPlotScale> {
+    let desc = desc.scale_view(local_panel);
     let slot = reference.slot();
     let req_ch = reference.channel();
     let comp = reference.component_index();

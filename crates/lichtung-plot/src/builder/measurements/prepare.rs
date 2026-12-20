@@ -407,7 +407,7 @@ impl PlotDescription {
         let active = self.has_measured_axes() || !composite && self.payload.added_layers.iter().any(|entry|
             matches!(&entry.content, AddedLayerContent::Scientific(layer) if layer.source.has_measured_axes())
         );
-        let mut copy = self.measured_scale_copy()?;
+        let mut copy = self.measured_scales_with(Some(shared))?;
         if active {
             crate::operation::checkpoint()?;
             let resolve = |side: usize| match shared[side] {

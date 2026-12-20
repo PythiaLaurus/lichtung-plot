@@ -57,13 +57,51 @@ impl Canvas {
         placements.plot_mut(index).expect("mounted plot")
     }
 
+    fn independent_mount(&self, key: &ScaleRef) -> Result<(Vec<usize>, ScaleRef)> {
+        let (path, key) = self.scale_mount(key)?;
+        let plot = self.scale_plot(&path);
+        let key = plot.independent_scale(&key)?;
+        let mut level = self;
+        for (i, &index) in path.iter().enumerate() {
+            for member in level
+                .scale_groups
+                .iter()
+                .filter(|g| g.share == crate::scales::ScaleShare::Full)
+                .flat_map(|g| &g.members)
+            {
+                let addressed = if let Some(i) = key.component_index() {
+                    if member.component_index().is_none() {
+                        member.clone().component(i)
+                    } else {
+                        member.clone()
+                    }
+                } else {
+                    member.clone()
+                };
+                let Ok((other, local)) = level.scale_mount(&addressed) else {
+                    continue;
+                };
+                if other == path[i..] && plot.shares_scale(&key, &local) {
+                    return Err(Error::Data(
+                        format!("mounted {key:?} belongs to a full scale_group").into(),
+                    ));
+                }
+            }
+            let Some(child) = level.placements.canvas(index) else {
+                break;
+            };
+            level = child;
+        }
+        Ok((path, key))
+    }
+
     /// Choose a numeric scale's display representation on one mounted layer.
     pub fn scale_target_unit(
         mut self,
         scale: impl Into<ScaleRef>,
         target: impl IntoUnitTarget,
     ) -> Result<Self> {
-        let (path, key) = self.scale_mount(&scale.into())?;
+        let (path, key) = self.independent_mount(&scale.into())?;
         self.scale_plot_mut(&path)
             .edit_scale_target(&key, Some(target.into_unit_target()?))?;
         Ok(self)
@@ -71,7 +109,7 @@ impl Canvas {
 
     /// Remove the display policy at a mounted scale, preserving the observations.
     pub fn clear_scale_target_unit(mut self, scale: impl Into<ScaleRef>) -> Result<Self> {
-        let (path, key) = self.scale_mount(&scale.into())?;
+        let (path, key) = self.independent_mount(&scale.into())?;
         self.scale_plot_mut(&path).edit_scale_target(&key, None)?;
         Ok(self)
     }
@@ -102,7 +140,12 @@ impl Canvas {
         let (path, key) = self.scale_mount(&scale.into())?;
         let copy = self.measured_scales()?;
         let plot = copy.as_deref().unwrap_or(self).scale_plot(&path);
-        Ok(plot.scale_input(&key)?.1.get_unit().cloned())
+        Ok(plot
+            .scale_view(key.panel())
+            .scale_input(&key)?
+            .1
+            .get_unit()
+            .cloned())
     }
 
     pub(in crate::canvas) fn measured_scales(&self) -> Result<Option<Box<Self>>> {

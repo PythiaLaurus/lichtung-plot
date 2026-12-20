@@ -783,3 +783,112 @@ fn mixed_component_binding_reinterprets_only_the_explicit_column() -> Result<()>
     );
     Ok(())
 }
+
+#[test]
+fn facet_targets_respect_original_keys_and_shared_scale_ownership() -> Result<()> {
+    use crate::{layout::FacetSpec, scales::ScaleShare, Canvas, CategoryValues};
+    let plot = Plot::scatter(
+        NumericValues::new("x", [0., 1., 2., 3.]),
+        NumericValues::new("y", [1., 3., 4., 2.]),
+    )
+    .point_color(
+        ColorChannel::numeric(NumericValues::new("length", [2., 0.001, 4., 0.002])).unit("m")?,
+    )
+    .facet(
+        FacetSpec::column(CategoryValues::new("site", ["b", "a", "b", "a"])?)
+            .column_order(["a", "b"])?,
+    )
+    .size(1400, 540);
+    let at = |s: &str| {
+        ScaleRef::at(
+            PanelPath::root().facet(s),
+            LayerSlot::Primary,
+            Channel::Color,
+        )
+    };
+    let a = at("a");
+    let b = at("b");
+    let independent = plot
+        .clone()
+        .scale_target_unit(&a, UnitTarget::automatic())?;
+    assert_eq!(independent.get_scale(&a), Some((1., 2.)));
+    assert_eq!(independent.get_scale(&b), Some((2., 4.)));
+    assert_eq!(
+        independent
+            .get_effective_scale_unit(&a)?
+            .unwrap()
+            .expression(),
+        "mm"
+    );
+    assert_eq!(independent.get_scale_unit(&a)?.unwrap().expression(), "m");
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("local.svg");
+    independent.render()?.svg_preserve_text(&file)?;
+    let text = std::fs::read_to_string(file)?;
+    assert!(
+        text.contains("length (mm)") && text.contains("length (m)"),
+        "{:?}",
+        text.lines()
+            .filter(|l| l.contains("length ("))
+            .collect::<Vec<_>>()
+    );
+    assert!(independent
+        .clone()
+        .scale_target_unit(at("missing"), "cm")
+        .is_err());
+    let domain = independent
+        .clone()
+        .scale_group_with(ScaleShare::Domain, [a.clone(), b.clone()])?;
+    assert_eq!(domain.get_scale(&a), Some((1., 4000.)));
+    assert_eq!(domain.get_scale(&b), Some((0.001, 4.)));
+    let domain = domain.scale_target_unit(&b, "cm")?;
+    assert_eq!(domain.get_scale(&b), Some((0.1, 400.)));
+    domain.render()?;
+    let full = plot
+        .clone()
+        .scale_group_with(ScaleShare::Full, [a.clone(), b.clone()])?;
+    assert!(full.clone().scale_target_unit(&a, "mm").is_err());
+    assert!(full.clone().clear_scale_target_unit(&b).is_err());
+    assert_eq!(full.get_scale(&a), Some((0.001, 4.)));
+    let panel = PanelPath::root().panel(0, 0);
+    let mounted = |site: &str| {
+        ScaleRef::at(
+            panel.clone().facet(site),
+            LayerSlot::Primary,
+            Channel::PointColor,
+        )
+    };
+    let canvas = Canvas::grid(1, 1)?
+        .panel(0, 0, plot)?
+        .scale_group_with(ScaleShare::Full, [mounted("a"), mounted("b")])?;
+    assert!(canvas.scale_target_unit(mounted("a"), "cm").is_err());
+    Ok(())
+}
+
+#[test]
+fn domain_bridge_keeps_full_peers_in_one_representation() -> Result<()> {
+    use crate::{scales::ScaleShare, Canvas};
+    let key = |i| {
+        ScaleRef::at(
+            PanelPath::root().panel(0, i),
+            LayerSlot::Primary,
+            Channel::Color,
+        )
+    };
+    let canvas = Canvas::grid(1, 3)?
+        .size(1800, 580)
+        .panel(0, 0, colored([0., 10., 20.], "°C")?)?
+        .panel(0, 1, colored([50., 68., 86.], "°F")?)?
+        .panel(0, 2, colored([20., 30., 40.], "°C")?)?
+        .scale_target_unit(key(1), "°C")?
+        .scale_group_with(ScaleShare::Full, [key(0), key(1)])?
+        .scale_group_with(ScaleShare::Domain, [key(1), key(2)])?
+        .scale_target_unit(key(2), "°F")?;
+    assert_eq!(canvas.get_scale(&key(0)), Some((0., 40.)));
+    assert_eq!(canvas.get_scale(&key(1)), Some((0., 40.)));
+    assert_eq!(canvas.get_scale(&key(2)), Some((32., 104.)));
+    assert!(canvas.clone().scale_target_unit(key(0), "°F").is_err());
+    assert!(canvas.clone().clear_scale_target_unit(key(1)).is_err());
+    canvas.render()?;
+    Ok(())
+}
