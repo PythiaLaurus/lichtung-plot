@@ -245,26 +245,32 @@ pub(crate) fn at(
         },
         |angle| Ok(angle.0.get()),
     )?;
-    let width = plan.width();
-    let height = plan.height();
+    // Use the same local origin as frozen glyphs and their bounds. For odd
+    // extents, rounding the translated center would depend on the parity of
+    // the page coordinate and could push a corner label one quantum outside.
+    let alignment = match plan.style.alignment {
+        super::PhysicalTextAlignment::Start => BackendAnchor::Start,
+        super::PhysicalTextAlignment::Center => BackendAnchor::Middle,
+        super::PhysicalTextAlignment::End => BackendAnchor::End,
+    };
+    let mut placement = PlannedTextPlacement::middle(reference, alignment, rotation);
+    let horizontal = placement.reference_x(plan)? as f64 / 1024.0;
+    let vertical = placement.reference_y(plan)? as f64 / 1024.0;
     let baseline = |value: Option<i64>| value.map_or(0.0, |value| value as f64 / 1024.0);
     let anchor_y = match anchor.vertical {
-        VerticalAnchor::Fraction(value) => height * value.get(),
+        VerticalAnchor::Fraction(value) if matches!(value.get(), 0.5) => vertical,
+        VerticalAnchor::Fraction(value) => plan.height() * value.get(),
         VerticalAnchor::FirstBaseline => baseline(plan.first_baseline_quanta),
         VerticalAnchor::CenterBaseline => f64::midpoint(
             baseline(plan.first_baseline_quanta),
             baseline(plan.last_baseline_quanta),
         ),
     };
-    let (alignment, horizontal) = match plan.style.alignment {
-        super::PhysicalTextAlignment::Start => (BackendAnchor::Start, 0.0),
-        super::PhysicalTextAlignment::Center => (BackendAnchor::Middle, width / 2.0),
-        super::PhysicalTextAlignment::End => (BackendAnchor::End, width),
+    let anchor_x = match (alignment, anchor.horizontal.get()) {
+        (BackendAnchor::Middle, 0.5) => horizontal,
+        (_, fraction) => plan.width() * fraction,
     };
-    let mut local = (
-        horizontal - width * anchor.horizontal.get(),
-        height / 2.0 - anchor_y,
-    );
+    let mut local = (horizontal - anchor_x, vertical - anchor_y);
     let mut screen = (0.0, 0.0);
     if let Some(offset) = offset {
         match offset.frame {
@@ -290,8 +296,7 @@ pub(crate) fn at(
         rotation,
         crate::render::coordinates::CoordinatePrecision::CssQuantum,
     )?;
-    let mut placement =
-        PlannedTextPlacement::middle(canonical.position.value(), alignment, rotation);
+    placement.position = canonical.position.value();
     placement.reverse_lines = reverse_lines;
     if instructions.is_some_and(|request| {
         request.rotation_mode == Some(crate::text::TextRotationMode::AlignAfterRotation)
@@ -393,19 +398,8 @@ fn rectangle_bounds(
     width: i64,
     height: i64,
 ) -> Result<PixelRect, Error> {
-    let half = |value| {
-        crate::render::backend::nearest_even_text_half(value)
-            .ok_or_else(|| Error::Render("negative text extent".into()))
-    };
-    let left = match placement.anchor {
-        BackendAnchor::Start => 0,
-        BackendAnchor::Middle => -half(plan.width_quanta)?,
-        BackendAnchor::End => -plan.width_quanta,
-    };
-    let top = match placement.origin {
-        PlannedTextOrigin::Middle => half(plan.height_quanta)?,
-        PlannedTextOrigin::Baseline => plan.first_baseline_quanta.unwrap_or(0),
-    };
+    let left = -placement.reference_x(plan)?;
+    let top = placement.reference_y(plan)?;
     let (sine, cosine) = match placement.rotation {
         0.0 => (0.0, 1.0),
         90.0 => (1.0, 0.0),
@@ -469,4 +463,21 @@ pub(crate) fn paint_clip(
         }
         (local, region) => local.or(region),
     })
+}
+
+#[test]
+fn corner_anchors_keep_odd_sized_blocks_on_the_requested_edges() -> crate::Result<()> {
+    let mut plan = super::tests::plan("A", i64::MAX, super::PhysicalTextAlignment::Center);
+    // A center half-way between quanta must round in local coordinates.
+    let content = std::sync::Arc::make_mut(&mut plan.payload_mut_for_test().content);
+    content.width_quanta |= 1;
+    content.height_quanta |= 1;
+    let point = Point2D::new(20. + 1. / 1024., 50. + 1. / 1024.);
+    let place = |anchor| at(&plan, point, anchor, 0., false, None);
+    let top = logical_bounds(place(TextAnchor::top_left())?, &plan)?;
+    let bottom = logical_bounds(place(TextAnchor::bottom_right())?, &plan)?;
+    assert_eq!(Point2D::new(top.x0, top.y1), point);
+    assert_eq!(Point2D::new(bottom.x1, bottom.y0), point);
+    assert_eq!(place(TextAnchor::center())?.position, point);
+    Ok(())
 }
