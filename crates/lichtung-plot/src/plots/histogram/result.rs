@@ -58,6 +58,7 @@ impl HistogramResult {
         self.0.kde_bandwidth
     }
     /// Physical difference unit of the internally computed KDE bandwidth.
+    /// Nonlinear display conversions retain the original kernel unit.
     pub fn kde_bandwidth_unit(&self) -> Option<&crate::units::Unit> {
         self.0.kde_bandwidth_unit.as_ref()
     }
@@ -84,11 +85,15 @@ fn finite(value: f64) -> Option<f64> {
     value.is_finite().then_some(value)
 }
 
-fn supplied_members(domain: &DataDomainInfo) -> Result<Vec<Option<SourceMembers>>> {
-    crate::data::source::collect_source(
-        (0..domain.shape()[0])
-            .map(|slot| Ok(Some(SourceMembers::from_domains(&[domain], [slot])?))),
-    )
+fn supplied_members(domain: &DataDomainInfo, reverse: bool) -> Result<Vec<Option<SourceMembers>>> {
+    crate::data::source::collect_source((0..domain.shape()[0]).map(|slot| {
+        let source = if reverse {
+            domain.shape()[0] - 1 - slot
+        } else {
+            slot
+        };
+        Ok(Some(SourceMembers::from_domains(&[domain], [source])?))
+    }))
 }
 
 fn stat_field(stat: HistogramStat) -> BinField {
@@ -117,6 +122,12 @@ fn push_numeric_domain(
 }
 
 impl HistogramSemantics {
+    fn decreasing(&self) -> bool {
+        self.measure
+            .as_ref()
+            .is_some_and(|m| m.position.is_decreasing())
+    }
+
     fn result_geometry(
         &self,
         source: &PlotDescription,
@@ -130,16 +141,7 @@ impl HistogramSemantics {
             let Some(m) = units else {
                 return Ok(input.clone());
             };
-            let mut geometry = input.clone();
-            let bins = input.get_bins();
-            geometry.replace_bins(
-                bins.bin_lower()
-                    .measured_result(self.bins.iter().map(|b| b.lower), m.position.target())?,
-                bins.bin_upper()
-                    .measured_result(self.bins.iter().map(|b| b.upper), m.position.target())?,
-                bins.bin_height()
-                    .measured_result(self.bins.iter().map(|b| b.height), m.height.target())?,
-            );
+            let geometry = m.bin_geometry(input, &self.bins)?;
             (geometry, input.get_value_dimension(), input.get_kde())
         } else {
             let name = source
@@ -179,8 +181,8 @@ impl HistogramSemantics {
             let (x, y) = if let Some((x, y)) = kde.get_precomputed() {
                 if let Some(m) = units {
                     (
-                        x.measured_result(curve.iter().map(|p| p.x), m.position.target())?,
-                        y.measured_result(curve.iter().map(|p| p.y), m.height.target())?,
+                        m.ordered_column(x, curve.iter().map(|p| p.x), m.position.target())?,
+                        m.ordered_column(y, curve.iter().map(|p| p.y), m.height.target())?,
                     )
                 } else {
                     (x.clone(), y.clone())
@@ -234,14 +236,12 @@ impl HistogramSemantics {
                     BinField::Center | BinField::Lower | BinField::Upper => {
                         units.position.target().clone()
                     }
-                    BinField::Width => units.width.target().clone(),
+                    BinField::Width => units.width.clone(),
                     BinField::Count | BinField::Mass => crate::units::Unit::parse("count")?,
                     BinField::Probability => crate::units::Unit::parse("1")?,
                     BinField::Percent => crate::units::Unit::parse("%")?,
-                    BinField::Frequency => {
-                        crate::units::Unit::parse("count")?.div(units.width.target())?
-                    }
-                    BinField::Density => units.width.target().pow(-1)?,
+                    BinField::Frequency => crate::units::Unit::parse("count")?.div(&units.width)?,
+                    BinField::Density => units.width.pow(-1)?,
                 };
                 *value = value.with_default_unit(&unit);
             }
@@ -353,7 +353,7 @@ impl HistogramSemantics {
         } else {
             let supplied = crate::data::select_value(originals, DataRole::Geometry.into())?;
             let domain = &supplied.info().domains()[0];
-            let members = supplied_members(domain)?;
+            let members = supplied_members(domain, self.decreasing())?;
             push_numeric(stat_field(stat), bins.bin_height().clone());
             (members, None)
         };
@@ -387,7 +387,7 @@ impl HistogramSemantics {
         {
             let members = if let Some(supplied) = supplied {
                 // Actual geometry declaration order: bins, optional KDE, optional rug.
-                supplied_members(&supplied.info().domains()[1])?
+                supplied_members(&supplied.info().domains()[1], self.decreasing())?
             } else if self.kde_bandwidth.is_some() {
                 let whole = SourceMembers::from_slots(
                     &[samples.expect("actual internal KDE sample role")],
@@ -396,7 +396,7 @@ impl HistogramSemantics {
                 crate::data::source::collect_source((0..x.len()).map(|_| Ok(Some(whole.clone()))))?
             } else {
                 let kde = crate::data::select_value(&originals, DataRole::Kde.into())?;
-                supplied_members(&kde.info().domains()[0])?
+                supplied_members(&kde.info().domains()[0], self.decreasing())?
             };
             push_numeric_domain(
                 &mut domains,
@@ -413,6 +413,7 @@ impl HistogramSemantics {
                         .domains()
                         .last()
                         .expect("actual supplied rug domain"),
+                    false,
                 )?
             } else {
                 let samples = samples.expect("actual generated rug sample role");
@@ -442,7 +443,7 @@ impl HistogramSemantics {
                 kde_bandwidth: self.kde_bandwidth,
                 kde_bandwidth_unit: self
                     .kde_bandwidth
-                    .and_then(|_| self.measure.as_ref().map(|m| m.width.target().clone())),
+                    .and_then(|_| self.measure.as_ref().map(|m| m.bandwidth.target().clone())),
                 domains,
             },
         )?))

@@ -379,8 +379,12 @@ impl PlotDescription {
             seen = true;
             Ok::<_, Error>(())
         };
-        if let Some(source) = self.source_unit(side) {
-            check(source)?;
+        // A supplied density may have different dimensions in the source
+        // and target coordinates. Compare like measures after the Jacobian.
+        if self.distribution_height_side() != Some(side) {
+            if let Some(source) = self.source_unit(side) {
+                check(source)?;
+            }
         }
         self.visit_heights(side, position, &mut check)?;
         self.visit_measurements(side, |unit, column| {

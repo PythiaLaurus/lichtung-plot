@@ -224,8 +224,11 @@ impl PlotDescription {
                 return Err(Error::Data(format!("{axis} source unit {} conflicts with column {}; use {axis}_target_unit to convert", declared.expression(), column.expression()).into()));
             }
         }
+        // A supplied density can use a different physical measure after
+        // changing the position axis. Validate its target against that measure.
+        let derived = self.distribution_axis_unit(side)?;
         if let (Some(source), Some(target)) = (
-            self.source_unit(side),
+            derived.as_ref().or_else(|| self.source_unit(side)),
             self.target_unit(side).and_then(UnitTarget::fixed_unit),
         ) {
             if let Some(relation) = self.axis_equivalency(side) {
