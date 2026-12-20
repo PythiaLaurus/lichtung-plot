@@ -16,6 +16,9 @@ from ._native import (
     AccessibilityReport,
     AccessibilityNode,
     AccessibilitySummary,
+    PublicationSpec,
+    PublicationReport,
+    PublicationFinding,
     PublicationPage,
     PublicationFont,
     PublicationImage,
@@ -65,6 +68,24 @@ PublicationItem: _TypeAlias = (
 )
 
 Graphics: _TypeAlias = _Literal["mixed", "vector_only"]
+PublicationVenue: _TypeAlias = _Literal["nature", "science", "chi", "custom"]
+PublicationSeverity: _TypeAlias = _Literal["warning", "advisory", "limitation"]
+PublicationCheck: _TypeAlias = _Literal[
+    "height",
+    "text_size",
+    "panel_tag",
+    "math_text",
+    "stroke_width",
+    "marker_size",
+    "raster_resolution",
+    "font_embedding",
+    "transform",
+    "clipping",
+    "path_classification",
+    "unknown_role",
+    "external_svg",
+]
+PublicationUnit: _TypeAlias = _Literal["mm", "pt", "dpi"]
 _OtherFormatName: _TypeAlias = _Literal["svg", "html", "png", "pdf", "avif", "jp2", "ps", "eps", "emf", "wmf", "pict", "bmp", "ppm", "sgi", "psd", "svgz", "rgba", "gif", "jpeg", "webp", "tiff"]
 FormatName: _TypeAlias = _OtherFormatName | _Literal["pictex", "pgf", "pgf_bundle"]
 PngCompression: _TypeAlias = _Literal["none", "fast", "balanced", "high"]
@@ -116,6 +137,13 @@ __all__ = [
     "AccessibilityReport",
     "AccessibilityNode",
     "AccessibilitySummary",
+    "PublicationSpec",
+    "PublicationReport",
+    "PublicationFinding",
+    "PublicationVenue",
+    "PublicationSeverity",
+    "PublicationCheck",
+    "PublicationUnit",
     "PublicationPage",
     "PublicationFont",
     "PublicationImage",

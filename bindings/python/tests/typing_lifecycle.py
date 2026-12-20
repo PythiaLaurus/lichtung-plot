@@ -24,7 +24,11 @@ from lichtung_plot.guides import (
 )
 from lichtung_plot.operation import CancelToken
 from lichtung_plot.animation import ConfiguredFrame, Frames, TimedOutput
-from lichtung_plot.output import DocumentMetadata, Pages, PathVerb, PdfBookmark, PixelBuffer, PublicationItem, PublicationPage
+from lichtung_plot.output import (
+    DocumentMetadata, Pages, PathVerb, PdfBookmark, PixelBuffer,
+    PublicationCheck, PublicationFinding, PublicationItem, PublicationPage,
+    PublicationReport, PublicationSeverity, PublicationSpec, PublicationUnit, PublicationVenue,
+)
 from lichtung_plot.scales import AlphaMapping, ColorDomain, ContinuousColorScale, ScaleChannel, ScaleRef
 from lichtung_plot.plots import Bar, Heatmap, HeatmapNullRowAnnotation, Line, Raincloud, Scatter, Table, Waterfall, WaterfallLabels
 from lichtung_plot.style import ArrowStyle, Paint, Stroke
@@ -1477,6 +1481,61 @@ def publication_page_contract(output: Output) -> None:
             assert_type(item.glyphs[0].cluster, int)
         elif item.kind == "image":
             assert_type(item.image.decode_srgba8(), tuple[int, int, bytes])
+
+    spec = PublicationSpec.nature(1)
+    assert_type(spec, PublicationSpec)
+    assert_type(spec.venue, PublicationVenue)
+    assert_type(spec.columns, int | None)
+    assert_type(spec.width_mm, float)
+    assert_type(spec.width_in, float)
+    assert_type(spec.max_height_mm, float | None)
+    assert_type(PublicationSpec.science(2), PublicationSpec)
+    assert_type(PublicationSpec.chi(1), PublicationSpec)
+    assert_type(PublicationSpec.custom(100.0), PublicationSpec)
+    report = output.publication_report(spec)
+    assert_type(report, PublicationReport)
+    assert_type(report.spec, PublicationSpec)
+    assert_type(report.source_width_mm, float)
+    assert_type(report.source_height_mm, float)
+    assert_type(report.final_width_mm, float)
+    assert_type(report.final_height_mm, float)
+    assert_type(report.scale, float)
+    assert_type(report.min_text_pt, float | None)
+    assert_type(report.max_text_pt, float | None)
+    assert_type(report.text_run_count, int)
+    assert_type(report.ordinary_text_min_pt, float | None)
+    assert_type(report.ordinary_text_max_pt, float | None)
+    assert_type(report.panel_tag_min_pt, float | None)
+    assert_type(report.panel_tag_max_pt, float | None)
+    assert_type(report.panel_tag_count, int)
+    assert_type(report.math_run_count, int)
+    assert_type(report.min_stroke_pt, float | None)
+    assert_type(report.max_stroke_pt, float | None)
+    assert_type(report.stroke_count, int)
+    assert_type(report.min_raster_dpi, float | None)
+    assert_type(report.max_raster_dpi, float | None)
+    assert_type(report.raster_image_count, int)
+    assert_type(report.deferred_pixel_field_count, int)
+    assert_type(report.external_svg_count, int)
+    assert_type(report.min_marker_pt, float | None)
+    assert_type(report.max_marker_pt, float | None)
+    assert_type(report.marker_count, int)
+    assert_type(report.font_count, int)
+    assert_type(report.embeddable_font_count, int)
+    assert_type(report.subsettable_font_count, int)
+    assert_type(report.non_embeddable_font_count, int)
+    assert_type(report.findings, tuple[PublicationFinding, ...])
+    assert_type(report.has_warnings, bool)
+    assert_type(report.has_limitations, bool)
+    if report.findings:
+        finding = report.findings[0]
+        assert_type(finding.severity, PublicationSeverity)
+        assert_type(finding.check, PublicationCheck)
+        assert_type(finding.measured, float | None)
+        assert_type(finding.unit, PublicationUnit | None)
+        assert_type(finding.message, str)
+    report.scale = 1.0  # type: ignore[misc]
+    spec.width_mm = 90.0  # type: ignore[misc]
 
 
 def scientific_units_contract(plot: Line, info: DataRoleInfo) -> None:
