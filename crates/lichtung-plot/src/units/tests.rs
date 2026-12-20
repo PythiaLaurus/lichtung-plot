@@ -209,6 +209,60 @@ fn automatic_targets_rebuild_legal_units_with_the_actual_exponent() {
 }
 
 #[test]
+fn automatic_targets_respect_engineering_boundaries_and_semantic_atoms() -> Result<()> {
+    let policy = UnitTarget::automatic();
+    for (source, high, expected, value) in [
+        ("m", 1000_f64.next_down(), "m", 1000_f64.next_down()),
+        ("m", 1000., "km", 1.),
+        ("m²", 1000., "m²", 1000.),
+        ("m²", 1e6_f64.next_down(), "m²", 1e6_f64.next_down()),
+        ("m²", 1e6, "km²", 1.),
+        ("1/s", 2000., "1/ms", 2.),
+        ("s⁻²", 2e6, "ms⁻²", 2.),
+        ("rad", 0.002, "mrad", 2.),
+        ("rad/s", 2000., "krad/s", 2.),
+        ("deg", 2000., "deg", 2000.),
+        ("%", 0.002, "%", 0.002),
+        ("percent", 2000., "%", 2000.),
+        ("1", 0.125, "1", 0.125),
+    ] {
+        let source = unit(source);
+        let target = policy.resolve(&source, (-high, 0.))?;
+        assert_eq!(
+            target.canonical_expression(),
+            unit(expected).canonical_expression()
+        );
+        assert_eq!(source.converter_to(&target)?.convert(high)?, value);
+    }
+    Ok(())
+}
+
+#[test]
+fn automatic_target_must_represent_the_whole_interval() -> Result<()> {
+    let source = unit("m");
+    let km = source.converter_to(&unit("km"))?;
+    let lo = 1000_f64.next_up();
+    for range in [(lo, lo.next_up()), (f64::from_bits(1), 2000.)] {
+        assert!(km.convert_interval(range).is_err());
+        let selected = UnitTarget::automatic().resolve(&source, range)?;
+        assert_eq!(selected.canonical_expression(), "m");
+        assert_eq!(
+            source.converter_to(&selected)?.convert_interval(range)?,
+            range
+        );
+    }
+    for range in [(f64::NAN, -2000.), (2000., f64::INFINITY), (2000., -2000.)] {
+        assert_eq!(
+            UnitTarget::automatic()
+                .resolve(&source, range)?
+                .canonical_expression(),
+            "km"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn equivalencies_are_scoped_and_certified() {
     let wavelength = Quantity::new(500., "nm").unwrap();
     assert!(wavelength.to("Hz").is_err());

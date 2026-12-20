@@ -127,6 +127,19 @@ feedback into a common reference and transform the result back to each
 member. Apply the same physical interpretation to child windows and
 their parent projections.
 
+Automatic prefix selection varies the first eligible atom over approved
+decimal engineering prefixes. Reparse and check the atom, prefix, signed
+power and temperature role, then convert the finite domain endpoints.
+Skip a candidate if either endpoint is unrepresentable or distinct endpoints
+would coincide. Minimize the largest absolute converted endpoint subject
+to it being at least one; if none qualify, maximize it below one. A single
+zero-only or nonfinite source domain retains its unit.
+
+Thus 1000 m² stays in m² and 10⁶ m² reaches 1 km². For a denominator,
+2000 s⁻¹ becomes 2 ms⁻¹. Radians admit prefixes (0.002 rad becomes 2 mrad);
+degrees retain their scale. Automatic selection preserves a percentage
+or a fraction in its own unit. Converting between them needs a fixed target.
+
 Retain original observations, author settings, keys and validity. Convert
 a private working view. Preserve the producer's calculation space and the
 meaning of supplied estimates. Transform positions, intervals, differences,

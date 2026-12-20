@@ -80,18 +80,20 @@ impl UnitTarget {
     }
     /// Choose a real prefix on the first eligible atom. Prefer the smallest
     /// magnitude at least one, then the largest available sub-unit magnitude.
-    /// Domain endpoints must be expressed in `source`.
+    /// Both finite endpoints must remain representable and distinct if
+    /// originally distinct. Supply the endpoints in `source`.
     pub fn resolve(&self, source: &Unit, domain: (f64, f64)) -> Result<Unit> {
         if let Self::Fixed(unit) = self {
             source.converter_to(unit)?;
             return Ok(unit.clone());
         }
-        let size = [domain.0, domain.1]
-            .into_iter()
-            .filter(|x| x.is_finite())
-            .map(f64::abs)
-            .fold(0., f64::max);
-        if size == 0.
+        let range = match (domain.0.is_finite(), domain.1.is_finite()) {
+            (true, true) => (domain.0.min(domain.1), domain.0.max(domain.1)),
+            (true, false) => (domain.0, domain.0),
+            (false, true) => (domain.1, domain.1),
+            (false, false) => return Ok(source.clone()),
+        };
+        if (range.0 == 0. && range.1 == 0.)
             || source.kind() == QuantityKind::Temperature
             || source.0.declaration.kind.is_some()
             || source.symbolic_factors().next().is_some()
@@ -136,9 +138,12 @@ impl UnitTarget {
             let Ok(convert) = source.converter_to(&candidate) else {
                 continue;
             };
-            let Ok(magnitude) = convert.convert(size) else {
+            // Even when the largest magnitude fits, the other endpoint
+            // may underflow or both may round to the same coordinate.
+            let Ok((lo, hi)) = convert.convert_interval(range) else {
                 continue;
             };
+            let magnitude = lo.abs().max(hi.abs());
             let score = if magnitude >= 1. {
                 (false, magnitude)
             } else {
