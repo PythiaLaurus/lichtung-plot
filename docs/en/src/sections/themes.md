@@ -172,7 +172,21 @@ the theme; a missing domain uses prepared values. Constant domains are valid.
 Diverging domains include their center inclusively and place the neutral stop at
 its exact normalized physical position. Stops are strictly ordered with exact
 endpoints 0 and 1, and diverging scales also need a 0.5 neutral stop. Built-in
-sequential gradients use `#F7FBFF → #08306B`.
+ColorScales sequential gradients use `#F7FBFF → #08306B` and diverging uses
+`#3182BD → #F7F7F7 → #DE2D26`.
+
+When a scale omits its gradient, small numeric point marks (Scatter, Beeswarm and
+numeric point layers) resolve built-in defaults with stronger contrast against
+white: sequential `#58749F → #08306B` (the built-in ramp truncated to 0.65–1 in
+OKLab) and diverging `#0C3C78 → #707070 → #A61E1E` with an achromatic neutral
+center. All colors in these point defaults keep at least 4.7:1 contrast against
+white and remain distinguishable under simulated color vision deficiency and
+grayscale. Heatmap cells, pixel grids and standalone colorbars retain the
+unmodified area ranges `#F7FBFF → #08306B` and `#3182BD → #F7F7F7 → #DE2D26`.
+Marks and their attached guides use the same resolved scale. Explicit gradients
+on a scale or customized theme ColorScales are used unchanged, and normalization,
+domain, units, extremes and alpha ranges are unaffected. A shared guide mixing
+point and area marks therefore needs one explicit matching gradient.
 
 For positive values, `Normalization::log(0.5)?` in Rust or
 `Normalization.log(0.5)` in Python keeps the declared base. Both 0.5 and 2 place
