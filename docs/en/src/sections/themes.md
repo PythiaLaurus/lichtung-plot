@@ -87,8 +87,9 @@ bar(category=["A", "B"], estimate=[3.0, 5.0]).theme(outlined).svg("bars.svg")
 ```
 
 Forest and Coefficient reference lines use a neutral medium gray (`#808080`),
-1 CSS px before reading-context scaling, and the dashed `medium_dash` pattern by
-default in every preset. To change that shared look, edit
+with the `medium_dash` pattern. The width is 0.8 CSS px in Nature and 1 CSS px
+in Publication, Science and CHI. `for_reading` adjusts the width for the
+intended reading distance. To change that shared look, edit
 `marks.strokes.references.estimate_reference` in the theme; to change one plot,
 edit its `reference_line` element. Explicit colors, widths and patterns are
 preserved. Other reference roles, including bar zero lines, waterfall references

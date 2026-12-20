@@ -92,6 +92,8 @@
 
 ### Changed
 
+- Forest and coefficient plots now use a dashed gray reference line
+  (`#808080`). Explicit reference-line styles take precedence.
 - Publication, Nature, Science and CHI have updated typography and styling.
   Ordinary, grouped and stacked bars, histogram bins, waterfall bars and their
   legend keys omit outlines by default.
