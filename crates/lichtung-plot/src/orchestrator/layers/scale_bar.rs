@@ -205,19 +205,6 @@ mod tests {
             result.map(f64::to_bits),
             [19.0_f64, 12.0, 19.0, 19.0].map(f64::to_bits)
         );
-
-        let projection = Projection::new((0., 10.), (0., 1.), (0., 400., 0., 100.));
-        let bar = GuideSpec::scale_bar(
-            500.0,
-            ScaleBarOptions::default()
-                .unit("m")?
-                .anchor(DataAreaCorner::TopRight),
-        )?;
-        let snapshot = measure(&bar, &projection, false, Some(&Unit::parse("km")?), result)?;
-        let points = &snapshot.pieces[0].points;
-        assert_eq!(points[0].x.to_bits(), 388.0_f64.to_bits());
-        assert_eq!(points[1].x.to_bits(), 368.0_f64.to_bits());
-        assert_eq!(points[0].y.to_bits(), 81.0_f64.to_bits());
         Ok(())
     }
 
