@@ -56,7 +56,7 @@ fn temperature_points_and_differences_are_distinct() {
     assert!(Unit::parse("W/(m²*K)").is_ok());
     let cf = |units: &str, role: Option<&str>| {
         let ArrowMeasurement::Measurement(t) =
-            ArrowMeasurement::decode(Some(b"CF-1.12"), |key| match key {
+            ArrowMeasurement::decode(Some(b"ACDD-1.3, CF-1.12"), |key| match key {
                 "units" => Some(units.as_bytes()),
                 "units_metadata" => role.map(str::as_bytes),
                 _ => None,
@@ -70,6 +70,18 @@ fn temperature_points_and_differences_are_distinct() {
     let celsius = cf("degree_Celsius", None);
     let kelvin = cf("K", Some("temperature: unknown"));
     assert_eq!(celsius.kind(), QuantityKind::TemperatureUnspecified);
+    let source = crate::NumericValues::new("temperature", [20.])
+        .unit(&celsius)
+        .unwrap();
+    assert!(source.clone().unit("K").is_err());
+    assert!(source.clone().unit("Δ°F").is_err());
+    let points = source.clone().unit("degC").unwrap();
+    assert_eq!(points.converted("K").unwrap().get(0), Some(Some(293.15)));
+    assert!(points.unit("Δ°C").is_err());
+    assert_eq!(
+        source.unit("Δ°C").unwrap().converted("Δ°F").unwrap().get(0),
+        Some(Some(36.))
+    );
     assert!(celsius.converter_to(&kelvin).is_err());
     assert!(celsius.converter_to(&unit("K")).is_err());
     assert_eq!(

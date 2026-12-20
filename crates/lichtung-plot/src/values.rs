@@ -206,7 +206,8 @@ pub struct NumericValues {
 
 impl NumericValues {
     /// Declare the measurement unit without rescaling the original values.
-    /// Use [`Self::converted`] to change an existing representation.
+    /// For an unspecified temperature, explicitly choose points or differences
+    /// in the original scale. Use [`Self::converted`] to change representation.
     pub fn unit(mut self, unit: impl crate::units::IntoUnit) -> crate::Result<Self> {
         let unit = unit.into_unit()?;
         if self.variable_units().is_some() {
@@ -215,7 +216,7 @@ impl NumericValues {
             ));
         }
         if let Some(original) = self.get_unit() {
-            if !original.same_representation(&unit) {
+            if !original.accepts_declaration(&unit)? {
                 return Err(Error::Data(
                     format!(
                         "{} already measures {}; cannot relabel as {}",

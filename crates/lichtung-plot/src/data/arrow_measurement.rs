@@ -64,12 +64,21 @@ impl ArrowMeasurement {
         let native = field("org.lichtung.plot.unit")?
             .map(Unit::from_arrow_metadata)
             .transpose()?;
-        let Some(version) = conventions.filter(|v| v.starts_with(b"CF-")) else {
+        // CF §2.6.1 allows the Conventions attribute to name other
+        // conventions as well. Keep unrelated metadata opaque.
+        let mut versions = conventions
+            .unwrap_or_default()
+            .split(|c| c.is_ascii_whitespace() || *c == b',')
+            .filter(|v| v.starts_with(b"CF-"));
+        let Some(version) = versions.next() else {
             return Ok(native.map_or(Self::Plain, Self::Measurement));
         };
         let Some(units) = field("units")? else {
             return Ok(native.map_or(Self::Plain, Self::Measurement));
         };
+        if versions.any(|other| other != version) {
+            return Err(invalid("conflicting CF versions"));
+        }
         if !matches!(version, b"CF-1.10" | b"CF-1.11" | b"CF-1.12") {
             return Err(invalid("unsupported CF version"));
         }
@@ -87,12 +96,7 @@ impl ArrowMeasurement {
         }
         let cf = cf_measurement(units, field("units_metadata")?)?;
         if let Some(unit) = native {
-            let cf = if cf.kind() == QuantityKind::TemperatureUnspecified {
-                cf.with_kind(unit.kind())?
-            } else {
-                cf
-            };
-            if !unit.same_representation(&cf) {
+            if !cf.accepts_declaration(&unit)? {
                 return Err(invalid("conflicting physical units"));
             }
             return Ok(Self::Measurement(unit));

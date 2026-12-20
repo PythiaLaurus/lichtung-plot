@@ -217,6 +217,23 @@ impl Unit {
         data.form.kinds.add(kind, 1.into())?;
         Ok(self)
     }
+    /// A source declaration may resolve an unknown temperature role.
+    /// Changing scale, origin or an already known role requires conversion.
+    pub(crate) fn accepts_declaration(&self, declared: &Self) -> Result<bool> {
+        if self.kind() == QuantityKind::TemperatureUnspecified
+            && matches!(
+                declared.kind(),
+                QuantityKind::Temperature | QuantityKind::TemperatureDifference
+            )
+        {
+            return Ok(self
+                .clone()
+                .with_kind(declared.kind())?
+                .same_representation(declared));
+        }
+        Ok(self.same_representation(declared))
+    }
+
     /// Encode the resolved units, refusing a lossy exchange code.
     pub fn format(&self, format: UnitFormat) -> Result<String> {
         if self.0.log.is_some() {
