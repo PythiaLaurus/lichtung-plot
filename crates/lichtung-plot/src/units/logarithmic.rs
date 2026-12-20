@@ -5,7 +5,7 @@ use super::{
     catalog, error, Quantity, QuantityKind, Result, Unit, UnitFormat, UnitRegistry, UnitSyntax,
 };
 use num_rational::BigRational as Q;
-use num_traits::One;
+use num_traits::{One, ToPrimitive};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -50,10 +50,12 @@ pub(super) struct Record {
 
 #[derive(Deserialize)]
 pub(super) struct Additional {
+    #[serde(default)]
+    pub spellings: Vec<String>,
     base: Base,
     factor: String,
     reference: String,
-    role: String,
+    role: LogKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,22 +128,31 @@ impl LogKind {
 }
 
 impl Additional {
-    fn resolve(&self) -> Result<(Q, Quantity)> {
+    fn resolve(&self) -> Result<(LogKind, Q, Quantity)> {
         let (value, unit) = self
             .reference
             .split_once(' ')
             .ok_or_else(|| error("invalid level reference"))?;
-        let value = value
-            .parse::<u32>()
+        // A named reference is an exact table quantity. Keep its stated
+        // unit (775 mV, for example), without a rounded conversion to SI.
+        let exact: Q = value
+            .parse()
             .map_err(|_| error("invalid reference magnitude"))?;
-        if !matches!((self.role.as_str(), unit), ("rms_voltage", "V")) {
+        let value = exact
+            .to_f64()
+            .filter(|&v| Q::from_float(v).as_ref() == Some(&exact))
+            .ok_or_else(|| {
+                error("reference magnitude is not exactly representable in its stated unit")
+            })?;
+        if self.role.reference_unit().is_none() {
             return Err(error("unsupported logarithmic reference role"));
         }
         Ok((
+            self.role,
             self.factor
                 .parse()
                 .map_err(|_| error("invalid level factor"))?,
-            Quantity::new(f64::from(value), unit)?,
+            Quantity::new(value, unit)?,
         ))
     }
 }
@@ -220,7 +231,7 @@ pub(super) fn build(
     }
     let pressure = pressure_name(token);
     if pressure && reference.is_none() {
-        return Err(error("RMS sound pressure level needs a reference: select 20 µPa or 1 µPa, or supply an explicit positive RMS pressure"));
+        return Err(error("RMS sound pressure level needs a reference: select dB_SPL_20uPa (20 µPa) or dB_SPL_1uPa (1 µPa), or supply an explicit positive RMS pressure"));
     }
     if pressure && role != Some(LogKind::RmsSoundPressure) {
         return Err(error("SPL requires the RMS sound pressure convention"));
@@ -245,14 +256,16 @@ pub(super) fn build(
                 row.spellings.get(1).unwrap_or(&row.spellings[0]).clone(),
             )
         } else if let Some(row) = catalog::additional(token) {
-            let (factor, standard) = row.resolve()?;
-            (
-                row.base,
-                LogKind::RmsVoltage,
-                factor,
-                Some(standard),
-                token.into(),
-            )
+            let (kind, factor, standard) = row.resolve()?;
+            let name = if kind == LogKind::RmsSoundPressure {
+                format!("dB re {}", row.reference)
+            } else {
+                row.spellings
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| token.into())
+            };
+            (row.base, kind, factor, Some(standard), name)
         } else {
             return Err(error(format!("unknown logarithmic unit {expression:?}")));
         };
@@ -334,28 +347,26 @@ impl Unit {
     }
     pub(super) fn log_format(&self, format: UnitFormat) -> Result<String> {
         let name = self.canonical_expression();
+        let show_reference = self.0.declaration.logarithm.is_some()
+            || self.log_kind() == Some(LogKind::RmsSoundPressure);
         match format {
             UnitFormat::Ucum => Err(error(
                 "no lossless UCUM code for this logarithmic declaration",
             )),
             UnitFormat::Unicode => Ok(name.into()),
             UnitFormat::Ascii => {
-                if self.0.declaration.logarithm.is_some() {
-                    if let Some(q) = self.reference() {
-                        return Ok(format!("dB re {} {}", q.value(), q.unit().format(format)?));
-                    }
+                if let Some(q) = self.reference().filter(|_| show_reference) {
+                    return Ok(format!("dB re {} {}", q.value(), q.unit().format(format)?));
                 }
                 Ok(name.replace('µ', "u"))
             }
             UnitFormat::Latex => {
-                if self.0.declaration.logarithm.is_some() {
-                    if let Some(q) = self.reference() {
-                        return Ok(format!(
-                            "\\mathrm{{dB\\ re}}\\,{}\\,{}",
-                            q.value(),
-                            q.unit().format(format)?
-                        ));
-                    }
+                if let Some(q) = self.reference().filter(|_| show_reference) {
+                    return Ok(format!(
+                        "\\mathrm{{dB\\ re}}\\,{}\\,{}",
+                        q.value(),
+                        q.unit().format(format)?
+                    ));
                 }
                 Ok(format!(
                     "\\mathrm{{{}}}",
