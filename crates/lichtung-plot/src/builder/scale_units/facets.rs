@@ -195,7 +195,11 @@ impl PlotDescription {
                 if let Some(rows) = self.facet_scale_rows(key, values.len())? {
                     local.restrict_scale(&root, rows)?;
                 }
-                local.edit_scale_target(&root, Some(UnitTarget::Fixed(unit)))?;
+                local.edit_scale_relation(
+                    &root,
+                    Some(UnitTarget::Fixed(unit)),
+                    self.inherited_relation(key),
+                )?;
             }
             let view = match axes {
                 Some(shared) => local.measured_copy_with(shared)?,

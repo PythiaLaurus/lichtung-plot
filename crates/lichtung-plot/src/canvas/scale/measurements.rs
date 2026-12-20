@@ -4,7 +4,7 @@ use super::{
     node_bases, tree_endpoint, Canvas, LightScaleTopology, PanelPath, ScaleRef, ScaleTopology,
 };
 use crate::builder::{PlotDescription, ScalePlan};
-use crate::units::{IntoUnitTarget, Unit, UnitTarget};
+use crate::units::{Equivalency, IntoUnit, IntoUnitTarget, Unit, UnitTarget};
 use crate::{Error, Result};
 use std::sync::Arc;
 
@@ -105,6 +105,28 @@ impl Canvas {
         self.scale_plot_mut(&path)
             .edit_scale_target(&key, Some(target.into_unit_target()?))?;
         Ok(self)
+    }
+
+    /// Apply an explicit physical relation at one mounted scale.
+    pub fn scale_target_unit_with(
+        mut self,
+        scale: impl Into<ScaleRef>,
+        target: impl IntoUnit,
+        relation: Equivalency,
+    ) -> Result<Self> {
+        let (path, key) = self.independent_mount(&scale.into())?;
+        self.scale_plot_mut(&path).edit_scale_relation(
+            &key,
+            Some(UnitTarget::fixed(target)?),
+            Some(relation),
+        )?;
+        Ok(self)
+    }
+
+    /// Relation explicitly selected for this mounted scale.
+    pub fn get_scale_equivalency(&self, scale: impl Into<ScaleRef>) -> Result<Option<Equivalency>> {
+        let (path, key) = self.scale_mount(&scale.into())?;
+        Ok(self.scale_plot(&path).scale_relation(&key))
     }
 
     /// Remove the display policy at a mounted scale, preserving the observations.
@@ -234,7 +256,7 @@ impl Canvas {
             path.reverse();
             copy.get_or_insert_with(|| Box::new(self.clone()))
                 .scale_plot_mut(&path)
-                .edit_scale_target(&key, Some(UnitTarget::Fixed(unit)))?;
+                .install_scale_unit(&key, unit)?;
         }
         Ok(copy)
     }

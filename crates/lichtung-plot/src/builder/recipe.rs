@@ -438,6 +438,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
             [
                 ("scale", ctx.reference::<crate::scales::ScaleRef>()),
                 ("target", crate::recipe::units::target_schema(ctx)),
+                ("equivalency", ctx.reference::<crate::units::Equivalency>()),
             ],
             &["scale", "target"],
         ))

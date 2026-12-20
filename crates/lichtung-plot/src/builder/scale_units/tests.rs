@@ -892,3 +892,111 @@ fn domain_bridge_keeps_full_peers_in_one_representation() -> Result<()> {
     canvas.render()?;
     Ok(())
 }
+
+#[test]
+fn level_colors_thresholds_and_materialized_opacity_use_the_same_reference() -> Result<()> {
+    let power = observations("power", [0.1, 1., 10.]).unit("mW")?;
+    let threshold = AlphaValues::threshold(power.clone(), [1.], [0.25, 0.75])?;
+    let scale = ContinuousColorScale::binned(
+        [0.1, 1., 10.],
+        false,
+        Some(crate::scales::SequentialGradient::light(
+            crate::style::OpaqueColor::rgb(35, 55, 215),
+        )?),
+    )?;
+    let plot = scatter()
+        .point_color(ColorChannel::numeric(power.clone()))
+        .continuous_color_scale(scale.clone())
+        .point_alpha(AlphaEncoding::observations(threshold))?
+        .scale_target_unit(Channel::Color, "dBm")?
+        .scale_target_unit(Channel::PointAlpha, "dBm")?
+        .size(1100, 560);
+    let prepared = plot.description.measured_scale_copy()?.unwrap();
+    let levels = prepared.continuous_color_scale_spec().unwrap();
+    assert_eq!(
+        levels.get_normalization(),
+        &Normalization::binned([-10., 0., 10.], false)?
+    );
+    for (mw, dbm) in [(0.1, -10.), (1., 0.), (10., 10.)] {
+        assert_eq!(scale.map_value(Some(mw))?, levels.map_value(Some(dbm))?);
+    }
+    let alpha = prepared
+        .alpha_inputs()
+        .get(AlphaTarget::Point)
+        .values()
+        .unwrap();
+    assert_eq!(alpha.values(), &[0.25, 0.75, 0.75]);
+    assert!(
+        matches!(alpha.get_mapping(),crate::scales::AlphaMapping::Threshold{boundaries,..} if boundaries==&[0.])
+    );
+    plot.render()?;
+    let opacity = AlphaValues::log10(power, (0.1, 10.), (0.25, 0.75))?;
+    let log = scatter()
+        .point_alpha(AlphaEncoding::observations(opacity.clone()))?
+        .scale_target_unit(Channel::PointAlpha, "dBm")?;
+    let measured = log.description.measured_scale_copy()?.unwrap();
+    assert_eq!(
+        measured
+            .alpha_inputs()
+            .get(AlphaTarget::Point)
+            .values()
+            .unwrap()
+            .values(),
+        opacity.values()
+    );
+    log.render()?;
+    assert!(colored([0., 1., 10.], "mW")?
+        .scale_target_unit(Channel::Color, "dBm")?
+        .render()
+        .is_err());
+    assert!(colored([1., 2., 3.], "mW")?
+        .continuous_color_scale(ContinuousColorScale::cyclic(1., 2., None)?)
+        .scale_target_unit(Channel::Color, "dBm")?
+        .render()
+        .is_err());
+    Ok(())
+}
+
+#[test]
+fn spectral_color_requires_explicit_relation_preserves_source_and_rebinds() -> Result<()> {
+    let x = observations("x", [0., 1., 2.]);
+    let y = observations("y", [1., 2., 1.]);
+    let raw = observations("wavelength", [400., 500., 800.]).unit("nm")?;
+    let plot = scatter()
+        .point_color(ColorChannel::numeric(raw.clone()))
+        .continuous_color_scale(ContinuousColorScale::sequential(
+            None,
+            Some(ColorDomain::exact(400., 800.)?),
+        )?);
+    assert!(plot
+        .clone()
+        .scale_target_unit(Channel::Color, "Hz")
+        .is_err());
+    let eq = Equivalency::spectral();
+    let plot = plot.scale_target_unit_with(Channel::Color, "Hz", eq)?;
+    let key = ScaleRef::from(Channel::PointColor);
+    assert_eq!(
+        plot.get_scale(&key),
+        Some((374_740_572_500_000., 749_481_145_000_000.))
+    );
+    assert_eq!(plot.get_scale_unit(&key)?, raw.get_unit());
+    let view = plot.description.measured_scale_copy()?.unwrap();
+    assert_eq!(
+        view.scalar_color().unwrap().get(1),
+        Some(Some(599_584_916_000_000.))
+    );
+    plot.render()?;
+    let recipe = plot.get_recipe()?;
+    let bind = |v: &NumericValues| recipe.build_with([("x", &x), ("y", &y), ("point_color", v)]);
+    assert!(bind(&raw.converted_with("Hz", eq)?).is_err());
+    let crate::recipe::RecipeFigure::Scatter(rebound) = bind(&raw.converted("µm")?)? else {
+        panic!("scatter")
+    };
+    assert_eq!(rebound.get_scale_equivalency(&key)?, Some(eq));
+    assert_eq!(rebound.get_scale(&key), plot.get_scale(&key));
+    assert_eq!(
+        plot.clear_scale_target_unit(&key)?.get_scale(&key),
+        Some((400., 800.))
+    );
+    Ok(())
+}

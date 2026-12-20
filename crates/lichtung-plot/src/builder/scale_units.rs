@@ -9,7 +9,7 @@ use crate::{
     layout::PanelPath,
     scales::{AlphaTarget, ColorChannel, ColorSource, ScaleChannel as Channel, ScaleRef},
     spec::PlotKind,
-    units::{IntoUnitTarget, Unit, UnitTarget},
+    units::{Equivalency, IntoUnit, IntoUnitTarget, Unit, UnitTarget},
     Error, NumericValues, Result,
 };
 use std::sync::Arc;
@@ -18,6 +18,12 @@ mod groups;
 pub(crate) use groups::ScalePlan;
 
 pub(crate) type PhysicalDomain<'a> = ((f64, f64), Option<&'a Unit>);
+
+#[derive(Clone)]
+pub(crate) struct ScaleTarget {
+    pub(crate) policy: UnitTarget,
+    pub(crate) relation: Option<Equivalency>,
+}
 
 const ALPHAS: [(Channel, AlphaTarget); 3] = [
     (Channel::PointAlpha, AlphaTarget::Point),
@@ -39,6 +45,28 @@ impl<K: crate::kind::Marker> Plot<K> {
         self.description
             .edit_scale_target(&key, Some(target.into_unit_target()?))?;
         Ok(self)
+    }
+
+    /// Display this measurement through an explicit physical relation.
+    pub fn scale_target_unit_with(
+        mut self,
+        scale: impl Into<ScaleRef>,
+        target: impl IntoUnit,
+        relation: Equivalency,
+    ) -> Result<Self> {
+        let key = self.description.independent_scale(&scale.into())?;
+        self.description.edit_scale_relation(
+            &key,
+            Some(UnitTarget::fixed(target)?),
+            Some(relation),
+        )?;
+        Ok(self)
+    }
+
+    /// Relation explicitly selected for this scale.
+    pub fn get_scale_equivalency(&self, scale: impl Into<ScaleRef>) -> Result<Option<Equivalency>> {
+        let (key, _) = self.description.scale_input(&scale.into())?;
+        Ok(self.description.scale_relation(&key))
     }
 
     /// Remove a display policy, retaining the source and captured physical settings.
@@ -180,7 +208,7 @@ impl PlotDescription {
             return Ok(Some(source.clone()));
         };
         if let Some(target) = policy.fixed_unit() {
-            source.converter_to(target)?;
+            source.converter_in(target, self.inherited_relation(key))?;
             return Ok(Some(target.clone()));
         }
         policy
@@ -241,7 +269,13 @@ impl PlotDescription {
         let source = values.get_unit().expect("measured scale");
         if policy.target_domain() == Some(crate::units::UnitTargetDomain::Visible) {
             if let Some((domain, unit)) = self.physical_domain(key) {
-                return converted_domain(domain, unit.unwrap_or(source), source).map(Some);
+                return converted_domain(
+                    domain,
+                    unit.unwrap_or(source),
+                    source,
+                    self.inherited_relation(key),
+                )
+                .map(Some);
             }
         }
         let visible = if policy.target_domain() == Some(crate::units::UnitTargetDomain::Visible) {
@@ -354,9 +388,23 @@ impl PlotDescription {
     }
 
     pub(crate) fn scale_policy(&self, key: &ScaleRef) -> Option<&UnitTarget> {
+        Some(&self.scale_setting(key)?.policy)
+    }
+
+    pub(crate) fn scale_relation(&self, key: &ScaleRef) -> Option<Equivalency> {
+        self.scale_setting(key)?.relation
+    }
+
+    fn inherited_relation(&self, key: &ScaleRef) -> Option<Equivalency> {
+        self.scale_setting(key)
+            .or_else(|| self.scale_setting(&key.relocated(PanelPath::root(), key.slot())))?
+            .relation
+    }
+
+    fn scale_setting(&self, key: &ScaleRef) -> Option<&ScaleTarget> {
         if key.panel().steps().is_empty() {
             if let Some(AddedLayerContent::Scientific(s)) = self.layer_content(key.slot()) {
-                return s.source.scale_policy(&primary(key));
+                return s.source.scale_setting(&primary(key));
             }
         }
         self.payload
@@ -371,7 +419,29 @@ impl PlotDescription {
         reference: &ScaleRef,
         target: Option<UnitTarget>,
     ) -> Result<()> {
+        self.edit_scale_relation(reference, target, None)
+    }
+
+    pub(crate) fn install_scale_unit(&mut self, key: &ScaleRef, unit: Unit) -> Result<()> {
+        self.edit_scale_relation(
+            key,
+            Some(UnitTarget::Fixed(unit)),
+            self.inherited_relation(key),
+        )
+    }
+
+    pub(crate) fn edit_scale_relation(
+        &mut self,
+        reference: &ScaleRef,
+        target: Option<UnitTarget>,
+        relation: Option<Equivalency>,
+    ) -> Result<()> {
         let (key, values) = self.scale_input(reference)?;
+        if relation.is_some() && target.as_ref().and_then(UnitTarget::fixed_unit).is_none() {
+            return Err(Error::Data(
+                "scale equivalency requires a fixed unit".into(),
+            ));
+        }
         if let Some(policy) = &target {
             self.facet_scale_rows(&key, values.len())?;
             let source = values.get_unit().ok_or_else(|| {
@@ -385,9 +455,11 @@ impl PlotDescription {
                 )
             })?;
             if let Some(fixed) = policy.fixed_unit() {
-                source
-                    .converter_to(fixed)
-                    .map_err(|e| e.with_prefix(key.channel().as_str()))?;
+                match relation {
+                    Some(eq) => source.converter_to_with(fixed, eq),
+                    None => source.converter_to(fixed),
+                }
+                .map_err(|e| e.with_prefix(key.channel().as_str()))?;
             }
         }
         if let (LayerSlot::Added(id), []) = (key.slot(), key.panel().steps()) {
@@ -398,13 +470,21 @@ impl PlotDescription {
                 .find(|e| e.slot == id)
                 .map(|e| &mut e.content)
             {
-                return s.source.edit_scale_target(&primary(&key), target);
+                return s
+                    .source
+                    .edit_scale_relation(&primary(&key), target, relation);
             }
         }
         let targets = &mut self.payload_mut().scale_targets;
         targets.retain(|(r, _)| *r != key);
         if let Some(target) = target {
-            targets.push((key, target));
+            targets.push((
+                key,
+                ScaleTarget {
+                    policy: target,
+                    relation,
+                },
+            ));
         }
         Ok(())
     }
@@ -480,7 +560,7 @@ impl PlotDescription {
         } else {
             staged = Box::new(self.clone());
             for (_, key, unit) in targets {
-                staged.edit_scale_target(&key, Some(UnitTarget::Fixed(unit)))?;
+                staged.install_scale_unit(&key, unit)?;
             }
             &staged
         };
@@ -620,6 +700,7 @@ impl PlotDescription {
     }
 
     fn convert_scale(&mut self, key: &ScaleRef, unit: &Unit) -> Result<()> {
+        let relation = self.inherited_relation(key);
         let inherited =
             if matches!(key.slot(), LayerSlot::Added(_)) && key.channel() == Channel::PointColor {
                 self.continuous_color_scale_spec().cloned()
@@ -639,13 +720,14 @@ impl PlotDescription {
             if key.channel() == Channel::PointColor && layer.continuous_color_scale.is_none() {
                 layer.continuous_color_scale = inherited;
             }
-            return convert_authored(layer, key, unit);
+            return convert_authored(layer, key, unit, relation);
         }
         if let Some(i) = key.component_index() {
             return convert_component(
                 payload.point_color.as_mut().expect("validated color"),
                 i,
                 unit,
+                relation,
             );
         }
         match key.channel() {
@@ -668,23 +750,27 @@ impl PlotDescription {
                     }
                 };
                 if let Some(scale) = &mut payload.continuous_color_scale {
-                    scale.convert_physical(values.get_unit().expect("measured color"), unit)?;
+                    scale.convert_physical(
+                        values.get_unit().expect("measured color"),
+                        unit,
+                        relation,
+                    )?;
                 }
-                *values = values.converted(unit.clone())?;
+                *values = convert_column(values, unit, relation)?;
             }
             Channel::PointSize => {
                 let Some(PointSizeDeclaration::Mapped(values, scale)) = &mut payload.point_size
                 else {
                     unreachable!("validated point size")
                 };
-                convert_size(values, scale, unit)?;
+                convert_size(values, scale, unit, relation)?;
             }
             Channel::LineWidth => {
                 let Some(LineWidthDeclaration::Mapped(values, scale)) = &mut payload.line_width
                 else {
                     unreachable!("validated line width")
                 };
-                convert_width(values, scale, unit)?;
+                convert_width(values, scale, unit, relation)?;
             }
             channel => {
                 let (_, target) = ALPHAS
@@ -692,7 +778,7 @@ impl PlotDescription {
                     .find(|(ch, _)| *ch == channel)
                     .expect("validated numeric alpha");
                 let mut encoding = payload.alpha.get(target).clone();
-                encoding.convert_measurement(unit)?;
+                encoding.convert_measurement(unit, relation)?;
                 payload.alpha.set(target, encoding);
             }
         }
@@ -704,7 +790,24 @@ fn primary(key: &ScaleRef) -> ScaleRef {
     key.relocated(PanelPath::root(), LayerSlot::Primary)
 }
 
-fn convert_component(color: &mut ColorChannel, index: usize, unit: &Unit) -> Result<()> {
+fn convert_column(
+    values: &NumericValues,
+    unit: &Unit,
+    relation: Option<Equivalency>,
+) -> Result<NumericValues> {
+    values.convert_in(
+        values.get_unit().expect("validated measurement"),
+        unit,
+        relation,
+    )
+}
+
+fn convert_component(
+    color: &mut ColorChannel,
+    index: usize,
+    unit: &Unit,
+    relation: Option<Equivalency>,
+) -> Result<()> {
     let ColorChannel::Components {
         values,
         units,
@@ -714,18 +817,28 @@ fn convert_component(color: &mut ColorChannel, index: usize, unit: &Unit) -> Res
         unreachable!("validated component")
     };
     let col = &mut values[index];
-    scale.convert_measurement(index, col.get_unit().expect("measured component"), unit)?;
-    *col = col.converted(unit)?;
+    scale.convert_measurement(
+        index,
+        col.get_unit().expect("measured component"),
+        unit,
+        relation,
+    )?;
+    *col = convert_column(col, unit, relation)?;
     units[index] = Some(unit.clone());
     Ok(())
 }
 
-fn convert_authored(layer: &mut AuthoredLayer, key: &ScaleRef, unit: &Unit) -> Result<()> {
+fn convert_authored(
+    layer: &mut AuthoredLayer,
+    key: &ScaleRef,
+    unit: &Unit,
+    relation: Option<Equivalency>,
+) -> Result<()> {
     match key.channel() {
         Channel::PointColor => {
             let color = layer.point_color.as_mut().expect("validated color");
             if let Some(index) = key.component_index() {
-                return convert_component(color, index, unit);
+                return convert_component(color, index, unit, relation);
             }
             let ColorChannel::Numeric {
                 values,
@@ -735,19 +848,23 @@ fn convert_authored(layer: &mut AuthoredLayer, key: &ScaleRef, unit: &Unit) -> R
                 unreachable!()
             };
             if let Some(scale) = &mut layer.continuous_color_scale {
-                scale.convert_physical(values.get_unit().expect("measured color"), unit)?;
+                scale.convert_physical(
+                    values.get_unit().expect("measured color"),
+                    unit,
+                    relation,
+                )?;
             }
-            *values = values.converted(unit)?;
+            *values = convert_column(values, unit, relation)?;
             *label = Some(unit.clone());
             Ok(())
         }
         Channel::PointSize => {
             let (values, scale) = layer.point_size.as_mut().expect("validated size");
-            convert_size(values, scale, unit)
+            convert_size(values, scale, unit, relation)
         }
         Channel::LineWidth => {
             let (values, scale) = layer.line_width.as_mut().expect("validated width");
-            convert_width(values, scale, unit)
+            convert_width(values, scale, unit, relation)
         }
         _ => unreachable!("validated authored layer"),
     }
@@ -757,6 +874,7 @@ fn convert_size(
     values: &mut NumericValues,
     scale: &mut crate::scales::SizeScale,
     unit: &Unit,
+    relation: Option<Equivalency>,
 ) -> Result<()> {
     if let Some(d) = scale.get_domain() {
         let (lo, hi) = converted_domain(
@@ -766,10 +884,11 @@ fn convert_size(
                 .or_else(|| values.get_unit())
                 .expect("measured size"),
             unit,
+            relation,
         )?;
         *scale = scale.clone().domain(lo, hi)?;
     }
-    *values = values.converted(unit)?;
+    *values = convert_column(values, unit, relation)?;
     Ok(())
 }
 
@@ -777,6 +896,7 @@ fn convert_width(
     values: &mut NumericValues,
     scale: &mut crate::scales::WidthScale,
     unit: &Unit,
+    relation: Option<Equivalency>,
 ) -> Result<()> {
     if let Some(d) = scale.get_domain() {
         let (lo, hi) = converted_domain(
@@ -786,15 +906,23 @@ fn convert_width(
                 .or_else(|| values.get_unit())
                 .expect("measured width"),
             unit,
+            relation,
         )?;
         *scale = scale.clone().domain(lo, hi)?;
     }
-    *values = values.converted(unit)?;
+    *values = convert_column(values, unit, relation)?;
     Ok(())
 }
 
-fn converted_domain(domain: (f64, f64), source: &Unit, target: &Unit) -> Result<(f64, f64)> {
-    source.converter_to(target)?.convert_interval(domain)
+fn converted_domain(
+    domain: (f64, f64),
+    source: &Unit,
+    target: &Unit,
+    relation: Option<Equivalency>,
+) -> Result<(f64, f64)> {
+    source
+        .converter_in(target, relation)?
+        .convert_interval(domain)
 }
 
 #[cfg(test)]

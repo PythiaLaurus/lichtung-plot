@@ -3,7 +3,7 @@
 use super::{
     invalid, ColorDomain, ContinuousColorScale, ContinuousSelection, Normalization, Result,
 };
-use crate::units::{IntoUnit, Unit};
+use crate::units::{Equivalency, IntoUnit, Unit};
 
 impl ContinuousColorScale {
     /// Give all physical parameters of this scale an explicit reference.
@@ -48,13 +48,18 @@ impl ContinuousColorScale {
         }
     }
 
-    pub(crate) fn convert_physical(&mut self, source: &Unit, target: &Unit) -> Result<()> {
+    pub(crate) fn convert_physical(
+        &mut self,
+        source: &Unit,
+        target: &Unit,
+        relation: Option<Equivalency>,
+    ) -> Result<()> {
         let from = self.reference.take();
         let from = from.as_ref().unwrap_or(source);
         if from.same_representation(target) {
             return Ok(());
         }
-        let convert = from.converter_to(target)?;
+        let convert = from.converter_in(target, relation)?;
         if let Some(domain) = &mut self.domain {
             let (a, b) = convert.convert_interval(domain.as_pair())?;
             *domain = std::sync::Arc::new(ColorDomain::exact(a, b)?);
@@ -62,22 +67,44 @@ impl ContinuousColorScale {
         if let ContinuousSelection::Diverging { center, .. } = &mut self.selection {
             *center = convert.convert(*center)?;
         }
-        self.normalization = self.normalization.convert_physical(from, target)?;
+        self.normalization = self
+            .normalization
+            .convert_physical(from, target, relation)?;
         self.validate()
     }
 }
 
 impl Normalization {
-    pub(crate) fn convert_physical(&self, from: &Unit, target: &Unit) -> Result<Self> {
+    pub(crate) fn convert_physical(
+        &self,
+        from: &Unit,
+        target: &Unit,
+        relation: Option<Equivalency>,
+    ) -> Result<Self> {
         if from.same_representation(target) {
             return Ok(self.clone());
         }
-        let convert = from.converter_to(target)?;
+        let convert = from.converter_in(target, relation)?;
         let delta = |v| {
+            if !convert.is_affine() {
+                return Err(invalid(
+                    "a nonlinear scale relation has no constant physical step",
+                ));
+            }
             from.difference()?
-                .converter_to(&target.difference()?)?
+                .converter_in(&target.difference()?, relation)?
                 .convert(v)
         };
+        if convert.is_decreasing()
+            && matches!(
+                self,
+                Self::ControlPoints { .. } | Self::Binned { .. } | Self::Cyclic { .. }
+            )
+        {
+            return Err(invalid(
+                "a decreasing scale relation requires color boundaries authored in the target unit",
+            ));
+        }
         match self {
             Self::Log { .. } | Self::SymLog { .. } | Self::Asinh { .. }
                 if convert.convert(0.)? != 0. =>

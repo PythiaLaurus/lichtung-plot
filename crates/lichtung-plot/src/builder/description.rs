@@ -1815,7 +1815,7 @@ pub(crate) struct SharedPayload {
         std::collections::HashMap<crate::scales::ScaleRef, Arc<NumericFormat>>,
     pub(crate) scale_groups: Vec<crate::scales::ScaleGroup>,
     pub(crate) facet_scale_views: Vec<(crate::layout::PanelPath, PlotDescription)>,
-    pub(crate) scale_targets: Vec<(crate::scales::ScaleRef, crate::units::UnitTarget)>,
+    pub(crate) scale_targets: Vec<(crate::scales::ScaleRef, super::scale_units::ScaleTarget)>,
     pub(crate) shared_channel_domains:
         std::collections::HashMap<crate::scales::resolve::SharedScaleKey, (f64, f64)>,
     pub(super) facet: Option<FacetSpec>,

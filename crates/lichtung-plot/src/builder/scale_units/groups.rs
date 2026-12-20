@@ -133,9 +133,6 @@ fn target(members: &[Member<'_>]) -> Result<Option<Unit>> {
                 .into(),
             )
         })?;
-        source.converter_to(reference).map_err(|e| {
-            e.with_prefix(&format!("scale_group member {} {:?}", m.occurrence, m.key))
-        })?;
         mixed |= !source.same_representation(reference);
         if let Some(declared) = m.plot.inherited_scale_policy(&m.key) {
             if let Some(previous) = policy {
@@ -166,6 +163,15 @@ fn target(members: &[Member<'_>]) -> Result<Option<Unit>> {
         return Ok(None);
     };
     if let Some(fixed) = policy.fixed_unit() {
+        for m in members {
+            m.values
+                .get_unit()
+                .expect("checked source")
+                .converter_in(fixed, m.plot.inherited_relation(&m.key))
+                .map_err(|e| {
+                    e.with_prefix(&format!("scale_group member {} {:?}", m.occurrence, m.key))
+                })?;
+        }
         return Ok(Some(fixed.clone()));
     }
     let mut range: Option<(f64, f64)> = None;

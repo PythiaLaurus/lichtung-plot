@@ -514,6 +514,7 @@ impl ComponentColorScale {
         index: usize,
         source: &crate::units::Unit,
         target: &crate::units::Unit,
+        relation: Option<crate::units::Equivalency>,
     ) -> Result<()> {
         match self.kind.as_mut() {
             ComponentScaleKind::Table {
@@ -527,10 +528,10 @@ impl ComponentColorScale {
                     .and_then(ColorDomain::get_unit)
                     .unwrap_or(source);
                 normalizations[index] =
-                    normalizations[index].convert_physical(reference, target)?;
+                    normalizations[index].convert_physical(reference, target, relation)?;
                 if let Some(d) = domain.as_deref() {
                     let (lo, hi) = reference
-                        .converter_to(target)?
+                        .converter_in(target, relation)?
                         .convert_interval(d.as_pair())?;
                     normalizations[index].validate_domain((lo, hi))?;
                     *domain = Some(std::sync::Arc::new(ColorDomain::exact(lo, hi)?));
@@ -538,7 +539,7 @@ impl ComponentColorScale {
                 Ok(())
             }
             ComponentScaleKind::Combine { scales, .. } => {
-                scales[index].convert_physical(source, target)
+                scales[index].convert_physical(source, target, relation)
             }
         }
     }

@@ -9183,7 +9183,13 @@ pub(crate) fn capture_plot_v04(
             .map(|(address, target)| {
                 let mut entry = InlineTable::new();
                 entry.insert("scale", address.encode());
-                entry.insert("target", crate::recipe::units::encode_target(target)?);
+                entry.insert(
+                    "target",
+                    crate::recipe::units::encode_target(&target.policy)?,
+                );
+                if let Some(eq) = target.relation {
+                    entry.insert("equivalency", eq.encode());
+                }
                 Ok(Value::from(entry))
             })
             .collect::<Result<_>>()?;
@@ -9435,9 +9441,13 @@ pub(crate) fn read_plot_v04(
     let mut targets = Vec::new();
     if let Some(item) = fields.get("scale_targets") {
         for entry in array_items(item)? {
-            let fields = table(entry, &["scale", "target"])?;
+            let fields = table(entry, &["scale", "target", "equivalency"])?;
             targets.push((
                 field::<ScaleRef>(fields, "scale", None)?,
+                fields
+                    .get("equivalency")
+                    .map(|v| crate::units::Equivalency::decode(v, None))
+                    .transpose()?,
                 crate::recipe::units::decode_target(
                     fields
                         .get("target")
@@ -9573,11 +9583,11 @@ pub(crate) fn read_plot_v04(
         }
         path_text::install(desc, links)?;
         let mut seen = std::collections::HashSet::new();
-        for (address, target) in targets {
+        for (address, relation, target) in targets {
             if !seen.insert(desc.normalize_color_scale_ref(&address)) {
                 return Err(invalid(format!("duplicate target for {address:?}")));
             }
-            desc.edit_scale_target(&address, Some(target))?;
+            desc.edit_scale_relation(&address, Some(target), relation)?;
         }
         desc.capture_color_reference();
         desc.capture_size_reference();

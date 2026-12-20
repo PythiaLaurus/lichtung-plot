@@ -172,7 +172,11 @@ impl AlphaEncoding {
         }
     }
 
-    pub(crate) fn convert_measurement(&mut self, target: &crate::units::Unit) -> Result<()> {
+    pub(crate) fn convert_measurement(
+        &mut self,
+        target: &crate::units::Unit,
+        relation: Option<crate::units::Equivalency>,
+    ) -> Result<()> {
         match &mut self.binding {
             Binding::Theme | Binding::Fixed(_) => {
                 Err(Error::Data("alpha has no numeric mapping".into()))
@@ -180,7 +184,7 @@ impl AlphaEncoding {
             Binding::Observations(v)
             | Binding::Single(v)
             | Binding::Keyed(_, v)
-            | Binding::Bins(_, v) => v.convert_measurement(target),
+            | Binding::Bins(_, v) => v.convert_measurement(target, relation),
         }
     }
 
