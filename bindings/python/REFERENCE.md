@@ -27,13 +27,19 @@ browse the [complete examples](examples/).
 
 ## Select columns and preserve row identity
 
-Pass a table as the first argument and each variable by keyword. Here
-`frame` is a pandas or eager Polars DataFrame with three numeric columns
-named `Time`, `Control` and `Treated`.
+Pass a table as the first argument and each variable by keyword. For example,
+a pandas DataFrame with three numeric columns named `Time`, `Control` and
+`Treated`:
 
 ```python
+import pandas as pd
 from lichtung_plot import col, cols, scatter
 
+frame = pd.DataFrame({
+    "Time": [0., 1., 2.],
+    "Control": [1., 2., 3.],
+    "Treated": [2., 3., 4.],
+})
 plot = scatter(frame, x=col["Time"], y=cols["Control", "Treated"])
 plot.x_label("Time (hours)")
 ```
@@ -1446,14 +1452,34 @@ Explicit memory inputs replace the corresponding default file source.
 
 For CSV/TSV, `add_binding` and `set_binding_source` accept `schema` and
 per-column `null_values` dictionaries keyed by plain `str` or `int`. Use
-positions for headerless files and repeated headers. For example:
+positions for headerless files and repeated headers. Build a table-backed
+recipe, then point its `"data"` binding at a small headerless CSV in a
+temporary directory so the example never touches files in the current
+directory:
 
 ```python
-recipe.set_binding_source(
-    "data", "readings.csv", has_header=False,
-    schema={0: "u16", -1: "f64"}, null_values={-1: ["NA"]},
-    key_map={"time": {"index": 0}, "depth": {"index": -1}},
-)
+import tempfile
+from pathlib import Path
+
+import pandas as pd
+import lichtung_plot as lp
+from lichtung_plot.data import DataRole
+
+frame = pd.DataFrame({"time": [0, 1], "depth": [10., 12.]})
+recipe = lp.scatter(frame, x=lp.col["time"], y=lp.col["depth"]).get_recipe()
+assert [binding.name for binding in recipe.bindings()] == ["data"]
+with tempfile.TemporaryDirectory() as tmp:
+    path = Path(tmp) / "readings.csv"
+    path.write_text("0,10\n1,NA\n2,14\n", encoding="utf-8")
+    recipe.set_binding_source(
+        "data", path, has_header=False,
+        schema={0: "u16", -1: "f64"}, null_values={-1: ["NA"]},
+        key_map={"time": {"index": 0}, "depth": {"index": -1}},
+    )
+    recipe.check()
+    built = recipe.build()
+    assert list(built.data(DataRole.Y)) == [10., None, 14.]
+    built.svg(Path(tmp) / "readings.svg")
 ```
 
 Positions start at zero and count back from the current width when negative.
