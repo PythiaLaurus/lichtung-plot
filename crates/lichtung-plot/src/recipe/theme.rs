@@ -902,6 +902,7 @@ record!(LegendSpacing {
     shared_gap => get_shared_gap [borrow],
     entry_gap => get_entry_gap [borrow],
     title_gap => get_title_gap [borrow],
+    section_gap => get_section_gap [borrow],
     glyph_edge_padding => get_glyph_edge_padding [borrow],
     inside_inset => get_inside_inset [borrow],
     outside_inset => get_outside_inset [borrow],

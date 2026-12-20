@@ -20,6 +20,10 @@ fn independent_preset_and_complete_custom_theme_round_trip_without_fonts() {
         let path = folder.path().join(format!("{name}.toml"));
         let declaration = preset.recipe(&path).unwrap();
         assert_eq!(declaration.theme().unwrap(), preset);
+        assert_eq!(
+            preset.legend().get_spacing().get_section_gap(),
+            &RelativeSpacing::ratio(3, 2).unwrap()
+        );
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains(&format!("recipe_version = \"{RECIPE_VERSION}\"")));
         assert!(text.contains(&format!("preset = \"{name}\"")));
@@ -120,6 +124,9 @@ recipe_version = "0.7.0"
 [theme]
 preset = "nature"
 
+[theme.legend.spacing]
+section_gap = { numerator = 7, denominator = 4 }
+
 [theme.legend.gradient_lengths]
 minimum = { numerator = 3, denominator = 2 }
 preferred = { numerator = 5, denominator = 2 }
@@ -156,6 +163,14 @@ root_padding = {left = {px = 2}, top = {em = {numerator = 1, denominator = 3}}}
     assert_eq!(
         theme.legend().get_gradient_lengths().get_minimum(),
         &RelativeSpacing::ratio(3, 2).unwrap()
+    );
+    assert_eq!(
+        theme.legend().get_spacing().get_section_gap(),
+        &RelativeSpacing::ratio(7, 4).unwrap()
+    );
+    assert_eq!(
+        theme.legend().get_spacing().get_title_gap(),
+        Theme::nature().legend().get_spacing().get_title_gap()
     );
     assert_eq!(theme.surfaces(), Theme::nature().surfaces());
     let other = folder.path().join("copy.toml");

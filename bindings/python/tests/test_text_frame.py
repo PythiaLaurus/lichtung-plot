@@ -3,7 +3,7 @@
 import pytest
 
 from lichtung_plot import Color, Text, Theme, scatter
-from lichtung_plot.layout import Insets, Length
+from lichtung_plot.layout import Insets, Length, RelativeSpacing
 from lichtung_plot.style import Paint, Stroke
 from lichtung_plot.text import TextFrame, TextLayout, TextTarget
 from lichtung_plot.theme import TextFrameTheme
@@ -56,6 +56,12 @@ def test_complete_theme_role_metrics_readback():
     assert slides.for_reading("paper") == paper
     assert paper.typography.annotations.panel_tag != paper.typography.annotations.panel_text
     assert slides.get_recipe().theme() == slides
+    assert base.legend.spacing.section_gap == RelativeSpacing(1.5)
+    spacing = base.legend.spacing.copy_with(section_gap=RelativeSpacing(2.25))
+    assert spacing.section_gap == RelativeSpacing(2.25)
+    assert spacing.title_gap == base.legend.spacing.title_gap
+    legend = base.legend.copy_with(spacing=spacing)
+    assert legend.spacing == spacing
     annotations = base.annotations.copy_with(text_frame=role)
     assert annotations.text_frame == role
     assert annotations.significance == base.annotations.significance

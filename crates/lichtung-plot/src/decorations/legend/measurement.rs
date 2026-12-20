@@ -260,7 +260,6 @@ impl MeasuredEntry {
 struct MeasuredSection {
     horizontal: bool,
     title: Option<TextBlock>,
-    title_gap: ExactLength,
     title_ascent: i64,
     title_width: ExactLength,
     title_occupancy: ExactLength,
@@ -670,7 +669,7 @@ fn measure_section(
                 .into());
         }
     }
-    let (title, title_gap, title_ascent, title_width, title_occupancy) =
+    let (title, title_ascent, title_width, title_occupancy) =
         if let Some(source) = &section.display_title {
             let (plan, gap) = measure_title(source, inner_width, theme, scope)?;
             let (ascent, descent) = text_extents(&plan)?;
@@ -678,13 +677,12 @@ fn measure_section(
             let occupancy = length(add(ascent, descent)?)?.add_length(&gap);
             (
                 Some(TextBlock::from_resolved(plan)),
-                gap,
                 ascent,
                 width,
                 occupancy,
             )
         } else {
-            (None, length(0)?, 0, length(0)?, length(0)?)
+            (None, 0, length(0)?, length(0)?)
         };
     let eligible = crate::data::source::collect_source((0..section.entries().len()).map(Ok))?;
     let mut entries = fit::collect(
@@ -786,7 +784,6 @@ fn measure_section(
     };
     Ok(MeasuredSection {
         horizontal,
-        title_gap,
         title_width,
         title,
         title_ascent,
@@ -855,10 +852,8 @@ fn section_capacities(
         tracks.push(track);
     }
     let mut gaps = length(0)?;
-    for section in sections.iter().skip(1) {
-        gaps = gaps
-            .add_length(&section.title_gap)
-            .add_length(&metrics.exact.row_gap);
+    for _ in sections.iter().skip(1) {
+        gaps = gaps.add_length(&metrics.exact.section_gap);
     }
     let reserve = hard(&gaps)?;
     let available = height
@@ -904,9 +899,8 @@ fn stack_sections(
     for (ordinal, mut section) in measured.into_iter().enumerate() {
         crate::operation::check()?;
         if ordinal > 0 {
-            let gap = section.title_gap.add_length(&metrics.exact.row_gap);
-            top = top.add_length(&gap);
-            required_height = required_height.add_length(&gap);
+            top = top.add_length(&metrics.exact.section_gap);
+            required_height = required_height.add_length(&metrics.exact.section_gap);
         }
         let horizontal = section.horizontal;
         let section_scope = scope.child(AddressRole::LegendSection, ordinal)?;
@@ -1330,7 +1324,7 @@ pub(super) fn panel_intrinsics(
     for (ordinal, section) in descriptor.sections.iter().enumerate() {
         crate::operation::check()?;
         if ordinal > 0 {
-            min_height = min_height.add_length(&metrics.exact.row_gap);
+            min_height = min_height.add_length(&metrics.exact.section_gap);
         }
         let horizontal = section.is_horizontal(placement);
         let section_height = match &section.body {

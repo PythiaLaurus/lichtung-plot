@@ -4419,6 +4419,7 @@ class LegendSpacing:
         shared_gap: RelativeSpacing,
         entry_gap: GridGap | _LengthInput,
         title_gap: RelativeSpacing,
+        section_gap: RelativeSpacing,
         glyph_edge_padding: RelativeSpacing,
         inside_inset: Insets | _LengthInput,
         outside_inset: Insets | _LengthInput,
@@ -4438,6 +4439,8 @@ class LegendSpacing:
     @property
     def title_gap(self) -> RelativeSpacing: ...
     @property
+    def section_gap(self) -> RelativeSpacing: ...
+    @property
     def glyph_edge_padding(self) -> RelativeSpacing: ...
     @property
     def inside_inset(self) -> Insets: ...
@@ -4453,6 +4456,7 @@ class LegendSpacing:
         shared_gap: RelativeSpacing = ...,
         entry_gap: GridGap | _LengthInput = ...,
         title_gap: RelativeSpacing = ...,
+        section_gap: RelativeSpacing = ...,
         glyph_edge_padding: RelativeSpacing = ...,
         inside_inset: Insets | _LengthInput = ...,
         outside_inset: Insets | _LengthInput = ...,

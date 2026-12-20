@@ -444,6 +444,7 @@ pub(crate) struct LegendMetrics {
     pub shared_gap: f64,
     pub column_gap: f64,
     pub row_gap: f64,
+    pub section_gap: f64,
     pub minimum: f64,
     pub preferred: f64,
     pub frame: Option<LegendFrameMetrics>,
@@ -530,6 +531,7 @@ impl LegendMetrics {
             shared_gap: s(&exact.shared_gap)?,
             column_gap: s(&exact.column_gap)?,
             row_gap: s(&exact.row_gap)?,
+            section_gap: s(&exact.section_gap)?,
             minimum: exact.minimum.pixels_rounded(Ceil)?,
             preferred: s(&exact.preferred)?,
             frame,
@@ -567,6 +569,7 @@ impl LegendMetrics {
             shared_gap: 0.0,
             column_gap: 0.0,
             row_gap: 0.0,
+            section_gap: 0.0,
             minimum: 0.0,
             preferred: 0.0,
             frame: None,
@@ -978,6 +981,7 @@ impl Legend {
             self.metrics.shared_gap,
             self.metrics.column_gap,
             self.metrics.row_gap,
+            self.metrics.section_gap,
         ] {
             round.observe_number(metric)?;
         }

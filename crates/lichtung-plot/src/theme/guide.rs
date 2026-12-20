@@ -29,6 +29,7 @@ validated_component!(LegendSpacing {
     borrow shared_gap: RelativeSpacing => get_shared_gap,
     borrow entry_gap: GridGap => get_entry_gap,
     borrow title_gap: RelativeSpacing => get_title_gap,
+    borrow section_gap: RelativeSpacing => get_section_gap,
     borrow glyph_edge_padding: RelativeSpacing => get_glyph_edge_padding,
     borrow inside_inset: Insets => get_inside_inset,
     borrow outside_inset: Insets => get_outside_inset,
@@ -48,6 +49,7 @@ impl LegendSpacing {
             &self.outside_gap,
             &self.shared_gap,
             &self.title_gap,
+            &self.section_gap,
             &self.glyph_edge_padding,
         ] {
             value.observe_feedback(round)?;
@@ -70,6 +72,7 @@ pub(crate) struct LegendLengths {
     pub(crate) row_gap: ExactLength,
     pub(crate) column_gap: ExactLength,
     pub(crate) title_gap: ExactLength,
+    pub(crate) section_gap: ExactLength,
     pub(crate) glyph_edge_padding: ExactLength,
     pub(crate) outside_inset: ResolvedInsets,
     pub(crate) minimum: ExactLength,
@@ -91,6 +94,7 @@ impl LegendTheme {
             row_gap: spacing.get_entry_gap().get_row().resolve(em, None)?,
             column_gap: spacing.get_entry_gap().get_column().resolve(em, None)?,
             title_gap: spacing.get_title_gap().product(title),
+            section_gap: spacing.get_section_gap().product(em),
             glyph_edge_padding: spacing.get_glyph_edge_padding().product(em),
             outside_inset: spacing.get_outside_inset().resolve(em, None)?,
             minimum: self.get_gradient_lengths().get_minimum().product(em),
@@ -217,6 +221,7 @@ impl LegendTheme {
                 .row(Length::Em(RelativeSpacing::from_pixels(3.3, 11)?))
                 .column(Length::Em(RelativeSpacing::from_pixels(13.2, 11)?)),
             RelativeSpacing::from_pixels(7.8, 12)?,
+            RelativeSpacing::ratio(3, 2)?,
             RelativeSpacing::new(0.2)?,
             Insets::all(Length::short_side(0.04)?),
             Insets::zero(),
