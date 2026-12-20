@@ -927,7 +927,10 @@ impl<K: kind::Guides> PlotAdapter<'_, K> {
     /// Forward native `guide_line` configuration.
     pub fn guide_line(
         mut self,
-        anchor: (f64, f64),
+        anchor: (
+            impl Into<crate::coordinates::NumericCoordinate>,
+            impl Into<crate::coordinates::NumericCoordinate>,
+        ),
         definition: impl Into<crate::elements::InfiniteLineSpec>,
     ) -> crate::Result<Self> {
         self.plot = self.plot.guide_line(anchor, definition)?;
@@ -935,13 +938,21 @@ impl<K: kind::Guides> PlotAdapter<'_, K> {
     }
 
     /// Forward native `guide_x_band` configuration.
-    pub fn guide_x_band(mut self, lower: f64, upper: f64) -> crate::Result<Self> {
+    pub fn guide_x_band(
+        mut self,
+        lower: impl Into<crate::coordinates::NumericCoordinate>,
+        upper: impl Into<crate::coordinates::NumericCoordinate>,
+    ) -> crate::Result<Self> {
         self.plot = self.plot.guide_x_band(lower, upper)?;
         Ok(self)
     }
 
     /// Forward native `guide_y_band` configuration.
-    pub fn guide_y_band(mut self, lower: f64, upper: f64) -> crate::Result<Self> {
+    pub fn guide_y_band(
+        mut self,
+        lower: impl Into<crate::coordinates::NumericCoordinate>,
+        upper: impl Into<crate::coordinates::NumericCoordinate>,
+    ) -> crate::Result<Self> {
         self.plot = self.plot.guide_y_band(lower, upper)?;
         Ok(self)
     }

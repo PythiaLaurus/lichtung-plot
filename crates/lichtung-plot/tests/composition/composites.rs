@@ -2589,6 +2589,7 @@ fn guide_gaps_clip_band_fill_and_thick_caps() -> lichtung_plot::Result<()> {
 fn projected_quantities_follow_the_frozen_destination_and_round_trip() -> lichtung_plot::Result<()>
 {
     use lichtung_plot::{
+        coordinates::{AxisRef, AxisSide, SecondaryAxis},
         recipe::Recipe,
         units::{Quantity, UnitRegistry},
     };
@@ -2601,6 +2602,7 @@ fn projected_quantities_follow_the_frozen_destination_and_round_trip() -> lichtu
     .x_target_unit("cm")?
     .y_unit("mm")?
     .y_limits(0., 10.)
+    .secondary_axis(SecondaryAxis::converted_unit(AxisSide::Top, "m")?)?
     .size(520, 340);
     let frozen = base.render()?;
     let _updated = base.x_target_unit("m")?;
@@ -2621,6 +2623,15 @@ fn projected_quantities_follow_the_frozen_destination_and_round_trip() -> lichtu
     };
     let pixels = frozen.compose([paint(pin)?])?.pixels()?;
     assert_eq!(sample(&pixels, center.0 + 9., center.1 - 6.), color);
+
+    let mixed = TextPosition::new(
+        TextCoordinate::data(DataCoordinate::numeric(Quantity::new(1., "cm")?)?),
+        TextCoordinate::data_area_fraction(0.5)?,
+    );
+    let pin = PlacePoint::project(mixed)?.x_axis(AxisRef::secondary(AxisSide::Top, 0))?;
+    assert_eq!(pin.projected_units()[0].unwrap().expression(), "cm");
+    let pixels = frozen.compose([paint(pin)?])?.pixels()?;
+    assert_eq!(sample(&pixels, center.0, center.1), color);
 
     let pitch = UnitRegistry::standard()
         .define("lab_pitch", Quantity::new(0.5, "mm")?)?

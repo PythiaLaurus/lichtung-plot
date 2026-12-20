@@ -338,3 +338,24 @@ fn measured_scales_keep_components_and_opacity_independent(
     assert_eq!(plot.get_point_alpha().values().unwrap().get(0), Some(0.2));
     Ok(())
 }
+
+#[test]
+fn measured_guides_follow_explicit_axis_relations() -> Result<(), Box<dyn std::error::Error>> {
+    use lichtung_plot_polars::units::{Equivalency, Quantity};
+    let frame = df!("wave" => [400., 600.], "time" => [1., 2.])?;
+    let plot = Line::from_data(&frame, "wave", "time")?
+        .x_unit("nm")?
+        .y_unit("s")?
+        .guide_x_band(Quantity::new(450., "nm")?, Quantity::new(0.55, "µm")?)?
+        .guide_y_band(Quantity::new(1.2, "s")?, 1.8)?
+        .x_target_unit_with("Hz", Equivalency::spectral())?
+        .y_target_unit_with("Hz", Equivalency::period_frequency())?
+        .guide_line((Quantity::new(500., "nm")?, 0.75), 0.)?;
+    assert_eq!(plot.get_x_equivalency(), Some(Equivalency::spectral()));
+    assert_eq!(
+        plot.get_y_equivalency(),
+        Some(Equivalency::period_frequency())
+    );
+    plot.render()?;
+    Ok(())
+}

@@ -17,7 +17,7 @@ pub use crate::spec::{
     TickPositions, TickRequirement, TickSingleton, TickSpace, ValueSort,
 };
 pub use crate::text::position::{
-    DataCoordinate, DataPosition, IntoDataCoordinate, IntoDataPosition,
+    DataCoordinate, DataPosition, IntoDataCoordinate, IntoDataPosition, NumericCoordinate,
 };
 pub use scale::{Aspect, AxisInterval, AxisScale, MinorTicks, ScaleFunction};
 pub use secondary::{

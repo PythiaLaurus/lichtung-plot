@@ -193,7 +193,7 @@ pub(crate) fn decode_target(item: &Item) -> Result<UnitTarget> {
 
 // The encoder visits the fixed-shape, typed native snapshot. The reader
 // above checks each record before descending into untrusted TOML.
-fn portable(value: Json) -> Result<Value> {
+fn portable(value: Json, check: fn() -> Result<()>) -> Result<Value> {
     match value {
         Json::String(s) => Ok(Value::from(s)),
         Json::Bool(b) => Ok(Value::from(b)),
@@ -204,8 +204,8 @@ fn portable(value: Json) -> Result<Value> {
         Json::Array(items) => {
             let mut array = toml_edit::Array::new();
             for item in items {
-                crate::operation::check()?;
-                array.push(portable(item)?);
+                check()?;
+                array.push(portable(item, check)?);
             }
             Ok(array.into())
         }
@@ -213,7 +213,7 @@ fn portable(value: Json) -> Result<Value> {
             let mut table = InlineTable::new();
             for (name, item) in fields {
                 if !item.is_null() {
-                    table.insert(&name, portable(item)?);
+                    table.insert(&name, portable(item, check)?);
                 }
             }
             Ok(table.into())
@@ -222,8 +222,22 @@ fn portable(value: Json) -> Result<Value> {
     }
 }
 
+// Layout coordinates have an infallible codec. Native unit snapshots contain
+// only bounded records and positive finite magnitudes whose bits fit i64.
+// The enclosing writer handles cancellation between coordinates.
+pub(crate) fn coordinate_unit(unit: &Unit) -> Value {
+    portable(
+        serde_json::to_value(unit).expect("native unit declaration"),
+        || Ok(()),
+    )
+    .expect("validated unit declaration")
+}
+
 pub(crate) fn encode_unit(unit: &Unit) -> Result<Value> {
-    portable(serde_json::to_value(unit).map_err(|e| invalid(format!("invalid unit: {e}")))?)
+    portable(
+        serde_json::to_value(unit).map_err(|e| invalid(format!("invalid unit: {e}")))?,
+        crate::operation::check,
+    )
 }
 
 pub(crate) fn encode_target(target: &UnitTarget) -> Result<Value> {
@@ -231,6 +245,7 @@ pub(crate) fn encode_target(target: &UnitTarget) -> Result<Value> {
         UnitTarget::Fixed(unit) => encode_unit(unit),
         UnitTarget::Automatic(_) => portable(
             serde_json::to_value(target).map_err(|e| invalid(format!("invalid target: {e}")))?,
+            crate::operation::check,
         ),
     }
 }

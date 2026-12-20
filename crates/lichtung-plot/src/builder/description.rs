@@ -2575,6 +2575,11 @@ impl PlotDescription {
             })
         };
 
+        for (content, _) in &mut items {
+            if let AddedLayerContent::Authored(layer) = content {
+                self.capture_layer_coordinates(layer);
+            }
+        }
         // Rebinding can still reject a filtered or invalid dependency after
         // slot allocation. Publish axes, order, edits and births together.
         let mut staged = (transfer.is_some()
@@ -2614,6 +2619,7 @@ impl PlotDescription {
                 .insert(cursor, crate::elements::LayerSlot::Added(slot));
             slots.push(slot);
         }
+        destination.capture_new_sources();
         destination.capture_scale_bars()?;
         if let Some(mut staged) = staged {
             if let Some(t) = transfer {
@@ -2662,6 +2668,7 @@ impl PlotDescription {
         }
         if let AddedLayerContent::Authored(layer) = &mut content {
             crate::elements::ops::path_text::bind_layer(self, layer)?;
+            self.capture_layer_coordinates(layer);
         }
         if let AddedLayerContent::Scientific(sci) = &content {
             crate::elements::overlay::validate_scientific_overlay_compatibility(
@@ -2693,6 +2700,7 @@ impl PlotDescription {
             .ok_or_else(|| crate::Error::Data("added layer slot counter overflow".into()))?;
         payload.install_snapshot_edits(&mut content)?;
         payload.install_added_entry(AddedLayerEntry { slot, content });
+        self.capture_new_sources();
         self.capture_scale_bars()?;
         Ok(slot)
     }
@@ -2714,7 +2722,8 @@ impl PlotDescription {
         ]));
     }
 
-    fn push_annotation_layer(&mut self, layer: crate::elements::AuthoredLayer) {
+    fn push_annotation_layer(&mut self, mut layer: crate::elements::AuthoredLayer) {
+        self.capture_layer_coordinates(&mut layer);
         let payload = self.payload_mut();
         let slot = payload.next_added_slot;
         payload.next_added_slot = slot.saturating_add(1);

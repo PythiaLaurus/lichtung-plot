@@ -56,6 +56,9 @@ impl PlotDescription {
             || self.payload.axes.iter().any(|a| a.units.is_some())
             || (0..2).any(|side| self.supplied_positions_have_units(side))
             || self
+                .authored_layers()
+                .any(crate::elements::AuthoredLayer::has_measurements)
+            || self
                 .input_ref()
                 .measurements()
                 .into_iter()
@@ -167,6 +170,13 @@ impl PlotDescription {
                 for position in plot.estimate_positions(side).into_iter().flatten() {
                     visit(plot, position.get_unit().or(source), position)?;
                 }
+            }
+            // Authored bounds are trained together with their inline geometry,
+            // respecting masks, visibility and the owner's range policy.
+            if !training {
+                plot.visit_authored_columns(side, |column| {
+                    visit(plot, column.get_unit().or(source), column)
+                })?;
             }
             for points in &plot.payload.point_layers {
                 let values = [&points.x, &points.y][side];
@@ -515,6 +525,15 @@ impl PlotDescription {
             }
         }
         for plot in plots {
+            let key = secondary.map(|s| s.0);
+            for member in key
+                .is_none()
+                .then_some(*plot)
+                .into_iter()
+                .chain(plot.measured_layers(side, key))
+            {
+                member.train_authored(side, source, &mut domain)?;
+            }
             let host = plot.owner_source(side, secondary);
             plot.visit_axis_inputs(
                 side,
@@ -727,6 +746,7 @@ impl PlotDescription {
         inherited: [Option<&Unit>; 2],
         targets: [Option<&Unit>; 2],
     ) -> Result<()> {
+        self.prepare_authored(inherited, targets)?;
         for (side, target) in targets.into_iter().enumerate() {
             let Some(target) = target else { continue };
             if self.payload.measurement_rows[side]

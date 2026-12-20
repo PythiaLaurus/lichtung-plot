@@ -447,7 +447,7 @@ impl crate::elements::drawn::PlacementBase for ScopedPlacementBase<'_, '_> {
 
     fn project_point(
         &self,
-        point: &crate::layout::ProjectedPoint,
+        point: &crate::layout::ProjectedPosition,
         panel: Option<&PanelPath>,
         x_axis: Option<&crate::coordinates::AxisRef>,
         y_axis: Option<&crate::coordinates::AxisRef>,

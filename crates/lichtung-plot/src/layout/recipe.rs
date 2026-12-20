@@ -777,56 +777,10 @@ const POINT_AXES: &[grammar::Field] = &[
     grammar::custom("offset", false, |ctx| grammar::pair(ctx.reference::<f64>())),
 ];
 
-struct PinCoordinate(DataCoordinate, Option<crate::units::Unit>);
-
-impl Codec for PinCoordinate {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::one_of([
-            ctx.reference::<DataCoordinate>(),
-            grammar::object(
-                [
-                    ("value", ctx.reference::<f64>()),
-                    ("unit", crate::recipe::units::unit_schema(ctx)),
-                ],
-                &["value", "unit"],
-            ),
-        ])
-    }
-
-    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        if let Some(unit) = item.get("unit") {
-            let fields = table(item, &["unit", "value"])?;
-            Ok(Self(
-                DataCoordinate::numeric(field(fields, "value", None)?)?,
-                Some(crate::recipe::units::decode_unit(unit)?),
-            ))
-        } else {
-            Ok(Self(DataCoordinate::decode(item, None)?, None))
-        }
-    }
-}
-
-fn encode_pin(position: &DataPosition, units: &[Option<crate::units::Unit>; 2]) -> Result<Value> {
-    let mut result = toml_edit::Array::new();
-    for (coordinate, unit) in [position.get_x(), position.get_y()].into_iter().zip(units) {
-        if let Some(unit) = unit {
-            let value = coordinate
-                .get_numeric_value()
-                .ok_or_else(|| invalid("a physical placement coordinate must be numeric"))?;
-            let mut fields = InlineTable::new();
-            fields.insert("value", value.encode());
-            fields.insert("unit", crate::recipe::units::encode_unit(unit)?);
-            result.push(fields);
-        } else {
-            result.push(coordinate.encode());
-        }
-    }
-    Ok(result.into())
-}
 const POINT_PROJECT: &[grammar::Field] = &[
     grammar::custom("project", true, |ctx| {
         grammar::one_of([
-            grammar::pair(PinCoordinate::schema(ctx)),
+            grammar::pair(ctx.reference::<DataCoordinate>()),
             crate::recipe::text::coordinates_schema(ctx),
         ])
     }),
@@ -860,8 +814,10 @@ impl TryEncode for PlacePoint {
                 x_axis,
                 y_axis,
             } => {
-                let encoded = match &point.position {
-                    ProjectedPosition::Data(pos) => encode_pin(pos, &point.units)?,
+                let encoded = match point {
+                    ProjectedPosition::Data(pos) => {
+                        array(&[pos.get_x().clone(), pos.get_y().clone()])
+                    }
                     ProjectedPosition::Text(pos) => pos.encode(),
                 };
                 fields.insert("project", encoded);
@@ -922,12 +878,8 @@ impl Codec for PlacePoint {
         } else if let Some(proj) = fields.get("project") {
             grammar::record_fields(item, POINT_PROJECT)?;
             let mut p = if proj.is_array() {
-                let [x, y] = exact_pair::<PinCoordinate>(proj)?;
-                let mut pin = Self::project(DataPosition::new(x.0, y.0))?;
-                if let PointTarget::Project { point, .. } = &mut pin.target {
-                    point.units = [x.1, y.1];
-                }
-                pin
+                let [x, y] = exact_pair::<DataCoordinate>(proj)?;
+                Self::project(DataPosition::new(x, y))?
             } else {
                 Self::project(TextPosition::decode(proj, None)?)?
             };

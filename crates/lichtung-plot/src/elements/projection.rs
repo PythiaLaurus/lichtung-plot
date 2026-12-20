@@ -487,6 +487,23 @@ impl PanelProjectionMetadata {
                 ));
             }
         }
+        for entry in metadata.secondary.iter() {
+            if let Some(axis) = registered.source.get_secondary_axis_spec(&entry.axis) {
+                if let Some(unit) = axis.display_unit() {
+                    metadata.measurements.push((
+                        entry.axis.clone(),
+                        FrozenMeasurement {
+                            effective: unit.clone(),
+                            default: axis
+                                .get_independent()
+                                .and_then(|opts| opts.get_unit())
+                                .cloned(),
+                            equivalency: axis.get_equivalency(),
+                        },
+                    ));
+                }
+            }
+        }
         let Some(axes_owner) = registered.axes.coordinate() else {
             return if metadata.secondary.is_empty() && metadata.measurements.is_empty() {
                 Ok(Self::empty())
@@ -593,6 +610,20 @@ impl PanelProjectionMetadata {
             })
     }
 
+    pub(crate) fn resolve_number(
+        &self,
+        axis: &AxisRef,
+        value: &crate::text::position::Number,
+        axis_name: &str,
+    ) -> Result<f64> {
+        let unit = self.measurement(axis);
+        value.resolve(
+            unit.map(|u| &u.effective),
+            unit.and_then(|u| u.equivalency),
+            axis_name,
+        )
+    }
+
     /// Resolve one typed data coordinate to the display coordinate projected by the panel.
     pub(crate) fn resolve_side(
         &self,
@@ -626,7 +657,7 @@ impl PanelProjectionMetadata {
             };
         }
         match &coordinate.0 {
-            DataValue::Numeric(value) => Ok(Some(value.get())),
+            DataValue::Numeric(value) => self.resolve_number(&[AxisRef::X,AxisRef::Y][side], value, axis_name).map(Some),
             _ => Err(Error::Data(
                 format!(
                     "project {axis_name}: expected finite numeric coordinate matching the actual axis"

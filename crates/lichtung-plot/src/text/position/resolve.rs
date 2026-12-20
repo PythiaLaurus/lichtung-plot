@@ -172,7 +172,11 @@ pub(crate) fn data(
                     .into(),
                 ));
             }
-            let value = value.get();
+            let value = value.resolve(
+                registered.source.payload.axes[side].effective_unit(),
+                registered.source.axis_equivalency(side),
+                ["x", "y"][side],
+            )?;
             if side == 0 && axes.logarithmic() {
                 if value <= 0.0 {
                     return Err(Error::Render(

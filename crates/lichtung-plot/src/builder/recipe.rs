@@ -32,6 +32,7 @@ use self::overrides::connector;
 use super::{AxisOrder, Plot, PlotDescription};
 
 mod admission;
+mod anchor_units;
 mod components;
 mod extras;
 pub(crate) use extras::{capture_status, read_panel_status, status_schema, StatusSupply};

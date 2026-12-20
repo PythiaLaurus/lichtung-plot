@@ -8,6 +8,7 @@ use crate::{
     Error, NumericValues, Result,
 };
 
+mod anchors;
 mod estimates;
 mod prepare;
 mod reductions;
@@ -245,6 +246,7 @@ impl PlotDescription {
                 format!("{axis} unit requires a numeric axis").into(),
             ));
         }
+        self.capture_attached_coordinates(side);
         if side == 0 {
             self.capture_scale_bars()?;
         }
@@ -315,6 +317,7 @@ impl PlotDescription {
             }
         }
         self.capture_axis_config(side);
+        self.capture_attached_coordinates(side);
         if side == 0 {
             self.capture_scale_bars()?;
         }

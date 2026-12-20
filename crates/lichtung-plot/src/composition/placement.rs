@@ -252,7 +252,7 @@ fn frozen_legend_from_base(
 /// Share the same typed target projection for final, editable and Plot placements.
 /// A pair of figure fractions needs no scientific panel unless one was selected.
 pub(crate) fn project_placement_point<'a>(
-    point: &crate::layout::ProjectedPoint,
+    point: &crate::layout::ProjectedPosition,
     panel: Option<&crate::layout::PanelPath>,
     x_axis: Option<&crate::coordinates::AxisRef>,
     y_axis: Option<&crate::coordinates::AxisRef>,
@@ -261,9 +261,9 @@ pub(crate) fn project_placement_point<'a>(
         Option<&crate::layout::PanelPath>,
     ) -> Result<&'a crate::elements::drawn::CapturedPanelProjection>,
 ) -> Result<(f64, f64)> {
-    let css = match &point.position {
+    let css = match point {
         crate::layout::ProjectedPosition::Data(position) => {
-            resolve_panel(panel)?.project_pin(position, &point.units, [x_axis, y_axis])?
+            resolve_panel(panel)?.project_position_css(position, x_axis, y_axis)?
         }
         crate::layout::ProjectedPosition::Text(position) => {
             let crate::text::position::Position::Coordinates(x, y) = &position.0 else {
@@ -317,7 +317,7 @@ impl crate::elements::drawn::PlacementBase for FullPlacementBase<'_> {
 
     fn project_point(
         &self,
-        point: &crate::layout::ProjectedPoint,
+        point: &crate::layout::ProjectedPosition,
         panel: Option<&crate::layout::PanelPath>,
         x_axis: Option<&crate::coordinates::AxisRef>,
         y_axis: Option<&crate::coordinates::AxisRef>,
@@ -522,7 +522,7 @@ impl crate::elements::drawn::PlacementBase for PlotFloatingOccurrence<'_> {
 
     fn project_point(
         &self,
-        point: &crate::layout::ProjectedPoint,
+        point: &crate::layout::ProjectedPosition,
         panel: Option<&crate::layout::PanelPath>,
         x_axis: Option<&crate::coordinates::AxisRef>,
         y_axis: Option<&crate::coordinates::AxisRef>,
@@ -2016,7 +2016,7 @@ impl Placement {
         base: Option<&dyn crate::elements::drawn::PlacementBase>,
         raw_origin: (f64, f64),
     ) -> Result<ResolvedTarget> {
-        let project = |point: &crate::layout::ProjectedPoint,
+        let project = |point: &crate::layout::ProjectedPosition,
                        panel: Option<&crate::layout::PanelPath>,
                        x_axis: Option<&crate::coordinates::AxisRef>,
                        y_axis: Option<&crate::coordinates::AxisRef>| {

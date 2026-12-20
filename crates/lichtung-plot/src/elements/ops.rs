@@ -1072,8 +1072,12 @@ pub(crate) fn validate_member_key_payload(
 
 // ── AuthoredLayer data_values readback ───────────────────────────────────────
 
-pub(crate) fn authored_layer_data(layer: &AuthoredLayer, owner: &ElementRef) -> Vec<DataValue> {
-    crate::builder::data_access::authored_layer_data(layer, owner)
+pub(crate) fn authored_layer_data(
+    layer: &AuthoredLayer,
+    owner: &ElementRef,
+    host: Option<&PlotDescription>,
+) -> Vec<DataValue> {
+    crate::builder::data_access::authored_layer_data(layer, owner, host)
 }
 
 // ── Resolved declaration node descriptor ─────────────────────────────────────
@@ -3340,7 +3344,7 @@ pub(crate) fn element_info(
                     }
                 }
             }
-            let roles = authored_layer_data(layer, &decl_ref)
+            let roles = authored_layer_data(layer, &decl_ref, Some(desc))
                 .into_iter()
                 .map(|v| v.info().clone())
                 .collect();
@@ -3498,7 +3502,7 @@ pub(crate) fn element_info(
                 ..scope
             }
             .authored_owner(desc, slot, layer);
-            let roles = authored_layer_data(layer, &layer_decl)
+            let roles = authored_layer_data(layer, &layer_decl, Some(desc))
                 .into_iter()
                 .map(|v| v.info().clone())
                 .collect();
@@ -4480,6 +4484,7 @@ pub(crate) fn read_element(
                 &desc.payload.element_overrides,
                 resolved_theme.as_ref(),
             )?;
+            cloned.freeze_sources(desc);
             cloned.from_read_element = true;
             Ok(ElementSnapshot::Layer(Layer {
                 declaration: LayerDeclaration::Authored(Box::new(cloned)),
@@ -4714,10 +4719,12 @@ pub(crate) fn read_element(
                 active_panel: declaring_panel,
             }
             .authored_owner(desc, LayerSlot::Added(slot), layer);
-            let data_values = authored_layer_data(layer, &owner);
+            let data_values = authored_layer_data(layer, &owner, Some(desc));
             let props = element_properties_resolved(desc, placement, &target, &canonical);
+            layer.freeze_element_sources(&mut el, desc);
             let bindings = || {
                 let mut closed = layer.closed_bindings();
+                closed.freeze_sources(desc);
                 if layer.panel_annotation().is_some() {
                     closed.facet_target.clone_from(&layer.facet_target);
                 }

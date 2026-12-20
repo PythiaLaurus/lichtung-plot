@@ -920,7 +920,8 @@ impl CapturedPanelProjection {
             ));
         }
         self.metadata
-            .resolve_side(side, coordinate, axis_name)?
+            .resolve_side(side, coordinate, axis_name)
+            .map_err(|e| e.at_panel(["projected x", "projected y"][side], &self.panel))?
             .ok_or_else(|| {
                 Error::Data(
                     format!("project {axis_name}: coordinate is absent from the frozen panel axis")
@@ -1010,7 +1011,9 @@ impl CapturedPanelProjection {
                             .0
                             .precheck_primary_axis(axis_side, axis_name)?;
                         let secondary = match &coordinate.0 {
-                            DataValue::Numeric(value) => value.get(),
+                            DataValue::Numeric(value) => {
+                                self.metadata.resolve_number(axis, value, axis_name)?
+                            }
                             _ => {
                                 return Err(Error::Data(
                                     format!(
@@ -1075,7 +1078,9 @@ impl CapturedPanelProjection {
                             temporal.to_display(raw)?
                         } else {
                             match &coordinate.0 {
-                                DataValue::Numeric(value) => value.get(),
+                                DataValue::Numeric(value) => {
+                                    self.metadata.resolve_number(axis, value, axis_name)?
+                                }
                                 _ => {
                                     return Err(Error::Data(
                                         format!(
@@ -1203,42 +1208,6 @@ impl CapturedPanelProjection {
         let px = self.apply_prepared_math(0, prepared_x, "x-axis")?;
         let py_up = self.apply_prepared_math(1, prepared_y, "y-axis")?;
         self.finish_css(px, py_up)
-    }
-
-    /// Convert physical coordinates in the destination panel, before the
-    /// selected axis mapping and final CSS offset.
-    pub(crate) fn project_pin(
-        &self,
-        position: &crate::coordinates::DataPosition,
-        units: &[Option<crate::units::Unit>; 2],
-        axes: [Option<&AxisRef>; 2],
-    ) -> Result<(f64, f64)> {
-        use crate::coordinates::DataCoordinate;
-        let coordinate = |side: usize, value: &DataCoordinate| -> Result<DataCoordinate> {
-            let Some(unit) = &units[side] else {
-                return Ok(value.clone());
-            };
-            let selected = self.resolve_axis(side, axes[side])?;
-            let measurement = self
-                .metadata
-                .measurement(&selected.axis)
-                .ok_or_else(|| Error::Data("the frozen axis has no physical unit".into()))?;
-            let raw = value.get_numeric_value().ok_or_else(|| {
-                Error::Data("physical positions require numeric coordinates".into())
-            })?;
-            DataCoordinate::numeric(
-                unit.converter_in(&measurement.effective, measurement.equivalency)?
-                    .convert(raw)?,
-            )
-        };
-        if units.iter().all(Option::is_none) {
-            return self.project_position_css(position, axes[0], axes[1]);
-        }
-        let x =
-            coordinate(0, position.get_x()).map_err(|e| e.at_panel("projected x", &self.panel))?;
-        let y =
-            coordinate(1, position.get_y()).map_err(|e| e.at_panel("projected y", &self.panel))?;
-        self.project_data_pair_css(&x, &y, axes[0], axes[1])
     }
 
     pub(crate) fn project_position_css(
@@ -1595,7 +1564,7 @@ pub(crate) trait PlacementBase {
     fn canonical_panel(&self, panel: &PanelPath) -> Result<PanelPath>;
     fn project_point(
         &self,
-        point: &crate::layout::ProjectedPoint,
+        point: &crate::layout::ProjectedPosition,
         panel: Option<&PanelPath>,
         x_axis: Option<&crate::coordinates::AxisRef>,
         y_axis: Option<&crate::coordinates::AxisRef>,
