@@ -6380,8 +6380,10 @@ default. A new primary layer from `read_element` or a bound `Layer` converts
 its own scientific coordinates to that effective unit before projection.
 Only a declared source default on the supplier can type bare measurements;
 the unit on a supplier's input column describes that column alone. Reject
-unknown or incompatible sources. Moving a frozen piece leaves its projected
-ink unchanged.
+unknown or incompatible sources. Physical layers and projected quantities can
+use an equivalency only when the selected frozen axis explicitly retains it.
+Coordinates already compatible with its target use ordinary unit conversion.
+Moving a frozen piece leaves its projected ink unchanged.
 
 Either component of a Rust `PlacePoint::project` tuple can be a `Quantity`.
 Resolve it against the selected destination axis's effective unit before

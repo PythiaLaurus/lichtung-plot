@@ -836,6 +836,35 @@ fn measured_frame_auto_uses_the_full_domain_and_per_frame_keeps_individual_units
 }
 
 #[test]
+fn measured_frame_shared_target_does_not_share_equivalency() -> Result<()> {
+    use crate::units::Equivalency;
+    let wavelengths = distances([500., 600.], "nm")?.y_limits(400., 800.);
+    let converted = wavelengths
+        .clone()
+        .y_target_unit_with("Hz", Equivalency::spectral())?;
+    let frequencies = distances([599_584_916_000_000., 499_654_096_666_666.7], "Hz")?
+        .y_limits(374_740_572_500_000., 749_481_145_000_000.);
+    let frames = Frames::from_figures([(&converted, JAN), (&frequencies, FEB)])?;
+    let shared = frames.render()?;
+    let panel = PanelPath::root();
+    for frame in &shared {
+        assert_eq!(y_unit(frame, &panel)?, "Hz");
+        assert_eq!(
+            projection(frame, &panel).y_range(),
+            (374_740_572_500_000., 749_481_145_000_000.)
+        );
+    }
+
+    let mixed = frames.replace(1, &wavelengths)?;
+    let error = mixed.render().unwrap_err();
+    assert_eq!(error.diagnostic().unwrap().context().frame(), Some(1));
+    let separate = mixed.domains(FrameDomains::PerFrame).render()?;
+    assert_eq!(y_unit(&separate[0], &panel)?, "Hz");
+    assert_eq!(y_unit(&separate[1], &panel)?, "nm");
+    Ok(())
+}
+
+#[test]
 fn measured_frame_targets_cross_canvas_links_by_mount() -> Result<()> {
     use crate::units::UnitTarget;
     let canvas = |length: f64| -> Result<_> {

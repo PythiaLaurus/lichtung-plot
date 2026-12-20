@@ -2813,3 +2813,88 @@ fn projected_box_uses_destination_quantities_and_a_separate_physical_supplier(
     assert!(color_near(&result, center, [249, 9, 111, 255]));
     Ok(())
 }
+
+#[test]
+fn projected_spectral_coordinates_use_only_the_frozen_axis_equivalency() -> lichtung_plot::Result<()>
+{
+    use lichtung_plot::{
+        elements::LayerSlot,
+        scales::ColorChannel,
+        units::{Equivalency, Quantity},
+        Color, Element, Layer,
+    };
+
+    let panel = PanelPath::root();
+    let source = Plot::scatter(
+        NumericValues::new("wavelength", [400., 800.]),
+        NumericValues::new("y", [0., 10.]),
+    )
+    .x_unit("nm")?
+    .x_limits(400., 800.)
+    .y_limits(0., 10.)
+    .x_target_unit_with("Hz", Equivalency::spectral())?;
+    let frozen = source.render()?;
+    let _cleared = source.clear_x_target_unit()?;
+    let area = frozen.layout_report()?.rect(&RectRef::plot_area(&panel))?;
+    // 500 nm is 60% across the frequency window for 800 nm to 400 nm.
+    let expected = (
+        area.left() + area.width() * 0.6,
+        area.top() + area.height() * 0.5,
+    );
+    let ink = [231, 17, 99, 255];
+    let dot = image(7, 7, ink);
+    for x in [
+        Quantity::new(500., "nm")?,
+        Quantity::new(599_584_916_000_000., "Hz")?,
+    ] {
+        let pin = PlacePoint::project((x, 5.))?;
+        let placed = Placement::at(&dot, pin)?.anchor(Anchor::Center);
+        assert_eq!(
+            sample(&frozen.compose([placed])?.pixels()?, expected.0, expected.1),
+            ink
+        );
+    }
+    let color = ColorChannel::fixed(Color::rgb(231, 17, 99));
+    let donor = Plot::scatter(
+        NumericValues::new("wavelength", [0.5]),
+        NumericValues::new("y", [5.]),
+    )
+    .x_unit("µm")?
+    .point_color(color.clone());
+    let primary = donor.read_element(&donor.element_ref(LayerSlot::Primary)?)?;
+    let placement = Placement::boxed(primary, area)?.projection_from(panel.clone());
+    assert!(color_near(
+        &frozen.compose([placement])?.pixels()?,
+        expected,
+        ink
+    ));
+    let point = |values: NumericValues| -> lichtung_plot::Result<_> {
+        Layer::new([Element::point().point_radius(5.)?])
+            .x(values)?
+            .y(NumericValues::new("y", [5.]))?
+            .point_color(color.clone())
+    };
+    for values in [
+        NumericValues::new("wavelength", [500.]),
+        NumericValues::new("wavelength", [0.5]).unit("µm")?,
+    ] {
+        let placed = Placement::boxed(point(values)?, area)?.projection_from((&frozen, &panel));
+        assert!(color_near(
+            &frozen.compose([placed])?.pixels()?,
+            expected,
+            ink
+        ));
+    }
+    let bad = Placement::boxed(point(NumericValues::new("x", [0.]))?, area)?
+        .projection_from(panel.clone());
+    assert!(frozen.compose([bad]).is_err());
+    let unqualified = Plot::scatter(
+        NumericValues::new("frequency", [1., 2.]),
+        NumericValues::new("y", [0., 10.]),
+    )
+    .x_unit("Hz")?
+    .render()?;
+    let pin = PlacePoint::project((Quantity::new(500., "nm")?, 5.))?;
+    assert!(unqualified.compose([Placement::at(&dot, pin)?]).is_err());
+    Ok(())
+}

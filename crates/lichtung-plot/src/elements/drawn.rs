@@ -1226,7 +1226,10 @@ impl CapturedPanelProjection {
             let raw = value.get_numeric_value().ok_or_else(|| {
                 Error::Data("physical positions require numeric coordinates".into())
             })?;
-            DataCoordinate::numeric(unit.converter_to(&measurement.effective)?.convert(raw)?)
+            DataCoordinate::numeric(
+                unit.converter_in(&measurement.effective, measurement.equivalency)?
+                    .convert(raw)?,
+            )
         };
         if units.iter().all(Option::is_none) {
             return self.project_position_css(position, axes[0], axes[1]);

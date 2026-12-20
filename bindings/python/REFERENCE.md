@@ -1284,6 +1284,14 @@ assert (first.duration_ns, second.duration_ns) == (200_000_000, 350_000_000)
 frames = Frames([first, second])
 ```
 
+For physical axes, set a common target such as `y_target_unit("cm")` or
+`y_target_unit(UnitTarget.automatic())` on the plots. With shared domains,
+automatic selection uses observations from all configured frames. Each
+axis that needs an equivalency must explicitly select it on its own plot.
+`series.domains("per_frame")` allows each figure to select its own unit.
+Inspect the effective units on the rendered layout nodes. A `TimedOutput`
+keeps the units and projection of that particular render.
+
 Each pair gives a figure and a positive display time. You can also append
 an existing `ConfiguredFrame` or `TimedOutput` without passing another duration.
 For example, `Frames([first]).push(second)` builds a new two-frame sequence.
@@ -1646,7 +1654,10 @@ When adding a `composition.Placement`, distinguish **where it goes** from
 - `layout.PlacePoint.axes(rect.x(0.5), 20)` combines a rectangle coordinate
   with a fixed CSS-pixel coordinate. Apply `.offset(dx, dy)` after positioning.
 - `PlacePoint.project((x, y), panel=path)` places the target on the frozen
-  base's scientific axes. Choose a secondary axis with, for example,
+  base's scientific axes. Either coordinate may be a `Quantity`. For example,
+  `PlacePoint.project((Quantity(10, "mm"), 5.))` places x at 1 on a cm axis.
+  `projected_units` returns the two source units alongside the raw coordinates
+  in `projected_target`. Choose a secondary axis with, for example,
   `x_axis=AxisRef.secondary("top", 0)`. Use typed dates, aware instants or
   durations. For Boolean, numeric or tuple category keys use
   `DataCoordinate.key(...)`; for positioned series use `key_series` or
@@ -1654,5 +1665,8 @@ When adding a `composition.Placement`, distinguish **where it goes** from
 - For content that needs a scientific projection, use
   `Placement(..., projection_from=path)` to borrow from the first base or
   `projection_from=(output, path)` to borrow from another frozen figure.
+  New measurements convert to the supplier's frozen units. Bare columns
+  require explicit source defaults on physical axes. Each projected quantity
+  or new layer can use the equivalency selected on its own frozen axis.
   The placement's `x_axis` and `y_axis` select the content axes independently
   of the projected target. Fixed images and text do not take a projection.
