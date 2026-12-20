@@ -729,37 +729,36 @@ mod tests {
         assert_eq!(edited.get_y_major_direction(), TickDirection::Both);
         assert_eq!(edited.get_y_minor_direction(), TickDirection::Inward);
 
+        let clearance = |ticks: &TickTheme, side, frame: &ExactLength| {
+            let rounded = |extent: ExactLength| extent.round(SpatialRounding::Ceil).unwrap();
+            (
+                rounded(ticks.major_outward(side, frame).unwrap()),
+                rounded(ticks.major_inward(side, frame).unwrap()),
+            )
+        };
+        let px = |value| {
+            crate::layout::kernel::LayoutScalar::from_css_pixels(value, SpatialRounding::Ceil)
+                .unwrap()
+        };
+        // The frame alone occupies 0.4 px; a full tick adds 5 px plus half its stroke.
         let frame = ExactLength::pixels(0.4).unwrap();
         assert_eq!(
-            AxisLengths::hard(&base.major_outward(AxisSide::Bottom, &frame).unwrap()).unwrap(),
-            5.800_781_25
+            clearance(&base, AxisSide::Bottom, &frame),
+            (px(5.8), px(0.4))
         );
         assert_eq!(
-            AxisLengths::hard(&base.major_inward(AxisSide::Bottom, &frame).unwrap()).unwrap(),
-            0.400_390_625
+            clearance(&mixed, AxisSide::Bottom, &frame),
+            (px(0.4), px(5.8))
         );
-        // X is Inward (outward=frame, inward=frame+5+0.4), Y is Both (2.9 on both sides).
+        // A split tick occupies 2.5 + 0.4 px on each side unless the frame is thicker.
         assert_eq!(
-            AxisLengths::hard(&mixed.major_outward(AxisSide::Bottom, &frame).unwrap()).unwrap(),
-            0.400_390_625
+            clearance(&mixed, AxisSide::Left, &frame),
+            (px(2.9), px(2.9))
         );
-        assert_eq!(
-            AxisLengths::hard(&mixed.major_inward(AxisSide::Bottom, &frame).unwrap()).unwrap(),
-            5.800_781_25
-        );
-        assert_eq!(
-            AxisLengths::hard(&mixed.major_outward(AxisSide::Left, &frame).unwrap()).unwrap(),
-            2.900_390_625
-        );
-        assert_eq!(
-            AxisLengths::hard(&mixed.major_inward(AxisSide::Left, &frame).unwrap()).unwrap(),
-            2.900_390_625
-        );
-        // A frame thicker than half the tick length still governs outward clearance.
         let thick = ExactLength::pixels(4.0).unwrap();
         assert_eq!(
-            AxisLengths::hard(&mixed.major_outward(AxisSide::Left, &thick).unwrap()).unwrap(),
-            4.0
+            clearance(&mixed, AxisSide::Left, &thick),
+            (px(4.0), px(4.0))
         );
     }
 }
