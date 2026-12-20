@@ -336,3 +336,48 @@ fn spectral_windows_and_observed_units_survive_rebinding() -> Result<(), Box<dyn
     assert_eq!(reset.get_y_equivalency(), None);
     Ok(())
 }
+
+#[test]
+fn projected_regional_results_retain_source_bandwidths() -> Result<(), Box<dyn std::error::Error>> {
+    use lichtung_plot_ndarray::{
+        data::PanelData,
+        layout::{MarginalRegion, PanelPath},
+        Marginal, Plot,
+    };
+
+    let data = array![[490., 8.], [500., 9.], [512., 10.], [532., 11.]];
+    let relation = Equivalency::spectral();
+    let diagonal = PanelPath::root().matrix(0, 0);
+    let matrix = Matrix::from_data(data.view(), [0, 1])?
+        .matrix_unit(0, "nm")?
+        .matrix_unit(1, "mW")?
+        .matrix_target_unit(1, "dBm")?
+        .off_diagonal(|p: &PanelData| Ok(Plot::scatter(p.x()?, p.y()?)))?
+        .matrix_target_unit_with(0, "THz", relation)?;
+    assert_eq!(matrix.get_matrix_unit(0)?, Some(&Unit::parse("nm")?));
+    assert_eq!(matrix.get_matrix_equivalency(0)?, Some(relation));
+    assert_eq!(
+        matrix.get_matrix_target_unit(1)?.unwrap().fixed_unit(),
+        Some(&Unit::parse("dBm")?)
+    );
+    let result = matrix.stat_result_in(&diagonal)?;
+    assert_eq!(result.bandwidth_unit(), Some(&Unit::parse("nm")?));
+    assert!(result.display_bandwidth()?.is_none());
+    matrix.render_with_results()?;
+    let reset = matrix.clear_matrix_target_unit(0)?.clear_matrix_unit(0)?;
+    assert!(reset.get_matrix_unit_declaration(0)?.is_none());
+    assert!(reset.get_matrix_equivalency(0)?.is_none());
+    let plot = Marginal::from_data(
+        data.view(),
+        with_unit(0usize, "nm")?,
+        with_unit(1usize, "mW")?,
+    )?
+    .x_target_unit_with("THz", relation)?
+    .y_target_unit("dBm")?;
+    let top = plot.stat_result_in(&PanelPath::root().marginal(MarginalRegion::Top))?;
+    assert_eq!(top.bandwidth(), result.bandwidth());
+    let right = plot.stat_result_in(&PanelPath::root().marginal(MarginalRegion::Right))?;
+    assert_eq!(right.bandwidth_reference()?, Some(&Unit::parse("mW")?));
+    plot.render()?;
+    Ok(())
+}

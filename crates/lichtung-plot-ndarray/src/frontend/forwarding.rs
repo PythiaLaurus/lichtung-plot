@@ -1612,6 +1612,8 @@ macro_rules! density_group_result {
 density_group_result!(Density);
 density_group_result!(Marginal);
 density_group_result!(Matrix);
+density_group_result!(MappedMatrix);
+density_group_result!(MappedMarginal);
 
 macro_rules! regional_density_result {
     ($kind:ident) => {
@@ -1637,6 +1639,8 @@ macro_rules! regional_density_result {
 }
 regional_density_result!(Marginal);
 regional_density_result!(Matrix);
+regional_density_result!(MappedMatrix);
+regional_density_result!(MappedMarginal);
 
 impl PlotAdapter<'_, kind::Matrix> {
     /// Remove cells whose zero-based column exceeds their row, or restore them.
@@ -1648,6 +1652,89 @@ impl PlotAdapter<'_, kind::Matrix> {
 }
 
 impl<K: kind::MatrixFamily> PlotAdapter<'_, K> {
+    /// Declare the original measurement of a variable on both Matrix axes.
+    pub fn matrix_unit(
+        mut self,
+        variable: impl Into<crate::data::RawKey>,
+        unit: impl crate::units::IntoUnit,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.matrix_unit(variable, unit)?;
+        Ok(self)
+    }
+
+    /// Set the display policy on both axes of this original variable.
+    pub fn matrix_target_unit(
+        mut self,
+        variable: impl Into<crate::data::RawKey>,
+        target: impl crate::units::IntoUnitTarget,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.matrix_target_unit(variable, target)?;
+        Ok(self)
+    }
+
+    /// Use an explicit physical relation for a fixed display target.
+    pub fn matrix_target_unit_with(
+        mut self,
+        variable: impl Into<crate::data::RawKey>,
+        target: impl crate::units::IntoUnit,
+        relation: crate::units::Equivalency,
+    ) -> crate::Result<Self> {
+        self.plot = self
+            .plot
+            .matrix_target_unit_with(variable, target, relation)?;
+        Ok(self)
+    }
+
+    /// Read the resolved source, including the column's original metadata.
+    pub fn get_matrix_unit(
+        &self,
+        variable: impl Into<crate::data::RawKey>,
+    ) -> crate::Result<Option<&crate::units::Unit>> {
+        self.plot.get_matrix_unit(variable)
+    }
+
+    /// Original spelling of the resolved source.
+    pub fn get_matrix_unit_declaration(
+        &self,
+        variable: impl Into<crate::data::RawKey>,
+    ) -> crate::Result<Option<&str>> {
+        self.plot.get_matrix_unit_declaration(variable)
+    }
+
+    /// Display policy before training.
+    pub fn get_matrix_target_unit(
+        &self,
+        variable: impl Into<crate::data::RawKey>,
+    ) -> crate::Result<Option<&crate::units::UnitTarget>> {
+        self.plot.get_matrix_target_unit(variable)
+    }
+
+    /// Physical relation selected for this original variable.
+    pub fn get_matrix_equivalency(
+        &self,
+        variable: impl Into<crate::data::RawKey>,
+    ) -> crate::Result<Option<crate::units::Equivalency>> {
+        self.plot.get_matrix_equivalency(variable)
+    }
+
+    /// Remove the variable declaration, preserving any column metadata.
+    pub fn clear_matrix_unit(
+        mut self,
+        variable: impl Into<crate::data::RawKey>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.clear_matrix_unit(variable)?;
+        Ok(self)
+    }
+
+    /// Clear this variable's target and explicit physical relation.
+    pub fn clear_matrix_target_unit(
+        mut self,
+        variable: impl Into<crate::data::RawKey>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.clear_matrix_target_unit(variable)?;
+        Ok(self)
+    }
+
     /// Forward the original variable's numeric tick format to both Matrix axes.
     pub fn matrix_tick_format(
         mut self,

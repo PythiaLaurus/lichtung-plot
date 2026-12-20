@@ -217,3 +217,49 @@ fn spectral_windows_and_observed_units_survive_rebinding() -> Result<(), Box<dyn
     assert_eq!(reset.get_y_equivalency(), None);
     Ok(())
 }
+
+#[test]
+fn projected_regional_results_retain_source_bandwidths() -> Result<(), Box<dyn std::error::Error>> {
+    use lichtung_plot_polars::{
+        data::PanelData,
+        layout::{MarginalRegion, PanelPath},
+        Marginal, Plot,
+    };
+
+    let data = df!("wave"=>[490.,500.,512.,532.], "power"=>[8.,9.,10.,11.])?;
+    let relation = Equivalency::spectral();
+    let diagonal = PanelPath::root().matrix("wave", "wave");
+    let matrix = Matrix::from_data(&data, ["wave", "power"])?
+        .matrix_unit("wave", "nm")?
+        .matrix_unit("power", "mW")?
+        .matrix_target_unit("power", "dBm")?
+        .off_diagonal(|p: &PanelData| Ok(Plot::scatter(p.x()?, p.y()?)))?
+        .matrix_target_unit_with("wave", "THz", relation)?;
+    assert_eq!(matrix.get_matrix_unit("wave")?, Some(&Unit::parse("nm")?));
+    assert_eq!(matrix.get_matrix_equivalency("wave")?, Some(relation));
+    assert_eq!(
+        matrix
+            .get_matrix_target_unit("power")?
+            .unwrap()
+            .fixed_unit(),
+        Some(&Unit::parse("dBm")?)
+    );
+    let result = matrix.stat_result_in(&diagonal)?;
+    assert_eq!(result.bandwidth_unit(), Some(&Unit::parse("nm")?));
+    assert!(result.display_bandwidth()?.is_none());
+    matrix.render_with_results()?;
+    let reset = matrix
+        .clear_matrix_target_unit("wave")?
+        .clear_matrix_unit("wave")?;
+    assert!(reset.get_matrix_unit_declaration("wave")?.is_none());
+    assert!(reset.get_matrix_equivalency("wave")?.is_none());
+    let plot = Marginal::from_data(&data, with_unit("wave", "nm")?, with_unit("power", "mW")?)?
+        .x_target_unit_with("THz", relation)?
+        .y_target_unit("dBm")?;
+    let top = plot.stat_result_in(&PanelPath::root().marginal(MarginalRegion::Top))?;
+    assert_eq!(top.bandwidth(), result.bandwidth());
+    let right = plot.stat_result_in(&PanelPath::root().marginal(MarginalRegion::Right))?;
+    assert_eq!(right.bandwidth_reference()?, Some(&Unit::parse("mW")?));
+    plot.render()?;
+    Ok(())
+}
