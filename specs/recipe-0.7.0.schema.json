@@ -4084,10 +4084,33 @@
                   "$ref": "#/$defs/Vec_String"
                 },
                 {
-                  "additionalProperties": {
-                    "$ref": "#/$defs/Vec_String"
-                  },
-                  "type": "object"
+                  "anyOf": [
+                    {
+                      "additionalProperties": {
+                        "$ref": "#/$defs/Vec_String"
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "source": {
+                            "$ref": "#/$defs/TextColumnSelector"
+                          },
+                          "values": {
+                            "$ref": "#/$defs/Vec_String"
+                          }
+                        },
+                        "required": [
+                          "source",
+                          "values"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  ]
                 }
               ]
             },
@@ -4095,10 +4118,33 @@
               "$ref": "#/$defs/String"
             },
             "schema": {
-              "additionalProperties": {
-                "$ref": "#/$defs/String"
-              },
-              "type": "object"
+              "anyOf": [
+                {
+                  "additionalProperties": {
+                    "$ref": "#/$defs/String"
+                  },
+                  "type": "object"
+                },
+                {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "dtype": {
+                        "$ref": "#/$defs/String"
+                      },
+                      "source": {
+                        "$ref": "#/$defs/TextColumnSelector"
+                      }
+                    },
+                    "required": [
+                      "source",
+                      "dtype"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              ]
             }
           },
           "required": [
@@ -73930,6 +73976,42 @@
       "required": [],
       "type": "object"
     },
+    "TextColumnSelector": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/String"
+        },
+        {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "oneOf": [
+                {
+                  "required": [
+                    "key"
+                  ]
+                },
+                {
+                  "required": [
+                    "index"
+                  ]
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "index": {
+              "$ref": "#/$defs/isize"
+            },
+            "key": {
+              "$ref": "#/$defs/String"
+            }
+          },
+          "required": [],
+          "type": "object"
+        }
+      ]
+    },
     "TextContent": {
       "anyOf": [
         {
@@ -77056,10 +77138,33 @@
                       "$ref": "#/$defs/Vec_String"
                     },
                     {
-                      "additionalProperties": {
-                        "$ref": "#/$defs/Vec_String"
-                      },
-                      "type": "object"
+                      "anyOf": [
+                        {
+                          "additionalProperties": {
+                            "$ref": "#/$defs/Vec_String"
+                          },
+                          "type": "object"
+                        },
+                        {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "source": {
+                                "$ref": "#/$defs/TextColumnSelector"
+                              },
+                              "values": {
+                                "$ref": "#/$defs/Vec_String"
+                              }
+                            },
+                            "required": [
+                              "source",
+                              "values"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      ]
                     }
                   ]
                 },
@@ -77067,10 +77172,33 @@
                   "$ref": "#/$defs/String"
                 },
                 "schema": {
-                  "additionalProperties": {
-                    "$ref": "#/$defs/String"
-                  },
-                  "type": "object"
+                  "anyOf": [
+                    {
+                      "additionalProperties": {
+                        "$ref": "#/$defs/String"
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "dtype": {
+                            "$ref": "#/$defs/String"
+                          },
+                          "source": {
+                            "$ref": "#/$defs/TextColumnSelector"
+                          }
+                        },
+                        "required": [
+                          "source",
+                          "dtype"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  ]
                 }
               },
               "required": [

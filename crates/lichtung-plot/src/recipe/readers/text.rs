@@ -7,12 +7,12 @@ use serde::{
 use serde_json::value::RawValue;
 
 use crate::{
-    data::{RawKey, RawKeyValues},
+    data::{BindingSelector, RawKey, RawKeyValues},
     CategoryValues, Result,
 };
 
 use super::super::{
-    bindings::{BindingColumnType, BindingField, BindingObject, TextType},
+    bindings::{position, BindingColumnType, BindingField, BindingObject, TextType},
     codec::invalid,
     keys::decode_integer,
     source::{FileSource, NullValues},
@@ -28,10 +28,45 @@ fn csv_error(error: csv::Error) -> crate::Error {
     invalid(format!("CSV: {error}"))
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one complete text table read, preserving raw tokens and options"
-)]
+fn text_fields<'a, T>(
+    option: &str,
+    entries: &'a [(BindingSelector, T)],
+    names: &[String],
+    header: bool,
+) -> Result<Vec<Option<&'a T>>> {
+    let mut fields = vec![None; names.len()];
+    for (selector, value) in entries {
+        let index = match selector {
+            BindingSelector::Index(i) => position(*i, names.len())?,
+            BindingSelector::Key(RawKey::String(name)) => {
+                let mut matches = names
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, n)| header && *n == name);
+                match (matches.next(), matches.next()) {
+                    (Some((i, _)), None) => i,
+                    _ => {
+                        return Err(invalid(format!(
+                            "{option} requires a unique original header {name:?}"
+                        )))
+                    }
+                }
+            }
+            _ => {
+                return Err(invalid(format!(
+                    "{option} requires one original header or index"
+                )))
+            }
+        };
+        if fields[index].replace(value).is_some() {
+            return Err(invalid(format!(
+                "{option} selects column {index} twice ({selector:?})"
+            )));
+        }
+    }
+    Ok(fields)
+}
+
 pub(super) fn csv<'a>(path: &Path, options: &FileSource, tsv: bool) -> Result<BindingObject<'a>> {
     let bytes = std::fs::read(path)?;
     let encoding =
@@ -72,33 +107,18 @@ pub(super) fn csv<'a>(path: &Path, options: &FileSource, tsv: bool) -> Result<Bi
     } else {
         (0..width).map(|index| format!("Column {index}")).collect()
     };
-    let require_field = |name: &str| -> Result<usize> {
-        let matching = names
-            .iter()
-            .enumerate()
-            .filter_map(|(index, value)| (header && value == name).then_some(index))
-            .collect::<Vec<_>>();
-        match matching.as_slice() {
-            [index] => Ok(*index),
-            _ => Err(invalid(format!(
-                "text reading option requires a unique original header {name:?}"
-            ))),
-        }
+    let schema = text_fields("schema", &options.schema, &names, header)?
+        .into_iter()
+        .map(|kind| kind.map(|s| TextType::parse(s)).transpose())
+        .collect::<Result<Vec<_>>>()?;
+    let nulls: Vec<&[String]> = match &options.null_values {
+        NullValues::None => vec![&[]; width],
+        NullValues::All(values) => vec![values; width],
+        NullValues::Fields(fields) => text_fields("null_values", fields, &names, header)?
+            .into_iter()
+            .map(|values| values.map_or(&[][..], Vec::as_slice))
+            .collect(),
     };
-    let mut schema = vec![None; width];
-    for (name, kind) in &options.schema {
-        schema[require_field(name)?] = Some(TextType::parse(kind)?);
-    }
-    let mut nulls = vec![&[][..]; width];
-    match &options.null_values {
-        NullValues::None => {}
-        NullValues::All(values) => nulls.fill(values),
-        NullValues::Fields(fields) => {
-            for (name, values) in fields {
-                nulls[require_field(name)?] = values;
-            }
-        }
-    }
     let mut columns = vec![Vec::new(); width];
     let mut rows = 0;
     for record in reader.records() {

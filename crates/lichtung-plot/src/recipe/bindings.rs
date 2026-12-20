@@ -1303,7 +1303,7 @@ fn unique_key<'a>(fields: impl Iterator<Item = Option<&'a RawKey>>, key: &RawKey
     Ok(index)
 }
 
-fn position(value: isize, width: usize) -> Result<usize> {
+pub(super) fn position(value: isize, width: usize) -> Result<usize> {
     let index = if value < 0 {
         width.checked_sub(value.unsigned_abs())
     } else {

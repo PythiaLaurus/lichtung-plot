@@ -169,6 +169,40 @@ mod tests {
     use ndarray::{array, s};
 
     #[test]
+    fn text_fields_preserve_ndarray_positions_across_file_and_memory(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use crate::recipe::{BindingSelector, BindingSource};
+        let data = array![[0., 250.5], [1., 300.5]];
+        let mut recipe = Line::from_data(data.view(), 0, 1)?.get_recipe()?;
+        let source = BindingSource::file(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/no_header.csv"
+        ))
+        .has_header(false)
+        .schema([(BindingSelector::index(-1), "u8")])
+        .field_null_values([(BindingSelector::index(1), ["missing"])]);
+        recipe.set_binding_source("data", source)?;
+        let RecipeFigure::Line(file) = recipe.build()? else {
+            panic!("line")
+        };
+        assert_eq!(
+            file.data(DataRole::Y)?
+                .numeric()?
+                .iter()
+                .collect::<Vec<_>>(),
+            [Some(3.), None]
+        );
+        let RecipeFigure::Line(memory) = recipe.build_with([("data", data.view())])? else {
+            panic!("line")
+        };
+        assert_eq!(
+            memory.data(DataRole::Y)?.numeric()?.get(1),
+            Some(Some(300.5))
+        );
+        Ok(())
+    }
+
+    #[test]
     fn matrix_numeric_policy_uses_original_selected_column() {
         use crate::{formatting::NumericTarget, Matrix, NumericFormat};
         let data = array![[1., 2., 3.], [2., 4., 1.], [4., 5., 6.]];

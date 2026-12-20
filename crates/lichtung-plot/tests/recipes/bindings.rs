@@ -272,6 +272,153 @@ labels_at={values="eq",syntax="math",alpha=0.0,color='#123456',layout={}}
 }
 
 #[test]
+fn text_fields_follow_physical_positions_before_units_and_logical_keys() -> lichtung_plot::Result<()>
+{
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("line.toml");
+    let data = dir.path().join("raw.tsv");
+    let mut recipe = file_recipe(&path, r#"path="raw.tsv""#, r#"input.xy={x="t",y="d"}"#);
+    let source = BindingSource::file(&data)
+        .has_header(false)
+        .schema([
+            (BindingSelector::index(0), "u8"),
+            (BindingSelector::index(-1), "f32"),
+        ])
+        .field_null_values([(BindingSelector::index(-1), ["NA"])])
+        .column_units([(BindingSelector::index(-1), "cm")])?
+        .key_map([
+            ("t", BindingSelector::index(0)),
+            ("d", BindingSelector::index(-1)),
+        ]);
+    recipe.set_binding_source("data", source)?;
+    recipe.write(&path)?;
+    let mut recipe = Recipe::read(&path)?;
+    for text in ["0\t16777217\n1\tNA\n", "0\tignore\t16777217\n1\tNA\tNA\n"] {
+        std::fs::write(&data, text)?;
+        let RecipeFigure::Line(plot) = recipe.build()? else {
+            panic!("line")
+        };
+        let y = plot.data(DataRole::Y)?.numeric()?;
+        assert_eq!(y.iter().collect::<Vec<_>>(), [Some(16_777_216.), None]);
+        assert_eq!(y.get_unit().unwrap().expression(), "cm");
+    }
+    std::fs::write(&data, "256\t3\n1\t4\n")?;
+    assert!(recipe
+        .check()
+        .unwrap_err()
+        .to_string()
+        .contains("declared type"));
+    let memory = vec![
+        NumericValues::new("t", [256., 1.]),
+        NumericValues::new("d", [16_777_217., 4.]),
+    ];
+    let RecipeFigure::Line(plot) = recipe.build_with([("data", &memory)])? else {
+        panic!("line")
+    };
+    let y = plot.data(DataRole::Y)?.numeric()?;
+    assert_eq!(y.get(0), Some(Some(16_777_217.)));
+    assert!(y.get_unit().is_none());
+
+    // A replacement supplies the entire source, with no inherited options.
+    std::fs::write(&data, "d\tt\n16777217\t256\n4\t1\n")?;
+    recipe.set_binding_source(
+        "data",
+        BindingSource::file(&data)
+            .schema([
+                (BindingSelector::key("t"), "u16"),
+                (BindingSelector::index(0), "f64"),
+            ])
+            .field_null_values([("d", ["missing"])]),
+    )?;
+    assert_eq!(line_values(recipe.build()?).1, [16_777_217., 4.]);
+    Ok(())
+}
+
+#[test]
+fn text_fields_normalize_maps_and_records_without_losing_empty_options() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("line.toml");
+    let source = |options: &str| {
+        let recipe = file_recipe(
+            &file,
+            &format!("path=\"data.csv\"\n{options}"),
+            r#"input.xy={x="x",y="0"}"#,
+        );
+        recipe.bindings()[0].source().unwrap().clone()
+    };
+    let named = source("schema={\"0\"=\"f32\"}\nnull_values={x=[]}");
+    let records = source(
+        "schema=[{source={key=\"0\"},dtype=\"f32\"}]\nnull_values=[{source=\"x\",values=[]}]",
+    );
+    assert_eq!(named, records);
+    assert_eq!(source("schema=[]"), source("schema={}"));
+    assert_ne!(source("null_values=[]"), source("null_values={}"));
+}
+
+#[test]
+fn text_fields_reject_aliases_at_the_first_available_boundary() -> lichtung_plot::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let data = dir.path().join("data.csv");
+    let mut recipe = file_recipe(
+        &dir.path().join("line.toml"),
+        r#"path="data.csv""#,
+        r#"input.xy={x="time",y="value"}"#,
+    );
+    let file = || BindingSource::file(&data);
+    for selector in [
+        BindingSelector::Whole,
+        BindingSelector::All,
+        BindingSelector::NumericOnly,
+        BindingSelector::keys(["time"]),
+        BindingSelector::indices([0]),
+        BindingSelector::key(0_i32),
+    ] {
+        assert!(recipe
+            .set_binding_source("data", file().schema([(selector.clone(), "f64")]))
+            .is_err());
+        assert!(recipe
+            .set_binding_source("data", file().field_null_values([(selector, ["NA"])]))
+            .is_err());
+    }
+    for pair in [
+        [BindingSelector::key("value"), BindingSelector::key("value")],
+        [BindingSelector::index(-1), BindingSelector::index(-1)],
+    ] {
+        assert!(recipe
+            .set_binding_source("data", file().schema(pair.clone().map(|s| (s, "f64"))))
+            .is_err());
+        assert!(recipe
+            .set_binding_source("data", file().field_null_values(pair.map(|s| (s, ["NA"]))))
+            .is_err());
+    }
+    std::fs::write(&data, "time,value\n0,2\n1,3\n")?;
+    for pair in [
+        [BindingSelector::key("value"), BindingSelector::index(1)],
+        [BindingSelector::index(-1), BindingSelector::key("value")],
+        [BindingSelector::index(1), BindingSelector::index(-1)],
+    ] {
+        for source in [
+            file().schema(pair.clone().map(|s| (s, "f64"))),
+            file().field_null_values(pair.clone().map(|s| (s, Vec::<String>::new()))),
+            file().column_units(pair.map(|s| (s, "mm")))?,
+        ] {
+            recipe.set_binding_source("data", source)?;
+            let error = recipe.check().unwrap_err().to_string();
+            assert!(error.contains("twice"), "{error}");
+        }
+    }
+    for i in [-3, 2, isize::MIN] {
+        recipe.set_binding_source("data", file().schema([(BindingSelector::index(i), "f32")]))?;
+        assert!(recipe
+            .check()
+            .unwrap_err()
+            .to_string()
+            .contains("outside width"));
+    }
+    Ok(())
+}
+
+#[test]
 fn text_precision_and_json_integer_zero_preserve_role_semantics() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
