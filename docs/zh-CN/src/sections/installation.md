@@ -7,12 +7,8 @@
 绘图核心、[ndarray 适配器](#ndarray)、[Polars 适配器](#polars)与
 `lichtung-plot-cli` 命令分别打包；仅依赖核心不会安装适配器或命令。
 
-安装核心包：
-
-```sh
-cargo add lichtung-plot@0.7.0
-python -m pip install lichtung-plot==0.7.0
-```
+Rust 项目在项目目录运行 `cargo add lichtung-plot@0.7.0`。
+Python 用户在运行代码的环境中执行 `python -m pip install lichtung-plot==0.7.0`。
 
 相邻的 Rust 项目使用本地源码时，可以直接指向工作区成员：
 

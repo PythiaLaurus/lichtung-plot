@@ -8,12 +8,9 @@ Rust 1.96 or newer. The renderer, the [ndarray](#ndarray) adapter, the
 [Polars](#polars) adapter and the `lichtung-plot-cli` command are separate
 packages; a core-only dependency does not include either adapter or the command.
 
-Install the core package with:
-
-```sh
-cargo add lichtung-plot@0.7.0
-python -m pip install lichtung-plot==0.7.0
-```
+For Rust, run `cargo add lichtung-plot@0.7.0` in your project.
+For Python, run `python -m pip install lichtung-plot==0.7.0` in the environment
+where you run your code.
 
 To use a local checkout from a neighbouring Rust project, point the dependency
 at the workspace member:
