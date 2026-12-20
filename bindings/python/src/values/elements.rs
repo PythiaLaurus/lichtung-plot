@@ -132,7 +132,7 @@ pub(crate) fn extract_point_shape(value: &Bound<'_, PyAny>) -> PyResult<PointSha
         return super::policy::point_shape(name);
     }
     Err(PyTypeError::new_err(
-        "point shape must be a PointShape or 'circle' or 'triangle_up'",
+        "point shape must be a PointShape or one of 'circle', 'square', 'diamond', 'triangle_up', 'triangle_down'",
     ))
 }
 
@@ -1554,9 +1554,30 @@ impl PyPointShape {
     }
 
     #[staticmethod]
+    fn square() -> Self {
+        Self {
+            native: PointShape::Square,
+        }
+    }
+
+    #[staticmethod]
+    fn diamond() -> Self {
+        Self {
+            native: PointShape::Diamond,
+        }
+    }
+
+    #[staticmethod]
     fn triangle_up() -> Self {
         Self {
             native: PointShape::TriangleUp,
+        }
+    }
+
+    #[staticmethod]
+    fn triangle_down() -> Self {
+        Self {
+            native: PointShape::TriangleDown,
         }
     }
 
@@ -1571,7 +1592,10 @@ impl PyPointShape {
     fn kind(&self) -> &'static str {
         match self.native {
             PointShape::Circle => "circle",
+            PointShape::Square => "square",
+            PointShape::Diamond => "diamond",
             PointShape::TriangleUp => "triangle_up",
+            PointShape::TriangleDown => "triangle_down",
             PointShape::Path(_) => "path",
             _ => "other",
         }

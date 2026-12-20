@@ -144,7 +144,7 @@ _AlphaEdit: TypeAlias = Alpha | _native._AlphaEncoding | float | None
 _StrokeEdit: TypeAlias = Stroke | Literal[False] | None
 _PaintEdit: TypeAlias = Paint | Color | OpaqueColor | str | Literal[False] | None
 _PatternEdit: TypeAlias = LinePattern | Literal["solid", "short_dash", "medium_dash", "dashed"] | None
-_ShapeEdit: TypeAlias = PointShape | Literal["circle", "triangle_up"] | None
+_ShapeEdit: TypeAlias = PointShape | Literal["circle", "square", "diamond", "triangle_up", "triangle_down"] | None
 _WeightValue: TypeAlias = Literal["normal", "semibold", "bold"]
 _SizeEdit: TypeAlias = float | tuple[_native.NumericValues | Sequence[float | None], SizeScale] | None
 _WidthEdit: TypeAlias = float | tuple[_native.NumericValues | Sequence[float | None], WidthScale] | None
@@ -1662,7 +1662,7 @@ class Plot(_Handle):
 
     def point_shape(
         self: _H,
-        shape: PointShape | Literal["circle", "triangle_up"] | None,
+        shape: PointShape | Literal["circle", "square", "diamond", "triangle_up", "triangle_down"] | None,
     ) -> _H:
         """Set the primary marker shape (including custom Path2D markers)."""
         self._owner.set_point_shape(shape)

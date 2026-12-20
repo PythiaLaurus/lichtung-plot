@@ -752,9 +752,12 @@ pub(crate) fn line_pattern_name(value: core::style::LinePattern) -> PyResult<&'s
 pub(crate) fn point_shape(value: &str) -> PyResult<core::style::PointShape> {
     match value {
         "circle" => Ok(core::style::PointShape::Circle),
+        "square" => Ok(core::style::PointShape::Square),
+        "diamond" => Ok(core::style::PointShape::Diamond),
         "triangle_up" => Ok(core::style::PointShape::TriangleUp),
+        "triangle_down" => Ok(core::style::PointShape::TriangleDown),
         _ => Err(PyValueError::new_err(
-            "shape must be 'circle' or 'triangle_up'",
+            "shape must be 'circle', 'square', 'diamond', 'triangle_up', or 'triangle_down'",
         )),
     }
 }
@@ -766,7 +769,10 @@ pub(crate) fn point_shape(value: &str) -> PyResult<core::style::PointShape> {
 pub(crate) fn point_shape_name(value: core::style::PointShape) -> PyResult<&'static str> {
     Ok(match value {
         core::style::PointShape::Circle => "circle",
+        core::style::PointShape::Square => "square",
+        core::style::PointShape::Diamond => "diamond",
         core::style::PointShape::TriangleUp => "triangle_up",
+        core::style::PointShape::TriangleDown => "triangle_down",
         _ => return Err(PyValueError::new_err("unsupported native point shape")),
     })
 }
