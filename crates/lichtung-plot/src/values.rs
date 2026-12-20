@@ -524,6 +524,20 @@ impl NumericValues {
             .map_or(&self.name, |(_, name)| name)
     }
 
+    /// Restrict a working scale column to its facet without renumbering rows.
+    pub(crate) fn select_scale_rows(&mut self, mut rows: Vec<bool>) -> crate::Result<()> {
+        if rows.len() != self.len() {
+            return Err(Error::Data(
+                "scale selection does not match its observations".into(),
+            ));
+        }
+        for (i, keep) in rows.iter_mut().enumerate() {
+            *keep &= self.validity.is_valid(i);
+        }
+        self.validity = Validity::try_from_flags(&rows)?;
+        Ok(())
+    }
+
     pub(crate) fn retain_column_validity(&mut self, columns: &[Self]) -> crate::Result<()> {
         self.source.retain_column_validity(columns)
     }

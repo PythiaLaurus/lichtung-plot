@@ -61,11 +61,12 @@ impl Canvas {
         prefix: &PanelPath,
         targets: &Targets,
     ) -> Result<Option<Box<Self>>> {
-        let mut copy = None;
+        let mut copy = self.common_scale_targets()?;
         for index in 0..self.placements.len() {
             crate::operation::check()?;
             let path = self.placements.owner_path_prefixed(prefix, index);
-            if let Some(plot) = self.placements.plot(index) {
+            let source = copy.as_deref().unwrap_or(self);
+            if let Some(plot) = source.placements.plot(index) {
                 let shared = targets
                     .get(&path)
                     .map_or([None; 2], |units| units.each_ref().map(Option::as_ref));
@@ -78,7 +79,7 @@ impl Canvas {
                         .plot_mut(index)
                         .expect("mounted plot") = *measured;
                 }
-            } else if let Some(child) = self.placements.canvas(index) {
+            } else if let Some(child) = source.placements.canvas(index) {
                 let nested = stacker::maybe_grow(256 * 1024, 2 * 1024 * 1024, || {
                     child.measured_frame(&path, targets)
                 })?;

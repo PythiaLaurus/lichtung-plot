@@ -2236,19 +2236,8 @@ impl<K: crate::kind::Marker> Plot<K> {
             share,
             members: list,
         });
-        let reconciled = crate::scales::resolve::reconcile_scale_groups(&staged, |sref| {
-            crate::scales::resolve::resolve_plot_scale(&self.description, sref).map(|r| (0, r))
-        })?;
-        let payload = self.description.payload_mut();
-        payload.scale_groups = staged;
-        payload.shared_channel_domains.clear();
-        for entries in reconciled.numeric_domains.into_values() {
-            for ((panel, slot, ch, comp), dom) in entries {
-                if panel.steps().is_empty() {
-                    payload.shared_channel_domains.insert((slot, ch, comp), dom);
-                }
-            }
-        }
+        self.description.payload_mut().scale_groups = staged;
+        crate::scales::resolve::refresh_plot_scale_groups(&mut self.description)?;
         Ok(self)
     }
 

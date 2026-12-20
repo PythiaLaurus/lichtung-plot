@@ -39,21 +39,23 @@ def test_scatter_counterexample_readback_and_member_properties():
         p.read_element(row42)
     assert isinstance(p.read_element(row42.declaration()), lp.Element)
 
+    from lichtung_plot.units import Unit
+
     # Whole-declaration mapped numeric channel + vector outline stroke, then per-row override.
     outline = Stroke(lp.Color(0, 0, 0), 2.0)
     p.edit_elements(
         pt,
-        point_color=ColorChannel.numeric([20.0, 25.0, 30.0], unit="PSU"),
+        point_color=ColorChannel.numeric([20.0, 25.0, 30.0], unit="°C"),
         point_outline=outline,
     )
     pt_props = p.element_properties(pt)
     assert pt_props.point_color is not None
     assert pt_props.point_color.kind == "numeric"
-    assert pt_props.point_color.unit == "PSU"
+    assert pt_props.point_color.unit == Unit("°C")
     assert isinstance(pt_props.point_outline, Stroke)
     # Unique child owner delegation from PRIMARY root.
     assert p.element_properties(r).point_color is not None
-    assert p.element_properties(r).point_color.unit == "PSU"
+    assert p.element_properties(r).point_color.unit == Unit("°C")
 
     p.edit_elements(row42, point_color="#FFFFFF", point_outline=False)
     held = p.element_properties(row42)

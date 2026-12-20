@@ -1069,23 +1069,51 @@ pub(crate) struct PySizeScale {
 
 #[pymethods]
 impl PySizeScale {
+    #[getter]
+    fn domain(&self) -> Option<(f64, f64)> {
+        self.native.get_domain()
+    }
+
+    #[getter]
+    fn domain_unit(&self) -> Option<crate::values::units::PyUnit> {
+        self.native.get_domain_unit().map(Into::into)
+    }
+
     #[staticmethod]
     #[pyo3(signature = (min_radius, max_radius, *, domain=None))]
-    fn area(min_radius: f64, max_radius: f64, domain: Option<(f64, f64)>) -> PyResult<Self> {
+    fn area(
+        min_radius: f64,
+        max_radius: f64,
+        domain: Option<(Bound<'_, PyAny>, Bound<'_, PyAny>)>,
+    ) -> PyResult<Self> {
         let mut s = core::scales::SizeScale::area(min_radius, max_radius).map_err(native_error)?;
         if let Some((lo, hi)) = domain {
-            s = s.domain(lo, hi).map_err(native_error)?;
+            s = s
+                .domain(
+                    crate::values::data::capture_axis_bound(&lo)?,
+                    crate::values::data::capture_axis_bound(&hi)?,
+                )
+                .map_err(native_error)?;
         }
         Ok(Self { native: s })
     }
 
     #[staticmethod]
     #[pyo3(signature = (min_radius, max_radius, *, domain=None))]
-    fn radius(min_radius: f64, max_radius: f64, domain: Option<(f64, f64)>) -> PyResult<Self> {
+    fn radius(
+        min_radius: f64,
+        max_radius: f64,
+        domain: Option<(Bound<'_, PyAny>, Bound<'_, PyAny>)>,
+    ) -> PyResult<Self> {
         let mut s =
             core::scales::SizeScale::radius(min_radius, max_radius).map_err(native_error)?;
         if let Some((lo, hi)) = domain {
-            s = s.domain(lo, hi).map_err(native_error)?;
+            s = s
+                .domain(
+                    crate::values::data::capture_axis_bound(&lo)?,
+                    crate::values::data::capture_axis_bound(&hi)?,
+                )
+                .map_err(native_error)?;
         }
         Ok(Self { native: s })
     }
@@ -1112,12 +1140,31 @@ pub(crate) struct PyWidthScale {
 
 #[pymethods]
 impl PyWidthScale {
+    #[getter]
+    fn domain(&self) -> Option<(f64, f64)> {
+        self.native.get_domain()
+    }
+
+    #[getter]
+    fn domain_unit(&self) -> Option<crate::values::units::PyUnit> {
+        self.native.get_domain_unit().map(Into::into)
+    }
+
     #[staticmethod]
     #[pyo3(signature = (min_width, max_width, *, domain=None))]
-    fn linear(min_width: f64, max_width: f64, domain: Option<(f64, f64)>) -> PyResult<Self> {
+    fn linear(
+        min_width: f64,
+        max_width: f64,
+        domain: Option<(Bound<'_, PyAny>, Bound<'_, PyAny>)>,
+    ) -> PyResult<Self> {
         let mut s = core::scales::WidthScale::linear(min_width, max_width).map_err(native_error)?;
         if let Some((lo, hi)) = domain {
-            s = s.domain(lo, hi).map_err(native_error)?;
+            s = s
+                .domain(
+                    crate::values::data::capture_axis_bound(&lo)?,
+                    crate::values::data::capture_axis_bound(&hi)?,
+                )
+                .map_err(native_error)?;
         }
         Ok(Self { native: s })
     }

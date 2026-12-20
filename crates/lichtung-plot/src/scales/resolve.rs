@@ -6,6 +6,7 @@
 //! Actual `ScaleRef` resolution, alias disambiguation, `Full` vs `Domain` compatibility
 //! checking, transitive overlapping-group training, and `RangeShare::Ticks` validation (`08`/`B08`).
 
+use crate::units::Unit;
 use std::collections::{HashMap, HashSet};
 
 use crate::alpha::{AlphaSemantics, AlphaTarget};
@@ -42,7 +43,7 @@ pub(crate) enum ScaleDescriptor {
         domain: Option<(f64, f64)>,
         explicit: bool,
         scale: ContinuousColorScale,
-        unit: Option<String>,
+        unit: Option<Unit>,
     },
     CategoricalColor {
         categories: Vec<crate::data::RawKey>,
@@ -52,29 +53,32 @@ pub(crate) enum ScaleDescriptor {
         scale: ComponentColorScale,
         domains: Vec<Option<(f64, f64)>>,
         explicits: Vec<bool>,
-        units: Vec<Option<String>>,
+        units: Vec<Option<Unit>>,
     },
     ComponentColorSlice {
         normalization: Normalization,
         domain: Option<(f64, f64)>,
         explicit: bool,
-        unit: Option<String>,
+        unit: Option<Unit>,
     },
     Size {
+        unit: Option<Unit>,
         domain: Option<(f64, f64)>,
         explicit: bool,
         scale: SizeScale,
     },
     Width {
+        unit: Option<Unit>,
         domain: Option<(f64, f64)>,
         explicit: bool,
         scale: WidthScale,
     },
     Alpha {
+        unit: Option<Unit>,
         domain: Option<(f64, f64)>,
         explicit: bool,
         semantics: AlphaSemantics,
-        signature: String,
+        values: crate::alpha::AlphaValues,
     },
 }
 
@@ -111,11 +115,13 @@ impl ScaleDescriptor {
         }
     }
 
-    fn unit(&self) -> Option<&str> {
+    fn unit(&self) -> Option<&Unit> {
         match self {
-            Self::ContinuousColor { unit, .. } | Self::ComponentColorSlice { unit, .. } => {
-                unit.as_deref()
-            }
+            Self::ContinuousColor { unit, .. }
+            | Self::ComponentColorSlice { unit, .. }
+            | Self::Size { unit, .. }
+            | Self::Width { unit, .. }
+            | Self::Alpha { unit, .. } => unit.as_ref(),
             _ => None,
         }
     }
@@ -277,10 +283,7 @@ fn color_channel_to_descriptor(
                 domain,
                 explicit,
                 scale,
-                unit: unit
-                    .as_ref()
-                    .or_else(|| values.get_unit())
-                    .map(|u| u.expression().to_owned()),
+                unit: unit.as_ref().or_else(|| values.get_unit()).cloned(),
             }))
         }
         ColorChannel::Categorical(cats) => {
@@ -298,11 +301,7 @@ fn color_channel_to_descriptor(
                 scale: cat_scale.cloned(),
             }))
         }
-        ColorChannel::Components {
-            values,
-            scale,
-            units,
-        } => {
+        ColorChannel::Components { values, scale, .. } => {
             let arity = scale.arity();
             let joint_bounds = |idx: usize| -> Option<(f64, f64)> {
                 let n = values.first().map_or(0, crate::NumericValues::len);
@@ -358,7 +357,7 @@ fn color_channel_to_descriptor(
                     .get_component_normalization(idx)
                     .cloned()
                     .unwrap_or(Normalization::Linear);
-                let unit = units.get(idx).cloned().flatten();
+                let unit = values[idx].get_unit().cloned();
                 Ok(Some(ScaleDescriptor::ComponentColorSlice {
                     normalization,
                     domain,
@@ -390,7 +389,7 @@ fn color_channel_to_descriptor(
                     scale: scale.clone(),
                     domains,
                     explicits,
-                    units: units.clone(),
+                    units: values.iter().map(|v| v.get_unit().cloned()).collect(),
                 }))
             }
         }
@@ -420,10 +419,14 @@ fn alpha_descriptor(
         .get_numeric_source()
         .and_then(|nv| finite_numeric_domain_rows(nv, rows));
     Ok(Some(ScaleDescriptor::Alpha {
+        unit: values
+            .get_numeric_source()
+            .and_then(crate::NumericValues::get_unit)
+            .cloned(),
         domain,
         explicit: false,
         semantics,
-        signature: format!("{:?}", values.get_mapping()),
+        values: values.clone(),
     }))
 }
 
@@ -591,7 +594,7 @@ fn collect_slot_candidates(
                             domain,
                             explicit,
                             scale,
-                            unit: None,
+                            unit: nv.get_unit().cloned(),
                         },
                     ));
                 }
@@ -620,6 +623,7 @@ fn collect_slot_candidates(
                     out.push((
                         ScaleChannel::PointSize,
                         ScaleDescriptor::Size {
+                            unit: vals.get_unit().cloned(),
                             domain,
                             explicit,
                             scale: scale.clone(),
@@ -638,6 +642,7 @@ fn collect_slot_candidates(
                     out.push((
                         ScaleChannel::LineWidth,
                         ScaleDescriptor::Width {
+                            unit: vals.get_unit().cloned(),
                             domain,
                             explicit,
                             scale: scale.clone(),
@@ -728,6 +733,7 @@ fn collect_slot_candidates(
                                 out.push((
                                     ScaleChannel::PointSize,
                                     ScaleDescriptor::Size {
+                                        unit: vals.get_unit().cloned(),
                                         domain,
                                         explicit,
                                         scale: scale.clone(),
@@ -746,6 +752,7 @@ fn collect_slot_candidates(
                                 out.push((
                                     ScaleChannel::LineWidth,
                                     ScaleDescriptor::Width {
+                                        unit: vals.get_unit().cloned(),
                                         domain,
                                         explicit,
                                         scale: scale.clone(),
@@ -828,25 +835,10 @@ pub(crate) fn frame_scales(
         );
     for slot in slots {
         for (channel, mut descriptor) in collect_slot_candidates(desc, slot, None, None, None)? {
-            let unit_for = |component| {
-                desc.effective_color_format_for(&root, slot, channel, component)
-                    .and_then(crate::NumericFormat::unit_reference)
-                    .filter(|u| !u.is_empty())
-                    .map(str::to_owned)
-            };
+            // Literal NumericFormat text is not measurement metadata.
             match &mut descriptor {
-                ScaleDescriptor::ContinuousColor { scale, unit, .. } => {
+                ScaleDescriptor::ContinuousColor { scale, .. } => {
                     *scale = scale.resolved_in(theme.color_scales())?;
-                    if unit.is_none() {
-                        *unit = unit_for(None);
-                    }
-                }
-                ScaleDescriptor::ComponentColorFull { units, .. } => {
-                    for (index, unit) in units.iter_mut().enumerate() {
-                        if unit.is_none() {
-                            *unit = unit_for(Some(index));
-                        }
-                    }
                 }
                 ScaleDescriptor::CategoricalColor { scale, .. } => {
                     scale.get_or_insert_with(|| {
@@ -885,6 +877,7 @@ pub(crate) fn resolve_plot_scale_in_panel(
     local_panel: &crate::layout::PanelPath,
     reference: &ScaleRef,
 ) -> Result<ResolvedPlotScale> {
+    let desc = desc.scale_view(local_panel);
     let slot = reference.slot();
     let req_ch = reference.channel();
     let comp = reference.component_index();
@@ -978,18 +971,41 @@ pub(crate) fn resolve_plot_scale_in_panel(
     }
 }
 
-fn check_optional_unit_compat(a: Option<&str>, b: Option<&str>, ctx: &str) -> Result<()> {
-    if let (Some(ua), Some(ub)) = (a, b) {
-        if ua != ub {
-            return Err(Error::Data(
-                format!("{ctx} members declare conflicting units {ua:?} and {ub:?}").into(),
-            ));
+fn translate_domain(
+    domain: (f64, f64),
+    source: Option<&Unit>,
+    target: Option<&Unit>,
+) -> Result<(f64, f64)> {
+    match (source, target) {
+        (Some(from), Some(to)) if !from.same_representation(to) => {
+            from.converter_to(to)?.convert_interval(domain)
         }
+        _ => Ok(domain),
     }
-    Ok(())
+}
+
+fn check_units(a: Option<&Unit>, b: Option<&Unit>, full: bool, ctx: &str) -> Result<()> {
+    let compatible = match (a, b) {
+        (None, None) => true,
+        (Some(left), Some(right)) if full => left.same_representation(right),
+        (Some(left), Some(right)) => left.is_compatible(right),
+        _ => false,
+    };
+    if compatible {
+        return Ok(());
+    }
+    Err(Error::Data(
+        format!(
+            "{ctx} has conflicting units {:?} and {:?}",
+            a.map(Unit::expression),
+            b.map(Unit::expression)
+        )
+        .into(),
+    ))
 }
 
 pub(crate) fn check_full_pair_compat(a: &ScaleDescriptor, b: &ScaleDescriptor) -> Result<()> {
+    check_units(a.unit(), b.unit(), true, "full scale_group")?;
     match (a, b) {
         (ScaleDescriptor::Size { scale: sa, .. }, ScaleDescriptor::Size { scale: sb, .. }) => {
             if sa.mode() != sb.mode() {
@@ -1028,18 +1044,9 @@ pub(crate) fn check_full_pair_compat(a: &ScaleDescriptor, b: &ScaleDescriptor) -
             Ok(())
         }
         (
-            ScaleDescriptor::ContinuousColor {
-                scale: sa,
-                unit: ua,
-                ..
-            },
-            ScaleDescriptor::ContinuousColor {
-                scale: sb,
-                unit: ub,
-                ..
-            },
+            ScaleDescriptor::ContinuousColor { scale: sa, .. },
+            ScaleDescriptor::ContinuousColor { scale: sb, .. },
         ) => {
-            check_optional_unit_compat(ua.as_deref(), ub.as_deref(), "full scale_group")?;
             if sa.without_domain() != sb.without_domain() {
                 return Err(Error::Data(
                     "full scale_group requires identical continuous color scale kind, gradient, normalization, extremes, and alpha_range; use ScaleShare::Domain to share only the numeric domain"
@@ -1084,9 +1091,10 @@ pub(crate) fn check_full_pair_compat(a: &ScaleDescriptor, b: &ScaleDescriptor) -
                 ));
             }
             for (i, (u0, u1)) in ua.iter().zip(ub.iter()).enumerate() {
-                check_optional_unit_compat(
-                    u0.as_deref(),
-                    u1.as_deref(),
+                check_units(
+                    u0.as_ref(),
+                    u1.as_ref(),
+                    true,
                     &format!("full scale_group component {i}"),
                 )?;
             }
@@ -1100,17 +1108,12 @@ pub(crate) fn check_full_pair_compat(a: &ScaleDescriptor, b: &ScaleDescriptor) -
         }
         (
             ScaleDescriptor::ComponentColorSlice {
-                normalization: na,
-                unit: ua,
-                ..
+                normalization: na, ..
             },
             ScaleDescriptor::ComponentColorSlice {
-                normalization: nb,
-                unit: ub,
-                ..
+                normalization: nb, ..
             },
         ) => {
-            check_optional_unit_compat(ua.as_deref(), ub.as_deref(), "full scale_group")?;
             if na != nb {
                 return Err(Error::Data(
                     "full scale_group across color scale components requires identical normalizations; use ScaleShare::Domain"
@@ -1122,16 +1125,21 @@ pub(crate) fn check_full_pair_compat(a: &ScaleDescriptor, b: &ScaleDescriptor) -
         (
             ScaleDescriptor::Alpha {
                 semantics: sema,
-                signature: siga,
+                values: left,
                 ..
             },
             ScaleDescriptor::Alpha {
                 semantics: semb,
-                signature: sigb,
+                values: right,
                 ..
             },
         ) => {
-            if sema != semb || siga != sigb {
+            // Equal endpoints in the display unit do not imply equal
+            // interpolation (e.g. linear in mW versus linear in dBm).
+            if sema != semb
+                || left.get_mapping() != right.get_mapping()
+                || left.examples() != right.examples()
+            {
                 return Err(Error::Data(
                     "full scale_group requires identical alpha mapping declarations".into(),
                 ));
@@ -1185,9 +1193,10 @@ fn check_domain_pair_compat(a: &ScaleDescriptor, b: &ScaleDescriptor) -> Result<
                 ));
             }
             for (i, (u0, u1)) in ua.iter().zip(ub.iter()).enumerate() {
-                check_optional_unit_compat(
-                    u0.as_deref(),
-                    u1.as_deref(),
+                check_units(
+                    u0.as_ref(),
+                    u1.as_ref(),
+                    false,
                     &format!("scale_group component {i}"),
                 )?;
             }
@@ -1202,7 +1211,7 @@ fn check_domain_pair_compat(a: &ScaleDescriptor, b: &ScaleDescriptor) -> Result<
             .into(),
         )),
         _ => {
-            check_optional_unit_compat(a.unit(), b.unit(), "scale_group")?;
+            check_units(a.unit(), b.unit(), false, "scale_group")?;
             Ok(())
         }
     }
@@ -1374,28 +1383,25 @@ pub(crate) fn reconcile_resolved_groups(
     let mut scalar_key_index: HashMap<GlobalKey, usize> = HashMap::new();
     let mut scalar_keys: Vec<GlobalKey> = Vec::new();
     let mut scalar_vals: Vec<Option<((f64, f64), bool)>> = Vec::new();
-    let mut scalar_units: Vec<Option<String>> = Vec::new();
-    let mut intern_scalar = |gkey: GlobalKey,
-                             dom: Option<((f64, f64), bool)>,
-                             unit: Option<String>|
-     -> Result<usize> {
-        if let Some(&idx) = scalar_key_index.get(&gkey) {
-            if let Some(unit) = unit {
-                if let Some(previous) = scalar_units[idx].as_deref() {
-                    check_optional_unit_compat(Some(previous), Some(unit.as_str()), "scale_group")?;
-                } else {
-                    scalar_units[idx] = Some(unit);
-                }
+    let mut scalar_units: Vec<Option<Unit>> = Vec::new();
+    let mut intern_scalar =
+        |gkey: GlobalKey, dom: Option<((f64, f64), bool)>, unit: Option<Unit>| -> Result<usize> {
+            if let Some(&idx) = scalar_key_index.get(&gkey) {
+                check_units(
+                    scalar_units[idx].as_ref(),
+                    unit.as_ref(),
+                    true,
+                    "scale_group",
+                )?;
+                return Ok(idx);
             }
-            return Ok(idx);
-        }
-        let idx = scalar_keys.len();
-        scalar_key_index.insert(gkey.clone(), idx);
-        scalar_keys.push(gkey);
-        scalar_vals.push(dom);
-        scalar_units.push(unit);
-        Ok(idx)
-    };
+            let idx = scalar_keys.len();
+            scalar_key_index.insert(gkey.clone(), idx);
+            scalar_keys.push(gkey);
+            scalar_vals.push(dom);
+            scalar_units.push(unit);
+            Ok(idx)
+        };
 
     for (share, raw_members) in groups {
         if raw_members.len() < 2 {
@@ -1419,13 +1425,14 @@ pub(crate) fn reconcile_resolved_groups(
         // Output-definition compatibility is transitive equality; optional unit,
         // explicit-domain and categorical-mapping constraints are aggregated over
         // the complete connected classes below instead of pair-wise here.
-        let (_, canonical) = &resolved_members[0];
-        for (_, member) in resolved_members.iter().skip(1) {
+        let (first, canonical) = &resolved_members[0];
+        for (key, member) in resolved_members.iter().skip(1) {
             crate::operation::check()?;
             match share {
-                ScaleShare::Full => check_full_pair_compat(canonical, member)?,
-                ScaleShare::Domain => check_domain_pair_compat(canonical, member)?,
+                ScaleShare::Full => check_full_pair_compat(canonical, member),
+                ScaleShare::Domain => check_domain_pair_compat(canonical, member),
             }
+            .map_err(|e| e.with_prefix(&format!("scale_group {first:?} and {key:?}")))?;
         }
         if share == ScaleShare::Full {
             let fa = intern_full(resolved_members[0].0.clone());
@@ -1504,10 +1511,10 @@ pub(crate) fn reconcile_resolved_groups(
                 let a = intern_scalar(
                     first_key,
                     first_desc.scalar_domain(),
-                    first_desc.unit().map(str::to_owned),
+                    first_desc.unit().cloned(),
                 )?;
                 for (gk, d) in resolved_members.into_iter().skip(1) {
-                    let b = intern_scalar(gk, d.scalar_domain(), d.unit().map(str::to_owned))?;
+                    let b = intern_scalar(gk, d.scalar_domain(), d.unit().cloned())?;
                     scalar_edges.push((a, b));
                 }
             }
@@ -1577,45 +1584,42 @@ pub(crate) fn reconcile_resolved_groups(
             buckets.entry(dsu.find(i)).or_default().push(i);
         }
         for members in buckets.values() {
-            let mut explicit_dom: Option<(f64, f64)> = None;
+            let mut explicit_dom: Option<(usize, (f64, f64))> = None;
             let mut auto_union: Option<(f64, f64)> = None;
-            let mut explicit_unit: Option<String> = None;
+            let reference = members
+                .iter()
+                .filter_map(|&idx| scalar_units[idx].as_ref())
+                .min_by_key(|u| u.expression());
             for &idx in members {
                 crate::operation::check()?;
-                if let Some(unit) = &scalar_units[idx] {
-                    match &explicit_unit {
-                        Some(previous) => check_optional_unit_compat(
-                            Some(previous),
-                            Some(unit.as_str()),
-                            "scale_group",
-                        )?,
-                        None => explicit_unit = Some(unit.clone()),
-                    }
-                }
+                let unit = scalar_units[idx].as_ref();
+                check_units(unit, reference, false, "scale_group")?;
                 if let Some((dom, is_explicit)) = scalar_vals[idx] {
+                    let dom = translate_domain(dom, unit, reference)?;
                     if is_explicit {
-                        if let Some(prev) = explicit_dom {
+                        if let Some((prior, prev)) = explicit_dom {
                             if !pair_numeric_eq(prev, dom) {
                                 return Err(Error::Data(
                                     format!(
-                                        "scale_group members declare conflicting explicit domains ({}, {}) and ({}, {})",
-                                        prev.0, prev.1, dom.0, dom.1
+                                        "scale_group members {:?} and {:?} declare conflicting explicit domains ({}, {}) and ({}, {})",
+                                        scalar_keys[prior],scalar_keys[idx], prev.0, prev.1, dom.0, dom.1
                                     )
                                     .into(),
                                 ));
                             }
                         }
-                        explicit_dom = Some(dom);
+                        explicit_dom = Some((idx, dom));
                     }
                     auto_union =
                         Some(auto_union.map_or(dom, |acc| (acc.0.min(dom.0), acc.1.max(dom.1))));
                 }
             }
-            if let Some(resolved) = explicit_dom.or(auto_union) {
+            if let Some(resolved) = explicit_dom.map(|(_, d)| d).or(auto_union) {
                 for &idx in members {
                     crate::operation::check()?;
                     let gkey = scalar_keys[idx].clone();
-                    insert_panel_value(&mut out.numeric_domains, gkey.0, gkey.1, resolved)?;
+                    let local = translate_domain(resolved, reference, scalar_units[idx].as_ref())?;
+                    insert_panel_value(&mut out.numeric_domains, gkey.0, gkey.1, local)?;
                 }
             }
         }
@@ -1692,6 +1696,18 @@ pub(crate) fn reconcile_resolved_groups(
 
 /// Reconcile and reinstall all intra-plot `scale_groups` on `desc` atomically.
 pub(crate) fn refresh_plot_scale_groups(desc: &mut PlotDescription) -> Result<()> {
+    if !desc.scale_groups_spec().is_empty() {
+        if let Some(measured) = desc.measured_scale_copy()? {
+            desc.payload_mut()
+                .shared_channel_domains
+                .clone_from(&measured.payload.shared_channel_domains);
+            return Ok(());
+        }
+    }
+    refresh_prepared_groups(desc)
+}
+
+pub(crate) fn refresh_prepared_groups(desc: &mut PlotDescription) -> Result<()> {
     if desc.payload.scale_groups.is_empty() {
         if !desc.payload.shared_channel_domains.is_empty() {
             desc.payload_mut().shared_channel_domains.clear();

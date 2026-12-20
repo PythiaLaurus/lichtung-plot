@@ -2741,34 +2741,7 @@ impl Canvas {
     /// Visit real mounts without rebinding them or changing placement identities.
     /// Detach only a path on which a scientific value needs a working copy.
     pub(crate) fn measured_copy(&self) -> crate::Result<Option<Box<Self>>> {
-        let mut result = None;
-        let targets = self.measurement_targets()?;
-        for i in 0..self.placements.len() {
-            if let Some(plot) = self.placements.plot(i) {
-                let shared = targets
-                    .get(&i)
-                    .map_or([None; 2], |t| t.each_ref().map(Option::as_ref));
-                if let Some(copy) = plot.measured_copy_with(shared)? {
-                    let canvas = result.get_or_insert_with(|| Box::new(self.clone()));
-                    *Arc::make_mut(&mut canvas.placements)
-                        .plot_mut(i)
-                        .expect("plot mount") = *copy;
-                }
-            } else if let Some(child) = self.placements.canvas(i) {
-                let nested =
-                    stacker::maybe_grow(256 * 1024, 2 * 1024 * 1024, || child.measured_copy())?;
-                if let Some(copy) = nested {
-                    let canvas = result.get_or_insert_with(|| Box::new(self.clone()));
-                    let Some(placement::Payload::Canvas(slot)) =
-                        Arc::make_mut(&mut canvas.placements).payload_mut(i)
-                    else {
-                        unreachable!("canvas mount");
-                    };
-                    *slot = Arc::from(copy);
-                }
-            }
-        }
-        Ok(result)
+        self.measured_members(true)
     }
 
     /// Actual placement declarations with top-level mount anchors and relative paths.
@@ -4849,7 +4822,8 @@ impl Canvas {
     /// or `None` if the target panel, layer slot, component, or active numeric scale does not exist.
     #[must_use]
     pub fn get_scale(&self, reference: &crate::scales::ScaleRef) -> Option<(f64, f64)> {
-        scale::get_canvas_scale(self, reference)
+        let measured = self.measured_scales().ok()?;
+        scale::get_canvas_scale(measured.as_deref().unwrap_or(self), reference)
     }
 
     /// Remove all declared Canvas scale sharing groups and retrain remaining groups.

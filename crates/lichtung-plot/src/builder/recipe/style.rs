@@ -408,10 +408,11 @@ fn decode_scalar<T>(
 fn validate_scalar_units(
     unit: Option<&crate::units::Unit>,
     values: &crate::NumericValues,
+    relation: Option<crate::units::Equivalency>,
 ) -> Result<()> {
     match (unit, values.get_unit()) {
         (Some(from), Some(to)) => {
-            from.converter_to(to)?;
+            from.converter_in(to, relation)?;
         }
         (None, None) => {}
         _ => {
@@ -449,7 +450,11 @@ fn apply_v04_channels(
         match (point_size, description.point_size_spec()) {
             (Some(ScalarStyle::Mapped(scale)), Some((values, _))) => {
                 if scale.get_domain().is_some() {
-                    validate_scalar_units(scale.get_domain_unit(), values)?;
+                    validate_scalar_units(
+                        scale.get_domain_unit(),
+                        values,
+                        description.scale_relation(&crate::scales::ScaleChannel::PointSize.into()),
+                    )?;
                 }
                 description.payload_mut().point_size =
                     Some(PointSizeDeclaration::Mapped(values.clone(), scale));
@@ -470,7 +475,11 @@ fn apply_v04_channels(
         match (line_width, description.line_width_spec()) {
             (Some(ScalarStyle::Mapped(scale)), Some((values, _))) => {
                 if scale.get_domain().is_some() {
-                    validate_scalar_units(scale.get_domain_unit(), values)?;
+                    validate_scalar_units(
+                        scale.get_domain_unit(),
+                        values,
+                        description.scale_relation(&crate::scales::ScaleChannel::LineWidth.into()),
+                    )?;
                 }
                 description.payload_mut().line_width =
                     Some(LineWidthDeclaration::Mapped(values.clone(), scale));
@@ -623,8 +632,11 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
                 .and_then(crate::NumericValues::get_unit);
             match (scale.get_reference_unit(), source) {
                 (Some(from), Some(to)) => {
-                    from.converter_to(to)
-                        .map_err(|e| e.with_prefix("continuous_color_scale"))?;
+                    from.converter_in(
+                        to,
+                        description.scale_relation(&description.color_channel().into()),
+                    )
+                    .map_err(|e| e.with_prefix("continuous_color_scale"))?;
                 }
                 (None, None) => {
                     let target_unit = description
@@ -668,6 +680,9 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         payload.categorical_color_scale = categorical;
         payload.continuous_color_scale = continuous;
         payload.interaction_styles = interaction;
+        description.capture_size_reference();
+        description.capture_width_reference();
+        description.capture_color_reference();
         Ok(())
     }))
 }

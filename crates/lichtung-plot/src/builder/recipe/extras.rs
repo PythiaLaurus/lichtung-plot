@@ -325,6 +325,7 @@ const CONTINUOUS_SEQUENTIAL: &[grammar::Field] = &[
     grammar::optional::<crate::scales::ColorExtremes>("extremes"),
     grammar::optional::<Vec<f64>>("alpha_range"),
     grammar::custom("reference_unit", false, crate::recipe::units::unit_schema),
+    grammar::optional::<crate::units::Equivalency>("reference_equivalency"),
 ];
 
 const CONTINUOUS_DIVERGING: &[grammar::Field] = &[
@@ -336,6 +337,7 @@ const CONTINUOUS_DIVERGING: &[grammar::Field] = &[
     grammar::optional::<crate::scales::ColorExtremes>("extremes"),
     grammar::optional::<Vec<f64>>("alpha_range"),
     grammar::custom("reference_unit", false, crate::recipe::units::unit_schema),
+    grammar::optional::<crate::units::Equivalency>("reference_equivalency"),
 ];
 
 const CONTINUOUS_CYCLIC: &[grammar::Field] = &[
@@ -346,6 +348,7 @@ const CONTINUOUS_CYCLIC: &[grammar::Field] = &[
     grammar::optional::<crate::scales::ColorExtremes>("extremes"),
     grammar::optional::<Vec<f64>>("alpha_range"),
     grammar::custom("reference_unit", false, crate::recipe::units::unit_schema),
+    grammar::optional::<crate::units::Equivalency>("reference_equivalency"),
 ];
 
 const CONTINUOUS_BINNED: &[grammar::Field] = &[
@@ -356,6 +359,7 @@ const CONTINUOUS_BINNED: &[grammar::Field] = &[
     grammar::optional::<crate::scales::ColorExtremes>("extremes"),
     grammar::optional::<Vec<f64>>("alpha_range"),
     grammar::custom("reference_unit", false, crate::recipe::units::unit_schema),
+    grammar::optional::<crate::units::Equivalency>("reference_equivalency"),
 ];
 
 impl TryEncode for ContinuousColorScale {
@@ -363,6 +367,9 @@ impl TryEncode for ContinuousColorScale {
         let mut fields = InlineTable::new();
         if let Some(unit) = self.get_reference_unit() {
             fields.insert("reference_unit", crate::recipe::units::encode_unit(unit)?);
+            if let Some(eq) = self.reference_relation {
+                fields.insert("reference_equivalency", eq.encode());
+            }
         }
         match self.kind() {
             ContinuousScaleKind::Sequential => {
@@ -458,6 +465,7 @@ impl Codec for ContinuousColorScale {
                 "boundaries",
                 "right_closed",
                 "reference_unit",
+                "reference_equivalency",
             ],
         )?;
         let extremes: crate::scales::ColorExtremes = field(
@@ -523,6 +531,14 @@ impl Codec for ContinuousColorScale {
         scale = scale.extremes(extremes).alpha_range(alpha_pair)?;
         if let Some(item) = fields.get("reference_unit") {
             scale = scale.reference_unit(crate::recipe::units::decode_unit(item)?)?;
+        }
+        if let Some(item) = fields.get("reference_equivalency") {
+            if scale.get_reference_unit().is_none() {
+                return Err(invalid(
+                    "reference_equivalency requires a physical color reference",
+                ));
+            }
+            scale.reference_relation = Some(crate::units::Equivalency::decode(item, None)?);
         }
         Ok(scale)
     }

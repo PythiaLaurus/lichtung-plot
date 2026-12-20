@@ -176,6 +176,15 @@ impl ScaleRef {
         self
     }
 
+    pub(crate) fn relocated(&self, panel: PanelPath, slot: LayerSlot) -> Self {
+        Self {
+            panel,
+            slot,
+            channel: self.channel,
+            component: self.component,
+        }
+    }
+
     /// Owning panel path.
     #[must_use]
     pub const fn panel(&self) -> &PanelPath {
@@ -288,6 +297,7 @@ pub struct SizeScale {
     radius_range: (f64, f64),
     domain: Option<(f64, f64)>,
     pub(crate) domain_unit: Option<Unit>,
+    pub(crate) domain_relation: Option<crate::units::Equivalency>,
 }
 
 impl Default for SizeScale {
@@ -297,6 +307,7 @@ impl Default for SizeScale {
             radius_range: (2.0, 9.0),
             domain: None,
             domain_unit: None,
+            domain_relation: None,
         }
     }
 }
@@ -310,6 +321,7 @@ impl SizeScale {
             radius_range: (min_radius, max_radius),
             domain: None,
             domain_unit: None,
+            domain_relation: None,
         })
     }
 
@@ -321,6 +333,7 @@ impl SizeScale {
             radius_range: (min_radius, max_radius),
             domain: None,
             domain_unit: None,
+            domain_relation: None,
         })
     }
 
@@ -339,6 +352,7 @@ impl SizeScale {
         }
         self.domain = Some((min, max));
         self.domain_unit = reference;
+        self.domain_relation = None;
         Ok(self)
     }
 
@@ -410,6 +424,7 @@ pub struct WidthScale {
     width_range: (f64, f64),
     domain: Option<(f64, f64)>,
     pub(crate) domain_unit: Option<Unit>,
+    pub(crate) domain_relation: Option<crate::units::Equivalency>,
 }
 
 impl Default for WidthScale {
@@ -418,6 +433,7 @@ impl Default for WidthScale {
             width_range: (1.0, 5.0),
             domain: None,
             domain_unit: None,
+            domain_relation: None,
         }
     }
 }
@@ -430,6 +446,7 @@ impl WidthScale {
             width_range: (min_width, max_width),
             domain: None,
             domain_unit: None,
+            domain_relation: None,
         })
     }
 
@@ -448,6 +465,7 @@ impl WidthScale {
         }
         self.domain = Some((min, max));
         self.domain_unit = reference;
+        self.domain_relation = None;
         Ok(self)
     }
 
@@ -538,8 +556,8 @@ pub enum ColorChannel {
         values: Vec<NumericValues>,
         /// Bivariate lookup table or multivariate combination scale.
         scale: super::ComponentColorScale,
-        /// Optional per-component literal display unit annotations (`B08` metadata).
-        units: Vec<Option<String>>,
+        /// Explicit declarations, independent of inherited component metadata.
+        units: Vec<Option<Unit>>,
     },
 }
 
@@ -572,7 +590,7 @@ impl ColorChannel {
     /// Validates that `values.len() == scale.arity()` and all columns share the same row length.
     pub fn components(
         values: impl IntoIterator<Item = NumericValues>,
-        scale: super::ComponentColorScale,
+        mut scale: super::ComponentColorScale,
     ) -> Result<Self> {
         let cols: Vec<NumericValues> = values.into_iter().collect();
         if cols.len() != scale.arity() {
@@ -598,6 +616,7 @@ impl ColorChannel {
                 ));
             }
         }
+        scale.capture_references(&cols)?;
         let units = vec![None; cols.len()];
         Ok(Self::Components {
             values: cols,
@@ -606,16 +625,16 @@ impl ColorChannel {
         })
     }
 
-    /// Attach per-component literal display unit labels to a [`Self::Components`] channel.
-    pub fn component_units(
+    /// Declare per-component measurements to a [`Self::Components`] channel.
+    pub fn component_units<U: IntoUnit>(
         mut self,
-        units: impl IntoIterator<Item = Option<String>>,
+        units: impl IntoIterator<Item = Option<U>>,
     ) -> Result<Self> {
-        let vec: Vec<Option<String>> = units.into_iter().collect();
+        let vec: Vec<_> = units.into_iter().collect();
         let Self::Components {
             values,
             units: slot,
-            ..
+            scale,
         } = &mut self
         else {
             return Err(Error::Data(
@@ -633,7 +652,13 @@ impl ColorChannel {
                 .into(),
             ));
         }
-        *slot = vec;
+        for ((column, declared), supplied) in values.iter_mut().zip(slot).zip(vec) {
+            if let Some(unit) = supplied {
+                *column = column.clone().unit(unit)?;
+                *declared = column.get_unit().cloned();
+            }
+        }
+        scale.capture_references(values)?;
         Ok(self)
     }
 
@@ -664,11 +689,13 @@ impl ColorChannel {
         self.get_unit().map(Unit::expression)
     }
 
-    /// Inspect optional literal display units on a multi-component color channel.
+    /// Inspect source measurements on a multi-component color channel.
     #[must_use]
-    pub fn get_component_units(&self) -> Option<&[Option<String>]> {
+    pub fn get_component_units(&self) -> Option<Vec<Option<&Unit>>> {
         match self {
-            Self::Components { units, .. } => Some(units.as_slice()),
+            Self::Components { values, .. } => {
+                Some(values.iter().map(NumericValues::get_unit).collect())
+            }
             _ => None,
         }
     }

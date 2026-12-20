@@ -409,3 +409,29 @@ def round7_contracts(
         "frozen",
         "native",
     ] = req.value_type
+
+
+def measured_scales_contract(plot: Scatter, canvas: Canvas) -> None:
+    from lichtung_plot.data import NumericValues
+    from lichtung_plot.scales import ColorDomain, ScaleChannel, ScaleRef, SizeScale
+    from lichtung_plot.units import Equivalency, UnitTarget
+
+    color = ScaleChannel.POINT_COLOR
+    size = ScaleChannel.SIZE
+    mounted = ScaleRef.at((0, 1), channel=color)
+    mass = NumericValues.measured([1., 2.], Unit("kg"))
+    assert_type(mass, NumericValues)
+    assert_type(ColorChannel.numeric(mass).unit, Unit | None)
+    assert_type(ColorDomain(Quantity(0., "kg"), Quantity(2000., "g")).unit, Unit | None)
+    plot.point_size(mass, SizeScale.area(2., 6., domain=(Quantity(1., "kg"), Quantity(2., "kg"))))
+    assert_type(plot.scale_target_unit(size, UnitTarget.automatic()), Scatter)
+    assert_type(plot.get_scale_target_unit(size), UnitTarget | None)
+    assert_type(plot.get_effective_scale_unit(size), Unit | None)
+    assert_type(plot.get_scale_physical_domain(size), tuple[tuple[float, float], Unit | None] | None)
+    assert_type(plot.clear_scale_target_unit(size), Scatter)
+    assert_type(canvas.scale_target_unit(mounted, "THz", equivalency=Equivalency.spectral()), Canvas)
+    assert_type(canvas.get_scale_equivalency(mounted), Equivalency | None)
+    assert_type(canvas.get_scale_unit(mounted), Unit | None)
+    assert_type(canvas.clear_scale_target_unit(mounted), Canvas)
+    plot.scale_target_unit("color", "Hz")  # type: ignore[arg-type]
+    canvas.scale_target_unit(color, "Hz")  # type: ignore[arg-type]

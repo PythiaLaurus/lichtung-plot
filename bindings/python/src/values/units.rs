@@ -78,6 +78,19 @@ pub(crate) fn extract_unit(value: &Bound<'_, PyAny>) -> PyResult<Unit> {
     }
     Err(PyTypeError::new_err("expected a Unit or a unit expression"))
 }
+pub(crate) fn component_units(
+    values: Option<Vec<Option<Bound<'_, PyAny>>>>,
+) -> PyResult<Option<Vec<Option<Unit>>>> {
+    values
+        .map(|items| {
+            items
+                .iter()
+                .map(|item| item.as_ref().map(extract_unit).transpose())
+                .collect()
+        })
+        .transpose()
+}
+
 pub(crate) fn extract_target(value: &Bound<'_, PyAny>) -> PyResult<UnitTarget> {
     if let Ok(target) = value.cast::<PyUnitTarget>() {
         return Ok(target.get().0.clone());

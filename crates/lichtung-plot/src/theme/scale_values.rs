@@ -1268,6 +1268,7 @@ pub enum ContinuousScaleKind {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContinuousColorScale {
     pub(crate) reference: Option<crate::units::Unit>,
+    pub(crate) reference_relation: Option<crate::units::Equivalency>,
     selection: ContinuousSelection,
     domain: Option<std::sync::Arc<ColorDomain>>,
     normalization: Normalization,
@@ -1295,6 +1296,7 @@ impl ContinuousColorScale {
         domain: Option<ColorDomain>,
     ) -> Result<Self> {
         Ok(Self {
+            reference_relation: None,
             reference: domain.as_ref().and_then(ColorDomain::get_unit).cloned(),
             selection: ContinuousSelection::Sequential(gradient),
             domain: domain.map(std::sync::Arc::new),
@@ -1310,6 +1312,7 @@ impl ContinuousColorScale {
         domain: Option<ColorDomain>,
     ) -> Result<Self> {
         let value = Self {
+            reference_relation: None,
             reference: domain.as_ref().and_then(ColorDomain::get_unit).cloned(),
             selection: ContinuousSelection::Diverging {
                 center: zero(center),
@@ -1329,6 +1332,7 @@ impl ContinuousColorScale {
         let domain = Some(ColorDomain::exact(start, start + period)?);
         let grad = gradient.map(|g| g.with_cyclic(true));
         Ok(Self {
+            reference_relation: None,
             reference: None,
             selection: ContinuousSelection::Cyclic(grad),
             domain: domain.map(std::sync::Arc::new),
@@ -1351,6 +1355,7 @@ impl ContinuousColorScale {
             _ => unreachable!(),
         };
         Ok(Self {
+            reference_relation: None,
             reference: None,
             selection: ContinuousSelection::Binned(gradient),
             domain: Some(std::sync::Arc::new(ColorDomain::exact(lo, hi)?)),
@@ -1464,6 +1469,10 @@ impl ContinuousColorScale {
             self.reference = Some(unit.clone());
         }
         self.domain = domain.map(std::sync::Arc::new);
+        if !self.has_physical_parameters() {
+            self.reference = None;
+            self.reference_relation = None;
+        }
         self.validate()?;
         Ok(self)
     }
@@ -1472,6 +1481,8 @@ impl ContinuousColorScale {
     pub(crate) fn without_domain(&self) -> Self {
         let mut cloned = self.clone();
         cloned.domain = None;
+        cloned.reference = None;
+        cloned.reference_relation = None;
         cloned
     }
 
@@ -1523,6 +1534,10 @@ impl ContinuousColorScale {
     pub fn normalization(mut self, norm: Normalization) -> Result<Self> {
         norm.validate_log_parameters()?;
         self.normalization = norm;
+        if !self.has_physical_parameters() {
+            self.reference = None;
+            self.reference_relation = None;
+        }
         self.validate()?;
         Ok(self)
     }

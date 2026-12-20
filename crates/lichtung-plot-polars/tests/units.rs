@@ -263,3 +263,107 @@ fn projected_regional_results_retain_source_bandwidths() -> Result<(), Box<dyn s
     plot.render()?;
     Ok(())
 }
+
+#[test]
+fn measured_scales_retain_selectors_across_handoff() -> Result<(), Box<dyn std::error::Error>> {
+    use lichtung_plot_polars::{
+        scales::{ScaleChannel as C, SizeScale},
+        Scatter,
+    };
+    let eq = Equivalency::spectral();
+    let input = df!("x"=>[1.,2.,3.],"y"=>[2.,3.,2.],"wavelength"=>[400.,500.,800.],"mass"=>[1000.,2500.,3000.])?;
+    let plot = Scatter::from_data(&input, "x", "y")?
+        .point_color_numeric(with_unit("wavelength", "nm")?)?
+        .point_size(
+            with_unit("mass", "g")?,
+            SizeScale::radius(2., 8.)?.domain(1000., 3000.)?,
+        )?
+        .scale_target_unit_with(C::PointColor, "THz", eq)?
+        .scale_target_unit(C::Size, "kg")?;
+    let (native, metadata) = plot.into_parts();
+    let plot = Scatter::from_parts(native, metadata);
+    assert_eq!(plot.get_scale_equivalency(C::Color)?, Some(eq));
+    assert_eq!(plot.get_scale_unit(C::Color)?.unwrap().expression(), "nm");
+    assert_eq!(
+        plot.get_scale(&C::Color.into()),
+        Some((374.7405725, 749.481145))
+    );
+    assert_eq!(plot.get_scale(&C::Size.into()), Some((1., 3.)));
+    let (domain, unit) = plot.get_scale_physical_domain(C::Size)?.unwrap();
+    assert_eq!(domain, (1000., 3000.));
+    assert_eq!(unit.unwrap().expression(), "g");
+    assert_eq!(
+        plot.get_effective_scale_unit(C::Size)?
+            .unwrap()
+            .expression(),
+        "kg"
+    );
+    assert_eq!(
+        plot.get_scale_target_unit(C::Size)?
+            .unwrap()
+            .fixed_unit()
+            .unwrap()
+            .expression(),
+        "kg"
+    );
+    plot.render()?;
+    let recipe = plot.get_recipe()?;
+    let [binding] = recipe.bindings() else {
+        panic!("one source")
+    };
+    let next =
+        df!("mass"=>[1.,2.5,3.],"wavelength"=>[0.4,0.5,0.8],"y"=>[2.,3.,2.],"x"=>[1.,2.,3.])?;
+    let bare = Bindings::new().bind(binding.name(), &next)?;
+    let supply = |unit| {
+        Bindings::new()
+            .bind(binding.name(), &next)?
+            .column_units(binding.name(), [("wavelength", unit), ("mass", "kg")])
+    };
+    assert!(recipe.build_with(&bare).is_err());
+    assert!(recipe.build_with(&supply("s")?).is_err());
+    let RecipeFigure::Scatter(rebuilt) = recipe.build_with(&supply("µm")?)? else {
+        panic!("scatter")
+    };
+    assert_eq!(
+        rebuilt.get_scale_unit(C::Color)?.unwrap().expression(),
+        "µm"
+    );
+    assert_eq!(rebuilt.get_scale_unit(C::Size)?.unwrap().expression(), "kg");
+    for channel in [C::Color, C::Size] {
+        assert_eq!(
+            rebuilt.get_scale(&channel.into()),
+            plot.get_scale(&channel.into())
+        );
+    }
+    let reset = plot.clear_scale_target_unit(C::Color)?;
+    assert_eq!(reset.get_scale(&C::Color.into()), Some((400., 800.)));
+    assert_eq!(reset.get_scale_equivalency(C::Color)?, None);
+    Ok(())
+}
+
+#[test]
+fn measured_scales_keep_components_and_opacity_independent(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use lichtung_plot_polars::{
+        scales::{ColorLut, ComponentColorScale, ScaleChannel as C, ScaleRef},
+        Color, Scatter,
+    };
+    let colors = [(0, 0), (255, 0), (0, 255), (255, 255)].map(|(r, g)| Color::rgb(r, g, 0));
+    let scale = ComponentColorScale::table(ColorLut::new(2, 2, colors)?)?;
+    let a = ScaleRef::from(C::PointColor).component(0);
+    let b = ScaleRef::from(C::PointColor).component(1);
+    let input = df!("x"=>[1.,2.,3.],"y"=>[2.,3.,2.],"wavelength"=>[400.,500.,800.],"mass"=>[1000.,2500.,3000.])?;
+    let plot = Scatter::from_data(&input, "x", "y")?
+        .point_color_components(
+            [with_unit("wavelength", "nm")?, with_unit("mass", "g")?],
+            scale,
+        )?
+        .point_alpha_linear(with_unit("mass", "g")?, (1000., 3000.), (0.2, 1.))?
+        .scale_target_unit(&a, "µm")?
+        .scale_target_unit(C::PointAlpha, "kg")?;
+    assert_eq!(plot.get_scale(&a), Some((0.4, 0.8)));
+    assert_eq!(plot.get_scale(&b), Some((1000., 3000.)));
+    assert_eq!(plot.get_scale(&C::PointAlpha.into()), Some((1., 3.)));
+    assert_eq!(plot.get_point_alpha().values().unwrap().get(0), Some(0.2));
+    Ok(())
+}

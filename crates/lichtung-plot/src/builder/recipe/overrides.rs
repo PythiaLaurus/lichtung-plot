@@ -1418,12 +1418,24 @@ pub(super) fn encode_size_scale(s: &SizeScale) -> Result<Value> {
     }
     if let Some(unit) = s.get_domain_unit() {
         t.insert("domain_unit", crate::recipe::units::encode_unit(unit)?);
+        if let Some(eq) = s.domain_relation {
+            t.insert("domain_equivalency", eq.encode());
+        }
     }
     Ok(Value::from(t))
 }
 
 pub(super) fn decode_size_scale(item: &Item) -> Result<SizeScale> {
-    let t = table(item, &["mode", "range", "domain", "domain_unit"])?;
+    let t = table(
+        item,
+        &[
+            "mode",
+            "range",
+            "domain",
+            "domain_unit",
+            "domain_equivalency",
+        ],
+    )?;
     let (r0, r1) = t
         .get("range")
         .map(|it| pair_f64_decode(it, "range"))
@@ -1441,6 +1453,12 @@ pub(super) fn decode_size_scale(item: &Item) -> Result<SizeScale> {
     if let Some(item) = t.get("domain_unit") {
         s = s.domain_unit(crate::recipe::units::decode_unit(item)?)?;
     }
+    if let Some(item) = t.get("domain_equivalency") {
+        if s.get_domain_unit().is_none() {
+            return Err(invalid("domain_equivalency requires a physical domain"));
+        }
+        s.domain_relation = Some(crate::units::Equivalency::decode(item, None)?);
+    }
     Ok(s)
 }
 
@@ -1452,12 +1470,18 @@ pub(super) fn encode_width_scale(s: &WidthScale) -> Result<Value> {
     }
     if let Some(unit) = s.get_domain_unit() {
         t.insert("domain_unit", crate::recipe::units::encode_unit(unit)?);
+        if let Some(eq) = s.domain_relation {
+            t.insert("domain_equivalency", eq.encode());
+        }
     }
     Ok(Value::from(t))
 }
 
 pub(super) fn decode_width_scale(item: &Item) -> Result<WidthScale> {
-    let t = table(item, &["range", "domain", "domain_unit"])?;
+    let t = table(
+        item,
+        &["range", "domain", "domain_unit", "domain_equivalency"],
+    )?;
     let (w0, w1) = t
         .get("range")
         .map(|it| pair_f64_decode(it, "range"))
@@ -1470,6 +1494,12 @@ pub(super) fn decode_width_scale(item: &Item) -> Result<WidthScale> {
     }
     if let Some(item) = t.get("domain_unit") {
         s = s.domain_unit(crate::recipe::units::decode_unit(item)?)?;
+    }
+    if let Some(item) = t.get("domain_equivalency") {
+        if s.get_domain_unit().is_none() {
+            return Err(invalid("domain_equivalency requires a physical domain"));
+        }
+        s.domain_relation = Some(crate::units::Equivalency::decode(item, None)?);
     }
     Ok(s)
 }
@@ -1513,7 +1543,15 @@ fn encode_component_scale(scale: &ComponentColorScale) -> Result<Value> {
         let mut doms = InlineTable::new();
         for i in 0..2 {
             if let Some(d) = scale.get_component_domain(i) {
-                doms.insert(&i.to_string(), d.encode());
+                let value = if let Some(unit) = d.get_unit() {
+                    let mut fields = InlineTable::new();
+                    fields.insert("domain", d.encode());
+                    fields.insert("unit", crate::recipe::units::encode_unit(unit)?);
+                    Value::from(fields)
+                } else {
+                    d.encode()
+                };
+                doms.insert(&i.to_string(), value);
             }
         }
         if !doms.is_empty() {
@@ -1648,14 +1686,24 @@ fn decode_component_scale(item: &Item) -> Result<ComponentColorScale> {
                 sc = sc.outside(pol)?;
             }
             if let Some(doms) = t.get("domains").and_then(Item::as_table_like) {
-                let d0 = doms
-                    .get("0")
-                    .map(|it| ColorDomain::decode(it, None))
-                    .transpose()?;
-                let d1 = doms
-                    .get("1")
-                    .map(|it| ColorDomain::decode(it, None))
-                    .transpose()?;
+                let domain = |it: &Item| {
+                    if it.is_array() {
+                        return ColorDomain::decode(it, None);
+                    }
+                    let fields = table(it, &["domain", "unit"])?;
+                    let d: ColorDomain = field(fields, "domain", None)?;
+                    let u = crate::recipe::units::decode_unit(
+                        fields
+                            .get("unit")
+                            .ok_or_else(|| invalid("missing component domain unit"))?,
+                    )?;
+                    ColorDomain::exact(
+                        crate::units::Quantity::new(d.minimum(), u.clone())?,
+                        crate::units::Quantity::new(d.maximum(), u)?,
+                    )
+                };
+                let d0 = doms.get("0").map(domain).transpose()?;
+                let d1 = doms.get("1").map(domain).transpose()?;
                 sc = sc.table_domains([d0, d1])?;
             }
             if let Some(norms) = t.get("normalizations") {
@@ -1705,6 +1753,24 @@ fn decode_component_scale(item: &Item) -> Result<ComponentColorScale> {
     Ok(scale)
 }
 
+fn capture_color_input(
+    capture: &mut Capture,
+    values: &crate::NumericValues,
+    role: &str,
+    path: &str,
+    explicit: bool,
+) -> Result<Value> {
+    let mut reference = capture.numeric(values, role, path)?;
+    if explicit {
+        // The channel itself carries the declaration, not the supplied column.
+        reference
+            .as_inline_table_mut()
+            .expect("numeric input")
+            .remove("observed_unit");
+    }
+    Ok(reference)
+}
+
 fn capture_color_channel(ch: &ColorChannel, capture: &mut Capture, path: &str) -> Result<Value> {
     let mut t = InlineTable::new();
     match ch {
@@ -1724,7 +1790,13 @@ fn capture_color_channel(ch: &ColorChannel, capture: &mut Capture, path: &str) -
             t.insert("kind", Value::from("numeric"));
             t.insert(
                 "values",
-                capture.numeric(values, "point_color", &format!("{path}.values"))?,
+                capture_color_input(
+                    capture,
+                    values,
+                    "point_color",
+                    &format!("{path}.values"),
+                    unit.is_some(),
+                )?,
             );
             if let Some(u) = unit {
                 t.insert("unit", crate::recipe::units::encode_unit(u)?);
@@ -1748,10 +1820,12 @@ fn capture_color_channel(ch: &ColorChannel, capture: &mut Capture, path: &str) -
                 let key = format!("c{i}");
                 vals_tbl.insert(
                     &key,
-                    capture.numeric(
+                    capture_color_input(
+                        capture,
                         col,
                         &format!("point_color_{i}"),
                         &format!("{path}.values.{key}"),
+                        units[i].is_some(),
                     )?,
                 );
             }
@@ -1761,7 +1835,7 @@ fn capture_color_channel(ch: &ColorChannel, capture: &mut Capture, path: &str) -
                 let mut uarr = Array::new();
                 for u in units {
                     match u {
-                        Some(s) => uarr.push(Value::from(s.as_str())),
+                        Some(s) => uarr.push(crate::recipe::units::encode_unit(s)?),
                         None => uarr.push(Value::from(false)),
                     }
                 }
@@ -1817,11 +1891,11 @@ fn read_color_channel(
             } else {
                 group
             };
-            let req = group.required("values", BindingValueType::Numeric)?;
             let unit = t
                 .get("unit")
                 .map(crate::recipe::units::decode_unit)
                 .transpose()?;
+            let req = group.scale_input("values", unit.as_ref())?;
             Ok(Box::new(move |r| {
                 let nv = req.numeric(r)?;
                 let mut ch = ColorChannel::numeric(nv);
@@ -1862,7 +1936,7 @@ fn read_color_channel(
                 t.get("scale")
                     .ok_or_else(|| invalid("components color channel missing scale"))?,
             )?;
-            let units: Option<Vec<Option<String>>> = t
+            let units: Option<Vec<Option<crate::units::Unit>>> = t
                 .get("units")
                 .map(|u| {
                     array_items(u)?
@@ -1870,10 +1944,7 @@ fn read_color_channel(
                             if s.as_bool() == Some(false) {
                                 return Ok(None);
                             }
-                            let st = s.as_str().ok_or_else(|| {
-                                invalid("component unit must be a string or false")
-                            })?;
-                            Ok(Some(st.to_owned()))
+                            crate::recipe::units::decode_unit(s).map(Some)
                         })
                         .collect::<Result<Vec<_>>>()
                 })
@@ -1899,8 +1970,12 @@ fn read_color_channel(
                 group
             };
             let mut reqs = Vec::with_capacity(arity);
-            for key in &keys {
-                reqs.push(group.required(key, BindingValueType::Numeric)?);
+            for (i, key) in keys.iter().enumerate() {
+                let unit = units
+                    .as_deref()
+                    .and_then(|u| u.get(i))
+                    .and_then(Option::as_ref);
+                reqs.push(group.scale_input(key, unit)?);
             }
             Ok(Box::new(move |r| {
                 let cols = reqs
@@ -4151,7 +4226,8 @@ pub(super) fn size_scale_schema(ctx: &mut Schema) -> serde_json::Value {
             "mode": grammar::choices(&["area", "radius"]),
             "range": pair,
             "domain": pair,
-            "domain_unit": crate::recipe::units::unit_schema(ctx)
+            "domain_unit": crate::recipe::units::unit_schema(ctx),
+            "domain_equivalency": ctx.reference::<crate::units::Equivalency>()
         }
     })
 }
@@ -4164,7 +4240,8 @@ pub(super) fn width_scale_schema(ctx: &mut Schema) -> serde_json::Value {
         "properties": {
             "range": pair,
             "domain": pair,
-            "domain_unit": crate::recipe::units::unit_schema(ctx)
+            "domain_unit": crate::recipe::units::unit_schema(ctx),
+            "domain_equivalency": ctx.reference::<crate::units::Equivalency>()
         }
     })
 }
@@ -4184,7 +4261,7 @@ fn color_channel_schema(ctx: &mut Schema, scoped: bool) -> serde_json::Value {
         let color = ctx.reference::<Color>();
         let unit_item = serde_json::json!({
             "oneOf": [
-                { "type": "string" },
+                crate::recipe::units::unit_schema(ctx),
                 { "const": false }
             ]
         });
@@ -9191,7 +9268,13 @@ pub(crate) fn capture_plot_v04(
             .map(|(address, target)| {
                 let mut entry = InlineTable::new();
                 entry.insert("scale", address.encode());
-                entry.insert("target", crate::recipe::units::encode_target(target)?);
+                entry.insert(
+                    "target",
+                    crate::recipe::units::encode_target(&target.policy)?,
+                );
+                if let Some(eq) = target.relation {
+                    entry.insert("equivalency", eq.encode());
+                }
                 Ok(Value::from(entry))
             })
             .collect::<Result<_>>()?;
@@ -9216,6 +9299,28 @@ enum PendingPointSize<R> {
 enum PendingLineWidth<R> {
     Fixed(f64),
     Mapped(R, crate::scales::WidthScale),
+}
+
+// Only a policy on the complete column describes the binding. A local
+// facet, or a target chosen later by Full sharing, cannot label all its rows.
+fn scale_binding_role(owner: &str, scale: &ScaleRef) -> Option<String> {
+    if !scale.panel().is_root() {
+        return None;
+    }
+    let channel = match scale.channel() {
+        ScaleChannel::PointColor => "point_color",
+        ScaleChannel::FillColor => return Some(format!("{owner}.input.grid.fill")),
+        ScaleChannel::PointSize => "point_size",
+        ScaleChannel::LineWidth => "line_width",
+        ScaleChannel::PointAlpha | ScaleChannel::LineAlpha | ScaleChannel::FillAlpha => {
+            scale.channel().as_str()
+        }
+        _ => return None,
+    };
+    Some(match scale.component_index() {
+        Some(i) => format!("{owner}.{channel}.values.c{i}"),
+        None => format!("{owner}.{channel}.values"),
+    })
 }
 
 pub(crate) fn read_plot_v04(
@@ -9325,6 +9430,7 @@ pub(crate) fn read_plot_v04(
         .get("line_width_label_format")
         .map(|it| NumericFormat::from_recipe_value(it).map(Arc::new))
         .transpose()?;
+    let mut layer_paths = std::collections::HashMap::new();
     let mut links = path_text::Links::default();
     let added_layers = fields
         .get("added_layers")
@@ -9333,6 +9439,9 @@ pub(crate) fn read_plot_v04(
                 .enumerate()
                 .map(|(idx, item)| {
                     let layer_path = format!("{path}.added_layers[{idx}]");
+                    if let Some(slot) = item.get("slot") {
+                        layer_paths.insert(usize::decode(slot, None)?, layer_path.clone());
+                    }
                     decode_added_layer(
                         &mut links,
                         item,
@@ -9443,15 +9552,40 @@ pub(crate) fn read_plot_v04(
     let mut targets = Vec::new();
     if let Some(item) = fields.get("scale_targets") {
         for entry in array_items(item)? {
-            let fields = table(entry, &["scale", "target"])?;
+            let fields = table(entry, &["scale", "target", "equivalency"])?;
             targets.push((
                 field::<ScaleRef>(fields, "scale", None)?,
+                fields
+                    .get("equivalency")
+                    .map(|v| crate::units::Equivalency::decode(v, None))
+                    .transpose()?,
                 crate::recipe::units::decode_target(
                     fields
                         .get("target")
                         .ok_or_else(|| invalid("scale target is missing"))?,
                 )?,
             ));
+        }
+    }
+    for (scale, relation, target) in &targets {
+        let owner = match scale.slot() {
+            LayerSlot::Primary => path,
+            LayerSlot::Added(slot) => match layer_paths.get(&slot) {
+                Some(layer) => layer.as_str(),
+                None => continue,
+            },
+        };
+        if let Some(role) = scale_binding_role(owner, scale) {
+            let samples = (scale.channel() == ScaleChannel::PointColor
+                && scale.component_index().is_none())
+            .then(|| format!("{owner}.input.samples.color"));
+            if let Some(req) = requirements
+                .bindings
+                .iter_mut()
+                .find(|r| r.role() == role || Some(r.role()) == samples.as_deref())
+            {
+                req.set_scale_target(target, *relation);
+            }
         }
     }
     let scale_groups = fields
@@ -9587,11 +9721,11 @@ pub(crate) fn read_plot_v04(
         }
         path_text::install(desc, links)?;
         let mut seen = std::collections::HashSet::new();
-        for (address, target) in targets {
+        for (address, relation, target) in targets {
             if !seen.insert(desc.normalize_color_scale_ref(&address)) {
                 return Err(invalid(format!("duplicate target for {address:?}")));
             }
-            desc.edit_scale_target(&address, Some(target))?;
+            desc.edit_scale_relation(&address, Some(target), relation)?;
         }
         desc.capture_color_reference();
         desc.capture_size_reference();

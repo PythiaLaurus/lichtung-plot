@@ -1814,7 +1814,8 @@ pub(crate) struct SharedPayload {
     pub(crate) scale_color_formats:
         std::collections::HashMap<crate::scales::ScaleRef, Arc<NumericFormat>>,
     pub(crate) scale_groups: Vec<crate::scales::ScaleGroup>,
-    pub(crate) scale_targets: Vec<(crate::scales::ScaleRef, crate::units::UnitTarget)>,
+    pub(crate) facet_scale_views: Vec<(crate::layout::PanelPath, PlotDescription)>,
+    pub(crate) scale_targets: Vec<(crate::scales::ScaleRef, super::scale_units::ScaleTarget)>,
     pub(crate) shared_channel_domains:
         std::collections::HashMap<crate::scales::resolve::SharedScaleKey, (f64, f64)>,
     pub(super) facet: Option<FacetSpec>,
@@ -2233,6 +2234,7 @@ impl PlotDescription {
                 line_width_label_format: None,
                 scale_color_formats: std::collections::HashMap::new(),
                 scale_groups: Vec::new(),
+                facet_scale_views: Vec::new(),
                 scale_targets: Vec::new(),
                 shared_channel_domains: std::collections::HashMap::new(),
                 facet: None,
@@ -2941,6 +2943,9 @@ impl PlotDescription {
 
     pub(crate) fn prune_facet_occurrence_overrides(&mut self) {
         let payload = self.payload_mut();
+        payload
+            .scale_targets
+            .retain(|(key, _)| key.panel().steps().is_empty());
         payload.element_overrides.retain(|key, _| {
             let Some(occ) = &key.occurrence else {
                 return true;

@@ -400,11 +400,17 @@ impl PyColorChannel {
 
     #[staticmethod]
     #[pyo3(signature = (values, *, unit=None, name="color"))]
-    fn numeric(values: &Bound<'_, PyAny>, unit: Option<String>, name: &str) -> PyResult<Self> {
+    fn numeric(
+        values: &Bound<'_, PyAny>,
+        unit: Option<&Bound<'_, PyAny>>,
+        name: &str,
+    ) -> PyResult<Self> {
         let nv = crate::input::direct_numeric(values, name, "point color")?;
         let mut ch = ColorChannel::numeric(nv);
         if let Some(u) = unit {
-            ch = ch.unit(u).map_err(native_error)?;
+            ch = ch
+                .unit(super::units::extract_unit(u)?)
+                .map_err(native_error)?;
         }
         Ok(Self::plain(ch))
     }
@@ -435,7 +441,7 @@ impl PyColorChannel {
         py: Python<'_>,
         values: &Bound<'_, PyAny>,
         scale: PyRef<'_, super::color_scales::PyComponentColorScale>,
-        units: Option<Vec<Option<String>>>,
+        units: Option<Vec<Option<Bound<'_, PyAny>>>>,
         names: Option<Vec<String>>,
     ) -> PyResult<Self> {
         if values.is_instance_of::<PyString>() || values.is_instance_of::<pyo3::types::PyBytes>() {
@@ -460,7 +466,7 @@ impl PyColorChannel {
             )?);
         }
         let mut ch = ColorChannel::components(cols, scale_native).map_err(native_error)?;
-        if let Some(u) = units {
+        if let Some(u) = super::units::component_units(units)? {
             ch = ch.component_units(u).map_err(native_error)?;
         }
         Ok(Self::from_parts(ch, scale_roots))
@@ -518,11 +524,23 @@ impl PyColorChannel {
     }
 
     #[getter]
-    fn unit(&self, py: Python<'_>) -> PyResult<Option<String>> {
-        Ok(self
-            .live_native(py)?
-            .get_unit_declaration()
-            .map(str::to_owned))
+    fn unit(&self, py: Python<'_>) -> PyResult<Option<super::units::PyUnit>> {
+        Ok(self.live_native(py)?.get_unit().map(Into::into))
+    }
+
+    #[getter]
+    fn component_units<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        self.live_native(py)?
+            .get_component_units()
+            .map(|items| {
+                PyTuple::new(
+                    py,
+                    items
+                        .into_iter()
+                        .map(|unit| unit.map(super::units::PyUnit::from)),
+                )
+            })
+            .transpose()
     }
 
     #[getter]

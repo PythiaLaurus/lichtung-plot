@@ -5,24 +5,45 @@ use crate::{numeric::set::guide_presentation, units::Unit, Error, Result};
 use std::sync::Arc;
 
 impl AlphaMapping {
-    fn convert_coordinates(&mut self, from: &Unit, target: &Unit) -> Result<()> {
+    fn convert_coordinates(
+        &mut self,
+        from: &Unit,
+        target: &Unit,
+        relation: Option<crate::units::Equivalency>,
+    ) -> Result<()> {
         if from.same_representation(target) {
             return Ok(());
         }
-        let converter = from.converter_to(target)?;
+        let converter = from.converter_in(target, relation)?;
         let convert = |value: &mut f64| -> Result<()> {
             *value = converter.convert(*value)?;
             Ok(())
         };
         match self {
-            Self::Linear { domain, .. } | Self::Log10 { domain, .. } => {
+            Self::Linear { domain, range } | Self::Log10 { domain, range } => {
                 domain.iter_mut().try_for_each(convert)?;
+                if converter.is_decreasing() {
+                    domain.reverse();
+                    range.reverse();
+                }
+                if domain[0] >= domain[1] {
+                    return Err(Error::Data(
+                        "alpha domain collapsed during conversion".into(),
+                    ));
+                }
+                // This is a prepared guide. A logarithmic input mapping can
+                // legitimately have zero or negative labels in dBm.
+                return Ok(());
             }
             Self::Continuous { domain, evaluated } => {
                 domain.iter_mut().try_for_each(convert)?;
                 for (value, _) in evaluated.iter_mut() {
                     crate::operation::check()?;
                     convert(value)?;
+                }
+                if converter.is_decreasing() {
+                    domain.reverse();
+                    evaluated.reverse();
                 }
                 // Preserve the actual sampled coordinates, including cases where
                 // re-generating representatives in the target would round differently.
@@ -35,6 +56,9 @@ impl AlphaMapping {
                 return Ok(());
             }
             Self::Threshold { boundaries, .. } => {
+                if converter.is_decreasing() {
+                    return Err(Error::Data("a decreasing relation reverses threshold equality; declare alpha thresholds in the target unit".into()));
+                }
                 boundaries.iter_mut().try_for_each(convert)?;
             }
             Self::Undeclared | Self::Categorical(_) => {
@@ -70,7 +94,11 @@ impl AlphaValues {
         *values = original;
     }
 
-    pub(super) fn convert_measurement(&mut self, target: &Unit) -> Result<()> {
+    pub(super) fn convert_measurement(
+        &mut self,
+        target: &Unit,
+        relation: Option<crate::units::Equivalency>,
+    ) -> Result<()> {
         let data = Arc::make_mut(&mut self.data);
         let (AlphaMembers::Numeric(values) | AlphaMembers::Threshold(values, _)) =
             &mut data.members
@@ -83,11 +111,14 @@ impl AlphaValues {
         let decl = Arc::make_mut(&mut self.declaration);
         let reference = decl.reference.take();
         let source = reference.as_ref().unwrap_or(source);
-        decl.mapping.convert_coordinates(source, target)?;
+        decl.mapping.convert_coordinates(source, target, relation)?;
         decl.labels = if let AlphaMapping::Threshold { boundaries, .. } = &decl.mapping {
             super::threshold_labels(&guide_presentation(boundaries, None)?.labels)?
         } else {
-            let converter = source.converter_to(target)?;
+            let converter = source.converter_in(target, relation)?;
+            if converter.is_decreasing() {
+                decl.examples.reverse();
+            }
             let mut samples = Vec::new();
             for (value, _) in &mut decl.examples {
                 *value = converter.convert(*value)?;
@@ -95,7 +126,8 @@ impl AlphaValues {
             }
             guide_presentation(&samples, None)?.labels
         };
-        *values = values.converted(target.clone())?;
+        *values =
+            values.convert_in(values.get_unit().expect("measured alpha"), target, relation)?;
         Ok(())
     }
 }

@@ -1562,23 +1562,22 @@ impl PlotDescription {
     ) -> Option<(f64, f64)> {
         let resolved = crate::scales::resolve::resolve_plot_scale(self, reference).ok()?;
         if !self.payload.scale_groups.is_empty() {
-            if let Ok(reconciled) =
-                crate::scales::resolve::reconcile_scale_groups(&self.payload.scale_groups, |sref| {
-                    crate::scales::resolve::resolve_plot_scale(self, sref).map(|r| (0, r))
-                })
+            let reconciled = crate::scales::resolve::reconcile_scale_groups(
+                &self.payload.scale_groups,
+                |sref| crate::scales::resolve::resolve_plot_scale(self, sref).map(|r| (0, r)),
+            )
+            .ok()?;
+            let root_key = (
+                crate::layout::PanelPath::root(),
+                resolved.key.0,
+                resolved.key.1,
+                resolved.key.2,
+            );
+            if let Some(dom) = reconciled
+                .numeric_domain(0, &resolved.scoped_key)
+                .or_else(|| reconciled.numeric_domain(0, &root_key))
             {
-                let root_key = (
-                    crate::layout::PanelPath::root(),
-                    resolved.key.0,
-                    resolved.key.1,
-                    resolved.key.2,
-                );
-                if let Some(dom) = reconciled
-                    .numeric_domain(0, &resolved.scoped_key)
-                    .or_else(|| reconciled.numeric_domain(0, &root_key))
-                {
-                    return Some(dom);
-                }
+                return Some(dom);
             }
         }
         self.payload
