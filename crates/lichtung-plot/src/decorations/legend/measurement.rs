@@ -702,7 +702,19 @@ fn measure_section(
         if let Some(source) = &section.display_title {
             let (plan, gap) = measure_title(source, inner_width, theme, scope)?;
             let (ascent, descent) = text_extents(&plan)?;
-            let width = ExactLength::pixels(plan.occupied_size().0.max(plan.fit_width()))?;
+            // fit_width is the unrotated baseline advance. The title
+            // occupies its projected box when rotated, just as in the
+            // intrinsic width calculation and final placement.
+            let width = ExactLength::pixels(
+                if plan
+                    .selected_rotation
+                    .is_some_and(|r| r.get_degrees() != 0.)
+                {
+                    plan.occupied_size().0
+                } else {
+                    plan.occupied_size().0.max(plan.fit_width())
+                },
+            )?;
             let occupancy = length(add(ascent, descent)?)?.add_length(&gap);
             (
                 Some(TextBlock::from_resolved(plan)),

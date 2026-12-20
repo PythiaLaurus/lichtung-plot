@@ -53,6 +53,16 @@ fn continuous_titles_use_the_consuming_guide_and_reject_incompatible_shared_text
         NumericValues::nullable("color", [Some(1.), Some(2.), None]),
     )
     .color_label(fraction("value").layout(vertical.clone()));
+    let rotated = heat
+        .clone()
+        .size(600, 480)
+        .color_label(Text::new("Measurement time (ms)").layout(vertical.clone()))
+        .render()?;
+    let bounds = rotated
+        .text_metrics(TextTarget::guide_title(0))?
+        .page_logical_bounds()
+        .unwrap();
+    assert!(bounds.height() > bounds.width());
     let page = Canvas::grid(1, 2)?.size(1200, 540).panel(0, 0, &heat)?;
     let local = page.clone().panel(0, 1, &heat)?;
     let out = local.render()?;
