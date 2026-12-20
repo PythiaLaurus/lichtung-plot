@@ -62,8 +62,9 @@ NumPy strided/reversed views and MaskedArray inputs retain logical order and
 validity; a true NumPy mask means missing. pandas nullable columns retain their
 available null/NaN distinction. Dates, timezone-aware datetimes and durations
 bind as exact temporal coordinates from native Python values and NumPy, pandas or
-Polars data; naive datetimes, including NumPy `datetime64`, are rejected rather
-than assigned a zone. Decimal/nested observations and NumPy object arrays require
+Polars data. NumPy `datetime64[D]` and `datetime64[W]` arrays supply calendar
+dates; `NaT` and masked entries are missing. Sub-day `datetime64` columns
+carry no timezone and cannot supply instants. Decimal/nested observations and NumPy object arrays require
 an explicit upstream projection. pandas object columns are admitted only as
 string/null categories. Unbound columns are not materialized
 merely because they belong to a source.
@@ -508,9 +509,16 @@ Omit `major` for automatic ticks. For numbers, pass a `TickGeneration` and use t
 `minor_format`, `title`, `visible` and `result_unit`. The effective minor
 formatter is available through `options.minor_ticks.get_format()`.
 
-Use `datetime.date` for dates, an aware `datetime` or `Timestamp` for
+Dates outside years 1–9999 are returned as immutable `data.Date` values.
+For example, `data.Date(0, 2, 29).isoformat()` returns `"0000-02-29"`.
+Use `data.Date.fromisoformat("-0001-12-31")` or pass a signed year, month
+and day. The `year`, `month` and `day` properties are exact. A date works
+as a recipe key or axis coordinate without a timezone. Years 1–9999 read
+back as `datetime.date` and match the corresponding `data.Date` keys.
+
+Use `datetime.date` or `data.Date` for dates, an aware `datetime` or `Timestamp` for
 instants, and `timedelta` or `Duration` for elapsed time. The `window` and
-`exact_ticks` properties return `date`, `Timestamp` or `Duration`, respectively.
+`exact_ticks` properties return `date`/`data.Date`, `Timestamp` or `Duration`, respectively.
 Use `major=TimeTicks(...)` for time ticks, or pair typed positions with
 `str` or `Text` labels. Numeric scales, breaks, formatters, minor ticks
 and result units do not apply.

@@ -1,7 +1,7 @@
 from ._owners import _SizeRequest
 from builtins import tuple as _tuple
 from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
-from datetime import date, date as _date, datetime, time as _time, timedelta
+from datetime import date as _date, datetime, time as _time, timedelta
 from decimal import Decimal
 from os import PathLike
 from pathlib import Path
@@ -318,6 +318,7 @@ __all__: list[str] = [
     "DataSourceInfo",
     "DataSourceRef",
     "RawKeyValues",
+    "Date",
     "DateValues",
     "TimeValues",
     "DurationValues",
@@ -1033,17 +1034,33 @@ class Timestamp:
     def fold(self) -> int | None: ...
 
 @final
+class Date:
+    def __new__(cls, year: int, month: int, day: int) -> Date: ...
+    @staticmethod
+    def fromisoformat(text: str) -> Date: ...
+    @property
+    def year(self) -> int: ...
+    @property
+    def month(self) -> int: ...
+    @property
+    def day(self) -> int: ...
+    def isoformat(self) -> str: ...
+    def __hash__(self) -> int: ...
+
+_CalendarDate: TypeAlias = _date | Date
+
+@final
 class LocalTimestamp:
     def __new__(
         cls,
-        date: date,
+        date: _CalendarDate,
         hour: int = 0,
         minute: int = 0,
         second: int = 0,
         nanos: int = 0,
     ) -> LocalTimestamp: ...
     @property
-    def date(self) -> date: ...
+    def date(self) -> _CalendarDate: ...
     @property
     def hour(self) -> int: ...
     @property
@@ -1071,9 +1088,9 @@ class UnavailableKey:
     @property
     def reason(self) -> str: ...
 
-_RawKey: TypeAlias = str | int | bool | float | tuple["_RawKey", ...] | date | Timestamp | LocalTimestamp | Duration | IntervalKey | UnavailableKey
+_RawKey: TypeAlias = str | int | bool | float | tuple["_RawKey", ...] | _CalendarDate | Timestamp | LocalTimestamp | Duration | IntervalKey | UnavailableKey
 _CellInput: TypeAlias = (
-    bool | int | float | str | Decimal | date | _time | datetime | timedelta
+    bool | int | float | str | Decimal | _CalendarDate | _time | datetime | timedelta
     | Timestamp | LocalTimestamp | Duration | None
 )
 _CellValue: TypeAlias = _CellInput | _RawKey
@@ -1082,14 +1099,14 @@ _KeyValues: TypeAlias = CategoryValues | RawKeyValues
 
 @final
 class DateValues:
-    def __new__(cls, name: str, values: Iterable[date | None]) -> DateValues: ...
+    def __new__(cls, name: str, values: Iterable[_CalendarDate | None]) -> DateValues: ...
     @staticmethod
     def ymd(name: str, values: Iterable[tuple[int, int, int] | None]) -> DateValues: ...
     @property
     def name(self) -> str: ...
     def __len__(self) -> int: ...
-    def __getitem__(self, index: int, /) -> date | None: ...
-    def __iter__(self) -> Iterator[date | None]: ...
+    def __getitem__(self, index: int, /) -> _CalendarDate | None: ...
+    def __iter__(self) -> Iterator[_CalendarDate | None]: ...
     def is_valid(self, index: int) -> bool: ...
     def row_slot(self, index: int, /) -> int | None: ...
     def source_slot(self, index: int, /) -> int | None: ...
@@ -1468,7 +1485,7 @@ class RectAxisPosition:
     def __new__(cls, _unavailable: NoReturn, /) -> RectAxisPosition: ...
 
 _ProjectedCoordinate: TypeAlias = (
-    DataCoordinate | float | str | date | datetime | Timestamp | Duration | timedelta
+    DataCoordinate | float | str | _CalendarDate | datetime | Timestamp | Duration | timedelta
 )
 
 @final
@@ -2134,8 +2151,8 @@ class PickFrame:
     @overload
     def project(
         self,
-        x: DataCoordinate | float | date | datetime | Timestamp | Duration | timedelta | RawKey,
-        y: DataCoordinate | float | date | datetime | Timestamp | Duration | timedelta | RawKey,
+        x: DataCoordinate | float | _CalendarDate | datetime | Timestamp | Duration | timedelta | RawKey,
+        y: DataCoordinate | float | _CalendarDate | datetime | Timestamp | Duration | timedelta | RawKey,
         *,
         panel: PanelPath | None = None,
     ) -> tuple[float, float] | None: ...
@@ -5948,7 +5965,7 @@ class GuideHit:
     @property
     def outline(self) -> Color | None: ...
     @property
-    def value(self) -> float | date | Timestamp | Duration | None: ...
+    def value(self) -> float | _CalendarDate | Timestamp | Duration | None: ...
     @property
     def numeric_operand(self) -> NumericOperand | None: ...
     @property
@@ -6423,7 +6440,7 @@ class DataCoordinate:
     @staticmethod
     def key_series(category: RawKey, series: RawKey) -> DataCoordinate: ...
     @staticmethod
-    def date(value: date) -> DataCoordinate: ...
+    def date(value: _CalendarDate) -> DataCoordinate: ...
     @staticmethod
     def instant(value: Timestamp | datetime) -> DataCoordinate: ...
     @staticmethod
@@ -6442,11 +6459,11 @@ class DataCoordinate:
         "duration",
     ]: ...
     @property
-    def value(self) -> float | _date | Timestamp | Duration | RawKey | tuple[RawKey, RawKey]: ...
+    def value(self) -> float | _CalendarDate | Timestamp | Duration | RawKey | tuple[RawKey, RawKey]: ...
     def copy_with(
         self,
         *,
-        value: float | _date | datetime | Timestamp | Duration | timedelta | RawKey | tuple[RawKey, RawKey] = ...,
+        value: float | _CalendarDate | datetime | Timestamp | Duration | timedelta | RawKey | tuple[RawKey, RawKey] = ...,
     ) -> DataCoordinate: ...
 
 @final
@@ -7164,9 +7181,9 @@ class NumericFormat:
     ) -> NumericFormat: ...
 
 _TimePatterns: TypeAlias = Mapping[TimeGranularity, str]
-_TimeInput: TypeAlias = date | datetime | Timestamp | timedelta | Duration
+_TimeInput: TypeAlias = _CalendarDate | datetime | Timestamp | timedelta | Duration
 _AxisValueInput: TypeAlias = float | _TimeInput
-_TimeDomain: TypeAlias = tuple[date, date] | tuple[Timestamp, Timestamp] | tuple[Duration, Duration]
+_TimeDomain: TypeAlias = tuple[_CalendarDate, _CalendarDate] | tuple[Timestamp, Timestamp] | tuple[Duration, Duration]
 _TimeTickFunction: TypeAlias = Callable[[TimeTickContext], Sequence[_TimeInput]]
 
 @final
@@ -7207,9 +7224,9 @@ class TimeTickContext:
     @property
     def display_zone(self) -> TimeZone | None: ...
     @property
-    def lower(self) -> date | Timestamp | Duration: ...
+    def lower(self) -> _CalendarDate | Timestamp | Duration: ...
     @property
-    def upper(self) -> date | Timestamp | Duration: ...
+    def upper(self) -> _CalendarDate | Timestamp | Duration: ...
     @property
     def domain(self) -> _TimeDomain: ...
     @property
@@ -13077,11 +13094,11 @@ _AxisTick = TypeVar("_AxisTick", bound=_AxisTickPair)
 _AxisTicks: TypeAlias = list[_AxisTickPair] | tuple[_AxisTickPair, ...] | Literal["auto"]
 
 _TimeWindow: TypeAlias = (
-    tuple[date, date] | tuple[datetime | Timestamp, datetime | Timestamp]
+    tuple[_CalendarDate, _CalendarDate] | tuple[datetime | Timestamp, datetime | Timestamp]
     | tuple[timedelta | Duration, timedelta | Duration]
 )
 _TimeColumn: TypeAlias = _NativeTemporalColumn | _TemporalValues | _Array | _Series | AxisValues
-_TimePosition: TypeAlias = date | Timestamp | Duration
+_TimePosition: TypeAlias = _CalendarDate | Timestamp | Duration
 _TimeTickPair: TypeAlias = tuple[_TimeInput, str | Text]
 _TimeTick = TypeVar("_TimeTick", bound=_TimeTickPair)
 _TimeTicksInput: TypeAlias = list[_TimeTickPair] | tuple[_TimeTickPair, ...] | Literal["auto"]
@@ -13542,8 +13559,8 @@ class Inverse2D:
         self,
     ) -> (
         tuple[
-            float | date | Timestamp | Duration | RawKey | tuple[RawKey, RawKey],
-            float | date | Timestamp | Duration | RawKey | tuple[RawKey, RawKey],
+            float | _CalendarDate | Timestamp | Duration | RawKey | tuple[RawKey, RawKey],
+            float | _CalendarDate | Timestamp | Duration | RawKey | tuple[RawKey, RawKey],
         ]
         | None
     ): ...
@@ -13552,8 +13569,8 @@ class Inverse2D:
         self,
     ) -> tuple[
         tuple[
-            float | date | Timestamp | Duration | RawKey | tuple[RawKey, RawKey],
-            float | date | Timestamp | Duration | RawKey | tuple[RawKey, RawKey],
+            float | _CalendarDate | Timestamp | Duration | RawKey | tuple[RawKey, RawKey],
+            float | _CalendarDate | Timestamp | Duration | RawKey | tuple[RawKey, RawKey],
         ],
         ...,
     ]: ...

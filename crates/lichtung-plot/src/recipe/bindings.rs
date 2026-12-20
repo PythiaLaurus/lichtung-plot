@@ -1460,19 +1460,12 @@ pub(super) fn key_name(key: &RawKey) -> String {
             "({})",
             values.iter().map(key_name).collect::<Vec<_>>().join(", ")
         ),
-        RawKey::Date(value) => format!(
-            "{:04}-{:02}-{:02}",
-            value.year(),
-            value.month(),
-            value.day()
-        ),
+        RawKey::Date(value) => value.to_string(),
         RawKey::Duration(value) => format!("{} ns", value.nanoseconds()),
         RawKey::Instant(value) => format!("{} ns", value.unix_ns()),
         RawKey::LocalTimestamp(value) => format!(
-            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:09}",
-            value.date().year(),
-            value.date().month(),
-            value.date().day(),
+            "{} {:02}:{:02}:{:02}.{:09}",
+            value.date(),
             value.hour(),
             value.minute(),
             value.second(),

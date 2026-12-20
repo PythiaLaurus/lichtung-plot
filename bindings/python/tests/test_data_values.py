@@ -48,6 +48,40 @@ def test_exact_temporal_columns_and_arrays():
     assert grid[0, 0].unix_ns == -1 and not grid.is_valid((0, 1))
 
 
+def test_extended_years_survive_python_values_coordinates_and_recipe_keys(tmp_path):
+    import lichtung_plot as lp
+    from lichtung_plot.coordinates import DataCoordinate
+    from lichtung_plot.data import Date, LocalTimestamp
+    from lichtung_plot.recipe import Recipe
+
+    days = DateValues.ymd("day", [(y, 1, 1) for y in (-2**31, -1, 0, 1, 9999, 10000, 2**31 - 1)])
+    assert [type(d) for d in days] == [Date, Date, Date, date, date, Date, Date]
+    assert [d.isoformat() for d in days] == [
+        "-2147483648-01-01", "-0001-01-01", "0000-01-01", "0001-01-01",
+        "9999-01-01", "10000-01-01", "2147483647-01-01",
+    ]
+    assert DateValues("day", list(days)) == days
+    assert {Date.fromisoformat(str(d)): i for i, d in enumerate(days)} == dict(zip(days, range(7)))
+    key = days[5]
+    assert (key.year, key.month, key.day) == (10000, 1, 1)
+    with pytest.raises(AttributeError):
+        key.year = 1
+    with pytest.raises(lp.DataError):
+        Date(10001, 2, 29)
+    assert LocalTimestamp(key, 12).date == key
+    assert lp.table(rows=[[key]]).cell(0, 0).value == key
+    assert DataCoordinate.date(key).value == key
+    path = tmp_path / "extended.toml"
+    plot = lp.scatter(x=[date.max, key], y=[1., 2.]).x_limits(date.max, key)
+    recipe = plot.get_recipe().set_selector("plot.input.xy.x", key=key)
+    recipe.write(path)
+    read = Recipe.read(path)
+    assert read.bindings()[0].requirements[0].selector.key == key
+    replacement = {str(key): [1, 2], (10000, 1, 1): [3, 4], key: [date.max, key]}
+    rebuilt = read.build({"x": replacement, "y": [1., 2.]})
+    assert tuple(rebuilt.data(DataRole.X).axis().get_date()) == (date.max, key)
+
+
 def test_original_validity_and_signed_selection_across_providers():
     import lichtung_plot as lp
     np = pytest.importorskip("numpy")

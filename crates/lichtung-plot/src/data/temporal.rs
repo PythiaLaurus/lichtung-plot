@@ -289,15 +289,22 @@ impl TimeZone {
                 )
             },
         )?;
+        let local_time = |offset| {
+            utc.naive_utc().checked_add_offset(offset).ok_or_else(|| {
+                Error::Data(
+                    format!("local timestamp in {self} exceeds chrono calendar range").into(),
+                )
+            })
+        };
         match self.resolve_zone()? {
             ResolvedZone::Fixed(offset) => {
-                let local_dt = utc.with_timezone(&offset).naive_local();
+                let local_dt = local_time(offset)?;
                 let local = LocalTimestamp::from_naive(local_dt)?;
                 Ok((local, offset.local_minus_utc(), None))
             }
             ResolvedZone::Iana(tz) => {
                 let zoned = utc.with_timezone(&tz);
-                let local_dt = zoned.naive_local();
+                let local_dt = local_time(zoned.offset().fix())?;
                 let offset_secs = zoned.offset().fix().local_minus_utc();
                 let fold = match tz.from_local_datetime(&local_dt) {
                     LocalResult::Ambiguous(_, latest) => {
@@ -479,6 +486,8 @@ impl Timestamp {
     /// Return this same UTC instant with validated display/source timezone metadata.
     pub fn with_zone(self, zone: Option<TimeZone>) -> Result<Self> {
         let (offset_seconds, fold) = match &zone {
+            // A fixed offset needs no local calendar conversion or DST lookup.
+            Some(TimeZone::FixedOffset(offset)) => (Some(*offset), Some(0)),
             Some(zone) => {
                 let (_, offset, fold) = zone.to_local(&self)?;
                 (Some(offset), Some(fold.unwrap_or(0)))

@@ -13,7 +13,7 @@ from lichtung_plot.coordinates import (
     Axis, AxisOptions, AxisRef, AxisSide, AxisWindow2D, CategoryLabelSelection, DataCoordinate,
     DataPosition, GridLines, MinorTicks, TickGeneration, Ticks, TimeTicks,
 )
-from lichtung_plot.data import BooleanValues, CategoryValues, DataRole, DataRoleInfo, DataValue, Duration, EstimateStatusBinding, IntegerValues, LocalTimestamp, NativeDataValue, NumericValues, PanelData, RawKey, RawKeyValues, TextValues, TimeValues, Timestamp
+from lichtung_plot.data import BooleanValues, CategoryValues, DataRole, DataRoleInfo, DataValue, Date, Duration, EstimateStatusBinding, IntegerValues, LocalTimestamp, NativeDataValue, NumericValues, PanelData, RawKey, RawKeyValues, TextValues, TimeValues, Timestamp
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
 from lichtung_plot.elements import BracketSpec, ConnectorSpec, CurveShape, DrawnElement, ElementInfo, ElementProperties, ElementRef, Geometry2D, Hit, MultiPolygon, Path2D, PathText, PickFrame, PickedElement, PlotTextAnnotation, Polygon, SignificanceLayout
 from lichtung_plot.formatting import NumericExplanation, NumericOperand
@@ -675,7 +675,7 @@ def guide_panel_contract(guide: GuideHit) -> None:
     assert_type(guide.index, int)
     assert_type(guide.axis, AxisRef | None)
     assert_type(guide.is_minor, bool | None)
-    assert_type(guide.value, float | date | Timestamp | Duration | None)
+    assert_type(guide.value, float | date | Date | Timestamp | Duration | None)
     assert_type(guide.numeric_operand, NumericOperand | None)
     assert_type(guide.category_key, RawKey | None)
     guide.axis = AxisRef.x()  # type: ignore[misc]

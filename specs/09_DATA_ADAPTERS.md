@@ -1453,10 +1453,23 @@ record identities, including integer zero written with a negative sign,
 while numeric consumption retains that sign. NPY and NPZ preserve the admitted
 array rank, dtype, logical coordinate order and declared byte order; NPZ
 members remain independently shaped and are selected by their real member
-keys. Parquet supplies actual schema, nullable primitive values, dictionary
-identities and exact supported temporal values; only adopted fields are
-decoded. Local sources are resolved when used, with explicit format taking
+keys. NumPy day and week datetime arrays represent whole calendar dates
+relative to 1970-01-01, with `NaT` missing. No timezone is inferred from
+sub-day datetime arrays. Parquet supplies actual schema, nullable primitive
+values, dictionary identities and exact supported temporal values; only
+adopted fields are decoded. For a zoned timestamp, derive the offset and
+fold from the exact instant in its declared zone, as for Polars. A timestamp
+without a zone retains its local wall-clock fields. Local sources are resolved when used, with explicit format taking
 precedence over suffix selection. The renderer has no network reader.
+
+Recipe `date` keys and the date part of `local_timestamp` keys use the
+proleptic Gregorian calendar, including year zero and the full signed 32-bit
+year range. Write year, month and day in that order, with at least four year
+digits and a leading minus for negative years. A date has no timezone.
+Python reads years 1 through 9999 as `datetime.date` and other years as
+immutable `data.Date`. Both representations round-trip as the same Gregorian
+date type in keys, table cells, columns and axis coordinates. In the shared
+year range they compare and hash equally.
 
 `key_map` is an optional property of an adopted file source. It resolves
 logical keys against actual file keys or positions simultaneously, preserving

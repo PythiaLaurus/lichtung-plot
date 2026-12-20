@@ -122,7 +122,8 @@ fn file_recipe(path: &std::path::Path, source: &str, plot: &str) -> Recipe {
 
 #[test]
 fn fortran_columns_and_parquet_record_ids_keep_their_logical_values() {
-    use arrow_array::{Float64Array, RecordBatch, UInt64Array};
+    use arrow_array::{Date32Array, Float64Array, RecordBatch, UInt64Array};
+    use lichtung_plot::data::AxisValues;
     use npyz::WriterBuilder;
     use std::{fs::File, sync::Arc};
 
@@ -161,6 +162,10 @@ fn fortran_columns_and_parquet_record_ids_keep_their_logical_values() {
             Arc::new(Float64Array::from(vec![20., 23.])) as arrow_array::ArrayRef,
         ),
         (
+            "calendar",
+            Arc::new(Date32Array::from(vec![i32::MIN, i32::MAX])) as arrow_array::ArrayRef,
+        ),
+        (
             "id",
             Arc::new(UInt64Array::from(vec![1_u64 << 53, (1_u64 << 53) + 1]))
                 as arrow_array::ArrayRef,
@@ -187,6 +192,23 @@ fn fortran_columns_and_parquet_record_ids_keep_their_logical_values() {
     assert_eq!(
         x.source_rows().unwrap().as_slice(),
         &[1_usize << 53, (1_usize << 53) + 1]
+    );
+    let calendar = file_recipe(
+        &recipe_path,
+        r#"path="rain.parquet""#,
+        r#"input.xy={x="calendar",x_type="date",y="reading"}"#,
+    );
+    let RecipeFigure::Line(plot) = calendar.build().unwrap() else {
+        panic!("Line")
+    };
+    let AxisValues::Date(days) = plot.data(DataRole::X).unwrap().axis().unwrap() else {
+        panic!("date column")
+    };
+    assert_eq!(
+        days.iter()
+            .map(|d| d.unwrap().days_since_epoch())
+            .collect::<Vec<_>>(),
+        [i64::from(i32::MIN), i64::from(i32::MAX)]
     );
 }
 
@@ -449,5 +471,36 @@ y_vars = {numeric_only = true}
         message.contains("plot.input.pairs") && message.contains("conflicting"),
         "{message}"
     );
+    Ok(())
+}
+
+#[test]
+fn calendar_keys_rebuild_across_the_full_native_year_range() -> lichtung_plot::Result<()> {
+    use lichtung_plot::data::{Date, LocalTimestamp, RawKey};
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("dates.toml");
+    let mut recipe = Plot::line(
+        NumericValues::new("x", [1., 2.]),
+        NumericValues::new("y", [3., 4.]),
+    )
+    .get_recipe()?;
+    for year in [0, -1, 10_000, i32::MIN, i32::MAX] {
+        let day = Date::new(year, 1, 2)?;
+        let key = RawKey::Tuple(vec![
+            RawKey::Date(day),
+            RawKey::LocalTimestamp(LocalTimestamp::new(day, 3, 4, 5, 1)?),
+        ]);
+        recipe.set_selector("plot.input.xy.x", BindingSelector::Key(key.clone()))?;
+        recipe.write(&path)?;
+        let values = Bindings::new().bind(key, NumericValues::new("x", [5., 6.]))?;
+        let inputs = Bindings::new()
+            .bind("x", &values)?
+            .bind("y", NumericValues::new("y", [3., 4.]))?;
+        assert_eq!(
+            line_values(Recipe::read(&path)?.build_with(&inputs)?).0,
+            [5., 6.]
+        );
+    }
     Ok(())
 }
