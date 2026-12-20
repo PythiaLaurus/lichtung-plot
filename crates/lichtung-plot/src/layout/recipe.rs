@@ -6,7 +6,9 @@ use crate::{
     coordinates::{AxisRef, DataCoordinate, DataPosition},
     data::RawKey,
     elements::LayerSlot,
-    recipe::codec::{array, array_items, choice, field, invalid, table, Codec, Encode},
+    recipe::codec::{
+        array, array_items, choice, field, invalid, table, Codec, Encode, TryEncode, Writer,
+    },
     text::TextPosition,
     Result,
 };
@@ -775,10 +777,56 @@ const POINT_AXES: &[grammar::Field] = &[
     grammar::custom("offset", false, |ctx| grammar::pair(ctx.reference::<f64>())),
 ];
 
+struct PinCoordinate(DataCoordinate, Option<crate::units::Unit>);
+
+impl Codec for PinCoordinate {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            ctx.reference::<DataCoordinate>(),
+            grammar::object(
+                [
+                    ("value", ctx.reference::<f64>()),
+                    ("unit", crate::recipe::units::unit_schema(ctx)),
+                ],
+                &["value", "unit"],
+            ),
+        ])
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        if let Some(unit) = item.get("unit") {
+            let fields = table(item, &["unit", "value"])?;
+            Ok(Self(
+                DataCoordinate::numeric(field(fields, "value", None)?)?,
+                Some(crate::recipe::units::decode_unit(unit)?),
+            ))
+        } else {
+            Ok(Self(DataCoordinate::decode(item, None)?, None))
+        }
+    }
+}
+
+fn encode_pin(position: &DataPosition, units: &[Option<crate::units::Unit>; 2]) -> Result<Value> {
+    let mut result = toml_edit::Array::new();
+    for (coordinate, unit) in [position.get_x(), position.get_y()].into_iter().zip(units) {
+        if let Some(unit) = unit {
+            let value = coordinate
+                .get_numeric_value()
+                .ok_or_else(|| invalid("a physical placement coordinate must be numeric"))?;
+            let mut fields = InlineTable::new();
+            fields.insert("value", value.encode());
+            fields.insert("unit", crate::recipe::units::encode_unit(unit)?);
+            result.push(fields);
+        } else {
+            result.push(coordinate.encode());
+        }
+    }
+    Ok(result.into())
+}
 const POINT_PROJECT: &[grammar::Field] = &[
     grammar::custom("project", true, |ctx| {
         grammar::one_of([
-            grammar::pair(ctx.reference::<DataCoordinate>()),
+            grammar::pair(PinCoordinate::schema(ctx)),
             crate::recipe::text::coordinates_schema(ctx),
         ])
     }),
@@ -788,11 +836,13 @@ const POINT_PROJECT: &[grammar::Field] = &[
     grammar::custom("offset", false, |ctx| grammar::pair(ctx.reference::<f64>())),
 ];
 
-impl Encode for PlacePoint {
-    fn encode(&self) -> Value {
+impl TryEncode for PlacePoint {
+    fn try_encode(&self, _: Writer<'_>) -> Result<Value> {
         let mut fields = InlineTable::new();
         match &self.target {
-            PointTarget::Absolute((x, y)) if self.offset == (0., 0.) => return array(&[*x, *y]),
+            PointTarget::Absolute((x, y)) if self.offset == (0., 0.) => {
+                return Ok(array(&[*x, *y]))
+            }
             PointTarget::Absolute((x, y)) => {
                 fields.insert("xy", array(&[*x, *y]));
             }
@@ -810,11 +860,8 @@ impl Encode for PlacePoint {
                 x_axis,
                 y_axis,
             } => {
-                let encoded = match point {
-                    ProjectedPosition::Data(pos) => {
-                        let coordinates = [pos.get_x().clone(), pos.get_y().clone()];
-                        array(&coordinates)
-                    }
+                let encoded = match &point.position {
+                    ProjectedPosition::Data(pos) => encode_pin(pos, &point.units)?,
                     ProjectedPosition::Text(pos) => pos.encode(),
                 };
                 fields.insert("project", encoded);
@@ -836,7 +883,7 @@ impl Encode for PlacePoint {
         if self.offset != (0., 0.) {
             fields.insert("offset", array(&[self.offset.0, self.offset.1]));
         }
-        fields.into()
+        Ok(fields.into())
     }
 }
 
@@ -875,8 +922,12 @@ impl Codec for PlacePoint {
         } else if let Some(proj) = fields.get("project") {
             grammar::record_fields(item, POINT_PROJECT)?;
             let mut p = if proj.is_array() {
-                let [x, y] = exact_pair::<DataCoordinate>(proj)?;
-                Self::project(DataPosition::new(x, y))?
+                let [x, y] = exact_pair::<PinCoordinate>(proj)?;
+                let mut pin = Self::project(DataPosition::new(x.0, y.0))?;
+                if let PointTarget::Project { point, .. } = &mut pin.target {
+                    point.units = [x.1, y.1];
+                }
+                pin
             } else {
                 Self::project(TextPosition::decode(proj, None)?)?
             };
@@ -923,25 +974,25 @@ const INSET_BOX: &[grammar::Field] = &[
     grammar::custom("inset", false, crate::recipe::theme::absolute_insets_schema),
 ];
 
-impl Encode for BoxTarget {
-    fn encode(&self) -> Value {
+impl TryEncode for BoxTarget {
+    fn try_encode(&self, _: Writer<'_>) -> Result<Value> {
         let value = match &self.target {
             RectTarget::Absolute(rect) => rect.encode(),
             RectTarget::Reference(reference) => reference.encode(),
             RectTarget::Corners(points) => {
                 let mut fields = InlineTable::new();
-                fields.insert("top_left", points.0.encode());
-                fields.insert("bottom_right", points.1.encode());
+                fields.insert("top_left", points.0.try_encode(None)?);
+                fields.insert("bottom_right", points.1.try_encode(None)?);
                 fields.into()
             }
         };
         if self.inset == Insets::zero() {
-            return value;
+            return Ok(value);
         }
         let mut fields = InlineTable::new();
         fields.insert("box", value);
         fields.insert("inset", self.inset.encode());
-        fields.into()
+        Ok(fields.into())
     }
 }
 

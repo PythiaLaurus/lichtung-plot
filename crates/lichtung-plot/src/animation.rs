@@ -26,6 +26,7 @@
 
 mod domains;
 mod layout;
+pub(crate) mod measurements;
 #[cfg(test)]
 mod tests;
 

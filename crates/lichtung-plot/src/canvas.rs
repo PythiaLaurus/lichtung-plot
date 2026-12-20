@@ -49,6 +49,7 @@ mod data_access;
 pub(crate) mod element_panel;
 pub(crate) mod faceted;
 pub use faceted::{FacetLayout, FacetMapMode, FacetPlotSource, Faceted};
+mod frame_units;
 pub(crate) mod guide_panel;
 mod mosaic;
 mod placement;
@@ -446,7 +447,7 @@ impl crate::elements::drawn::PlacementBase for ScopedPlacementBase<'_, '_> {
 
     fn project_point(
         &self,
-        point: &crate::layout::ProjectedPosition,
+        point: &crate::layout::ProjectedPoint,
         panel: Option<&PanelPath>,
         x_axis: Option<&crate::coordinates::AxisRef>,
         y_axis: Option<&crate::coordinates::AxisRef>,

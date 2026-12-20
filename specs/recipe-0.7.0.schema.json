@@ -29961,7 +29961,27 @@
               "oneOf": [
                 {
                   "items": {
-                    "$ref": "#/$defs/DataCoordinate"
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/DataCoordinate"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "unit": {
+                            "$ref": "#/$defs/ScientificUnit"
+                          },
+                          "value": {
+                            "$ref": "#/$defs/f64"
+                          }
+                        },
+                        "required": [
+                          "value",
+                          "unit"
+                        ],
+                        "type": "object"
+                      }
+                    ]
                   },
                   "maxItems": 2,
                   "minItems": 2,

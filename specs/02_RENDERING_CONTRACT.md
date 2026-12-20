@@ -1822,6 +1822,13 @@ independently. Frozen-only sequences reuse every scene directly. Mixing
 configured and frozen inputs requires both per-frame policies; authors
 can render configurations jointly before assembling a frozen sequence.
 
+Shared physical axes choose one target across the full set of original
+observations and the applicable Canvas range groups before training the
+display domain. Automatic policies include all members; explicit windows
+are compared in the common representation. Per-frame domains retain each
+figure's own unit selection. Frozen occurrences retain the units of their
+original projections.
+
 ### Timed image and video export
 
 `Frames` accepts a `FrameFormat` through `encode`, `write_to` and `save_with`.
