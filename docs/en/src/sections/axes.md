@@ -221,7 +221,7 @@ profile = lp.line(x=[0., 5., 10.], y=[80., 65., 50.]).x_unit("km").y_unit("m")
 profile.scale_bar(5).x_target_unit("m")
 profile.scale_bar(500, unit="m", anchor="top_right")
 profile.caption(
-    "Scale bars show physical length at their anchored corners, not from the zero tick."
+    "Each scale bar measures a distance at its corner of the plot."
 )
 profile.render()
 ```
@@ -400,7 +400,7 @@ require text in an annotation or guide.
 Use `TimeTicks` to choose positions and `TimeFormat` to label them. Here two
 observations span leap day. Daily ticks include intervening dates, and
 `concise()` puts the shared year `2024` in a separate axis note:
-`02-28`, `29`, `03-01`, `02`.
+`02-27`, `28`, `29`, `03-01`, `02`, `03`. The extra day on each side keeps both observations clear of the frame.
 
 ```rust
 use lichtung_plot::{
@@ -440,7 +440,7 @@ plot.size(640, 360).save_with("days.svg", "svg")
 **Reading the labels.** The first tick after a change restores the relevant year,
 month or day. Monthly ticks across New Year can read `2024-11`, `12`, `2025-01`,
 `02`. The axis reserves space for its note and exports it with the labels. To put
-the year on the first tick instead (`2024-02-28` above), use
+the year on the first tick instead (`2024-02-27` above), use
 `TimeFormat::concise().show_context(false)` or
 `TimeFormat.concise(show_context=False)`.
 

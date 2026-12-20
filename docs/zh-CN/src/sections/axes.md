@@ -200,7 +200,7 @@ profile = lp.line(x=[0., 5., 10.], y=[80., 65., 50.]).x_unit("km").y_unit("m")
 profile.scale_bar(5).x_target_unit("m")
 profile.scale_bar(500, unit="m", anchor="top_right")
 profile.caption(
-    "Scale bars show physical length at their anchored corners, not from the zero tick."
+    "Each scale bar measures a distance at its corner of the plot."
 )
 profile.render()
 ```
@@ -351,7 +351,7 @@ Preferred 可尝试完整的更稀来源及其约定的最终候选。每个 ori
 
 用 `TimeTicks` 选位置，用 `TimeFormat` 写标签。下例只有两次观测，间隔包含闰日。
 按日生成刻度时中间日期也会出现，`concise()` 把共有年份 `2024` 单列为轴说明，
-四个标签依次为 `02-28`、`29`、`03-01`、`02`。
+六个标签依次为 `02-27`、`28`、`29`、`03-01`、`02`、`03`。两端各留一天，避免边框挡住观测点。
 
 ```rust
 use lichtung_plot::{
@@ -390,7 +390,7 @@ plot.size(640, 360).save_with("days.svg", "svg")
 
 **怎样读标签。** 跨年、跨月或跨日后，第一个刻度会补出相应年、月或日。跨年的月刻度
 可以是 `2024-11`、`12`、`2025-01`、`02`。坐标轴为说明预留空间并在导出时
-保留。若希望年份写在首个刻度上（上例变为 `2024-02-28`），可用
+保留。若希望年份写在首个刻度上（上例变为 `2024-02-27`），可用
 `TimeFormat::concise().show_context(false)` 或
 `TimeFormat.concise(show_context=False)`。
 
