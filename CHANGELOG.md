@@ -19,6 +19,11 @@
 - Code that enumerates bar input modes should handle `estimates_with_intervals`.
   Use this mode for an interval that can exclude the estimate. The original
   error-bar mode still requires the interval to contain it.
+- Rust frame `duration()` and `VideoTiming::source_duration` now return
+  `FrameDuration`. Existing `std::time::Duration` inputs still work. Use
+  `to_duration()?` or `as_nanos()?` for an exact whole-nanosecond result.
+  Python's `duration_fraction` preserves every hold. Reading `duration_ns`
+  raises `DataError` for fractional nanoseconds.
 - A Python date query can return `lichtung_plot.data.Date` outside years
   1–9999. Dates within that range still come back as `datetime.date`.
 
@@ -39,16 +44,31 @@
   column measured in centimetres.
 - Use measured `ndarray` views, Polars columns and typed SI values from
   `uom` with the `lichtung-plot-ndarray` feature `uom`.
+- Mark a measured position with `Quantity` coordinates or add a local
+  `scale_bar`. A frozen projection uses the receiving panel's units and
+  physical conversion rules. Linked panels can share a physical range
+  while retaining different local units and ticks.
+- Read a versioned `org.lichtung.plot.unit` field from Parquet. Use
+  `Unit::to_arrow_metadata()` to preserve local definitions and logarithmic
+  references. CF temperatures retain an unspecified role if the producer
+  did not distinguish readings from differences.
+- Specify an exact frame hold such as `1/30s` or a video rate such as
+  `30000/1001` in a recipe. Use `FrameDuration` and `FrameRate` in Rust,
+  or `fractions.Fraction` in Python. See the
+  [format-specific timing rules](docs/en/src/sections/output.md).
 - Select the weekday and starting week for calendar ticks. Choose how
   repeated or missing local times are treated. Interpret supported CF
   elapsed times relative to their recorded epoch.
 - Embed text from variable TrueType and CFF2 fonts in PDF. The renderer
   retains source text for shaped clusters and assembled math symbols.
-  Text selection and extraction can vary by reader. Outlines remain
-  the default.
+  Outlines remain the default. See the [reader comparison](crates/lichtung-plot/tests/output/pdf/extraction.md)
+  for differences in Arabic ligatures, line breaks and degree signs.
 
 ### Fixed
 
+- Least-squares fits retain variation between adjacent floating-point
+  responses. Exact straight lines have zero residuals even at extreme
+  scales, and small nonzero residuals still contribute to confidence bands.
 - Kernel density estimation now preserves the scale of small nonconstant
   samples. Automatic bar ranges include the estimate even when both
   interval endpoints lie on the same side of it.
