@@ -1,4 +1,4 @@
-//! Observed pair keys versus marginal channel sections, with one guide per owner.
+//! Compare a legend of observed pairs with separate sections for group and hue.
 
 // ANCHOR: example
 #[path = "support/output.rs"]
@@ -9,7 +9,8 @@ use lichtung_plot::{
     formatting::Labels,
     guides::{CanvasLegendPolicy, LegendComposition},
     plots::InteractionStyle,
-    style::{LinePattern, PointShape},
+    scales::{CategoricalColorMap, CategoricalColorScale},
+    style::{LinePattern, OpaqueColor, PointShape},
     Canvas, CategoryValues, NumericValues, Plot,
 };
 
@@ -58,6 +59,13 @@ fn main() -> lichtung_plot::Result<()> {
                 .line_pattern(patterns[group].clone())
         })
         .collect::<lichtung_plot::Result<Vec<_>>>()?;
+    // Increasing lightness preserves the order of H1–H4 in grayscale.
+    let colors = CategoricalColorMap::new([
+        ("H1".into(), OpaqueColor::hex("#14263F")?),
+        ("H2".into(), OpaqueColor::hex("#85305D")?),
+        ("H3".into(), OpaqueColor::hex("#007E79")?),
+        ("H4".into(), OpaqueColor::hex("#CC7810")?),
+    ])?;
     let plot = Plot::interaction(
         CategoryValues::new("condition", conditions)?,
         NumericValues::new("estimate", estimates),
@@ -68,6 +76,7 @@ fn main() -> lichtung_plot::Result<()> {
         ),
     )
     .hue(CategoryValues::new("hue", hues)?)
+    .categorical_color_scale(CategoricalColorScale::from_map(colors))
     .styles(styles)
     .labels(Labels::raw());
     let combined = plot.clone().legend_composition(LegendComposition::Combined);

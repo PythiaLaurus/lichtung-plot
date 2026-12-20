@@ -296,7 +296,7 @@ per-panel legend positions first. Choose `PerPlot` to keep separate legends.
 Heatmaps, beeswarm plots and matrices each have one dedicated legend area.
 
 In the example, G1–G5 use a circle, square, diamond, upward triangle and
-downward triangle. Each also has a line pattern. H1–H4 use color. Trace
+downward triangle. Each also has a line pattern. H1–H4 use colors from dark to light. Trace
 the diamonds to compare all four conditions for G3. In Python, pass
 `point_shape="diamond"` to `InteractionStyle`, or use
 `PointShape.diamond()` when a marker object is needed.
