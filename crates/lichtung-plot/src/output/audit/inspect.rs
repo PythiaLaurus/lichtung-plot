@@ -443,7 +443,7 @@ pub(super) fn inspect(output: &Output, spec: PublicationSpec) -> Result<Observat
     let mut masks: Vec<ActiveClip> = Vec::new();
     let mut scopes: Vec<(Affine, bool, usize)> = Vec::new();
     let mut seen_fonts: HashSet<FaceIdentity> = HashSet::new();
-    let mut raster_dims_cache: HashMap<*const u8, Option<(usize, usize)>> = HashMap::new();
+    let mut raster_dims_cache: HashMap<*const u8, Option<(u32, u32)>> = HashMap::new();
     let mut last_visible_fill: Option<PublicationPath> = None;
 
     for (index, item) in page.items().enumerate() {
@@ -718,13 +718,9 @@ pub(super) fn inspect(output: &Output, spec: PublicationSpec) -> Result<Observat
                     }
                 } else {
                     let key = image.as_bytes().as_ptr();
-                    let dims = *raster_dims_cache.entry(key).or_insert_with(|| {
-                        image
-                            .decode_srgba8()
-                            .ok()
-                            .filter(|&(w, h, _)| w > 0 && h > 0)
-                            .map(|(w, h, _)| (w, h))
-                    });
+                    let dims = *raster_dims_cache
+                        .entry(key)
+                        .or_insert_with(|| image.raster_dimensions());
                     let Some((px_w, px_h)) = dims else {
                         obs.unknown_raster_count += 1;
                         continue;
@@ -739,11 +735,7 @@ pub(super) fn inspect(output: &Output, spec: PublicationSpec) -> Result<Observat
                     if is_sheared_axes(transform) {
                         obs.flags.set(InspectionFlags::SHEARED_RASTER);
                     }
-                    #[expect(
-                        clippy::cast_precision_loss,
-                        reason = "raster pixel dimensions fit well within f64 mantissa"
-                    )]
-                    let eff_dpi = (px_w as f64 / w_in).min(px_h as f64 / h_in);
+                    let eff_dpi = (f64::from(px_w) / w_in).min(f64::from(px_h) / h_in);
                     if eff_dpi.is_finite() && eff_dpi > 0.0 {
                         obs.raster_image_count += 1;
                         update_min(&mut obs.min_raster_dpi, eff_dpi);

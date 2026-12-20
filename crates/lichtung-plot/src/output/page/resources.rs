@@ -150,6 +150,29 @@ impl PublicationImage {
         self.0.viewer_fonts
     }
 
+    // Resources are sealed before page capture. For a placement's effective
+    // resolution, read the frame dimensions without allocating sample buffers.
+    pub(in crate::output) fn raster_dimensions(&self) -> Option<(u32, u32)> {
+        use std::io::Cursor;
+        let bytes = Cursor::new(self.as_bytes());
+        let dimensions = match self.mime_type() {
+            "image/png" => png::Decoder::new(bytes).read_header_info().ok()?.size(),
+            "image/jpeg" | "image/jpg" => {
+                let mut decoder = zune_jpeg::JpegDecoder::new(bytes);
+                decoder.decode_headers().ok()?;
+                let (width, height) = decoder.dimensions()?;
+                (width.try_into().ok()?, height.try_into().ok()?)
+            }
+            "image/webp" => image_webp::WebPDecoder::new(bytes).ok()?.dimensions(),
+            "image/gif" => {
+                let reader = gif::DecodeOptions::new().read_info(bytes).ok()?;
+                (reader.width().into(), reader.height().into())
+            }
+            _ => return None,
+        };
+        (dimensions.0 != 0 && dimensions.1 != 0).then_some(dimensions)
+    }
+
     /// Decode a raster resource according to the core colour policy. Returns
     /// width, height and row-major straight-alpha sRGB bytes.
     pub fn decode_srgba8(&self) -> Result<(usize, usize, Vec<u8>)> {
