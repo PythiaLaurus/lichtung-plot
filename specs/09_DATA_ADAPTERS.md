@@ -330,7 +330,11 @@ units. `Quantity::to_duration` uses the exact represented binary64 input.
 Rounding to nanoseconds happens once, to nearest with ties to even. A
 nonzero interval rounding to zero, overflow, calendar units and incompatible
 quantity kinds fail. `whole_units` requires an integral result; `to_quantity`
-rounds only the final value. An elapsed day is 86,400 seconds.
+rounds only the final value. All directions require a linear time unit
+with a rational scale and zero origin. Convert logarithmic levels explicitly
+to linear units first, even when their reference is a duration. An elapsed
+day is 86,400 seconds. The fixed Julian year (`yr`, `julian_year`) is
+31,557,600 seconds. Calendar `month` and ambiguous `year` fail.
 
 `data::CfTimeReference` admits a fixed-day subset of CF 1.12 §4.4.
 `TimeValues::from_cf` decodes nullable integer or binary64 offsets with
