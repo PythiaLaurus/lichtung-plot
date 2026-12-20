@@ -41,6 +41,8 @@ plot.save_with("rise.svg", "svg")
 
 也可以直接把 Pint 或 Astropy 的量传给 `y`，或选取 Pint-Pandas 列。对于 FITS、
 ECSV 和 VOTable 文件，先用 Astropy 读取，再传入返回的 `Table` 或 `QTable`。
+例如，`mJy` 列可以用 `.y_target_unit("W/m^2/Hz")` 显示。Astropy 表中的 `ct`
+表示计数。自行声明时请写 `count`，原生科学语法中的 `ct` 是质量单位克拉。
 支持的版本见 `bindings/python/REFERENCE.md`。
 
 ### 配方中的 CSV 和 TSV 列

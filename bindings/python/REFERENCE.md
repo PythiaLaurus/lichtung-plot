@@ -606,7 +606,8 @@ The optional bridges use these producer versions:
 - **Pint 0.24.4 or 0.26.2**: `Quantity` with a NumPy magnitude, including masked
   arrays. The bridge checks scale, offset, converter type and dependencies
   for standard units, including metre, second, gram, mole, derived SI units,
-  Celsius, Fahrenheit and their differences. Simple positive scale definitions
+  electronvolts, Celsius, Fahrenheit and their differences. A verified Pint
+  year of 365.25 days imports as `yr`. Simple positive scale definitions
   such as `lab_step = 0.5 * mm` retain their own registry dependencies.
   Arbitrary converters, fractional powers and redefined standard units fail.
 - **Pint-Pandas 0.7.1 or 0.8.0**: `PintArray` or a Series with `PintType`, including
@@ -616,7 +617,10 @@ The optional bridges use these producer versions:
   `Table` and `QTable`. Built-in unit identity is checked for supported SI
   units and integer powers. Use Astropy's `Table.read` or `QTable.read` for
   FITS, ECSV, VOTable (VOUnit) and Astropy Parquet metadata. The plot receives
-  the decoded table. Custom units with a standard unit's name are rejected.
+  the decoded table. Astropy's `ct` means `count` and `AU` maps to `au`.
+  Other supported units include `Angstrom`, `pc`, `Jy`, `eV`, and decimal
+  prefixes such as `mJy` or `THz`. One mJy is 10⁻²⁹ W m⁻² Hz⁻¹.
+  Custom units with a standard unit's name are rejected.
 - **PyArrow 22.0.0**: `Array` and `RecordBatch` export Arrow C Data;
   `ChunkedArray` and `Table` export C streams. Numeric, Boolean, UTF-8 and
   dictionary columns preserve logical order, offsets and validity. Timezone-aware

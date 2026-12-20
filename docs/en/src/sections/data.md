@@ -47,7 +47,10 @@ loses the field metadata. For a custom unit, store the UTF-8 bytes of
 
 You can also supply a Pint or Astropy quantity as `y`, or select a Pint-Pandas
 column. For FITS, ECSV or VOTable files, read the file with Astropy first
-and pass the resulting `Table` or `QTable`. Check the supported producer
+and pass the resulting `Table` or `QTable`. For example, a flux column
+in `mJy` can be displayed with `.y_target_unit("W/m^2/Hz")`. In an Astropy
+table, `ct` denotes a count. Use `count` when declaring this unit yourself:
+the scientific spelling `ct` means carat. Check the supported producer
 versions in `bindings/python/REFERENCE.md`.
 
 ### CSV and TSV columns in recipes

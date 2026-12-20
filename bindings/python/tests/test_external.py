@@ -121,6 +121,11 @@ def test_pint_definition_closure_and_redefined_standard_parent():
     assert units[0].expression == units[1].expression == "lab_mark"
     assert units[0] != units[1]
     registry = pint.UnitRegistry()
+    energy = lp.scatter(x=[1, 2], y=registry.Quantity([1, 2], "keV"))
+    assert list(energy.data(DataRole.Y).numeric().converted("J")) == [1.602176634e-16, 3.204353268e-16]
+    registry.define("elementary_charge = 2 * coulomb = e")
+    with pytest.raises(TypeError, match="unverified external unit"):
+        lp.scatter(x=[1, 2], y=registry.Quantity([1, 2], "keV"))
     values = registry.Quantity([1, 2], "mm")
     registry.define("meter = 2 * second = m")
     with pytest.raises(TypeError, match="unverified external unit"):
@@ -190,13 +195,21 @@ def test_astropy_real_serialized_units(tmp_path, fmt):
     if fmt == "parquet":
         pytest.importorskip("pyarrow")
     path = tmp_path / ("measurements." + fmt)
-    table.QTable({"t": [1, 2], "distance": [10, 20] * u.mm}).write(path, format=fmt)
+    table.QTable({
+        "t": [1, 2], "distance": [10, 20] * u.mm,
+        "flux": [1, 2] * u.mJy, "events": [3, 5] * u.ct, "orbit": [1, 2] * u.AU,
+    }).write(path, format=fmt)
     for cls in (table.Table, table.QTable):
         actual = cls.read(path, format=fmt)
         plot = lp.scatter(actual, x="t", y="distance")
         y = plot.data(DataRole.Y).numeric()
         assert y.unit.expression == "mm" and list(y) == [10, 20]
-        assert lp.table(actual).table_field(1).unit == "mm"
+        fields = lp.table(actual)
+        assert fields.table_field(1).unit == "mm"
+        assert fields.table_field(3).measurement_unit.same_representation("count")
+        assert fields.table_field(4).measurement_unit.same_representation("au")
+        flux = lp.scatter(actual, x="t", y="flux").data(DataRole.Y).numeric()
+        assert list(flux.converted("W/m^2/Hz")) == [1e-29, 2e-29]
 
 
 def test_arrow_parquet_field_metadata_and_unselected_columns(tmp_path):

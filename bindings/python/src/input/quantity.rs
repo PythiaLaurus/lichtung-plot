@@ -47,6 +47,54 @@ fn exponent(value: &Bound<'_, PyAny>) -> PyResult<i32> {
     value.extract()
 }
 
+// Check whole names before splitting. Only these producer bases have
+// corresponding decimal-prefix families in the scientific grammar.
+fn astropy_base(name: &str) -> Option<&str> {
+    match name {
+        "m" | "s" | "g" | "K" | "mol" | "A" | "cd" | "rad" | "sr" | "Hz" | "N" | "J" | "W"
+        | "Pa" | "V" | "C" | "Bq" | "eV" | "lm" | "lx" | "T" | "Wb" | "H" | "F" | "S" | "Gy"
+        | "Sv" | "kat" | "bar" | "arcsec" | "pc" | "Jy" | "bit" | "G" => Some(name),
+        "l" => Some("L"),
+        "byte" => Some("B"),
+        "Ohm" => Some("Ω"),
+        _ => None,
+    }
+}
+
+fn prefixed(prefix: &str, base: &str) -> String {
+    match (prefix, base) {
+        ("d", "B") => "decibyte".into(),
+        ("p", "H") => "picohenry".into(),
+        ("h", "bar") => "hectobar".into(),
+        ("f", "m") => "femtometer".into(),
+        _ => format!("{prefix}{base}"),
+    }
+}
+
+fn astropy_symbol(name: &str) -> PyResult<String> {
+    let symbol = match name {
+        "min" | "h" | "d" | "yr" | "deg" | "arcmin" | "mas" | "erg" | "lyr" | "t" => name,
+        "ct" => "count",
+        "percent" => "%",
+        "Angstrom" => "Å",
+        "AU" => "au",
+        "deg_C" => "°C",
+        _ => {
+            if let Some(base) = astropy_base(name) {
+                return Ok(base.to_owned());
+            }
+            for (_, symbol, _) in PREFIXES {
+                let spelling = if symbol == "µ" { "u" } else { symbol };
+                if let Some(base) = name.strip_prefix(spelling).and_then(astropy_base) {
+                    return Ok(prefixed(symbol, base));
+                }
+            }
+            return Err(unsupported(name));
+        }
+    };
+    Ok(symbol.to_owned())
+}
+
 fn astropy(unit: &Bound<'_, PyAny>) -> PyResult<String> {
     let units = PyModule::import(unit.py(), "astropy.units")?;
     if !instance(unit, "astropy.units", "UnitBase")? || !unit.getattr("scale")?.eq(1)? {
@@ -62,22 +110,11 @@ fn astropy(unit: &Bound<'_, PyAny>) -> PyResult<String> {
         unit.py().check_signals()?;
         let base = bases.get_item(i)?;
         let name = base.getattr("name")?.extract::<String>()?;
-        let symbol = match name.as_str() {
-            "m" | "mm" | "cm" | "km" | "nm" | "pm" | "s" | "ms" | "ns" | "min" | "h" | "d"
-            | "kg" | "g" | "mg" | "K" | "mol" | "mmol" | "A" | "mA" | "cd" | "rad" | "deg"
-            | "Hz" | "kHz" | "MHz" | "GHz" | "N" | "J" | "W" | "mW" | "Pa" | "kPa" | "V" | "mV"
-            | "C" | "Bq" | "eV" => name.as_str(),
-            "um" => "µm",
-            "us" => "µs",
-            "deg_C" => "°C",
-            "l" => "L",
-            "ml" => "mL",
-            _ => return Err(unsupported(&name)),
-        };
+        let symbol = astropy_symbol(&name)?;
         if !base.is(units.getattr(&name)?) {
             return Err(unsupported(&name));
         }
-        terms.push((symbol.to_owned(), exponent(&powers.get_item(i)?)?));
+        terms.push((symbol, exponent(&powers.get_item(i)?)?));
     }
     Ok(expression(terms))
 }
@@ -113,6 +150,39 @@ fn signature(name: &str) -> Option<Signature> {
         "volt" => ("V", 1., &[("joule", 1), ("coulomb", -1)]),
         "coulomb" => ("C", 1., &[("ampere", 1), ("second", 1)]),
         "liter" => ("L", 1., &[("decimeter", 3)]),
+        "steradian" => ("sr", 1., &[("radian", 2)]),
+        "arcminute" => ("arcmin", 1. / 60., &[("degree", 1)]),
+        "arcsecond" => ("arcsec", 1. / 60., &[("arcminute", 1)]),
+        "angstrom" => ("Å", 1e-10, &[("meter", 1)]),
+        "astronomical_unit" => ("au", 149_597_870_700., &[("meter", 1)]),
+        "year" => ("yr", 365.25, &[("day", 1)]),
+        "speed_of_light" => ("c", 299_792_458., &[("m", 1), ("s", -1)]),
+        "light_year" => ("ly", 1., &[("speed_of_light", 1), ("julian_year", 1)]),
+        "elementary_charge" => ("e", 1.602_176_634e-19, &[("C", 1)]),
+        "electron_volt" => ("eV", 1., &[("e", 1), ("volt", 1)]),
+        "ohm" => ("Ω", 1., &[("volt", 1), ("ampere", -1)]),
+        "farad" => ("F", 1., &[("coulomb", 1), ("volt", -1)]),
+        "weber" => ("Wb", 1., &[("volt", 1), ("second", 1)]),
+        "tesla" => ("T", 1., &[("weber", 1), ("meter", -2)]),
+        "henry" => ("H", 1., &[("weber", 1), ("ampere", -1)]),
+        "siemens" => ("S", 1., &[("ampere", 1), ("volt", -1)]),
+        "lumen" => ("lm", 1., &[("candela", 1), ("steradian", 1)]),
+        "lux" => ("lx", 1., &[("lumen", 1), ("meter", -2)]),
+        "gray" => ("Gy", 1., &[("joule", 1), ("kilogram", -1)]),
+        "sievert" => ("Sv", 1., &[("joule", 1), ("kilogram", -1)]),
+        "katal" => ("kat", 1., &[("mole", 1), ("second", -1)]),
+        "bar" => ("bar", 1e5, &[("pascal", 1)]),
+        "standard_atmosphere" => ("atm", 101_325., &[("Pa", 1)]),
+        "count" => ("count", 1., &[("[]", 1)]),
+        "counts_per_second" => ("cps", 1., &[("count", 1), ("second", -1)]),
+        "becquerel" => ("Bq", 1., &[("counts_per_second", 1)]),
+        "percent" => ("%", 0.01, &[]),
+        "bit" => ("bit", 1., &[("[]", 1)]),
+        "byte" => ("B", 8., &[("bit", 1)]),
+        "metric_ton" => ("t", 1000., &[("kilogram", 1)]),
+        "dyne" => ("dyn", 1., &[("gram", 1), ("centimeter", 1), ("second", -2)]),
+        "erg" => ("erg", 1., &[("dyne", 1), ("centimeter", 1)]),
+        "watt_hour" => ("Wh", 1., &[("watt", 1), ("hour", 1)]),
         "degree_Celsius" => return Some(("°C", 1., Some(273.15), &[("kelvin", 1)])),
         "degree_Fahrenheit" => {
             return Some((
@@ -129,17 +199,46 @@ fn signature(name: &str) -> Option<Signature> {
     Some((scale.0, scale.1, None, scale.2))
 }
 
-const PREFIXES: [(&str, &str, f64); 9] = [
+const PREFIXES: [(&str, &str, f64); 24] = [
+    ("quecto", "q", 1e-30),
+    ("ronto", "r", 1e-27),
+    ("yocto", "y", 1e-24),
+    ("zepto", "z", 1e-21),
+    ("atto", "a", 1e-18),
+    ("femto", "f", 1e-15),
     ("pico", "p", 1e-12),
     ("nano", "n", 1e-9),
     ("micro", "µ", 1e-6),
     ("milli", "m", 1e-3),
     ("centi", "c", 1e-2),
     ("deci", "d", 1e-1),
+    ("deca", "da", 1e1),
+    ("hecto", "h", 1e2),
     ("kilo", "k", 1e3),
     ("mega", "M", 1e6),
     ("giga", "G", 1e9),
+    ("tera", "T", 1e12),
+    ("peta", "P", 1e15),
+    ("exa", "E", 1e18),
+    ("zetta", "Z", 1e21),
+    ("yotta", "Y", 1e24),
+    ("ronna", "R", 1e27),
+    ("quetta", "Q", 1e30),
 ];
+
+// Pint's constant definitions can refer to short aliases. Confirm that
+// each alias still identifies the reviewed parent before following it.
+fn canonical_parent(key: &str) -> &str {
+    match key {
+        "m" => "meter",
+        "s" => "second",
+        "C" => "coulomb",
+        "e" => "elementary_charge",
+        "Pa" => "pascal",
+        "julian_year" => "year",
+        _ => key,
+    }
+}
 
 fn definition(defs: &Bound<'_, PyAny>, name: &str) -> PyResult<String> {
     let def = defs.get_item(name)?;
@@ -153,7 +252,11 @@ fn definition(defs: &Bound<'_, PyAny>, name: &str) -> PyResult<String> {
                 return Err(unsupported(name));
             }
             if !key.starts_with('[') {
-                definition(defs, key)?;
+                let parent = canonical_parent(key);
+                if parent != key && !defs.get_item(key)?.is(defs.get_item(parent)?) {
+                    return Err(unsupported(key));
+                }
+                definition(defs, parent)?;
             }
         }
         (symbol.to_owned(), scale, offset)
@@ -169,11 +272,17 @@ fn definition(defs: &Bound<'_, PyAny>, name: &str) -> PyResult<String> {
         {
             return Err(unsupported(name));
         }
-        (
-            format!("{symbol}{}", definition(defs, parent)?),
-            scale,
-            None,
-        )
+        let base = definition(defs, parent)?;
+        let token = match base.as_str() {
+            "erg" => format!("{prefix}erg"),
+            "m" | "s" | "g" | "K" | "mol" | "A" | "cd" | "rad" | "sr" | "Hz" | "N" | "J" | "W"
+            | "Pa" | "V" | "C" | "Bq" | "eV" | "lm" | "lx" | "T" | "Wb" | "H" | "F" | "S"
+            | "Gy" | "Sv" | "kat" | "bar" | "arcsec" | "bit" | "B" | "Ω" | "L" | "dyn" | "Wh" => {
+                prefixed(symbol, &base)
+            }
+            _ => return Err(unsupported(name)),
+        };
+        (token, scale, None)
     };
     let converter = def.getattr("converter")?;
     let (module, class) = if offset.is_some() {
