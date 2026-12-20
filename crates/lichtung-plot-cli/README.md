@@ -79,6 +79,36 @@ lichtung-plot run response.toml
 Open `response.svg` in your browser. For a print version, change `image` in
 the recipe to `"response.pdf"` and run it again.
 
+## Read a file without a header (0.7.0)
+
+Run the checked-in example from the CLI package directory:
+
+```sh
+lichtung-plot check examples/headerless/depth.toml
+lichtung-plot run examples/headerless/depth.toml
+```
+
+In `examples/headerless/readings.csv`, the first column is time, the middle
+column is a station code and the last column is depth. The first row is data.
+The recipe uses the physical positions before assigning names with `key_map`:
+
+```toml
+has_header = false
+schema = [{ source = { index = 0 }, dtype = "u16" },
+          { source = { index = -1 }, dtype = "f64" }]
+null_values = [{ source = { index = -1 }, values = ["NA"] }]
+key_map = { time = { index = 0 }, depth = { index = -1 } }
+```
+
+Positions start at zero and negative positions count from the end. Use a
+position for a repeated header. For unique headers, `schema = { depth = "f64" }`
+and `null_values = { depth = ["NA"] }` remain valid. In a record array,
+`source = "0"` selects the original header `0`. Each option may address a
+physical column only once. Use `null_values = ["NA"]` for all columns.
+`check` reads the selected fields and reports invalid values and overlaps.
+Try replacing a depth with `NA`: the reader marks it missing and the line
+plot reports the affected row because it requires finite coordinates.
+
 ## Go further
 
 - **Start another chart:** `lichtung-plot template line --input-mode xy -o trend.toml`

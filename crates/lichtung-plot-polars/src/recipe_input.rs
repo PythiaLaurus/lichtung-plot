@@ -241,6 +241,43 @@ mod tests {
     use polars_core::prelude::df;
 
     #[test]
+    fn text_fields_map_duplicate_headers_to_polars_keys_before_memory_override(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use crate::recipe::{BindingSelector, BindingSource};
+        let frame = df!("t" => [0., 1.], "x" => [1.25, 2.25])?;
+        let mut recipe = Line::from_data(&frame, "t", "x")?.get_recipe()?;
+        let source = BindingSource::file(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/repeated.csv"
+        ))
+        .schema([
+            (BindingSelector::key("t"), "u8"),
+            (BindingSelector::index(-1), "i16"),
+        ])
+        .field_null_values([(BindingSelector::index(2), ["NA"])])
+        .key_map([("x", BindingSelector::index(-1))]);
+        recipe.set_binding_source("data", source)?;
+        let RecipeFigure::Line(file) = recipe.build()? else {
+            panic!("line")
+        };
+        assert_eq!(
+            file.data(DataRole::Y)?
+                .numeric()?
+                .iter()
+                .collect::<Vec<_>>(),
+            [None, Some(-3.)]
+        );
+        let RecipeFigure::Line(memory) = recipe.build_with([("data", &frame)])? else {
+            panic!("line")
+        };
+        assert_eq!(
+            memory.data(DataRole::Y)?.numeric()?.get(1),
+            Some(Some(2.25))
+        );
+        Ok(())
+    }
+
+    #[test]
     fn matrix_numeric_policy_uses_original_named_column() {
         use crate::{formatting::NumericTarget, Matrix, NumericFormat};
         let data = df!("rain"=>[1., 2., 4.],"temperature"=>[3., 1., 6.]).unwrap();

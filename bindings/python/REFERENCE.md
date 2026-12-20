@@ -1271,6 +1271,26 @@ requirements without serializing observation rows. `Recipe.read`,
 JSON, NPY/NPZ and Parquet readers require no optional provider. Explicit memory
 inputs replace the corresponding default file source.
 
+For CSV/TSV, `add_binding` and `set_binding_source` accept `schema` and
+per-column `null_values` dictionaries keyed by plain `str` or `int`. Use
+positions for headerless files and repeated headers. For example:
+
+```python
+recipe.set_binding_source(
+    "data", "readings.csv", has_header=False,
+    schema={0: "u16", -1: "f64"}, null_values={-1: ["NA"]},
+    key_map={"time": {"index": 0}, "depth": {"index": -1}},
+)
+```
+
+Positions start at zero and count back from the current width when negative.
+`"0"` selects a unique original header named `0`. Names and positions can
+mix, but each dictionary must address a physical column at most once.
+Boolean keys and subclasses of `str` or `int` are rejected. A list of
+strings in `null_values` applies to every column. File options refer to
+the original columns before `key_map`. Use `recipe.check()` to validate
+the selected values against the declared types.
+
 To apply appearance alone, use `target.apply_style(Recipe.read(path).style())`.
 This also works for `facet_series` and portable `facet_map` draws. Function
 draws cannot supply portable styles. A full recipe can capture plot insets,

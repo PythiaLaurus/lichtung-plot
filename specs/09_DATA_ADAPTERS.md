@@ -1544,6 +1544,21 @@ immutable `data.Date`. Both representations round-trip as the same Gregorian
 date type in keys, table cells, columns and axis coordinates. In the shared
 year range they compare and hash equally.
 
+CSV/TSV `schema` and per-field `null_values` use one ordered list of
+single-column selectors and payloads per option. Header dictionaries are
+shorthand for records with a string `source`; records can also specify
+`source = { key = "0" }` or `source = { index = -1 }`. The payload is
+`dtype` (string) or `values` (string list), respectively. `null_values`
+also accepts a global string list, including `[]`; `{}` is an empty field
+map. Mixed strings and records in one array are invalid. Reject repeated
+selectors at declaration time. On adoption, resolve signed positions at
+the physical width and string keys against unique original headers. A
+numeric spelling is always a name. Headerless fields have no original key.
+Reject aliases of the same physical column within an option, including
+empty token lists. A column can carry a type, null tokens and a unit at
+once. Apply missing tokens before validating selected values. Resolve
+file options before `key_map` and bypass them for memory replacements.
+
 `key_map` is an optional property of an adopted file source. It resolves
 logical keys against actual file keys or positions simultaneously, preserving
 the real column order and dtype. Repeated mappings of one actual field and

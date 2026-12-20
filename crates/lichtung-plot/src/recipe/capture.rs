@@ -1238,10 +1238,9 @@ fn observed_columns<'a>(
                     .unwrap_or_else(|| column.name().into()),
             )
         };
-        observations.push(super::measurements::column_record(
-            &selector,
-            super::units::encode_unit(unit)?,
-        ));
+        observations.push(
+            super::columns::ColumnOption::Unit.record(&selector, super::units::encode_unit(unit)?),
+        );
     }
     if !observations.is_empty() {
         reference

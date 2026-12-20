@@ -672,6 +672,19 @@ impl<'a, 'r> Group<'a, 'r> {
         }
     }
 
+    fn broadcasts_rows(value_type: BindingValueType, panel: bool) -> bool {
+        matches!(
+            value_type,
+            BindingValueType::Numeric | BindingValueType::Category | BindingValueType::Key
+        ) || (panel
+            && matches!(
+                value_type,
+                BindingValueType::Boolean
+                    | BindingValueType::TextValues
+                    | BindingValueType::EstimateStatus
+            ))
+    }
+
     fn optional_scoped(
         &mut self,
         key: &str,
@@ -692,17 +705,7 @@ impl<'a, 'r> Group<'a, 'r> {
             )));
         }
         if matches!(reference.scope, Some(ValueScope::Rows))
-            && !(panel
-                && matches!(
-                    value_type,
-                    BindingValueType::Boolean
-                        | BindingValueType::TextValues
-                        | BindingValueType::EstimateStatus
-                ))
-            && !matches!(
-                value_type,
-                BindingValueType::Numeric | BindingValueType::Category | BindingValueType::Key
-            )
+            && !Self::broadcasts_rows(value_type, panel)
         {
             return Err(invalid(format!(
                 "{role}: this value role does not broadcast source rows"

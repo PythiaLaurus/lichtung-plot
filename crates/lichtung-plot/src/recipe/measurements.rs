@@ -3,7 +3,7 @@
 
 use std::{collections::HashSet, sync::Arc};
 
-use toml_edit::{InlineTable, Item, TableLike, Value};
+use toml_edit::{InlineTable, TableLike};
 
 use crate::{
     data::{BindingSelector, RawKey},
@@ -14,70 +14,15 @@ use crate::{
 };
 
 use super::{
-    codec::{array_items, field, invalid, Encode},
+    codec::invalid,
+    columns::ColumnOption,
     declaration::{BindingRequirement, BindingValueType},
-    keys::single_selector_schema,
-    schema::{self as grammar, Schema},
-    units::{decode_unit, encode_unit, unit_schema},
+    schema::Schema,
+    units::{decode_unit, encode_unit},
 };
 
-const COLUMN_FIELDS: &[grammar::Field] = &[
-    grammar::custom("source", true, single_selector_schema),
-    grammar::custom("unit", true, unit_schema),
-];
-
 pub(super) fn column_schema(ctx: &mut Schema) -> serde_json::Value {
-    ctx.named("ColumnUnits", |ctx| {
-        grammar::any_of([
-            grammar::dictionary(unit_schema(ctx)),
-            grammar::array(grammar::record(ctx, COLUMN_FIELDS)),
-        ])
-    })
-}
-
-pub(super) fn read_columns<T>(
-    item: &Item,
-    decode: impl Fn(&Item) -> Result<T>,
-) -> Result<Vec<(BindingSelector, T)>> {
-    let read = |selector, item: &Item| {
-        let value = decode(item).map_err(|e| e.with_prefix(&format!("column {selector:?}")))?;
-        Ok((selector, value))
-    };
-    if let Some(table) = item.as_table_like() {
-        return table
-            .iter()
-            .map(|(key, value)| read(key.into(), value))
-            .collect();
-    }
-    let mut seen = HashSet::new();
-    array_items(item)?
-        .map(|entry| {
-            let fields = grammar::record_fields(entry, COLUMN_FIELDS)?;
-            let selector = field(fields, "source", None)?;
-            check_selector(&mut seen, &selector)?;
-            read(
-                selector,
-                fields
-                    .get("unit")
-                    .ok_or_else(|| invalid("missing column unit"))?,
-            )
-        })
-        .collect()
-}
-
-fn check_selector(seen: &mut HashSet<BindingSelector>, selector: &BindingSelector) -> Result<()> {
-    if !matches!(
-        selector,
-        BindingSelector::Key(_) | BindingSelector::Index(_)
-    ) {
-        return Err(invalid(
-            "column units require one actual key or index per declaration",
-        ));
-    }
-    if !seen.insert(selector.clone()) {
-        return Err(invalid(format!("duplicate column unit for {selector:?}")));
-    }
-    Ok(())
+    ctx.named("ColumnUnits", |ctx| ColumnOption::Unit.schema(ctx))
 }
 
 pub(super) fn declared_columns<K: Into<BindingSelector>, U: IntoUnit>(
@@ -88,20 +33,13 @@ pub(super) fn declared_columns<K: Into<BindingSelector>, U: IntoUnit>(
         .into_iter()
         .map(|(key, unit)| {
             let selector = key.into();
-            check_selector(&mut seen, &selector)?;
+            ColumnOption::Unit.check(&mut seen, &selector)?;
             let unit = unit
                 .into_unit()
                 .map_err(|e| e.with_prefix(&format!("column {selector:?}")))?;
             Ok((selector, unit))
         })
         .collect()
-}
-
-pub(super) fn column_record(selector: &BindingSelector, unit: Value) -> Value {
-    let mut record = InlineTable::new();
-    record.insert("source", selector.encode());
-    record.insert("unit", unit);
-    record.into()
 }
 
 #[derive(Debug, Clone, Default)]
@@ -128,7 +66,7 @@ impl Measurements {
                 ..Self::default()
             }))),
             (None, Some(units)) => {
-                let columns = read_columns(units, decode_unit)?;
+                let columns = ColumnOption::Unit.read(units, decode_unit)?;
                 if columns.is_empty()
                     || columns
                         .iter()
@@ -154,7 +92,7 @@ impl Measurements {
         if !self.columns.is_empty() {
             let mut columns = toml_edit::Array::new();
             for (selector, unit) in &self.columns {
-                columns.push(column_record(selector, encode_unit(unit)?));
+                columns.push(ColumnOption::Unit.record(selector, encode_unit(unit)?));
             }
             fields.insert("observed_column_units", columns.into());
         }

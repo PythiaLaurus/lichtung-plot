@@ -127,6 +127,77 @@ def test_generated_column_selector_keeps_exact_integer_supply_and_new_named_keys
         recipe.build({"data": named, "line_alpha": selectors.assign(target=[1., 2.])})
 
 
+def test_text_fields_keep_numeric_headers_separate_from_positions(tmp_path):
+    import pandas as pd
+    import lichtung_plot as lp
+    from lichtung_plot.data import DataRole
+
+    recipe = lp.line(x=[0, 1], y=[3, 4]).get_recipe()
+    data = tmp_path / "values.csv"
+    recipe.add_binding("raw", data, schema={0: "u8", "0": "f32"},
+                       null_values={0: [], "0": ["NA"]},
+                       key_map={"time": {"index": 0}, "signal": "0"})
+    recipe.set_binding_source("x", binding="raw", key="time")
+    recipe.set_binding_source("y", binding="raw", key="signal")
+    data.write_text("t,0\n0,16777217\n1,NA\n", encoding="utf-8")
+    path = tmp_path / "line.toml"
+    recipe.write(path)
+    recipe = Recipe.read(path)
+    assert list(recipe.build().data(DataRole.Y)) == [16777216., None]
+
+    recipe.set_binding_source("raw", data, has_header=False, schema={-1: "i8"},
+                              null_values={-1: ["?"]},
+                              key_map={"time": {"index": 0}, "signal": {"index": -1}})
+    data.write_text("0,?\n1,-4\n", encoding="utf-8")
+    assert list(recipe.build().data(DataRole.Y)) == [None, -4.]
+    data.write_text("0,ignored,?\n1,NA,128\n", encoding="utf-8")
+    with pytest.raises(DataError, match="declared type"):
+        recipe.check()
+    memory = pd.DataFrame({"signal": [1.5, 128.], "time": [1., 2.]})
+    assert list(recipe.build({"raw": memory}).data(DataRole.Y)) == [1.5, 128.]
+
+
+@pytest.mark.parametrize("option", ["schema", "null_values"])
+def test_text_fields_accept_only_builtin_strings_and_integers(tmp_path, option):
+    import numpy as np
+    import lichtung_plot as lp
+
+    recipe = lp.line(x=[0, 1], y=[3, 4]).get_recipe()
+    value = "f64" if option == "schema" else ["NA"]
+    for key in [True, False, 1., None, ("x",), np.int64(1), np.str_("x")]:
+        with pytest.raises(TypeError, match="plain str"):
+            recipe.add_binding("bad", tmp_path / "absent.csv", **{option: {key: value}})
+        with pytest.raises(TypeError, match="plain str"):
+            recipe.set_binding_source("x", tmp_path / "absent.csv", **{option: {key: value}})
+
+
+@pytest.mark.parametrize("option", ["schema", "null_values"])
+def test_text_fields_resolve_against_only_original_headers(tmp_path, option):
+    import lichtung_plot as lp
+
+    recipe = lp.line(x=[0, 1], y=[3, 4]).get_recipe()
+    data = tmp_path / "values.csv"
+    recipe.add_binding("raw")
+    recipe.set_binding_source("x", binding="raw", key="time")
+    recipe.set_binding_source("y", binding="raw", key="signal")
+    value = "i32" if option == "schema" else []
+    for fields, header, message in [
+        ({"a": value}, "a,a\n", "unique original header"),
+        ({"time": value}, "", "unique original header"),
+        ({"Column 0": value}, "", "unique original header"),
+        ({0: value, "0": value}, "0,b\n", "twice"),
+        ({1: value, -1: value}, "", "twice"),
+        ({-3: value}, "", "outside width"),
+        ({0: value}, None, "outside width"),
+    ]:
+        data.write_text(header + "0,3\n1,4\n" if header is not None else "", encoding="utf-8")
+        recipe.set_binding_source("raw", data, has_header=bool(header),
+                                  key_map={"time": {"index": 0}, "signal": {"index": 1}},
+                                  **{option: fields})
+        with pytest.raises(DataError, match=message):
+            recipe.check()
+
+
 def test_reverse_slice_replays_explicit_stop_against_each_width(tmp_path):
     import numpy as np
     import lichtung_plot as lp

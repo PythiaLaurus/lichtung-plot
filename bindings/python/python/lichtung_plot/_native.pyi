@@ -3563,6 +3563,10 @@ class LayoutTarget:
     @staticmethod
     def frame(selector: str | int) -> LayoutTarget: ...
 
+_SchemaColumn = TypeVar("_SchemaColumn", bound=str | int)
+_NullColumn = TypeVar("_NullColumn", bound=str | int)
+_NullTokens = TypeVar("_NullTokens", bound=Sequence[str])
+
 @final
 class Recipe:
     def __new__(cls, _unavailable: NoReturn, /) -> Recipe: ...
@@ -4159,21 +4163,41 @@ class Recipe:
         index: int | None = None, indices: Sequence[int] | slice | Mapping[str, int] | None = None,
         all: bool = False, numeric_only: bool = False,
     ) -> Recipe: ...
+    @overload
     def set_binding_source(
         self, name: str, path: _Path | None = None, *, binding: str | None = None, key: object = None,
         keys: Sequence[object] | None = None, index: int | None = None,
         indices: Sequence[int] | slice | Mapping[str, int] | None = None,
         format: str | None = None, delimiter: str | None = None, encoding: str | None = None,
-        has_header: bool | None = None, schema: dict[str, str] | None = None,
-        null_values: Sequence[str] | dict[str, Sequence[str]] | None = None, key_map: dict[Hashable, object] | None = None,
+        has_header: bool | None = None, schema: dict[str | int, str] | None = None,
+        null_values: Sequence[str] | dict[str | int, _NullTokens] | None = None, key_map: dict[Hashable, object] | None = None,
     ) -> Recipe: ...
+    @overload
+    def set_binding_source(
+        self, name: str, path: _Path | None = None, *, binding: str | None = None, key: object = None,
+        keys: Sequence[object] | None = None, index: int | None = None,
+        indices: Sequence[int] | slice | Mapping[str, int] | None = None,
+        format: str | None = None, delimiter: str | None = None, encoding: str | None = None,
+        has_header: bool | None = None, schema: dict[_SchemaColumn, str] | None = None,
+        null_values: Sequence[str] | dict[_NullColumn, _NullTokens] | None = None, key_map: dict[Hashable, object] | None = None,
+    ) -> Recipe: ...
+    @overload
     def add_binding(
         self, name: str, path: _Path | None = None, *, binding: str | None = None, key: object = None,
         keys: Sequence[object] | None = None, index: int | None = None,
         indices: Sequence[int] | slice | Mapping[str, int] | None = None,
         format: str | None = None, delimiter: str | None = None, encoding: str | None = None,
-        has_header: bool | None = None, schema: dict[str, str] | None = None,
-        null_values: Sequence[str] | dict[str, Sequence[str]] | None = None, key_map: dict[Hashable, object] | None = None,
+        has_header: bool | None = None, schema: dict[str | int, str] | None = None,
+        null_values: Sequence[str] | dict[str | int, _NullTokens] | None = None, key_map: dict[Hashable, object] | None = None,
+    ) -> Recipe: ...
+    @overload
+    def add_binding(
+        self, name: str, path: _Path | None = None, *, binding: str | None = None, key: object = None,
+        keys: Sequence[object] | None = None, index: int | None = None,
+        indices: Sequence[int] | slice | Mapping[str, int] | None = None,
+        format: str | None = None, delimiter: str | None = None, encoding: str | None = None,
+        has_header: bool | None = None, schema: dict[_SchemaColumn, str] | None = None,
+        null_values: Sequence[str] | dict[_NullColumn, _NullTokens] | None = None, key_map: dict[Hashable, object] | None = None,
     ) -> Recipe: ...
 
 @final

@@ -333,6 +333,9 @@
             "mapping": {
               "$ref": "#/$defs/AlphaMapping"
             },
+            "reference_unit": {
+              "$ref": "#/$defs/ScientificUnit"
+            },
             "upper": {
               "$ref": "#/$defs/DataReference"
             },
@@ -562,6 +565,9 @@
             },
             "mapping": {
               "$ref": "#/$defs/AlphaMapping"
+            },
+            "reference_unit": {
+              "$ref": "#/$defs/ScientificUnit"
             }
           },
           "required": [
@@ -4087,10 +4093,33 @@
                   "$ref": "#/$defs/Vec_String"
                 },
                 {
-                  "additionalProperties": {
-                    "$ref": "#/$defs/Vec_String"
-                  },
-                  "type": "object"
+                  "anyOf": [
+                    {
+                      "additionalProperties": {
+                        "$ref": "#/$defs/Vec_String"
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "source": {
+                            "$ref": "#/$defs/TextColumnSelector"
+                          },
+                          "values": {
+                            "$ref": "#/$defs/Vec_String"
+                          }
+                        },
+                        "required": [
+                          "source",
+                          "values"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  ]
                 }
               ]
             },
@@ -4098,10 +4127,33 @@
               "$ref": "#/$defs/String"
             },
             "schema": {
-              "additionalProperties": {
-                "$ref": "#/$defs/String"
-              },
-              "type": "object"
+              "anyOf": [
+                {
+                  "additionalProperties": {
+                    "$ref": "#/$defs/String"
+                  },
+                  "type": "object"
+                },
+                {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "dtype": {
+                        "$ref": "#/$defs/String"
+                      },
+                      "source": {
+                        "$ref": "#/$defs/TextColumnSelector"
+                      }
+                    },
+                    "required": [
+                      "source",
+                      "dtype"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              ]
             }
           },
           "required": [
@@ -7828,7 +7880,7 @@
               "const": "numeric"
             },
             "unit": {
-              "type": "string"
+              "$ref": "#/$defs/ScientificUnit"
             },
             "values": {
               "$ref": "#/$defs/DataReference"
@@ -8499,6 +8551,9 @@
             },
             "normalization": {
               "$ref": "#/$defs/Normalization"
+            },
+            "reference_unit": {
+              "$ref": "#/$defs/ScientificUnit"
             }
           },
           "required": [
@@ -8529,6 +8584,9 @@
             },
             "normalization": {
               "$ref": "#/$defs/Normalization"
+            },
+            "reference_unit": {
+              "$ref": "#/$defs/ScientificUnit"
             }
           },
           "required": [
@@ -8554,6 +8612,9 @@
             },
             "period": {
               "$ref": "#/$defs/f64"
+            },
+            "reference_unit": {
+              "$ref": "#/$defs/ScientificUnit"
             },
             "start": {
               "$ref": "#/$defs/f64"
@@ -8583,6 +8644,9 @@
             },
             "kind": {
               "const": "binned"
+            },
+            "reference_unit": {
+              "$ref": "#/$defs/ScientificUnit"
             },
             "right_closed": {
               "$ref": "#/$defs/bool"
@@ -13831,7 +13895,45 @@
                                 },
                                 {
                                   "additionalProperties": false,
+                                  "dependentSchemas": {
+                                    "week_anchor": {
+                                      "properties": {
+                                        "kind": {
+                                          "const": "calendar"
+                                        },
+                                        "unit": {
+                                          "const": "week"
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "unit"
+                                      ]
+                                    }
+                                  },
+                                  "if": {
+                                    "anyOf": [
+                                      {
+                                        "required": [
+                                          "ambiguous"
+                                        ]
+                                      },
+                                      {
+                                        "required": [
+                                          "nonexistent"
+                                        ]
+                                      }
+                                    ]
+                                  },
                                   "properties": {
+                                    "ambiguous": {
+                                      "enum": [
+                                        "both",
+                                        "earlier",
+                                        "later",
+                                        "error"
+                                      ]
+                                    },
                                     "elapsed_ns": {
                                       "pattern": "^[1-9][0-9]*$",
                                       "type": "string"
@@ -13925,7 +14027,15 @@
                                       ],
                                       "type": "string"
                                     },
+                                    "nonexistent": {
+                                      "enum": [
+                                        "skip",
+                                        "next_valid",
+                                        "error"
+                                      ]
+                                    },
                                     "step": {
+                                      "maximum": 4294967295,
                                       "minimum": 1,
                                       "type": "integer"
                                     },
@@ -13942,6 +14052,10 @@
                                       ],
                                       "type": "string"
                                     },
+                                    "week_anchor": {
+                                      "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                                      "type": "string"
+                                    },
                                     "zone": {
                                       "oneOf": [
                                         {
@@ -13955,6 +14069,17 @@
                                         }
                                       ]
                                     }
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "kind": {
+                                        "const": "calendar"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "unit"
+                                    ]
                                   },
                                   "type": "object"
                                 }
@@ -17659,7 +17784,45 @@
                 },
                 {
                   "additionalProperties": false,
+                  "dependentSchemas": {
+                    "week_anchor": {
+                      "properties": {
+                        "kind": {
+                          "const": "calendar"
+                        },
+                        "unit": {
+                          "const": "week"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "unit"
+                      ]
+                    }
+                  },
+                  "if": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "ambiguous"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "nonexistent"
+                        ]
+                      }
+                    ]
+                  },
                   "properties": {
+                    "ambiguous": {
+                      "enum": [
+                        "both",
+                        "earlier",
+                        "later",
+                        "error"
+                      ]
+                    },
                     "elapsed_ns": {
                       "pattern": "^[1-9][0-9]*$",
                       "type": "string"
@@ -17753,7 +17916,15 @@
                       ],
                       "type": "string"
                     },
+                    "nonexistent": {
+                      "enum": [
+                        "skip",
+                        "next_valid",
+                        "error"
+                      ]
+                    },
                     "step": {
+                      "maximum": 4294967295,
                       "minimum": 1,
                       "type": "integer"
                     },
@@ -17770,6 +17941,10 @@
                       ],
                       "type": "string"
                     },
+                    "week_anchor": {
+                      "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                      "type": "string"
+                    },
                     "zone": {
                       "oneOf": [
                         {
@@ -17783,6 +17958,17 @@
                         }
                       ]
                     }
+                  },
+                  "then": {
+                    "properties": {
+                      "kind": {
+                        "const": "calendar"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "unit"
+                    ]
                   },
                   "type": "object"
                 }
@@ -19671,7 +19857,7 @@
               "const": "numeric"
             },
             "unit": {
-              "type": "string"
+              "$ref": "#/$defs/ScientificUnit"
             },
             "values": {
               "$ref": "#/$defs/VectorReference"
@@ -23766,7 +23952,45 @@
                   },
                   {
                     "additionalProperties": false,
+                    "dependentSchemas": {
+                      "week_anchor": {
+                        "properties": {
+                          "kind": {
+                            "const": "calendar"
+                          },
+                          "unit": {
+                            "const": "week"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "unit"
+                        ]
+                      }
+                    },
+                    "if": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "ambiguous"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "nonexistent"
+                          ]
+                        }
+                      ]
+                    },
                     "properties": {
+                      "ambiguous": {
+                        "enum": [
+                          "both",
+                          "earlier",
+                          "later",
+                          "error"
+                        ]
+                      },
                       "elapsed_ns": {
                         "pattern": "^[1-9][0-9]*$",
                         "type": "string"
@@ -23860,7 +24084,15 @@
                         ],
                         "type": "string"
                       },
+                      "nonexistent": {
+                        "enum": [
+                          "skip",
+                          "next_valid",
+                          "error"
+                        ]
+                      },
                       "step": {
+                        "maximum": 4294967295,
                         "minimum": 1,
                         "type": "integer"
                       },
@@ -23877,6 +24109,10 @@
                         ],
                         "type": "string"
                       },
+                      "week_anchor": {
+                        "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                        "type": "string"
+                      },
                       "zone": {
                         "oneOf": [
                           {
@@ -23890,6 +24126,17 @@
                           }
                         ]
                       }
+                    },
+                    "then": {
+                      "properties": {
+                        "kind": {
+                          "const": "calendar"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "unit"
+                      ]
                     },
                     "type": "object"
                   }
@@ -24109,6 +24356,9 @@
                         "minItems": 2,
                         "type": "array"
                       },
+                      "domain_unit": {
+                        "$ref": "#/$defs/ScientificUnit"
+                      },
                       "range": {
                         "items": {
                           "$ref": "#/$defs/f64"
@@ -24191,6 +24441,9 @@
                         "maxItems": 2,
                         "minItems": 2,
                         "type": "array"
+                      },
+                      "domain_unit": {
+                        "$ref": "#/$defs/ScientificUnit"
                       },
                       "mode": {
                         "enum": [
@@ -24541,6 +24794,9 @@
                             "minItems": 2,
                             "type": "array"
                           },
+                          "domain_unit": {
+                            "$ref": "#/$defs/ScientificUnit"
+                          },
                           "range": {
                             "items": {
                               "$ref": "#/$defs/f64"
@@ -24618,6 +24874,9 @@
                             "maxItems": 2,
                             "minItems": 2,
                             "type": "array"
+                          },
+                          "domain_unit": {
+                            "$ref": "#/$defs/ScientificUnit"
                           },
                           "mode": {
                             "enum": [
@@ -24917,7 +25176,45 @@
                   },
                   "time_generation": {
                     "additionalProperties": false,
+                    "dependentSchemas": {
+                      "week_anchor": {
+                        "properties": {
+                          "kind": {
+                            "const": "calendar"
+                          },
+                          "unit": {
+                            "const": "week"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "unit"
+                        ]
+                      }
+                    },
+                    "if": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "ambiguous"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "nonexistent"
+                          ]
+                        }
+                      ]
+                    },
                     "properties": {
+                      "ambiguous": {
+                        "enum": [
+                          "both",
+                          "earlier",
+                          "later",
+                          "error"
+                        ]
+                      },
                       "elapsed_ns": {
                         "pattern": "^[1-9][0-9]*$",
                         "type": "string"
@@ -25011,7 +25308,15 @@
                         ],
                         "type": "string"
                       },
+                      "nonexistent": {
+                        "enum": [
+                          "skip",
+                          "next_valid",
+                          "error"
+                        ]
+                      },
                       "step": {
+                        "maximum": 4294967295,
                         "minimum": 1,
                         "type": "integer"
                       },
@@ -25028,6 +25333,10 @@
                         ],
                         "type": "string"
                       },
+                      "week_anchor": {
+                        "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                        "type": "string"
+                      },
                       "zone": {
                         "oneOf": [
                           {
@@ -25041,6 +25350,17 @@
                           }
                         ]
                       }
+                    },
+                    "then": {
+                      "properties": {
+                        "kind": {
+                          "const": "calendar"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "unit"
+                      ]
                     },
                     "type": "object"
                   },
@@ -25603,6 +25923,9 @@
                             "minItems": 2,
                             "type": "array"
                           },
+                          "domain_unit": {
+                            "$ref": "#/$defs/ScientificUnit"
+                          },
                           "range": {
                             "items": {
                               "$ref": "#/$defs/f64"
@@ -25648,6 +25971,9 @@
                             "maxItems": 2,
                             "minItems": 2,
                             "type": "array"
+                          },
+                          "domain_unit": {
+                            "$ref": "#/$defs/ScientificUnit"
                           },
                           "mode": {
                             "enum": [
@@ -30887,6 +31213,7 @@
                         "line_alpha_label_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
+                        "matrix_units",
                         "significance_layout",
                         "significance_mark_style",
                         "interaction_styles",
@@ -31134,7 +31461,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -31228,7 +31593,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -31245,6 +31618,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -31258,6 +31635,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -31567,7 +31955,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -31661,7 +32087,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -31678,6 +32112,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -31691,6 +32129,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -32090,6 +32539,7 @@
                         "cell_value_format",
                         "point_alpha_label_format",
                         "matrix_tick_formats",
+                        "matrix_units",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "significance_layout",
@@ -32338,7 +32788,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -32432,7 +32920,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -32449,6 +32945,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -32462,6 +32962,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -32771,7 +33282,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -32865,7 +33414,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -32882,6 +33439,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -32895,6 +33456,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -33199,6 +33771,7 @@
                         "cell_value_format",
                         "point_alpha_label_format",
                         "matrix_tick_formats",
+                        "matrix_units",
                         "continuous_color_scale",
                         "significance_layout",
                         "significance_mark_style",
@@ -33447,7 +34020,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -33541,7 +34152,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -33558,6 +34177,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -33571,6 +34194,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -33880,7 +34514,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -33974,7 +34646,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -33991,6 +34671,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -34004,6 +34688,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -34217,6 +34912,7 @@
                         "cell_value_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
+                        "matrix_units",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "significance_layout",
@@ -34466,7 +35162,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -34560,7 +35294,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -34577,6 +35319,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -34590,6 +35336,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -34899,7 +35656,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -34993,7 +35788,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -35010,6 +35813,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -35023,6 +35830,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -35235,6 +36053,7 @@
                         "cell_value_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
+                        "matrix_units",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "significance_layout",
@@ -35483,7 +36302,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -35577,7 +36434,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -35594,6 +36459,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -35607,6 +36476,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -35844,6 +36724,7 @@
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
+                        "matrix_units",
                         "continuous_color_scale",
                         "significance_layout",
                         "significance_mark_style",
@@ -36089,7 +36970,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -36183,7 +37102,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -36200,6 +37127,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -36213,6 +37144,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -36522,7 +37464,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -36616,7 +37596,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -36633,6 +37621,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -36646,6 +37638,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -37046,6 +38049,7 @@
                         "cell_value_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
+                        "matrix_units",
                         "continuous_color_scale",
                         "significance_layout",
                         "significance_mark_style",
@@ -37297,7 +38301,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -37391,7 +38433,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -37408,6 +38458,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -37421,6 +38475,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -37730,7 +38795,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -37824,7 +38927,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -37841,6 +38952,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -37854,6 +38969,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -38156,6 +39282,7 @@
                         "cell_value_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
+                        "matrix_units",
                         "continuous_color_scale",
                         "significance_layout",
                         "significance_mark_style",
@@ -38404,7 +39531,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -38498,7 +39663,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -38515,6 +39688,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -38528,6 +39705,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -38837,7 +40025,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -38931,7 +40157,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -38948,6 +40182,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -38961,6 +40199,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -39261,6 +40510,7 @@
                         "cell_value_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
+                        "matrix_units",
                         "continuous_color_scale",
                         "significance_layout",
                         "significance_mark_style",
@@ -39518,7 +40768,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -39612,7 +40900,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -39629,6 +40925,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -39642,6 +40942,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -39881,6 +41192,7 @@
                         "cell_value_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
+                        "matrix_units",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "significance_layout",
@@ -40127,7 +41439,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -40221,7 +41571,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -40238,6 +41596,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -40251,6 +41613,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -40520,6 +41893,7 @@
                         "cell_value_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
+                        "matrix_units",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "significance_layout",
@@ -40768,7 +42142,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -40862,7 +42274,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -40879,6 +42299,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -40892,6 +42316,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -41137,6 +42572,7 @@
                         "cell_value_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
+                        "matrix_units",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "significance_layout",
@@ -41386,7 +42822,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -41480,7 +42954,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -41497,6 +42979,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -41510,6 +42996,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -41751,6 +43248,7 @@
                         "point_alpha_label_format",
                         "line_alpha_label_format",
                         "matrix_tick_formats",
+                        "matrix_units",
                         "categorical_color_scale",
                         "significance_layout",
                         "significance_mark_style",
@@ -41963,6 +43461,7 @@
                         "cell_value_format",
                         "point_alpha_label_format",
                         "matrix_tick_formats",
+                        "matrix_units",
                         "continuous_color_scale",
                         "interaction_styles",
                         "histogram_composite",
@@ -42217,7 +43716,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -42311,7 +43848,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -42328,6 +43873,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -42341,6 +43890,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -42653,6 +44213,7 @@
                         "cell_value_format",
                         "point_alpha_label_format",
                         "matrix_tick_formats",
+                        "matrix_units",
                         "continuous_color_scale",
                         "interaction_styles",
                         "histogram_composite",
@@ -42897,7 +44458,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -42991,7 +44590,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -43008,6 +44615,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -43021,6 +44632,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -43348,6 +44970,7 @@
                         "point_alpha_label_format",
                         "line_alpha_label_format",
                         "matrix_tick_formats",
+                        "matrix_units",
                         "continuous_color_scale",
                         "interaction_styles",
                         "histogram_composite",
@@ -43604,7 +45227,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -43698,7 +45359,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -43715,6 +45384,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -43728,6 +45401,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -43948,6 +45632,7 @@
                         "point_alpha_label_format",
                         "line_alpha_label_format",
                         "matrix_tick_formats",
+                        "matrix_units",
                         "continuous_color_scale",
                         "interaction_styles",
                         "histogram_composite",
@@ -44194,7 +45879,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -44288,7 +46011,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -44305,6 +46036,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -44318,6 +46053,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -44545,6 +46291,7 @@
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
+                        "matrix_units",
                         "continuous_color_scale",
                         "interaction_styles",
                         "histogram_composite",
@@ -44799,7 +46546,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -44893,7 +46678,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -44910,6 +46703,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -44923,6 +46720,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -45194,6 +47002,7 @@
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
+                        "matrix_units",
                         "continuous_color_scale",
                         "interaction_styles",
                         "histogram_composite",
@@ -45448,7 +47257,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -45542,7 +47389,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -45559,6 +47414,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -45572,6 +47431,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -45843,6 +47713,7 @@
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
+                        "matrix_units",
                         "continuous_color_scale",
                         "interaction_styles",
                         "histogram_composite",
@@ -46097,7 +47968,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -46191,7 +48100,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -46208,6 +48125,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -46221,6 +48142,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -46673,6 +48605,7 @@
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
+                        "matrix_units",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "significance_layout",
@@ -46921,7 +48854,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -47015,7 +48986,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -47032,6 +49011,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -47045,6 +49028,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -47354,7 +49348,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -47448,7 +49480,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -47465,6 +49505,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -47478,6 +49522,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -47695,6 +49750,7 @@
                         "cell_value_format",
                         "line_alpha_label_format",
                         "matrix_tick_formats",
+                        "matrix_units",
                         "continuous_color_scale",
                         "significance_layout",
                         "significance_mark_style",
@@ -47944,7 +50000,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -48038,7 +50132,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -48055,6 +50157,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -48068,6 +50174,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -48377,7 +50494,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -48471,7 +50626,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -48488,6 +50651,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -48501,6 +50668,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -48927,6 +51105,7 @@
                         "line_alpha_label_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
+                        "matrix_units",
                         "categorical_color_scale",
                         "significance_layout",
                         "significance_mark_style",
@@ -49176,7 +51355,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -49270,7 +51487,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -49287,6 +51512,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -49300,6 +51529,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -49551,6 +51791,7 @@
                         "point_alpha_label_format",
                         "line_alpha_label_format",
                         "matrix_tick_formats",
+                        "matrix_units",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "significance_layout",
@@ -49801,7 +52042,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -49895,7 +52174,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -49912,6 +52199,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -49925,6 +52216,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -50145,6 +52447,7 @@
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
+                        "matrix_units",
                         "significance_layout",
                         "significance_mark_style",
                         "interaction_styles",
@@ -50394,7 +52697,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -50488,7 +52829,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -50505,6 +52854,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -50518,6 +52871,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -50830,7 +53194,45 @@
                         },
                         "time_generation": {
                           "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
                           "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
                             "elapsed_ns": {
                               "pattern": "^[1-9][0-9]*$",
                               "type": "string"
@@ -50924,7 +53326,15 @@
                               ],
                               "type": "string"
                             },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
                             "step": {
+                              "maximum": 4294967295,
                               "minimum": 1,
                               "type": "integer"
                             },
@@ -50941,6 +53351,10 @@
                               ],
                               "type": "string"
                             },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
                             "zone": {
                               "oneOf": [
                                 {
@@ -50954,6 +53368,17 @@
                                 }
                               ]
                             }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
                           },
                           "type": "object"
                         },
@@ -51178,6 +53603,7 @@
                         "line_alpha_label_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
+                        "matrix_units",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "significance_layout",
@@ -51196,6 +53622,7 @@
                         "significance",
                         "element_overrides",
                         "scale_groups",
+                        "scale_targets",
                         "added_layers",
                         "layer_draw_order",
                         "primary_present",
@@ -51752,6 +54179,9 @@
                             "minItems": 2,
                             "type": "array"
                           },
+                          "domain_unit": {
+                            "$ref": "#/$defs/ScientificUnit"
+                          },
                           "range": {
                             "items": {
                               "$ref": "#/$defs/f64"
@@ -51797,6 +54227,9 @@
                             "maxItems": 2,
                             "minItems": 2,
                             "type": "array"
+                          },
+                          "domain_unit": {
+                            "$ref": "#/$defs/ScientificUnit"
                           },
                           "mode": {
                             "enum": [
@@ -52302,7 +54735,45 @@
                 },
                 "time_generation": {
                   "additionalProperties": false,
+                  "dependentSchemas": {
+                    "week_anchor": {
+                      "properties": {
+                        "kind": {
+                          "const": "calendar"
+                        },
+                        "unit": {
+                          "const": "week"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "unit"
+                      ]
+                    }
+                  },
+                  "if": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "ambiguous"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "nonexistent"
+                        ]
+                      }
+                    ]
+                  },
                   "properties": {
+                    "ambiguous": {
+                      "enum": [
+                        "both",
+                        "earlier",
+                        "later",
+                        "error"
+                      ]
+                    },
                     "elapsed_ns": {
                       "pattern": "^[1-9][0-9]*$",
                       "type": "string"
@@ -52396,7 +54867,15 @@
                       ],
                       "type": "string"
                     },
+                    "nonexistent": {
+                      "enum": [
+                        "skip",
+                        "next_valid",
+                        "error"
+                      ]
+                    },
                     "step": {
+                      "maximum": 4294967295,
                       "minimum": 1,
                       "type": "integer"
                     },
@@ -52413,6 +54892,10 @@
                       ],
                       "type": "string"
                     },
+                    "week_anchor": {
+                      "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                      "type": "string"
+                    },
                     "zone": {
                       "oneOf": [
                         {
@@ -52426,6 +54909,17 @@
                         }
                       ]
                     }
+                  },
+                  "then": {
+                    "properties": {
+                      "kind": {
+                        "const": "calendar"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "unit"
+                    ]
                   },
                   "type": "object"
                 },
@@ -52738,7 +55232,45 @@
                 },
                 "time_generation": {
                   "additionalProperties": false,
+                  "dependentSchemas": {
+                    "week_anchor": {
+                      "properties": {
+                        "kind": {
+                          "const": "calendar"
+                        },
+                        "unit": {
+                          "const": "week"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "unit"
+                      ]
+                    }
+                  },
+                  "if": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "ambiguous"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "nonexistent"
+                        ]
+                      }
+                    ]
+                  },
                   "properties": {
+                    "ambiguous": {
+                      "enum": [
+                        "both",
+                        "earlier",
+                        "later",
+                        "error"
+                      ]
+                    },
                     "elapsed_ns": {
                       "pattern": "^[1-9][0-9]*$",
                       "type": "string"
@@ -52832,7 +55364,15 @@
                       ],
                       "type": "string"
                     },
+                    "nonexistent": {
+                      "enum": [
+                        "skip",
+                        "next_valid",
+                        "error"
+                      ]
+                    },
                     "step": {
+                      "maximum": 4294967295,
                       "minimum": 1,
                       "type": "integer"
                     },
@@ -52849,6 +55389,10 @@
                       ],
                       "type": "string"
                     },
+                    "week_anchor": {
+                      "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                      "type": "string"
+                    },
                     "zone": {
                       "oneOf": [
                         {
@@ -52862,6 +55406,17 @@
                         }
                       ]
                     }
+                  },
+                  "then": {
+                    "properties": {
+                      "kind": {
+                        "const": "calendar"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "unit"
+                    ]
                   },
                   "type": "object"
                 },
@@ -54974,7 +57529,45 @@
                       },
                       {
                         "additionalProperties": false,
+                        "dependentSchemas": {
+                          "week_anchor": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              },
+                              "unit": {
+                                "const": "week"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
+                          }
+                        },
+                        "if": {
+                          "anyOf": [
+                            {
+                              "required": [
+                                "ambiguous"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "nonexistent"
+                              ]
+                            }
+                          ]
+                        },
                         "properties": {
+                          "ambiguous": {
+                            "enum": [
+                              "both",
+                              "earlier",
+                              "later",
+                              "error"
+                            ]
+                          },
                           "elapsed_ns": {
                             "pattern": "^[1-9][0-9]*$",
                             "type": "string"
@@ -55068,7 +57661,15 @@
                             ],
                             "type": "string"
                           },
+                          "nonexistent": {
+                            "enum": [
+                              "skip",
+                              "next_valid",
+                              "error"
+                            ]
+                          },
                           "step": {
+                            "maximum": 4294967295,
                             "minimum": 1,
                             "type": "integer"
                           },
@@ -55085,6 +57686,10 @@
                             ],
                             "type": "string"
                           },
+                          "week_anchor": {
+                            "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                            "type": "string"
+                          },
                           "zone": {
                             "oneOf": [
                               {
@@ -55098,6 +57703,17 @@
                               }
                             ]
                           }
+                        },
+                        "then": {
+                          "properties": {
+                            "kind": {
+                              "const": "calendar"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "unit"
+                          ]
                         },
                         "type": "object"
                       }
@@ -55532,6 +58148,9 @@
                       "minItems": 2,
                       "type": "array"
                     },
+                    "domain_unit": {
+                      "$ref": "#/$defs/ScientificUnit"
+                    },
                     "range": {
                       "items": {
                         "$ref": "#/$defs/f64"
@@ -55824,7 +58443,45 @@
                       },
                       {
                         "additionalProperties": false,
+                        "dependentSchemas": {
+                          "week_anchor": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              },
+                              "unit": {
+                                "const": "week"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
+                          }
+                        },
+                        "if": {
+                          "anyOf": [
+                            {
+                              "required": [
+                                "ambiguous"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "nonexistent"
+                              ]
+                            }
+                          ]
+                        },
                         "properties": {
+                          "ambiguous": {
+                            "enum": [
+                              "both",
+                              "earlier",
+                              "later",
+                              "error"
+                            ]
+                          },
                           "elapsed_ns": {
                             "pattern": "^[1-9][0-9]*$",
                             "type": "string"
@@ -55918,7 +58575,15 @@
                             ],
                             "type": "string"
                           },
+                          "nonexistent": {
+                            "enum": [
+                              "skip",
+                              "next_valid",
+                              "error"
+                            ]
+                          },
                           "step": {
+                            "maximum": 4294967295,
                             "minimum": 1,
                             "type": "integer"
                           },
@@ -55935,6 +58600,10 @@
                             ],
                             "type": "string"
                           },
+                          "week_anchor": {
+                            "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                            "type": "string"
+                          },
                           "zone": {
                             "oneOf": [
                               {
@@ -55948,6 +58617,17 @@
                               }
                             ]
                           }
+                        },
+                        "then": {
+                          "properties": {
+                            "kind": {
+                              "const": "calendar"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "unit"
+                          ]
                         },
                         "type": "object"
                       }
@@ -56567,6 +59247,27 @@
           },
           "type": "array"
         },
+        "matrix_units": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "source_unit": {
+                "$ref": "#/$defs/ScientificUnit"
+              },
+              "target_unit": {
+                "$ref": "#/$defs/UnitTarget"
+              },
+              "variable": {
+                "$ref": "#/$defs/RawKey"
+              }
+            },
+            "required": [
+              "variable"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "panel_text_annotations": {
           "$ref": "#/$defs/Vec_PlotTextAnnotation"
         },
@@ -56658,6 +59359,9 @@
                       "minItems": 2,
                       "type": "array"
                     },
+                    "domain_unit": {
+                      "$ref": "#/$defs/ScientificUnit"
+                    },
                     "mode": {
                       "enum": [
                         "area",
@@ -56746,6 +59450,25 @@
             },
             "required": [
               "members"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "scale_targets": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "scale": {
+                "$ref": "#/$defs/ScaleRef"
+              },
+              "target": {
+                "$ref": "#/$defs/UnitTarget"
+              }
+            },
+            "required": [
+              "scale",
+              "target"
             ],
             "type": "object"
           },
@@ -56992,7 +59715,45 @@
               },
               "time_generation": {
                 "additionalProperties": false,
+                "dependentSchemas": {
+                  "week_anchor": {
+                    "properties": {
+                      "kind": {
+                        "const": "calendar"
+                      },
+                      "unit": {
+                        "const": "week"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "unit"
+                    ]
+                  }
+                },
+                "if": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "ambiguous"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "nonexistent"
+                      ]
+                    }
+                  ]
+                },
                 "properties": {
+                  "ambiguous": {
+                    "enum": [
+                      "both",
+                      "earlier",
+                      "later",
+                      "error"
+                    ]
+                  },
                   "elapsed_ns": {
                     "pattern": "^[1-9][0-9]*$",
                     "type": "string"
@@ -57086,7 +59847,15 @@
                     ],
                     "type": "string"
                   },
+                  "nonexistent": {
+                    "enum": [
+                      "skip",
+                      "next_valid",
+                      "error"
+                    ]
+                  },
                   "step": {
+                    "maximum": 4294967295,
                     "minimum": 1,
                     "type": "integer"
                   },
@@ -57103,6 +59872,10 @@
                     ],
                     "type": "string"
                   },
+                  "week_anchor": {
+                    "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                    "type": "string"
+                  },
                   "zone": {
                     "oneOf": [
                       {
@@ -57116,6 +59889,17 @@
                       }
                     ]
                   }
+                },
+                "then": {
+                  "properties": {
+                    "kind": {
+                      "const": "calendar"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "unit"
+                  ]
                 },
                 "type": "object"
               },
@@ -57358,6 +60142,24 @@
                     ]
                   },
                   "type": "array"
+                },
+                "reference": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/ScientificUnit"
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "minItems": 1
+                        }
+                      ],
+                      "items": {
+                        "$ref": "#/$defs/ScientificUnit"
+                      },
+                      "type": "array"
+                    }
+                  ]
                 },
                 "unit": {
                   "$ref": "#/$defs/String"
@@ -61725,16 +64527,54 @@
           "$ref": "#/$defs/LinePathStyle"
         },
         "line_width": {
-          "additionalProperties": false,
-          "properties": {
-            "fixed": {
-              "type": "number"
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "fixed": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "fixed"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "scale": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "domain": {
+                      "items": {
+                        "$ref": "#/$defs/f64"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    },
+                    "domain_unit": {
+                      "$ref": "#/$defs/ScientificUnit"
+                    },
+                    "range": {
+                      "items": {
+                        "$ref": "#/$defs/f64"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "required": [
+                "scale"
+              ],
+              "type": "object"
             }
-          },
-          "required": [
-            "fixed"
-          ],
-          "type": "object"
+          ]
         },
         "line_width_label": {
           "$ref": "#/$defs/ProseStyle"
@@ -61871,16 +64711,60 @@
           "$ref": "#/$defs/PointShape"
         },
         "point_size": {
-          "additionalProperties": false,
-          "properties": {
-            "fixed": {
-              "type": "number"
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "fixed": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "fixed"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "scale": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "domain": {
+                      "items": {
+                        "$ref": "#/$defs/f64"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    },
+                    "domain_unit": {
+                      "$ref": "#/$defs/ScientificUnit"
+                    },
+                    "mode": {
+                      "enum": [
+                        "area",
+                        "radius"
+                      ]
+                    },
+                    "range": {
+                      "items": {
+                        "$ref": "#/$defs/f64"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "required": [
+                "scale"
+              ],
+              "type": "object"
             }
-          },
-          "required": [
-            "fixed"
-          ],
-          "type": "object"
+          ]
         },
         "point_size_label": {
           "$ref": "#/$defs/ProseStyle"
@@ -66198,16 +69082,54 @@
           "$ref": "#/$defs/LinePathStyle"
         },
         "line_width": {
-          "additionalProperties": false,
-          "properties": {
-            "fixed": {
-              "type": "number"
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "fixed": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "fixed"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "scale": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "domain": {
+                      "items": {
+                        "$ref": "#/$defs/f64"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    },
+                    "domain_unit": {
+                      "$ref": "#/$defs/ScientificUnit"
+                    },
+                    "range": {
+                      "items": {
+                        "$ref": "#/$defs/f64"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "required": [
+                "scale"
+              ],
+              "type": "object"
             }
-          },
-          "required": [
-            "fixed"
-          ],
-          "type": "object"
+          ]
         },
         "line_width_label": {
           "$ref": "#/$defs/ProseStyle"
@@ -66344,16 +69266,60 @@
           "$ref": "#/$defs/PointShape"
         },
         "point_size": {
-          "additionalProperties": false,
-          "properties": {
-            "fixed": {
-              "type": "number"
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "fixed": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "fixed"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "scale": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "domain": {
+                      "items": {
+                        "$ref": "#/$defs/f64"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    },
+                    "domain_unit": {
+                      "$ref": "#/$defs/ScientificUnit"
+                    },
+                    "mode": {
+                      "enum": [
+                        "area",
+                        "radius"
+                      ]
+                    },
+                    "range": {
+                      "items": {
+                        "$ref": "#/$defs/f64"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "required": [
+                "scale"
+              ],
+              "type": "object"
             }
-          },
-          "required": [
-            "fixed"
-          ],
-          "type": "object"
+          ]
         },
         "point_size_label": {
           "$ref": "#/$defs/ProseStyle"
@@ -70157,6 +73123,9 @@
                       "minItems": 2,
                       "type": "array"
                     },
+                    "domain_unit": {
+                      "$ref": "#/$defs/ScientificUnit"
+                    },
                     "range": {
                       "items": {
                         "$ref": "#/$defs/f64"
@@ -70202,6 +73171,9 @@
                       "maxItems": 2,
                       "minItems": 2,
                       "type": "array"
+                    },
+                    "domain_unit": {
+                      "$ref": "#/$defs/ScientificUnit"
                     },
                     "mode": {
                       "enum": [
@@ -71119,6 +74091,42 @@
       },
       "required": [],
       "type": "object"
+    },
+    "TextColumnSelector": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/String"
+        },
+        {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "oneOf": [
+                {
+                  "required": [
+                    "key"
+                  ]
+                },
+                {
+                  "required": [
+                    "index"
+                  ]
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "index": {
+              "$ref": "#/$defs/isize"
+            },
+            "key": {
+              "$ref": "#/$defs/String"
+            }
+          },
+          "required": [],
+          "type": "object"
+        }
+      ]
     },
     "TextContent": {
       "anyOf": [
@@ -72810,7 +75818,45 @@
           }
         }
       ],
+      "dependentSchemas": {
+        "week_anchor": {
+          "properties": {
+            "kind": {
+              "const": "calendar"
+            },
+            "unit": {
+              "const": "week"
+            }
+          },
+          "required": [
+            "kind",
+            "unit"
+          ]
+        }
+      },
+      "if": {
+        "anyOf": [
+          {
+            "required": [
+              "ambiguous"
+            ]
+          },
+          {
+            "required": [
+              "nonexistent"
+            ]
+          }
+        ]
+      },
       "properties": {
+        "ambiguous": {
+          "enum": [
+            "both",
+            "earlier",
+            "later",
+            "error"
+          ]
+        },
         "elapsed_ns": {
           "pattern": "^[1-9][0-9]*$",
           "type": "string"
@@ -72904,7 +75950,15 @@
           ],
           "type": "string"
         },
+        "nonexistent": {
+          "enum": [
+            "skip",
+            "next_valid",
+            "error"
+          ]
+        },
         "step": {
+          "maximum": 4294967295,
           "minimum": 1,
           "type": "integer"
         },
@@ -72921,6 +75975,10 @@
           ],
           "type": "string"
         },
+        "week_anchor": {
+          "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+          "type": "string"
+        },
         "zone": {
           "oneOf": [
             {
@@ -72934,6 +75992,17 @@
             }
           ]
         }
+      },
+      "then": {
+        "properties": {
+          "kind": {
+            "const": "calendar"
+          }
+        },
+        "required": [
+          "kind",
+          "unit"
+        ]
       },
       "type": "object"
     },
@@ -74217,10 +77286,33 @@
                       "$ref": "#/$defs/Vec_String"
                     },
                     {
-                      "additionalProperties": {
-                        "$ref": "#/$defs/Vec_String"
-                      },
-                      "type": "object"
+                      "anyOf": [
+                        {
+                          "additionalProperties": {
+                            "$ref": "#/$defs/Vec_String"
+                          },
+                          "type": "object"
+                        },
+                        {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "source": {
+                                "$ref": "#/$defs/TextColumnSelector"
+                              },
+                              "values": {
+                                "$ref": "#/$defs/Vec_String"
+                              }
+                            },
+                            "required": [
+                              "source",
+                              "values"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      ]
                     }
                   ]
                 },
@@ -74228,10 +77320,33 @@
                   "$ref": "#/$defs/String"
                 },
                 "schema": {
-                  "additionalProperties": {
-                    "$ref": "#/$defs/String"
-                  },
-                  "type": "object"
+                  "anyOf": [
+                    {
+                      "additionalProperties": {
+                        "$ref": "#/$defs/String"
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "dtype": {
+                            "$ref": "#/$defs/String"
+                          },
+                          "source": {
+                            "$ref": "#/$defs/TextColumnSelector"
+                          }
+                        },
+                        "required": [
+                          "source",
+                          "dtype"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  ]
                 }
               },
               "required": [

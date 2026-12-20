@@ -691,6 +691,11 @@ def guide_panel_contract(guide: GuideHit) -> None:
 def owner_contract(destination: str) -> None:
     from lichtung_plot.recipe import Recipe
     plot = scatter(x=[0.0, 1.0], y=[1.0, 2.0])
+    recipe = plot.get_recipe()
+    headers = {"sample": "string"}
+    assert_type(recipe.add_binding("data", destination, schema=headers, null_values={-1: ["NA"]}), Recipe)
+    assert_type(recipe.set_binding_source("data", destination, schema={0: "u8", "0": "f64"},
+                                          null_values={"0": [], -1: ["NA"]}), Recipe)
     assert_type(plot, Scatter)
     assert_type(plot.title("Results").copy(), Scatter)
 

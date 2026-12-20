@@ -7,6 +7,7 @@ pub(crate) mod boxes;
 pub(crate) mod capture;
 pub(crate) mod codec;
 pub(crate) mod collection;
+mod columns;
 mod composition;
 pub(crate) mod declaration;
 mod definitions;

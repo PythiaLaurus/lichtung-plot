@@ -17,6 +17,7 @@ use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{
     codec::{field, invalid, Codec, Encode},
+    columns::ColumnOption,
     keys::{selector_record, selector_shape, single_selector_schema, SELECTOR_FIELDS},
 };
 
@@ -44,7 +45,7 @@ pub(super) struct FileSource {
     pub(super) delimiter: Option<String>,
     pub(super) encoding: Option<String>,
     pub(super) has_header: Option<bool>,
-    pub(super) schema: Vec<(String, String)>,
+    pub(super) schema: Vec<(BindingSelector, String)>,
     pub(super) column_units: Vec<(BindingSelector, FileUnit)>,
     pub(super) null_values: NullValues,
     pub(super) key_map: Vec<(RawKey, BindingSelector)>,
@@ -55,7 +56,7 @@ pub(super) enum NullValues {
     #[default]
     None,
     All(Vec<String>),
-    Fields(Vec<(String, Vec<String>)>),
+    Fields(Vec<(BindingSelector, Vec<String>)>),
 }
 
 // Retain the exact portable declaration. Unknown expressions on unused
@@ -153,8 +154,9 @@ impl BindingSource {
         self
     }
 
-    /// Set text-field logical type declarations without replacing the raw tokens.
-    pub fn schema<K: Into<String>, V: Into<String>>(
+    /// Declare CSV/TSV types by unique original header or signed column position.
+    /// Negative indices count from the end, before `key_map` is applied.
+    pub fn schema<K: Into<BindingSelector>, V: Into<String>>(
         mut self,
         entries: impl IntoIterator<Item = (K, V)>,
     ) -> Self {
@@ -191,8 +193,13 @@ impl BindingSource {
         self
     }
 
-    /// Set missing text tokens for specific original file fields.
-    pub fn field_null_values<K: Into<String>, S: Into<String>, V: IntoIterator<Item = S>>(
+    /// Set CSV/TSV missing tokens by unique original header or signed position.
+    /// Each physical column can occur once in this mapping, before `key_map`.
+    pub fn field_null_values<
+        K: Into<BindingSelector>,
+        S: Into<String>,
+        V: IntoIterator<Item = S>,
+    >(
         mut self,
         entries: impl IntoIterator<Item = (K, V)>,
     ) -> Self {
@@ -270,14 +277,14 @@ impl BindingSource {
                 return Err(invalid("key_map entries select one actual key or position"));
             }
         }
-        let mut names = HashSet::new();
-        if file.schema.iter().any(|(name, _)| !names.insert(name)) {
-            return Err(invalid("duplicate text schema field"));
+        let mut seen = HashSet::new();
+        for (selector, _) in &file.schema {
+            ColumnOption::Dtype.check(&mut seen, selector)?;
         }
         if let NullValues::Fields(fields) = &file.null_values {
-            names.clear();
-            if fields.iter().any(|(name, _)| !names.insert(name)) {
-                return Err(invalid("duplicate null_values field"));
+            seen.clear();
+            for (selector, _) in fields {
+                ColumnOption::Nulls.check(&mut seen, selector)?;
             }
         }
         Ok(())
@@ -368,24 +375,27 @@ macro_rules! path_inputs {
 }
 path_inputs!(&str, String, &String, &Path, PathBuf, &PathBuf);
 
-fn encode_map<T: Encode>(entries: &[(String, T)]) -> Value {
-    let mut record = InlineTable::new();
-    for (key, value) in entries {
-        record.insert(key, value.encode());
-    }
-    record.into()
-}
-fn decode_map<T: Codec>(item: Option<&Item>) -> Result<Vec<(String, T)>> {
-    let Some(item) = item else {
-        return Ok(Vec::new());
-    };
-    let fields = item
-        .as_table_like()
-        .ok_or_else(|| invalid("expected a field mapping"))?;
-    fields
+fn encode_fields<T: Encode>(option: ColumnOption, entries: &[(BindingSelector, T)]) -> Value {
+    // Preserve the header shorthand, including an empty field map: an empty
+    // null_values array is the global token list.
+    if entries
         .iter()
-        .map(|(name, value)| T::decode(value, None).map(|value| (name.to_owned(), value)))
-        .collect()
+        .all(|(s, _)| matches!(s, BindingSelector::Key(RawKey::String(_))))
+    {
+        let mut record = InlineTable::new();
+        for (selector, value) in entries {
+            if let BindingSelector::Key(RawKey::String(name)) = selector {
+                record.insert(name, value.encode());
+            }
+        }
+        return record.into();
+    }
+    Value::Array(
+        entries
+            .iter()
+            .map(|(selector, value)| option.record(selector, value.encode()))
+            .collect(),
+    )
 }
 
 fn decode_key_map(item: Option<&Item>) -> Result<Vec<(RawKey, BindingSelector)>> {
@@ -423,13 +433,11 @@ const FILE_SOURCE_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Option<String>>("delimiter"),
     grammar::optional::<Option<String>>("encoding"),
     grammar::optional::<bool>("has_header"),
-    grammar::custom("schema", false, |ctx| {
-        grammar::dictionary(ctx.reference::<String>())
-    }),
+    grammar::custom("schema", false, |ctx| ColumnOption::Dtype.schema(ctx)),
     grammar::custom("null_values", false, |ctx| {
         grammar::any_of([
             ctx.reference::<Vec<String>>(),
-            grammar::dictionary(ctx.reference::<Vec<String>>()),
+            ColumnOption::Nulls.schema(ctx),
         ])
     }),
     grammar::custom("column_units", false, super::measurements::column_schema),
@@ -472,7 +480,7 @@ impl Encode for BindingSource {
                     fields.insert("has_header", header.encode());
                 }
                 if !file.schema.is_empty() {
-                    fields.insert("schema", encode_map(&file.schema));
+                    fields.insert("schema", encode_fields(ColumnOption::Dtype, &file.schema));
                 }
                 match &file.null_values {
                     NullValues::None => {}
@@ -480,7 +488,10 @@ impl Encode for BindingSource {
                         fields.insert("null_values", values.encode());
                     }
                     NullValues::Fields(fields_values) => {
-                        fields.insert("null_values", encode_map(fields_values));
+                        fields.insert(
+                            "null_values",
+                            encode_fields(ColumnOption::Nulls, fields_values),
+                        );
                     }
                 }
                 if !file.column_units.is_empty() {
@@ -488,7 +499,7 @@ impl Encode for BindingSource {
                         .column_units
                         .iter()
                         .map(|(selector, unit)| {
-                            super::measurements::column_record(selector, (*unit.0).clone())
+                            ColumnOption::Unit.record(selector, (*unit.0).clone())
                         })
                         .collect::<toml_edit::Array>();
                     fields.insert("column_units", values.into());
@@ -542,10 +553,16 @@ impl Codec for BindingSource {
             let fields = grammar::record_fields(item, FILE_SOURCE_FIELDS)?;
             let null_values = match fields.get("null_values") {
                 None => NullValues::None,
-                Some(value) if value.is_array() => {
+                Some(value)
+                    if value
+                        .as_array()
+                        .is_some_and(|a| a.iter().all(Value::is_str)) =>
+                {
                     NullValues::All(Vec::<String>::decode(value, None)?)
                 }
-                Some(value) => NullValues::Fields(decode_map(Some(value))?),
+                Some(value) => NullValues::Fields(
+                    ColumnOption::Nulls.read(value, |v| Vec::<String>::decode(v, None))?,
+                ),
             };
             Source::File(FileSource {
                 path: PathBuf::from(field::<String>(fields, "path", None)?),
@@ -556,13 +573,15 @@ impl Codec for BindingSource {
                     .get("has_header")
                     .map(|value| bool::decode(value, None))
                     .transpose()?,
-                schema: decode_map(fields.get("schema"))?,
+                schema: fields
+                    .get("schema")
+                    .map(|item| ColumnOption::Dtype.read(item, |v| String::decode(v, None)))
+                    .transpose()?
+                    .unwrap_or_default(),
                 column_units: fields
                     .get("column_units")
                     .map(|item| {
-                        super::measurements::read_columns(item, |unit| {
-                            Ok(FileUnit(item_value(unit)?.into()))
-                        })
+                        ColumnOption::Unit.read(item, |unit| Ok(FileUnit(item_value(unit)?.into())))
                     })
                     .transpose()?
                     .unwrap_or_default(),

@@ -141,6 +141,55 @@ caption={layout={}}
 ''', True, True, True),
         ("mixed-run-size", NAMED + LINE + 'title={runs=[{plain="x",style={font_size=10,relative_size=1}}]}\n',
          False, False, False),
+        ("text-fields-headerless", '''
+[bindings.data]
+path = "raw.tsv"
+has_header = false
+key_map = {day={index=0},rain={index=-1}}
+[[bindings.data.schema]]
+source = {index=-1}
+dtype = "f64"
+[[bindings.data.null_values]]
+source = {index=1}
+values = ["NA"]
+''' + LINE, True, True, True),
+        ("text-fields-mixed", NAMED + '''
+schema = [{source="day",dtype="i8"}, {source={index=-3},dtype="f64"}]
+null_values = [{source={key="day"},values=[]}, {source={index=1},values=["NA"]}]
+column_units = [{source={index=1},unit="mm"}]
+key_map = {rain={index=-3}}
+''' + LINE, True, True, True),
+        ("text-fields-empty", NAMED + 'schema=[]\nnull_values=[]\nkey_map={rain="rain_mm"}\n'
+         + LINE, True, True, True),
+        ("text-fields-empty-map", NAMED + 'schema={}\nnull_values={}\nkey_map={rain="rain_mm"}\n'
+         + LINE, True, True, True),
+        ("text-fields-overlap", NAMED + '''
+schema=[{source="day",dtype="i32"},{source={index=-4},dtype="i32"}]
+key_map={rain="rain_mm"}
+''' + LINE, True, True, False),
+        ("text-fields-duplicate", NAMED + '''
+null_values=[{source="day",values=[]},{source={key="day"},values=["NA"]}]
+''' + LINE, True, False, False),
+        ("text-fields-type-range", NAMED + '''
+schema=[{source={index=-2},dtype="u8"}]
+key_map={rain="id"}
+''' + LINE, True, True, False),
+        *[(f"text-fields-invalid-{i}", NAMED + option + "\n" + LINE, False, False, False)
+          for i, option in enumerate([
+              'schema=[{source={index=true},dtype="f64"}]',
+              'schema=[{source={key=1},dtype="u8"}]',
+              'schema=[{source={key="day",index=0},dtype="u8"}]',
+              'schema=[{source={keys=["day"]},dtype="u8"}]',
+              'schema=[{source={index=0}}]',
+              'schema=[{source={},dtype="i8"}]',
+              'null_values=[{source={indices=[0]},values=[]}]',
+              'null_values=[{source={indices={start=0,stop=1}},values=[]}]',
+              'null_values=[{source={numeric_only=true},values=[]}]',
+              'null_values=[{source={all=true},values=[]}]',
+              'null_values=[{source={index=0},values="NA"}]',
+              'null_values=["NA",{source="day",values=[]}]',
+              'null_values=[{source="day",values=[],extra=true}]',
+          ])],
         ("short-source", '''
 [bindings]
 path = "measurements.csv"
@@ -1037,6 +1086,7 @@ def verify(schema_path: Path, cli: Path):
             "day,rain_mm,id,site\n1,3,9007199254740993,A\n2,4,9007199254740994,A\n",
             encoding="utf-8",
         )
+        (root / "raw.tsv").write_text("1\tNA\t3.5\n2\tA\t4.5\n", encoding="utf-8")
         (root / "alpha.csv").write_text("position,quality\n1,0.25\n2,0.75\n",encoding="utf-8")
         (root / "asset.svg").write_text(
             '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60">'
