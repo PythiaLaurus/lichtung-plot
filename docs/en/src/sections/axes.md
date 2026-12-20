@@ -95,6 +95,44 @@ specify a common target or request automatic selection. A bare column
 needs a source declaration. A title such as “Distance (cm)” supplies no
 measurement information.
 
+#### Showing a distance on the x axis
+
+A river profile has samples at 0, 5 and 10 km. Add a 5 km bar at the
+bottom left, then switch the axis to metres. The bar still spans 5 km
+and keeps that label. The inferred title changes from `Distance (km)`
+to `Distance (m)`; an explicit `x_label` keeps your wording.
+
+```rust
+use lichtung_plot::{NumericValues, Plot};
+
+fn main() -> lichtung_plot::Result<()> {
+    let profile = Plot::line(
+        NumericValues::new("distance", [0., 5., 10.]),
+        NumericValues::new("elevation", [80., 65., 50.]),
+    ).x_unit("km")?.y_unit("m")?.scale_bar(5.)?.x_target_unit("m")?;
+    profile.render()?;
+    Ok(())
+}
+```
+
+```python
+import lichtung_plot as lp
+
+profile = lp.line(x=[0., 5., 10.], y=[80., 65., 50.]).x_unit("km").y_unit("m")
+profile.scale_bar(5).x_target_unit("m")
+profile.scale_bar(500, unit="m", anchor="top_right")
+profile.render()
+```
+
+After `x_target_unit("m")`, a new bare `5` means 5 m. To specify 500 m
+in either order, use `Quantity::new(500., "m")?` in Rust or `Quantity(500,
+"m")` in Python. Rust also accepts `scale_bar_with(500.,
+ScaleBarOptions::default().unit("m")?)` with `ScaleBarOptions` from
+`lichtung_plot::elements`. Both Rust adapters follow the same rules.
+On a log axis the segment measures the interval at its own corner.
+Choose another corner or a shorter distance if it crosses a break or
+does not fit. A scale bar appears only when requested.
+
 #### Reading a sound pressure level
 
 For a pressure level, the reference is part of the measurement.

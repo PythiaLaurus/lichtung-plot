@@ -86,6 +86,41 @@ plot.save_with("automatic.svg", "svg")
 把不同单位的列画在同一条轴上时，应选定共同目标或启用自动选择。没有单位的列需要
 声明来源单位。即使轴标题写着“位移（cm）”，程序也不会用它解释数据。
 
+#### 在横轴上标出距离
+
+沿河剖面的采样点在 0、5 和 10 km 处。先在左下角添加 5 km 的比例尺，再将横轴
+改用米显示。比例尺仍跨越 5 km，标签也保留 `5 km`。自动轴标题从 `Distance (km)`
+变为 `Distance (m)`；显式设置的 `x_label` 保留原文。
+
+```rust
+use lichtung_plot::{NumericValues, Plot};
+
+fn main() -> lichtung_plot::Result<()> {
+    let profile = Plot::line(
+        NumericValues::new("distance", [0., 5., 10.]),
+        NumericValues::new("elevation", [80., 65., 50.]),
+    ).x_unit("km")?.y_unit("m")?.scale_bar(5.)?.x_target_unit("m")?;
+    profile.render()?;
+    Ok(())
+}
+```
+
+```python
+import lichtung_plot as lp
+
+profile = lp.line(x=[0., 5., 10.], y=[80., 65., 50.]).x_unit("km").y_unit("m")
+profile.scale_bar(5).x_target_unit("m")
+profile.scale_bar(500, unit="m", anchor="top_right")
+profile.render()
+```
+
+在 `x_target_unit("m")` 之后新填的裸值 `5` 表示 5 m。要在任一顺序下明确指定
+500 m，Rust 可传 `Quantity::new(500., "m")?`，Python 可传 `Quantity(500, "m")`。
+Rust 也可从 `lichtung_plot::elements` 引入 `ScaleBarOptions`，调用
+`scale_bar_with(500., ScaleBarOptions::default().unit("m")?)`。两个 Rust 适配器
+的用法相同。对数轴上的比例尺只表示所在角落的局部区间。若区间穿过断轴缺口或
+放不下，可换一个角落或缩短距离。默认图不显示比例尺。
+
 #### 怎样读声压级
 
 参考声压是测量定义的一部分。空气测量常用 `dB re 20 µPa`，水下测量常用
