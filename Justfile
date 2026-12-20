@@ -99,7 +99,10 @@ test-cli:
 
 # Compare physical conversions, axis placement and replacement requirements.
 test-units:
-    cargo test --locked --offline -p lichtung-plot --lib --test lines --test recipes -- units::tests:: measurements::
+    cargo test --locked --offline -p lichtung-plot --no-fail-fast --lib \
+        --test lines --test recipes --test distributions --test estimates --test layout -- \
+        units:: measurements:: cf_time:: calendar_tests:: physical_pages_keep_exact_viewport \
+        calendar_keys_rebuild_across_the_full_native_year_range
 
 # Enable uom only on the adapter that consumes typed SI values.
 test-unit-adapters:
