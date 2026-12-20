@@ -349,9 +349,14 @@ impl Builder {
                     self.shape(path.into(), scatter.color, false, outline)?;
                 }
             }
-            CanonicalMarkers::Triangles(triangles) => {
-                for points in triangles {
-                    self.shape(poly(points, true)?, scatter.color, false, outline)?;
+            CanonicalMarkers::Polygons(polygons) => {
+                for polygon in polygons {
+                    self.shape(
+                        poly(polygon.as_slice(), true)?,
+                        scatter.color,
+                        false,
+                        outline,
+                    )?;
                 }
             }
         }

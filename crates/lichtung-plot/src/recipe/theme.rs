@@ -470,9 +470,17 @@ impl Codec for LinePattern {
     }
 }
 
+pub(crate) const BUILTIN_POINT_SHAPES: [&str; 5] = [
+    "circle",
+    "square",
+    "diamond",
+    "triangle_up",
+    "triangle_down",
+];
+
 pub(crate) fn point_shape_schema(path: serde_json::Value) -> serde_json::Value {
     grammar::any_of([
-        grammar::choices(&["circle", "triangle_up"]),
+        grammar::choices(&BUILTIN_POINT_SHAPES),
         grammar::object([("path", path)], &["path"]),
     ])
 }
@@ -481,7 +489,10 @@ impl Encode for PointShape {
     fn encode(&self) -> Value {
         match self {
             Self::Circle => Value::from("circle"),
+            Self::Square => Value::from("square"),
+            Self::Diamond => Value::from("diamond"),
             Self::TriangleUp => Value::from("triangle_up"),
+            Self::TriangleDown => Value::from("triangle_down"),
             Self::Path(p) => {
                 let mut t = InlineTable::new();
                 t.insert("path", crate::builder::recipe::overrides::encode_path2d(p));
@@ -499,7 +510,10 @@ impl Codec for PointShape {
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         match item.as_str() {
             Some("circle") => Ok(Self::Circle),
+            Some("square") => Ok(Self::Square),
+            Some("diamond") => Ok(Self::Diamond),
             Some("triangle_up") => Ok(Self::TriangleUp),
+            Some("triangle_down") => Ok(Self::TriangleDown),
             None if item.as_table_like().is_some() => {
                 let t = crate::recipe::codec::table(item, &["path"])?;
                 let p = crate::builder::recipe::overrides::decode_path2d(
@@ -509,7 +523,7 @@ impl Codec for PointShape {
                 Self::path(p)
             }
             _ => Err(invalid(
-                "expected one of: circle, triangle_up, or { path = ... }",
+                "expected one of: circle, square, diamond, triangle_up, triangle_down, or { path = ... }",
             )),
         }
     }
@@ -1292,5 +1306,27 @@ impl Codec for Theme {
             field(fields, "annotations", Some(initial.annotations().clone()))?,
             field(fields, "color_scales", Some(initial.color_scales().clone()))?,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_point_shapes_roundtrip_through_recipe_codec() -> Result<()> {
+        for (shape, name) in [
+            (PointShape::Circle, "circle"),
+            (PointShape::Square, "square"),
+            (PointShape::Diamond, "diamond"),
+            (PointShape::TriangleUp, "triangle_up"),
+            (PointShape::TriangleDown, "triangle_down"),
+        ] {
+            let encoded = shape.encode();
+            assert_eq!(encoded.as_str(), Some(name));
+            let item = Item::Value(encoded);
+            assert_eq!(PointShape::decode(&item, None)?, shape);
+        }
+        Ok(())
     }
 }

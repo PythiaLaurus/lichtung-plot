@@ -437,7 +437,7 @@ impl Native<'_> {
             Command::Scatter(scatter) => {
                 let n = match &scatter.markers {
                     CanonicalMarkers::Circles { points, .. } => points.len(),
-                    CanonicalMarkers::Triangles(points) => points.len(),
+                    CanonicalMarkers::Polygons(polygons) => polygons.len(),
                 };
                 self.tree.nodes[parent].markers += n;
                 Ok(Some(parent))

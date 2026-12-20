@@ -2577,10 +2577,10 @@ impl<S: SvgSink> SvgSerializer<S> {
                     }
                 }
             }
-            CanonicalMarkers::Triangles(triangles) => {
-                for triangle in triangles {
+            CanonicalMarkers::Polygons(polygons) => {
+                for polygon in polygons {
                     crate::operation::check()?;
-                    let vertices = PointTokens(triangle);
+                    let vertices = PointTokens(polygon.as_slice());
                     if let Some((outline_color, outline_width)) = &outline {
                         let _ = writeln!(
                             self.buf(),

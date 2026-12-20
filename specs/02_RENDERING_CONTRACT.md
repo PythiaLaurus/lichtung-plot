@@ -112,7 +112,9 @@ partitions geometry without creating a guide identity.
 
 InteractionStyle consumes `point_shape(value)` / `line_pattern(value)` edits and
 retains `get_point_shape()` / `get_line_pattern()` readers. Its read-only raw
-selector keeps `group()`. Each edit validates the complete style.
+selector keeps `group()`. Point shapes use the shared built-in circle, square,
+diamond, upward-triangle and downward-triangle declarations or an explicit
+custom path. Each edit validates the complete style.
 
 ### Summaries And Closed Sources
 

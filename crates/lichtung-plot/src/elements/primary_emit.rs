@@ -1799,20 +1799,16 @@ pub(crate) fn build_marker_css(
     r: f64,
     rot_deg: Option<f64>,
 ) -> Result<Path2D> {
-    let mut path = match shape {
-        PointShape::Circle => Path2D::circle(cx, cy, r)?,
-        PointShape::TriangleUp => {
-            let h = r * 1.15;
-            Path2D::from_points(
-                [(cx, cy - h), (cx - r, cy + h * 0.7), (cx + r, cy + h * 0.7)],
-                true,
-            )?
-        }
-        PointShape::Path(custom) => {
-            let ext = custom.max_axial_extent_from_origin();
-            let scale = if ext > 1e-12 { r / ext } else { 1.0 };
-            custom.map_affine(|(lx, ly)| (cx + lx * scale, cy + ly * scale))
-        }
+    let mut path = match shape.builtin_path(cx, cy, r)? {
+        Some(path) => path,
+        None => match shape {
+            PointShape::Path(custom) => {
+                let ext = custom.max_axial_extent_from_origin();
+                let scale = if ext > 1e-12 { r / ext } else { 1.0 };
+                custom.map_affine(|(lx, ly)| (cx + lx * scale, cy + ly * scale))
+            }
+            _ => unreachable!("all built-in shapes have a marker path"),
+        },
     };
     if let Some(deg) = rot_deg {
         if deg.abs() > 1e-12 {

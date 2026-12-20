@@ -2518,7 +2518,8 @@ impl Element {
         self
     }
 
-    /// Set marker shape (`Circle`, `TriangleUp`, or `PointShape::path(...)`).
+    /// Set marker shape (`Circle`, `Square`, `Diamond`, `TriangleUp`,
+    /// `TriangleDown`, or `PointShape::path(...)`).
     #[must_use]
     pub fn point_shape(mut self, shape: PointShape) -> Self {
         self.point_shape = Some(shape);

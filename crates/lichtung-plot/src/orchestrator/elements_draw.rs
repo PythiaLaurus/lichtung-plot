@@ -6938,14 +6938,6 @@ fn build_marker_path_css(
     rotation_deg: Option<f64>,
 ) -> Result<Path2D> {
     let mut path = match shape {
-        PointShape::Circle => Path2D::circle(cx, cy, r)?,
-        PointShape::TriangleUp => {
-            let h = r * 1.15;
-            Path2D::from_points(
-                [(cx, cy - h), (cx - r, cy + h * 0.7), (cx + r, cy + h * 0.7)],
-                true,
-            )?
-        }
         PointShape::Path(custom) => {
             let scale = if area_scaled {
                 let ref_area = custom.filled_area();
@@ -6966,6 +6958,9 @@ fn build_marker_path_css(
             };
             custom.map_affine(|(lx, ly)| (cx + lx * scale, cy + ly * scale))
         }
+        _ => shape
+            .builtin_path(cx, cy, r)?
+            .ok_or_else(|| Error::Render("point marker shape has no built-in path".into()))?,
     };
     if let Some(deg) = rotation_deg {
         if deg.abs() > 1e-12 {
@@ -9987,4 +9982,43 @@ fn categorical_colors(
             palette.get(idx).copied().flatten()
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_marker_paths_share_the_canonical_polygon_vertices() -> Result<()> {
+        let half = 4.0 * 0.866_025_403_784_438_6;
+        for (shape, expected) in [
+            (PointShape::Circle, (6.0, 16.0, 14.0, 24.0)),
+            (PointShape::Square, (6.0, 16.0, 14.0, 24.0)),
+            (PointShape::Diamond, (6.0, 16.0, 14.0, 24.0)),
+            (
+                PointShape::TriangleUp,
+                (10.0 - half, 16.0, 10.0 + half, 22.0),
+            ),
+            (
+                PointShape::TriangleDown,
+                (10.0 - half, 18.0, 10.0 + half, 24.0),
+            ),
+        ] {
+            let css =
+                crate::elements::primary_emit::build_marker_css(&shape, 10.0, 20.0, 4.0, None)?;
+            let path = build_marker_path_css(&shape, 10.0, 20.0, 4.0, false, None)?;
+            let bounds = css.bounds().expect("built-in marker bounds");
+            assert_eq!(path.bounds(), Some(bounds));
+            let close = |actual: f64, expected: f64| (actual - expected).abs() <= 0.002;
+            assert!(
+                close(bounds.0, expected.0)
+                    && close(bounds.1, expected.1)
+                    && close(bounds.2, expected.2)
+                    && close(bounds.3, expected.3),
+                "{shape:?}: {bounds:?} != {expected:?}"
+            );
+            assert!(path.has_closed_contour());
+        }
+        Ok(())
+    }
 }

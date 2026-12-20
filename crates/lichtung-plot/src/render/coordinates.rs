@@ -491,48 +491,107 @@ fn distinct_up_to_three<T: Copy + PartialEq>(values: impl Iterator<Item = T>) ->
     count
 }
 
-pub(crate) fn canonical_triangles(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CanonicalPolygon {
+    Triangle([CanonicalPoint; 3]),
+    Quadrilateral([CanonicalPoint; 4]),
+}
+
+impl CanonicalPolygon {
+    pub(crate) fn as_slice(&self) -> &[CanonicalPoint] {
+        match self {
+            Self::Triangle(points) => points,
+            Self::Quadrilateral(points) => points,
+        }
+    }
+}
+
+pub(crate) fn canonical_polygons(
+    shape: &crate::style::PointShape,
     points: &[Point2D],
     radius: u32,
-) -> Result<Vec<[CanonicalPoint; 3]>, Error> {
+) -> Result<Vec<CanonicalPolygon>, Error> {
+    let name = builtin_polygon_name(shape)?;
     let mut converted = Vec::new();
     crate::operation::check()?;
     converted
         .try_reserve_exact(points.len())
-        .map_err(|error| Error::Render(format!("triangle reservation: {error}").into()))?;
+        .map_err(|error| Error::Render(format!("{name} reservation: {error}").into()))?;
     for (index, point) in points.iter().copied().enumerate() {
-        converted.push(canonical_triangle(point, radius, index)?);
+        converted.push(canonical_polygon(shape, point, radius, index)?);
     }
     Ok(converted)
 }
 
-pub(crate) fn canonical_triangle(
+fn builtin_polygon_name(shape: &crate::style::PointShape) -> Result<&'static str, Error> {
+    match shape {
+        crate::style::PointShape::Square => Ok("square"),
+        crate::style::PointShape::Diamond => Ok("diamond"),
+        crate::style::PointShape::TriangleUp => Ok("triangle_up"),
+        crate::style::PointShape::TriangleDown => Ok("triangle_down"),
+        crate::style::PointShape::Circle | crate::style::PointShape::Path(_) => Err(Error::Render(
+            "canonical polygon requires a built-in polygonal point shape".into(),
+        )),
+    }
+}
+
+pub(crate) fn canonical_polygon(
+    shape: &crate::style::PointShape,
     point: Point2D,
     radius: u32,
     index: usize,
-) -> Result<[CanonicalPoint; 3], Error> {
+) -> Result<CanonicalPolygon, Error> {
+    let name = builtin_polygon_name(shape)?;
+    let vertices = shape
+        .builtin_polygon()
+        .ok_or_else(|| Error::Render("built-in polygon shape has no vertices".into()))?;
+    Ok(match vertices {
+        [a, b, c] => CanonicalPolygon::Triangle(canonical_polygon_vertices(
+            &[*a, *b, *c],
+            point,
+            radius,
+            index,
+            name,
+        )?),
+        [a, b, c, d] => CanonicalPolygon::Quadrilateral(canonical_polygon_vertices(
+            &[*a, *b, *c, *d],
+            point,
+            radius,
+            index,
+            name,
+        )?),
+        _ => {
+            return Err(Error::Render(
+                format!("{name} has unsupported vertex count {}", vertices.len()).into(),
+            ))
+        }
+    })
+}
+
+fn canonical_polygon_vertices<const N: usize>(
+    vertices: &[(f64, f64); N],
+    point: Point2D,
+    radius: u32,
+    index: usize,
+    name: &str,
+) -> Result<[CanonicalPoint; N], Error> {
     let radius = f64::from(radius);
-    let half_width = radius * 0.866_025_403_784_438_6;
-    let raw = [
-        Point2D::new(point.x, point.y + radius),
-        Point2D::new(point.x - half_width, point.y - radius * 0.5),
-        Point2D::new(point.x + half_width, point.y - radius * 0.5),
-    ];
-    let mut result = [CanonicalPoint::from_raw(
-        raw[0],
-        CoordinatePrecision::CssQuantum,
-        format_args!("triangle {index} point 0"),
-    )?; 3];
-    for i in 1..3 {
+    let raw = vertices.map(|(x, y)| Point2D::new(point.x + x * radius, point.y + y * radius));
+    let placeholder = CanonicalPoint {
+        x: CanonicalCoordinate::from_quanta(0),
+        y: CanonicalCoordinate::from_quanta(0),
+    };
+    let mut result = [placeholder; N];
+    for i in 0..N {
         result[i] = CanonicalPoint::from_raw(
             raw[i],
             CoordinatePrecision::CssQuantum,
-            format_args!("triangle {index} point {i}"),
+            format_args!("{name} {index} point {i}"),
         )?;
         for j in 0..i {
             if !same_finite_point(raw[i], raw[j]) && result[i].same_position(result[j]) {
                 return Err(Error::Render(format!(
-                    "triangle {index} distinct points collapse at 1/1024 CSS-pixel coordinate precision"
+                    "{name} {index} distinct points collapse at 1/1024 CSS-pixel coordinate precision"
                 ).into()));
             }
         }

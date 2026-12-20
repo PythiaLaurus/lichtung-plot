@@ -17,23 +17,38 @@ fn groups(label: &str, ink: Color, sample: f64) -> Result<Legend> {
     let line = LegendSymbol::line(ink)
         .width(2.5)?
         .pattern(LinePattern::Dashed)?;
-    let marker = LegendSymbol::point(None)
-        .shape(PointShape::Circle)?
-        .radius(4)?
-        .point_outline(StyleOverride::Disabled)?;
-    let symbol = LegendSymbol::combine([
-        line.clone(),
-        marker,
-        LegendSymbol::fill(ink.alpha(0.)?),
-        line,
-    ])?;
-    let math = Text::runs(vec![
-        TextRun::Math(r"\frac{1}{2}".into()).style(TextRunStyle::default().color(ink))
-    ])
-    .alt_text(label);
+    let symbol_for = |shape: PointShape| -> Result<LegendSymbol> {
+        let marker = LegendSymbol::point(None)
+            .shape(shape)?
+            .radius(4)?
+            .point_outline(StyleOverride::Disabled)?;
+        LegendSymbol::combine([
+            line.clone(),
+            marker,
+            LegendSymbol::fill(ink.alpha(0.)?),
+            line.clone(),
+        ])
+    };
+    let entries = [
+        ("circle", PointShape::Circle),
+        ("square", PointShape::Square),
+        ("diamond", PointShape::Diamond),
+        ("triangle_up", PointShape::TriangleUp),
+        ("triangle_down", PointShape::TriangleDown),
+    ]
+    .into_iter()
+    .map(|(name, shape)| {
+        let symbol = symbol_for(shape)?;
+        let math = Text::runs(vec![
+            TextRun::Math(r"\frac{1}{2}".into()).style(TextRunStyle::default().color(ink))
+        ])
+        .alt_text(format!("{label} {name}"));
+        Ok(LegendEntry::new(math, symbol))
+    })
+    .collect::<Result<Vec<_>>>()?;
+    let symbol = symbol_for(PointShape::Circle)?;
     Legend::groups([
-        LegendGroup::entries([LegendEntry::new(math, symbol.clone())])?
-            .title(format!("Key {label}")),
+        LegendGroup::entries(entries)?.title(format!("Key {label}")),
         LegendGroup::swatches([ink, ink.alpha(0.)?, ink])?
             .labels([label, "middle", "end"])?
             .cell_size(96.25)?,

@@ -307,6 +307,18 @@ lines and interaction styles. Solid/ShortDash/MediumDash/Dashed use
 solid/`3 2`/`4 3`/`5 3`, respectively; Python uses
 `"solid"`, `"short_dash"`, `"medium_dash"`, and `"dashed"`.
 
+`style::PointShape` is the shared built-in and custom marker representation.
+Built-in variants `Circle`, `Square`, `Diamond`, `TriangleUp` and
+`TriangleDown` encode as `"circle"`, `"square"`, `"diamond"`,
+`"triangle_up"` and `"triangle_down"` in recipes and Python; `Path(Path2D)`
+remains the custom vector alternative. Built-in shapes fit the nominal radius
+`r`: a circle of radius `r`, a square of half-side `r`, and diamonds or
+equilateral triangles centered on the marker position with axial or
+circumradius `r`, oriented upward or downward for the two triangles. Built-in
+polygonal markers share one canonical polygon geometry through plots, legends,
+picking, ink bounds, frozen output and export; custom paths retain their
+existing normalization.
+
 | Value | Retained fields / construction |
 | --- | --- |
 | StrokeTheme | Color, positive width, LinePattern |

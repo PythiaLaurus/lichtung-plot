@@ -584,7 +584,8 @@ pub enum ElementEditField {
     PointColor,
     /// Point size (radius in px or mapped size channel).
     PointSize,
-    /// Point marker shape (`circle`, `triangle_up`, or custom `Path2D`).
+    /// Point marker shape (`circle`, `square`, `diamond`, `triangle_up`,
+    /// `triangle_down`, or custom `Path2D`).
     PointShape,
     /// Independent point opacity encoding (`AlphaEncoding`).
     PointAlpha,

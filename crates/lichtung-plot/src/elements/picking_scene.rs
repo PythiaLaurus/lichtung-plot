@@ -2151,13 +2151,15 @@ impl PickSceneBuilder {
                     }
                 }
             }
-            CanonicalMarkers::Triangles(triangles) => {
-                for (i, tri) in triangles.iter().enumerate() {
+            CanonicalMarkers::Polygons(polygons) => {
+                for (i, polygon) in polygons.iter().enumerate() {
                     let owner = owners.and_then(|o| o.get(i).copied()).or(fallback_owner);
+                    let vertices = polygon.as_slice();
                     let mut bez = BezPath::new();
-                    bez.move_to(Point::new(tri[0].x.value(), tri[0].y.value()));
-                    bez.line_to(Point::new(tri[1].x.value(), tri[1].y.value()));
-                    bez.line_to(Point::new(tri[2].x.value(), tri[2].y.value()));
+                    bez.move_to(Point::new(vertices[0].x.value(), vertices[0].y.value()));
+                    for vertex in &vertices[1..] {
+                        bez.line_to(Point::new(vertex.x.value(), vertex.y.value()));
+                    }
                     bez.close_path();
                     let bbox = bez.bounding_box();
                     let bez = Arc::new(bez);

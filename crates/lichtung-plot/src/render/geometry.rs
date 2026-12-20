@@ -21,6 +21,7 @@ use crate::render::backend::{
 #[cfg(test)]
 use crate::render::coordinates::CanonicalBracket;
 use crate::render::coordinates::{gradient_has_ink, CanonicalPoint};
+#[cfg(test)]
 use crate::style::PointShape;
 #[cfg(test)]
 use crate::theme::Color;
@@ -931,35 +932,33 @@ pub(crate) fn scatter_bounds(
         })
         .transpose()?
         .unwrap_or(0);
-    match &style.shape {
-        PointShape::Circle | PointShape::Path(_) => {
-            let radius = super::coordinates::CanonicalCoordinate::nonnegative_length(
-                f64::from(style.radius),
-                "scatter radius",
-            )?
-            .units();
-            for point in canonical_points {
-                if style.color.get_alpha() == 0.0 && outline_width == 0 {
-                    continue;
-                }
-                record(GeometryBox::from_canonical_points(
-                    std::slice::from_ref(&point),
-                    2 * i128::from(radius) + i128::from(outline_width),
-                )?)?;
-            }
+    if style.shape.builtin_polygon().is_some() {
+        for polygon in backend::validate_polygon_markers(&style.shape, points, style.radius)? {
+            let vertices = polygon.as_slice();
+            let fill = (style.color.get_alpha() > 0.0)
+                .then(|| GeometryBox::from_canonical_points(vertices, 0))
+                .transpose()?
+                .flatten();
+            let stroke = polygon_stroke_bounds(vertices, outline_width)?;
+            record(match (fill, stroke) {
+                (Some(fill), Some(stroke)) => Some(fill.union(stroke)),
+                (fill, stroke) => fill.or(stroke),
+            })?;
         }
-        PointShape::TriangleUp => {
-            for triangle in backend::validate_triangle_points(points, style.radius)? {
-                let fill = (style.color.get_alpha() > 0.0)
-                    .then(|| GeometryBox::from_canonical_points(&triangle, 0))
-                    .transpose()?
-                    .flatten();
-                let stroke = polygon_stroke_bounds(&triangle, outline_width)?;
-                record(match (fill, stroke) {
-                    (Some(fill), Some(stroke)) => Some(fill.union(stroke)),
-                    (fill, stroke) => fill.or(stroke),
-                })?;
+    } else {
+        let radius = super::coordinates::CanonicalCoordinate::nonnegative_length(
+            f64::from(style.radius),
+            "scatter radius",
+        )?
+        .units();
+        for point in canonical_points {
+            if style.color.get_alpha() == 0.0 && outline_width == 0 {
+                continue;
             }
+            record(GeometryBox::from_canonical_points(
+                std::slice::from_ref(&point),
+                2 * i128::from(radius) + i128::from(outline_width),
+            )?)?;
         }
     }
     Ok(())
@@ -1846,6 +1845,69 @@ mod tests {
             Color::rgb(0, 0, 0),
             stroke_width,
         )
+    }
+
+    #[test]
+    fn builtin_polygon_markers_share_canonical_geometry_and_exact_ink_bounds() -> Result<(), Error>
+    {
+        use crate::render::primitives::{CanonicalMarkers, CanonicalScatter};
+
+        let point_style = |shape| PointStyle {
+            color: Color::rgb(20, 30, 40).with_alpha(1.0),
+            radius: 4,
+            outline: None,
+            shape,
+        };
+        let close = |actual: f64, expected: f64| (actual - expected).abs() <= 0.002;
+        for (shape, vertex_count, expected) in [
+            (PointShape::Circle, 0, (-4.0, 4.0, -4.0, 4.0)),
+            (PointShape::Square, 4, (-4.0, 4.0, -4.0, 4.0)),
+            (PointShape::Diamond, 4, (-4.0, 4.0, -4.0, 4.0)),
+            (
+                PointShape::TriangleUp,
+                3,
+                (
+                    -4.0 * 0.866_025_403_784_438_6,
+                    4.0 * 0.866_025_403_784_438_6,
+                    -2.0,
+                    4.0,
+                ),
+            ),
+            (
+                PointShape::TriangleDown,
+                3,
+                (
+                    -4.0 * 0.866_025_403_784_438_6,
+                    4.0 * 0.866_025_403_784_438_6,
+                    -4.0,
+                    2.0,
+                ),
+            ),
+        ] {
+            let style = point_style(shape.clone());
+            let bounds = point_ink_bounds(&style)?.expect("built-in marker ink");
+            assert!(
+                close(bounds.left, expected.0)
+                    && close(bounds.right, expected.1)
+                    && close(bounds.bottom, expected.2)
+                    && close(bounds.top, expected.3),
+                "{shape:?}: {bounds:?} != {expected:?}"
+            );
+            let scatter = CanonicalScatter::new(&[Point2D::new(0.0, 0.0)], &style, 100.0, None)?;
+            match scatter.markers {
+                CanonicalMarkers::Circles { points, .. } => {
+                    assert_eq!(shape, PointShape::Circle);
+                    assert_eq!(vertex_count, 0);
+                    assert_eq!(points.len(), 1);
+                }
+                CanonicalMarkers::Polygons(polygons) => {
+                    assert_ne!(shape, PointShape::Circle);
+                    assert_eq!(polygons.len(), 1);
+                    assert_eq!(polygons[0].as_slice().len(), vertex_count);
+                }
+            }
+        }
+        Ok(())
     }
 
     #[test]

@@ -118,6 +118,10 @@ impl Backend for RecordingBackend {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "recording backend decodes canonical polygon markers back into public test observations"
+    )]
     fn draw_canonical_scatter(&mut self, scatter: &CanonicalScatter) -> Result<(), Error> {
         if self.should_fail(BackendFailure::Scatter) {
             return Err(Error::Render("scatter draw failed".into()));
@@ -131,24 +135,82 @@ impl Backend for RecordingBackend {
                 u32::try_from(radius.units() / 1024).unwrap(),
                 crate::style::PointShape::Circle,
             ),
-            CanonicalMarkers::Triangles(triangles) => (
-                triangles
+            CanonicalMarkers::Polygons(polygons) => {
+                let points = polygons
                     .iter()
-                    .map(|triangle| {
-                        let top = self.observed_point(triangle[0]);
-                        let bottom = self.observed_point(triangle[1]);
-                        Point2D::new(top.x, (top.y + 2.0 * bottom.y) / 3.0)
+                    .map(|polygon| {
+                        let vertices = polygon.as_slice();
+                        let mut x = 0.0;
+                        let mut y = 0.0;
+                        for vertex in vertices {
+                            let point = self.observed_point(*vertex);
+                            x += point.x;
+                            y += point.y;
+                        }
+                        let count = f64::from(u32::try_from(vertices.len()).unwrap());
+                        Point2D::new(x / count, y / count)
                     })
-                    .collect(),
-                triangles.first().map_or(0, |triangle| {
-                    u32::try_from(
-                        (i128::from(triangle[1].y.units()) - i128::from(triangle[0].y.units()))
-                            / 1536,
-                    )
-                    .unwrap()
-                }),
-                crate::style::PointShape::TriangleUp,
-            ),
+                    .collect::<Vec<_>>();
+                let radius = polygons.first().map_or(0, |polygon| {
+                    let vertices = polygon.as_slice();
+                    let min_x = vertices
+                        .iter()
+                        .map(|p| i128::from(p.x.units()))
+                        .min()
+                        .unwrap();
+                    let max_x = vertices
+                        .iter()
+                        .map(|p| i128::from(p.x.units()))
+                        .max()
+                        .unwrap();
+                    let min_y = vertices
+                        .iter()
+                        .map(|p| i128::from(p.y.units()))
+                        .min()
+                        .unwrap();
+                    let max_y = vertices
+                        .iter()
+                        .map(|p| i128::from(p.y.units()))
+                        .max()
+                        .unwrap();
+                    let (span, divisor) = if vertices.len() == 3 {
+                        (max_y - min_y, 1536)
+                    } else {
+                        (max_x - min_x, 2048)
+                    };
+                    u32::try_from(span / divisor).unwrap()
+                });
+                let shape = polygons
+                    .first()
+                    .map_or(crate::style::PointShape::Circle, |polygon| {
+                        let vertices = polygon.as_slice();
+                        if vertices.len() == 3 {
+                            if vertices[0].y.units() < vertices[1].y.units() {
+                                crate::style::PointShape::TriangleUp
+                            } else {
+                                crate::style::PointShape::TriangleDown
+                            }
+                        } else {
+                            let (min_x, max_x) = vertices.iter().fold(
+                                (i128::MAX, i128::MIN),
+                                |(min, max), point| {
+                                    let x = i128::from(point.x.units());
+                                    (min.min(x), max.max(x))
+                                },
+                            );
+                            let center_x = i128::midpoint(min_x, max_x);
+                            if vertices
+                                .iter()
+                                .any(|point| (i128::from(point.x.units()) - center_x).abs() <= 1)
+                            {
+                                crate::style::PointShape::Diamond
+                            } else {
+                                crate::style::PointShape::Square
+                            }
+                        }
+                    });
+                (points, radius, shape)
+            }
         };
         let style = PointStyle {
             color: scatter.color,

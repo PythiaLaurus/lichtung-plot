@@ -182,11 +182,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn stroked_circle_and_triangle_glyphs_have_complete_conservative_disks() {
+    fn stroked_builtin_point_glyphs_have_complete_conservative_disks() {
         let rows = (0..12).map(|row| (0, 0.0, row)).collect::<Vec<_>>();
         for shape in [
             crate::style::PointShape::Circle,
+            crate::style::PointShape::Square,
+            crate::style::PointShape::Diamond,
             crate::style::PointShape::TriangleUp,
+            crate::style::PointShape::TriangleDown,
         ] {
             let mut style = crate::render::backend::PointStyle::new((0, 0, 0), 3).with_shape(shape);
             style.outline.as_mut().unwrap().width_ratio =

@@ -361,7 +361,7 @@ impl LegendSymbol {
         Ok(Self(flat))
     }
 
-    /// Select a native circle or upward triangle on one point.
+    /// Select a native circle, square, diamond, or upward/downward triangle on one point.
     pub fn shape(mut self, shape: PointShape) -> Result<Self> {
         let [SymbolPart::Point { shape: target, .. }] = self.0.as_mut_slice() else {
             return Err(Error::Data("shape requires a single legend point".into()));

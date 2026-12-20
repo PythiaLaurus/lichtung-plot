@@ -9,10 +9,7 @@ use super::coordinates::{
 use crate::layout::ResolvedTextPlan;
 use crate::layout::{kernel::FinalStage, PixelRect};
 use crate::theme::Color;
-use crate::{
-    style::{LinePattern, PointShape},
-    Error,
-};
+use crate::{style::LinePattern, Error};
 use std::sync::Arc;
 
 mod frame;
@@ -334,7 +331,7 @@ pub(crate) enum CanonicalMarkers {
         points: Vec<CanonicalPoint>,
         radius: CanonicalCoordinate,
     },
-    Triangles(Vec<[CanonicalPoint; 3]>),
+    Polygons(Vec<coordinates::CanonicalPolygon>),
 }
 
 #[derive(Debug, Clone)]
@@ -352,31 +349,40 @@ impl CanonicalScatter {
 
         stage: Option<&mut FinalStage<'_>>,
     ) -> Result<Self, Error> {
-        let markers = match &style.shape {
-            PointShape::Circle | PointShape::Path(_) => {
-                let mut points = storage(raw.len(), stage, "prepared scatter points")?;
-                for point in coordinates::canonical_points_iter(raw, "scatter") {
-                    points.push(point?.inverted(height)?);
-                }
-                CanonicalMarkers::Circles {
-                    points,
-                    radius: CanonicalCoordinate::from_f64(
-                        f64::from(style.radius),
-                        CoordinatePrecision::CssQuantum,
-                        "scatter radius",
-                    )?,
-                }
-            }
-            PointShape::TriangleUp => {
-                let mut triangles = storage(raw.len(), stage, "prepared scatter triangles")?;
-                for (index, point) in raw.iter().copied().enumerate() {
-                    let mut triangle = coordinates::canonical_triangle(point, style.radius, index)?;
-                    for vertex in &mut triangle {
-                        *vertex = vertex.inverted(height)?;
+        let markers = if style.shape.builtin_polygon().is_some() {
+            let mut polygons = storage(raw.len(), stage, "prepared scatter polygons")?;
+            for (index, point) in raw.iter().copied().enumerate() {
+                let polygon =
+                    coordinates::canonical_polygon(&style.shape, point, style.radius, index)?;
+                let inverted = match polygon {
+                    coordinates::CanonicalPolygon::Triangle(mut vertices) => {
+                        for vertex in &mut vertices {
+                            *vertex = vertex.inverted(height)?;
+                        }
+                        coordinates::CanonicalPolygon::Triangle(vertices)
                     }
-                    triangles.push(triangle);
-                }
-                CanonicalMarkers::Triangles(triangles)
+                    coordinates::CanonicalPolygon::Quadrilateral(mut vertices) => {
+                        for vertex in &mut vertices {
+                            *vertex = vertex.inverted(height)?;
+                        }
+                        coordinates::CanonicalPolygon::Quadrilateral(vertices)
+                    }
+                };
+                polygons.push(inverted);
+            }
+            CanonicalMarkers::Polygons(polygons)
+        } else {
+            let mut points = storage(raw.len(), stage, "prepared scatter points")?;
+            for point in coordinates::canonical_points_iter(raw, "scatter") {
+                points.push(point?.inverted(height)?);
+            }
+            CanonicalMarkers::Circles {
+                points,
+                radius: CanonicalCoordinate::from_f64(
+                    f64::from(style.radius),
+                    CoordinatePrecision::CssQuantum,
+                    "scatter radius",
+                )?,
             }
         };
         backend::validate_point_style(style)?;

@@ -66,18 +66,19 @@ impl Markers {
                     });
                 }
             }
-            CanonicalMarkers::Triangles(triangles) => {
-                for (vertices, m) in triangles.into_iter().zip(meta) {
+            CanonicalMarkers::Polygons(polygons) => {
+                for (polygon, m) in polygons.into_iter().zip(meta) {
                     crate::operation::check()?;
                     let slot = m.row_slot.expect("point row");
                     if !visible(slot) {
                         continue;
                     }
-                    let [a, b, c] = vertices.map(|p| Point::new(p.x.value(), p.y.value()));
+                    let vertices = polygon.as_slice();
                     let mut path = BezPath::new();
-                    path.move_to(a);
-                    path.line_to(b);
-                    path.line_to(c);
+                    path.move_to(Point::new(vertices[0].x.value(), vertices[0].y.value()));
+                    for vertex in &vertices[1..] {
+                        path.line_to(Point::new(vertex.x.value(), vertex.y.value()));
+                    }
                     path.close_path();
                     if pen > 0. {
                         path = crate::render::ink::stroke_outline(

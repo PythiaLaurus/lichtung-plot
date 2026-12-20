@@ -315,8 +315,8 @@ role's fill or stroke alpha.
 
 - `point(color)` uses the primary point appearance and scatter radius.
   `.shape(PointShape)`, `.radius(u32)` and `.point_outline(PointOutlineTheme)`
-  set a native circle or upward triangle, positive CSS-pixel radius and
-  independent radius-relative outline.
+  set a native circle, square, diamond, upward triangle or downward triangle,
+  positive CSS-pixel radius and independent radius-relative outline.
 - `line(color)` uses the series stroke. `.width(f32)` takes positive finite
   CSS pixels; `.pattern(LinePattern)` uses native dashes, units and phase.
 - `fill(color)` remains a literal swatch with no outline. `fill(None)` uses

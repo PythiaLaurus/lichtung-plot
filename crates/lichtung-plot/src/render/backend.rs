@@ -995,11 +995,12 @@ pub(crate) fn validate_polygon_points(points: &[Point2D]) -> Result<Vec<Canonica
     coordinates::canonical_polygon_points(points)
 }
 
-pub(crate) fn validate_triangle_points(
+pub(crate) fn validate_polygon_markers(
+    shape: &PointShape,
     points: &[Point2D],
     radius: u32,
-) -> Result<Vec<[CanonicalPoint; 3]>, Error> {
-    coordinates::canonical_triangles(points, radius)
+) -> Result<Vec<coordinates::CanonicalPolygon>, Error> {
+    coordinates::canonical_polygons(shape, points, radius)
 }
 
 pub(crate) fn validate_point_style(style: &PointStyle) -> Result<(), Error> {

@@ -2,7 +2,7 @@
 
 use super::PlannedCall;
 use crate::layout::{InkExtent, PaintBatch, PaintBatchRef, Rect};
-use crate::render::coordinates::{gradient_has_ink, CanonicalPoint};
+use crate::render::coordinates::{self, gradient_has_ink, CanonicalPoint};
 use crate::render::primitives::{CanonicalMarkers, CanonicalPlannedText};
 use crate::render::svg_backend::{CountBuffer, SvgSerializer};
 use crate::{Error, Result};
@@ -270,8 +270,8 @@ fn extent(
                         radius.value() + stroke / 2.,
                         clip,
                     )?,
-                    CanonicalMarkers::Triangles(triangles) => path_extents(
-                        triangles.iter().map(<[CanonicalPoint; 3]>::as_slice),
+                    CanonicalMarkers::Polygons(polygons) => path_extents(
+                        polygons.iter().map(coordinates::CanonicalPolygon::as_slice),
                         stroke * crate::render::backend::POLYGON_MITER_LIMIT / 2.,
                         clip,
                     )?,

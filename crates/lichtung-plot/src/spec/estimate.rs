@@ -236,8 +236,14 @@ pub enum PointShape {
     /// Filled circular marker.
     #[default]
     Circle,
+    /// Filled axis-aligned square marker.
+    Square,
+    /// Filled diamond marker with vertices at the four axial extents.
+    Diamond,
     /// Filled upward-pointing triangular marker.
     TriangleUp,
+    /// Filled downward-pointing triangular marker.
+    TriangleDown,
     /// Custom vector path marker (multi-contour, holes, or open strokes).
     Path(Box<crate::elements::Path2D>),
 }
@@ -251,6 +257,50 @@ impl PointShape {
             ));
         }
         Ok(Self::Path(Box::new(path)))
+    }
+
+    /// Unit polygon vertices for built-in polygonal markers in math-style
+    /// canvas coordinates (Y upward), or `None` for circles and paths.
+    pub(crate) fn builtin_polygon(&self) -> Option<&'static [(f64, f64)]> {
+        const HALF_SQRT_3: f64 = 0.866_025_403_784_438_6;
+        const SQUARE: [(f64, f64); 4] = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+        const DIAMOND: [(f64, f64); 4] = [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)];
+        const TRIANGLE_UP: [(f64, f64); 3] =
+            [(0.0, 1.0), (-HALF_SQRT_3, -0.5), (HALF_SQRT_3, -0.5)];
+        const TRIANGLE_DOWN: [(f64, f64); 3] =
+            [(0.0, -1.0), (-HALF_SQRT_3, 0.5), (HALF_SQRT_3, 0.5)];
+        match self {
+            Self::Square => Some(&SQUARE),
+            Self::Diamond => Some(&DIAMOND),
+            Self::TriangleUp => Some(&TRIANGLE_UP),
+            Self::TriangleDown => Some(&TRIANGLE_DOWN),
+            Self::Circle | Self::Path(_) => None,
+        }
+    }
+
+    /// Complete CSS-space path for a built-in marker, or `None` for a custom path.
+    pub(crate) fn builtin_path(
+        &self,
+        cx: f64,
+        cy: f64,
+        radius: f64,
+    ) -> Result<Option<crate::elements::Path2D>, Error> {
+        if let Some(vertices) = self.builtin_polygon() {
+            return crate::elements::Path2D::from_points(
+                vertices
+                    .iter()
+                    .map(|&(x, y)| (cx + x * radius, cy - y * radius)),
+                true,
+            )
+            .map(Some);
+        }
+        match self {
+            Self::Circle => crate::elements::Path2D::circle(cx, cy, radius).map(Some),
+            Self::Path(_) => Ok(None),
+            Self::Square | Self::Diamond | Self::TriangleUp | Self::TriangleDown => {
+                unreachable!("built-in polygon shapes are handled above")
+            }
+        }
     }
 }
 
