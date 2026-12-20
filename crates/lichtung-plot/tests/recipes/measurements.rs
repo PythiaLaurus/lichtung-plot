@@ -563,8 +563,21 @@ fn replacement_preserves_the_estimator_coordinate_and_original_columns() -> Resu
         };
         assert_eq!(widths.iter().collect::<Vec<_>>(), [Some(1.), Some(1.)]);
         assert_eq!(widths.get_unit(), Some(&Unit::parse("cm")?));
-        recipe = rebuilt.get_recipe()?;
+        recipe = rebuilt.clear_x_unit()?.get_recipe()?;
     }
+
+    let bare = N::new("reading", [0., 4., 10., 20.]);
+    let declared = Plot::histogram(HistogramInput::samples(bare.clone())).x_unit("mm")?;
+    let RecipeFigure::Histogram(rebuilt) =
+        declared.get_recipe()?.build_with([("values", &bare)])?
+    else {
+        panic!("histogram")
+    };
+    let redefined = rebuilt.clear_x_unit()?.x_unit("s")?;
+    let replay = round_trip(&redefined.get_recipe()?)?.build_with([("values", &bare)])?;
+    assert!(
+        matches!(replay, RecipeFigure::Histogram(p) if p.get_x_unit_declaration() == Some("s"))
+    );
 
     // Averaging levels and averaging powers estimate different quantities.
     let group = CategoryValues::new("group", ["a", "a"])?;

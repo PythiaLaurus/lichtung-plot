@@ -256,7 +256,20 @@ impl PlotDescription {
         if let Some(unit) = before {
             spec.capture_pending(&unit);
         }
-        edit(spec.units_mut());
+        let units = spec.units_mut();
+        let had_declaration = units.source.is_some();
+        edit(units);
+        // Clearing a bare column's declaration also clears the calculation
+        // coordinate captured from it. A measured replacement keeps its own
+        // identity and its recipe's estimator, even after a redundant clear.
+        if had_declaration
+            && units.source.is_none()
+            && self.measurement(side).is_none_or(|column| {
+                column.get_unit().is_none() && column.variable_units().is_none()
+            })
+        {
+            self.payload_mut().axes[side].units_mut().analysis = None;
+        }
         let column = if self.distribution_height_side() == Some(side) {
             self.histogram_geometry_input()
                 .map(|g| g.get_bins().bin_height())
