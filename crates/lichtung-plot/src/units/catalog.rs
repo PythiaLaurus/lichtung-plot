@@ -351,7 +351,10 @@ impl Catalog {
     fn load(table: Table) -> Self {
         let mut blocked = table.reserved;
         blocked.extend(table.prefix_exceptions.into_keys());
-        blocked.extend(table.additional_levels.keys().cloned());
+        for (name, row) in &table.additional_levels {
+            blocked.insert(name.clone());
+            blocked.extend(row.spellings.iter().cloned());
+        }
         blocked.extend(
             table
                 .logarithms
@@ -435,7 +438,14 @@ pub(super) fn logarithm(token: &str) -> Option<&'static logarithmic::Record> {
         .find(|r| r.spellings.iter().any(|s| s == token))
 }
 pub(super) fn additional(token: &str) -> Option<&'static logarithmic::Additional> {
-    TABLE.additional_levels.get(token)
+    TABLE.additional_levels.iter().find_map(|(name, row)| {
+        let admitted = if row.spellings.is_empty() {
+            name == token
+        } else {
+            row.spellings.iter().any(|s| s == token)
+        };
+        admitted.then_some(row)
+    })
 }
 pub(super) fn context(id: &str) -> Option<&'static str> {
     TABLE.contexts.get(id).map(String::as_str)

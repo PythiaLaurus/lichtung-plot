@@ -943,3 +943,172 @@ fn rms_pressure_requires_a_positive_convertible_reference() {
         );
     }
 }
+#[test]
+fn standard_pressure_references_preserve_aliases_and_physical_zero_points() {
+    let table: serde_json::Value = serde_json::from_str(include_str!("definitions.json")).unwrap();
+    for (name, magnitude, alias, canonical) in [
+        ("dB_SPL_20uPa", 20., "dB_SPL_air", "dB re 20 µPa"),
+        ("dB_SPL_1uPa", 1., "dB_SPL_water", "dB re 1 µPa"),
+    ] {
+        let standard = unit(name);
+        assert_eq!(standard.log_kind(), Some(LogKind::RmsSoundPressure));
+        assert_eq!(standard.reference().unwrap().value(), magnitude);
+        assert_eq!(standard.reference().unwrap().unit(), &unit("µPa"));
+        assert!(standard.same_representation(&unit(alias)));
+        assert!(standard.same_representation(&unit(canonical)));
+        assert_eq!(standard.canonical_expression(), canonical);
+        assert_eq!(
+            standard.format(UnitFormat::Ascii).unwrap(),
+            canonical.replace('µ', "u")
+        );
+        assert!(standard.format(UnitFormat::Latex).unwrap().contains("\\mu"));
+        for spelling in table["additional_levels"][name]["spellings"]
+            .as_array()
+            .unwrap()
+        {
+            let spelling = spelling.as_str().unwrap();
+            let original = unit(spelling);
+            assert!(original.same_representation(&standard), "{spelling}");
+            assert_eq!(original.expression(), spelling);
+            assert_eq!(original.format(UnitFormat::Unicode).unwrap(), canonical);
+            assert_eq!(
+                original
+                    .converter_to(&unit("µPa"))
+                    .unwrap()
+                    .convert(0.)
+                    .unwrap(),
+                magnitude
+            );
+            assert_eq!(
+                unit("µPa")
+                    .converter_to(&original)
+                    .unwrap()
+                    .convert(magnitude)
+                    .unwrap(),
+                0.
+            );
+            assert_eq!(
+                serde_json::from_str::<Unit>(&serde_json::to_string(&original).unwrap()).unwrap(),
+                original
+            );
+            assert_eq!(
+                UnitTarget::automatic()
+                    .resolve(&original, (1., 1e6))
+                    .unwrap(),
+                original
+            );
+        }
+        let custom = Unit::log_level(
+            "SPL",
+            Quantity::new(magnitude, "µPa").unwrap(),
+            LogKind::RmsSoundPressure,
+        )
+        .unwrap();
+        assert!(standard.same_representation(&custom));
+        assert!(Unit::log_level(
+            name,
+            Quantity::new(4., "Pa").unwrap(),
+            LogKind::RmsSoundPressure
+        )
+        .is_err());
+        assert!(standard.converter_to(&unit("dBW")).is_err());
+        assert!(standard.converter_to(&unit("dBV")).is_err());
+        assert!(standard.converter_to(&unit("W/m²")).is_err());
+        assert!(standard.converter_to(&unit("Pa²*s")).is_err());
+    }
+    let a = unit("dB_SPL_air");
+    let b = unit("dB_SPL_water");
+    assert!(!a.same_representation(&b));
+    let map = a.converter_to(&b).unwrap();
+    assert!(map.is_affine());
+    assert_eq!(map.convert(0.).unwrap(), 26.020_599_913_279_625);
+    assert_eq!(
+        map.inverse().unwrap().convert(0.).unwrap(),
+        -26.020_599_913_279_625
+    );
+    assert_eq!(map.derivative(10.).unwrap(), 1.);
+    assert_eq!(convert(1., "Pa", "dB_SPL_air"), 93.979_400_086_720_37);
+    assert_eq!(convert(1., "Pa", "dB_SPL_water"), 120.);
+    let restored: Converter = serde_json::from_str(&serde_json::to_string(&map).unwrap()).unwrap();
+    assert_eq!(restored.convert(0.).unwrap(), map.convert(0.).unwrap());
+    assert_eq!(
+        restored.inverse().unwrap().convert(120.).unwrap(),
+        93.979_400_086_720_37
+    );
+    assert!(UnitRegistry::standard()
+        .define("dB_SPL_air", Quantity::new(1., "m").unwrap())
+        .is_err());
+}
+#[test]
+fn additional_signal_references_retain_their_roles_and_spelling() {
+    let table: serde_json::Value = serde_json::from_str(include_str!("definitions.json")).unwrap();
+    for (name, role, reference, amount) in [
+        ("dBV", LogKind::RmsVoltage, "V", 1.),
+        ("dBu_audio", LogKind::RmsVoltage, "mV", 775.),
+        ("dBu_field", LogKind::ElectricFieldStrength, "µV/m", 1.),
+        ("dBµV", LogKind::RmsVoltage, "µV", 1.),
+    ] {
+        let u = unit(name);
+        assert_eq!(u.reference().unwrap().value(), amount);
+        assert_eq!(u.reference().unwrap().unit(), &unit(reference));
+        assert_eq!(u.log_kind(), Some(role));
+        assert_eq!(convert(0., name, reference), amount);
+        assert_eq!(convert(amount, reference, name), 0.);
+        assert_eq!(convert(amount * 10., reference, name), 20.);
+        assert!(u.same_representation(
+            &Unit::log_level("dB", Quantity::new(amount, reference).unwrap(), role).unwrap()
+        ));
+        if let Some(aliases) = table["additional_levels"][name]["spellings"].as_array() {
+            for alias in aliases {
+                let other = unit(alias.as_str().unwrap());
+                assert!(other.same_representation(&u), "{alias}");
+                assert!(
+                    unit(other.canonical_expression()).same_representation(&u),
+                    "{alias}"
+                );
+                assert_eq!(
+                    serde_json::from_str::<Unit>(&serde_json::to_string(&other).unwrap()).unwrap(),
+                    other
+                );
+            }
+        }
+    }
+    assert_eq!(convert(0., "dBV", "dBµV"), 120.);
+    assert_eq!(convert(0., "dBµV", "dBV"), -120.);
+    assert_eq!(convert(0., "dB re 0.775 V", "mV"), 775.);
+    assert_eq!(convert(0., "dBu_field", "V/m"), 1e-6);
+    assert_eq!(convert(0., "dBu_audio", "dBV"), -2.213_965_949_873_794_2);
+    assert_eq!(unit("dBµW").log_kind(), Some(LogKind::Power));
+    for (a, b) in [
+        ("dBu_audio", "dBu_field"),
+        ("dBu_audio", "dBµW"),
+        ("dBu_field", "dBµV"),
+        ("dBu_field", "dB_SPL_water"),
+    ] {
+        assert!(unit(a).converter_to(&unit(b)).is_err());
+    }
+    assert!(Unit::log_level("dB", Quantity::new(1., "V/m").unwrap(), LogKind::RmsVoltage).is_err());
+    assert!(Unit::log_level(
+        "dB",
+        Quantity::new(1., "V").unwrap(),
+        LogKind::ElectricFieldStrength
+    )
+    .is_err());
+}
+
+#[test]
+fn regional_conventions_require_their_qualified_spellings() {
+    for (name, target, value) in [
+        ("US_therm", "J", 105_480_400.),
+        ("EC_therm", "J", 105_506_000.),
+        ("FDA_cup", "mL", 240.),
+        ("FDA_fluid_ounce", "mL", 30.),
+        ("FDA_ounce", "g", 28.),
+        ("FDA_tablespoon", "mL", 15.),
+        ("FDA_teaspoon", "mL", 5.),
+    ] {
+        assert_eq!(convert(1., name, target), value);
+    }
+    assert!(unit("therm").converter_to(&unit("J")).is_err());
+    assert!(!unit("FDA_cup").same_representation(&unit("US_cup")));
+}
