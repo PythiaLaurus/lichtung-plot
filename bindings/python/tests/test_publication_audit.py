@@ -76,10 +76,12 @@ def test_reuse_a_published_scatter_at_half_size_and_recheck_the_raster(tmp_path)
     )
     png_bytes = lp.Drawing().size(100, 100).encode("png", scale=1.0)
     raster = ImageAsset.from_png_bytes(png_bytes)
-    composed = scatter.compose([Placement(raster, box=Rect(10.0, 10.0, 96.0, 96.0), fit="fill")]).output
+    composed = scatter.compose([Placement(raster, box=Rect(10.0, 10.0, 96.0, 48.0), fit="fill")]).output
     sci_rep = composed.publication_report(science)
     assert sci_rep.min_marker_pt == pytest.approx(3.0, abs=0.05)
     assert sci_rep.min_raster_dpi == pytest.approx(100.0, abs=1.0)
+    # A 100 × 200 dpi placement contributes its lower resolution to both bounds.
+    assert sci_rep.max_raster_dpi == pytest.approx(100.0, abs=1.0)
     assert sci_rep.has_warnings
     checks = {f.check for f in sci_rep.findings if f.severity == "warning"}
     assert {"panel_tag", "marker_size", "raster_resolution"}.issubset(checks)
@@ -105,7 +107,7 @@ def test_reuse_a_published_scatter_at_half_size_and_recheck_the_raster(tmp_path)
     path = tmp_path / "panel.svg"
     nested.svg(path)
     page = ElementTree.parse(path).getroot()
-    assert page.attrib["width"] == f"{nested_rep.final_width_mm:g}mm"
+    assert page.attrib["width"] == f"{nested_rep.spec.width_mm:g}mm"
     assert page.find(".//{*}image") is not None
     nested.pdf(tmp_path / "panel.pdf", text="embedded")
     assert (tmp_path / "panel.pdf").read_bytes().startswith(b"%PDF-")

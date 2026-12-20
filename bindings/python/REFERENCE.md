@@ -1549,7 +1549,7 @@ from lichtung_plot.output import PublicationSpec
 spec = PublicationSpec.science(2)
 output = scatter(x=[0, 1], y=[2, 4]).size(spec.width_mm, 70, unit="mm").render()
 report = output.publication_report(spec)
-print(report.final_width_mm, report.final_height_mm, report.scale)
+print(report.spec.width_mm, report.final_height_mm, report.scale)
 print(report.ordinary_text_min_pt, report.min_marker_pt, report.min_raster_dpi)
 for finding in report.findings:
     print(finding.severity, finding.check, finding.message)
@@ -1557,19 +1557,19 @@ for finding in report.findings:
 
 The report evaluates the frozen page scaled proportionally to the target width
 without changing it. It exposes `spec`, `source_width_mm`, `source_height_mm`,
-`final_width_mm`, `final_height_mm`, `scale`, text bounds (`min_text_pt`,
-`max_text_pt`,
+`final_height_mm`, `scale`, text bounds (`min_text_pt`, `max_text_pt`,
 `ordinary_text_min_pt`, `ordinary_text_max_pt`, `panel_tag_min_pt`,
 `panel_tag_max_pt`) with counts (`text_run_count`, `panel_tag_count`,
 `math_run_count`), stroke bounds (`min_stroke_pt`, `max_stroke_pt`) and
 `stroke_count`, marker bounds (`min_marker_pt`, `max_marker_pt`) and
 `marker_count`, `min_raster_dpi`, `max_raster_dpi`, `raster_image_count`,
-`deferred_pixel_field_count`, `external_svg_count`, and font counts
-(`font_count`, `embeddable_font_count`, `subsettable_font_count`,
-`non_embeddable_font_count`). Nested transforms and clipping are respected;
-uncertain geometry such as non-uniform transforms, partial clipping, math,
-unclassified paths, pattern tiles, unknown text roles or external SVGs surface
-as advisories or limitations rather than hard verdicts. Findings have
+`external_svg_count`, and font counts (`font_count`, `embeddable_font_count`,
+`subsettable_font_count`). Each fixed image contributes the lower of its
+horizontal and vertical DPI to the reported range. An advisory gives the number of
+images whose resolution depends on the export DPI. The report accounts for
+nested transforms and clipping. It flags measurements that may be incomplete
+because of non-uniform scaling, partial clipping, math, unclassified paths,
+pattern tiles, unknown text roles or external SVGs. Findings have
 `severity` (`"warning"`, `"advisory"` or `"limitation"`), `check` (covering
 height, text size, panel tags, math, strokes, markers, raster resolution, font
 embedding, transforms, clipping, path classification, unknown roles and

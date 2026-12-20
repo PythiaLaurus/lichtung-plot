@@ -306,7 +306,6 @@ fn non_embeddable_and_no_subset_fonts_trigger_font_embedding_advisory() {
     let mut obs = inspect::Observations {
         source_width_mm: 89.0,
         source_height_mm: 60.0,
-        final_width_mm: 89.0,
         final_height_mm: 60.0,
         scale: 1.0,
         font_count: 2,

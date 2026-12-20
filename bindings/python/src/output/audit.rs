@@ -190,11 +190,6 @@ impl PyPublicationReport {
     }
 
     #[getter]
-    fn final_width_mm(&self) -> f64 {
-        self.0.final_width_mm()
-    }
-
-    #[getter]
     fn final_height_mm(&self) -> f64 {
         self.0.final_height_mm()
     }
@@ -280,11 +275,6 @@ impl PyPublicationReport {
     }
 
     #[getter]
-    fn deferred_pixel_field_count(&self) -> usize {
-        self.0.deferred_pixel_field_count()
-    }
-
-    #[getter]
     fn external_svg_count(&self) -> usize {
         self.0.external_svg_count()
     }
@@ -320,11 +310,6 @@ impl PyPublicationReport {
     }
 
     #[getter]
-    fn non_embeddable_font_count(&self) -> usize {
-        self.0.non_embeddable_font_count()
-    }
-
-    #[getter]
     fn findings<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(
             py,
@@ -346,7 +331,7 @@ impl PyPublicationReport {
         format!(
             "PublicationReport(venue={:?}, final_size_mm=({:.2}, {:.2}), scale={:.4}, findings={})",
             self.0.spec().venue().as_str(),
-            self.0.final_width_mm(),
+            self.0.spec().width_mm(),
             self.0.final_height_mm(),
             self.0.scale(),
             self.0.findings().len(),

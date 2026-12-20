@@ -415,7 +415,7 @@ fn evaluate_advisories(
             None,
             None,
             format!(
-                "{} deferred pixel field(s) sample at the chosen export device DPI rather than a fixed frozen pixel grid",
+                "The resolution of {} image(s) depends on the DPI chosen at export.",
                 obs.deferred_pixel_field_count
             ),
         );

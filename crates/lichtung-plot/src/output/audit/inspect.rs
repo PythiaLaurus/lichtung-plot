@@ -93,7 +93,6 @@ impl PanelTagObservation {
 pub(super) struct Observations {
     pub(super) source_width_mm: f64,
     pub(super) source_height_mm: f64,
-    pub(super) final_width_mm: f64,
     pub(super) final_height_mm: f64,
     pub(super) scale: f64,
 
@@ -373,7 +372,7 @@ fn same_path(a: &PublicationPath, b: &PublicationPath) -> bool {
     a.verbs().len() == b.verbs().len() && a.verbs().eq(b.verbs())
 }
 
-fn geometry_for(page: &PublicationPage, spec: PublicationSpec) -> (f64, f64, f64, f64, f64) {
+fn geometry_for(page: &PublicationPage, spec: PublicationSpec) -> (f64, f64, f64, f64) {
     let final_width_mm = spec.width_mm();
     if let Some(phys) = page.physical_size() {
         let source_width_mm = phys_to_mm(phys.width(), phys.unit());
@@ -390,26 +389,14 @@ fn geometry_for(page: &PublicationPage, spec: PublicationSpec) -> (f64, f64, f64
             let scale = final_width_mm / source_width_mm;
             (scale, source_height_mm * scale)
         };
-        (
-            source_width_mm,
-            source_height_mm,
-            final_width_mm,
-            final_height_mm,
-            scale,
-        )
+        (source_width_mm, source_height_mm, final_height_mm, scale)
     } else {
         let (w_css, h_css) = page.size_css_px();
         let source_width_mm = w_css * (MM_PER_INCH / CSS_PX_PER_INCH);
         let source_height_mm = h_css * (MM_PER_INCH / CSS_PX_PER_INCH);
         let scale = final_width_mm / source_width_mm;
         let final_height_mm = final_width_mm * (h_css / w_css);
-        (
-            source_width_mm,
-            source_height_mm,
-            final_width_mm,
-            final_height_mm,
-            scale,
-        )
+        (source_width_mm, source_height_mm, final_height_mm, scale)
     }
 }
 
@@ -423,15 +410,13 @@ pub(super) fn inspect(output: &Output, spec: PublicationSpec) -> Result<Observat
     let viewport = Rect::new(0.0, 0.0, page_w, page_h)?;
     let viewport_box = KRect::new(0.0, 0.0, page_w, page_h);
 
-    let (source_width_mm, source_height_mm, final_width_mm, final_height_mm, scale) =
-        geometry_for(&page, spec);
+    let (source_width_mm, source_height_mm, final_height_mm, scale) = geometry_for(&page, spec);
     let final_pt_per_css_px = PT_PER_CSS_PX * scale;
     let final_in_per_css_px = scale / CSS_PX_PER_INCH;
 
     let mut obs = Observations {
         source_width_mm,
         source_height_mm,
-        final_width_mm,
         final_height_mm,
         scale,
         image_font_substitution_count: output.image_font_substitutions().len(),

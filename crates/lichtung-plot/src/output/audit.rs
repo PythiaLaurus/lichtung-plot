@@ -148,7 +148,6 @@ pub struct PublicationReport {
     spec: PublicationSpec,
     source_width_mm: f64,
     source_height_mm: f64,
-    final_width_mm: f64,
     final_height_mm: f64,
     scale: f64,
     min_text_pt: Option<f64>,
@@ -166,7 +165,6 @@ pub struct PublicationReport {
     min_raster_dpi: Option<f64>,
     max_raster_dpi: Option<f64>,
     raster_image_count: usize,
-    deferred_pixel_field_count: usize,
     external_svg_count: usize,
     min_marker_pt: Option<f64>,
     max_marker_pt: Option<f64>,
@@ -184,31 +182,25 @@ impl PublicationReport {
         self.spec
     }
 
-    /// Source page width in millimeters before scaling to [`Self::final_width_mm`].
+    /// Source page width in millimeters before scaling to the target [`PublicationSpec::width_mm`].
     #[must_use]
     pub const fn source_width_mm(&self) -> f64 {
         self.source_width_mm
     }
 
-    /// Source page height in millimeters before scaling to [`Self::final_width_mm`].
+    /// Source page height in millimeters before scaling to the target [`PublicationSpec::width_mm`].
     #[must_use]
     pub const fn source_height_mm(&self) -> f64 {
         self.source_height_mm
     }
 
-    /// Target publication width in millimeters.
-    #[must_use]
-    pub const fn final_width_mm(&self) -> f64 {
-        self.final_width_mm
-    }
-
-    /// Actual proportional final height in millimeters at [`Self::final_width_mm`].
+    /// Actual proportional final height in millimeters at the target [`PublicationSpec::width_mm`].
     #[must_use]
     pub const fn final_height_mm(&self) -> f64 {
         self.final_height_mm
     }
 
-    /// Proportional linear scale factor (`final_width_mm / source_width_mm`).
+    /// Proportional linear scale factor (`spec.width_mm() / source_width_mm`).
     #[must_use]
     pub const fn scale(&self) -> f64 {
         self.scale
@@ -294,15 +286,16 @@ impl PublicationReport {
         self.stroke_count
     }
 
-    /// Lowest effective embedded raster resolution in DPI at final size,
-    /// or `None` when no fixed embedded rasters had determinable resolution.
+    /// Lowest effective DPI among fixed raster placements at the target size.
+    /// Each placement contributes the lower of its horizontal and vertical DPI.
+    /// Returns `None` when no placement could be measured.
     #[must_use]
     pub const fn min_raster_dpi(&self) -> Option<f64> {
         self.min_raster_dpi
     }
 
-    /// Highest effective embedded raster resolution in DPI at final size,
-    /// or `None` when no fixed embedded rasters had determinable resolution.
+    /// Highest of the per-placement effective DPI values defined by [`Self::min_raster_dpi`].
+    /// Returns `None` when no placement could be measured.
     #[must_use]
     pub const fn max_raster_dpi(&self) -> Option<f64> {
         self.max_raster_dpi
@@ -312,12 +305,6 @@ impl PublicationReport {
     #[must_use]
     pub const fn raster_image_count(&self) -> usize {
         self.raster_image_count
-    }
-
-    /// Number of visible deferred pixel fields (sampled at export device DPI).
-    #[must_use]
-    pub const fn deferred_pixel_field_count(&self) -> usize {
-        self.deferred_pixel_field_count
     }
 
     /// Number of visible embedded external SVG placements.
@@ -364,12 +351,6 @@ impl PublicationReport {
     #[must_use]
     pub const fn subsettable_font_count(&self) -> usize {
         self.subsettable_font_count
-    }
-
-    /// Number of visible native faces restricted to outlines only.
-    #[must_use]
-    pub const fn non_embeddable_font_count(&self) -> usize {
-        self.font_count.saturating_sub(self.embeddable_font_count)
     }
 
     /// Structured warnings, advisories and inspection limitations for review.
@@ -420,7 +401,6 @@ impl Output {
                 spec,
                 source_width_mm: obs.source_width_mm,
                 source_height_mm: obs.source_height_mm,
-                final_width_mm: obs.final_width_mm,
                 final_height_mm: obs.final_height_mm,
                 scale: obs.scale,
                 min_text_pt: obs.min_text_pt,
@@ -438,7 +418,6 @@ impl Output {
                 min_raster_dpi: obs.min_raster_dpi,
                 max_raster_dpi: obs.max_raster_dpi,
                 raster_image_count: obs.raster_image_count,
-                deferred_pixel_field_count: obs.deferred_pixel_field_count,
                 external_svg_count: obs.external_svg_count,
                 min_marker_pt: obs.min_marker_pt,
                 max_marker_pt: obs.max_marker_pt,
