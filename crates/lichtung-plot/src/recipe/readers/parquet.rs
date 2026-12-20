@@ -16,7 +16,10 @@ use parquet::arrow::{
 };
 
 use crate::{
-    data::{Date, Duration, RawKey, RawKeyValues, TimeZone, Timestamp},
+    data::{
+        ArrowMeasurement, CfTimeOffset, Date, Duration, RawKey, RawKeyValues, TimeValues, TimeZone,
+        Timestamp,
+    },
     Result,
 };
 
@@ -65,6 +68,18 @@ pub(super) fn read<'a>(path: &Path) -> Result<BindingObject<'a>> {
             let metadata = metadata.clone();
             let name = name.clone();
             move || {
+                let schema = metadata.schema();
+                let field = schema.field(index);
+                let measurement = ArrowMeasurement::decode(
+                    schema.metadata().get("Conventions").map(String::as_bytes),
+                    |key| field.metadata().get(key).map(String::as_bytes),
+                )
+                .map_err(|e| e.with_prefix(&format!("Parquet field {name:?}")))?;
+                if !numeric && !matches!(measurement, ArrowMeasurement::Plain) {
+                    return Err(invalid(format!(
+                        "Parquet field {name:?}: measurement requires a numeric field"
+                    )));
+                }
                 let builder = ParquetRecordBatchReaderBuilder::new_with_metadata(
                     data.clone(),
                     metadata.clone(),
@@ -85,8 +100,7 @@ pub(super) fn read<'a>(path: &Path) -> Result<BindingObject<'a>> {
                         values.push(raw(column.as_ref(), index)?);
                     }
                 }
-                let values = RawKeyValues::nullable(&name, values)?;
-                Ok(BindingObject::typed_keys(values, dtype))
+                project(&name, dtype, measurement, values)
             }
         });
         fields.push(BindingField::new(
@@ -97,6 +111,36 @@ pub(super) fn read<'a>(path: &Path) -> Result<BindingObject<'a>> {
         ));
     }
     Ok(BindingObject::table(rows, fields))
+}
+
+fn project<'a>(
+    name: &str,
+    dtype: super::super::bindings::BindingColumnType,
+    measurement: ArrowMeasurement,
+    values: Vec<Option<RawKey>>,
+) -> Result<BindingObject<'a>> {
+    let unit = match measurement {
+        ArrowMeasurement::Time(reference) => {
+            let offsets = values.into_iter().map(|value| value.map(offset));
+            return TimeValues::from_cf(name, offsets, reference).map(BindingObject::cf_instants);
+        }
+        ArrowMeasurement::Measurement(unit) => Some(unit),
+        ArrowMeasurement::Plain => None,
+    };
+    let column = BindingObject::typed_keys(RawKeyValues::nullable(name, values)?, dtype);
+    Ok(match unit {
+        Some(unit) => column.measured_field(name, unit),
+        None => column,
+    })
+}
+
+// The numeric Arrow types accepted above are at most 64 bits wide.
+fn offset(value: RawKey) -> CfTimeOffset {
+    match value {
+        RawKey::Float(x) => CfTimeOffset::Float(x),
+        RawKey::Integer(n) => CfTimeOffset::Integer(n.to_i128().expect("Arrow integer fits i128")),
+        _ => unreachable!("numeric Parquet field"),
+    }
 }
 
 fn parquet_error(error: &parquet::errors::ParquetError) -> crate::Error {

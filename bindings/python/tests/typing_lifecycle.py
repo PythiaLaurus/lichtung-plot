@@ -1523,6 +1523,8 @@ def logarithmic_measurement_contract() -> None:
     assert_type(pressure.reference, Quantity | None)
     assert_type(Unit.log_ratio("dB", "amplitude"), Unit)
     assert_type(Unit("strain").kind, QuantityKind)
+    metadata = assert_type(Unit("mm").to_arrow_metadata(), str)
+    assert_type(Unit.from_arrow_metadata(metadata), Unit)
     assert_type(Unit("kBd").family, str | None)
     assert_type(Unit("inHg_0C").contexts, dict[str, str])
     assert_type(Unit("m_e").symbolic_factors, dict[str, tuple[int, int]])

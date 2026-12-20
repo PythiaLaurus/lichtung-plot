@@ -170,6 +170,17 @@ impl PyUnit {
             .map(Self)
             .map_err(native_error)
     }
+    /// Encode the value for the Arrow field key org.lichtung.plot.unit.
+    fn to_arrow_metadata(&self) -> PyResult<String> {
+        self.0.to_arrow_metadata().map_err(native_error)
+    }
+    /// Reconstruct a standard or self-contained Arrow field unit.
+    #[staticmethod]
+    fn from_arrow_metadata(value: &str) -> PyResult<Self> {
+        Unit::from_arrow_metadata(value)
+            .map(Self)
+            .map_err(native_error)
+    }
     /// Select the physical convention of a logarithmic ratio.
     #[staticmethod]
     fn log_ratio(expression: &str, kind: &str) -> PyResult<Self> {

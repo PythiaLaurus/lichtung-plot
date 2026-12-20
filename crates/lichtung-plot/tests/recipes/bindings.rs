@@ -504,3 +504,85 @@ fn calendar_keys_rebuild_across_the_full_native_year_range() -> lichtung_plot::R
     }
     Ok(())
 }
+
+#[test]
+fn parquet_measurements_follow_selected_fields_and_retain_cf_offsets() -> lichtung_plot::Result<()>
+{
+    use arrow_array::{Float64Array, RecordBatch, UInt64Array};
+    use arrow_schema::{DataType, Field, Schema};
+    use lichtung_plot::units::{Quantity, Unit, UnitRegistry};
+    use std::{collections::HashMap, fs::File, sync::Arc};
+
+    let step = UnitRegistry::standard()
+        .define("gauge_step", Quantity::new(0.5, "mm")?)?
+        .parse("gauge_step")?;
+    let encoded = step.to_arrow_metadata()?;
+    assert_eq!(Unit::from_arrow_metadata(&encoded)?, step);
+    assert!(Unit::from_arrow_metadata(&encoded.replace("scientific-1:", "unknown:")).is_err());
+    let field = |name: &str, dtype, key: &str, value: &str| {
+        Field::new(name, dtype, true)
+            .with_metadata(HashMap::from([(key.to_owned(), value.to_owned())]))
+    };
+    let native = "org.lichtung.plot.unit";
+    let epoch = "ns since 2000-01-01T01:00:00.000000001+01:00";
+    let schema = Arc::new(Schema::new_with_metadata(
+        vec![
+            field("time", DataType::Float64, "units", epoch),
+            field("gauge", DataType::Float64, native, &encoded),
+            field("unknown", DataType::Float64, native, "v2:mm"),
+            field("id", DataType::UInt64, native, "v1:1"),
+        ],
+        HashMap::from([("Conventions".to_owned(), "CF-1.12".to_owned())]),
+    ));
+    let batch = RecordBatch::try_new(
+        schema.clone(),
+        vec![
+            Arc::new(Float64Array::from(vec![0., 0.5, 2.])),
+            Arc::new(Float64Array::from(vec![Some(10.), None, Some(12.)])),
+            Arc::new(Float64Array::from(vec![0.; 3])),
+            Arc::new(UInt64Array::from(vec![1, (1_u64 << 53) + 1, 3])),
+        ],
+    )
+    .unwrap();
+    let dir = tempfile::tempdir()?;
+    let mut writer = parquet::arrow::ArrowWriter::try_new(
+        File::create(dir.path().join("measure.parquet"))?,
+        schema,
+        None,
+    )
+    .unwrap();
+    writer.write(&batch).unwrap();
+    writer.close().unwrap();
+
+    let path = dir.path().join("line.toml");
+    let plot_source = |name: &str, options: &str| {
+        file_recipe(
+            &path,
+            &format!("path=\"measure.parquet\"\n{options}"),
+            &format!("input.xy={{x=\"time\",x_type=\"instant\",y=\"{name}\"}}\nsource_rows=\"id\""),
+        )
+    };
+    let recipe = plot_source("reading", "key_map={reading=\"gauge\"}");
+    let RecipeFigure::Line(plot) = recipe.build()? else {
+        panic!("line")
+    };
+    let x = plot.data(DataRole::X)?;
+    let times = x.axis()?;
+    let clock = times.get_instant().unwrap();
+    assert_eq!(clock.cf_reference().unwrap().units(), epoch);
+    assert_eq!(
+        clock.get(1).unwrap().unwrap().unix_ns(),
+        946_684_800_000_000_002
+    );
+    let y = plot.data(DataRole::Y)?.numeric()?;
+    assert_eq!(y.get_unit(), Some(&step));
+    assert_eq!(y.get(1), Some(None));
+    assert_eq!(y.converted(&Unit::parse("mm")?)?.get(2), Some(Some(6.)));
+    assert_eq!(x.source_rows().unwrap().as_slice()[1], (1_usize << 53) + 1);
+    assert!(plot_source("gauge", "column_units={gauge=\"mm\"}")
+        .build()
+        .is_err());
+    assert!(plot_source("unknown", "").build().is_err());
+    assert!(plot_source("id", "").build().is_err());
+    Ok(())
+}

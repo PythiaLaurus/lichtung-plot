@@ -47,6 +47,15 @@ impl BindingObject<'_> {
         })
     }
 
+    pub(in crate::recipe) fn measured_field(self, name: &str, unit: Unit) -> Self {
+        Self(Rc::new(Object::Measured {
+            input: self,
+            selector: BindingSelector::Key(RawKey::from(name)),
+            unit: FieldUnit::Memory(unit),
+            resolved: OnceCell::new(),
+        }))
+    }
+
     pub(in crate::recipe) fn file_units(
         self,
         source: &str,
@@ -123,6 +132,10 @@ impl BindingObject<'_> {
     }
 
     pub(in crate::recipe) fn numeric_values(&self, name: &str) -> Result<NumericValues> {
+        self.project_numeric(name, false)
+    }
+
+    fn project_numeric(&self, name: &str, measured: bool) -> Result<NumericValues> {
         match self.loaded_object()? {
             Object::Measured {
                 input,
@@ -143,7 +156,7 @@ impl BindingObject<'_> {
                             resolved.get().expect("decoded file unit")
                         }
                     };
-                    let values = input.numeric_values(name)?;
+                    let values = input.project_numeric(name, true)?;
                     if values
                         .get_unit()
                         .is_some_and(|u| u.same_representation(unit))
@@ -159,8 +172,8 @@ impl BindingObject<'_> {
             | Object::TableColumn {
                 vector: Some(vector),
                 ..
-            } => vector.numeric_values(name),
-            _ => self.column()?.numeric_values(name),
+            } => vector.project_numeric(name, measured),
+            _ => self.column()?.numeric_values(name, measured),
         }
     }
 }

@@ -5,6 +5,8 @@ pub use crate::spec::{Bounds, EstimateStatus};
 pub use crate::values::SourceRows;
 pub use arrays::{ArrayElementType, ArrayValueType, ArrayValues, NdArray};
 #[doc(hidden)]
+pub use arrow_measurement::ArrowMeasurement;
+#[doc(hidden)]
 /// The actual native collection capture, for source-free adapter restoration.
 #[doc(hidden)]
 pub enum CapturedCollection<'a> {
@@ -62,6 +64,7 @@ mod arrays;
 pub(crate) mod binding;
 #[doc(hidden)]
 pub use facet_grid::{FacetGridDraw, FacetProjection};
+mod arrow_measurement;
 pub(crate) mod category;
 mod cf_time;
 mod facet_grid;

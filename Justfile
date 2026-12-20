@@ -109,7 +109,7 @@ test-units:
         numeric::affine:: stats::regression:: kde_and_support_follow_ only_singletons_and_constant_ \
         normalization::tests:: logarithmic_axes_require_ reversed_log_axis_preserves_ \
         wide_temporal_projection_ calendar_keys_rebuild_across_the_full_native_year_range \
-        faceted_page_requests_survive_ cf_reference_replays_ color_log_recipe_keeps_ \
+        faceted_page_requests_survive_ cf_reference_replays_ parquet_measurements_ color_log_recipe_keeps_ \
         composites::layer_axis_borrows_ composites::mixed_text_projection_
 
 # Enable uom only on the adapter that consumes typed SI values.

@@ -465,6 +465,10 @@ impl BindingObject<'_> {
         Self::projected_keys(values, dtype, BTreeMap::new(), None)
     }
 
+    pub(in crate::recipe) fn cf_instants(values: crate::data::TimeValues) -> Self {
+        Self(Rc::new(Object::Column(Column::Instant(values))))
+    }
+
     pub(super) fn keys_with_integer_zero(
         values: RawKeyValues,
         dtype: BindingColumnType,
@@ -577,9 +581,7 @@ impl BindingInput for &crate::data::TimeValues {
 impl BindingInput for crate::data::TimeValues {
     fn binding_object(&self) -> Result<BindingObject<'_>> {
         if self.cf_reference().is_some() {
-            return Ok(BindingObject(Rc::new(Object::Column(Column::Instant(
-                self.clone(),
-            )))));
+            return Ok(BindingObject::cf_instants(self.clone()));
         }
         Ok(BindingObject::keys(time_keys(self)?, false))
     }
@@ -1732,7 +1734,7 @@ impl Column {
         }
     }
 
-    pub(super) fn numeric_values(&self, name: &str) -> Result<NumericValues> {
+    fn numeric_values(&self, name: &str, measured: bool) -> Result<NumericValues> {
         use crate::data::source::collect_source;
         let values = match self {
             Self::Numeric(values) => return Ok(values.clone().with_value_name(name)),
@@ -1749,7 +1751,8 @@ impl Column {
                 if let Some(&value) = numeric_projections.get(&row) {
                     return Ok(Some(value));
                 }
-                key.map(number).transpose()
+                key.map(|key| number(key, measured.then_some(row)))
+                    .transpose()
             }))?,
             Self::Text { values, dtype, .. } => collect_source(values.iter().map(|value| {
                 value
@@ -1973,7 +1976,7 @@ impl Column {
                         Some(key) => numeric_projections
                             .get(&index)
                             .copied()
-                            .map_or_else(|| number(key), Ok)
+                            .map_or_else(|| number(key, None), Ok)
                             .map(SignificanceMark::PValue),
                         None => Err(invalid("missing significance mark")),
                     }
@@ -2091,10 +2094,20 @@ impl Column {
     }
 }
 
-fn number(key: &RawKey) -> Result<f64> {
+fn number(key: &RawKey, measured_row: Option<usize>) -> Result<f64> {
     match key {
         RawKey::Integer(value) => {
-            crate::numeric::binary::signed_ratio(value.to_bigint(), 1_u8.into())
+            let integer = value.to_bigint();
+            if let Some(row) = measured_row {
+                if integer.bits() - integer.trailing_zeros().unwrap_or(0)
+                    > u64::from(f64::MANTISSA_DIGITS)
+                {
+                    return Err(invalid(format!(
+                        "integer magnitude at row {row} cannot be represented exactly in binary64"
+                    )));
+                }
+            }
+            crate::numeric::binary::signed_ratio(integer, 1_u8.into())
         }
         RawKey::Float(value) => Ok(*value),
         _ => Err(invalid(
