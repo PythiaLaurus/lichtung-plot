@@ -94,7 +94,7 @@ impl Domain {
     }
 }
 
-pub(super) fn translate(
+pub(crate) fn translate(
     range: (f64, f64),
     from: Option<&Unit>,
     to: Option<&Unit>,

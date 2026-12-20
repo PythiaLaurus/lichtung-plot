@@ -19,10 +19,11 @@ fn include_extent(
     domain: &mut (f64, f64),
     from: &Unit,
     to: &Unit,
+    relation: Option<Equivalency>,
     (lo, hi): (f64, f64),
 ) -> Result<()> {
     if lo <= hi {
-        let converter = from.converter_to(to)?;
+        let converter = from.converter_in(to, relation)?;
         let (lo, hi) = converter.convert_interval((lo, hi))?;
         domain.0 = domain.0.min(lo);
         domain.1 = domain.1.max(hi);
@@ -180,7 +181,7 @@ impl PlotDescription {
         Self::resolve_axis_target(plots, side, Self::shared_unit_policy(plots, side)?)
     }
 
-    fn shared_unit_policy<'a>(
+    pub(crate) fn shared_unit_policy<'a>(
         plots: &[&'a Self],
         side: usize,
     ) -> Result<Option<&'a crate::units::UnitTarget>> {
@@ -254,6 +255,13 @@ impl PlotDescription {
             Ok(())
         };
         for plot in plots {
+            // A domain-only neighbour with an explicit equivalency contributes
+            // the quantity displayed on its axis, e.g. Hz for wavelengths.
+            if let Some(target) = plot.equivalent_target(side) {
+                plot.validate_measurement_target(side, target, position)?;
+                include(target)?;
+                continue;
+            }
             if plot.distribution_height_side() != Some(side) {
                 if let Some(unit) = plot.source_unit(side) {
                     include(unit)?;
@@ -302,6 +310,11 @@ impl PlotDescription {
         policy.resolve(source, domain).map(Some)
     }
 
+    fn equivalent_target(&self, side: usize) -> Option<&Unit> {
+        self.axis_equivalency(side)?;
+        self.target_unit(side)?.fixed_unit()
+    }
+
     fn zero_reference(plots: &[&Self], side: usize, source: &Unit) -> Result<Unit> {
         let axis = axis_name(side);
         // A single declared host defines the reference of its layers.
@@ -335,6 +348,10 @@ impl PlotDescription {
             Ok(())
         };
         for plot in plots {
+            if let Some(target) = plot.equivalent_target(side) {
+                check(target)?;
+                continue;
+            }
             if let Some(unit) = plot.source_unit(side) {
                 check(unit)?;
             }
@@ -431,6 +448,7 @@ impl PlotDescription {
             }
         }
         for plot in plots {
+            let relation = plot.axis_equivalency(side);
             plot.visit_axis_inputs(side, true, |owner, unit, column| {
                 // A gathered rectangle still refers to the original field
                 // directory. Only its selected logical slots train this axis.
@@ -454,11 +472,11 @@ impl PlotDescription {
                         }
                     }
                     for (from, lo, hi) in ranges {
-                        include_extent(&mut domain, from, source, (lo, hi))?;
+                        include_extent(&mut domain, from, source, relation, (lo, hi))?;
                     }
                 } else if let Some(from) = unit {
                     let extent = owner.observation_extent(column, from)?;
-                    include_extent(&mut domain, from, source, extent)?;
+                    include_extent(&mut domain, from, source, relation, extent)?;
                 }
                 Ok(())
             })?;
