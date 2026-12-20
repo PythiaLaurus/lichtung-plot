@@ -5613,7 +5613,13 @@ fn emit_leaf_element(
             )?;
             if let Some(anchor) = snapshot.scale_label {
                 let label = scale_bar::label(
-                    el, guide, anchor, panel_clip, margins, frame, request, scope,
+                    el,
+                    guide,
+                    anchor,
+                    super::layers::scale_bar_interior(panel_clip, margins),
+                    frame,
+                    request,
+                    scope,
                 )?;
                 if let Some(ctx) = layer_scales {
                     ctx.guide_geometry

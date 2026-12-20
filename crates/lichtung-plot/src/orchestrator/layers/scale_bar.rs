@@ -4,7 +4,7 @@ use super::{whole, GuideSnapshot, Point2D, Projection};
 use crate::{
     coordinates::DataAreaCorner,
     elements::{GuideGeometry, GuideSpec},
-    layout::AxisSide,
+    layout::{AxisSide, PixelRect},
     units::Unit,
     Error, Result,
 };
@@ -49,6 +49,30 @@ pub(crate) fn margins(frame: Option<&crate::theme::FrameTheme>, line_width: f64)
     margins
 }
 
+pub(crate) fn interior(panel: PixelRect, [left, right, bottom, top]: [f64; 4]) -> PixelRect {
+    PixelRect::new(
+        panel.x0 + left,
+        panel.x1 - right,
+        panel.y0 + bottom,
+        panel.y1 - top,
+    )
+}
+
+fn check_vertical_anchor(projection: &Projection, top: bool, margin: f64) -> Result<()> {
+    if let Some(map) = projection.axis_mapping(AxisSide::Left).map {
+        let relative = margin / projection.panel_box().height();
+        let fraction = if top == projection.y_reversed() {
+            relative
+        } else {
+            1. - relative
+        };
+        if map.unproject_fraction(fraction).is_none() {
+            return Err(invalid("anchor lies inside a y axis break"));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn measure(
     guide: &GuideSpec,
     projection: &Projection,
@@ -69,7 +93,8 @@ pub(super) fn measure(
     let top = matches!(anchor, DataAreaCorner::TopLeft | DataAreaCorner::TopRight);
     let panel = projection.panel_box();
     let [left_margin, right_margin, bottom_margin, top_margin] = margins;
-    if panel.width() <= left_margin + right_margin || panel.height() <= bottom_margin + top_margin {
+    let area = interior(panel, margins);
+    if area.width() <= 0. || area.height() <= 0. {
         return Err(invalid("panel has no space for a scale bar"));
     }
     if projection.has_custom_coordinates()
@@ -121,37 +146,19 @@ pub(super) fn measure(
     }
     let x0 = projection.try_project_axis(edge, start)?;
     let x1 = projection.try_project_axis(edge, end)?;
-    let expected = if right {
-        panel.x1 - right_margin
-    } else {
-        panel.x0 + left_margin
-    };
+    let expected = if right { area.x1 } else { area.x0 };
     if (x0 - expected).abs() > 1. / 1024.
         || (if right { x0 - x1 } else { x1 - x0 }) <= 0.
-        || x1 < panel.x0 + left_margin
-        || x1 > panel.x1 - right_margin
+        || x1 < area.x0
+        || x1 > area.x1
     {
         return Err(invalid(
             "endpoints collapse or exceed the available panel space",
         ));
     }
     let vertical_margin = if top { top_margin } else { bottom_margin };
-    let y = if top {
-        panel.y1 - top_margin
-    } else {
-        panel.y0 + bottom_margin
-    };
-    if let Some(map) = projection.axis_mapping(AxisSide::Left).map {
-        let fraction = vertical_margin / panel.height();
-        let fraction = if top == projection.y_reversed() {
-            fraction
-        } else {
-            1. - fraction
-        };
-        if map.unproject_fraction(fraction).is_none() {
-            return Err(invalid("anchor lies inside a y axis break"));
-        }
-    }
+    let y = if top { area.y1 } else { area.y0 };
+    check_vertical_anchor(projection, top, vertical_margin)?;
     let points = vec![Point2D::new(x0, y), Point2D::new(x1, y)];
     Ok(GuideSnapshot {
         pieces: vec![whole(points)],

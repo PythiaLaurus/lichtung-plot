@@ -12,7 +12,7 @@ use crate::render::backend::{FillStyle, LineStyle, Point2D};
 use crate::spec::PlotKind;
 use crate::{Color, Error};
 use num_bigint::BigInt;
-pub(crate) use scale_bar::margins as scale_bar_margins;
+pub(crate) use scale_bar::{interior as scale_bar_interior, margins as scale_bar_margins};
 
 impl PlotDescription {
     pub(crate) fn forest_log(&self) -> bool {

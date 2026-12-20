@@ -11,7 +11,6 @@ pub(super) fn label(
     guide: &GuideSpec,
     (point, top): (Point2D, bool),
     panel: PixelRect,
-    margins: [f64; 4],
     frame: &FrameContext<'_>,
     request: &TextRequestContext<'_, '_>,
     scope: &FitScope,
@@ -30,11 +29,7 @@ pub(super) fn label(
     )?
     .ok_or_else(|| Error::Data("scale_bar: distance label is hidden".into()))?;
     let bounds = placement::footprint(placed.placement, &placed.plan)?;
-    let [left, right, bottom, top] = margins;
-    let x0 = panel.x0 + left;
-    let x1 = panel.x1 - right;
-    let y0 = panel.y0 + bottom;
-    let y1 = panel.y1 - top;
+    let (x0, x1, y0, y1) = panel.as_tuple();
     if x1 <= x0 || y1 <= y0 || bounds.width() > x1 - x0 || bounds.y0 < y0 || bounds.y1 > y1 {
         return Err(Error::Data(
             "scale_bar: distance label does not fit the panel".into(),
