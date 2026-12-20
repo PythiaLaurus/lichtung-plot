@@ -5,6 +5,7 @@ use crate::{
     Error,
 };
 use num_bigint::{BigInt, BigUint};
+use num_rational::BigRational;
 
 use moments::Moments;
 
@@ -25,9 +26,10 @@ pub(crate) struct OlsFit {
     n: usize,
     moments: Moments,
     determinant: BigUint,
-    intercept: f64,
-    slope: f64,
-    r_squared: Option<f64>,
+    // The source approximation also accelerates row capture. Its range is
+    // only a requirement when the caller requests source coefficients.
+    source: Result<(f64, f64), &'static str>,
+    pub(crate) r_squared: Option<f64>,
     observations: Option<Vec<OlsObservation>>,
 }
 
@@ -50,24 +52,17 @@ fn check_row(index: usize) -> crate::Result<()> {
     crate::operation::check()
 }
 
-fn coefficient(numerator: &BigInt, denominator: BigUint) -> crate::Result<f64> {
-    let value = signed_ratio(numerator.clone(), denominator).map_err(|_| {
-        Error::Data("ols: fitted coefficients are not numerically representable".into())
-    })?;
+fn coefficient(numerator: &BigInt, denominator: BigUint) -> Result<f64, &'static str> {
+    let value = signed_ratio(numerator.clone(), denominator)
+        .map_err(|_| "ols: fitted coefficients are not numerically representable")?;
     if value == 0. && numerator != &BigInt::ZERO {
-        return Err(Error::Data(
-            "ols: nonzero fitted coefficient underflows binary64".into(),
-        ));
+        return Err("ols: nonzero fitted coefficient underflows binary64");
     }
     Ok(value)
 }
 
 impl OlsFit {
     pub(crate) fn new(x: &[f64], y: &[f64]) -> Result<Self, Error> {
-        Self::with_observations(x, y, false)
-    }
-
-    pub(crate) fn with_observations(x: &[f64], y: &[f64], capture: bool) -> Result<Self, Error> {
         #[cfg(test)]
         OLS_CALLS.with(|count| count.set(count.get() + 1));
         if x.len() != y.len() {
@@ -83,11 +78,14 @@ impl OlsFit {
         }
 
         let moments = Moments::collect(x, y)?;
-        let intercept = coefficient(
+        let source = coefficient(
             &moments.intercept_numerator,
             moments.xx.magnitude() << 1074_usize,
-        )?;
-        let slope = coefficient(&moments.xy, moments.xx.magnitude().clone())?;
+        )
+        .and_then(|intercept| {
+            let slope = coefficient(&moments.xy, moments.xx.magnitude().clone())?;
+            Ok((intercept, slope))
+        });
         let product = &moments.xx * &moments.yy;
         let square = &moments.xy * &moments.xy;
         // The exact centered sum is zero iff all original responses are equal.
@@ -97,26 +95,22 @@ impl OlsFit {
             Some(signed_ratio(square.clone(), product.magnitude().clone())?)
         };
         let determinant = (product - square).into_parts().1;
-        let mut fit = Self {
+        Ok(Self {
             n,
             moments,
             determinant,
-            intercept,
-            slope,
+            source,
             r_squared,
             observations: None,
-        };
-        if capture {
-            fit.observations = Some(fit.capture(x, y)?);
-        }
-        Ok(fit)
+        })
     }
 
     #[expect(
         clippy::cast_precision_loss,
         reason = "sample count used only for leverage"
     )]
-    fn capture(&self, x: &[f64], y: &[f64]) -> crate::Result<Vec<OlsObservation>> {
+    pub(crate) fn capture_observations(&mut self, x: &[f64], y: &[f64]) -> crate::Result<()> {
+        debug_assert_eq!((x.len(), y.len()), (self.n, self.n));
         let mut rows = Vec::new();
         crate::data::source::reserve_source(&mut rows, self.n)?;
         let m = &self.moments;
@@ -128,12 +122,16 @@ impl OlsFit {
         let radius = units(scale)?.into_parts().1;
         let mean = signed_ratio(&m.sum_x - units(origin)? * self.n, &radius * self.n)?;
         let sxx = signed_ratio(m.xx.clone(), &radius * &radius * self.n)?;
-        let tails = observations::Tails::new(self)?;
+        let tails = self
+            .source
+            .ok()
+            .map(|pair| observations::Tails::new(self, pair))
+            .transpose()?;
         for (index, (&a, &b)) in x.iter().zip(y).enumerate() {
             check_row(index)?;
             let (fitted, residual) = if self.determinant == BigUint::ZERO {
                 (b, 0.)
-            } else if let Some(pair) = tails.evaluate(self, a, b) {
+            } else if let Some(pair) = tails.as_ref().and_then(|t| t.evaluate(a, b)) {
                 pair
             } else {
                 let predicted = self.numerator(a)?;
@@ -147,22 +145,42 @@ impl OlsFit {
                 leverage: 1. / self.n as f64 + dx * dx / sxx,
             });
         }
-        Ok(rows)
+        self.observations = Some(rows);
+        Ok(())
     }
 
     pub(crate) fn observations(&self) -> Option<&[OlsObservation]> {
         self.observations.as_deref()
     }
 
-    pub(crate) fn residual_sum_squares(&self) -> Option<f64> {
+    fn rss_denominator(&self) -> BigUint {
         // RSS = (xx*yy - xy²)/(n*xx), still in squared subnormal units.
-        let denominator = (self.moments.xx.magnitude() * self.n) << 2148_usize;
+        (self.moments.xx.magnitude() * self.n) << 2148_usize
+    }
+
+    pub(crate) fn exact_residual_sum_squares(&self) -> BigRational {
+        BigRational::new(
+            self.determinant.clone().into(),
+            self.rss_denominator().into(),
+        )
+    }
+
+    pub(crate) fn residual_sum_squares(&self) -> Option<f64> {
+        let denominator = self.rss_denominator();
         let value = signed_ratio(self.determinant.clone().into(), denominator).ok()?;
         (value != 0. || self.determinant == BigUint::ZERO).then_some(value)
     }
 
-    pub(crate) const fn coefficients(&self) -> (f64, f64, Option<f64>) {
-        (self.intercept, self.slope, self.r_squared)
+    pub(crate) fn source_coefficients(&self) -> crate::Result<(f64, f64)> {
+        self.source.map_err(|reason| Error::Data(reason.into()))
+    }
+
+    pub(crate) fn exact_coefficients(&self) -> (BigRational, BigRational) {
+        let m = &self.moments;
+        (
+            BigRational::new(m.intercept_numerator.clone(), &m.xx << 1074_usize),
+            BigRational::new(m.xy.clone(), m.xx.clone()),
+        )
     }
 
     fn numerator(&self, x: f64) -> crate::Result<BigInt> {
@@ -271,9 +289,10 @@ pub fn ols_with_operation(
 ) -> Result<(f64, f64, Option<f64>), Error> {
     crate::operation::run(options, || {
         crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
-        let coefficients = OlsFit::new(x, y)?.coefficients();
+        let fit = OlsFit::new(x, y)?;
+        let (intercept, slope) = fit.source_coefficients()?;
         crate::operation::checkpoint()?;
-        Ok(coefficients)
+        Ok((intercept, slope, fit.r_squared))
     })
 }
 

@@ -62,11 +62,10 @@ impl Converter {
         math::certify(|bits| Ok(calculus::times(factor(Some(self), bits)?, &q)))
     }
 
-    pub(crate) fn squared_difference(&self, value: f64) -> Result<f64> {
-        let q = finite(value)?;
+    pub(crate) fn squared_difference(&self, q: &Q) -> Result<f64> {
         math::certify(|bits| {
             let (lo, hi) = factor(Some(self), bits)?;
-            Ok(calculus::times((lo.pow(2), hi.pow(2)), &q))
+            Ok(calculus::times((lo.pow(2), hi.pow(2)), q))
         })
     }
 
@@ -81,23 +80,31 @@ impl Converter {
         if x.is_none() && y.is_none() {
             return Ok((intercept, slope));
         }
-        let m = finite(slope)?;
-        let b = finite(intercept)?;
+        Self::affine_model_exact(x, y, &finite(intercept)?, &finite(slope)?)
+    }
+
+    /// An OLS line may only have representable coefficients after conversion.
+    pub(crate) fn affine_model_exact(
+        x: Option<&Self>,
+        y: Option<&Self>,
+        b: &Q,
+        m: &Q,
+    ) -> Result<(f64, f64)> {
         let ratio = |bits| -> Result<Bounds> {
             let (xl, xh) = factor(x, bits)?;
             let (yl, yh) = factor(y, bits)?;
             Ok((yl / xh, yh / xl))
         };
         if x == y && m.is_one() {
-            let shift = math::certify(|bits| Ok(calculus::times(factor(y, bits)?, &b)))?;
-            return Ok((shift, slope));
+            let shift = math::certify(|bits| Ok(calculus::times(factor(y, bits)?, b)))?;
+            return Ok((shift, 1.));
         }
-        let new_slope = math::certify(|bits| Ok(calculus::times(ratio(bits)?, &m)))?;
+        let new_slope = math::certify(|bits| Ok(calculus::times(ratio(bits)?, m)))?;
         let new_intercept = math::certify(|bits| {
-            let (bl, bh) = calculus::times(factor(y, bits)?, &b);
+            let (bl, bh) = calculus::times(factor(y, bits)?, b);
             let (yl, yh) = origin(y, bits)?;
             let (xl, xh) = origin(x, bits)?;
-            let (sl, sh) = calculus::times((xl, xh), &m);
+            let (sl, sh) = calculus::times((xl, xh), m);
             let (low, high) = calculus::multiply_positive((sl, sh), ratio(bits)?);
             Ok((bl + yl - high, bh + yh - low))
         })?;

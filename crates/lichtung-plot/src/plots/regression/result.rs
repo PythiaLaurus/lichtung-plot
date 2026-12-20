@@ -470,8 +470,7 @@ impl super::PreparedRegression {
         let predictions = self.result_predictions(owner, raw_x.name(), &all_members)?;
         let mut domains = observations.domains.clone();
         domains.extend(predictions.fields.result_domains())?;
-        let (intercept, slope, r_squared) = capture.fit.coefficients();
-        let (intercept, slope) = capture.units.coefficients(intercept, slope)?;
+        let (intercept, slope) = capture.coefficients;
         let coefficients = FitCoefficients {
             keys: Arc::from([RawKey::from("intercept"), RawKey::from("slope")]),
             values: numeric_column("coefficient", [intercept, slope].into_iter())?,
@@ -502,8 +501,8 @@ impl super::PreparedRegression {
         let diagnostics = FitDiagnostics {
             rank: 2,
             df: ExactInteger::from(self.alphas.len() - 2),
-            r_squared,
-            rss: capture.units.rss(capture.fit.residual_sum_squares())?,
+            r_squared: capture.fit.r_squared,
+            rss: capture.units.rss(&capture.fit)?,
             rss_unit: capture.units.rss_unit()?,
             leverage,
         };
