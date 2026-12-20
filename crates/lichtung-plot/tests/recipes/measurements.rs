@@ -4,7 +4,7 @@ use lichtung_plot::{
         BindingInfo, BindingRequirement, BindingSelector, BindingSource, Bindings, Recipe,
         RecipeFigure,
     },
-    units::Unit,
+    units::{Unit, UnitTarget},
     NumericValues as N, Plot, Result,
 };
 
