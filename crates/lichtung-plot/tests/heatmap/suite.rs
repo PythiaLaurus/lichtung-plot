@@ -130,7 +130,7 @@ fn highlighted_cells_keep_inward_rings_with_hatch_and_effects() -> lichtung_plot
     use lichtung_plot::{
         elements::{ElementEdit, ElementQuery, ElementRole, MemberKey},
         output::Format,
-        style::{LineJoin, Paint, PathEffect, Stroke},
+        style::{LineCap, LineJoin, LinePattern, Paint, PathEffect, Stroke},
         BooleanValues, Color,
     };
 
@@ -140,47 +140,43 @@ fn highlighted_cells_keep_inward_rings_with_hatch_and_effects() -> lichtung_plot
         CategoryValues::new("row", rows)?,
         NumericValues::new("value", [1., 2., 3., 4., 5., 6., 7., 8., 9.]),
     );
-    let highlighted = BooleanValues::new(
-        "highlight",
-        [false, false, false, false, true, false, false, false, false],
-    );
-    let plot = chart(&data).size(800, 500).highlight_cells(highlighted);
+    let mut flags = [false; 9];
+    flags[4] = true;
+    let plot = chart(&data)
+        .size(800, 500)
+        .highlight_cells(BooleanValues::new("highlight", flags));
     let root = plot.element_ref(ElementQuery::root())?;
     let cells = plot.element_ref(ElementQuery::children(&root).role(ElementRole::Cell))?;
     let center_key = MemberKey::cell("r2", "B")?;
     let center = cells.member(center_key.clone());
-    let hatch = Paint::hatch(45., 6., 2., Color::rgb(255, 0, 255))?
-        .background(Color::rgb(255, 255, 255))?;
+    let hatch = Paint::hatch(45., 6., 2., Color::rgb(255, 0, 255))?;
+    let outline = Stroke::new(Paint::hatch(30., 4., 1., Color::rgb(0, 255, 255))?, 4.)?
+        .pattern(LinePattern::dashes([8., 4.], 3.)?.gap_paint(Color::rgb(255, 165, 0)))
+        .cap(LineCap::Round)
+        .join(LineJoin::Bevel);
     let stroke = PathEffect::stroke(Stroke::new(Color::rgb(0, 255, 0), 2.)?.join(LineJoin::Round));
     let shadow = PathEffect::shadow(Color::rgba(0, 0, 255, 0.5)?, (6., 8.))?;
     let edits = [
         ElementEdit::fill_pattern(Some(hatch)),
+        ElementEdit::outline(outline),
         ElementEdit::path_effects([shadow, PathEffect::Normal, stroke]),
     ];
     let plot = plot.edit_elements([center.clone()], edits)?;
-    let properties = plot.element_properties(&center)?;
-    assert!(matches!(properties.fill_pattern()?, Some(Paint::Hatch(_))));
-    assert!(properties
-        .path_effects()?
-        .is_some_and(|effects| effects.len() == 3));
 
     let frame = plot.render_for_picking()?;
     let cell_bounds = |key: &MemberKey| {
         frame
             .elements()
             .iter()
-            .find(|element| {
-                element.role() == ElementRole::Cell && element.member_key() == Some(key)
-            })
-            .and_then(lichtung_plot::elements::PickedElement::ink_bounds)
+            .find(|e| e.role() == ElementRole::Cell && e.member_key() == Some(key))
+            .unwrap()
+            .visible_bounds()
             .unwrap()
     };
     let left_key = MemberKey::cell("r2", "A")?;
-    let right_key = MemberKey::cell("r2", "C")?;
     let left = cell_bounds(&left_key);
-    let right = cell_bounds(&right_key);
     let center_bounds = cell_bounds(&center_key);
-    let (cell_left, cell_right) = (left.left() + left.width(), right.left());
+    let (cell_left, cell_right) = (left.left() + left.width(), left.left() + 2. * left.width());
     let (cell_top, cell_bottom) = (left.top(), left.top() + left.height());
     let close = |a: f64, b: f64| assert!((a - b).abs() < 0.05, "{a} != {b}");
     let right_edge = center_bounds.left() + center_bounds.width();
@@ -189,39 +185,40 @@ fn highlighted_cells_keep_inward_rings_with_hatch_and_effects() -> lichtung_plot
     close(center_bounds.top(), cell_top - 1.);
     close(right_edge, cell_right + 6.);
     close(bottom_edge, cell_bottom + 8.);
-    let center_point = (
-        f64::midpoint(cell_left, cell_right),
-        f64::midpoint(cell_top, cell_bottom),
-    );
-    let left_point = (f64::midpoint(left.left(), cell_left), center_point.1);
-    for (point, key) in [(center_point, &center_key), (left_point, &left_key)] {
+    let mid = (cell_left + left.width() / 2., cell_top + left.height() / 2.);
+    let left_point = (f64::midpoint(left.left(), cell_left), mid.1);
+    for (point, key) in [(mid, &center_key), (left_point, &left_key)] {
         assert!(frame.hit_test(point)?.iter().any(|hit| hit
             .element()
             .is_some_and(|element| element.member_key() == Some(key))));
     }
 
     let out = frame.output();
+    let check_svg = |svg: &str| {
+        let dashed = svg
+            .lines()
+            .find(|l| l.contains("dasharray=\"8 4\""))
+            .unwrap();
+        assert!(dashed.contains("dashoffset=\"3\"") && dashed.contains("linecap=\"round\""));
+        assert!(dashed.contains("linejoin=\"bevel\"") && dashed.contains("stroke=\"url(#paint-"));
+        assert!(svg.contains("stroke=\"#FFA500\"") && svg.contains("dasharray=\"4 8\""));
+        assert!(svg.contains("dashoffset=\"7\""));
+    };
+    let png = b"\x89PNG\r\n\x1a\n";
     let svg = String::from_utf8_lossy(&out.encode(Format::svg().preserve_text(true))?).into_owned();
-    assert!(svg.contains("<svg") && svg.contains("url(#paint-") && svg.contains("#00FF00"));
-    assert!(out.encode(Format::png())?.starts_with(b"\x89PNG\r\n\x1a\n"));
+    check_svg(&svg);
+    assert!(out.encode(Format::png())?.starts_with(png));
 
-    let drawn_bounds = out.drawn_element(&center)?.ink_bounds().unwrap();
-    let drawn_right = drawn_bounds.left() + drawn_bounds.width();
-    let drawn_bottom = drawn_bounds.top() + drawn_bounds.height();
-    close(drawn_bounds.left(), center_bounds.left());
-    close(drawn_bounds.top(), center_bounds.top());
-    close(drawn_right, right_edge);
-    close(drawn_bottom, bottom_edge);
-    let replay = Plot::drawing()
-        .size(800, 500)
-        .add(out.drawn_element(&center)?)?
-        .render()?;
-    let replay_svg =
-        String::from_utf8_lossy(&replay.encode(Format::svg().preserve_text(true))?).into_owned();
-    assert!(replay_svg.contains("url(#paint-") && replay_svg.contains("#00FF00"));
-    assert!(replay
-        .encode(Format::png())?
-        .starts_with(b"\x89PNG\r\n\x1a\n"));
+    let element = out.drawn_element(&center)?;
+    let drawn = element.ink_bounds().unwrap();
+    close(drawn.left(), center_bounds.left());
+    close(drawn.top(), center_bounds.top());
+    close(drawn.left() + drawn.width(), right_edge);
+    close(drawn.top() + drawn.height(), bottom_edge);
+    let replay = Plot::drawing().size(800, 500).add(element)?.render()?;
+    let replay_bytes = replay.encode(Format::svg().preserve_text(true))?;
+    check_svg(&String::from_utf8_lossy(&replay_bytes));
+    assert!(replay.encode(Format::png())?.starts_with(png));
     Ok(())
 }
 

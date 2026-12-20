@@ -55,7 +55,8 @@ use crate::render::primitives::{
 };
 use crate::render::vector::{
     effect::{self, EffectPass},
-    CanonicalInlineImage, CanonicalSvgPaint, CanonicalSvgStroke, CanonicalVectorPath, GapStroke,
+    CanonicalInlineImage, CanonicalSvgPaint, CanonicalSvgStroke, CanonicalVectorPath, FrozenPath,
+    GapStroke,
 };
 use crate::scales::ColorChannel;
 use crate::style::{
@@ -1429,15 +1430,18 @@ impl<'a> PrimaryOverrideBackend<'a> {
 
     fn emit_vector_with_wrappers(
         &mut self,
-        path_css: Path2D,
-        fill: Option<CanonicalSvgPaint>,
-        fill_rule: FillRule,
-        stroke: Option<CanonicalSvgStroke>,
-        inner_stroke: Option<InnerStrokePlan>,
+        vector: VectorEmission,
         rec: &LocalEditRecord,
-        geom_kind: GeometryKind,
     ) -> Result<()> {
-        let path_css = apply_path_transform(path_css, rec);
+        let VectorEmission {
+            path,
+            fill,
+            fill_rule,
+            stroke,
+            inner_stroke,
+            geom_kind,
+        } = vector;
+        let path_css = apply_path_transform(path, rec);
         let inner_stroke = inner_stroke.map(|inner| InnerStrokePlan {
             path: apply_path_transform(inner.path, rec),
             fill_rule: inner.fill_rule,
@@ -1464,93 +1468,15 @@ impl<'a> PrimaryOverrideBackend<'a> {
         if let Some(id) = owner {
             self.inner.begin_pick_owner(id);
         }
-        let emit_res: Result<()> = (|| {
-            let reservation = self.connector_gap();
-            let mut gap_stroke = GapStroke::default();
-            for fx in effect::passes(effects) {
-                let Some(pass) = effect::EffectPass::resolve(
-                    fx,
-                    fill.as_ref(),
-                    stroke.as_ref(),
-                    |p| paint_to_canonical(p, &self.ctx.projection, self.ctx.root_size),
-                    |s| stroke_to_canonical(s, &self.ctx.projection, self.ctx.root_size),
-                )?
-                else {
-                    continue;
-                };
-                let EffectPass {
-                    fill: pass_fill,
-                    stroke: pass_stroke,
-                    shadow_opacity,
-                } = pass;
-                let shifted = effect::shifted(&path_css, fx.get_offset())?;
-                if let Some(alpha) = shadow_opacity {
-                    self.inner.begin_composite_group(
-                        alpha,
-                        BlendMode::Normal,
-                        Isolation::Isolate,
-                    )?;
-                    self.scope_table
-                        .push_group(alpha, BlendMode::Normal, Isolation::Isolate)?;
-                }
-                let inherits_base_stroke =
-                    matches!(fx, PathEffect::Normal | PathEffect::Shadow { .. });
-                if let (Some(inner), None) = (
-                    inner_stroke.as_ref().filter(|_| inherits_base_stroke),
-                    reservation,
-                ) {
-                    let shadow = matches!(fx, PathEffect::Shadow { .. });
-                    let has_fill = pass_fill.is_some();
-                    if let Some(fill) = pass_fill {
-                        self.emit_path(CanonicalVectorPath {
-                            contour: shifted.into_owned().into(),
-                            fill: Some(fill),
-                            fill_rule,
-                            stroke: None,
-                        })?;
-                    }
-                    if let Some(stroke) = pass_stroke.filter(|_| !(shadow && has_fill)) {
-                        let ring = effect::shifted(&inner.path, fx.get_offset())?;
-                        self.emit_path(CanonicalVectorPath {
-                            contour: ring.into_owned().into(),
-                            fill: Some(stroke.paint),
-                            fill_rule: inner.fill_rule,
-                            stroke: None,
-                        })?;
-                    }
-                } else if let (Some(gap), Some(st)) = (reservation, pass_stroke.as_ref()) {
-                    // A Paint pass can fill the original open polyline. Only
-                    // its stroke uses the connector's vertex reservations.
-                    let outlines = gap.outlines(&shifted, st, rec, &mut gap_stroke)?;
-                    if pass_fill.is_some() {
-                        self.emit_path(CanonicalVectorPath {
-                            contour: shifted.into_owned().into(),
-                            fill: pass_fill,
-                            fill_rule,
-                            stroke: None,
-                        })?;
-                    }
-                    for path in outlines {
-                        self.emit_path(path)?;
-                    }
-                } else {
-                    self.emit_path(CanonicalVectorPath {
-                        contour: shifted.into_owned().into(),
-                        fill: pass_fill,
-                        fill_rule,
-                        stroke: pass_stroke,
-                    })?;
-                }
-                if shadow_opacity.is_some() {
-                    self.scope_table.pop()?;
-                    self.inner.end_composite_group()?;
-                }
-            }
-            if reservation.is_some() {
-                gap_stroke.require()?;
-            }
-            Ok(())
-        })();
+        let emit_res = self.emit_vector_passes(VectorPasses {
+            path: &path_css,
+            fill: fill.as_ref(),
+            fill_rule,
+            stroke: stroke.as_ref(),
+            inner_stroke: inner_stroke.as_ref(),
+            effects,
+            edit: rec,
+        });
         if owner.is_some() {
             self.inner.end_pick_owner();
         }
@@ -1566,6 +1492,149 @@ impl<'a> PrimaryOverrideBackend<'a> {
         }
         Ok(())
     }
+
+    fn emit_vector_passes(&mut self, vector: VectorPasses<'_>) -> Result<()> {
+        let reservation = self.connector_gap();
+        let mut gap_stroke = GapStroke::default();
+        for effect in effect::passes(vector.effects) {
+            let Some(pass) = EffectPass::resolve(
+                effect,
+                vector.fill,
+                vector.stroke,
+                |p| paint_to_canonical(p, &self.ctx.projection, self.ctx.root_size),
+                |s| stroke_to_canonical(s, &self.ctx.projection, self.ctx.root_size),
+            )?
+            else {
+                continue;
+            };
+            let shifted = effect::shifted(vector.path, effect.get_offset())?;
+            let shadow_opacity = pass.shadow_opacity;
+            if let Some(alpha) = shadow_opacity {
+                self.inner
+                    .begin_composite_group(alpha, BlendMode::Normal, Isolation::Isolate)?;
+                self.scope_table
+                    .push_group(alpha, BlendMode::Normal, Isolation::Isolate)?;
+            }
+            let result = self.emit_resolved_pass(
+                VectorEffectPass {
+                    vector: &vector,
+                    effect,
+                    pass,
+                    shifted: shifted.as_ref(),
+                    reservation,
+                },
+                &mut gap_stroke,
+            );
+            if shadow_opacity.is_some() {
+                self.scope_table.pop()?;
+                self.inner.end_composite_group()?;
+            }
+            result?;
+        }
+        if reservation.is_some() {
+            gap_stroke.require()?;
+        }
+        Ok(())
+    }
+
+    fn emit_resolved_pass(
+        &mut self,
+        emission: VectorEffectPass<'_, '_>,
+        gap_stroke: &mut GapStroke,
+    ) -> Result<()> {
+        let VectorEffectPass {
+            vector,
+            effect,
+            pass,
+            shifted,
+            reservation,
+        } = emission;
+        let EffectPass {
+            fill: pass_fill,
+            stroke: pass_stroke,
+            shadow_opacity: _,
+        } = pass;
+        let shadow = matches!(effect, PathEffect::Shadow { .. });
+        let inherits_base_stroke = matches!(effect, PathEffect::Normal | PathEffect::Shadow { .. });
+        if let (Some(inner), None) = (
+            vector.inner_stroke.filter(|_| inherits_base_stroke),
+            reservation,
+        ) {
+            let contour: FrozenPath = shifted.clone().into();
+            let has_fill = pass_fill.is_some();
+            if let Some(fill) = pass_fill {
+                self.emit_path(CanonicalVectorPath {
+                    contour: contour.clone(),
+                    fill: Some(fill),
+                    fill_rule: vector.fill_rule,
+                    stroke: None,
+                })?;
+            }
+            if let Some(stroke) = pass_stroke.filter(|_| !(shadow && has_fill)) {
+                if uses_inward_stroke_clip(&stroke) {
+                    // Clip the doubled-width original pen to the cell contour:
+                    // keeps dash phase, gap paint, caps, joins and paint style.
+                    let mut doubled = stroke;
+                    doubled.width *= 2.0;
+                    self.emit_clipped_inward_stroke(&contour, doubled)?;
+                } else {
+                    let ring = effect::shifted(&inner.path, effect.get_offset())?;
+                    self.emit_path(CanonicalVectorPath {
+                        contour: ring.into_owned().into(),
+                        fill: Some(stroke.paint),
+                        fill_rule: inner.fill_rule,
+                        stroke: None,
+                    })?;
+                }
+            }
+            return Ok(());
+        }
+        if let (Some(gap), Some(stroke)) = (reservation, pass_stroke.as_ref()) {
+            // A Paint pass can fill the original open polyline. Only
+            // its stroke uses the connector's vertex reservations.
+            let outlines = gap.outlines(shifted, stroke, vector.edit, gap_stroke)?;
+            if pass_fill.is_some() {
+                self.emit_path(CanonicalVectorPath {
+                    contour: shifted.clone().into(),
+                    fill: pass_fill,
+                    fill_rule: vector.fill_rule,
+                    stroke: None,
+                })?;
+            }
+            for path in outlines {
+                self.emit_path(path)?;
+            }
+            return Ok(());
+        }
+        self.emit_path(CanonicalVectorPath {
+            contour: shifted.clone().into(),
+            fill: pass_fill,
+            fill_rule: vector.fill_rule,
+            stroke: pass_stroke,
+        })
+    }
+
+    fn emit_clipped_inward_stroke(
+        &mut self,
+        contour: &FrozenPath,
+        stroke: CanonicalSvgStroke,
+    ) -> Result<()> {
+        self.inner.begin_path_clip(contour, FillRule::NonZero)?;
+        self.scope_table
+            .push_path_clip(contour, FillRule::NonZero)?;
+        let result = self.emit_path(CanonicalVectorPath {
+            contour: contour.clone(),
+            fill: None,
+            fill_rule: FillRule::NonZero,
+            stroke: Some(stroke),
+        });
+        let popped = self.scope_table.pop();
+        let ended = self.inner.end_clip();
+        result?;
+        popped?;
+        ended
+    }
+
     fn emit_path(&mut self, path: CanonicalVectorPath) -> Result<()> {
         self.inner.draw_vector_path(&path)?;
         self.record_drawn_op(DrawOp::Path(path));
@@ -1848,6 +1917,39 @@ fn apply_paint_alpha(paint: CanonicalSvgPaint, alpha: f64) -> CanonicalSvgPaint 
             }
         }
     }
+}
+
+struct VectorEmission {
+    path: Path2D,
+    fill: Option<CanonicalSvgPaint>,
+    fill_rule: FillRule,
+    stroke: Option<CanonicalSvgStroke>,
+    inner_stroke: Option<InnerStrokePlan>,
+    geom_kind: GeometryKind,
+}
+
+struct VectorPasses<'a> {
+    path: &'a Path2D,
+    fill: Option<&'a CanonicalSvgPaint>,
+    fill_rule: FillRule,
+    stroke: Option<&'a CanonicalSvgStroke>,
+    inner_stroke: Option<&'a InnerStrokePlan>,
+    effects: &'a [PathEffect],
+    edit: &'a LocalEditRecord,
+}
+
+struct VectorEffectPass<'a, 'b> {
+    vector: &'a VectorPasses<'b>,
+    effect: &'a PathEffect,
+    pass: EffectPass,
+    shifted: &'a Path2D,
+    reservation: Option<&'a line_gap::Gap>,
+}
+
+fn uses_inward_stroke_clip(stroke: &CanonicalSvgStroke) -> bool {
+    stroke.dasharray.is_some()
+        || stroke.gap_paint.is_some()
+        || !matches!(stroke.paint, CanonicalSvgPaint::Solid(_))
 }
 
 #[derive(Clone)]
@@ -2309,13 +2411,15 @@ impl Backend for PrimaryOverrideBackend<'_> {
                     GeometryKind::Line
                 };
                 return self.emit_vector_with_wrappers(
-                    path,
-                    None,
-                    FillRule::NonZero,
-                    Some(st),
-                    None,
+                    VectorEmission {
+                        path,
+                        fill: None,
+                        fill_rule: FillRule::NonZero,
+                        stroke: Some(st),
+                        inner_stroke: None,
+                        geom_kind: kind,
+                    },
                     r,
-                    kind,
                 );
             }
         }
@@ -2380,13 +2484,15 @@ impl Backend for PrimaryOverrideBackend<'_> {
             )?;
             if gap {
                 return self.emit_vector_with_wrappers(
-                    path,
-                    None,
-                    FillRule::NonZero,
-                    Some(stroke),
-                    None,
+                    VectorEmission {
+                        path,
+                        fill: None,
+                        fill_rule: FillRule::NonZero,
+                        stroke: Some(stroke),
+                        inner_stroke: None,
+                        geom_kind: kind,
+                    },
                     &LocalEditRecord::default(),
-                    kind,
                 );
             }
             // The simple polyline backend only draws the main paint.
@@ -2528,13 +2634,15 @@ impl Backend for PrimaryOverrideBackend<'_> {
                 };
                 let path = Path2D::from_points(css_pts, true)?;
                 return self.emit_vector_with_wrappers(
-                    path,
-                    fill_opt,
-                    fill_rule,
-                    stroke_opt,
-                    inner_stroke,
+                    VectorEmission {
+                        path,
+                        fill: fill_opt,
+                        fill_rule,
+                        stroke: stroke_opt,
+                        inner_stroke,
+                        geom_kind: GeometryKind::Polygon,
+                    },
                     r,
-                    GeometryKind::Polygon,
                 );
             }
             let mut color = match &r.fill {
@@ -2668,13 +2776,16 @@ impl Backend for PrimaryOverrideBackend<'_> {
                     let cy = self.y_css(pt.y);
                     let marker = build_marker_css(&shape, cx, cy, radius_f, r.rotation)?;
                     self.emit_vector_with_wrappers(
-                        marker,
-                        (fill_col.get_alpha() > 0.0).then_some(CanonicalSvgPaint::Solid(fill_col)),
-                        FillRule::NonZero,
-                        stroke_opt.clone(),
-                        None,
+                        VectorEmission {
+                            path: marker,
+                            fill: (fill_col.get_alpha() > 0.0)
+                                .then_some(CanonicalSvgPaint::Solid(fill_col)),
+                            fill_rule: FillRule::NonZero,
+                            stroke: stroke_opt.clone(),
+                            inner_stroke: None,
+                            geom_kind: GeometryKind::Point,
+                        },
                         r,
-                        GeometryKind::Point,
                     )?;
                 }
                 return Ok(());
