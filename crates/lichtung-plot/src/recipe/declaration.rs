@@ -648,6 +648,30 @@ impl<'a, 'r> Group<'a, 'r> {
         Ok(reference)
     }
 
+    fn binding_shape(
+        &self,
+        key: &str,
+        value_type: BindingValueType,
+        scope: Option<ValueScope>,
+    ) -> Vec<String> {
+        if let Some(owner) = &self.rectangle {
+            match scope {
+                Some(ValueScope::Rows) => vec![format!("{owner}.rows")],
+                Some(ValueScope::Cells | ValueScope::Wide) => {
+                    vec![format!("{owner}.rows"), format!("{owner}.columns")]
+                }
+                _ if value_type == BindingValueType::NumericVariables => {
+                    vec![format!("{owner}.rows"), format!("{owner}.columns")]
+                }
+                _ => vec![self.domain.clone()],
+            }
+        } else if value_type == BindingValueType::NumericVariables {
+            vec![self.domain.clone(), format!("{}.{key}", self.domain)]
+        } else {
+            vec![self.domain.clone()]
+        }
+    }
+
     fn optional_scoped(
         &mut self,
         key: &str,
@@ -723,22 +747,7 @@ impl<'a, 'r> Group<'a, 'r> {
                 "{role}: a vector cannot use a column collection selector"
             )));
         }
-        let shape = if let Some(owner) = &self.rectangle {
-            match reference.scope {
-                Some(ValueScope::Rows) => vec![format!("{owner}.rows")],
-                Some(ValueScope::Cells | ValueScope::Wide) => {
-                    vec![format!("{owner}.rows"), format!("{owner}.columns")]
-                }
-                _ if value_type == BindingValueType::NumericVariables => {
-                    vec![format!("{owner}.rows"), format!("{owner}.columns")]
-                }
-                _ => vec![self.domain.clone()],
-            }
-        } else if value_type == BindingValueType::NumericVariables {
-            vec![self.domain.clone(), format!("{}.{key}", self.domain)]
-        } else {
-            vec![self.domain.clone()]
-        };
+        let shape = self.binding_shape(key, value_type, reference.scope);
         let temporal_type = self.temporal_type(key, value_type, panel);
         let cf_reference = self.cf_reference(key, panel, temporal_type)?;
         let mut requirement = BindingRequirement {

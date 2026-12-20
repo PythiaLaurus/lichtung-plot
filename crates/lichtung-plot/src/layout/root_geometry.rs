@@ -202,13 +202,14 @@ impl super::RootRequest {
             Self::ExactWidth(w) => SizeRequest::Width(f64::from_bits(w)),
             Self::ExactHeight(h) => SizeRequest::Height(f64::from_bits(h)),
             Self::MaxWidth(w) => SizeRequest::MaxWidth(w),
-            Self::ExactSize(size) => match size.physical_size() {
-                Some(page) => SizeRequest::Physical(page),
-                None => {
+            Self::ExactSize(size) => {
+                if let Some(page) = size.physical_size() {
+                    SizeRequest::Physical(page)
+                } else {
                     let [w, h] = size.viewport.map(f64::from_bits);
                     SizeRequest::Size(w, h)
                 }
-            },
+            }
         })
     }
 }
