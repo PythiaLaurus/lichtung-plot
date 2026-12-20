@@ -120,10 +120,7 @@ fn exact_facet_ticks_use_the_shared_window_but_cannot_escape_a_free_axis() -> Re
 
 #[test]
 fn wide_exact_tick_reserves_the_automatic_y_band_before_width_selection() -> Result<()> {
-    use lichtung_plot::{
-        coordinates::{TickGeneration, TickPositions, TickRequirement, TickSpace},
-        TextRunStyle,
-    };
+    use lichtung_plot::TextRunStyle;
     let content = "W".repeat(34);
     let wide = Text::runs(vec![
         TextRun::from(content.clone()).style(TextRunStyle::default().font_size(26.)?)
@@ -147,65 +144,17 @@ fn wide_exact_tick_reserves_the_automatic_y_band_before_width_selection() -> Res
     assert_eq!(size.to_bits(), 26_f64.to_bits());
     // The automatic quarter steps require wider labels than 0, 1.5, 3.
     // Coarsening the locator would hide the original failure.
-    assert!(doc
-        .descendants()
-        .any(|n| n.has_tag_name("text") && n.text() == Some("0.25")));
+    for quarter in ["0.25", "1.25", "1.75"] {
+        assert!(doc
+            .descendants()
+            .any(|n| n.has_tag_name("text") && n.text() == Some(quarter)));
+    }
     let panel = out
         .layout_report()?
         .rect(&RectRef::plot_area(PanelPath::root()))?;
     assert!(panel.width() >= required);
     let error = plot.max_width(900).render().unwrap_err();
     assert!(error.to_string().contains("layout fit"), "{error}");
-
-    // A complete quarter-step grid must keep its true spacing instead of
-    // switching decimal precision at 1 and rounding 1.25/1.75 to 1.2/1.8.
-    let quarter = Plot::scatter(
-        NumericValues::new("x", [1., 2.]),
-        NumericValues::new("y", [1., 2.]),
-    )
-    .x_limits(1., 2.)
-    .y_limits(0., 1.)
-    .x_tick_generation(TickGeneration::interval(
-        0.25,
-        0.,
-        TickSpace::Data,
-        TickRequirement::Fixed,
-    )?)
-    .size(800, 420);
-    let out = quarter.render()?;
-    let display = svg(&out)?;
-    let doc = roxmltree::Document::parse(&display).unwrap();
-    let labels = doc
-        .descendants()
-        .filter(|node| node.has_tag_name("text"))
-        .filter_map(|node| node.text())
-        .collect::<Vec<_>>();
-    for expected in ["1", "1.25", "1.5", "1.75", "2"] {
-        assert!(labels.contains(&expected), "{labels:?}");
-    }
-    assert!(!labels.contains(&"1.2") && !labels.contains(&"1.8"));
-
-    // Explicit nonuniform positions keep a tiny nonzero grid point visible.
-    let nonuniform = Plot::scatter(
-        NumericValues::new("x", [-1., 1.]),
-        NumericValues::new("y", [1., 2.]),
-    )
-    .x_limits(-2., 2.)
-    .y_limits(1., 2.)
-    .x_tick_generation(TickGeneration::function(|_| {
-        Ok(TickPositions::Data(vec![-1., 1e-12, 1.]))
-    }))
-    .size(900, 420);
-    let out = nonuniform.render()?;
-    let display = svg(&out)?;
-    let doc = roxmltree::Document::parse(&display).unwrap();
-    let labels = doc
-        .descendants()
-        .filter(|node| node.has_tag_name("text"))
-        .filter_map(|node| node.text())
-        .collect::<Vec<_>>();
-    assert!(labels.contains(&"0.000000000001"), "{labels:?}");
-    assert!(!labels.contains(&"0"), "{labels:?}");
     Ok(())
 }
 

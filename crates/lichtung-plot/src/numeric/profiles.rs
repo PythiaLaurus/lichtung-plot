@@ -11,9 +11,8 @@ use crate::{data::ExactInteger, Error, Result};
 const MAX_GRID_COEFFICIENT: f64 = 1.0e12;
 const GRID_TOLERANCE_FRACTION: f64 = 1.0e-5;
 
-/// Format a complete automatic axis source from one common step-aligned grid
-/// profile, or the legacy per-value omitted retry for symbolic sources and
-/// positions that cannot share a clean decimal grid.
+/// Apply a single grid to binary64 positions. Symbolic sources retain their
+/// native operands and participate in the same whole-source collision check.
 pub(crate) fn format_automatic_operands(
     operands: &[super::operand::Operand],
     integral: bool,
@@ -21,43 +20,47 @@ pub(crate) fn format_automatic_operands(
     let mut values = Vec::new();
     crate::data::source::reserve_source(&mut values, operands.len())?;
     for operand in operands {
-        if let super::operand::Operand::Binary64(bits) = operand {
-            values.push(f64::from_bits(*bits));
-        } else {
-            let mut formatter = super::power::certified::PowerFormatter::default();
-            for precision in std::iter::once(0).chain(2..=17) {
-                let labels = crate::data::source::collect_source(
-                    operands
-                        .iter()
-                        .map(|value| format_operand(value, integral, precision, &mut formatter)),
-                )?;
-                let mut order = crate::data::source::collect_source((0..labels.len()).map(Ok))?;
-                if super::set::labels_distinguish(operands, &labels, &mut order)? {
-                    return Ok(Some((
-                        labels,
-                        u8::try_from(precision).expect("bounded precision"),
-                    )));
-                }
-            }
-            return Ok(None);
-        }
+        let super::operand::Operand::Binary64(bits) = operand else {
+            return retry_automatic(operands, integral);
+        };
+        values.push(f64::from_bits(*bits));
     }
-    automatic_binary64(&values)
+    if let Some(grid) = automatic_grid(&values)? {
+        return Ok(Some(grid));
+    }
+    retry_automatic(operands, integral)
 }
 
-/// Format a complete automatic axis value slice with the step-aligned grid
-/// profile, falling back to the historical magnitude profile when no common
-/// decimal grid applies.
 pub(crate) fn format_automatic_values(values: &[f64]) -> Result<Vec<String>> {
-    if let Some((labels, _)) = automatic_binary64(values)? {
+    if let Some((labels, _)) = automatic_grid(values)? {
         return Ok(labels);
     }
-    let mut labels = Vec::new();
-    crate::data::source::reserve_source(&mut labels, values.len())?;
-    for &value in values {
-        labels.push(BuiltinProfile::Automatic(None).format(value)?);
+    let operands = crate::data::source::collect_source(
+        values
+            .iter()
+            .map(|&value| Ok(super::operand::Operand::number(value, false))),
+    )?;
+    retry_automatic(&operands, false)?
+        .map(|(labels, _)| labels)
+        .ok_or_else(|| Error::Render("automatic numeric labels are indistinguishable".into()))
+}
+
+fn retry_automatic(
+    operands: &[super::operand::Operand],
+    integral: bool,
+) -> Result<Option<(Vec<String>, u8)>> {
+    let mut formatter = super::power::certified::PowerFormatter::default();
+    let mut order = crate::data::source::collect_source((0..operands.len()).map(Ok))?;
+    for precision in std::iter::once(0_u8).chain(2..=17) {
+        let labels =
+            crate::data::source::collect_source(operands.iter().map(|value| {
+                format_operand(value, integral, usize::from(precision), &mut formatter)
+            }))?;
+        if super::set::labels_distinguish(operands, &labels, &mut order)? {
+            return Ok(Some((labels, precision)));
+        }
     }
-    Ok(labels)
+    Ok(None)
 }
 
 pub(crate) fn format_operand(
@@ -316,33 +319,6 @@ fn automatic_grid(values: &[f64]) -> Result<Option<(Vec<String>, u8)>> {
     Ok(Some((labels, digits)))
 }
 
-fn automatic_binary64(values: &[f64]) -> Result<Option<(Vec<String>, u8)>> {
-    if let Some(result) = automatic_grid(values)? {
-        return Ok(Some(result));
-    }
-    let operands = crate::data::source::collect_source(
-        values
-            .iter()
-            .map(|&value| Ok(super::operand::Operand::number(value, false))),
-    )?;
-    for precision in std::iter::once(0).chain(2..=17) {
-        let digits = (precision != 0).then(|| u8::try_from(precision).expect("bounded precision"));
-        let labels = crate::data::source::collect_source(
-            values
-                .iter()
-                .map(|&value| BuiltinProfile::Automatic(digits).format(value)),
-        )?;
-        let mut order = crate::data::source::collect_source((0..labels.len()).map(Ok))?;
-        if super::set::labels_distinguish(&operands, &labels, &mut order)? {
-            return Ok(Some((
-                labels,
-                u8::try_from(precision).expect("bounded precision"),
-            )));
-        }
-    }
-    Ok(None)
-}
-
 fn fractional_digits(digits: i64) -> Option<u8> {
     u8::try_from(digits)
         .ok()
@@ -430,12 +406,11 @@ mod tests {
                 .iter()
                 .map(|&value| super::super::operand::Operand::number(value, false))
                 .collect::<Vec<_>>();
-            if let Some((operand_labels, precision)) =
-                format_automatic_operands(&operands, false).unwrap()
-            {
-                assert_eq!(operand_labels, labels);
-                assert!(precision <= MAX_FRACTIONAL_DIGITS);
-            }
+            let (operand_labels, precision) = format_automatic_operands(&operands, false)
+                .unwrap()
+                .unwrap();
+            assert_eq!(operand_labels, labels);
+            assert!(precision <= MAX_FRACTIONAL_DIGITS);
         };
         check(
             &[1., 1.25, 1.5, 1.75, 2.],
@@ -474,6 +449,7 @@ mod tests {
             &[1e-12, 1., 2., 1e6],
             &["0.000000000000000001M", "0.000001M", "0.000002M", "1M"],
         );
+        check(&[-1., 1e-12, 1.], &["-1", "0.000000000001", "1"]);
         check(&[1e-14, 1., 2.], &["1.00e-14", "1", "2"]);
         check(
             &[1_000_000., 1_000_000. + 1e-10, 1_000_000. + 2e-10],
