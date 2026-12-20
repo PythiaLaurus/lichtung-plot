@@ -292,6 +292,7 @@ def test_matrix_measurements_follow_original_keys_and_frozen_curves(tmp_path):
     wave = PanelPath.root().matrix(7, 7)
     relation = Equivalency.spectral()
     plot = lp.matrix(frame, variables=lp.cols[7, "7"]).matrix_unit(7, "nm").matrix_unit("7", "mW")
+    plot.column_labels(["Wavelength", "Power"])
     native = plot.stat_result(panel=wave)
     with pytest.raises(lp.DataError):
         plot.matrix_target_unit(7, "THz")

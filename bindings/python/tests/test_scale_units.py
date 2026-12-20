@@ -32,7 +32,7 @@ def test_explicit_color_unit_accepts_bare_replacement_and_preserves_domain(tmp_p
     path = tmp_path / "temperature.toml"
     plot.recipe(path)
     recipe = Recipe.read(path)
-    roles = {r.role: r for binding in recipe.bindings for r in binding.requirements}
+    roles = {r.role: r for binding in recipe.bindings() for r in binding.requirements}
     color = roles["plot.point_color.values"]
     assert color.source_unit == Unit("°C") and color.observed_unit is None
     assert color.target_unit == UnitTarget.fixed("°F")
@@ -80,7 +80,7 @@ def test_power_levels_and_spectral_equivalence_are_scoped():
         p.scale_target_unit(C.COLOR, "Hz")
     p.scale_target_unit(C.COLOR, "THz", equivalency=spectral)
     assert p.get_scale_equivalency(C.COLOR) == spectral
-    roles = {r.role: r for binding in p.get_recipe().bindings for r in binding.requirements}
+    roles = {r.role: r for binding in p.get_recipe().bindings() for r in binding.requirements}
     assert roles["plot.point_color.values"].equivalency == spectral
     assert roles["plot.input.xy.x"].equivalency is None
     assert p.get_scale(C.COLOR) == (374.7405725, 749.481145)
@@ -123,7 +123,7 @@ def test_mixed_color_components_rebind_each_column_by_origin(tmp_path):
     plot.recipe(path)
     recipe = Recipe.read(path)
     data = {"x": [0., 1., 2.], "y": [1., 2., 1.], "point_color_1": mass}
-    roles = {r.role: r for binding in recipe.bindings for r in binding.requirements}
+    roles = {r.role: r for binding in recipe.bindings() for r in binding.requirements}
     assert roles["plot.point_color.values.c0"].observed_unit == Unit("mm")
     assert roles["plot.point_color.values.c0"].target_unit is None
     assert roles["plot.point_color.values.c1"].target_unit == UnitTarget.fixed("kg")
