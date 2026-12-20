@@ -489,6 +489,9 @@ fn exchange(code: &str) -> Option<&'static str> {
 
 pub(super) fn resolve(token: &str, syntax: UnitSyntax) -> Result<Atom> {
     if syntax == UnitSyntax::Scientific {
+        if let Some(atom) = logarithmic::interval_atom(token)? {
+            return Ok(atom);
+        }
         return scientific(token);
     }
     if let Some(name) = exchange(token) {

@@ -44,7 +44,48 @@ const SNAPSHOT: &[grammar::Field] = &[
         grammar::array(grammar::record(ctx, DEFINITION))
     }),
 ];
+const REFERENCE: &[grammar::Field] = &[
+    grammar::mandatory::<String>("bits"),
+    grammar::mandatory::<String>("expression"),
+    grammar::custom("syntax", true, |_| {
+        grammar::choices(&["scientific", "ucum"])
+    }),
+    grammar::custom("kind", false, kind_schema),
+];
+const LOGARITHM: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| {
+        grammar::choices(&[
+            "power",
+            "amplitude",
+            "ratio",
+            "frequency_ratio",
+            "rms_sound_pressure",
+            "rms_voltage",
+            "electric_field_strength",
+        ])
+    }),
+    grammar::custom("reference", false, |ctx| grammar::record(ctx, REFERENCE)),
+];
+
+fn logarithm(item: &Item) -> Result<Json> {
+    let log = grammar::record_fields(item, LOGARITHM)?;
+    let reference = log
+        .get("reference")
+        .map(|item| {
+            let entry = grammar::record_fields(item, REFERENCE)?;
+            Ok::<_, crate::Error>(json!({
+                "bits": field::<String>(entry, "bits", None)?,
+                "expression": field::<String>(entry, "expression", None)?,
+                "syntax": field::<String>(entry, "syntax", None)?,
+                "kind": optional_at::<String>(entry, "reference", "kind")?,
+            }))
+        })
+        .transpose()?;
+    Ok(json!({"kind": field::<String>(log, "kind", None)?, "reference": reference}))
+}
+
 const UNIT: &[grammar::Field] = &[
+    grammar::custom("logarithm", false, |ctx| grammar::record(ctx, LOGARITHM)),
     grammar::mandatory::<String>("expression"),
     grammar::custom("syntax", true, |_| {
         grammar::choices(&["scientific", "ucum"])
@@ -107,6 +148,7 @@ pub(crate) fn decode_unit(item: &Item) -> Result<Unit> {
         "expression": field::<String>(record,"expression",None)?,
         "syntax": field::<String>(record,"syntax",None)?,
         "kind": optional_at::<String>(record,"unit","kind")?,
+        "logarithm": record.get("logarithm").map(logarithm).transpose()?,
         "scope": { "profile": field::<String>(scope,"profile",None)?, "definitions": definitions },
     }))
     .map_err(|e| invalid(format!("invalid scientific unit: {e}")))

@@ -457,3 +457,29 @@ fn rebinding_a_wavelength_column_keeps_the_relation_on_its_display_axis() -> Res
     assert!(replace(&N::new("untyped", [500., 600.])).is_err());
     Ok(())
 }
+
+#[test]
+fn logarithmic_coordinates_keep_their_reference_and_distinct_interval_measures() -> Result<()> {
+    use lichtung_plot::units::{LogKind, Quantity};
+    let level = Unit::log_level("dB", Quantity::new(2., "mW")?, LogKind::Power)?;
+    let interval = level.interval_unit()?;
+    assert!(interval.same_representation(&Unit::parse("dBm")?.interval_unit()?));
+    assert!(!interval.is_compatible(&Unit::parse("dBV")?.interval_unit()?));
+    assert!(!interval.is_compatible(&Unit::parse("1")?));
+    assert!(interval
+        .pow(-1)?
+        .same_representation(&Unit::parse("1/delta_dB_power")?));
+    assert!(level.pow(-1).is_err());
+    let x = N::new("t", [1., 2.]);
+    let y = N::new("signal", [2., 4.]).unit("mW")?;
+    let plot = Plot::line(x.clone(), y.clone()).y_target_unit(&level)?;
+    let recipe = round_trip(&plot.get_recipe()?)?;
+    let RecipeFigure::Line(restored) = recipe.build_with([("x", x), ("y", y)])? else {
+        panic!("line")
+    };
+    assert_eq!(
+        restored.get_y_target_unit().unwrap().fixed_unit(),
+        Some(&level)
+    );
+    Ok(())
+}
