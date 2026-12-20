@@ -19,7 +19,7 @@ identity. No public resolved-theme snapshot or backend style record is exposed.
 consumes one. Builder `get_component()` readers borrow working components,
 `component(value)` replaces one complete component and `build()` revalidates the
 complete result. Theme's read-only `component()` readers retain their names.
-`font_stack` fallibly replaces stacks across all eighteen text roles once
+`font_stack` fallibly replaces stacks across all nineteen text roles once
 during construction; later role/component edits have ordinary latest-edit meaning.
 The builder is construction-only and is never stored as a runtime override.
 
@@ -171,7 +171,7 @@ are ASCII case-insensitive generics. A double-quoted selection is one literal
 family, with reversible escaped quotes and backslashes. A comma is not a list
 separator. Python text styles take `family=str | list[str]`; inspection returns
 a fresh list preserving the original selections. `Theme.with_font_family`
-replaces preferences in all eighteen roles in one immutable value.
+replaces preferences in all nineteen roles in one immutable value.
 
 Every built-in role uses the typed order Noto Sans, Noto Sans CJK SC, DejaVu Sans,
 Liberation Sans, Arial, generic SansSerif. Callers obtain a built-in stack through
@@ -236,7 +236,7 @@ the complete role, including retained size and leading constraints.
 | AxisTextRoles | axis_title, tick_label |
 | GuideTextRoles | legend_title, legend_label |
 | CompositionTextRoles | facet_header, composition_header, text_panel_title, body |
-| AnnotationTextRoles | significance_label, estimate_detail, waterfall_total, point_layer_label, panel_text, contrast |
+| AnnotationTextRoles | significance_label, estimate_detail, waterfall_total, point_layer_label, panel_text, panel_tag, contrast |
 | ContrastTextRoles | light, dark |
 
 Contrast light/dark colors must be opaque; their stacks, sizes, weights and
@@ -261,7 +261,7 @@ All built-in weights are Normal. Root leading is the exact binary64 evaluation
 | axis_title / tick_label | opaque F/A; F/16 |
 | legend_title / legend_label | opaque 60,60,60/12; 40,40,40/11 |
 | significance_label / estimate_detail / waterfall_total | opaque F/16; F/14; F/14 |
-| point_layer_label / panel_text | opaque F/10; F/14 |
+| point_layer_label / panel_text / panel_tag | opaque F/10; F/14; F/14 |
 | contrast.light / contrast.dark | opaque white/11; black/11 |
 | facet_header / composition_header / text_panel_title / body | opaque F/S; F/T; F/T; F/A |
 

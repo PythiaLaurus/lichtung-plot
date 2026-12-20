@@ -195,7 +195,27 @@ fn tags_follow_nested_reading_order_and_count_an_explicit_identifier() -> Result
         .suffix(")")
         .start(26)?
         .direction(ReadingDirection::RightToLeft);
-    let flat = page.clone().auto_panel_tags(seq.clone()).render()?;
+    let base = Theme::publication();
+    let roles = base.typography().get_annotations();
+    let tag = roles.get_panel_tag().clone().font_size(19.5)?;
+    let typography = base
+        .typography()
+        .clone()
+        .annotations(roles.clone().panel_tag(tag)?)?;
+    let flat = page
+        .clone()
+        .theme(base.customize().typography(typography).build()?)
+        .auto_panel_tags(seq.clone())
+        .render()?;
+    let svg = flat.encode(lichtung_plot::output::Format::svg().preserve_text(true))?;
+    let xml = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+    for label in ["(z)", "custom"] {
+        let node = xml
+            .descendants()
+            .find(|n| n.has_tag_name("text") && n.text() == Some(label))
+            .unwrap();
+        assert_eq!(node.attribute("font-size"), Some("19.5"));
+    }
     assert_eq!(
         tags(flat.layout_report()?.nodes()),
         ["(ab)", "(ac)", "(z)", "custom"]

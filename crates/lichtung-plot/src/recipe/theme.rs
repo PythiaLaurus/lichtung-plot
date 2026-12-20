@@ -533,7 +533,7 @@ record!(ContrastTextRoles {light=>get_light[borrow],dark=>get_dark[borrow]});
 record!(AnnotationTextRoles {
     significance_label=>get_significance_label[borrow],estimate_detail=>get_estimate_detail[borrow],
     waterfall_total=>get_waterfall_total[borrow],point_layer_label=>get_point_layer_label[borrow],
-    panel_text=>get_panel_text[borrow],contrast=>get_contrast[borrow],
+    panel_text=>get_panel_text[borrow],panel_tag=>get_panel_tag[borrow],contrast=>get_contrast[borrow],
 });
 record!(TypographyTheme {
     root=>get_root[borrow],axes=>get_axes[borrow],guides=>get_guides[borrow],

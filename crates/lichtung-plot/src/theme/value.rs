@@ -187,7 +187,7 @@ impl ThemeBuilder {
         Self { value }
     }
 
-    /// Replace the stack in all eighteen roles once; later role edits take precedence normally.
+    /// Replace the stack in all text roles once; later role edits take precedence normally.
     pub fn font_stack(mut self, stack: FontStack) -> Result<Self> {
         self.value.typography = self.value.typography.with_font_stack(stack)?;
         Ok(self)

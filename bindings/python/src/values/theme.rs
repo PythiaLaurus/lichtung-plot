@@ -730,6 +730,7 @@ text_roles!(PyAnnotationTextRoles, "AnnotationTextRoles", AnnotationTextRoles, {
     waterfall_total: PyTextTheme => get_waterfall_total,
     point_layer_label: PyTextTheme => get_point_layer_label,
     panel_text: PyTextTheme => get_panel_text,
+    panel_tag: PyTextTheme => get_panel_tag,
     contrast: PyContrastTextRoles => get_contrast,
 });
 text_roles!(PyTypographyTheme, "TypographyTheme", TypographyTheme, {

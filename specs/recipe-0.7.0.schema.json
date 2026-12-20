@@ -18464,6 +18464,9 @@
         "estimate_detail": {
           "$ref": "#/$defs/Inherited_TextTheme"
         },
+        "panel_tag": {
+          "$ref": "#/$defs/Inherited_TextTheme"
+        },
         "panel_text": {
           "$ref": "#/$defs/Inherited_TextTheme"
         },

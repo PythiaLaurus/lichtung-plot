@@ -1717,6 +1717,7 @@ pub(crate) fn apply_text_record_to_element(
 ) {
     let default_role = default_theme.map(|theme| el.text_role(theme));
     let panel = el.get_at().is_some();
+    let tag = el.role() == crate::elements::ElementRole::PanelTag;
     if let Some(text) = el.kind.declared_text_mut() {
         if let Some(t) = &rec.text {
             let _ = text.replace_from(t.clone());
@@ -1737,7 +1738,9 @@ pub(crate) fn apply_text_record_to_element(
             } else {
                 fallback = crate::Theme::publication().resolve().ok();
                 fallback.as_ref().map(|theme| {
-                    if panel {
+                    if tag {
+                        &theme.typography.annotations.panel_tag
+                    } else if panel {
                         &theme.typography.annotations.panel_text
                     } else {
                         &theme.typography.axes.tick_label

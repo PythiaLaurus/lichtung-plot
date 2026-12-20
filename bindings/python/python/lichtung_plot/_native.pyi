@@ -3428,6 +3428,7 @@ class AnnotationTextRoles:
         waterfall_total: TextTheme,
         point_layer_label: TextTheme,
         panel_text: TextTheme,
+        panel_tag: TextTheme,
         contrast: ContrastTextRoles,
     ) -> AnnotationTextRoles: ...
     @property
@@ -3441,6 +3442,8 @@ class AnnotationTextRoles:
     @property
     def panel_text(self) -> TextTheme: ...
     @property
+    def panel_tag(self) -> TextTheme: ...
+    @property
     def contrast(self) -> ContrastTextRoles: ...
     def copy_with(
         self,
@@ -3450,6 +3453,7 @@ class AnnotationTextRoles:
         waterfall_total: TextTheme = ...,
         point_layer_label: TextTheme = ...,
         panel_text: TextTheme = ...,
+        panel_tag: TextTheme = ...,
         contrast: ContrastTextRoles = ...,
     ) -> AnnotationTextRoles: ...
 

@@ -2085,7 +2085,9 @@ impl Element {
         &self,
         theme: &'a crate::theme::ResolvedTheme,
     ) -> &'a crate::theme::TextTheme {
-        if self.get_at().is_some() {
+        if self.role() == crate::elements::ElementRole::PanelTag {
+            &theme.typography.annotations.panel_tag
+        } else if self.get_at().is_some() {
             &theme.typography.annotations.panel_text
         } else {
             &theme.typography.axes.tick_label

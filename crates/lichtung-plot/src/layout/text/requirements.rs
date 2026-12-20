@@ -1178,7 +1178,7 @@ fn push_deferred_plot_requirements(
                     &body_address,
                     &mut body_index,
                     tag.get_text().expect("automatic identifier"),
-                    &registered.appearance.typography.annotations.panel_text,
+                    &registered.appearance.typography.annotations.panel_tag,
                     prepared_stage.as_deref_mut(),
                 )?;
             }

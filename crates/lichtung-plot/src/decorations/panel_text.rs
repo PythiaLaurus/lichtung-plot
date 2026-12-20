@@ -204,7 +204,7 @@ pub(crate) fn measure_block(
 ) -> Result<PlotTextAnnotationPlan, PlanError> {
     let position = element.get_at().expect("panel annotation");
     let mut directional = *theme;
-    let appearance = text.appearance(&theme.typography.annotations.panel_text);
+    let appearance = text.appearance(element.text_role(theme));
     let corner = position.as_corner();
     if corner.is_some() {
         directional.trial.padding = Some(theme.annotations.get_panel_text_padding());

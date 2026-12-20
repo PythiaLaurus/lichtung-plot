@@ -1101,7 +1101,8 @@ covered cell with its anchor. Missing roles never fall back to another owner.
   `ElementRole::PanelTag` (Python `PANEL_TAG`). Its default corner is top left;
   `panel_tag_with(text, PanelTagOptions::default().corner(...).facet(...))?`
   and Python `panel_tag(text, corner=..., facet=...)` select the same views
-  as an ordinary note. A tag retains its role and corner through edits, readback
+  as an ordinary note. Automatic and explicit tags inherit `annotations.panel_tag` independently of
+  ordinary `panel_text`. A tag retains its role and corner through edits, readback
   and reattachment. A plain corner note never becomes an identifier. Full
   authored layers use kind `panel_tag` and a corner `text_position`; Style
   projects appearance by ordinal separately for tags and ordinary notes.
