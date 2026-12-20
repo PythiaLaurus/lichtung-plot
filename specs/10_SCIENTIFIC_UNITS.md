@@ -134,3 +134,27 @@ areas and probability densities according to their actual roles. A change
 of density variable must preserve mass. Formatting and layout consume the
 resolved values. Frozen output keeps its effective units and projections
 even when a later operation makes a different selection.
+
+### Regional density estimates
+
+Matrix stores source and target units by original variable key. A physical
+equivalency applies to that key in both directions of the matrix. Marginal
+uses the x and y policies of the joint panel. A mounted univariate plot
+shares only the measurement direction. Preparing a standalone regional
+result resolves just its variable or strip; rendering resolves every
+occupied direction. Rebinding a column with an inherited unit still
+requires a compatible source declaration.
+
+Estimate the bandwidth and evaluate each Gaussian curve on the source
+grid. Convert density at each original node using the absolute inverse
+derivative. Reverse the grid and every corresponding curve together for
+a decreasing map. Keep observation order, membership, counts and group
+fractions. Compute the displayed maximum after conversion.
+
+`bandwidth()` and `bandwidth_unit()` refer to the displayed interval for
+an affine map. For a nonlinear map they retain the source width and its
+interval unit, `bandwidth_reference()` identifies the source coordinate
+including any logarithmic reference, and `display_bandwidth()` is absent.
+Density is per additive coordinate interval. For example, dBm and dBW
+share `delta_dB_power`; amplitude decibels use `delta_dB_amplitude`.
+A position-only panel needs neither a bandwidth nor a density measure.

@@ -452,3 +452,311 @@ fn automatic_variable_prefix_includes_the_mounted_pair_in_the_original_reference
     );
     Ok(())
 }
+
+fn verify_projection(
+    original: &DensityResult,
+    projected: &DensityResult,
+    transform: &lichtung_plot::units::Converter,
+) -> Result<()> {
+    let x = field(original, DensityField::X);
+    let y = field(original, DensityField::Density);
+    let gx = field(projected, DensityField::X);
+    let gy = field(projected, DensityField::Density);
+    assert_eq!(x.len(), gx.len());
+    assert_eq!(gx.get_unit(), Some(transform.target()));
+    let measure = transform.target().interval_unit()?.pow(-1)?;
+    assert_eq!(gy.get_unit(), Some(&measure));
+    assert_eq!(
+        projected.get_display_density().unwrap().get_unit(),
+        Some(&measure)
+    );
+    assert_eq!(original.denominator(), projected.denominator());
+    assert_eq!(original.group_weight(), projected.group_weight());
+    if !transform.is_affine() {
+        assert_eq!(projected.bandwidth(), original.bandwidth());
+        assert_eq!(projected.bandwidth_reference()?, Some(transform.source()));
+        assert_eq!(
+            projected.bandwidth_unit().cloned(),
+            Some(transform.source().interval_unit()?)
+        );
+        assert!(projected.display_bandwidth()?.is_none());
+    } else {
+        assert_eq!(
+            projected.bandwidth_unit().cloned(),
+            Some(transform.target().interval_unit()?)
+        );
+        close(
+            projected.display_bandwidth()?.unwrap(),
+            transform.propagate_uncertainty(
+                x.get(0).flatten().unwrap(),
+                original.bandwidth().unwrap(),
+            )?,
+        );
+    }
+    let mut last = f64::NEG_INFINITY;
+    for i in 0..x.len() {
+        let j = if transform.is_decreasing() {
+            x.len() - 1 - i
+        } else {
+            i
+        };
+        let at = x.get(j).flatten().unwrap();
+        let new = gx.get(i).flatten().unwrap();
+        assert!(new > last);
+        last = new;
+        close(new, transform.convert(at)?);
+        let expected = transform.convert_density(at, y.get(j).flatten().unwrap())?;
+        let actual = gy.get(i).flatten().unwrap();
+        assert!(
+            (actual - expected).abs() <= expected.abs() * 1e-10,
+            "node {i}: {actual} vs {expected}"
+        );
+        let display = projected
+            .get_display_density()
+            .unwrap()
+            .get(i)
+            .flatten()
+            .unwrap();
+        let before = original
+            .get_display_density()
+            .unwrap()
+            .get(j)
+            .flatten()
+            .unwrap();
+        let expected = transform.convert_density(at, before)?;
+        assert!((display - expected).abs() <= expected.abs() * 1e-10);
+    }
+    Ok(())
+}
+
+#[test]
+fn spectral_matrix_reverses_each_density_but_never_reorders_observations() -> Result<()> {
+    use lichtung_plot::units::Equivalency;
+    let eq = Equivalency::spectral();
+    let cols = vec![
+        N::new("wave", [490., 500., 512., 532.]).unit("nm")?,
+        N::new("time", [1., 3., 4., 6.]).unit("s")?,
+    ];
+    let native = Plot::matrix(cols.clone());
+    let diagonal = PanelPath::root().matrix("wave", "wave");
+    let pair = PanelPath::root().matrix("wave", "time");
+    let original = native.stat_result_in(&diagonal)?;
+    assert!(native.clone().matrix_target_unit("wave", "THz").is_err());
+    assert!(native
+        .clone()
+        .matrix_target_unit_with("time", "THz", eq)
+        .is_err());
+    let plot = native.matrix_target_unit_with("wave", "THz", eq)?;
+    assert_eq!(plot.get_matrix_equivalency("wave")?, Some(eq));
+    assert_eq!(plot.get_matrix_equivalency("time")?, None);
+    let c = Unit::parse("nm")?.converter_to_with(&Unit::parse("THz")?, eq)?;
+    verify_projection(&original, &plot.stat_result_in(&diagonal)?, &c)?;
+    let frozen = plot.render_with_results()?;
+    let frame = plot
+        .clone()
+        .source_rows(SourceRows::new([33, 57, 89, 123])?)
+        .render_for_picking()?;
+    let point = frame.project_in(&pair, (c.convert(500.)?, 3.))?.unwrap();
+    assert_eq!(
+        frame.hit_test(point)?[0].source_rows().unwrap().as_slice(),
+        [57]
+    );
+    let file = tempfile::tempdir()?;
+    let path = file.path().join("matrix.toml");
+    plot.recipe(&path)?;
+    let RecipeFigure::Matrix(rebuilt) = Recipe::read(path)?.build_with([("variables", &cols)])?
+    else {
+        panic!()
+    };
+    assert_eq!(rebuilt.get_matrix_equivalency("wave")?, Some(eq));
+    verify_projection(&original, &rebuilt.stat_result_in(&diagonal)?, &c)?;
+    let changed = plot.matrix_target_unit("wave", "µm")?;
+    assert!(changed.get_matrix_equivalency("wave")?.is_none());
+    assert!(changed
+        .stat_result_in(&diagonal)?
+        .display_bandwidth()?
+        .is_some());
+    let ScientificResult::Density(curve) = frozen
+        .results()
+        .iter()
+        .find(|r| r.panel() == &diagonal)
+        .unwrap()
+        .value()
+    else {
+        panic!()
+    };
+    verify_projection(&original, curve, &c)?;
+    let node = panel(frozen.output().layout_report()?.nodes(), &diagonal).unwrap();
+    assert_eq!(node.x_unit(), Some(c.target()));
+    assert!(node
+        .y_unit()
+        .unwrap()
+        .same_representation(&Unit::parse("1/THz")?));
+    Ok(())
+}
+
+#[test]
+fn marginal_log_level_and_reciprocal_period_preserve_the_original_kernel() -> Result<()> {
+    use lichtung_plot::units::{Equivalency, LogKind, Quantity};
+    let x = N::new("power", [8., 9., 10., 11.]).unit("mW")?;
+    let y = N::new("period", [1., 1.1, 1.3, 1.4]).unit("s")?;
+    let top = PanelPath::root().marginal(MarginalRegion::Top);
+    let right = PanelPath::root().marginal(MarginalRegion::Right);
+    let level = Unit::log_level("dB", Quantity::new(2., "mW")?, LogKind::Power)?;
+    let eq = Equivalency::period_frequency();
+    let native = Plot::marginal(x.clone(), y.clone()).y_limits(0.8, 1.6);
+    let plot = native
+        .clone()
+        .x_target_unit(&level)?
+        .y_target_unit_with("Hz", eq)?;
+    let frozen = plot.render_with_results()?;
+    let RecipeFigure::Marginal(rebuilt) = plot.get_recipe()?.build_with([("x", x), ("y", y)])?
+    else {
+        panic!()
+    };
+    assert_eq!(rebuilt.get_y_equivalency(), Some(eq));
+    for (path, convert) in [
+        (&top, Unit::parse("mW")?.converter_to(&level)?),
+        (
+            &right,
+            Unit::parse("s")?.converter_to_with(&Unit::parse("Hz")?, eq)?,
+        ),
+    ] {
+        let original = native.stat_result_in(path)?;
+        let current = rebuilt.stat_result_in(path)?;
+        verify_projection(&original, &current, &convert)?;
+        let ScientificResult::Density(result) = frozen
+            .results()
+            .iter()
+            .find(|r| r.panel() == path)
+            .unwrap()
+            .value()
+        else {
+            panic!()
+        };
+        verify_projection(&original, result, &convert)?;
+        close(
+            result.display_divisor().unwrap(),
+            result
+                .get_display_density()
+                .unwrap()
+                .iter()
+                .flatten()
+                .fold(0., f64::max),
+        );
+    }
+    let report = frozen.output().layout_report()?;
+    assert_eq!(
+        panel(report.nodes(), &right).unwrap().y_physical_limits(),
+        Some((0.625, 1.25))
+    );
+    assert_eq!(panel(report.nodes(), &top).unwrap().x_unit(), Some(&level));
+    Ok(())
+}
+
+#[test]
+fn nonlinear_positions_link_actual_mounts_without_a_native_kernel() -> Result<()> {
+    use lichtung_plot::{data::PanelData, units::Equivalency};
+    let wave = N::new("wave", [1., 500., 700.]).unit("nm")?;
+    let power = N::new("power", [0.001, 1., 10.]).unit("mW")?;
+    let eq = Equivalency::spectral();
+    let hz = Unit::parse("nm")?
+        .converter_to_with(&Unit::parse("THz")?, eq)?
+        .convert(500.)?;
+    let pair = PanelPath::root().matrix("wave", "power");
+    let plot = Plot::matrix_pairs(vec![wave.clone()], vec![power.clone()])
+        .off_diagonal(|s: &PanelData| Ok(Plot::scatter(s.x()?, s.y()?)))?
+        .matrix_target_unit_with("wave", "THz", eq)?
+        .matrix_target_unit("power", "dBm")?;
+    let frame = plot.render_for_picking()?;
+    let hit = frame.project_in(&pair, (hz, 0.))?.unwrap();
+    assert!(frame.hit_test(hit)?.iter().any(|h| h.panel() == &pair));
+    let child = |s: &PanelData| Ok(Plot::scatter(s.value()?, N::new("other", [2., 3., 4.])));
+    let plot = Plot::marginal(power, wave)
+        .top(child)?
+        .right(child)?
+        .x_target_unit("dBm")?
+        .y_target_unit_with("THz", eq)?;
+    let frame = plot.render_for_picking()?;
+    for (region, point) in [
+        (MarginalRegion::Joint, (0., hz)),
+        (MarginalRegion::Right, (3., hz)),
+        (MarginalRegion::Top, (0., 3.)),
+    ] {
+        let path = PanelPath::root().marginal(region);
+        let hit = frame.project_in(&path, point)?.unwrap();
+        assert!(frame.hit_test(hit)?.iter().any(|h| h.panel() == &path));
+    }
+    Ok(())
+}
+
+#[test]
+fn invalid_support_is_rejected_and_linear_equivalencies_scale_widths() -> Result<()> {
+    use lichtung_plot::units::Equivalency;
+    let x = N::new("wave", [1., 20., 50.]).unit("nm")?;
+    let y = N::new("freq", [490., 500., 510.]).unit("THz")?;
+    let plot = Plot::matrix(vec![x, y]);
+    let eq = Equivalency::spectral();
+    let wave = PanelPath::root().matrix("wave", "wave");
+    let freq = PanelPath::root().matrix("freq", "freq");
+    let source = plot.stat_result_in(&freq)?;
+    let changed = plot
+        .matrix_target_unit_with("wave", "Hz", eq)?
+        .matrix_target_unit_with("freq", "eV", eq)?;
+    assert!(changed.stat_result_in(&wave).is_err());
+    verify_projection(
+        &source,
+        &changed.stat_result_in(&freq)?,
+        &Unit::parse("THz")?.converter_to_with(&Unit::parse("eV")?, eq)?,
+    )?;
+    Ok(())
+}
+
+#[test]
+fn decreasing_projection_keeps_each_groups_weights_and_source_rows() -> Result<()> {
+    use lichtung_plot::{data::GroupKey, units::Equivalency, CategoryValues};
+    let native = Plot::matrix(vec![
+        N::new("wave", [500., 540., 505., 550., 520.]).unit("nm")?,
+        N::new("t", [1., 2., 4., 5., 7.]),
+    ])
+    .group(CategoryValues::new("arm", ["a", "b", "a", "b", "a"])?)
+    .source_rows(SourceRows::new([11, 12, 13, 14, 15])?);
+    let eq = Equivalency::spectral();
+    let plot = native.clone().matrix_target_unit_with("wave", "Hz", eq)?;
+    let path = PanelPath::root().matrix("wave", "wave");
+    let transform = Unit::parse("nm")?.converter_to_with(&Unit::parse("Hz")?, eq)?;
+    let frozen = plot.render_with_results()?;
+    let mut seen = 0;
+    for entry in frozen.results().iter().filter(|r| r.panel() == &path) {
+        let ScientificResult::Density(projected) = entry.value() else {
+            panic!()
+        };
+        let group = projected.domains()[0]
+            .reference()
+            .group_key()
+            .unwrap()
+            .clone();
+        let original = native.stat_result_group(&path, &group)?;
+        verify_projection(&original, projected, &transform)?;
+        assert_eq!(original.common_norm_count(), projected.common_norm_count());
+        let rows = if group == GroupKey::single("a") {
+            vec![11, 13, 15]
+        } else {
+            vec![12, 14]
+        };
+        assert_eq!(projected.group_weight(), Some(rows.len() as f64 / 5.));
+        let members = projected.members(0)?.unwrap();
+        assert_eq!(
+            members.entries()[0]
+                .members()
+                .unwrap()
+                .iter()
+                .map(|v| v.row_id().unwrap())
+                .collect::<Vec<_>>(),
+            rows
+        );
+        seen += 1;
+    }
+    assert_eq!(seen, 2);
+    Ok(())
+}

@@ -809,6 +809,7 @@ impl DataDomainInfo {
             .filter_map(|component| component.origin(self, slot))
             .collect();
         (!entries.is_empty()).then(|| SourceMembers {
+            nonlinear_source: None,
             entries: entries.into(),
         })
     }
@@ -1198,6 +1199,8 @@ impl SourceMembersEntry {
 /// An owned relation to original members across actual sources and domains.
 #[derive(Debug, Clone)]
 pub struct SourceMembers {
+    /// Original coordinate reference when a nonlinear projection has no common interval scale.
+    pub(crate) nonlinear_source: Option<crate::units::Unit>,
     entries: Arc<[SourceMembersEntry]>,
 }
 
@@ -1254,6 +1257,7 @@ impl MemberAccumulator {
                 Ok(entry)
             }))?;
         Ok(SourceMembers {
+            nonlinear_source: None,
             entries: entries.into(),
         })
     }
@@ -1348,6 +1352,7 @@ impl SourceMembers {
                     }),
             )?;
             Ok(Self {
+                nonlinear_source: None,
                 entries: entries.into(),
             })
         }))

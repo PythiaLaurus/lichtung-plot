@@ -24,10 +24,12 @@ impl StripMeasure {
         } else {
             PlotDescription::shared_axis_target(&[chart], side)?
         };
+        let kde = groups.iter().any(|g| g.bandwidths[side].is_some());
         let units = KdeUnits::new(
             chart.source_unit(side),
             target.as_ref(),
-            groups.iter().any(|g| g.bandwidths[side].is_some()),
+            chart.axis_equivalency(side),
+            kde,
         )?;
         let (original_range, display_range) = if !active {
             (None, None)
@@ -43,6 +45,21 @@ impl StripMeasure {
                 window.pair()
             };
             (None, Some(range))
+        } else if !kde {
+            // Padding is layout space. On a logarithmic or reciprocal axis it
+            // must not turn a valid observation into an invalid source value.
+            let extent = crate::data::min_max(
+                groups
+                    .iter()
+                    .flat_map(|group| group.samples(side).iter().copied()),
+                "marginal",
+            )?;
+            (
+                None,
+                Some(super::marginal_data_display_range(
+                    units.display_range(extent)?,
+                )),
+            )
         } else {
             let raw = range_from_groups(groups, side)?;
             (Some(raw), Some(units.display_range(raw)?))

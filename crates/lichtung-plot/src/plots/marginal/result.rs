@@ -62,20 +62,21 @@ fn region_results(
             }
         }
         let members = SourceMembers::from_slots(&[&input], group.density_slots.iter().copied())?;
+        let members = units.members(members);
         let display = crate::data::source::collect_source(
             crate::stats::distribution::closed_density(density).map(Ok),
         )?;
         let result = DensityResult::from_curve(
             DensityValues {
-                measure: None,
+                measure: units.measure.as_ref(),
                 name,
                 grid,
                 densities: density,
                 bandwidth: group.distribution(side).1,
                 denominator: group.density_slots.len(),
                 display: Some(DensityDisplay {
-                    position_unit: units.position.as_ref(),
-                    density_unit: units.density.as_ref(),
+                    position_unit: units.measure.as_ref().map(|m| m.position.target()),
+                    density_unit: units.density(),
                     values: &display,
                     divisor: Some(divisor),
                     weight: None,

@@ -66,18 +66,19 @@ fn diagonal_results(
             component,
             group.alphas.iter().map(|alpha| alpha.slot),
         )?;
+        let members = density.units.members(members);
         let display = crate::data::source::collect_source(curve.weighted_values().map(Ok))?;
         DensityResult::from_curve(
             DensityValues {
-                measure: None,
+                measure: density.units.measure.as_ref(),
                 name: variable.values.name(),
                 grid: &density.positions,
                 densities: &curve.values,
                 bandwidth: group.bandwidths[sample_column].expect("active Matrix diagonal"),
                 denominator: group.alphas.len(),
                 display: Some(DensityDisplay {
-                    position_unit: density.units.position.as_ref(),
-                    density_unit: density.units.density.as_ref(),
+                    position_unit: density.units.measure.as_ref().map(|m| m.position.target()),
+                    density_unit: density.units.density(),
                     values: &display,
                     divisor: None,
                     weight: Some(curve.weight),
@@ -120,8 +121,12 @@ fn prepare_result(
     let variables = chart.matrix_variables().expect("actual matrix variables");
     let entry = variables.get_at(column).expect("actual diagonal variable");
     let target = chart.resolve_matrix_display(entry)?;
-    let units =
-        crate::plots::kde_units::KdeUnits::new(chart.matrix_source(entry), target.as_ref(), true)?;
+    let units = crate::plots::kde_units::KdeUnits::new(
+        chart.matrix_source(entry),
+        target.as_ref(),
+        chart.matrix_equivalency(&entry.key),
+        true,
+    )?;
     let variable = &entry.values;
     let name = variable.name();
     let (groups, _) = super::build_groups(chart, &[Some(variable)], data, None, |_| true)?;

@@ -1,6 +1,6 @@
 //! A regional child shares only the measurement directions of its actual
 //! mount. Univariate statistic axes keep the child's own configuration.
-use super::{PlotDescription, Unit, UnitTarget};
+use super::{Equivalency, PlotDescription, Unit, UnitTarget};
 use crate::{
     builder::AddedLayerContent,
     data::NamedNumericValues,
@@ -15,12 +15,14 @@ struct Reference {
     source: Option<Unit>,
     display: Option<Unit>,
     explicit: bool,
+    relation: Option<Equivalency>,
 }
 
 impl Reference {
     fn matrix(plot: &PlotDescription, v: &NamedNumericValues) -> Self {
         Self {
             source: plot.matrix_source(v).cloned(),
+            relation: plot.matrix_equivalency(&v.key),
             display: plot.matrix_display(v).cloned(),
             explicit: plot
                 .payload
@@ -33,17 +35,19 @@ impl Reference {
     fn marginal(plot: &PlotDescription, side: usize) -> Self {
         Self {
             source: plot.source_unit(side).cloned(),
+            relation: plot.axis_equivalency(side),
             display: plot.payload.axes[side].effective_unit().cloned(),
             explicit: plot.target_unit(side).is_some(),
         }
     }
 
     fn density(&self) -> Result<Self> {
-        let reciprocal = |unit: &Unit| unit.difference()?.pow(-1);
+        let reciprocal = |unit: &Unit| unit.interval_unit()?.pow(-1);
         Ok(Self {
             source: self.source.as_ref().map(reciprocal).transpose()?,
             display: self.display.as_ref().map(reciprocal).transpose()?,
             explicit: self.explicit,
+            relation: None,
         })
     }
 }
@@ -73,6 +77,17 @@ fn prepare_child(child: &mut PlotDescription, axes: &Links) -> Result<()> {
                 ));
             }
         }
+        if let Some(relation) = reference.relation {
+            if child
+                .axis_equivalency(side)
+                .is_some_and(|own| own != relation)
+            {
+                return Err(Error::Data(
+                    "conflicting physical relations on a linked axis".into(),
+                ));
+            }
+            child.payload_mut().axes[side].units_mut().equivalency = Some(relation);
+        }
         if let Some(source) = child.source_unit(side) {
             if !reference.explicit && !source.same_representation(target) {
                 return Err(Error::Data(
@@ -84,7 +99,7 @@ fn prepare_child(child: &mut PlotDescription, axes: &Links) -> Result<()> {
                     .into(),
                 ));
             }
-            source.converter_to(target)?;
+            source.converter_in(target, child.axis_equivalency(side))?;
         } else {
             child.payload_mut().axes[side]
                 .units_mut()

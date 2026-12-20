@@ -857,6 +857,7 @@ pub(crate) fn prepare_axes(
         let units = super::kde_units::KdeUnits::new(
             chart.matrix_source(variable),
             target,
+            chart.matrix_equivalency(&variable.key),
             chart.matrix_density(index),
         )?;
         let label = match target {
@@ -1278,7 +1279,7 @@ pub(crate) fn measure(
                 density_unit: if y_var == col {
                     prepared.diagonals[col]
                         .as_ref()
-                        .and_then(|d| d.units.density.clone())
+                        .and_then(|d| d.units.density().cloned())
                 } else {
                     None
                 },
