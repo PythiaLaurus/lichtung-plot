@@ -128,6 +128,8 @@ forward!(subtitle_alignment(alignment:TextAlignment));
 forward!(theme(theme:impl Into<Option<Theme>>));
 forward!(default_theme(theme: impl Into<Option<Theme>>));
 forward!(width(width:u32));
+forward!(height(height: u32));
+forward!(clear_size());
 forward!(max_width(maximum:u32));
 forward!(size(width:u32,height:u32));
 forward!(color_label(label:impl Into<Text>)=>ContinuousColor);
@@ -988,6 +990,12 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     #[must_use]
     pub fn get_labels(&self) -> &crate::formatting::Labels {
         self.plot.get_labels()
+    }
+
+    /// Inspect the authored standalone page request.
+    #[must_use]
+    pub fn get_size(&self) -> Option<crate::layout::SizeRequest> {
+        self.plot.get_size()
     }
 
     /// Request an exact physical size, retaining the native source lookup.

@@ -2829,6 +2829,22 @@ impl PyCanvasOwner {
         Self::update(slf, |canvas| Ok(canvas.width(width)))
     }
 
+    fn height(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] height: u32,
+    ) -> PyResult<()> {
+        Self::update(slf, |canvas| Ok(canvas.height(height)))
+    }
+
+    fn clear_size(slf: &Bound<'_, Self>) -> PyResult<()> {
+        Self::update(slf, |canvas| Ok(canvas.clear_size()))
+    }
+
+    fn get_size(&self, py: Python<'_>) -> PyResult<Option<Py<pyo3::types::PyDict>>> {
+        let request = native_snapshot(self.native.as_ref())?.get_size();
+        super::policy::size_request(py, request)
+    }
+
     fn max_width(
         slf: &Bound<'_, Self>,
         #[pyo3(from_py_with = crate::input::numeric_argument)] maximum: u32,

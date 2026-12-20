@@ -1238,6 +1238,36 @@ impl PyFacetedOwner {
         Self::commit_structure(slf, &expected, candidate, changes, &refs)
     }
 
+    fn width(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] width: u32,
+    ) -> PyResult<()> {
+        Self::update(slf, |canvas| Ok(canvas.width(width)))
+    }
+
+    fn height(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] height: u32,
+    ) -> PyResult<()> {
+        Self::update(slf, |canvas| Ok(canvas.height(height)))
+    }
+
+    fn clear_size(slf: &Bound<'_, Self>) -> PyResult<()> {
+        Self::update(slf, |canvas| Ok(canvas.clear_size()))
+    }
+
+    fn get_size(&self, py: Python<'_>) -> PyResult<Option<Py<pyo3::types::PyDict>>> {
+        let request = self.current_native()?.get_size();
+        super::policy::size_request(py, request)
+    }
+
+    fn max_width(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] maximum: u32,
+    ) -> PyResult<()> {
+        Self::update(slf, |canvas| Ok(canvas.max_width(maximum)))
+    }
+
     #[pyo3(signature = (width, height))]
     fn size(
         slf: &Bound<'_, Self>,
@@ -1248,6 +1278,20 @@ impl PyFacetedOwner {
             let width = crate::input::numeric_argument::<u32>(width)?;
             let height = crate::input::numeric_argument::<u32>(height)?;
             Ok(native.size(width, height))
+        })
+    }
+
+    fn size_with_unit(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] width: f64,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] height: f64,
+        unit: &str,
+    ) -> PyResult<()> {
+        let unit = super::policy::size_unit(unit)?;
+        Self::update(slf, |canvas| {
+            canvas
+                .size_with_unit(width, height, unit)
+                .map_err(crate::native_error)
         })
     }
 

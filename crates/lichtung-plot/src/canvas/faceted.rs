@@ -689,6 +689,51 @@ impl Faceted {
         Ok(self)
     }
 
+    /// Set the outer CSS width and measure height.
+    #[must_use]
+    pub fn width(mut self, width: u32) -> Self {
+        self.canvas = self.canvas.width(width);
+        self
+    }
+
+    /// Set the outer CSS height at natural width.
+    #[must_use]
+    pub fn height(mut self, height: u32) -> Self {
+        self.canvas = self.canvas.height(height);
+        self
+    }
+
+    /// Cap the natural outer CSS width and measure height.
+    #[must_use]
+    pub fn max_width(mut self, maximum: u32) -> Self {
+        self.canvas = self.canvas.max_width(maximum);
+        self
+    }
+
+    /// Restore natural width and measured height.
+    #[must_use]
+    pub fn clear_size(mut self) -> Self {
+        self.canvas = self.canvas.clear_size();
+        self
+    }
+
+    /// Read the root request before layout, or None for natural sizing.
+    #[must_use]
+    pub fn get_size(&self) -> Option<crate::layout::SizeRequest> {
+        self.canvas.get_size()
+    }
+
+    /// Request an exact physical page for the complete set of panels.
+    pub fn size_with_unit(
+        mut self,
+        width: f64,
+        height: f64,
+        unit: crate::layout::SizeUnit,
+    ) -> Result<Self> {
+        self.canvas = self.canvas.size_with_unit(width, height, unit)?;
+        Ok(self)
+    }
+
     /// Set the root's exact viewport in CSS pixels.
     #[must_use]
     pub fn size(mut self, width: u32, height: u32) -> Self {

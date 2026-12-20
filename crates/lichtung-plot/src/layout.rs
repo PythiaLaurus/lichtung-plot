@@ -79,7 +79,7 @@ pub(crate) use panel::{
 };
 pub(crate) use panel::{AxisTick, DisplayTick};
 pub(crate) use root_geometry::{dpi_to_pixels_per_meter, RootSize};
-pub use root_geometry::{PhysicalSize, SizeUnit};
+pub use root_geometry::{PhysicalSize, SizeRequest, SizeUnit};
 #[allow(unused_imports)]
 pub(crate) use text::{
     foundational_plot_requirements, maximum_width_quanta, DeferredAnnotationTextPlan,
