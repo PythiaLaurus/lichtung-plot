@@ -10,12 +10,11 @@ use super::{
 };
 use crate::{
     coordinates::Affine2D,
-    data::source::{reserve_source, reserve_source_string},
+    data::source::reserve_source,
     output::{PublicationFont, PublicationGlyph, PublicationItem},
     Error, Result,
 };
 use std::{
-    borrow::Cow,
     collections::{btree_map::Entry, BTreeMap},
     ops::Range,
 };
@@ -185,13 +184,12 @@ impl Fonts {
         page: usize,
         next: &mut i32,
     ) -> Result<()> {
-        let (runs, mut replacement, moved_sign) = PreparedRun::prepare(items)?;
-        let separate = word::separate_value(&runs);
-        if separate {
-            replacement.clear();
-        } else if !moved_sign && word::can_position_together(&runs) {
-            // A single TJ retains the character bounds. A phrase-wide
-            // replacement can collapse selection onto just one glyph.
+        let mut runs = Vec::new();
+        reserve_source(&mut runs, items.len())?;
+        for item in items {
+            runs.push(PreparedRun::new(item)?);
+        }
+        if word::can_position_together(&runs) {
             let first = &runs[0];
             let face = parse(first.font).map_err(|e| e.with_prefix(&first.context))?;
             let mut output = TextOutput {
@@ -202,7 +200,6 @@ impl Fonts {
                 stream,
                 transform,
                 next,
-                mark: false,
             };
             if first
                 .run
@@ -212,25 +209,14 @@ impl Fonts {
                 return Ok(());
             }
         }
-        // A reader can otherwise recompute visual order from the origins
-        // and move a number ahead of its label. Mark the contiguous bidi
-        // sequence once; nested replacement strings duplicate selection.
-        if !replacement.is_empty() {
-            stream
-                .content
-                .begin_marked_content_with_properties(Name(b"Span"))
-                .properties()
-                .actual_text(TextStr(&replacement));
-        }
-        for (
-            index,
-            PreparedRun {
-                font,
-                run,
-                clusters,
-                context,
-            },
-        ) in runs.into_iter().enumerate()
+        word::join_values(&mut runs)?;
+        for PreparedRun {
+            font,
+            run,
+            clusters,
+            context,
+            replacement,
+        } in runs
         {
             (|| {
                 if clusters.is_empty() {
@@ -244,17 +230,27 @@ impl Fonts {
                     stream,
                     transform,
                     next,
-                    mark: replacement.is_empty(),
                 };
-                if separate && index < 2 {
-                    return run.show_value(&mut output, &clusters);
+                if let Some(text) = replacement {
+                    return run.show_value(&mut output, &clusters, text);
                 }
-                run.show(&mut output, &clusters)
+                // Switching between visual and logical emission within
+                // one RTL run can make a reader reverse the preceding
+                // ligature. Keep the entire complex run in source order.
+                if run.rtl && clusters.iter().any(|c| c.rtl && !c.simple()) {
+                    return run.show(&mut output, &clusters);
+                }
+                for part in clusters.chunk_by(|a, b| a.rtl == b.rtl) {
+                    if (part[0].rtl || !run.rtl && items.len() > 1)
+                        && run.show_positioned(&mut output, part.iter())?
+                    {
+                        continue;
+                    }
+                    run.show(&mut output, part)?;
+                }
+                Ok(())
             })()
             .map_err(|e: Error| e.with_prefix(&context))?;
-        }
-        if !replacement.is_empty() {
-            stream.content.end_marked_content();
         }
         Ok(())
     }
@@ -264,33 +260,11 @@ struct PreparedRun<'a> {
     font: &'a PublicationFont,
     run: Run<'a>,
     clusters: Vec<Cluster<'a>>,
+    replacement: Option<&'a str>,
     context: String,
 }
 
 impl<'a> PreparedRun<'a> {
-    fn prepare(items: &'a [PublicationItem<'a>]) -> Result<(Vec<Self>, String, bool)> {
-        let mut runs: Vec<Self> = Vec::new();
-        reserve_source(&mut runs, items.len())?;
-        let mut replacement = String::new();
-        let mut moved_sign = false;
-        for item in items {
-            let mut current = PreparedRun::new(item)?;
-            if items.len() > 1 {
-                replacement
-                    .try_reserve(current.run.span.len())
-                    .map_err(|e| Error::Render(format!("{}: {e}", current.context).into()))?;
-                for cluster in &current.clusters {
-                    replacement.push_str(&cluster.text);
-                }
-            }
-            if let Some(previous) = runs.last_mut() {
-                moved_sign |= current.join_sign(previous)?;
-            }
-            runs.push(current);
-        }
-        Ok((runs, replacement, moved_sign))
-    }
-
     fn new(item: &'a PublicationItem<'a>) -> Result<Self> {
         let PublicationItem::GlyphRun {
             font,
@@ -327,33 +301,9 @@ impl<'a> PreparedRun<'a> {
             font,
             run,
             clusters,
+            replacement: None,
             context,
         })
-    }
-
-    // A sign resolved into an odd level before an even-level number is
-    // physically to its right. Keep that uninterrupted visual sequence
-    // inside the replacement span, so readers do not infer a line break
-    // between sign and digits. No origin or source mapping changes.
-    fn join_sign(&mut self, previous: &mut Self) -> Result<bool> {
-        if previous.run.rtl
-            && !self.run.rtl
-            && previous.font.identity == self.font.identity
-            && previous.run.size.to_bits() == self.run.size.to_bits()
-            && previous
-                .clusters
-                .last()
-                .is_some_and(|c| matches!(c.text.as_ref(), "+" | "-" | "−"))
-            && self
-                .clusters
-                .first()
-                .is_some_and(|c| c.text.starts_with(char::is_numeric))
-        {
-            reserve_source(&mut self.clusters, 1)?;
-            self.clusters.push(previous.clusters.pop().expect("sign"));
-            return Ok(true);
-        }
-        Ok(false)
     }
 }
 
@@ -372,7 +322,6 @@ struct TextOutput<'a, 'b> {
     stream: &'a mut Stream,
     transform: Affine2D,
     next: &'a mut i32,
-    mark: bool,
 }
 
 impl<'a> Run<'a> {
@@ -384,45 +333,33 @@ impl<'a> Run<'a> {
         let design = Affine2D::scale(factor, factor)?;
         let mut active = None;
         output.stream.content.begin_text();
-        for segment in clusters.chunk_by(|a, b| a.reverse == b.reverse) {
-            let reverse = segment[0].reverse;
-            if reverse && output.mark {
+        // A zero-advance mark can make a following standalone space
+        // disappear during extraction. Include that actual space in the
+        // replacement, retaining its own glyph and Unicode mapping.
+        let keep_space = !self.rtl;
+        for span in clusters.chunk_by(|a, b| {
+            keep_space && a.glyphs.len() > 1 && b.glyphs.len() == 1 && b.text == " "
+        }) {
+            let multiple = span[0].glyphs.len() > 1;
+            if multiple {
+                let text = if let [first, space] = span {
+                    self.cluster_text(
+                        first.glyphs[0].cluster as usize..space.glyphs[0].cluster as usize + 1,
+                    )?
+                } else {
+                    span[0].text
+                };
                 output
                     .stream
                     .content
-                    .begin_marked_content(Name(b"ReversedChars"));
+                    .begin_marked_content_with_properties(Name(b"Span"))
+                    .properties()
+                    .actual_text(TextStr(text));
             }
-            // A zero-advance mark can make a following standalone space
-            // disappear during extraction. Include that actual space in the
-            // replacement, retaining its own glyph and Unicode mapping.
-            let keep_space = output.mark && !self.rtl;
-            for span in segment.chunk_by(|a, b| {
-                keep_space && a.glyphs.len() > 1 && b.glyphs.len() == 1 && b.text == " "
-            }) {
-                let multiple = output.mark && span[0].glyphs.len() > 1;
-                if multiple {
-                    let text = if let [first, space] = span {
-                        self.cluster_text(
-                            first.glyphs[0].cluster as usize..space.glyphs[0].cluster as usize + 1,
-                        )?
-                    } else {
-                        &span[0].text
-                    };
-                    output
-                        .stream
-                        .content
-                        .begin_marked_content_with_properties(Name(b"Span"))
-                        .properties()
-                        .actual_text(TextStr(text));
-                }
-                for cluster in span {
-                    self.show_cluster(output, cluster, design, &mut active)?;
-                }
-                if multiple {
-                    output.stream.content.end_marked_content();
-                }
+            for cluster in span {
+                self.show_cluster(output, cluster, design, &mut active)?;
             }
-            if reverse && output.mark {
+            if multiple {
                 output.stream.content.end_marked_content();
             }
         }
@@ -445,10 +382,8 @@ impl<'a> Run<'a> {
             next,
             ..
         } = output;
-        let reverse = cluster.reverse;
-        let text = cluster.text.as_ref();
+        let text = cluster.text;
         let direct = !self.assembly
-            && !reverse
             && cluster.glyphs.len() > 1
             && text.chars().count() == cluster.glyphs.len()
             && text
@@ -459,12 +394,22 @@ impl<'a> Run<'a> {
         // Otherwise the cluster owns its slice once. Continuations
         // have no independent ToUnicode entry, only real ink and /W.
         let mut chars = text.char_indices();
-        for index in 0..cluster.glyphs.len() {
-            let glyph = &cluster.glyphs[if reverse {
-                cluster.glyphs.len() - 1 - index
-            } else {
-                index
-            }];
+        // In RTL mark clusters the shaper can put a zero-width mark
+        // before its base. Give the advancing glyph the source mapping
+        // and the selection box, retaining all original origins.
+        let glyphs = cluster.glyphs;
+        let owner = if cluster.rtl && !direct && !self.assembly {
+            glyphs
+                .iter()
+                .position(|g| {
+                    face.glyph_hor_advance(GlyphId(g.glyph_id))
+                        .is_some_and(|w| w > 0)
+                })
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        for (index, glyph) in glyphs[owner..].iter().chain(&glyphs[..owner]).enumerate() {
             crate::operation::check()?;
             let gid = glyph.glyph_id;
             if gid == 0 || gid >= face.number_of_glyphs() {
@@ -511,33 +456,18 @@ impl<'a> Run<'a> {
                     .map_or(self.span.end, |next| next[0].cluster as usize);
             }
             let text = self.cluster_text(start..end)?;
-            let reverse = self.rtl && rtl_letter(text);
-            let text = if reverse && text.chars().nth(1).is_some() {
-                let mut visual = String::new();
-                reserve_source_string(&mut visual, text.len())?;
-                visual.extend(text.chars().rev());
-                Cow::Owned(visual)
-            } else {
-                Cow::Borrowed(text)
-            };
             clusters.push(Cluster {
                 glyphs,
                 text,
-                reverse,
+                rtl: self.rtl && rtl_letter(text),
             });
             end = start;
         }
-        // Readers apply bidi to RTL letters in physical order, including
-        // the scalars inside one ligature. Keep the visual spelling of
-        // each such word, but emit words, signs and spaces in source order.
-        // In particular never reverse an embedded number or its unit.
+        // Keep the cluster owners and the scalars within each owner in
+        // source order. Only the encoder of a single show string may
+        // reverse its character codes.
         if self.rtl {
             clusters.reverse();
-            for segment in clusters.chunk_by_mut(|a, b| a.reverse == b.reverse) {
-                if segment[0].reverse {
-                    segment.reverse();
-                }
-            }
         }
         Ok(clusters)
     }
@@ -579,8 +509,14 @@ impl<'a> Run<'a> {
 
 struct Cluster<'a> {
     glyphs: &'a [PublicationGlyph],
-    text: Cow<'a, str>,
-    reverse: bool,
+    text: &'a str,
+    rtl: bool,
+}
+
+impl Cluster<'_> {
+    fn simple(&self) -> bool {
+        self.glyphs.len() == 1 && self.text.chars().nth(1).is_none()
+    }
 }
 
 fn rtl_letter(text: &str) -> bool {
