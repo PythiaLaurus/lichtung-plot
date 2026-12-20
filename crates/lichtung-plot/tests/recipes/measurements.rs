@@ -457,3 +457,39 @@ fn rebinding_a_wavelength_column_keeps_the_relation_on_its_display_axis() -> Res
     assert!(replace(&N::new("untyped", [500., 600.])).is_err());
     Ok(())
 }
+
+#[test]
+fn waterfall_rebinds_contributions_in_difference_units_and_preserves_the_base() -> Result<()> {
+    use lichtung_plot::{stats::WaterfallField, CategoryValues};
+    let labels = CategoryValues::new("stage", ["one", "two"])?;
+    let values = N::new("change", [5., -10.]).unit("Δ°C")?;
+    let chart = Plot::waterfall(labels.clone(), values.clone(), 68.)
+        .x_unit("°F")?
+        .x_target_unit("°C")?;
+    let recipe = round_trip(&chart.get_recipe()?)?;
+    let input = role(&recipe, "plot.input.deltas.deltas");
+    assert_eq!(input.source_unit(), Some(&Unit::parse("Δ°F")?));
+    assert_eq!(input.observed_unit(), values.get_unit());
+    assert_eq!(
+        input.target_unit().unwrap().fixed_unit(),
+        Some(&Unit::parse("Δ°C")?)
+    );
+    let build = |changes: &N| {
+        let bindings = Bindings::new()
+            .bind("labels", &labels)?
+            .bind("deltas", changes)?;
+        recipe.build_with(&bindings)
+    };
+    for changes in [values, N::new("change", [9., -18.])] {
+        let RecipeFigure::Waterfall(rebuilt) = build(&changes)? else {
+            panic!("waterfall")
+        };
+        let result = rebuilt.stat_result()?;
+        let DataPayload::Numeric(end) = result.values(WaterfallField::End).unwrap() else {
+            panic!("numeric endpoints")
+        };
+        assert_eq!(end.iter().collect::<Vec<_>>(), [Some(25.), Some(15.)]);
+    }
+    assert!(build(&N::new("change", [9., -18.]).unit("°F")?).is_err());
+    Ok(())
+}

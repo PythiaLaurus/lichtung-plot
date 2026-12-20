@@ -266,7 +266,8 @@ macro_rules! measure_axis {
         /// A column with its own unit must already use the same representation.
         pub fn $unit(mut self, unit: impl IntoUnit) -> Result<Self> {
             let unit = unit.into_unit()?;
-            if self.description.source_unit($side).is_some_and(|old|!old.same_representation(&unit)) {
+            if self.description.payload.axes[$side].units.as_ref()
+                .and_then(|u|u.source.as_ref()).is_some_and(|old|!old.same_representation(&unit)) {
                 return Err(Error::Data("cannot change the source unit of an existing measurement; set a target unit or clear the explicit declaration first".into()));
             }
             self.description

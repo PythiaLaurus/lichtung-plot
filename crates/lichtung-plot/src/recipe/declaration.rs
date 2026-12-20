@@ -737,7 +737,7 @@ impl<'a, 'r> Group<'a, 'r> {
             super::measurements::input_axis(kind, key).map(|side| axes[side])
         });
         requirement
-            .set_measurement_axis(axis)
+            .set_measurement_axis(axis, key)
             .map_err(|e| requirement.context(e))?;
         self.requirements.push(requirement.clone());
         Ok(Some(requirement))
