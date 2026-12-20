@@ -16,6 +16,7 @@ fn kind_schema(_: &mut Schema) -> Json {
         "ordinary",
         "temperature",
         "temperature_difference",
+        "temperature_unspecified",
         "frequency",
         "activity",
         "energy",

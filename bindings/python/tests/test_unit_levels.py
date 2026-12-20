@@ -77,6 +77,7 @@ def test_ratio_conventions_named_levels_and_custom_power_reference():
     reference = Quantity(2, scope.parse("lab_power"))
     level = Unit.log_level("dB", reference, kind="power")
     assert level.reference == reference
+    assert Unit.from_arrow_metadata(level.to_arrow_metadata()) == level
     assert Quantity(0, level).to("dBm").value == 0
     with pytest.raises(lp.DataError):
         power.converter_to(amplitude)

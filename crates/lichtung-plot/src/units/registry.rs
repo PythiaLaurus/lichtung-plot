@@ -227,7 +227,7 @@ impl UnitRegistry {
         if unit.0.log.is_some() {
             return Err(error("a custom ratio cannot use a logarithmic reference"));
         }
-        if unit.kind() == QuantityKind::Temperature {
+        if unit.may_be_temperature_point() {
             return Err(error(
                 "custom ratios require a temperature difference, not a point",
             ));

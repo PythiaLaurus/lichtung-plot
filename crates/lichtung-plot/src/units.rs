@@ -163,6 +163,14 @@ impl Unit {
     pub fn kind(&self) -> QuantityKind {
         self.0.form.kind()
     }
+    /// Whether this unit needs a point or interval decision before addition.
+    pub(crate) fn may_be_temperature_point(&self) -> bool {
+        matches!(
+            self.kind(),
+            QuantityKind::Temperature | QuantityKind::TemperatureUnspecified
+        )
+    }
+
     /// Explicitly disambiguate a dimensionally matching expression, such
     /// as `N*m` interpreted as torque. Cannot override a known restriction.
     pub fn with_kind(mut self, kind: QuantityKind) -> Result<Self> {
@@ -172,14 +180,31 @@ impl Unit {
         if kind == self.kind() {
             return Ok(self);
         }
-        if kind == QuantityKind::TemperatureDifference && self.kind() == QuantityKind::Temperature {
-            return self.difference();
+        if self.may_be_temperature_point() {
+            if kind == QuantityKind::TemperatureDifference {
+                return self.difference();
+            }
+            if matches!(
+                kind,
+                QuantityKind::Temperature | QuantityKind::TemperatureUnspecified
+            ) {
+                let data = Arc::make_mut(&mut self.0);
+                // The spelling describes the scale. Only the unresolved role
+                // needs an extra restriction when the declaration is replayed.
+                data.declaration.kind =
+                    (kind == QuantityKind::TemperatureUnspecified).then_some(kind);
+                data.form.kinds.0.clear();
+                data.form.kinds.add(kind, 1.into())?;
+                return Ok(self);
+            }
         }
         if !kind.matches(self.dimension())
             || !self.0.form.kinds.0.is_empty()
             || matches!(
                 kind,
-                QuantityKind::Temperature | QuantityKind::TemperatureDifference
+                QuantityKind::Temperature
+                    | QuantityKind::TemperatureDifference
+                    | QuantityKind::TemperatureUnspecified
             )
         {
             return Err(error(format!(
@@ -220,7 +245,11 @@ impl Unit {
     /// Whether dimensions and quantity roles agree without an equivalency.
     /// Compile [`Self::converter_to`] to also check symbolic scale cancellation.
     pub fn is_compatible(&self, other: &Self) -> bool {
+        // A change of origin is valid for points and wrong for intervals.
+        // Unresolved temperatures may only change scale at the same origin.
         self.dimension() == other.dimension()
+            && (self.0.declaration.kind != Some(QuantityKind::TemperatureUnspecified)
+                || self.0.form.offset == other.0.form.offset)
             && self.0.form.kinds == other.0.form.kinds
             && match (&self.0.log, &other.0.log) {
                 (Some(a), Some(b)) => a.kind == b.kind,
@@ -281,7 +310,7 @@ impl Unit {
         if let Some(log) = &self.0.log {
             return Self::parse(catalog::log_difference(log)?);
         }
-        if self.kind() != QuantityKind::Temperature {
+        if !self.may_be_temperature_point() {
             return Ok(self.clone());
         }
         let mut atom = self.0.terms[0].atom.clone();

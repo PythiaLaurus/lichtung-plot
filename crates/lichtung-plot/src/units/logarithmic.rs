@@ -241,7 +241,7 @@ fn validate_reference(q: &Quantity, kind: LogKind) -> Result<()> {
         || MEASURES
             .iter()
             .any(|(_, key, _)| unit.dimension().exponent(key).0 != 0)
-        || unit.kind() == QuantityKind::Temperature
+        || unit.may_be_temperature_point()
         || unit.dimension().iter().next().is_none()
     {
         return Err(error(

@@ -1,7 +1,10 @@
 //! Scientific metadata of a selected Arrow field, shared by Parquet and
 //! in-memory adapters. A free-standing array has no parent field metadata.
 use super::CfTimeReference;
-use crate::{units::Unit, Error, Result};
+use crate::{
+    units::{QuantityKind, Unit},
+    Error, Result,
+};
 
 fn invalid(message: impl Into<String>) -> Error {
     Error::Data(message.into().into())
@@ -84,6 +87,11 @@ impl ArrowMeasurement {
         }
         let cf = cf_measurement(units, field("units_metadata")?)?;
         if let Some(unit) = native {
+            let cf = if cf.kind() == QuantityKind::TemperatureUnspecified {
+                cf.with_kind(unit.kind())?
+            } else {
+                cf
+            };
             if !unit.same_representation(&cf) {
                 return Err(invalid("conflicting physical units"));
             }
@@ -108,6 +116,11 @@ fn cf_measurement(units: &str, policy: Option<&str>) -> Result<Unit> {
     };
     let unit = Unit::parse(symbol)?;
     match (symbol, policy) {
+        // CF §3.1.2: even older files with no units_metadata must not
+        // acquire an implicit on-scale temperature interpretation.
+        ("K" | "°C", None | Some("temperature: unknown")) => {
+            unit.with_kind(QuantityKind::TemperatureUnspecified)
+        }
         (_, None) | ("K" | "°C", Some("temperature: on_scale")) => Ok(unit),
         ("K" | "°C", Some("temperature: difference")) => unit.difference(),
         (_, Some(value)) => Err(invalid(format!("unsupported CF units_metadata {value:?}"))),

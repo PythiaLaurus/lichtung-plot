@@ -1,5 +1,5 @@
 //! Target resolution operates on physical values before any text formatting.
-use super::{parser, IntoUnit, QuantityKind, Result, Unit, UnitFormat};
+use super::{parser, IntoUnit, Result, Unit, UnitFormat};
 use serde::{Deserialize, Serialize};
 
 /// Which physical domain supplies the automatic scale selection.
@@ -94,7 +94,7 @@ impl UnitTarget {
             (false, false) => return Ok(source.clone()),
         };
         if (range.0 == 0. && range.1 == 0.)
-            || source.kind() == QuantityKind::Temperature
+            || source.may_be_temperature_point()
             || source.0.declaration.kind.is_some()
             || source.symbolic_factors().next().is_some()
             || source.0.terms.iter().any(|t| t.atom.custom)

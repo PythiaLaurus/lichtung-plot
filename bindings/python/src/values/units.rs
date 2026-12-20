@@ -111,6 +111,10 @@ const KINDS: &[(QuantityKind, &str)] = &[
     (QuantityKind::Ordinary, "ordinary"),
     (QuantityKind::Temperature, "temperature"),
     (
+        QuantityKind::TemperatureUnspecified,
+        "temperature_unspecified",
+    ),
+    (
         QuantityKind::TemperatureDifference,
         "temperature_difference",
     ),

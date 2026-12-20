@@ -475,7 +475,9 @@ pub(super) fn measurement(key: &str) -> Option<&'static Measurement> {
 
 pub(super) fn matches_kind(kind: QuantityKind, dimension: &DimensionSignature) -> bool {
     let key = match kind {
-        QuantityKind::TemperatureDifference => QuantityKind::Temperature,
+        QuantityKind::TemperatureDifference | QuantityKind::TemperatureUnspecified => {
+            QuantityKind::Temperature
+        }
         QuantityKind::Torque => QuantityKind::Energy,
         _ => kind,
     };

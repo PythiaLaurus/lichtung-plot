@@ -58,6 +58,8 @@ pub enum QuantityKind {
     Ordinary,
     /// Temperature reading.
     Temperature,
+    /// Temperature field whose producer did not identify points or intervals.
+    TemperatureUnspecified,
     /// Temperature interval.
     TemperatureDifference,
     /// Cyclic frequency.

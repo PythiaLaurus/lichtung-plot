@@ -5,7 +5,7 @@ from typing import Literal as _Literal, TypeAlias as _TypeAlias
 from ._native import Converter, Equivalency, Measurement, Quantity, Unit, UnitRegistry, UnitTarget
 
 QuantityKind: _TypeAlias = _Literal[
-    "ordinary", "temperature", "temperature_difference", "frequency",
+    "ordinary", "temperature", "temperature_difference", "temperature_unspecified", "frequency",
     "activity", "energy", "torque", "absorbed_dose",
     "equivalent_dose", "power", "apparent_power", "action",
     "catalytic_activity", "entropy", "exposure", "heart_rate",
