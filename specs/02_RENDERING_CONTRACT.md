@@ -575,7 +575,7 @@ unrelated text.
 
 ## Presentation Owners
 
-Complete immutable appearance, inheritance, eighteen text roles, local spacing,
+Complete immutable appearance, inheritance, nineteen text roles, local spacing,
 scales and contrast are defined in [Theme system](03_THEME_SYSTEM.md). Exact
 styles/data-alpha use the [property contract](04_VISUAL_PROPERTY_OWNERSHIP.md).
 Select the effective theme along the actual parent chain before validation,

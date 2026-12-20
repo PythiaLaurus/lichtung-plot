@@ -244,26 +244,34 @@ leading may differ. Select the complete role before fonts and measurement.
 
 ### Built-In Typography
 
-Let F be preset foreground and T/S/C/A its title/subtitle/caption/axis-title sizes.
-All built-in weights are Normal. Root leading is the exact binary64 evaluation
+Let F be the preset foreground and T/S/C/A its title/subtitle/caption/axis-title
+sizes in CSS pixels. The preset names describe appearance. They never select a
+manuscript width, change the spelling of a panel identifier or certify a file.
+All panel identifiers are bold. CHI also uses bold root and legend titles.
+Other built-in weights are Normal. Root leading is the exact binary64 evaluation
 `(f64::from(size)+6.0)/f64::from(size)`; all other roles use represented 1.2.
 
-| Preset | F RGB | T | S | C | A | Axis width f32 | Bracket width f32 | Grid RGB |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| Publication | 0,0,0 | 20 | 15 | 15 | 17 | 0.8 | 1.0 | 220,220,220 |
-| Nature | 40,40,40 | 19 | 14 | 14 | 16 | 0.8 | 0.8 | 230,230,230 |
-| Science | 0,0,0 | 21 | 16 | 15 | 17 | 1.0 | 1.0 | 200,200,200 |
-| CHI | 60,60,60 | 19 | 15 | 15 | 17 | 0.8 | 0.8 | 220,220,220 |
+| Preset | F RGB | T | S | C | A | Ticks | Legend title/label | Panel tag | Axis/bracket widths |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- | ---: | --- |
+| Publication | 0,0,0 | 20 | 15 | 15 | 17 | 16 | 14/13 | 18 | 0.8/1 |
+| Nature | 40,40,40 | 13 | 12 | 11 | 13 | 12 | 12/11 | 15.25 | 0.8/0.8 |
+| Science | 0,0,0 | 16 | 14 | 13 | 14 | 14 | 14/13 | 20 | 1/1 |
+| CHI | 32,38,46 | 20 | 16 | 14 | 17 | 16 | 16/14 | 20 | 1/1 |
 
-| Role | Built-in color / CSS size |
-| --- | --- |
-| title / subtitle / caption | F/T; 80,80,80/S; 80,80,80/C, all opaque |
-| axis_title / tick_label | opaque F/A; F/16 |
-| legend_title / legend_label | opaque 60,60,60/12; 40,40,40/11 |
-| significance_label / estimate_detail / waterfall_total | opaque F/16; F/14; F/14 |
-| point_layer_label / panel_text / panel_tag | opaque F/10; F/14; F/14 |
-| contrast.light / contrast.dark | opaque white/11; black/11 |
-| facet_header / composition_header / text_panel_title / body | opaque F/S; F/T; F/T; F/A |
+Title, axis, composition and annotation text uses F. Subtitle and caption
+use RGB 80,80,80; legend titles and entries use RGB 60,60,60 and 40,40,40.
+Contrast roles use white and black. All are opaque. Facet headers match S,
+composition headers and text panel titles match T, body matches A, significance
+labels match tick labels. Estimate details, waterfall totals and panel notes
+match C except Publication (14). Point labels and contrast text match C
+except Publication (10 and 11 respectively).
+
+The initial qualitative colors and mark accents agree within each preset.
+Publication keeps the eight Okabe–Ito colors in their existing order.
+Nature uses `285682 C24F12 008575 872D49 151515`, Science uses
+`C14300 184399 008067 8C68BF 171717`, and CHI uses
+`003674 B24300 007760 8F58AC 111111` (sRGB hex). These are library choices.
+Labels, shapes or patterns are still needed where color alone is ambiguous.
 
 Publication title leading 1.3 has bits `0x3ff4cccccccccccd`; its exact product with
 20px rounds hard occupancy to 26625 quanta, not rational 26px/26624. Preserve raw
@@ -364,8 +372,12 @@ without FMA or replacing b by high-low. Positive ink with zero available room
 misses; zero ink does not evaluate 0/0. All consuming edges/intrinsics/connectors
 use that same prepared breadth.
 
-Built-in primary points use alpha 209/255, Circle/white outline ratio `new(0.1)`.
-Independent raw/mandatory-strip roles both start at radius 2 with that appearance;
+Publication, Nature and CHI primary points use alpha 209/255, Circle/white outline ratio `new(0.1)`.
+Science uses solid, opaque primary circles without an outline.
+Nature, Science and CHI apply the reading-size rules with (pen, scatter
+radius, tick length) of (0.8, 3, 4), (1, 6, 4) and (1, 3, 5) respectively.
+For Publication, independent raw/mandatory-strip roles start at radius 2
+with the same appearance as its primary point;
 supplemental is radius 4/alpha 0.8. Radii in the table's order are
 3,3,4,3,3,3,2,4,4,4,3,2. Body alpha is 1 for bars/boxes/Waterfall, 178/255 for violins,
 209/255 for Histogram; band coefficients are 46/255 and 64/255 and density areas
@@ -395,8 +407,10 @@ nor which selected local text metric resolves a relationship.
 FrameSides requires a nonempty subset of top/right/bottom/left. No frame is None.
 FrameTheme owns those sides and StrokeTheme; TickTheme owns stroke and positive
 length. AxisTheme owns independent optional frame, cell_frame, ticks, grid and
-complete AxisSpacing. Built-ins use four-side ordinary frames, bottom/left cell
-frames, length 5 ticks, preset axis width and preset RGB grid width 0.5/MediumDash.
+complete AxisSpacing. All cell frames show bottom/left sides. Publication uses
+a four-side ordinary frame with length 5 ticks and a 0.5 px MediumDash grid
+(RGB 218,224,229). Other ordinary frames show bottom/left sides. Nature and
+Science omit the grid; CHI uses a 0.6 px solid grid (RGB 206,214,222).
 Custom cell sides are not masked by Matrix. Labels/exact ticks/titles remain
 semantic content even when chrome is absent. Plot-attached `GridLines`
 components use the target Plot's resolved `AxisTheme.grid` stroke and draw

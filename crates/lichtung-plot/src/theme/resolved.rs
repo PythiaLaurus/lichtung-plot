@@ -24,7 +24,7 @@ use crate::theme::{
 };
 use crate::{text::TextWeight, Error};
 
-/// Built-in axis tick-label font size in actual CSS pixels.
+/// Base axis tick-label font size in actual CSS pixels.
 const TICK_FONT_SIZE: u32 = 16;
 
 const MUTED_TEXT: (u8, u8, u8) = (80, 80, 80);
@@ -1382,7 +1382,7 @@ impl TextTheme {
 #[allow(
     clippy::too_many_arguments,
     clippy::too_many_lines,
-    reason = "the four closed presets provide one compact table of preserved scalar values"
+    reason = "construct the complete common appearance from the preset metrics"
 )]
 fn resolved_theme(
     colors: &[(u8, u8, u8)],
@@ -1393,7 +1393,7 @@ fn resolved_theme(
     subtitle_font_size: u32,
     caption_font_size: u32,
     axis_title_font_size: u32,
-    grid_color: (u8, u8, u8),
+    grid: Option<((u8, u8, u8), LinePattern)>,
 ) -> Result<Theme, Error> {
     let stack = crate::font::canonical::builtin_font_stack();
     let foreground_paint = color_from_rgb(foreground);
@@ -1475,11 +1475,8 @@ fn resolved_theme(
                 stroke(axis_width, LinePattern::Solid)?,
             )?),
             Some(TickTheme::new(stroke(axis_width, LinePattern::Solid)?, 5)?),
-            Some(StrokeTheme::new(
-                color_from_rgb(grid_color),
-                0.5,
-                LinePattern::MediumDash,
-            )?),
+            grid.map(|(color, pattern)| StrokeTheme::new(color_from_rgb(color), 0.5, pattern))
+                .transpose()?,
             AxisSpacing::new(
                 super::RelativeSpacing::ratio(8, 16)?,
                 super::RelativeSpacing::ratio(6, 16)?,
@@ -1515,8 +1512,8 @@ fn plus_six_line_height(font_size: u32) -> f64 {
 }
 
 pub(super) fn publication_theme() -> Result<Theme, Error> {
-    // Okabe-Ito 8-color qualitative palette (colorblind-safe).
-    resolved_theme(
+    // Preserve the Okabe–Ito sequence, including category identities across plots.
+    let mut theme = resolved_theme(
         &[
             (0, 114, 178),
             (213, 94, 0),
@@ -1529,78 +1526,164 @@ pub(super) fn publication_theme() -> Result<Theme, Error> {
         ],
         (0, 0, 0),
         0.8,
-        1.0,
+        1.,
         20,
         15,
         15,
         17,
-        (220, 220, 220),
-    )
+        Some(((218, 224, 229), LinePattern::MediumDash)),
+    )?;
+    theme.typography.guides.legend_title.font_size = 14.;
+    theme.typography.guides.legend_label.font_size = 13.;
+    theme.typography.annotations.panel_tag.weight = TextWeight::Bold;
+    theme.typography.annotations.panel_tag.font_size = 18.;
+    theme.validate()?;
+    Ok(theme)
+}
+
+// Ordinary frames omit the upper and right edges. Cell frames continue to
+// use their independently constructed sides. No changes to authored tag text.
+fn open_axes(mut theme: Theme, sizes: &super::reading::Sizes) -> Result<Theme, Error> {
+    if let Some(frame) = &mut theme.axes.frame {
+        frame.sides = FrameSides::new(false, false, true, true)?;
+    }
+    theme.typography.annotations.panel_tag.weight = TextWeight::Bold;
+    theme.apply_sizes(sizes)?;
+    Ok(theme)
 }
 
 pub(super) fn nature_theme() -> Result<Theme, Error> {
-    resolved_theme(
+    let base = resolved_theme(
         &[
             (40, 86, 130),
-            (130, 160, 188),
-            (200, 215, 230),
-            (120, 130, 90),
-            (180, 175, 130),
+            (194, 79, 18),
+            (0, 133, 117),
+            (135, 45, 73),
+            (21, 21, 21),
         ],
         (40, 40, 40),
         0.8,
         0.8,
-        19,
-        14,
-        14,
-        16,
-        (230, 230, 230),
+        13,
+        12,
+        11,
+        13,
+        None,
+    )?;
+    open_axes(
+        base,
+        &super::reading::Sizes {
+            heading: 13.,
+            tick: 12.,
+            small: 11.,
+            axis: 13.,
+            tag: 15.25,
+            pen: 0.8,
+            radius: 3,
+            tick_length: 4,
+        },
     )
 }
 
 pub(super) fn science_theme() -> Result<Theme, Error> {
-    resolved_theme(
+    let mut base = resolved_theme(
         &[
-            (255, 0, 0),
-            (0, 0, 255),
-            (0, 175, 0),
-            (255, 175, 0),
-            (160, 32, 240),
+            (193, 67, 0),
+            (24, 67, 153),
+            (0, 128, 103),
+            (140, 104, 191),
+            (23, 23, 23),
         ],
         (0, 0, 0),
-        1.0,
-        1.0,
-        21,
+        1.,
+        1.,
         16,
-        15,
-        17,
-        (200, 200, 200),
+        14,
+        13,
+        14,
+        None,
+    )?;
+    let points = base.marks.get_points();
+    let primary = points.get_primary().clone().fill_alpha(1.)?.outline(None)?;
+    base.marks = base
+        .marks
+        .clone()
+        .points(points.clone().primary(primary)?)?;
+    open_axes(
+        base,
+        &super::reading::Sizes {
+            heading: 16.,
+            tick: 14.,
+            small: 13.,
+            axis: 14.,
+            tag: 20.,
+            pen: 1.,
+            radius: 6,
+            tick_length: 4,
+        },
     )
 }
 
 pub(super) fn chi_theme() -> Result<Theme, Error> {
-    resolved_theme(
+    let mut base = resolved_theme(
         &[
-            (171, 199, 232),
-            (243, 169, 175),
-            (174, 224, 174),
-            (244, 213, 152),
-            (197, 176, 213),
+            (0, 54, 116),
+            (178, 67, 0),
+            (0, 119, 96),
+            (143, 88, 172),
+            (17, 17, 17),
         ],
-        (60, 60, 60),
-        0.8,
-        0.8,
-        19,
-        15,
-        15,
+        (32, 38, 46),
+        1.,
+        1.,
+        20,
+        16,
+        14,
         17,
-        (220, 220, 220),
-    )
+        Some(((206, 214, 222), LinePattern::Solid)),
+    )?;
+    base.typography.root.title.weight = TextWeight::Bold;
+    base.typography.guides.legend_title.weight = TextWeight::Bold;
+    open_axes(base, &super::ReadingContext::Screen.sizes())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn venue_palettes_keep_primary_points_distinct_on_white() -> crate::Result<()> {
+        use crate::scales::{contrast_ratio, CvdSpec};
+        for theme in [Theme::nature(), Theme::science(), Theme::chi()] {
+            let colors = theme.color_scales().get_qualitative().colors();
+            assert_eq!(theme.marks().get_accents().seeds(), colors);
+            let opacity = theme.marks().get_points().get_primary().get_fill_alpha();
+            // Match an sRGB preview over white, including the point's own alpha.
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a rounded convex combination of two byte channels fits a byte"
+            )]
+            let blend = |c: u8| (255. - (255. - f64::from(c)) * opacity).round() as u8;
+            let points = QualitativePalette::fixed(
+                colors
+                    .iter()
+                    .map(|c| OpaqueColor::rgb(blend(c.red()), blend(c.green()), blend(c.blue()))),
+            )?;
+            for point in points.colors() {
+                assert!(contrast_ratio(*point, Color::rgb(255, 255, 255))? >= 3.);
+            }
+            for vision in [
+                CvdSpec::protan(1.)?,
+                CvdSpec::deutan(1.)?,
+                CvdSpec::tritan(1.)?,
+            ] {
+                // Regression guard against near duplicates, not a visibility guarantee.
+                assert!(points.min_perceptual_distance(Some(vision))?.unwrap().0 > 0.05);
+            }
+        }
+        Ok(())
+    }
 
     fn indexed_query_input<'a>(
         source: &'a str,

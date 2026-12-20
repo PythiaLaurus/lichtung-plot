@@ -156,17 +156,17 @@ impl Theme {
         super::resolved::publication_theme().expect("validated publication constructor")
     }
 
-    /// Muted blues and greens with bottom/left coordinate frame sides.
+    /// Compact labels and bottom/left axes without a background grid.
     pub fn nature() -> Self {
         super::resolved::nature_theme().expect("validated nature constructor")
     }
 
-    /// High-saturation scientific palette and emphasized axes.
+    /// Solid primary symbols and open axes without a background grid.
     pub fn science() -> Self {
         super::resolved::science_theme().expect("validated science constructor")
     }
 
-    /// Accessible pastel appearance for HCI publications.
+    /// Dark category colors, bold headings and light solid grid lines.
     pub fn chi() -> Self {
         super::resolved::chi_theme().expect("validated CHI constructor")
     }
