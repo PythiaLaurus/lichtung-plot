@@ -162,6 +162,8 @@ fn typed_si_snapshot_preserves_storage_bits_masks_and_temperature_kind(
 ) -> Result<(), Box<dyn std::error::Error>> {
     use lichtung_plot_ndarray::binding::uom_values;
     use uom::si::{
+        electric_potential::volt,
+        f32::ElectricPotential,
         f64::{Length, TemperatureInterval, ThermodynamicTemperature},
         length::millimeter,
         temperature_interval::kelvin,
@@ -187,7 +189,6 @@ fn typed_si_snapshot_preserves_storage_bits_masks_and_temperature_kind(
     assert_eq!(points.get_unit().unwrap().expression(), "K");
     assert_eq!(intervals.get_unit().unwrap().expression(), "ΔK");
     assert!(intervals.converted("°C").is_err());
-    use uom::si::{electric_potential::volt, f32::ElectricPotential};
     let samples = [0.1_f32, -0., f32::from_bits(1), f32::MAX];
     let volts = samples.map(ElectricPotential::new::<volt>);
     let column = uom_values("voltage", &volts)?;
