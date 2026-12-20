@@ -1119,8 +1119,35 @@ impl ResolvedComponentScale {
         }
     }
 
-    /// Directly sample normalized `(u, v)` in `[0, 1]^2` for rendering the 2D bivariate guide.
-    pub(crate) fn sample_unit_2d(&self, u: f64, v: f64) -> Result<Option<Color>> {
+    /// Project one axis of a bivariate key. Table samples are normalized
+    /// coordinates; combined scales use original data values. Preserve the
+    /// included edge of every bin even if it has no floating-point interior.
+    #[expect(clippy::cast_precision_loss, reason = "guide grid dimensions")]
+    pub(crate) fn guide_axis(&self, index: usize, count: usize) -> Result<Vec<(f64, f64, f64)>> {
+        let scalar = match self {
+            Self::Combine { scales, .. } => Some(&scales[index]),
+            Self::Table { .. } => None,
+        };
+        if let Some(scale) = scalar {
+            if let Some(bins) = scale.guide_bins(|lo, hi, sample| Ok((lo, hi, sample)))? {
+                return Ok(bins);
+            }
+        }
+        crate::data::source::collect_source((0..count).map(|i| {
+            let low = i as f64 / count as f64;
+            let high = (i + 1) as f64 / count as f64;
+            let mid = f64::midpoint(low, high);
+            let sample = if let Some(scale) = scalar {
+                scale.guide_value(mid)?
+            } else {
+                mid
+            };
+            Ok((low, high, sample))
+        }))
+    }
+
+    /// Sample a pair of coordinates from `guide_axis`.
+    pub(crate) fn sample_guide_2d(&self, u: f64, v: f64) -> Result<Option<Color>> {
         match self {
             Self::Table {
                 lut,
@@ -1145,12 +1172,7 @@ impl ResolvedComponentScale {
                 )?))
             }
             Self::Combine { scales, .. } if scales.len() == 2 => {
-                let d0 = scales[0].domain();
-                let d1 = scales[1].domain();
-                let x = scales[0].invert_or_linear(u)?;
-                let y = scales[1].invert_or_linear(v)?;
-                let _ = (d0, d1);
-                Ok(Some(self.color(&[Some(x), Some(y)])?))
+                Ok(Some(self.color(&[Some(u), Some(v)])?))
             }
             Self::Combine { .. } => Ok(None),
         }

@@ -502,11 +502,18 @@ impl ContinuousColors {
         Ok(frozen)
     }
 
-    pub(crate) fn invert_or_linear(&self, t: f64) -> Result<f64, Error> {
+    pub(crate) fn guide_value(&self, t: f64) -> Result<f64, Error> {
         let (lo, hi) = self.domain();
         match &self.normalization {
-            Normalization::Binned { .. } => Ok(lo + (hi - lo) * t),
-            other => other.inverse((lo, hi), t),
+            Normalization::Linear => Ok(if (hi - lo).is_finite() {
+                t.mul_add(hi - lo, lo)
+            } else {
+                (1. - t).mul_add(lo, t * hi)
+            }),
+            other => {
+                let (start, end) = other.guide_span((lo, hi))?;
+                other.inverse((lo, hi), t.mul_add(end - start, start))
+            }
         }
     }
 
@@ -576,8 +583,11 @@ impl ContinuousColors {
         self.apply_alpha(self.gradient.at(fraction)?, fraction)
     }
 
-    pub(crate) fn guide_paint(&self, observed: &[f64]) -> Result<ColorbarPaint, Error> {
-        use crate::data::source::{collect_source, source_arc};
+    /// Map each interval's start, end and included boundary to its guide sample.
+    pub(crate) fn guide_bins<T>(
+        &self,
+        sample_bin: impl Fn(f64, f64, f64) -> Result<T, Error>,
+    ) -> Result<Option<Vec<T>>, Error> {
         if let Normalization::Binned {
             boundaries,
             right_closed,
@@ -589,16 +599,26 @@ impl ContinuousColors {
                 ));
             }
             let domain = (boundaries[0], boundaries[boundaries.len() - 1]);
-            let blocks = collect_source(boundaries.windows(2).map(|pair| {
+            let bins = crate::data::source::collect_source(boundaries.windows(2).map(|pair| {
                 // The included boundary is a real sample even when there is
                 // no representable floating-point value inside the bin.
                 let sample = pair[usize::from(*right_closed)];
-                Ok((
+                sample_bin(
                     normalized_fraction(domain, pair[0])?,
                     normalized_fraction(domain, pair[1])?,
-                    self.color_rgba(Some(sample))?,
-                ))
+                    sample,
+                )
             }))?;
+            return Ok(Some(bins));
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn guide_paint(&self, observed: &[f64]) -> Result<ColorbarPaint, Error> {
+        use crate::data::source::source_arc;
+        if let Some(blocks) =
+            self.guide_bins(|low, high, value| Ok((low, high, self.color_rgba(Some(value))?)))?
+        {
             return Ok(ColorbarPaint::Bins(source_arc(blocks)?));
         }
         Ok(ColorbarPaint::Gradient(source_arc(

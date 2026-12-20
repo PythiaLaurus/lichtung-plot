@@ -1542,7 +1542,9 @@ to the disk for `TableShape::Circle`) whose horizontal (`component(0)`) and
 vertical (`component(1)`) axis labels independently honor
 `NumericTarget::color_label_for(scale_ref.component(i))`. Combinations of three
 or more scales render per-component ramps plus the explicit combination formula
-(`srgb_add` or `srgb_sub`) rather than a single misleading scalar colorbar.
+(`srgb_add` or `srgb_sub`). Each ramp uses the same projected gradient
+stops or exact bin widths as its scalar scale. Two-scale combinations sample
+the domain's reachable normalized span on each axis.
 
 Panel-side channel blocks have their own actual `ScaleRef` addresses. Use
 `LayerSlot::Primary` or the true `Added(i)` slot and concrete `PointSize`,

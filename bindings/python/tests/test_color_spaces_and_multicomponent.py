@@ -81,3 +81,18 @@ def test_22a_bivariate_lut_circle_combine_alpha_and_2d_guide() -> None:
         plot.point_color(components=[[0., 1.]] * n, scale=combined)
         root = ElementTree.fromstring(plot.encode("svg", preserve_text=True))
         assert [node.text for node in root.findall(".//{*}text")].count("0.375") == 1
+        if n == 3:
+            assert len(root.findall(".//{*}linearGradient")) == 3
+        # Both the square key and the separate ramps preserve narrow bins.
+        bins = ContinuousColorScale.binned([0., 0.25, 0.28, 1.]).with_ticks([0., 1.])
+        plot.point_color(
+            components=[[0., 1.]] * n,
+            scale=ComponentColorScale.combine([bins] + [base] * (n - 1)),
+        )
+        root = ElementTree.fromstring(plot.encode("svg", preserve_text=True))
+        intervals = set()
+        for tile in root.findall(".//{*}polygon"):
+            xs = [float(pt.split(",")[0]) for pt in tile.get("points").split()]
+            intervals.add((min(xs), max(xs)))
+        widths = [b - a for a, b in sorted(intervals)]
+        assert [w / sum(widths) for w in widths] == pytest.approx([0.25, 0.03, 0.72], abs=0.0001)

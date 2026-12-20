@@ -4805,21 +4805,25 @@ fn emit_component_color_block(
         if let Some(placed) = heading_at(1, kx0, ky0 + key_size + row) {
             snap.push_guide_text(numbers[1].guide.title(), placed)?;
         }
-        #[expect(clippy::cast_precision_loss, reason = "bounded guide grid")]
-        let (nxf, nyf) = (nx as f64, ny as f64);
+        let columns = resolved.guide_axis(0, nx)?;
+        let rows = resolved.guide_axis(1, ny)?;
         let mut circle_polys = Vec::new();
-        for j in 0..ny {
-            for i in 0..nx {
-                #[expect(clippy::cast_precision_loss, reason = "bounded guide cell index")]
-                let u0 = i as f64 / nxf;
-                #[expect(clippy::cast_precision_loss, reason = "bounded guide cell index")]
-                let u1 = (i + 1) as f64 / nxf;
-                #[expect(clippy::cast_precision_loss, reason = "bounded guide cell index")]
-                let v0 = j as f64 / nyf;
-                #[expect(clippy::cast_precision_loss, reason = "bounded guide cell index")]
-                let v1 = (j + 1) as f64 / nyf;
-                let mut u = f64::midpoint(u0, u1);
-                let mut v = f64::midpoint(v0, v1);
+        let capacity = columns
+            .len()
+            .checked_mul(rows.len())
+            .ok_or_else(|| Error::Render("bivariate key dimensions overflow".into()))?;
+        crate::data::source::reserve_source(
+            if is_circle {
+                &mut circle_polys
+            } else {
+                &mut snap.unclipped_polygons
+            },
+            capacity,
+        )?;
+        for &(v0, v1, vy) in &rows {
+            for &(u0, u1, ux) in &columns {
+                crate::operation::checkpoint()?;
+                let (mut u, mut v) = (ux, vy);
                 if is_circle {
                     let nearest_u = 0.5_f64.clamp(u0, u1);
                     let nearest_v = 0.5_f64.clamp(v0, v1);
@@ -4833,7 +4837,7 @@ fn emit_component_color_block(
                         v = 0.5 + (v - 0.5) * s;
                     }
                 }
-                let Some(c) = resolved.sample_unit_2d(u, v)? else {
+                let Some(c) = resolved.sample_guide_2d(u, v)? else {
                     continue;
                 };
                 let x0 = kx0 + u0 * key_size;
@@ -4965,7 +4969,12 @@ fn emit_component_color_block(
         for set in numbers {
             layout_cursor.finish_numbers(set, snap)?;
         }
-    } else if let (Some(comp_scales), Some(mode)) = (scale.get_scales(), scale.get_combination()) {
+    } else if let crate::scales::components::ResolvedComponentScale::Combine {
+        scales: comp_scales,
+        mode,
+        ..
+    } = &resolved
+    {
         // 3+ component combination: explicit per-component ramps + formula label (never 1 scalar bar!).
         let mut cy = cursor_y;
         if let Some(placed) = plan_label(
@@ -4982,27 +4991,39 @@ fn emit_component_color_block(
             cy -= row;
         }
         let bar_w = span;
-        for (k, (cs, member)) in comp_scales.iter().zip(numbers).enumerate() {
-            let dom = domains[k];
-            let sel = cs.resolved_in(theme.color_scales())?;
-            let rc = crate::theme::ContinuousColors::selected(dom, &sel)?;
+        for (k, (rc, member)) in comp_scales.iter().zip(numbers).enumerate() {
             if let Some(placed) = heading_at(k, base_x, cy - 0.5 * row) {
                 snap.push_guide_text(member.guide.title(), placed)?;
                 cy -= row;
             }
-            for s in 0..12_u8 {
-                let t0 = f64::from(s) / 12.0;
-                let t1 = f64::from(s + 1) / 12.0;
-                let c = rc.color_rgba(Some(rc.invert_or_linear(f64::midpoint(t0, t1))?))?;
-                snap.unclipped_polygons.push((
-                    vec![
-                        Point2D::new(base_x + t0 * bar_w, cy - bar_h),
-                        Point2D::new(base_x + t1 * bar_w, cy - bar_h),
-                        Point2D::new(base_x + t1 * bar_w, cy),
-                        Point2D::new(base_x + t0 * bar_w, cy),
-                    ],
-                    FillStyle::new(c, c, 0.0),
-                ));
+            // Use the same projected stop and boundary positions as a
+            // standalone colorbar, including cropped domains and alpha.
+            match rc.guide_paint(&[])? {
+                crate::theme::ColorbarPaint::Gradient(stops) => {
+                    let rect = PixelRect::new(base_x, base_x + bar_w, cy - bar_h, cy);
+                    let middle = cy - 0.5 * bar_h;
+                    snap.unclipped_gradients.push((
+                        rect,
+                        Point2D::new(base_x, middle),
+                        Point2D::new(base_x + bar_w, middle),
+                        stops,
+                    ));
+                }
+                crate::theme::ColorbarPaint::Bins(blocks) => {
+                    for &(t0, t1, paint) in blocks.iter() {
+                        let x0 = base_x + t0 * bar_w;
+                        let x1 = base_x + t1 * bar_w;
+                        snap.unclipped_polygons.push((
+                            vec![
+                                Point2D::new(x0, cy - bar_h),
+                                Point2D::new(x1, cy - bar_h),
+                                Point2D::new(x1, cy),
+                                Point2D::new(x0, cy),
+                            ],
+                            FillStyle::tile(paint),
+                        ));
+                    }
+                }
             }
             for (li, lab) in member.set.labels.iter().enumerate() {
                 let fraction = positions[k][li];
