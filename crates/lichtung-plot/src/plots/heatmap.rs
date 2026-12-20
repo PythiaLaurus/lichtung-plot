@@ -219,45 +219,46 @@ fn track_pixels(quanta: i64) -> f64 {
     quanta as f64 / 1024.0
 }
 
-/// Column maxima precede assigned-width cell text and row requirements.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the original column fit borrows its category topology from the owning axes"
-)]
-fn assigned_columns<'a>(
+fn column_track_specs<'a>(
     prepared: &HeatmapData,
     levels: [&[String]; 2],
     labels_visible: bool,
     label: impl Fn(usize) -> &'a str,
     selection: &crate::coordinates::CategoryLabelSelection,
-    panel: PixelRect,
     theme: &crate::text::TextRequestContext<'_, '_>,
-
-    scope: &crate::layout::fit::FitScope,
-) -> Result<Vec<f64>, crate::layout::fit::PlanError> {
-    use crate::layout::fit::FitOutcome;
-    use crate::layout::kernel::{GridRequirement, TrackSpec};
+) -> Result<Vec<crate::layout::kernel::TrackSpec>, Error> {
+    use crate::layout::kernel::{ceil_spatial_quanta, TrackSizing, TrackSpec};
 
     let count = levels[0].len();
     let cell = intrinsic_cell_ink(prepared, levels, theme)?;
-    let label_pitch = if !labels_visible || selection.is_all() {
-        0.0
-    } else {
-        crate::layout::category_label_span(selection, count, |index| {
-            column_label_hard(prepared, label(index), theme)
-        })? / count as f64
-    };
-    let mut hard = crate::data::source::collect_source((0..count).map(|index| {
-        let text = if !labels_visible {
-            0.
-        } else if selection.is_all() {
-            column_label_hard(prepared, label(index), theme)?
+    let em = ceil_spatial_quanta(2.0 * theme.typography.axes.tick_label.font_size)?;
+    let mut hard =
+        crate::data::source::collect_source((0..count).map(|_| Ok(cell.0 / count as f64)))?;
+    let mut preferred = crate::data::source::collect_source((0..count).map(|_| Ok(em)))?;
+    if labels_visible {
+        if selection.is_all() {
+            for index in 0..count {
+                let (label_hard, label_preferred) =
+                    column_label_widths(prepared, label(index), theme)?;
+                hard[index] = hard[index].max(label_hard);
+                preferred[index] = preferred[index].max(ceil_spatial_quanta(label_preferred)?);
+            }
         } else {
-            label_pitch
-        };
-        Ok((cell.0 / count as f64).max(text))
-    }))?;
-
+            let hard_span = crate::layout::category_label_span(selection, count, |index| {
+                Ok(column_label_widths(prepared, label(index), theme)?.0)
+            })?;
+            let preferred_span = crate::layout::category_label_span(selection, count, |index| {
+                Ok(column_label_widths(prepared, label(index), theme)?.1)
+            })?;
+            let hard_pitch = hard_span / count as f64;
+            let preferred_pitch = preferred_span / count as f64;
+            let preferred_quanta = ceil_spatial_quanta(preferred_pitch)?;
+            for index in 0..count {
+                hard[index] = hard[index].max(hard_pitch);
+                preferred[index] = preferred[index].max(preferred_quanta);
+            }
+        }
+    }
     for (index, (source, fill)) in prepared
         .value_labels
         .iter()
@@ -283,20 +284,39 @@ fn assigned_columns<'a>(
             .value_lengths(appearance.get_font_size())?;
         hard[index % count] = hard[index % count].max(padding.width_with_content(widths.0)?);
     }
-    let preferred = crate::layout::kernel::ceil_spatial_quanta(
-        2.0 * theme.typography.axes.tick_label.font_size,
-    )?;
-    let base = crate::data::source::collect_source(hard.into_iter().map(|width| {
-        let min = crate::layout::kernel::ceil_spatial_quanta(width)?;
+    crate::data::source::collect_source((0..count).map(|index| {
+        let min = ceil_spatial_quanta(hard[index])?;
         Ok(TrackSpec {
             min,
-            preferred: min.max(preferred),
+            preferred: preferred[index].max(min),
             max: None,
             flexible: true,
-            sizing: crate::layout::kernel::TrackSizing::Legacy,
+            sizing: TrackSizing::Legacy,
             weight: 0.0,
         })
-    }))?;
+    }))
+}
+
+/// Column maxima precede assigned-width cell text and row requirements.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the original column fit borrows its category topology from the owning axes"
+)]
+fn assigned_columns<'a>(
+    prepared: &HeatmapData,
+    levels: [&[String]; 2],
+    labels_visible: bool,
+    label: impl Fn(usize) -> &'a str,
+    selection: &crate::coordinates::CategoryLabelSelection,
+    panel: PixelRect,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+    scope: &crate::layout::fit::FitScope,
+) -> Result<Vec<f64>, crate::layout::fit::PlanError> {
+    use crate::layout::fit::FitOutcome;
+    use crate::layout::kernel::GridRequirement;
+
+    let count = levels[0].len();
+    let base = column_track_specs(prepared, levels, labels_visible, label, selection, theme)?;
     let start = crate::layout::kernel::nearest_spatial_quanta(panel.x0)?;
     let end = crate::layout::kernel::nearest_spatial_quanta(panel.x1)?;
     let total = end
@@ -700,13 +720,52 @@ pub(crate) fn natural_body_preference(
     operation: &crate::font::canonical::OperationContext,
     theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<(f64, f64), Error> {
-    let (_, levels) = retained_in(registered)?;
+    let (prepared, levels) = retained_in(registered)?;
     let hard = intrinsic_body_minimum(registered, intrinsic, operation, theme)?;
-    let pitch = 2.0 * theme.typography.axes.tick_label.font_size;
-    Ok((
-        hard.0.max(pitch * levels[0].len() as f64),
-        hard.1.max(pitch * levels[1].len() as f64),
-    ))
+    let registered_ref = registered.expect("prepared Heatmap occurrence");
+    let axes = registered_ref
+        .axes
+        .coordinate()
+        .ok_or_else(|| Error::Render("natural Heatmap axes missing".into()))?;
+    let labels = axes
+        .categories(0)
+        .ok_or_else(|| Error::Render("natural Heatmap columns missing".into()))?;
+    let specs = column_track_specs(
+        prepared,
+        levels,
+        crate::orchestrator::registration::axis_tick_labels_visible(registered, 0),
+        |index| &labels.ticks[index].label,
+        &axes
+            .axis(registered_ref.source, 0)
+            .authored()
+            .expect("coordinate authored intent")
+            .category_labels,
+        theme,
+    )?;
+    let mut preferred_width = 0.0_f64;
+    let mut preferred_column = 0_i64;
+    for spec in &specs {
+        preferred_column = preferred_column.max(spec.preferred);
+        preferred_width += spec.preferred as f64 / 1024.0;
+        if !preferred_width.is_finite() {
+            return Err(Error::Render(
+                "heatmap column preferred widths overflowed".into(),
+            ));
+        }
+    }
+    let preferred_column = preferred_column as f64 / 1024.0;
+    let em = 2.0 * theme.typography.axes.tick_label.font_size;
+    let row_labels = visible_row_label_preferences(registered, theme)?;
+    let mut preferred_height = 0.0_f64;
+    for height in row_labels {
+        preferred_height += height.max(preferred_column).max(em);
+        if !preferred_height.is_finite() {
+            return Err(Error::Render(
+                "heatmap row preferred heights overflowed".into(),
+            ));
+        }
+    }
+    Ok((hard.0.max(preferred_width), hard.1.max(preferred_height)))
 }
 
 pub(crate) fn natural_body_height(
@@ -752,6 +811,12 @@ pub(crate) fn natural_body_height(
         .map(|edge| edge[1] - edge[0])
         .fold(2.0 * theme.typography.axes.tick_label.font_size, f64::max);
     let mut heights = crate::data::source::collect_source(levels[1].iter().map(|_| Ok(preferred)))?;
+    let cell = intrinsic_cell_ink(marks, levels, theme)?;
+    let row_cell = cell.1 / levels[1].len().max(1) as f64;
+    let row_labels = visible_row_label_preferences(registered, theme)?;
+    for (height, label) in heights.iter_mut().zip(row_labels) {
+        *height = height.max(row_cell).max(label);
+    }
     for (index, plan) in annotations.values.iter().enumerate() {
         if let Some(plan) = plan {
             let padding = theme
@@ -778,7 +843,15 @@ pub(crate) fn natural_body_height(
             }
         }
     }
-    Ok(heights.into_iter().sum())
+    heights.into_iter().try_fold(0.0_f64, |total, height| {
+        let next = total + height;
+        if !next.is_finite() {
+            return Err(Error::Render(
+                "Heatmap natural row heights overflowed".into(),
+            ));
+        }
+        Ok(next)
+    })
 }
 
 fn intrinsic_cell_ink(
@@ -893,11 +966,11 @@ fn intrinsic_cell_ink(
     Ok(result)
 }
 
-fn column_label_hard(
+fn column_label_widths(
     _prepared: &HeatmapData,
     label: &str,
     theme: &crate::text::TextRequestContext<'_, '_>,
-) -> Result<f64, Error> {
+) -> Result<(f64, f64), Error> {
     if let Some(layout) = &theme.text_layouts.ticks[0] {
         if layout.hidden()
             || layout
@@ -907,24 +980,88 @@ fn column_label_hard(
                 .is_some_and(crate::text::TextVisibility::reduces)
             || layout.instructions().overlap == Some(crate::text::TextOverlap::Allow)
         {
-            return Ok(0.0);
+            return Ok((0.0, 0.0));
         }
-        return Ok(crate::layout::fit::intrinsic_widths(
-            theme,
-            label,
-            theme.tick_text_appearance(crate::layout::AxisSide::Bottom),
-            "Heatmap category intrinsic",
-        )?
-        .0 + 2.0 * crate::layout::LABEL_CLEARANCE);
     }
-    let hard = crate::layout::fit::intrinsic_widths(
+    let (hard, preferred) = crate::layout::fit::intrinsic_widths(
         theme,
         label,
         theme.tick_text_appearance(crate::layout::AxisSide::Bottom),
         "Heatmap category intrinsic",
-    )?
-    .0;
-    Ok(hard + 2.0 * crate::layout::LABEL_CLEARANCE)
+    )?;
+    let clearance = 2.0 * crate::layout::LABEL_CLEARANCE;
+    Ok((hard + clearance, preferred + clearance))
+}
+
+fn column_label_hard(
+    prepared: &HeatmapData,
+    label: &str,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+) -> Result<f64, Error> {
+    Ok(column_label_widths(prepared, label, theme)?.0)
+}
+
+fn visible_row_label_preferences(
+    registered: Option<&crate::orchestrator::registration::PlotRegistration<'_>>,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+) -> Result<Vec<f64>, Error> {
+    let (_, levels) = retained_in(registered)?;
+    let count = levels[1].len();
+    let mut heights = crate::data::source::collect_source((0..count).map(|_| Ok(0.0)))?;
+    let Some(registered) = registered else {
+        return Ok(heights);
+    };
+    if !crate::orchestrator::registration::axis_tick_labels_visible(Some(registered), 1) {
+        return Ok(heights);
+    }
+    let Some(axes) = registered.axes.coordinate() else {
+        return Ok(heights);
+    };
+    let Some(categories) = axes.categories(1) else {
+        return Ok(heights);
+    };
+    if categories.ticks.len() != count {
+        return Err(Error::Render(
+            "Heatmap prepared row label count differs from tracks".into(),
+        ));
+    }
+    let appearance = theme.tick_text_appearance(crate::layout::AxisSide::Left);
+    if appearance.hidden()
+        || theme.text_layouts.ticks[1].as_ref().is_some_and(|layout| {
+            layout
+                .instructions()
+                .visibility
+                .as_ref()
+                .is_some_and(crate::text::TextVisibility::reduces)
+        })
+    {
+        return Ok(heights);
+    }
+    let selection = &axes
+        .axis(registered.source, 1)
+        .authored()
+        .expect("coordinate authored intent")
+        .category_labels;
+    for index in selection.indices(count) {
+        let plan = theme.measure_appearance_text(
+            &categories.ticks[index].label,
+            appearance,
+            PhysicalTextAlignment::End,
+            "Heatmap row label preference",
+        )?;
+        if !plan.lines.is_empty() {
+            heights[index] = plan.occupied_size().1 + 2.0 * crate::layout::LABEL_CLEARANCE;
+        }
+    }
+    if !selection.is_all() {
+        let span =
+            crate::layout::category_label_span(selection, count, |index| Ok(heights[index]))?;
+        let pitch = span / count as f64;
+        for height in &mut heights {
+            *height = height.max(pitch);
+        }
+    }
+    Ok(heights)
 }
 
 #[expect(

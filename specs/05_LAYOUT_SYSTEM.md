@@ -2902,6 +2902,12 @@ the same source in an independent annotation/guide still contributes its own nee
 Requirements retain original category indices and facet owners, not compact ordinals
 or a global pre-facet selection. Native Heatmap/Beeswarm/Waterfall sizing consumes
 that same eligible set while preserving all scientific tracks and mark constraints.
+Heatmap automatic column and row preferences separately fit complete visible
+selected labels with their authored wrapping and rotation: dense labels use
+per-track local preferences rather than the longest label across every track,
+sparse selections use their selected-neighbor span, and hidden or reducing
+visibility programs add no label preference beyond the existing floor. Hard minima
+retain explicit fixed-width ellipsis/omission and distinct-view rejection semantics.
 Canvas FirstColumnPerRow compares full category domains/order and equal complete
 selection requests before whole-axis suppression, never only equal visible names.
 Measure eligible text with correct orientation and complete outward interval/clearance.

@@ -470,3 +470,179 @@ fn attr(tag: &str, name: &str) -> f64 {
         .parse()
         .unwrap()
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one regression fixture covers automatic local sizing and its explicit fixed-width and layout boundaries"
+)]
+fn automatic_sizing_fits_visible_labels_and_preserves_explicit_limits() -> lichtung_plot::Result<()>
+{
+    use lichtung_plot::{
+        coordinates::CategoryLabelSelection,
+        elements::{ElementRole, MemberKey},
+        guides::LegendPolicy,
+        output::Format,
+        text::{TextLayout, TextRotation, TextVisibility, TextWrapping},
+        Theme,
+    };
+
+    let square = |side: usize, labels: Vec<String>| {
+        let columns = (0..side * side)
+            .map(|index| labels[index % side].clone())
+            .collect::<Vec<_>>();
+        let rows = (0..side * side)
+            .map(|index| format!("Row {}", index / side + 1))
+            .collect::<Vec<_>>();
+        let values = (0..side * side)
+            .map(|index| f64::from(u32::try_from(index).expect("bounded fixture")))
+            .collect::<Vec<_>>();
+        Plot::heatmap(
+            CategoryValues::new("column", columns).unwrap(),
+            CategoryValues::new("row", rows).unwrap(),
+            NumericValues::new("value", values),
+        )
+    };
+    let svg = |plot: Plot<lichtung_plot::kind::Heatmap>| -> lichtung_plot::Result<String> {
+        let out = plot.render()?;
+        Ok(String::from_utf8(out.encode(Format::svg().preserve_text(true))?.to_vec()).unwrap())
+    };
+
+    for side in [2usize, 3, 4, 6, 8, 12] {
+        let columns = (0..side)
+            .map(|index| format!("Column {}", index + 1))
+            .collect();
+        let display = svg(square(side, columns))?;
+        for index in 1..=side {
+            assert!(
+                display.contains(&format!(">Column {index}</text>")),
+                "side {side}"
+            );
+            assert!(
+                display.contains(&format!(">Row {index}</text>")),
+                "side {side}"
+            );
+        }
+    }
+
+    let local = Plot::heatmap(
+        CategoryValues::new("column", ["A", "Very very very long column label", "B"])?,
+        CategoryValues::new("row", ["R", "R", "R"])?,
+        NumericValues::new("value", [1., 2., 3.]),
+    )
+    .legend(LegendPolicy::Hidden);
+    let display = String::from_utf8(
+        local
+            .clone()
+            .render()?
+            .encode(Format::svg().preserve_text(true))?
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(display.contains(">Very very very long column label</text>"));
+    let frame = local.render_for_picking()?;
+    let width = |key: MemberKey| {
+        frame
+            .elements()
+            .iter()
+            .find(|element| {
+                element.role() == ElementRole::Cell && element.member_key() == Some(&key)
+            })
+            .unwrap()
+            .visible_bounds()
+            .unwrap()
+            .width()
+    };
+    let short = width(MemberKey::cell("R", "A")?);
+    let long = width(MemberKey::cell("R", "Very very very long column label")?);
+    assert!(
+        long > short * 2.5,
+        "local column preferences: {short} vs {long}"
+    );
+    assert!((width(MemberKey::cell("R", "B")?) - short).abs() < 1e-3);
+
+    let ambiguous = square(2, vec!["Column 1".into(), "Column 2".into()])
+        .legend(LegendPolicy::Hidden)
+        .width(180);
+    let error = ambiguous.render().unwrap_err().to_string();
+    assert!(
+        error.contains("text views become ambiguous after ellipsis"),
+        "{error}"
+    );
+    let fixed = square(2, vec!["Alpha one".into(), "Beta two".into()])
+        .legend(LegendPolicy::Hidden)
+        .width(220);
+    let fixed_out = fixed.render()?;
+    assert_eq!(fixed_out.width().to_bits(), 220_f64.to_bits());
+    let fixed_display = String::from_utf8(
+        fixed_out
+            .encode(Format::svg().preserve_text(true))?
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(fixed_display.contains("..."), "{fixed_display}");
+    let wide = square(2, vec!["Alpha one".into(), "Beta two".into()])
+        .legend(LegendPolicy::Hidden)
+        .size(900, 500);
+    let wide_display = svg(wide)?;
+    assert!(
+        wide_display.contains(">Alpha one</text>") && wide_display.contains(">Beta two</text>")
+    );
+
+    let hidden = TextLayout::default().visibility(TextVisibility::hidden());
+    let hidden_display =
+        svg(square(2, vec!["Column 1".into(), "Column 2".into()]).x_tick_text_layout(hidden))?;
+    assert!(!hidden_display.contains("Column 1") && !hidden_display.contains("Column 2"));
+
+    let sparse_labels = (1..=6)
+        .map(|index| format!("Long column label {index}"))
+        .collect();
+    let sparse_display =
+        svg(square(6, sparse_labels).x_category_labels(CategoryLabelSelection::every(2)?))?;
+    for index in 1..=6 {
+        assert_eq!(
+            sparse_display.contains(&format!(">Long column label {index}</text>")),
+            index % 2 == 1,
+            "sparse label {index}"
+        );
+    }
+
+    for layout in [
+        TextLayout::default().wrapping(TextWrapping::Legal),
+        TextLayout::default().rotation(TextRotation::degrees(90.)?),
+    ] {
+        let labels = vec![
+            "Long column label one".into(),
+            "Short".into(),
+            "Long column label two".into(),
+        ];
+        let display = svg(square(3, labels).x_tick_text_layout(layout))?;
+        assert!(
+            display.contains(">Long column label one</text>")
+                && display.contains(">Long column label two</text>")
+        );
+    }
+
+    let theme = Theme::publication();
+    let outline =
+        lichtung_plot::theme::OutlineTheme::new(lichtung_plot::Color::rgb(0, 0, 0), 18.0)?;
+    let marks = theme.marks().clone().cells(
+        theme
+            .marks()
+            .get_cells()
+            .clone()
+            .cell_outline(Some(outline))?,
+    )?;
+    let restored = theme.customize().marks(marks).build()?;
+    let marks_display = svg(square(2, vec!["A".into(), "B".into()])
+        .legend(LegendPolicy::Hidden)
+        .theme(restored))?;
+    assert!(marks_display.contains("<polygon"));
+
+    let large_labels = (0..32)
+        .map(|index| format!("Column {}", index + 1))
+        .collect();
+    let large = svg(square(32, large_labels))?;
+    assert!(large.contains(">Column 1</text>") && large.contains(">Column 32</text>"));
+    Ok(())
+}
