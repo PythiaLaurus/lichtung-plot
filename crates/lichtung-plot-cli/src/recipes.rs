@@ -35,6 +35,9 @@ const CHECK_HELP: &str = "\
 Usage: lichtung-plot check FILE
 
 Check the declaration and required inputs without publishing a file.
+For headerless CSV/TSV, set has_header = false and select columns in schema
+and null_values records with source = { index = 0 } (first) or { index = -1 }
+(last). These positions refer to the original file before key_map.
 Drawn selectors and text outlines may require rendering source figures.
 A successful check does not guarantee layout or encoding will succeed.
 ";

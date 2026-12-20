@@ -20,6 +20,38 @@ category. `Labels::humanized()` changes presentation, `Labels::raw()` preserves
 spelling, and aliases override display text. None changes scientific identity.
 The complete domain is checked for ambiguous displayed names.
 
+### CSV and TSV columns in recipes
+
+For a headerless file with time in the first column and depth in the last,
+keep the first row as data and assign names after reading:
+
+```toml
+[bindings.data]
+path = "readings.csv"
+has_header = false
+schema = [{ source = { index = 0 }, dtype = "u16" },
+          { source = { index = -1 }, dtype = "f64" }]
+null_values = [{ source = { index = -1 }, values = ["NA"] }]
+column_units = [{ source = { index = -1 }, unit = "mm" }]
+key_map = { time = { index = 0 }, depth = { index = -1 } }
+```
+
+Use `lichtung-plot check` on `crates/lichtung-plot-cli/examples/headerless/depth.toml`
+to try the complete example. Positions start at zero; `-1` selects the last
+column at the current width. Use positions for repeated headers. With unique
+headers, `schema = { depth = "f64" }` and `null_values = { depth = ["NA"] }`
+are shorthand. A record array can mix `source = "0"` (the original header
+named `0`) and `source = { index = 0 }` if they identify different columns.
+Each option accepts one declaration per physical column. A list of strings
+such as `null_values = ["NA"]` applies to all columns.
+
+In Rust, pass `BindingSelector::index(-1)` to `BindingSource::schema` and
+`field_null_values`; use `BindingSelector::key("time")` alongside positions.
+In Python, `recipe.set_binding_source("data", path, has_header=False,
+schema={0: "u16", -1: "f64"}, null_values={-1: ["NA"]})` uses plain `str`
+and `int` keys. Booleans are rejected. Supplying data in memory bypasses
+the file's reading options, units and key map.
+
 ### Samples, estimates and supplied geometry
 
 - `BarInput::samples` displays cell means and defaults to deterministic 95%

@@ -47,6 +47,21 @@ fn fixture(directory: &Path, name: &str, contents: impl AsRef<[u8]>) -> std::pat
 }
 
 #[test]
+fn check_headerless_text_fields_and_validate_the_selected_type() {
+    let dir = tempfile::tempdir().unwrap();
+    let recipe = dir.path().join("depth.toml");
+    let csv = dir.path().join("readings.csv");
+    std::fs::write(&recipe, include_str!("../examples/headerless/depth.toml")).unwrap();
+    std::fs::write(&csv, include_bytes!("../examples/headerless/readings.csv")).unwrap();
+    assert!(success(&["check", path(&recipe)]).is_empty());
+    assert!(!dir.path().join("depth.svg").exists());
+    std::fs::write(&csv, "0,A,NA\n1,A,3.5\n").unwrap();
+    failure(&["check", path(&recipe)], "contains null");
+    std::fs::write(csv, "-1,A,3.2\n1,A,3.5\n").unwrap();
+    failure(&["check", path(&recipe)], "declared type");
+}
+
+#[test]
 fn command_templates_and_checks_use_the_actual_native_modes() {
     assert_eq!(
         success(&["template", "forest"]),

@@ -15,6 +15,36 @@
 类别有无歧义的值。`Labels::humanized()` 修改展示文字，`Labels::raw()` 保留原始拼写，
 alias 覆盖展示标签。它们都不改变科学身份，完整类别域仍会接受展示名称歧义检查。
 
+### 配方中的 CSV 和 TSV 列
+
+无表头文件的首列为时间、末列为水深时，可保留第一行数据，读入后再为列命名：
+
+```toml
+[bindings.data]
+path = "readings.csv"
+has_header = false
+schema = [{ source = { index = 0 }, dtype = "u16" },
+          { source = { index = -1 }, dtype = "f64" }]
+null_values = [{ source = { index = -1 }, values = ["NA"] }]
+column_units = [{ source = { index = -1 }, unit = "mm" }]
+key_map = { time = { index = 0 }, depth = { index = -1 } }
+```
+
+可用 `lichtung-plot check` 检查完整示例
+`crates/lichtung-plot-cli/examples/headerless/depth.toml`。位置从零开始，
+`-1` 随当前文件宽度指向末列。遇到重复表头请按位置选择。唯一表头可用简写
+`schema = { depth = "f64" }` 和 `null_values = { depth = ["NA"] }`。
+记录数组可混用 `source = "0"`（原始表头名 `0`）和 `source = { index = 0 }`
+（第一列）。每项配置中同一物理列只能出现一次。字符串数组形式
+`null_values = ["NA"]` 对所有列生效。
+
+Rust 的 `BindingSource::schema` 和 `field_null_values` 接受
+`BindingSelector::index(-1)`，可与 `BindingSelector::key("time")` 混用。
+Python 的 `recipe.set_binding_source("data", path, has_header=False,
+schema={0: "u16", -1: "f64"}, null_values={-1: ["NA"]})` 只接受内置
+`str` 和 `int` 键，拒绝布尔值。用内存数据覆盖绑定时，文件读取选项、
+文件单位和键映射均不生效。
+
 ### 样本、估计和给定几何
 
 - `BarInput::samples` 展示单元均值，默认使用确定性的 95% 百分位 bootstrap 区间。
