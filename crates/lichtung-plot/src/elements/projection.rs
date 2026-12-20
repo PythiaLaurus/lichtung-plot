@@ -457,6 +457,41 @@ impl PanelProjectionMetadata {
         Arc::clone(EMPTY.get_or_init(|| Arc::new(Self::default())))
     }
 
+    fn capture_measurements(&mut self, registered: &PlotRegistration<'_>) {
+        for (axis, spec) in [AxisRef::X, AxisRef::Y]
+            .into_iter()
+            .zip(&registered.source.payload.axes)
+        {
+            if let Some(unit) = spec.effective_unit() {
+                self.measurements.push((
+                    axis,
+                    FrozenMeasurement {
+                        effective: unit.clone(),
+                        default: spec.units.as_ref().and_then(|u| u.source.clone()),
+                        equivalency: spec.units.as_ref().and_then(|u| u.equivalency),
+                    },
+                ));
+            }
+        }
+        for entry in self.secondary.iter() {
+            if let Some(axis) = registered.source.get_secondary_axis_spec(&entry.axis) {
+                if let Some(unit) = axis.display_unit() {
+                    self.measurements.push((
+                        entry.axis.clone(),
+                        FrozenMeasurement {
+                            effective: unit.clone(),
+                            default: axis
+                                .get_independent()
+                                .and_then(|opts| opts.get_unit())
+                                .cloned(),
+                            equivalency: axis.get_equivalency(),
+                        },
+                    ));
+                }
+            }
+        }
+    }
+
     /// Capture the panel's actual primary, temporal, categorical and secondary
     /// axis metadata once without retaining supplier callbacks or picking data.
     pub(crate) fn capture(
@@ -472,38 +507,7 @@ impl PanelProjectionMetadata {
             secondary: secondary.unwrap_or_default(),
             ..Self::default()
         };
-        for (axis, spec) in [AxisRef::X, AxisRef::Y]
-            .into_iter()
-            .zip(&registered.source.payload.axes)
-        {
-            if let Some(unit) = spec.effective_unit() {
-                metadata.measurements.push((
-                    axis,
-                    FrozenMeasurement {
-                        effective: unit.clone(),
-                        default: spec.units.as_ref().and_then(|u| u.source.clone()),
-                        equivalency: spec.units.as_ref().and_then(|u| u.equivalency),
-                    },
-                ));
-            }
-        }
-        for entry in metadata.secondary.iter() {
-            if let Some(axis) = registered.source.get_secondary_axis_spec(&entry.axis) {
-                if let Some(unit) = axis.display_unit() {
-                    metadata.measurements.push((
-                        entry.axis.clone(),
-                        FrozenMeasurement {
-                            effective: unit.clone(),
-                            default: axis
-                                .get_independent()
-                                .and_then(|opts| opts.get_unit())
-                                .cloned(),
-                            equivalency: axis.get_equivalency(),
-                        },
-                    ));
-                }
-            }
-        }
+        metadata.capture_measurements(registered);
         let Some(axes_owner) = registered.axes.coordinate() else {
             return if metadata.secondary.is_empty() && metadata.measurements.is_empty() {
                 Ok(Self::empty())

@@ -52,14 +52,11 @@ pub(super) fn train(
     ))
 }
 
-pub(super) fn prepare_single_axis(
-    layer: std::borrow::Cow<'_, AuthoredLayer>,
+fn validate_borrowed_side(
+    layer: &AuthoredLayer,
     captured: &CapturedPanelProjection,
     borrowed: AxisSide,
-    theme: &ResolvedTheme,
-    installation: Option<super::placement::Installation<'_>>,
-    picks: Option<&mut crate::elements::picking::PickCollector>,
-) -> Result<super::StandaloneOutput> {
+) -> Result<usize> {
     let provider = &captured.projection.0;
     let (side, axis, name) = match borrowed {
         AxisSide::Bottom => (0, layer.x_axis.as_ref(), "Layer x-axis"),
@@ -73,6 +70,19 @@ pub(super) fn prepare_single_axis(
             provider.precheck_primary_axis(borrowed, name)?;
         }
     }
+    Ok(side)
+}
+
+pub(super) fn prepare_single_axis(
+    layer: std::borrow::Cow<'_, AuthoredLayer>,
+    captured: &CapturedPanelProjection,
+    borrowed: AxisSide,
+    theme: &ResolvedTheme,
+    installation: Option<super::placement::Installation<'_>>,
+    picks: Option<&mut crate::elements::picking::PickCollector>,
+) -> Result<super::StandaloneOutput> {
+    let provider = &captured.projection.0;
+    let side = validate_borrowed_side(&layer, captured, borrowed)?;
     let independent = 1 - side;
 
     // Prepare only domains. No rendering, tick generation, or custom mark
