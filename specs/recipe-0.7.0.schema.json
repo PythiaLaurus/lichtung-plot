@@ -68071,8 +68071,105 @@
                 "absorbed_dose",
                 "equivalent_dose",
                 "power",
-                "apparent_power"
+                "apparent_power",
+                "action",
+                "catalytic_activity",
+                "entropy",
+                "exposure",
+                "heart_rate",
+                "linear_mass_density",
+                "luminance",
+                "magnetic_moment",
+                "magnetomotive_force",
+                "membrane_flux",
+                "molar_entropy",
+                "permeability",
+                "radiant_exposure",
+                "reduced_electric_field",
+                "sedimentation_coefficient",
+                "specific_length",
+                "strain",
+                "volume_flow_rate",
+                "wavenumber"
               ]
+            },
+            "logarithm": {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "power",
+                    "amplitude",
+                    "ratio",
+                    "frequency_ratio",
+                    "rms_sound_pressure",
+                    "rms_voltage",
+                    "electric_field_strength"
+                  ]
+                },
+                "reference": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "bits": {
+                      "pattern": "^[0-9a-f]{16}$",
+                      "type": "string"
+                    },
+                    "expression": {
+                      "$ref": "#/$defs/String"
+                    },
+                    "kind": {
+                      "enum": [
+                        "ordinary",
+                        "temperature",
+                        "temperature_difference",
+                        "frequency",
+                        "activity",
+                        "energy",
+                        "torque",
+                        "absorbed_dose",
+                        "equivalent_dose",
+                        "power",
+                        "apparent_power",
+                        "action",
+                        "catalytic_activity",
+                        "entropy",
+                        "exposure",
+                        "heart_rate",
+                        "linear_mass_density",
+                        "luminance",
+                        "magnetic_moment",
+                        "magnetomotive_force",
+                        "membrane_flux",
+                        "molar_entropy",
+                        "permeability",
+                        "radiant_exposure",
+                        "reduced_electric_field",
+                        "sedimentation_coefficient",
+                        "specific_length",
+                        "strain",
+                        "volume_flow_rate",
+                        "wavenumber"
+                      ]
+                    },
+                    "syntax": {
+                      "enum": [
+                        "scientific",
+                        "ucum"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "bits",
+                    "expression",
+                    "syntax"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
             },
             "scope": {
               "additionalProperties": false,
@@ -68099,7 +68196,26 @@
                           "absorbed_dose",
                           "equivalent_dose",
                           "power",
-                          "apparent_power"
+                          "apparent_power",
+                          "action",
+                          "catalytic_activity",
+                          "entropy",
+                          "exposure",
+                          "heart_rate",
+                          "linear_mass_density",
+                          "luminance",
+                          "magnetic_moment",
+                          "magnetomotive_force",
+                          "membrane_flux",
+                          "molar_entropy",
+                          "permeability",
+                          "radiant_exposure",
+                          "reduced_electric_field",
+                          "sedimentation_coefficient",
+                          "specific_length",
+                          "strain",
+                          "volume_flow_rate",
+                          "wavenumber"
                         ]
                       },
                       "magnitude_bits": {
