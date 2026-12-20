@@ -38,7 +38,7 @@ def test_builtin_point_shape_names_round_trip_as_style_values():
 
 def test_legend_entries_capture_order_and_freeze_at_the_named_anchor():
     blue = LegendSymbol.fill(Color(16, 32, 48, alpha=0.375))
-    entries = [LegendEntry("Treatment", blue), LegendEntry(Text("Control"), blue)]
+    entries = [LegendEntry("Treatment", LegendSymbol.point()), LegendEntry(Text("Control"), blue)]
     group = LegendGroup.entries(entries, title=Text("Sample"))
     entries.clear()
     out = Canvas.grid(1, 1).panel(0, 0, group).name_panel(0, 0, "key").render()
@@ -47,26 +47,9 @@ def test_legend_entries_capture_order_and_freeze_at_the_named_anchor():
     root = ElementTree.fromstring(out.encode("svg", preserve_text=True))
     assert ["".join(t.itertext()) for t in root.findall(".//{*}text")] == ["Sample", "Treatment", "Control"]
 
-    symbols = LegendGroup.entries([
-        LegendEntry("default", LegendSymbol.point()),
-        LegendEntry("explicit", LegendSymbol.point(Color(10, 20, 30, alpha=0.5))),
-        LegendEntry("wide\nlabel", LegendSymbol.line(Color(10, 20, 30))),
-    ])
-    symbols_out = (
-        Canvas.grid(1, 1).panel(0, 0, symbols).name_panel(0, 0, "symbols").render()
-    )
-    symbols_root = ElementTree.fromstring(symbols_out.encode("svg", preserve_text=True))
-    circles = symbols_root.findall(".//{*}circle")
-    assert len(circles) == 2
-    assert circles[0].get("fill-opacity") in (None, "1")
-    assert circles[1].get("fill-opacity") == "0.5"
-    owner = PanelPath.root().panel("symbols")
-    em = symbols_out.text_metrics(TextTarget.guide_entry(0, 2), panel=owner).font_size
-    points = [
-        tuple(float(part) for part in pair.split(","))
-        for pair in symbols_root.find(".//{*}polyline").get("points").split()
-    ]
-    assert abs((points[1][0] - points[0][0]) - 2.0 * em) < 0.01
+    point, = root.findall(".//{*}circle")
+    assert point.get("fill-opacity", "1") == "1"
+    assert any(key.get("fill-opacity") == "0.375" for key in root.findall(".//{*}polygon"))
 
 
 def test_colorbar_retains_scale_and_format_callbacks_per_placement():

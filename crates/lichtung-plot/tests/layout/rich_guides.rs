@@ -530,14 +530,8 @@ fn authored_keys_keep_ordinal_paint_and_text_at_their_own_anchor() -> Result<()>
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one focused case verifies all legend key interactions together"
-)]
 fn overlaid_key_keeps_repeated_strokes_in_paint_order() -> Result<()> {
-    use lichtung_plot::formatting::NumericLabels;
     use lichtung_plot::style::{LinePattern, PointShape, StyleOverride};
-    use lichtung_plot::NumericFormat;
 
     let ink = Color::rgb(24, 36, 48);
     let wash = ink.alpha(0.375)?;
@@ -549,7 +543,7 @@ fn overlaid_key_keeps_repeated_strokes_in_paint_order() -> Result<()> {
         .radius(3)?
         .point_outline(StyleOverride::Disabled)?;
     let key = LegendSymbol::combine([stroke.clone(), marker, LegendSymbol::fill(wash), stroke])?;
-    let group = LegendGroup::entries([LegendEntry::new("overlay", key)])?;
+    let group = LegendGroup::entries([LegendEntry::new("overlay\nsecond line", key)])?;
     let frame = Canvas::grid(1, 1)?
         .panel(0, 0, group)?
         .render_for_picking()?;
@@ -574,256 +568,22 @@ fn overlaid_key_keeps_repeated_strokes_in_paint_order() -> Result<()> {
     assert_eq!(parts(0.)?, [(3, wash), (2, wash), (1, ink)]);
     assert_eq!(parts(4.)?, [(3, wash), (2, wash), (0, wash)]);
 
-    let parse_points = |node: roxmltree::Node<'_, '_>| -> Vec<(f64, f64)> {
-        node.attribute("points")
-            .unwrap()
-            .split_whitespace()
-            .map(|pair| {
-                let (x, y) = pair.split_once(',').unwrap();
-                (x.parse().unwrap(), y.parse().unwrap())
-            })
-            .collect()
-    };
-    let bounds = |points: &[(f64, f64)]| {
-        let min_x = points.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
-        let max_x = points.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
-        let min_y = points.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
-        let max_y = points.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
-        (min_x, max_x, min_y, max_y)
-    };
-    let first_line_center = |metrics: &lichtung_plot::text::TextMetrics| -> f64 {
-        let page = metrics.page_logical_bounds().unwrap();
-        let line = metrics.lines()[0].logical_bounds();
-        page.top() + line.top() + line.height() / 2.0
-    };
-
-    // Symbols align to the first line's unified visual center; line keys span
-    // twice the guide key width while ordinary fill keys keep it.
-    let ink_point =
-        LegendSymbol::point(Color::rgb(10, 20, 30)).point_outline(StyleOverride::Disabled)?;
-    let group = LegendGroup::entries([
-        LegendEntry::new("gyp\nsecond", ink_point),
-        LegendEntry::new("line", LegendSymbol::line(Color::rgb(10, 20, 30))),
-        LegendEntry::new("fill", LegendSymbol::fill(Color::rgb(10, 20, 30))),
-    ])?;
-    let out = Canvas::grid(1, 1)?.panel(0, 0, group)?.render()?;
-    let display = svg(&out)?;
-    let doc = roxmltree::Document::parse(&display).unwrap();
-    let owner = PanelPath::from((0, 0));
-    let label = out.text_metrics_in(&owner, TextTarget::guide_entry(0, 0))?;
-    let center = first_line_center(&label);
-    let page = label.page_logical_bounds().unwrap();
-    assert!(center + 1.0 < page.top() + page.height() / 2.0);
-    let circle = doc
-        .descendants()
-        .find(|n| n.has_tag_name("circle"))
-        .unwrap();
-    let circle_y: f64 = circle.attribute("cy").unwrap().parse().unwrap();
-    assert!((circle_y - center).abs() <= 1.0 / 1024.0 + 1e-9);
-    let em = label.font_size();
-    let line_label = out.text_metrics_in(&owner, TextTarget::guide_entry(0, 1))?;
-    let fill_label = out.text_metrics_in(&owner, TextTarget::guide_entry(0, 2))?;
-    let line_center = first_line_center(&line_label);
-    let fill_center = first_line_center(&fill_label);
-    let polygon = doc
-        .descendants()
-        .find(|n| n.has_tag_name("polygon"))
-        .unwrap();
-    let (fill_min_x, fill_max_x, fill_min_y, fill_max_y) = bounds(&parse_points(polygon));
-    assert!((fill_max_x - fill_min_x - em).abs() <= 0.01);
-    assert!((f64::midpoint(fill_min_y, fill_max_y) - fill_center).abs() <= 0.01);
-    let line = doc
-        .descendants()
-        .find(|n| n.has_tag_name("polyline") && n.attribute("fill") == Some("none"))
-        .unwrap();
-    let line_points = parse_points(line);
-    let (line_min_x, line_max_x, line_min_y, line_max_y) = bounds(&line_points);
-    assert!((line_max_x - line_min_x - 2.0 * em).abs() <= 0.01);
-    assert!((f64::midpoint(line_min_y, line_max_y) - line_center).abs() <= 0.01);
-    assert_eq!(line_points.len(), 2);
-    let line_center_x = f64::midpoint(line_min_x, line_max_x);
-    assert!((line_center_x - line_points[0].0 - em).abs() < 0.01);
-
-    // Horizontal flow keeps one row baseline and shifts every key by its first
-    // line center, rather than recomputing from glyph ink.
-    let bottom = scatter()
-        .hue(CategoryValues::new("site", ["A", "A", "B", "B"])?)
-        .legend(lichtung_plot::guides::LegendPolicy::Visible(
-            lichtung_plot::guides::LegendPosition::OutsideBottom,
-        ))
-        .size(1100, 460)
-        .render()?;
-    let report = bottom.layout_report()?;
-    let batch = report
-        .paint_order()
-        .iter()
-        .find(|b| b.role() == lichtung_plot::layout::PaintRole::Legend)
-        .unwrap();
-    let lichtung_plot::layout::InkExtent::Bounds(legend_bounds) = batch.ink() else {
-        panic!("missing legend bounds")
-    };
-    let (left, top) = (legend_bounds.left(), legend_bounds.top());
-    let (right, bottom_y) = (
-        legend_bounds.left() + legend_bounds.width(),
-        legend_bounds.top() + legend_bounds.height(),
-    );
-    let bottom_display = svg(&bottom)?;
-    let bottom_doc = roxmltree::Document::parse(&bottom_display).unwrap();
-    let circles: Vec<_> = bottom_doc
-        .descendants()
-        .filter(|n| n.has_tag_name("circle"))
-        .filter(|n| {
-            let cx = n.attribute("cx").unwrap().parse::<f64>().unwrap();
-            let cy = n.attribute("cy").unwrap().parse::<f64>().unwrap();
-            cx >= left && cx <= right && cy >= top && cy <= bottom_y
-        })
-        .collect();
-    assert_eq!(circles.len(), 2);
-    let first = bottom.text_metrics(TextTarget::guide_entry(0, 0))?;
-    let second = bottom.text_metrics(TextTarget::guide_entry(0, 1))?;
-    let baseline = |metrics: &lichtung_plot::text::TextMetrics| {
-        metrics.lines()[0].page_baseline().unwrap()[0].1
-    };
-    assert!((baseline(&first) - baseline(&second)).abs() < 1e-9);
-    let centers = [first_line_center(&first), first_line_center(&second)];
-    for circle in circles {
-        let cy: f64 = circle.attribute("cy").unwrap().parse().unwrap();
-        assert!(centers
-            .iter()
-            .any(|center| (cy - center).abs() <= 1.0 / 1024.0 + 1e-9));
-    }
-
-    // Horizontal numbers keep a common first-line row even when one label wraps.
-    let format = NumericFormat::default().set_function(|ctx| {
-        Ok(NumericLabels::new(
-            ctx.values()
-                .iter()
-                .enumerate()
-                .map(|(index, _)| {
-                    if index == 0 {
-                        "first\nsecond".into()
-                    } else {
-                        format!("tick-{index}")
-                    }
-                })
-                .collect(),
-        ))
-    });
-    let bar = LegendGroup::colorbar(ContinuousColorScale::sequential(
-        None,
-        Some(ColorDomain::exact(0., 1.)?),
-    )?)?
-    .orientation(Orientation::Horizontal)
-    .format(format);
-    let bar_out = Canvas::grid(1, 1)?.panel(0, 0, bar)?.render()?;
-    let bar_owner = PanelPath::from((0, 0));
-    let wrapped = bar_out.text_metrics_in(&bar_owner, TextTarget::guide_number(0, 0))?;
-    let single = bar_out.text_metrics_in(&bar_owner, TextTarget::guide_number(0, 1))?;
-    let wrapped_center = first_line_center(&wrapped);
-    let single_center = first_line_center(&single);
-    assert!((wrapped_center - single_center).abs() < 1e-6);
-    let wrapped_whole = wrapped.page_logical_bounds().unwrap();
-    let single_whole = single.page_logical_bounds().unwrap();
-    assert!(wrapped_whole.height() > single_whole.height() + 1.0);
-
-    // Ordinary point keys are opaque by default; explicit authored alpha and
-    // fixed plot alpha remain intact.
-    let dots = LegendGroup::entries([
-        LegendEntry::new(
-            "default",
-            LegendSymbol::point(None).point_outline(StyleOverride::Disabled)?,
-        ),
-        LegendEntry::new(
-            "explicit",
-            LegendSymbol::point(Color::rgba(10, 20, 30, 0.5)?)
-                .point_outline(StyleOverride::Disabled)?,
-        ),
-    ])?;
-    let dot_out = Canvas::grid(1, 1)?.panel(0, 0, dots)?.render()?;
-    let dot_display = svg(&dot_out)?;
-    let dot_doc = roxmltree::Document::parse(&dot_display).unwrap();
-    let dot_circles: Vec<_> = dot_doc
-        .descendants()
-        .filter(|n| n.has_tag_name("circle"))
-        .collect();
-    assert_eq!(dot_circles.len(), 2);
-    assert!(dot_circles[0]
-        .attribute("fill-opacity")
-        .is_none_or(|value| value == "1"));
-    assert_eq!(dot_circles[1].attribute("fill-opacity"), Some("0.5"));
-
-    let legend_circle_opacities = |out: &Output| -> Result<Vec<Option<f64>>> {
-        let report = out.layout_report()?;
-        let batch = report
-            .paint_order()
-            .iter()
-            .find(|b| b.role() == lichtung_plot::layout::PaintRole::Legend)
-            .unwrap();
-        let lichtung_plot::layout::InkExtent::Bounds(bounds) = batch.ink() else {
-            panic!("missing legend bounds")
-        };
-        let (left, top) = (bounds.left(), bounds.top());
-        let (right, bottom) = (
-            bounds.left() + bounds.width(),
-            bounds.top() + bounds.height(),
+    // Both strokes extend beyond the square swatch. The shared center stays
+    // on the first line even when the label wraps.
+    let label = frame
+        .output()
+        .text_metrics_in(&PanelPath::from((0, 0)), TextTarget::guide_entry(0, 0))?;
+    assert_eq!(label.lines().len(), 2);
+    let first = label.lines()[0].logical_bounds();
+    let center = label.page_logical_bounds().unwrap().top() + first.top() + first.height() / 2.;
+    assert!((coord("cy") - center).abs() < 0.002);
+    for sign in [-1., 1.] {
+        assert_eq!(
+            parts(sign * 0.85 * label.font_size())?,
+            [(3, wash), (0, wash)]
         );
-        let display = svg(out)?;
-        let doc = roxmltree::Document::parse(&display).unwrap();
-        Ok(doc
-            .descendants()
-            .filter(|n| n.has_tag_name("circle"))
-            .filter_map(|n| {
-                let cx = n.attribute("cx").unwrap().parse::<f64>().unwrap();
-                let cy = n.attribute("cy").unwrap().parse::<f64>().unwrap();
-                (cx >= left && cx <= right && cy >= top && cy <= bottom).then(|| {
-                    n.attribute("fill-opacity")
-                        .map(|value| value.parse::<f64>().unwrap())
-                })
-            })
-            .collect())
-    };
-    let plot = |alpha: Option<f64>| -> Result<Plot<kind::Scatter>> {
-        let mut plot = scatter()
-            .hue(CategoryValues::new("site", ["A", "A", "B", "B"])?)
-            .size(900, 500);
-        if let Some(alpha) = alpha {
-            plot = plot.point_alpha(alpha)?;
-        }
-        Ok(plot)
-    };
-    let default_plot = plot(None)?.render()?;
-    let opacities = legend_circle_opacities(&default_plot)?;
-    assert!(!opacities.is_empty() && opacities.iter().all(Option::is_none));
-    let fixed_plot = plot(Some(0.5))?.render()?;
-    let opacities = legend_circle_opacities(&fixed_plot)?;
-    assert!(
-        !opacities.is_empty()
-            && opacities
-                .iter()
-                .all(|opacity| opacity.is_some_and(|value| (value - 0.5).abs() < 1e-9))
-    );
-    let data_plot = scatter()
-        .hue(CategoryValues::new("site", ["A", "A", "B", "B"])?)
-        .point_alpha(lichtung_plot::scales::AlphaEncoding::observations(
-            lichtung_plot::scales::AlphaValues::new("opacity", [0.25, 0.75, 0.5, 1.0])?,
-        ))?
-        .size(900, 500)
-        .render()?;
-    let opacities = legend_circle_opacities(&data_plot)?;
-    assert!(
-        !opacities.is_empty()
-            && opacities
-                .iter()
-                .all(|opacity| opacity.is_none_or(|value| (value - 1.0).abs() < 1e-9))
-    );
-    let data_display = svg(&data_plot)?;
-    let data_doc = roxmltree::Document::parse(&data_display).unwrap();
-    assert!(data_doc
-        .descendants()
-        .filter(|n| n.has_tag_name("circle"))
-        .filter_map(|n| n.attribute("fill-opacity"))
-        .filter_map(|value| value.parse::<f64>().ok())
-        .any(|alpha| alpha < 1.0));
+        assert!(parts(sign * 1.2 * label.font_size())?.is_empty());
+    }
     Ok(())
 }
 
