@@ -395,6 +395,10 @@ fn stacked_body_alpha_preserves_signed_accumulation_zero_segments_and_independen
                     ]
                 );
                 assert!(payload.bars.iter().all(|bar| bar.interval.is_none()));
+                assert!(payload
+                    .bars
+                    .iter()
+                    .all(|bar| bar.fill.stroke.get_alpha() == 0.0));
                 assert!(payload.bars.iter().all(|bar| bar.fill.stroke.get_alpha()
                     == theme
                         .marks

@@ -319,7 +319,7 @@ impl MarkTheme {
             )?,
             FillRoles::new(
                 BodyFillRoles::new(
-                    filled(1.0, 1.0)?,
+                    DataFillTheme::new(1.0, None)?,
                     filled(1.0, 1.0)?,
                     filled(178.0 / 255.0, 1.0)?,
                     FixedFillTheme::new(

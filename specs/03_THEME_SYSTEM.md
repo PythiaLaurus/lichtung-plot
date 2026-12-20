@@ -348,6 +348,9 @@ supplemental is radius 4/alpha 0.8. Radii in the table's order are
 3,3,4,3,3,3,2,4,4,4,3,2. Body alpha is 1 for bars/boxes/Waterfall, 178/255 for violins,
 209/255 for Histogram; band coefficients are 46/255 and 64/255 and density areas
 56/255, 115/255 and 102/255 in their listed order.
+Ordinary, grouped and stacked bars in both orientations and their automatic
+swatches use no outline unless one is selected. Histogram bins, waterfall
+bars and uncertainty marks retain their independent strokes.
 Inner summary is opaque white. Present neutral/fixed strokes and cell/missing
 paints are constructed explicitly in `crates/lichtung-plot/src/theme/resolved.rs`, not inferred late
 from another equal-valued component. Point/fill/stroke data-alpha attachments and
