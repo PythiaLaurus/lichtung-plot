@@ -1543,9 +1543,11 @@ final size. Invalid column counts or widths raise `DataError`. `PublicationSpec`
 `lichtung_plot.output`.
 
 ```python
+from lichtung_plot import scatter
 from lichtung_plot.output import PublicationSpec
 
 spec = PublicationSpec.science(2)
+output = scatter(x=[0, 1], y=[2, 4]).size(spec.width_mm, 70, unit="mm").render()
 report = output.publication_report(spec)
 print(report.final_width_mm, report.final_height_mm, report.scale)
 print(report.ordinary_text_min_pt, report.min_marker_pt, report.min_raster_dpi)

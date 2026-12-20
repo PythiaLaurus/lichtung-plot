@@ -282,6 +282,12 @@ can show 20 entries. `Separate` needs only five shape keys and four color
 keys. For sparse data the combined legend may be shorter: it lists just the
 combinations present. Mappings of the same variable stay together.
 
+Symbols align with the center of the first line of each label. Line samples
+are about two em long by default so you can compare dash patterns.
+`LegendSpacing.section_gap` separates sections by 1.5 label em by default;
+`title_gap` sets the space below each heading. Ordinary point keys default
+to opaque. Explicit alpha values and opacity mappings remain visible.
+
 Use `Shared` to give panels a common legend. The Canvas determines its layout
 and frame; the plots supply the symbols. Repeated categories need matching
 labels and styles, and opacity mappings must agree across panels. Remove any

@@ -321,6 +321,32 @@ needed for the entire set. For example, a step of 0.25 gives `1`, `1.25`,
 `1.5`, `1.75`, `2`. Use `NumericFormat` to choose your own rounding,
 precision or locale.
 
+Ticks point outward by default. To keep a row of short marks outside the
+data while directing longer marks inward, set the major and minor directions
+separately. `"both"` divides the length equally across the axis: a 6 px major
+tick extends 3 px each way. Labels stay outside. The x settings apply to
+horizontal axes, including the top axis, and the y settings to vertical axes,
+including the right axis. Floating axes use their own tick side.
+
+```python
+from lichtung_plot import Theme, scatter
+from lichtung_plot.coordinates import MinorTicks
+
+base = Theme.publication()
+ticks = base.axes.ticks.copy_with(
+    length=6,
+    x_major_direction="inward", x_minor_direction="both",
+    y_major_direction="both", y_minor_direction="outward",
+)
+theme = base.copy_with(axes=base.axes.copy_with(ticks=ticks))
+minor = MinorTicks.subdivisions(2)
+plot = scatter(x=[0, 1, 2], y=[1, 3, 2]).theme(theme)
+plot.x_minor_ticks(minor).y_minor_ticks(minor).save_with("ticks.svg", "svg")
+```
+
+In Rust, use the same four setters on `TickTheme` with `TickDirection::Inward`,
+`TickDirection::Outward` or `TickDirection::Both`.
+
 Actual categorical axes reject numeric instructions; Matrix and special Heatmap
 axes do not acquire a global numeric X/Y setter. Matrix accepts
 `matrix_tick_format("rain_mm", format)` on the original variable, or

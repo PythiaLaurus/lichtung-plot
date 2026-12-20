@@ -286,6 +286,30 @@ periods.save_with("frequency-qq.svg", "svg")
 `1`、`1.25`、`1.5`、`1.75`、`2`。要自行选择舍入方式、精度或地区格式，
 可以设置 `NumericFormat`。
 
+刻度线默认向外。可以分别设置两轴的主次刻度方向，例如让纵轴的短刻度朝外，
+长刻度横跨轴线。`"both"` 将总长平分到两侧，6 px 的主刻度线在轴线两侧各占
+3 px。标签始终在外侧。横轴设置也适用于顶轴，纵轴设置也适用于右轴。
+浮动轴由自身的刻度侧设置控制。
+
+```python
+from lichtung_plot import Theme, scatter
+from lichtung_plot.coordinates import MinorTicks
+
+base = Theme.publication()
+ticks = base.axes.ticks.copy_with(
+    length=6,
+    x_major_direction="inward", x_minor_direction="both",
+    y_major_direction="both", y_minor_direction="outward",
+)
+theme = base.copy_with(axes=base.axes.copy_with(ticks=ticks))
+minor = MinorTicks.subdivisions(2)
+plot = scatter(x=[0, 1, 2], y=[1, 3, 2]).theme(theme)
+plot.x_minor_ticks(minor).y_minor_ticks(minor).save_with("ticks.svg", "svg")
+```
+
+Rust 的 `TickTheme` 提供同名的四个方法，接受 `TickDirection::Inward`、
+`TickDirection::Outward` 和 `TickDirection::Both`。
+
 实际分类轴拒绝数值指令；Matrix 和专用 Heatmap 轴没有全局数值 X／Y 设置。Matrix
 可按原变量调用 `matrix_tick_format("rain_mm", format)`，Rust 通用入口为
 `numeric_format(&format, NumericTarget::matrix_tick("rain_mm"))`，Python 为

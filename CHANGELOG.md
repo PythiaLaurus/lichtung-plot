@@ -72,9 +72,33 @@
   retains source text for shaped clusters and assembled math symbols.
   Outlines remain the default. See the [reader comparison](crates/lichtung-plot/tests/output/pdf/extraction.md)
   for differences in Arabic ligatures, line breaks and degree signs.
+- Adjust `Theme` for paper, screen, presentations or posters with `for_reading`.
+  Check the frozen figure at a target width with `Output.publication_report`
+  in Python or `Output::publication_report` in Rust. The
+  [reading sizes example](bindings/python/examples/reading_sizes.py) compares
+  six layouts and shows what happens when a two-column figure is reduced.
+- Set major and minor tick directions independently on each axis. Use
+  `outward`, `inward` or `both` in Python and recipes.
+- Distinguish groups with squares, diamonds and upward or downward triangles
+  alongside circles and custom paths. Use `LegendSpacing.section_gap` to
+  separate sets of keys, and style panel identifiers with `panel_tag`.
 
+### Changed
+
+- Publication, Nature, Science and CHI have updated typography and styling.
+  Ordinary, grouped and stacked bars and their keys omit outlines by default.
+  Titles and subtitles center on the plot frame when space permits.
+- Legend symbols align with the first line of text. Longer line samples show
+  dash patterns. Default point keys are opaque; explicit colors with alpha
+  and data mappings retain their transparency.
 ### Fixed
 
+- Automatic numeric ticks avoid frame corners even with explicit limits,
+  a target count or a maximum count. Decimal labels retain the precision of
+  the grid, including quarter steps such as 1.25 and 1.75.
+- Heatmap highlights stay inside their cells. Scale bars leave room for the
+  entire label, and channel legends reserve space for their actual symbols
+  and text.
 - Least-squares fits retain variation between adjacent floating-point
   responses. Exact straight lines have zero residuals even at extreme
   scales, and small nonzero residuals still contribute to confidence bands.
