@@ -20,6 +20,41 @@ fn measured(values: &NumericValues, unit: &str) {
         .same_representation(&Unit::parse(unit).unwrap()));
 }
 
+// For the three complete pairs (0, 10), (10, 28), (30, 70), the fitted
+// line in °C is 64/7 + 141x/70, with RSS 18/7 and one residual degree of
+// freedom. Test rounding in K without first rounding a prediction in °C.
+fn kelvin_predictions(grid: &NumericValues, fields: &StatResult) {
+    use num_rational::BigRational;
+    use num_traits::ToPrimitive;
+    use statrs::distribution::{ContinuousCDF, StudentsT};
+
+    let q = |a: i64, b: i64| BigRational::new(a.into(), b.into());
+    let binary = |v: f64| BigRational::from_float(v).unwrap();
+    let critical = binary(StudentsT::new(0., 1., 1.).unwrap().inverse_cdf(0.975));
+    for (i, x) in grid.iter().enumerate() {
+        let x = binary(x.unwrap());
+        let center = q(64, 7) + q(141, 70) * &x + q(27315, 100);
+        let leverage = q(1, 3) + (&x - q(40, 3)).pow(2) * q(3, 1400);
+        let square = critical.pow(2) * q(18, 7) * leverage;
+        let at = |field| column(fields, field).get(i).flatten().unwrap();
+        assert_eq!(at(FitField::Fitted), center.to_f64().unwrap());
+
+        // The true endpoint must lie between the midpoints to its two
+        // neighbours. Squaring these distances avoids rounding a square root.
+        for (field, sign) in [(FitField::Lower, -1), (FitField::Upper, 1)] {
+            let v = at(field);
+            let distance =
+                |adjacent| ((binary(v) + binary(adjacent)) * q(1, 2) - &center) * q(sign, 1);
+            let (near, far) = if sign > 0 {
+                (distance(v.next_down()), distance(v.next_up()))
+            } else {
+                (distance(v.next_up()), distance(v.next_down()))
+            };
+            assert!(near > q(0, 1) && near.pow(2) < square && square < far.pow(2));
+        }
+    }
+}
+
 #[test]
 fn fit_maps_one_original_model_and_preserves_the_observation_domain() -> Result<()> {
     let x = NumericValues::new("x", [0., 10., 20., 30.]).unit("°C")?;
@@ -82,8 +117,14 @@ fn fit_maps_one_original_model_and_preserves_the_observation_domain() -> Result<
         ] {
             let values = column(model.stat_fields(), field);
             measured(values, unit);
-            assert_eq!(values, &column(base.stat_fields(), field).converted(unit)?);
+            assert_eq!(values.len(), column(base.stat_fields(), field).len());
         }
+        let grid = column(base.stat_fields(), FitField::X);
+        assert_eq!(
+            column(model.stat_fields(), FitField::X),
+            &grid.converted("°F")?
+        );
+        kelvin_predictions(grid, model.stat_fields());
     }
     Ok(())
 }
