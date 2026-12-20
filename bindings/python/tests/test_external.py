@@ -219,6 +219,12 @@ def test_arrow_parquet_field_metadata_and_unselected_columns(tmp_path):
         matrix = lp.matrix(source, x_vars=lp.cols["t (s)", "distance"], y_vars=lp.cols["distance"])
         assert matrix.get_matrix_unit("distance").expression == "mm"
         assert matrix.get_matrix_unit("t (s)") is None
+        recipe = matrix.get_recipe()
+        rebound = recipe.build({recipe.bindings()[0].name: source})
+        variables = rebound.data(DataRole.VARIABLES).value
+        assert [v.key for v in variables.x_variables] == ["t (s)", "distance"]
+        assert [v.key for v in variables.y_variables] == ["distance"]
+        assert variables.y_variables[0].unit.expression == "mm"
         with pytest.raises(lp.DataError, match="other"):
             lp.scatter(source, x="t (s)", y="other")
 

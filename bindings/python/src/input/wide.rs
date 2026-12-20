@@ -612,24 +612,23 @@ fn matrix_pairs(
         rows.checked_mul(width)
             .ok_or_else(|| crate::data_error("Matrix selection size overflow"))?;
         for (slot, (name, index)) in names.into_iter().zip(selected.indices).enumerate() {
-            // Share each physical column, then bind its slots separately for
-            // the x and y selections, whose order and width may differ.
-            let numbers = match cache.entry(index) {
-                std::collections::hash_map::Entry::Occupied(entry) => entry.get().clone(),
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    let raw = source.numpy_column(index, Role::Numeric)?;
-                    let column =
-                        if raw.unit().is_some() || matches!(source, binding::Source::External(_)) {
-                            raw.measurement(&name)?
-                        } else {
-                            let values = raw
-                                .view()
-                                .numeric_column(0, "matrix variables")
-                                .map_err(super::nd_error)?;
-                            NumericValues::nullable(name.clone(), values)
-                        };
-                    entry.insert(column).clone()
-                }
+            // The variable directory deduplicates a shared key by its full
+            // binding, including source slots. Keep the two selection rules
+            // separately in the pair origins passed to captured_matrix_pairs.
+            if let Some(column) = cache.get(&index) {
+                values.push(column.clone());
+                continue;
+            }
+            let raw = source.numpy_column(index, Role::Numeric)?;
+            let numbers = if raw.unit().is_some() || matches!(source, binding::Source::External(_))
+            {
+                raw.measurement(&name)?
+            } else {
+                let column = raw
+                    .view()
+                    .numeric_column(0, "matrix variables")
+                    .map_err(super::nd_error)?;
+                NumericValues::nullable(name.clone(), column)
             };
             let (key, label) = origin
                 .field(slot)
@@ -641,6 +640,7 @@ fn matrix_pairs(
                 )
                 .map_err(crate::native_error)?
                 .with_field_key(key, label);
+            cache.insert(index, column.clone());
             values.push(column);
         }
         Ok((values, origin))

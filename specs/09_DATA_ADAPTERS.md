@@ -475,7 +475,7 @@ schema must agree with the projection including metadata. The producer
 library owns release callbacks. Retain no borrowed data after capture.
 Selected quantities participate in row expansion before their values become
 native output slots. A field used on both Matrix axes keeps one payload and
-a separate slot mapping for each selection. Rebinding uses the same unit
+a separate selection rule for each axis. Rebinding uses the same unit
 and CF declarations as the native Parquet reader.
 
 ### Bound-Only Column Projections
