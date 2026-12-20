@@ -6494,6 +6494,46 @@
       "symbol": "cal_it",
       "symbols": {}
     },
+    "jansky": {
+      "aliases": [],
+      "basis": "FITS-4.0",
+      "dependencies": [
+        "watt",
+        "meter",
+        "hertz"
+      ],
+      "dimension": {
+        "kg": 1,
+        "s": -2
+      },
+      "expression": "1e-26 * watt / meter ** 2 / hertz",
+      "family": "spectral_flux_density",
+      "kind": null,
+      "kind_factors": {
+        "frequency": -1,
+        "power": 1
+      },
+      "offset": "0",
+      "parameters": {},
+      "prefix_forms": {
+        "decimal": {
+          "long": [
+            "jansky"
+          ],
+          "short": [
+            "Jy"
+          ]
+        }
+      },
+      "scale": "1/100000000000000000000000000",
+      "source": "scientific-1",
+      "spellings": [
+        "jansky",
+        "Jy"
+      ],
+      "symbol": "Jy",
+      "symbols": {}
+    },
     "josephson_constant": {
       "aliases": [
         "K_J"

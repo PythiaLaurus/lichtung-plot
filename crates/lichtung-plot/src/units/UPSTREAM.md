@@ -82,6 +82,9 @@ The `reviewed_expression` field gives the known part of a revised formula;
   and von Klitzing values 483597.9 GHz/V and 25812.807 Ω
   ([CIPM Recommendations 1 and 2, 1988](https://www.bipm.org/en/committees/ci/cipm/77-1988)).
 
+- [FITS 4.0, p. 15](https://fits.gsfc.nasa.gov/standard40/fits_standard40aa-le.pdf)
+  defines the jansky (Jy) as 10⁻²⁶ W m⁻² Hz⁻¹. Its decimal prefixes retain
+  the power and inverse frequency factors of the spectral flux density.
 - The parsec is exactly 648000 au / π, per [IAU 2015 Resolution B2, note 4](https://www.iau.org/static/resolutions/IAU2015_English.pdf).
   A light-year uses the Julian year of 365.25 days at 86400 seconds per day.
   The fixed Julian year is distinct from a calendar interval.

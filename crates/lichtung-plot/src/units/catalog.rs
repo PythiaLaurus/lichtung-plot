@@ -33,6 +33,8 @@ struct Record {
     family: String,
     dimension: BTreeMap<String, i64>,
     kind: Option<QuantityKind>,
+    #[serde(default)]
+    kind_factors: BTreeMap<QuantityKind, i64>,
     scale: String,
     offset: String,
     symbol: Option<String>,
@@ -278,6 +280,9 @@ impl Record {
         if let Some(kind) = kind {
             form.kinds.0.insert(kind, Power::one());
         }
+        for (&key, &power) in &self.kind_factors {
+            form.kinds.0.insert(key, Power::from_integer(power));
+        }
         let symbol = match name {
             "liter" => Some("L"),
             "degree" => Some("°"),
@@ -403,7 +408,16 @@ impl Catalog {
                 .families
                 .insert(atom.base.clone(), record.family.clone());
             result.direct(&atom, &record.spellings);
-            for &kind in atom.form.kinds.0.keys() {
+            // Only a standalone kind establishes its dimension. A derived
+            // atom such as Jy carries both power and inverse frequency.
+            if let Some((&kind, power)) = atom
+                .form
+                .kinds
+                .0
+                .first_key_value()
+                .filter(|_| atom.form.kinds.0.len() == 1)
+            {
+                assert!(power.is_one());
                 if let Some(previous) = result.dimensions.insert(kind, atom.form.dimension.clone())
                 {
                     assert_eq!(

@@ -111,6 +111,9 @@ fn temperature_points_and_differences_are_distinct() {
 
 #[test]
 fn physical_dimensions_and_named_quantities_both_constrain_conversion() {
+    assert_eq!(convert(1., "Jy", "W/m^2/Hz"), 1e-26);
+    assert_eq!(convert(1., "millijansky", "µJy"), 1000.);
+    assert!(!unit("Jy").is_compatible(&unit("N/m")));
     for (x, a, b, y) in [
         (3.6, "km/h", "m/s", 1.),
         (1., "N", "kg·m·s⁻²", 1.),
