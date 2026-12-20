@@ -93,14 +93,7 @@ fn axis_binding_object<'a>(
             Ok(BindingObject::keys(raw, false))
         }
         lichtung_plot::data::AxisValues::Instant(values) => {
-            let raw = RawKeyValues::nullable(
-                values.name(),
-                values
-                    .iter()
-                    .map(|value| value.cloned().map(RawKey::Instant)),
-            )
-            .map_err(crate::native_error)?;
-            Ok(BindingObject::keys(raw, false))
+            BindingObject::instants(values).map_err(crate::native_error)
         }
         lichtung_plot::data::AxisValues::Duration(values) => {
             let raw = RawKeyValues::nullable(

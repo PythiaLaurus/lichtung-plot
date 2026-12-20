@@ -1370,7 +1370,6 @@ fn evaluate<T: Send>(
     let native = slf.borrow().native.clone();
     let mut sources = Vec::new();
     let mut cells = Vec::new();
-    let mut instants = Vec::new();
     if let Some(bindings) = bindings {
         for item in bindings.call_method0("items")?.try_iter()? {
             let item = item?.cast_into::<PyTuple>()?;
@@ -1381,24 +1380,6 @@ fn evaluate<T: Send>(
             }
             let name = item.get_item(0)?.extract::<String>()?;
             let value = item.get_item(1)?;
-            // Pass native time columns directly to the core so a CF reference
-            // survives replay alongside its already decoded instants.
-            let instant = value
-                .cast::<crate::values::data::PyTimeValues>()
-                .ok()
-                .map(|v| &v.get().native)
-                .or_else(|| {
-                    value
-                        .cast::<crate::values::data::access::PyAxisValues>()
-                        .ok()?
-                        .get()
-                        .native
-                        .get_instant()
-                });
-            if let Some(times) = instant {
-                instants.push((name, times.clone()));
-                continue;
-            }
             // A Cell can also supply native composition content. Only a
             // scalar edit adopts its value without importing presentation.
             if let Ok(cell) = value.cast::<crate::values::table::PyCell>() {
@@ -1420,9 +1401,6 @@ fn evaluate<T: Send>(
     let errors = Arc::clone(&failures);
     let result = callbacks::with_operation(slf.py(), pins, None, options, move |operation| {
         let mut bindings = Bindings::new();
-        for (name, value) in instants {
-            bindings = bindings.bind(name, value)?;
-        }
         for (name, value) in cells {
             bindings = bindings.bind(name, value)?;
         }

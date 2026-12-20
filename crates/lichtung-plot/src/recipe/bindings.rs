@@ -465,8 +465,14 @@ impl BindingObject<'_> {
         Self::projected_keys(values, dtype, BTreeMap::new(), None)
     }
 
-    pub(in crate::recipe) fn cf_instants(values: crate::data::TimeValues) -> Self {
-        Self(Rc::new(Object::Column(Column::Instant(values))))
+    /// Retain the time reference of a decoded temporal field. Plain timestamps
+    /// remain available as original scalar keys to non-temporal roles.
+    #[doc(hidden)]
+    pub fn instants(values: crate::data::TimeValues) -> Result<Self> {
+        if values.cf_reference().is_some() {
+            return Ok(Self(Rc::new(Object::Column(Column::Instant(values)))));
+        }
+        Ok(Self::keys(time_keys(&values)?, false))
     }
 
     pub(super) fn keys_with_integer_zero(
@@ -580,10 +586,7 @@ impl BindingInput for &crate::data::TimeValues {
 
 impl BindingInput for crate::data::TimeValues {
     fn binding_object(&self) -> Result<BindingObject<'_>> {
-        if self.cf_reference().is_some() {
-            return Ok(BindingObject::cf_instants(self.clone()));
-        }
-        Ok(BindingObject::keys(time_keys(self)?, false))
+        BindingObject::instants(self.clone())
     }
 }
 

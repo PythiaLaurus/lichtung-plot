@@ -122,7 +122,7 @@ fn project<'a>(
     let unit = match measurement {
         ArrowMeasurement::Time(reference) => {
             let offsets = values.into_iter().map(|value| value.map(offset));
-            return TimeValues::from_cf(name, offsets, reference).map(BindingObject::cf_instants);
+            return TimeValues::from_cf(name, offsets, reference).and_then(BindingObject::instants);
         }
         ArrowMeasurement::Measurement(unit) => Some(unit),
         ArrowMeasurement::Plain => None,
