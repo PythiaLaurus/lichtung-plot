@@ -486,8 +486,10 @@ In Rust, import `text::TextTarget` from the core, ndarray or Polars crate and
 call `out.text_metrics(TextTarget::title())?`. In Python:
 
 ```python
+from lichtung_plot import scatter
 from lichtung_plot.text import TextTarget
 
+out = scatter(x=[1, 2], y=[3, 4]).title("Readings").render()
 title = out.text_metrics(TextTarget.title())
 for line in title.lines:
     if line.page_baseline is not None:
