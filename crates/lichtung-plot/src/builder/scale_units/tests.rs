@@ -658,6 +658,14 @@ fn binding_distinguishes_declared_color_units_from_inherited_measurements() -> R
             .find(|b| b.name() == "point_color")
             .unwrap()
             .requirements()[0];
+        assert_eq!(
+            role.target_unit()
+                .unwrap()
+                .fixed_unit()
+                .unwrap()
+                .expression(),
+            "m"
+        );
         assert_eq!(role.source_unit().is_some(), explicit);
         assert_eq!(role.observed_unit().is_some(), !explicit);
         let bind = |values: &NumericValues| {

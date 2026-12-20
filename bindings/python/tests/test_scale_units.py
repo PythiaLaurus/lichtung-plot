@@ -31,7 +31,12 @@ def test_explicit_color_unit_accepts_bare_replacement_and_preserves_domain(tmp_p
     assert plot.get_scale_target_unit(C.COLOR) == UnitTarget.fixed("°F")
     path = tmp_path / "temperature.toml"
     plot.recipe(path)
-    rebuilt = Recipe.read(path).build(
+    recipe = Recipe.read(path)
+    roles = {r.role: r for binding in recipe.bindings for r in binding.requirements}
+    color = roles["plot.point_color.values"]
+    assert color.source_unit == Unit("°C") and color.observed_unit is None
+    assert color.target_unit == UnitTarget.fixed("°F")
+    rebuilt = recipe.build(
         {"x": [0., 1., 2.], "y": [1., 2., 1.], "point_color": [5., 10., 15.]}
     )
     assert rebuilt.get_scale_unit(C.COLOR) == Unit("°C")
@@ -75,6 +80,9 @@ def test_power_levels_and_spectral_equivalence_are_scoped():
         p.scale_target_unit(C.COLOR, "Hz")
     p.scale_target_unit(C.COLOR, "THz", equivalency=spectral)
     assert p.get_scale_equivalency(C.COLOR) == spectral
+    roles = {r.role: r for binding in p.get_recipe().bindings for r in binding.requirements}
+    assert roles["plot.point_color.values"].equivalency == spectral
+    assert roles["plot.input.xy.x"].equivalency is None
     assert p.get_scale(C.COLOR) == (374.7405725, 749.481145)
     with pytest.raises(ValueError):
         p.scale_target_unit(C.COLOR, UnitTarget.automatic(), equivalency=spectral)
@@ -115,6 +123,10 @@ def test_mixed_color_components_rebind_each_column_by_origin(tmp_path):
     plot.recipe(path)
     recipe = Recipe.read(path)
     data = {"x": [0., 1., 2.], "y": [1., 2., 1.], "point_color_1": mass}
+    roles = {r.role: r for binding in recipe.bindings for r in binding.requirements}
+    assert roles["plot.point_color.values.c0"].observed_unit == Unit("mm")
+    assert roles["plot.point_color.values.c0"].target_unit is None
+    assert roles["plot.point_color.values.c1"].target_unit == UnitTarget.fixed("kg")
     with pytest.raises(lp.DataError):
         recipe.build({**data, "point_color_0": [0., 10., 20.]})
     rebuilt = recipe.build({**data, "point_color_0": rain.converted("cm")})

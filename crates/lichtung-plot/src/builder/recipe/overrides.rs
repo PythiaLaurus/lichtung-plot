@@ -9248,6 +9248,28 @@ enum PendingLineWidth<R> {
     Mapped(R, crate::scales::WidthScale),
 }
 
+// Only a policy on the complete column describes the binding. A local
+// facet, or a target chosen later by Full sharing, cannot label all its rows.
+fn scale_binding_role(owner: &str, scale: &ScaleRef) -> Option<String> {
+    if !scale.panel().is_root() {
+        return None;
+    }
+    let channel = match scale.channel() {
+        ScaleChannel::PointColor => "point_color",
+        ScaleChannel::FillColor => return Some(format!("{owner}.input.grid.fill")),
+        ScaleChannel::PointSize => "point_size",
+        ScaleChannel::LineWidth => "line_width",
+        ScaleChannel::PointAlpha | ScaleChannel::LineAlpha | ScaleChannel::FillAlpha => {
+            scale.channel().as_str()
+        }
+        _ => return None,
+    };
+    Some(match scale.component_index() {
+        Some(i) => format!("{owner}.{channel}.values.c{i}"),
+        None => format!("{owner}.{channel}.values"),
+    })
+}
+
 pub(crate) fn read_plot_v04(
     fields: &dyn TableLike,
     path: &str,
@@ -9355,6 +9377,7 @@ pub(crate) fn read_plot_v04(
         .get("line_width_label_format")
         .map(|it| NumericFormat::from_recipe_value(it).map(Arc::new))
         .transpose()?;
+    let mut layer_paths = std::collections::HashMap::new();
     let mut links = path_text::Links::default();
     let added_layers = fields
         .get("added_layers")
@@ -9363,6 +9386,9 @@ pub(crate) fn read_plot_v04(
                 .enumerate()
                 .map(|(idx, item)| {
                     let layer_path = format!("{path}.added_layers[{idx}]");
+                    if let Some(slot) = item.get("slot") {
+                        layer_paths.insert(usize::decode(slot, None)?, layer_path.clone());
+                    }
                     decode_added_layer(
                         &mut links,
                         item,
@@ -9486,6 +9512,27 @@ pub(crate) fn read_plot_v04(
                         .ok_or_else(|| invalid("scale target is missing"))?,
                 )?,
             ));
+        }
+    }
+    for (scale, relation, target) in &targets {
+        let owner = match scale.slot() {
+            LayerSlot::Primary => path,
+            LayerSlot::Added(slot) => match layer_paths.get(&slot) {
+                Some(layer) => layer.as_str(),
+                None => continue,
+            },
+        };
+        if let Some(role) = scale_binding_role(owner, scale) {
+            let samples = (scale.channel() == ScaleChannel::PointColor
+                && scale.component_index().is_none())
+            .then(|| format!("{owner}.input.samples.color"));
+            if let Some(req) = requirements
+                .bindings
+                .iter_mut()
+                .find(|r| r.role() == role || Some(r.role()) == samples.as_deref())
+            {
+                req.set_scale_target(target, *relation);
+            }
         }
     }
     let scale_groups = fields

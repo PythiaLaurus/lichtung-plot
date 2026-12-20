@@ -228,7 +228,7 @@ impl Measurements {
 }
 
 impl BindingRequirement {
-    /// Explicit source declaration on the owning axis. Bare values use this
+    /// Explicit source declaration on the owning axis or channel. Bare values use this
     /// representation; supplied metadata must agree with it.
     pub fn source_unit(&self) -> Option<&Unit> {
         self.reference.measurements.as_ref()?.source.as_ref()
@@ -239,7 +239,7 @@ impl BindingRequirement {
         self.reference.measurements.as_ref()?.target.as_ref()
     }
 
-    /// Relation selected for display on this role's owning axis.
+    /// Relation selected for display on this role's owning axis or channel.
     pub fn equivalency(&self) -> Option<Equivalency> {
         self.reference.measurements.as_ref()?.equivalency
     }
@@ -257,6 +257,14 @@ impl BindingRequirement {
             .measurements
             .as_ref()
             .map_or(&[], |m| &m.columns)
+    }
+
+    /// Record the authored policy for binding inspection. Replacement checks
+    /// still require the original physical quantity independently of display.
+    pub(crate) fn set_scale_target(&mut self, target: &UnitTarget, relation: Option<Equivalency>) {
+        let policy = Arc::make_mut(self.reference.measurements.get_or_insert_with(Arc::default));
+        policy.target = Some(target.clone());
+        policy.equivalency = relation;
     }
 
     pub(super) fn declare_scale_unit(&mut self, unit: &Unit) -> Result<()> {

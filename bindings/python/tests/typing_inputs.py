@@ -402,7 +402,7 @@ def measured_scales_contract(plot: Scatter, canvas: Canvas) -> None:
     assert_type(mass, NumericValues)
     assert_type(ColorChannel.numeric(mass).unit, Unit | None)
     assert_type(ColorDomain(Quantity(0., "kg"), Quantity(2000., "g")).unit, Unit | None)
-    plot.point_size(mass, SizeScale.area(2., 6., domain=(Quantity(1., "kg"), 2.)))
+    plot.point_size(mass, SizeScale.area(2., 6., domain=(Quantity(1., "kg"), Quantity(2., "kg"))))
     assert_type(plot.scale_target_unit(size, UnitTarget.automatic()), Scatter)
     assert_type(plot.get_scale_target_unit(size), UnitTarget | None)
     assert_type(plot.get_effective_scale_unit(size), Unit | None)
