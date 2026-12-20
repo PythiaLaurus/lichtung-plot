@@ -154,6 +154,47 @@ def test_reverse_slice_replays_explicit_stop_against_each_width(tmp_path):
         stride.build({"data": data})
 
 
+def test_recipe_wide_float_keys_do_not_alias_rounded_numeric_values():
+    import math
+    import numpy as np
+    import pandas as pd
+    import lichtung_plot as lp
+    from lichtung_plot.data import DataRole, UnavailableKey
+    from lichtung_plot.scales import Alpha
+
+    if np.finfo(np.longdouble).nmant <= np.finfo(np.float64).nmant:
+        pytest.skip("longdouble has no additional precision on this platform")
+    one = np.longdouble(1)
+    near = np.nextafter(one, np.longdouble(2))
+    assert one != near and float(one) == float(near)
+    frame = pd.DataFrame({"x": [0., 1.], 1.: [5., 6.], 2.: [7., 8.]})
+    plot = lp.line(frame, x="x", y=lp.cols[1., 2.]).line_alpha(
+        Alpha.columns([.25, .75], column_key=[1., 2.]))
+    recipe = plot.get_recipe()
+
+    def rebound(keys):
+        built = recipe.build({"data": frame, "line_alpha_key": keys, "line_alpha": [.25, .75]})
+        return list(built.get_line_alpha().get_keyed()[0].columns[0].values)
+
+    first, second = rebound([near, np.float32(2)])
+    assert isinstance(first, UnavailableKey) and second == 2.
+
+    # One binding serves both roles. Only its numeric consumer may round.
+    recipe.set_binding_source("line_alpha", binding="line_alpha_key")
+    built = recipe.build({"data": frame, "line_alpha_key": [one, near]})
+    keys, values = built.get_line_alpha().get_keyed()
+    first, second = keys.columns[0].values
+    assert isinstance(first, UnavailableKey) and isinstance(second, UnavailableKey)
+    assert first != second
+    assert values.values == (1., 1.)
+
+    numeric = lp.scatter(x=[0., 1.], y=[1., 2.]).get_recipe()
+    values = numeric.build({"x": [0., 1., 2., 3.],
+                            "y": [None, near, -np.longdouble(0), np.float32("nan")]}).data(DataRole.Y)
+    assert list(values)[:3] == [None, 1., 0.] and math.copysign(1., values[2]) == -1.
+    assert math.isnan(values[3]) and values.is_valid(3)
+
+
 def test_recipe_tuple_key_vectors_do_not_become_rectangles():
     import pandas as pd
     import lichtung_plot as lp

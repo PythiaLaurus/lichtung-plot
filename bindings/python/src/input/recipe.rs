@@ -1,7 +1,10 @@
 //! Adopt the core's actual selected recipe fields through the existing host
 //! container bridges. No Python table or series survives a successful build.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
 
 use lichtung_plot::{
     data::{RawKey, RawKeyValues},
@@ -301,16 +304,29 @@ fn plot_vector<'a>(value: &Bound<'_, PyAny>) -> PyResult<BindingObject<'a>> {
     lichtung_plot_polars::recipe_column(&column).map_err(crate::native_error)
 }
 
-fn scalar(value: &Bound<'_, PyAny>) -> PyResult<Option<RawKey>> {
+fn scalar(
+    value: &Bound<'_, PyAny>,
+    row: usize,
+    numbers: &mut BTreeMap<usize, f64>,
+) -> PyResult<Option<RawKey>> {
     if value.is_none() {
         return Ok(None);
     }
-    // Scientific floating values preserve present NaN and the sign of zero;
-    // the key matcher has a different contract for nonportable NaN keys.
-    if value.is_instance_of::<PyFloat>() || super::instance(value, "numpy", "floating")? {
+    // A single binding can supply both numeric and key roles. Only numeric
+    // consumption may use the binary64 approximation of a wider float.
+    if value.is_instance_of::<PyFloat>() {
         return Ok(Some(RawKey::Float(value.extract()?)));
     }
-    capture_key(value).map(Some)
+    let key = capture_key(value)?;
+    if matches!(key, RawKey::Unavailable(_)) && super::instance(value, "numpy", "floating")? {
+        let number: f64 = value.extract()?;
+        if number.is_nan() {
+            // Preserve present scientific NaNs as before.
+            return Ok(Some(RawKey::Float(number)));
+        }
+        numbers.insert(row, number);
+    }
+    Ok(Some(key))
 }
 
 fn host_keys<'a>(
@@ -318,6 +334,11 @@ fn host_keys<'a>(
     values: RawKeyValues,
     dtype: BindingColumnType,
 ) -> PyResult<BindingObject<'a>> {
+    let labels = host_labels(py, &values)?;
+    Ok(BindingObject::display_keys(values, dtype, labels))
+}
+
+fn host_labels(py: Python<'_>, values: &RawKeyValues) -> PyResult<Vec<(RawKey, String)>> {
     let mut seen = std::collections::HashSet::new();
     let mut labels = Vec::new();
     for (slot, key) in values.iter().enumerate() {
@@ -325,12 +346,12 @@ fn host_keys<'a>(
             if seen.insert(key) {
                 labels.push((
                     key.clone(),
-                    crate::values::data::key_display(py, &values, slot, key)?,
+                    crate::values::data::key_display(py, values, slot, key)?,
                 ));
             }
         }
     }
-    Ok(BindingObject::display_keys(values, dtype, labels))
+    Ok(labels)
 }
 
 fn raw_vector<'a>(name: &str, values: Vec<Bound<'_, PyAny>>) -> PyResult<BindingObject<'a>> {
@@ -341,17 +362,19 @@ fn raw_vector<'a>(name: &str, values: Vec<Bound<'_, PyAny>>) -> PyResult<Binding
             .map(BindingObject::text_values);
     }
     let py = values.first().map(Bound::py);
+    let mut numbers = BTreeMap::new();
     let values = values
         .into_iter()
-        .map(|value| scalar(&value))
+        .enumerate()
+        .map(|(row, value)| scalar(&value, row, &mut numbers))
         .collect::<PyResult<Vec<_>>>()?;
     let present = values.iter().flatten();
     let dtype = if present.clone().next().is_none() {
         BindingColumnType::Null
-    } else if present
-        .clone()
-        .all(|key| matches!(key, RawKey::Integer(_) | RawKey::Float(_)))
-    {
+    } else if values.iter().enumerate().all(|(row, key)| {
+        matches!(key, None | Some(RawKey::Integer(_) | RawKey::Float(_)))
+            || numbers.contains_key(&row)
+    }) {
         BindingColumnType::Numeric
     } else if present.clone().all(|key| matches!(key, RawKey::String(_))) {
         BindingColumnType::Category
@@ -361,10 +384,12 @@ fn raw_vector<'a>(name: &str, values: Vec<Bound<'_, PyAny>>) -> PyResult<Binding
         BindingColumnType::Keys
     };
     let values = RawKeyValues::nullable(name, values).map_err(crate::native_error)?;
-    if dtype == BindingColumnType::Keys {
-        return host_keys(py.expect("nonempty raw key input"), values, dtype);
-    }
-    Ok(BindingObject::typed_keys(values, dtype))
+    let labels = (dtype == BindingColumnType::Keys)
+        .then(|| host_labels(py.expect("nonempty raw key input"), &values))
+        .transpose()?;
+    Ok(BindingObject::projected_keys(
+        values, dtype, numbers, labels,
+    ))
 }
 
 fn sequence<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<BindingObject<'a>> {

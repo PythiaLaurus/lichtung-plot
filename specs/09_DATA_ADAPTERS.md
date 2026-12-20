@@ -1317,6 +1317,10 @@ positional selection, a tuple is one complete key, and an unresolved key
 cannot silently become another field. Portable keys preserve exact integer
 and temporal values and finite binary64 keys. A missing portable key is an
 explicit unresolved declaration rather than a guessed column.
+When a Python recipe vector supplies a NumPy floating scalar wider than
+binary64, numeric roles may use its binary64 projection. A finite scalar
+of that type retains an unavailable key identity, even when the projection
+equals an existing key.
 
 Wide and indexed Line/Scatter inputs, wide and column-category distribution
 inputs, rectangular Heatmap grids and ordered Matrix variables retain their
