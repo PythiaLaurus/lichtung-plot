@@ -50,6 +50,13 @@ fn rational_seconds_survive_replacement_freezing_and_checked_addition() -> Resul
     let frozen = Frames::from_outputs(frames.render()?);
     assert_eq!(frozen.frame(0)?.duration(), dt);
     assert_eq!(frozen.frame(1)?.duration().as_nanos()?, 5_000_000);
+    // A common denominator of 24e18 exceeds u64; the reduced sum fits.
+    let first = FrameDuration::from_ratio(1, 8_000_000_000_000_000_000)?;
+    let second = FrameDuration::from_ratio(1, 12_000_000_000_000_000_000)?;
+    assert_eq!(
+        first.checked_add(second),
+        Some(FrameDuration::from_ratio(1, 4_800_000_000_000_000_000)?)
+    );
     let mut large = Frames::from_figures([(&plot, FrameDuration::from_ratio(1, u64::MAX)?)])?;
     assert!(large.push(&plot, FrameDuration::from_ratio(1, 2)?).is_err());
     assert_eq!(large.len(), 1);

@@ -1789,7 +1789,7 @@ insertion. Each occurrence has a strictly positive `animation::FrameDuration`.
 Accept `std::time::Duration` directly, or construct exact seconds with
 `FrameDuration::from_ratio(n, d)`. Store a reduced `u128` numerator and
 `u64` denominator. Check each sum against `std::time::Duration::MAX` and
-reject overflow of the common `u64` denominator during addition.
+check that its denominator fits `u64` after reducing the sum to lowest terms.
 Collection, selection and replacement perform no rendering. `frame` takes a
 zero-based index or an exact local name through `output::ItemSelector`;
 `"1"` is a name. `replace` preserves the duration and name; `replace_frame`

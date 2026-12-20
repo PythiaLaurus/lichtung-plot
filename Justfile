@@ -120,7 +120,9 @@ test-unit-adapters:
 # Exercise native atomic output, font embedding and physical image metadata.
 test-output:
     cargo test --locked --offline -p lichtung-plot --lib --test output -- \
-        orchestrator::artifacts:: pdf::embed explicit_matte_reaches_ jp2_dpi_sets_
+        orchestrator::artifacts:: pdf::embed explicit_matte_reaches_ jp2_dpi_sets_ \
+        rational_seconds_survive_ rational_cadence_ decimal_seconds_keep_ video_recipe_keeps_ \
+        output::raster::timed::tests:: timed_avif_ offline_frames_keep_
 
 # Exercise canonical font discovery, selection and retained-face use contracts.
 test-font:

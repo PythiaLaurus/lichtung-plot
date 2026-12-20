@@ -107,7 +107,15 @@ impl FrameDuration {
         let d = self.denominator;
         let e = other.denominator;
         let factor = u64::try_from(gcd(d.into(), e.into())).ok()?;
-        let common = (d / factor).checked_mul(e)?;
+        let Some(common) = (d / factor).checked_mul(e) else {
+            // Cancellation in the sum can still leave a representable
+            // boundary even when its unreduced denominator exceeds u64.
+            use num_rational::BigRational;
+            use num_traits::ToPrimitive;
+            let rational = |t: Self| BigRational::new_raw(t.numerator.into(), t.denominator.into());
+            let sum = rational(self) + rational(other);
+            return Self::bounded(sum.numer().to_u128()?, sum.denom().to_u64()?);
+        };
         let a = self.numerator.checked_mul((e / factor).into())?;
         let b = other.numerator.checked_mul((d / factor).into())?;
         Self::bounded(a.checked_add(b)?, common)
