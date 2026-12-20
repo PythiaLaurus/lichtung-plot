@@ -125,6 +125,12 @@ points and intervals use separate source units. Finite `f32` magnitudes widen
 exactly to `f64`, including subnormals. This preserves the stored value; any
 rounding during construction has already occurred.
 
+The adapter keeps angles in radians, solid angles in steradians, and counts
+in number densities. It distinguishes torque from energy and activity from
+frequency. Quantities with the same native unit can share it: both electric
+displacement and charge per area use `C/m²`. For a custom base system,
+pass its magnitudes and declare the source unit explicitly.
+
 For example, `uom` stores information in bytes. A 12-bit payload occupies
 1.5 bytes in the snapshot. Convert the column to display bits:
 

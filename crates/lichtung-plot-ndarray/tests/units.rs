@@ -272,6 +272,8 @@ fn typed_si_storage_units_match_the_native_catalog() -> Result<(), Box<dyn std::
         Time, si::time::second, "s";
         Mass, si::mass::kilogram, "kg";
         ElectricCurrent, si::electric_current::ampere, "A";
+        ElectricChargeArealDensity, si::electric_charge_areal_density::coulomb_per_square_meter, "C/m^2";
+        ElectricDisplacementField, si::electric_displacement_field::coulomb_per_square_meter, "C/m^2";
         AmountOfSubstance, si::amount_of_substance::mole, "mol";
         LuminousIntensity, si::luminous_intensity::candela, "cd";
         ThermodynamicTemperature, si::thermodynamic_temperature::kelvin, "K";
