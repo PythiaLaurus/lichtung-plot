@@ -223,8 +223,13 @@ The color normalization determines the corresponding distances on the bar.
 A single heatmap’s vertical colorbar matches its cell array. The title, end
 labels and missing key have their own space. In `GradientLengths`, set
 `heatmap_fraction` to `0.75` for a centered three-quarter bar or to `None` for
-a compact bar. `thickness` takes a `RelativeSpacing` in label em (default 1);
-it does not resize ordinary legend keys.
+a compact bar. A short bar can grow to leave room for required tick labels.
+Shared and multi-section legends use compact sizing. `thickness` takes a
+`RelativeSpacing` in label em (default 1); it does not resize ordinary legend keys.
+
+With automatic sizing, each heatmap column has room for its own label. If you
+set a narrow width, choose fewer visible labels or rotate them so readers can
+still distinguish the columns.
 
 Multi-component `ComponentColorScale` (`table` for `[ny, nx, 3|4]` LUTs
 with `cells` or single-pass working-space `bilinear` sampling and

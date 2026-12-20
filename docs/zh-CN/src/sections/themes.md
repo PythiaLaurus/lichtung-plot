@@ -193,11 +193,14 @@ Scatter 上绘制离散色块，在各分箱边界标出数值，并可添加 `u
 
 单幅热力图的竖向色带默认与单元格阵列等高。标题、端点文字和缺失值键另留空间。
 `GradientLengths` 的 `heatmap_fraction` 设为 `0.75` 可将色带缩至矩阵高度的
-四分之三并居中，设为 `None` 使用紧凑长度。`thickness` 接受以标签字号为单位的
-`RelativeSpacing`，默认 1 em，独立于普通图例的符号宽度。
+四分之三并居中，设为 `None` 使用紧凑长度。若指定的比例太小，色带会加长以容纳
+必需的刻度标签。共享图例和多分区图例使用紧凑长度。`thickness` 接受以标签字号
+为单位的 `RelativeSpacing`，默认 1 em，独立于普通图例的符号宽度。
 
-多分量
-`ComponentColorScale`（`table` 消费 `[ny, nx, 3|4]` 查表，支持 `cells` 或
+自动确定尺寸时，热力图按各列自己的标签宽度留出空间。若需固定在较窄的版面，
+可以减少显示的标签或旋转标签，确保各列仍能区分。
+
+多分量 `ComponentColorScale`（`table` 消费 `[ny, nx, 3|4]` 查表，支持 `cells` 或
 无中间 RGB8 量化的单遍工作空间 `bilinear` 采样及方形／圆形径向钳制；`combine`
 按 `srgb_add`／`srgb_sub` 与精确浮点 alpha 乘积组合）驱动
 `ColorChannel::components`（在可移植配方中以内联表

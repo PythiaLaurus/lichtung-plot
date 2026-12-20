@@ -10,7 +10,6 @@
   marks, set `LegendTheme.colorbar_tick_direction` to `None`. Automatic
   continuous labels adapt to the available length; set positions or an
   exact count on `ContinuousColorScale` for a fixed set.
-
 - Set `recipe_version = "0.7.0"`, use the [0.7 schema](specs/recipe-0.7.0.schema.json)
   and run `lichtung-plot check figure.toml`. Review any units previously
   attached as text to a color channel or secondary axis. Use a scientific
@@ -92,6 +91,10 @@
 
 ### Changed
 
+- Automatic heatmap sizing accounts for each visible column label and
+  for rotated row labels. Fixed widths still require distinguishable labels.
+- Rotated legend titles use their projected width. Combined color keys
+  preserve uneven bin widths, including narrow intervals.
 - Forest and coefficient plots now use a dashed gray reference line
   (`#808080`). Explicit reference-line styles take precedence.
 - Publication, Nature, Science and CHI have updated typography and styling.
