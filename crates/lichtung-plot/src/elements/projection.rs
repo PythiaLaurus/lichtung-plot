@@ -318,6 +318,8 @@ impl CapturedPanelProjection {
 pub(crate) struct FrozenMeasurement {
     pub(crate) effective: crate::units::Unit,
     pub(crate) default: Option<crate::units::Unit>,
+    /// Only the relation explicitly enabled on this frozen axis applies.
+    pub(crate) equivalency: Option<crate::units::Equivalency>,
 }
 
 /// Captured per-axis scientific projection metadata for one frozen panel.
@@ -480,6 +482,7 @@ impl PanelProjectionMetadata {
                     FrozenMeasurement {
                         effective: unit.clone(),
                         default: spec.units.as_ref().and_then(|u| u.source.clone()),
+                        equivalency: spec.units.as_ref().and_then(|u| u.equivalency),
                     },
                 ));
             }

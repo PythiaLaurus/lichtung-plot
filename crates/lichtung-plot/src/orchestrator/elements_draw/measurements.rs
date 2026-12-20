@@ -35,6 +35,7 @@ pub(super) fn primary(
             units.source =
                 source.or_else(|| measurement.default.as_ref().filter(|_| inherit).cloned());
             units.target = Some(UnitTarget::Fixed(measurement.effective.clone()));
+            units.equivalency = measurement.equivalency;
         } else if source.is_some() {
             spec.units_mut().source = source;
         }
@@ -70,8 +71,11 @@ fn convert(values: &mut NumericValues, measurement: Option<&FrozenMeasurement>) 
         None => Ok(()),
         Some(m) => {
             *values = match values.get_unit().or(m.default.as_ref()) {
-                Some(source) => values.convert_measurements(source, &m.effective)?,
-                None => values.converted(&m.effective)?,
+                Some(source) => values.convert_in(source, &m.effective, m.equivalency)?,
+                None => match m.equivalency {
+                    Some(relation) => values.converted_with(&m.effective, relation)?,
+                    None => values.converted(&m.effective)?,
+                },
             };
             Ok(())
         }
