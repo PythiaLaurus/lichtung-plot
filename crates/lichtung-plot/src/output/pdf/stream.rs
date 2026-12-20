@@ -341,7 +341,7 @@ impl Stream {
                     }
                     if doc.fonts.is_some() && matches!(item, PublicationItem::GlyphRun { .. }) {
                         super::embed::collect_phrase(&mut phrase, item, &mut items)?;
-                        self.embedded_text(doc, &phrase, transform)?;
+                        self.embedded_text(doc, &phrase, transform, clip)?;
                     } else {
                         self.mark(doc, &item, transform, clip)?;
                     }
@@ -362,19 +362,50 @@ impl Stream {
         doc: &mut Document,
         phrase: &[PublicationItem<'_>],
         transform: Affine2D,
+        clip: Rect,
     ) -> Result<()> {
         let PublicationItem::GlyphRun { paint, .. } = phrase[0] else {
             unreachable!()
         };
         self.content.save_state();
         self.color(doc, paint, false)?;
-        doc.fonts.as_mut().expect("embedded").show(
-            self,
-            phrase,
-            transform,
-            doc.page_number,
-            &mut doc.next,
-        )?;
+        if let Some(origin) = super::embed::prefix_origin(&phrase[0]) {
+            // Use the first glyph's baseline origin as the local origin.
+            // This form inherits the active paint, opacity and clip. Its Do
+            // operator stays in the original marked-content sequence.
+            let [_, _, _, _, x, y] = origin.then(transform)?.coeffs();
+            let mut inner = Self::default();
+            doc.fonts.as_mut().expect("embedded").show(
+                &mut inner,
+                phrase,
+                transform.then(Affine2D::translate(-x, -y)?)?,
+                doc.page_number,
+                &mut doc.next,
+            )?;
+            let id = doc.id()?;
+            let bytes = inner.content.finish();
+            let mut form = doc.pdf.form_xobject(id, super::data(bytes.as_slice())?);
+            form.insert(Name(b"BBox")).array().items(numbers([
+                clip.left() - x,
+                clip.top() - y,
+                clip.left() + clip.width() - x,
+                clip.top() + clip.height() - y,
+            ])?);
+            inner.resources.write(form.resources());
+            form.finish();
+            self.content
+                .op("cm")
+                .operands(numbers([1., 0., 0., 1., x, y])?);
+            self.object(id);
+        } else {
+            doc.fonts.as_mut().expect("embedded").show(
+                self,
+                phrase,
+                transform,
+                doc.page_number,
+                &mut doc.next,
+            )?;
+        }
         self.content.restore_state();
         Ok(())
     }

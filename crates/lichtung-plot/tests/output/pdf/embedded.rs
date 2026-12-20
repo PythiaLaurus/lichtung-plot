@@ -296,12 +296,90 @@ fn rtl_label_keeps_the_sign_and_digits_in_one_selectable_value() -> Result<()> {
     for tagged in [false, true] {
         let pdf = out.encode(embedded().tagged(tagged))?;
         let body = String::from_utf8_lossy(&pdf);
-        assert_eq!(body.matches("/ActualText ").count(), 2);
+        assert_eq!(body.matches("/ActualText ").count(), 1);
+        assert!(body.contains("/ReversedChars BMC"));
         assert!(body
             .to_ascii_uppercase()
             .contains("/ACTUALTEXT <FEFF221200310032002E0035>"));
         assert_eq!(body.matches("] TJ\n").count(), 2);
         assert!(!body.contains("3 Tr"));
     }
+    Ok(())
+}
+
+#[test]
+fn terminal_rtl_embedding_keeps_the_ltr_prefix_and_word_boundaries() -> Result<()> {
+    if !has_dejavu()? {
+        return Ok(());
+    }
+    for input in ["ABC שלום 123", "x سلام 123", "V = 123 سلام"] {
+        let page = label(input, false)?;
+        for tagged in [false, true] {
+            let pdf = page.encode(embedded().tagged(tagged))?;
+            let body = String::from_utf8_lossy(&pdf);
+            assert_eq!(body.matches("/Subtype /Form").count(), 1, "{input}");
+            assert_eq!(body.matches(" Do\n").count(), 1);
+            assert_eq!(body.matches("/ReversedChars BMC").count(), 1);
+            assert!(!body.contains("/ActualText ") && !body.contains("3 Tr"));
+            assert_eq!(body.matches("/FontFile2 ").count(), 1);
+        }
+    }
+    for input in ["ضغط الصوت 20 µPa", "درجة الحرارة −12.5 °C"] {
+        let pdf = label(input, false)?.encode(embedded())?;
+        let body = String::from_utf8_lossy(&pdf);
+        assert_eq!(body.matches("/ReversedChars BMC").count(), 2, "{input}");
+        assert_eq!(
+            body.matches("/ActualText ").count(),
+            usize::from(input.contains('−'))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn arabic_reference_levels_preserve_micro_sign_and_reference_digits() -> Result<()> {
+    if !has_dejavu()? {
+        return Ok(());
+    }
+    let theme = Theme::publication()
+        .customize()
+        .font_stack(FontStack::new([FontFamily::named("DejaVu Sans")?])?)?
+        .build()?;
+    for reference in ["dB re 20 µPa", "dB re 1 µPa"] {
+        for input in [format!("سلام {reference}"), format!("{reference} سلام")] {
+            let out = Plot::drawing()
+                .size(640, 320)
+                .theme(theme.clone())
+                .add(Element::text(input.as_str()).at((320., 160.), Transform2D::figure_px())?)?
+                .render()?;
+            let bytes = out.encode(embedded())?;
+            let body = String::from_utf8_lossy(&bytes).to_ascii_uppercase();
+            for c in reference.chars() {
+                assert!(body.contains(&format!("> <{:04X}>", u32::from(c))), "{c}");
+            }
+            assert!(!body.contains("> <03BC>") && !body.contains("3 TR"));
+            assert!(!body.contains("/ACTUALTEXT "), "{input}");
+            if input.starts_with('س') {
+                assert!(body.contains("] TJ"));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn combining_clusters_retain_the_following_source_space_once() -> Result<()> {
+    if !has_dejavu()? {
+        return Ok(());
+    }
+    let bytes = label("x\u{301} q\u{323}\u{301} fi", false)?.encode(embedded())?;
+    let body = String::from_utf8_lossy(&bytes).to_ascii_uppercase();
+    for value in ["007803010020", "0071032303010020"] {
+        assert_eq!(
+            body.matches(&format!("/ACTUALTEXT <FEFF{value}>")).count(),
+            1
+        );
+    }
+    assert!(body.contains("> <0020>"));
     Ok(())
 }

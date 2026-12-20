@@ -112,6 +112,34 @@ fn adjacent(left: &PublicationItem<'_>, right: &PublicationItem<'_>) -> bool {
     std::ptr::eq(*source, *next) && span.end == range.start && paint == color
 }
 
+// A left-to-right prefix and a terminal right-to-left embedding can
+// have opposite paragraph directions when considered independently.
+// Keep the prefix in its own local text space. Do not split a word or
+// a longer sequence which returns to the base direction.
+pub(super) fn prefix_origin(item: &PublicationItem<'_>) -> Option<Affine2D> {
+    use unicode_bidi::BidiClass::{AL, L, R};
+    let PublicationItem::GlyphRun {
+        source,
+        span,
+        glyphs,
+        bidi_level: 0,
+        ..
+    } = item
+    else {
+        return None;
+    };
+    let prefix = source.get(span.clone())?;
+    let tail = source.get(span.end..)?;
+    if span.start != 0
+        || !prefix.ends_with(char::is_whitespace)
+        || !tail.starts_with(|c| matches!(unicode_bidi::bidi_class(c), R | AL))
+        || tail.chars().any(|c| unicode_bidi::bidi_class(c) == L)
+    {
+        return None;
+    }
+    Some(glyphs.first()?.transform)
+}
+
 pub(super) fn collect_phrase<'a>(
     phrase: &mut Vec<PublicationItem<'a>>,
     item: PublicationItem<'a>,
@@ -132,6 +160,23 @@ pub(super) fn collect_phrase<'a>(
 }
 
 impl Fonts {
+    fn used(
+        &mut self,
+        font: &PublicationFont,
+        face: &Face<'_>,
+        page: usize,
+        context: &str,
+    ) -> Result<&mut UsedFace> {
+        Ok(match self.0.entry(font.identity) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(UsedFace::new(
+                font,
+                face,
+                format!("page {page}: {context}"),
+            )?),
+        })
+    }
+
     pub(super) fn show(
         &mut self,
         stream: &mut Stream,
@@ -140,27 +185,32 @@ impl Fonts {
         page: usize,
         next: &mut i32,
     ) -> Result<()> {
-        let mut runs: Vec<PreparedRun<'_>> = Vec::new();
-        reserve_source(&mut runs, items.len())?;
-        let mut replacement = String::new();
-        for item in items {
-            let mut current = PreparedRun::new(item)?;
-            if items.len() > 1 {
-                replacement
-                    .try_reserve(current.run.span.len())
-                    .map_err(|e| Error::Render(format!("{}: {e}", current.context).into()))?;
-                for cluster in &current.clusters {
-                    replacement.push_str(&cluster.text);
-                }
-            }
-            if let Some(previous) = runs.last_mut() {
-                current.join_sign(previous)?;
-            }
-            runs.push(current);
-        }
+        let (runs, mut replacement, moved_sign) = PreparedRun::prepare(items)?;
         let separate = word::separate_value(&runs);
         if separate {
             replacement.clear();
+        } else if !moved_sign && word::can_position_together(&runs) {
+            // A single TJ retains the character bounds. A phrase-wide
+            // replacement can collapse selection onto just one glyph.
+            let first = &runs[0];
+            let face = parse(first.font).map_err(|e| e.with_prefix(&first.context))?;
+            let mut output = TextOutput {
+                used: self
+                    .used(first.font, &face, page, &first.context)
+                    .map_err(|e| e.with_prefix(&first.context))?,
+                face: &face,
+                stream,
+                transform,
+                next,
+                mark: false,
+            };
+            if first
+                .run
+                .show_positioned(&mut output, runs.iter().flat_map(|r| r.clusters.iter()))
+                .map_err(|e| e.with_prefix(&first.context))?
+            {
+                return Ok(());
+            }
         }
         // A reader can otherwise recompute visual order from the origins
         // and move a number ahead of its label. Mark the contiguous bidi
@@ -187,15 +237,7 @@ impl Fonts {
                     return Ok(());
                 }
                 let face = parse(font)?;
-                let key = font.identity;
-                let used = match self.0.entry(key) {
-                    Entry::Occupied(entry) => entry.into_mut(),
-                    Entry::Vacant(entry) => entry.insert(UsedFace::new(
-                        font,
-                        &face,
-                        format!("page {page}: {context}"),
-                    )?),
-                };
+                let used = self.used(font, &face, page, &context)?;
                 let mut output = TextOutput {
                     used,
                     face: &face,
@@ -226,6 +268,29 @@ struct PreparedRun<'a> {
 }
 
 impl<'a> PreparedRun<'a> {
+    fn prepare(items: &'a [PublicationItem<'a>]) -> Result<(Vec<Self>, String, bool)> {
+        let mut runs: Vec<Self> = Vec::new();
+        reserve_source(&mut runs, items.len())?;
+        let mut replacement = String::new();
+        let mut moved_sign = false;
+        for item in items {
+            let mut current = PreparedRun::new(item)?;
+            if items.len() > 1 {
+                replacement
+                    .try_reserve(current.run.span.len())
+                    .map_err(|e| Error::Render(format!("{}: {e}", current.context).into()))?;
+                for cluster in &current.clusters {
+                    replacement.push_str(&cluster.text);
+                }
+            }
+            if let Some(previous) = runs.last_mut() {
+                moved_sign |= current.join_sign(previous)?;
+            }
+            runs.push(current);
+        }
+        Ok((runs, replacement, moved_sign))
+    }
+
     fn new(item: &'a PublicationItem<'a>) -> Result<Self> {
         let PublicationItem::GlyphRun {
             font,
@@ -270,7 +335,7 @@ impl<'a> PreparedRun<'a> {
     // physically to its right. Keep that uninterrupted visual sequence
     // inside the replacement span, so readers do not infer a line break
     // between sign and digits. No origin or source mapping changes.
-    fn join_sign(&mut self, previous: &mut Self) -> Result<()> {
+    fn join_sign(&mut self, previous: &mut Self) -> Result<bool> {
         if previous.run.rtl
             && !self.run.rtl
             && previous.font.identity == self.font.identity
@@ -286,8 +351,9 @@ impl<'a> PreparedRun<'a> {
         {
             reserve_source(&mut self.clusters, 1)?;
             self.clusters.push(previous.clusters.pop().expect("sign"));
+            return Ok(true);
         }
-        Ok(())
+        Ok(false)
     }
 }
 
@@ -311,87 +377,119 @@ struct TextOutput<'a, 'b> {
 
 impl<'a> Run<'a> {
     fn show(&self, output: &mut TextOutput<'_, '_>, clusters: &[Cluster<'_>]) -> Result<()> {
+        // Glyph transforms take design units. PDF Tm instead receives
+        // em coordinates already scaled by Tf. Use a fresh Tm for every
+        // origin: the nominal /W widths do not encode shaping or placement.
+        let factor = f64::from(output.face.units_per_em()) / self.size;
+        let design = Affine2D::scale(factor, factor)?;
+        let mut active = None;
+        output.stream.content.begin_text();
+        for segment in clusters.chunk_by(|a, b| a.reverse == b.reverse) {
+            let reverse = segment[0].reverse;
+            if reverse && output.mark {
+                output
+                    .stream
+                    .content
+                    .begin_marked_content(Name(b"ReversedChars"));
+            }
+            // A zero-advance mark can make a following standalone space
+            // disappear during extraction. Include that actual space in the
+            // replacement, retaining its own glyph and Unicode mapping.
+            let keep_space = output.mark && !self.rtl;
+            for span in segment.chunk_by(|a, b| {
+                keep_space && a.glyphs.len() > 1 && b.glyphs.len() == 1 && b.text == " "
+            }) {
+                let multiple = output.mark && span[0].glyphs.len() > 1;
+                if multiple {
+                    let text = if let [first, space] = span {
+                        self.cluster_text(
+                            first.glyphs[0].cluster as usize..space.glyphs[0].cluster as usize + 1,
+                        )?
+                    } else {
+                        &span[0].text
+                    };
+                    output
+                        .stream
+                        .content
+                        .begin_marked_content_with_properties(Name(b"Span"))
+                        .properties()
+                        .actual_text(TextStr(text));
+                }
+                for cluster in span {
+                    self.show_cluster(output, cluster, design, &mut active)?;
+                }
+                if multiple {
+                    output.stream.content.end_marked_content();
+                }
+            }
+            if reverse && output.mark {
+                output.stream.content.end_marked_content();
+            }
+        }
+        output.stream.content.end_text();
+        Ok(())
+    }
+
+    fn show_cluster(
+        &self,
+        output: &mut TextOutput<'_, '_>,
+        cluster: &Cluster<'_>,
+        design: Affine2D,
+        active: &mut Option<Ref>,
+    ) -> Result<()> {
         let TextOutput {
             used,
             face,
             stream,
             transform,
             next,
-            mark,
+            ..
         } = output;
-        // Glyph transforms take design units. PDF Tm instead receives
-        // em coordinates already scaled by Tf. Use a fresh Tm for every
-        // origin: the nominal /W widths do not encode shaping or placement.
-        let factor = f64::from(face.units_per_em()) / self.size;
-        let design = Affine2D::scale(factor, factor)?;
-        let mut active = None;
-        stream.content.begin_text();
-        for segment in clusters.chunk_by(|a, b| a.reverse == b.reverse) {
-            let reverse = segment[0].reverse;
-            if reverse && *mark {
-                stream.content.begin_marked_content(Name(b"ReversedChars"));
+        let reverse = cluster.reverse;
+        let text = cluster.text.as_ref();
+        let direct = !self.assembly
+            && !reverse
+            && cluster.glyphs.len() > 1
+            && text.chars().count() == cluster.glyphs.len()
+            && text
+                .chars()
+                .zip(cluster.glyphs)
+                .all(|(c, g)| face.glyph_index(c) == Some(GlyphId(g.glyph_id)));
+        // For a proven scalar mapping keep the per-glyph fallback.
+        // Otherwise the cluster owns its slice once. Continuations
+        // have no independent ToUnicode entry, only real ink and /W.
+        let mut chars = text.char_indices();
+        for index in 0..cluster.glyphs.len() {
+            let glyph = &cluster.glyphs[if reverse {
+                cluster.glyphs.len() - 1 - index
+            } else {
+                index
+            }];
+            crate::operation::check()?;
+            let gid = glyph.glyph_id;
+            if gid == 0 || gid >= face.number_of_glyphs() {
+                return Err(Error::Render(
+                    format!("missing glyph {gid} at cluster {}", glyph.cluster).into(),
+                ));
             }
-            for cluster in segment {
-                let text = cluster.text.as_ref();
-                let multiple = *mark && cluster.glyphs.len() > 1;
-                if multiple {
-                    stream
-                        .content
-                        .begin_marked_content_with_properties(Name(b"Span"))
-                        .properties()
-                        .actual_text(TextStr(text));
-                }
-                let direct = !self.assembly
-                    && !reverse
-                    && cluster.glyphs.len() > 1
-                    && text.chars().count() == cluster.glyphs.len()
-                    && text
-                        .chars()
-                        .zip(cluster.glyphs)
-                        .all(|(c, g)| face.glyph_index(c) == Some(GlyphId(g.glyph_id)));
-                // For a proven scalar mapping keep the per-glyph fallback.
-                // Otherwise the cluster owns its slice once. Continuations
-                // have no independent ToUnicode entry, only real ink and /W.
-                let mut chars = text.char_indices();
-                for index in 0..cluster.glyphs.len() {
-                    let glyph = &cluster.glyphs[if reverse {
-                        cluster.glyphs.len() - 1 - index
-                    } else {
-                        index
-                    }];
-                    crate::operation::check()?;
-                    let gid = glyph.glyph_id;
-                    if gid == 0 || gid >= face.number_of_glyphs() {
-                        return Err(Error::Render(
-                            format!("missing glyph {gid} at cluster {}", glyph.cluster).into(),
-                        ));
-                    }
-                    let value = if direct {
-                        let (offset, c) = chars.next().expect("verified scalar assignment");
-                        &text[offset..offset + c.len_utf8()]
-                    } else if index == 0 {
-                        text
-                    } else {
-                        ""
-                    };
-                    let (id, code) = used.code(next, gid, value)?;
-                    if active != Some(id) {
-                        stream.use_font(id, self.size)?;
-                        active = Some(id);
-                    }
-                    let matrix = design.then(glyph.transform)?.then(*transform)?;
-                    stream.content.op("Tm").operands(numbers(matrix.coeffs())?);
-                    stream.content.show(Str(&code.to_be_bytes()));
-                }
-                if multiple {
-                    stream.content.end_marked_content();
-                }
+            let value = if direct {
+                let (offset, c) = chars.next().expect("verified scalar assignment");
+                &text[offset..offset + c.len_utf8()]
+            } else if index == 0 {
+                text
+            } else {
+                ""
+            };
+            let (id, code) = used.code(next, gid, value)?;
+            if *active != Some(id) {
+                stream.use_font(id, self.size)?;
+                *active = Some(id);
             }
-            if reverse && *mark {
-                stream.content.end_marked_content();
-            }
+            let matrix = design.then(glyph.transform)?.then(*transform)?;
+            stream.content.op("Tm").operands(numbers(matrix.coeffs())?);
+            stream.content.show(Str(&code.to_be_bytes()));
         }
-        stream.content.end_text();
+
         Ok(())
     }
 

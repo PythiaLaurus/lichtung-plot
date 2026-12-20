@@ -1630,12 +1630,28 @@ Use the actual UTF-8 shaping buffer, byte span, monotone clusters and
 resolved level of each selected run. Within one line and compatible
 paint scope, publish runs in logical order at their frozen positions.
 Readers apply bidi to visually ordered RTL letters, including those in
-a ligature. Keep signs, numbers, units and scripts in source order. Use
-`ReversedChars` for visual RTL segments and `ActualText` for a continuous
-mixed-direction sequence or a multi-glyph cluster. Keep a simple RTL
-label and its signed value in separate selectable spans. A horizontal
-word can use `TJ` adjustments derived from the frozen origins and the
-font widths. A substitution need not have a one-to-one character map.
+a ligature. Keep signs, numbers, units and scripts in source order.
+Mark independently drawn visual RTL words with `ReversedChars`. Use
+`ActualText` to give a multi-glyph cluster its text once. An LTR
+cluster's replacement may include its following source space to
+preserve the word boundary after combining marks. Keep RTL words
+separate from their boundary spaces and a following standalone value.
+Only a sign painted after its digits requires replacement in that
+value. A horizontal word can use `TJ` adjustments derived from the
+frozen origins and font widths. A separated LTR prefix before a final
+RTL embedding can use a Form XObject with a local baseline origin. Its
+invocation inherits the paint and clip and stays in reading order.
+
+For a mixed phrase, prefer a single positioned array when the text
+shares a font, size, baseline and encoding, each cluster has one glyph
+and no sign was moved. This preserves individual selection bounds.
+When a phrase needs `ActualText`, keep RTL letters in visual order
+within each word, and words, signed numbers and units in source order.
+A reader applying bidi can recover the logical spelling. Raw
+`ToUnicode` values follow glyph display operations; a consumer must
+honor replacement spans and direction when extracting text.
+
+A substitution need not have a one-to-one character map.
 A cluster without independently mapped components owns its text once.
 A complete OpenType MATH assembly retains every visible part and maps
 once to its original scalar, including when the selected display glyph
