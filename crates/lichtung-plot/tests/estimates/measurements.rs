@@ -228,12 +228,25 @@ fn stacks_require_additive_contributions() -> Result<()> {
     let groups = CategoryValues::new("group", ["a", "a", "a"])?;
     let series = CategoryValues::new("series", ["p", "p", "q"])?;
     let values = NumericValues::new("amount", [10., 20., -5.]);
-    for unit in ["K", "°C"] {
+    for unit in ["K", "°C", "dBm", "dB_SPL_20uPa"] {
         let stack =
             Plot::stacked_bar(groups.clone(), values.clone(), series.clone()).y_unit(unit)?;
         assert!(stack.stat_result().is_err());
         assert!(stack.render().is_err());
     }
+    // Independent powers add in linear coordinates. Two readings of
+    // 0 dBm amount to 2 mW.
+    let powers = NumericValues::new("power", [0., 0., 10.])
+        .unit("dBm")?
+        .converted("mW")?;
+    let linear = Plot::stacked_bar(groups.clone(), powers, series.clone()).stat_result()?;
+    let amounts = column(&linear, F::Estimate);
+    measured(amounts, "mW");
+    assert_eq!(amounts.get(0), Some(Some(2.)));
+    assert_eq!(
+        amounts.converted("dBm")?.get(0),
+        Some(Some(3.010_299_956_639_812))
+    );
     let stack = Plot::stacked_horizontal_bar(groups, values, series)
         .x_unit("Δ°C")?
         .x_target_unit("Δ°F")?

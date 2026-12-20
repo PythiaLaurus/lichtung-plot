@@ -10,6 +10,11 @@ impl PlotInput {
         source: &Unit,
         target: &Unit,
     ) -> Result<()> {
+        if source.log_kind().is_some() || target.log_kind().is_some() {
+            return Err(Error::Data(
+                "stacked bars require additive contributions; convert logarithmic inputs to the underlying linear quantity before summing".into(),
+            ));
+        }
         if source.kind() == crate::units::QuantityKind::Temperature {
             return Err(Error::Data(
                 "stacked bars cannot sum temperature points; use temperature differences".into(),

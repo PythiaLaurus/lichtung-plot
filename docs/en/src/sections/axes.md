@@ -111,6 +111,23 @@ transferred between media. A bare `SPL` needs a reference.
 | Volume | `US_cup` for 236.5882365 mL, `FDA_cup` for 240 mL on nutrition labels, `imperial_cup` for 284.130625 mL |
 | Pixel density | `254 ppi` equals `100 ppcm`. Converting pixels to physical length requires the pixel pitch. |
 
+#### Adding independent powers
+
+A reading of 0 dBm means 1 mW. For two independent sources, add the
+powers in milliwatts. The result is 2 mW, about 3.0103 dBm. Convert
+a column of levels to linear power before passing it to a stacked bar.
+
+```rust
+use lichtung_plot::units::Quantity;
+
+fn main() -> lichtung_plot::Result<()> {
+    let source = Quantity::new(0., "dBm")?.to("mW")?;
+    let total = Quantity::new(2. * source.value(), "mW")?.to("dBm")?;
+    assert!((total.value() - 3.0103).abs() < 0.0001);
+    Ok(())
+}
+```
+
 <a id="axis-reference"></a>
 ### Position and formatting choices
 

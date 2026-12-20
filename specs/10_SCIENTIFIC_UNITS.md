@@ -97,6 +97,12 @@ A logarithmic display scale and conversion into a logarithmic quantity are
 different operations. A level requires a positive reference and a defined
 power or amplitude convention.
 
+Stacked bars sum additive contributions. Convert readings of independent
+powers to a common linear unit before grouping or stacking them. A change
+of logarithmic reference can be affine while the readings remain levels:
+the zero point in dBm represents 1 mW. Temperature points also require a
+distinct, additive difference quantity for a stack.
+
 ## Sources, configuration and preparation
 
 A source declaration interprets otherwise bare inputs on its actual role.

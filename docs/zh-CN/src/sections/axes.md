@@ -100,6 +100,22 @@ plot.save_with("automatic.svg", "svg")
 | 容量 | `US_cup` 为 236.5882365 mL，营养标签的 `FDA_cup` 为 240 mL，`imperial_cup` 为 284.130625 mL |
 | 像素密度 | `254 ppi` 等于 `100 ppcm`。将像素数换成实际长度还需要像素间距。 |
 
+#### 相加独立信号源的功率
+
+0 dBm 表示 1 mW。两个独立信号源各为 0 dBm，把功率换到毫瓦后相加，
+得到 2 mW，约为 3.0103 dBm。画堆叠柱形图时，先把整列电平换成线性功率。
+
+```rust
+use lichtung_plot::units::Quantity;
+
+fn main() -> lichtung_plot::Result<()> {
+    let source = Quantity::new(0., "dBm")?.to("mW")?;
+    let total = Quantity::new(2. * source.value(), "mW")?.to("dBm")?;
+    assert!((total.value() - 3.0103).abs() < 0.0001);
+    Ok(())
+}
+```
+
 <a id="axis-reference"></a>
 ### 位置与格式选项
 
