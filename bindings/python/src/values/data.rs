@@ -17,6 +17,8 @@ use pyo3::{
 };
 
 pub(crate) mod access;
+mod cf_time;
+pub(crate) use cf_time::PyCfTimeReference;
 mod panel;
 pub(crate) mod source;
 
@@ -381,6 +383,13 @@ pub(crate) struct PyDuration {
     pub(crate) native: Duration,
 }
 
+fn exact_count(value: &Bound<'_, PyAny>) -> PyResult<i128> {
+    if !value.is_instance_of::<PyInt>() || value.is_instance_of::<PyBool>() {
+        return Err(PyTypeError::new_err("expected an exact integer count"));
+    }
+    value.extract()
+}
+
 #[pymethods]
 impl PyDuration {
     #[new]
@@ -405,6 +414,39 @@ impl PyDuration {
         Ok(Self {
             native: Duration::from_units(count.extract()?, unit).map_err(crate::native_error)?,
         })
+    }
+    #[staticmethod]
+    fn from_unit(value: &Bound<'_, PyAny>, unit: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: Duration::from_unit(exact_count(value)?, super::units::extract_unit(unit)?)
+                .map_err(crate::native_error)?,
+        })
+    }
+    #[staticmethod]
+    fn from_ratio(
+        numerator: &Bound<'_, PyAny>,
+        denominator: &Bound<'_, PyAny>,
+        unit: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            native: Duration::from_ratio(
+                exact_count(numerator)?,
+                exact_count(denominator)?,
+                super::units::extract_unit(unit)?,
+            )
+            .map_err(crate::native_error)?,
+        })
+    }
+    fn whole_units(&self, unit: &Bound<'_, PyAny>) -> PyResult<i128> {
+        self.native
+            .whole_units(super::units::extract_unit(unit)?)
+            .map_err(crate::native_error)
+    }
+    fn to_quantity(&self, unit: &Bound<'_, PyAny>) -> PyResult<super::units::PyQuantity> {
+        self.native
+            .to_quantity(super::units::extract_unit(unit)?)
+            .map(super::units::PyQuantity)
+            .map_err(crate::native_error)
     }
     #[getter]
     fn nanoseconds(&self) -> i128 {
@@ -1354,6 +1396,21 @@ column_value!(
         })
     },
     #[staticmethod]
+    #[pyo3(signature = (name, offsets, units, *, calendar=None, time_scale=None))]
+    fn from_cf(
+        name: String,
+        offsets: &Bound<'_, PyAny>,
+        units: &Bound<'_, PyAny>,
+        calendar: Option<&str>,
+        time_scale: Option<&str>,
+    ) -> PyResult<Self> {
+        cf_time::column(name, offsets, units, calendar, time_scale).map(|native| Self { native })
+    },
+    #[getter]
+    fn cf_reference(&self) -> Option<PyCfTimeReference> {
+        self.native.cf_reference().cloned().map(PyCfTimeReference)
+    },
+    #[staticmethod]
     #[pyo3(signature = (name, seconds, nanos=None))]
     fn unix(
         name: String,
@@ -1960,6 +2017,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyIntervalKey>()?;
     module.add_class::<PyUnavailableKey>()?;
     module.add_class::<PyDateValues>()?;
+    module.add_class::<PyCfTimeReference>()?;
     module.add_class::<PyTimeValues>()?;
     module.add_class::<PyDurationValues>()?;
     module.add_class::<PyArrayValueType>()?;

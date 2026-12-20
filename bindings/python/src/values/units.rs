@@ -352,6 +352,12 @@ impl PyQuantity {
     fn unit(&self) -> PyUnit {
         self.0.unit().into()
     }
+    fn to_duration(&self) -> PyResult<super::data::PyDuration> {
+        self.0
+            .to_duration()
+            .map(|native| super::data::PyDuration { native })
+            .map_err(native_error)
+    }
     #[pyo3(signature=(target,*,equivalency=None))]
     fn to(&self, target: &Bound<'_, PyAny>, equivalency: Option<&PyEquivalency>) -> PyResult<Self> {
         let target = extract_unit(target)?;

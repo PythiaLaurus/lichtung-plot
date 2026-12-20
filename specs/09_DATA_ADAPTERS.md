@@ -330,7 +330,11 @@ units. `Quantity::to_duration` uses the exact represented binary64 input.
 Rounding to nanoseconds happens once, to nearest with ties to even. A
 nonzero interval rounding to zero, overflow, calendar units and incompatible
 quantity kinds fail. `whole_units` requires an integral result; `to_quantity`
-rounds only the final value. An elapsed day is 86,400 seconds.
+rounds only the final value. All directions require a linear time unit
+with a rational scale and zero origin. Convert logarithmic levels explicitly
+to linear units first, even when their reference is a duration. An elapsed
+day is 86,400 seconds. The fixed Julian year (`yr`, `julian_year`) is
+31,557,600 seconds. Calendar `month` and ambiguous `year` fail.
 
 `data::CfTimeReference` admits a fixed-day subset of CF 1.12 §4.4.
 `TimeValues::from_cf` decodes nullable integer or binary64 offsets with
@@ -346,17 +350,30 @@ does not affect these instants.
   optional fixed offset (`Z`, `UTC`, `±h`, `±hh`, `±hmm`, `±hhmm` or
   `±h:mm`/`±hh:mm`). At most nine fractional digits are accepted.
   An omitted clock or zone means midnight or zero offset respectively.
+  Whitespace between fields may include runs of Unicode whitespace. Preserve
+  `units` verbatim through replay; storage depends on the actual input size.
 - `standard` (default) and `gregorian` admit epochs and results from
   1582-10-15 in both the reference zone and UTC. `proleptic_gregorian`
-  admits earlier Gregorian dates. Other calendars fail.
+  admits earlier Gregorian dates. Other calendars fail at the instant boundary.
+  A producer can retain raw offsets, units, calendar and scale as source
+  metadata for `360_day`, `365_day`/`noleap`, `366_day`/`all_leap`, `julian`
+  or `none`. Custom calendars also need their month lengths and leap rules.
+  These remain calendar coordinates outside `CfTimeReference` and `TimeValues`;
+  no Unix epoch or Gregorian `Date` is inferred for them.
 - Absent time-scale metadata uses Unix civil coordinates. This convention
   makes no assertion about leap seconds in the producer's observations.
   Explicit `unix`, `posix` and `leap_seconds: none` use fixed seconds.
-  Other explicit scales or leap-second policies and second 60 fail.
+  `Z` and `UTC` in the zone position denote a zero offset only.
+  Explicit UTC/TAI scales, other leap-second policies and second 60 fail.
+  Conversion requires a known source scale and epoch, an authoritative
+  UTC–TAI offset history covering the epoch and observations (including
+  leap transitions), and a policy for instants unrepresentable on the Unix
+  timeline. Never extrapolate a current offset or guess future leap seconds.
 - `decode_integer` and `encode_integer` keep integral offsets exact.
-  `decode` and `decode_ratio` round the interval to native nanoseconds
-  before adding the exact epoch. `encode` subtracts exact instants before
-  rounding to binary64. Use integer encoding to retain large exact counts.
+  `decode` and `decode_ratio` round the final instant once to the nearest
+  Unix nanosecond, ties to even. A nonzero offset rounding back to the epoch
+  fails. `encode` subtracts exact instants before rounding to binary64.
+  Use integer encoding to retain large exact counts.
 
 Full recipes record the observed reference under `<role>_cf_time` for
 an instant input (including `values_cf_time` for a standalone axis) or

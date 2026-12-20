@@ -12,7 +12,9 @@ static NANOS: LazyLock<Unit> =
 impl Unit {
     fn duration_scale(&self) -> Result<BigRational> {
         let form = &self.0.form;
-        if !self.is_compatible(&NANOS) || !form.offset.is_zero() {
+        // A logarithmic level can share the dimension and kind of its
+        // reference. Its numeric readings are never linear elapsed counts.
+        if self.log_kind().is_some() || !self.is_compatible(&NANOS) || !form.offset.is_zero() {
             return Err(error(format!(
                 "expected a fixed elapsed time unit, got {:?}",
                 self.expression()
@@ -31,25 +33,26 @@ impl Unit {
     }
 }
 
-// At a half tick choose the even nanosecond. A nonzero interval must
-// never silently become a zero step.
-fn duration(nanos: &BigRational) -> Result<Duration> {
-    let mut whole = nanos.to_integer();
-    let remainder = nanos.numer() % nanos.denom();
-    let twice = remainder.abs() << 1_usize;
-    if twice > *nanos.denom() || (twice == *nanos.denom() && whole.bit(0)) {
-        whole += remainder.signum();
-    }
-    if whole.is_zero() && !nanos.is_zero() {
-        return Err(error("nonzero duration rounds to zero nanoseconds"));
-    }
-    whole
-        .to_i128()
-        .map(Duration::from_nanos)
-        .ok_or_else(|| error("elapsed duration exceeds exact nanosecond range"))
-}
-
 impl Duration {
+    // At a half tick the final coordinate (origin + elapsed) must be even.
+    // A nonzero interval must never silently become a zero step.
+    pub(crate) fn rounded_offset(nanos: &BigRational, origin: i128) -> Result<Self> {
+        let mut whole = nanos.to_integer();
+        let remainder = nanos.numer() % nanos.denom();
+        let twice = remainder.abs() << 1_usize;
+        if twice > *nanos.denom() || (twice == *nanos.denom() && whole.bit(0) != (origin & 1 != 0))
+        {
+            whole += remainder.signum();
+        }
+        if whole.is_zero() && !nanos.is_zero() {
+            return Err(error("nonzero duration rounds to zero nanoseconds"));
+        }
+        whole
+            .to_i128()
+            .map(Duration::from_nanos)
+            .ok_or_else(|| error("elapsed duration exceeds exact nanosecond range"))
+    }
+
     /// Convert an integral measurement without passing through binary64.
     /// Fractional nanoseconds round once to nearest, ties to even. A nonzero
     /// interval rounding to zero or a result outside the signed range fails.
@@ -64,7 +67,7 @@ impl Duration {
             return Err(error("duration denominator cannot be zero"));
         }
         let ratio = BigRational::new(numerator.into(), denominator.into());
-        duration(&(ratio * unit.into_unit()?.duration_scale()?))
+        Self::rounded_offset(&(ratio * unit.into_unit()?.duration_scale()?), 0)
     }
 
     /// Return the exact integer count, rejecting fractional or out-of-range counts.
@@ -85,6 +88,7 @@ impl Duration {
     /// Only the final quantity is rounded to binary64.
     pub fn to_quantity(self, unit: impl IntoUnit) -> Result<Quantity> {
         let unit = unit.into_unit()?;
+        unit.duration_scale()?;
         let value = NANOS
             .converter_to(&unit)?
             .convert_integer(&ExactInteger::from(self.nanoseconds()))?;
@@ -97,7 +101,7 @@ impl Quantity {
     /// (ties to even). The original binary64 value enters as an exact fraction.
     pub fn to_duration(&self) -> Result<Duration> {
         let ratio = BigRational::from_float(self.value()).expect("finite quantity");
-        duration(&(ratio * self.unit().duration_scale()?))
+        Duration::rounded_offset(&(ratio * self.unit().duration_scale()?), 0)
     }
 }
 
@@ -105,6 +109,44 @@ impl Quantity {
 mod tests {
     use super::*;
     use crate::units::{Equivalency, UnitRegistry};
+
+    #[test]
+    fn elapsed_counts_reject_logarithmic_seconds_in_both_directions() -> Result<()> {
+        let level = Unit::log_level(
+            "dB",
+            Quantity::new(1., "s")?,
+            crate::units::LogKind::Amplitude,
+        )?;
+        let second = Duration::from_secs(1);
+        assert!(level.is_compatible(&NANOS));
+        assert!(Duration::from_unit(1, &level).is_err());
+        assert!(Duration::from_ratio(1, 2, &level).is_err());
+        assert!(second.whole_units(&level).is_err());
+        assert!(second.to_quantity(&level).is_err());
+        assert!(Quantity::new(0., &level)?.to_duration().is_err());
+        assert_eq!(Quantity::new(0., &level)?.to("s")?.to_duration()?, second);
+        Ok(())
+    }
+
+    #[test]
+    fn fixed_years_and_calendar_units_are_distinct() -> Result<()> {
+        let month = Unit::parse("month")?;
+        let day = Duration::from_secs(86_400);
+        assert!(Duration::from_unit(1, &month).is_err());
+        assert!(Duration::from_ratio(1, 2, &month).is_err());
+        assert!(day.whole_units(&month).is_err());
+        assert!(day.to_quantity(&month).is_err());
+        assert!(Quantity::new(1., &month)?.to_duration().is_err());
+        assert!(Unit::parse("year").is_err());
+        for name in ["yr", "julian_year"] {
+            let year = Duration::from_unit(1, name)?;
+            assert_eq!(year.whole_units("s")?, 31_557_600);
+            assert_eq!(year.whole_units(name)?, 1);
+            assert_eq!(year.to_quantity(name)?.to_duration()?, year);
+            assert_eq!(year, Duration::from_ratio(1461, 4, "day")?);
+        }
+        Ok(())
+    }
 
     #[test]
     fn exact_elapsed_counts_and_the_final_binary_rounding() -> Result<()> {

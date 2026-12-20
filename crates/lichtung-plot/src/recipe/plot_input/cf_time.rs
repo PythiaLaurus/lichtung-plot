@@ -21,10 +21,7 @@ impl Codec for CfTimeReference {
     fn schema(_: &mut Schema) -> serde_json::Value {
         schema::object(
             [
-                (
-                    "units",
-                    serde_json::json!({"type":"string","maxLength":512}),
-                ),
+                ("units", schema::primitive("string")),
                 (
                     "calendar",
                     schema::choices(&["standard", "gregorian", "proleptic_gregorian"]),

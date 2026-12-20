@@ -1538,3 +1538,30 @@ def logarithmic_measurement_contract() -> None:
     assert_type(converter.convert_bin_density((-1., 1.), 0.1), float)
     Unit.log_ratio("dB", "voltage")  # type: ignore[arg-type]
     Unit.log_level("SPL", 20., "rms_sound_pressure")  # type: ignore[arg-type]
+
+
+def elapsed_time_contract(plot: Line, info: DataRoleInfo) -> None:
+    from lichtung_plot.data import CfTimeReference
+    from lichtung_plot.units import Quantity, Unit
+
+    elapsed = Duration.from_unit(1, Unit("ms"))
+    assert_type(elapsed, Duration)
+    assert_type(Duration.from_ratio(1, 3, "s"), Duration)
+    assert_type(elapsed.whole_units("ns"), int)
+    assert_type(elapsed.to_quantity(Unit("s")), Quantity)
+    assert_type(Quantity(1, "ms").to_duration(), Duration)
+    ref = CfTimeReference("ns since 2000-01-01", calendar="gregorian")
+    assert_type(ref.unit, Unit)
+    assert_type(ref.epoch, Timestamp)
+    assert_type(ref.encode_integer(ref.decode_integer(2**63)), int)
+    assert_type(ref.encode(ref.decode_ratio(3, 2)), float)
+    times = TimeValues.from_cf("clock", [0, 1.5, None], ref)
+    assert_type(times.cf_reference, CfTimeReference | None)
+    assert_type(TimeValues.from_cf("t", [1], units=ref.units, time_scale="unix"), TimeValues)
+    assert_type(info.cf_reference, CfTimeReference | None)
+    assert_type(info.domains[0].components[0].cf_reference, CfTimeReference | None)
+    requirement = plot.get_recipe().bindings()[0].requirements[0]
+    assert_type(requirement.cf_reference, CfTimeReference | None)
+    Duration.from_unit(0.5, "ms")  # type: ignore[arg-type]
+    Duration.from_ratio(1, 0.5, "ms")  # type: ignore[arg-type]
+    TimeValues.from_cf("clock", [1], ref, calendar="julian")  # type: ignore[call-overload]
