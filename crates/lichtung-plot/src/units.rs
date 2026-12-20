@@ -41,7 +41,7 @@ mod tests;
 
 use crate::{Error, Result};
 use algebra::Form;
-use num_traits::One;
+use num_traits::{One, Zero};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -219,19 +219,24 @@ impl Unit {
     }
     /// A source declaration may resolve an unknown temperature role.
     /// Changing scale, origin or an already known role requires conversion.
-    pub(crate) fn accepts_declaration(&self, declared: &Self) -> Result<bool> {
-        if self.kind() == QuantityKind::TemperatureUnspecified
-            && matches!(
-                declared.kind(),
-                QuantityKind::Temperature | QuantityKind::TemperatureDifference
-            )
-        {
-            return Ok(self
-                .clone()
-                .with_kind(declared.kind())?
-                .same_representation(declared));
-        }
-        Ok(self.same_representation(declared))
+    pub(crate) fn accepts_declaration(&self, declared: &Self) -> bool {
+        self.same_representation(declared) || self.completes_temperature_with(declared)
+    }
+
+    pub(crate) fn completes_temperature_with(&self, declared: &Self) -> bool {
+        // A difference retains the original degree size and drops the
+        // point origin. Compare the forms directly, without reparsing units.
+        self.kind() == QuantityKind::TemperatureUnspecified
+            && self.0.log.is_none()
+            && declared.0.log.is_none()
+            && self.0.declaration.same_scope(&declared.0.declaration)
+            && self.dimension() == declared.dimension()
+            && self.0.form.scale == declared.0.form.scale
+            && match declared.kind() {
+                QuantityKind::Temperature => self.0.form.offset == declared.0.form.offset,
+                QuantityKind::TemperatureDifference => declared.0.form.offset.is_zero(),
+                _ => false,
+            }
     }
 
     /// Encode the resolved units, refusing a lossy exchange code.

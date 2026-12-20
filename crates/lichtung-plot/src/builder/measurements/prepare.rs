@@ -111,7 +111,7 @@ impl PlotDescription {
         self.visit_axis_inputs(side, key, host, false, |_, source, column| {
             if let Some(variables) = column.variable_units() {
                 for field in variables.columns() {
-                    visit(field.get_unit().or(source), field)?;
+                    visit(field.declared_source(source), field)?;
                 }
                 Ok(())
             } else {
@@ -582,7 +582,7 @@ impl PlotDescription {
                     if let Some(fields) = column.variable_units() {
                         let mut ranges =
                             crate::data::source::collect_source(fields.columns().map(|field| {
-                                let from = field.get_unit().or(unit).ok_or_else(|| {
+                                let from = field.declared_source(unit).ok_or_else(|| {
                                     Error::Data("automatic target requires measured fields".into())
                                 })?;
                                 Ok((from, f64::INFINITY, f64::NEG_INFINITY))
@@ -964,7 +964,11 @@ fn convert(
     target: &Unit,
     relation: Option<Equivalency>,
 ) -> Result<()> {
-    *value = value.convert_in(value.get_unit().unwrap_or(source), target, relation)?;
+    *value = value.convert_in(
+        value.declared_source(Some(source)).unwrap_or(source),
+        target,
+        relation,
+    )?;
     Ok(())
 }
 

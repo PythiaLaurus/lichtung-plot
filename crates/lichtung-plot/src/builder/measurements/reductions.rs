@@ -67,8 +67,7 @@ impl PlotDescription {
                 for field in values.variable_units().expect("mixed columns").columns() {
                     crate::operation::check()?;
                     field
-                        .get_unit()
-                        .or(source)
+                        .declared_source(source)
                         .ok_or_else(missing_source)?
                         .converter_to(unit)?;
                 }
@@ -165,7 +164,7 @@ fn analysis_unit(column: &NumericValues, fallback: Option<&Unit>) -> Result<Unit
     let mut family = None;
     for field in fields.columns() {
         crate::operation::check()?;
-        let unit = field.get_unit().or(fallback).ok_or_else(ambiguous)?;
+        let unit = field.declared_source(fallback).ok_or_else(ambiguous)?;
         let initial = *first.get_or_insert(unit);
         if !unit.same_representation(initial) {
             let base = family.get_or_insert(initial.family_reference().ok_or_else(ambiguous)?);

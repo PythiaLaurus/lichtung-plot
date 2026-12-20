@@ -824,7 +824,7 @@ impl<'a> RoleInventory<'a> {
             );
             return;
         }
-        let original = if values.get_unit().is_some() {
+        let original = if values.get_unit().is_some() && !values.unspecified_temperature() {
             values.clone()
         } else if let Some(unit) = self
             .description

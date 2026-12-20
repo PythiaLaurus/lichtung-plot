@@ -104,7 +104,7 @@ impl ArrowMeasurement {
         }
         let cf = cf_measurement(units, field("units_metadata")?)?;
         if let Some(unit) = native {
-            if !cf.accepts_declaration(&unit)? {
+            if !cf.accepts_declaration(&unit) {
                 return Err(invalid("conflicting physical units"));
             }
             return Ok(Self::Measurement(unit));

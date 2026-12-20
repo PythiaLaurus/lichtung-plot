@@ -166,7 +166,7 @@ impl Measurements {
             if let Some(actual) = actual {
                 if self.auxiliary {
                     actual.converter_to(source)?;
-                } else if !actual.same_representation(source) {
+                } else if !actual.accepts_declaration(source) {
                     return Err(invalid(format!(
                         "declared source unit {} conflicts with column unit {}",
                         source.expression(),

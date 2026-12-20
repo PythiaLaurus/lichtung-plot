@@ -74,7 +74,7 @@ impl VariableValues {
     ) -> Self {
         let mut original = self.clone();
         for (i, variable) in self.variables().iter().enumerate() {
-            if variable.get_unit().is_none() {
+            if variable.get_unit().is_none() || variable.values.unspecified_temperature() {
                 if let Some(unit) = source(variable) {
                     Arc::make_mut(&mut original.catalog).variables[i].values =
                         variable.values.with_default_unit(unit);

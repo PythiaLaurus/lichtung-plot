@@ -4,7 +4,7 @@ use super::{Plot, PlotDescription, PlotInput};
 use crate::{
     elements::overlay::{plot_axis_domain_kinds, AxisDomainKind},
     layout::AuthoredAxisSpec,
-    units::{Equivalency, IntoUnit, IntoUnitTarget, Unit, UnitTarget},
+    units::{Equivalency, IntoUnit, IntoUnitTarget, QuantityKind, Unit, UnitTarget},
     Error, NumericValues, Result,
 };
 
@@ -43,6 +43,38 @@ pub(crate) struct AxisUnits {
     pub(crate) effective: Option<Unit>,
     /// Keep original field values for fit diagnostics on a normalized working copy.
     pub(crate) original_samples: Option<std::sync::Arc<NumericValues>>,
+}
+
+impl AxisUnits {
+    // Coordinates captured before the role was supplied still carry the
+    // original CF scale. Never complete them from a display target.
+    fn complete_temperature(&mut self) {
+        let Some(source) = &self.source else {
+            return;
+        };
+        if !matches!(
+            source.kind(),
+            QuantityKind::Temperature | QuantityKind::TemperatureDifference
+        ) {
+            return;
+        }
+        for slot in self
+            .window
+            .iter_mut()
+            .chain([
+                &mut self.ticks,
+                &mut self.minor_ticks,
+                &mut self.breaks,
+                &mut self.generation,
+                &mut self.analysis,
+            ])
+            .flatten()
+        {
+            if slot.completes_temperature_with(source) {
+                *slot = source.clone();
+            }
+        }
+    }
 }
 
 impl AuthoredAxisSpec {
@@ -261,6 +293,7 @@ impl PlotDescription {
         let units = spec.units_mut();
         let had_declaration = units.source.is_some();
         edit(units);
+        units.complete_temperature();
         // Clearing a bare column's declaration also clears the calculation
         // coordinate captured from it. A measured replacement keeps its own
         // identity and its recipe's estimator, even after a redundant clear.
@@ -284,7 +317,7 @@ impl PlotDescription {
         ) {
             if matches!(self.input_ref(), PlotInput::Waterfall { .. }) {
                 column.converter_to(&declared.difference()?)?;
-            } else if !declared.same_representation(column) {
+            } else if !column.accepts_declaration(declared) {
                 return Err(Error::Data(format!("{axis} source unit {} conflicts with column {}; use {axis}_target_unit to convert", declared.expression(), column.expression()).into()));
             }
         }
@@ -309,7 +342,7 @@ impl PlotDescription {
                 for field in column.columns() {
                     if field
                         .get_unit()
-                        .is_some_and(|unit| !declared.same_representation(unit))
+                        .is_some_and(|unit| !unit.accepts_declaration(declared))
                     {
                         return Err(Error::Data(format!("{axis} source conflicts with column {}; use a common target instead", field.name()).into()));
                     }
@@ -331,11 +364,12 @@ impl PlotDescription {
 macro_rules! measure_axis {
     ($side:literal, $unit:ident, $target:ident, $with:ident, $relation:ident, $get:ident, $get_target:ident, $declaration:ident, $clear:ident, $clear_target:ident, $window:ident) => {
         /// Declare the source unit of bare measurements on this axis.
-        /// A column with its own unit must already use the same representation.
+        /// An existing unit must match. For a CF temperature of unknown role,
+        /// specify a point or difference on the original scale.
         pub fn $unit(mut self, unit: impl IntoUnit) -> Result<Self> {
             let unit = unit.into_unit()?;
             if self.description.payload.axes[$side].units.as_ref()
-                .and_then(|u|u.source.as_ref()).is_some_and(|old|!old.same_representation(&unit)) {
+                .and_then(|u|u.source.as_ref()).is_some_and(|old| !old.accepts_declaration(&unit)) {
                 return Err(Error::Data("cannot change the source unit of an existing measurement; set a target unit or clear the explicit declaration first".into()));
             }
             self.description

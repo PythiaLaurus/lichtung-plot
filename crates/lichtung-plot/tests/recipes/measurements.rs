@@ -597,3 +597,34 @@ fn replacement_preserves_the_estimator_coordinate_and_original_columns() -> Resu
     assert_eq!(values.get(0), Some(Some(10.)));
     Ok(())
 }
+
+#[test]
+fn cf_temperature_role_is_supplied_by_the_source_and_never_by_the_target() -> Result<()> {
+    use lichtung_plot::units::QuantityKind;
+    let unknown = Unit::parse("degC")?.with_kind(QuantityKind::TemperatureUnspecified)?;
+    let x = N::new("time", [0., 1.]);
+    let readings = N::new("sample", [10., 20.]).unit(&unknown)?;
+    let original = Plot::line(x.clone(), readings.clone()).y_limits(0., 25.);
+    assert!(original.clone().y_target_unit("K").is_err());
+    assert!(original.clone().y_unit("K").is_err());
+    for (source, target, expected) in [("°C", "K", 293.15), ("Δ°C", "Δ°F", 36.)] {
+        let plot = original.clone().y_unit(source)?.y_target_unit(target)?;
+        plot.render()?;
+        let recipe = round_trip(&plot.get_recipe()?)?;
+        let restored = recipe.build_with([("x", &x), ("y", &readings)])?;
+        let RecipeFigure::Line(rebound) = restored else {
+            panic!("line")
+        };
+        rebound.render()?;
+        let values = rebound.data(DataRole::Y)?.numeric()?;
+        assert_eq!(values.converted(target)?.get(1), Some(Some(expected)));
+        let wrong =
+            N::new("sample", [10., 20.]).unit(if source == "°C" { "Δ°C" } else { "°C" })?;
+        assert!(recipe.build_with([("x", &x), ("y", &wrong)]).is_err());
+    }
+    assert_eq!(
+        original.data(DataRole::Y)?.numeric()?.get_unit(),
+        Some(&unknown)
+    );
+    Ok(())
+}

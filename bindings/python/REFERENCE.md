@@ -611,8 +611,11 @@ floating-point plotting vector would round them.
 CF temperatures without a known point or difference role have
 `unit.kind == "temperature_unspecified"`. Confirm the role with the data
 provider before assigning `temperature` or `temperature_difference` via
-`unit.with_kind(...)`. For example, 20 °C as a reading is 293.15 K,
-while a difference of 20 °C is a difference of 20 K.
+`unit.with_kind(...)`. On a Celsius column use
+`plot.y_unit("°C").y_target_unit("K")` for readings or
+`plot.y_unit("Δ°C").y_target_unit("ΔK")` for differences. A reading of
+20 °C becomes 293.15 K. A difference of 20 °C is a difference of 20 K.
+A display target alone cannot resolve the missing role.
 
 ### Fixed durations and CF time coordinates
 

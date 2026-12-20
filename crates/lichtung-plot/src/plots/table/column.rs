@@ -168,7 +168,7 @@ impl TableColumn {
     /// temperature role but cannot change the scale of stored values.
     pub fn with_measurement_unit(mut self, unit: Unit) -> Result<Self> {
         if let Some(original) = self.field.measurement_unit() {
-            if !original.accepts_declaration(&unit)? {
+            if !original.accepts_declaration(&unit) {
                 return Err(self.error(format_args!(
                     "conflicting source units {} and {}",
                     original.expression(),

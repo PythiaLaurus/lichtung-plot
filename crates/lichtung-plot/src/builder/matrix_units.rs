@@ -108,7 +108,7 @@ impl PlotDescription {
             .unwrap_or_default();
         edit(&mut units);
         if let (Some(declared), Some(column)) = (&units.source, original) {
-            if !declared.same_representation(column) {
+            if !column.accepts_declaration(declared) {
                 return Err(Error::Data(format!("Matrix variable {key:?}: source unit {} conflicts with column {}; use matrix_target_unit to convert", declared.expression(), column.expression()).into()));
             }
         }
@@ -139,7 +139,7 @@ impl<K: MatrixFamily> Plot<K> {
         let key = variable.into();
         if self
             .get_matrix_unit(key.clone())?
-            .is_some_and(|old| !old.same_representation(&source))
+            .is_some_and(|old| !old.accepts_declaration(&source))
         {
             return Err(Error::Data(format!("Matrix variable {key:?}: clear the original unit before declaring a different source").into()));
         }

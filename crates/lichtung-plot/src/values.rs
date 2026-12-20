@@ -216,7 +216,7 @@ impl NumericValues {
             ));
         }
         if let Some(original) = self.get_unit() {
-            if !original.accepts_declaration(&unit)? {
+            if !original.accepts_declaration(&unit) {
                 return Err(Error::Data(
                     format!(
                         "{} already measures {}; cannot relabel as {}",
@@ -250,10 +250,32 @@ impl NumericValues {
         }
     }
 
+    pub(crate) fn unspecified_temperature(&self) -> bool {
+        self.get_unit()
+            .is_some_and(|u| u.kind() == crate::units::QuantityKind::TemperatureUnspecified)
+    }
+
+    /// An explicit source can supply a missing temperature role on the
+    /// original scale. Other measured fields keep their own representation.
+    pub(crate) fn declared_source<'a>(
+        &'a self,
+        source: Option<&'a crate::units::Unit>,
+    ) -> Option<&'a crate::units::Unit> {
+        match (self.get_unit(), source) {
+            (Some(unit), Some(source)) if unit.completes_temperature_with(source) => Some(source),
+            (original, fallback) => original.or(fallback),
+        }
+    }
+
     pub(crate) fn with_default_unit(&self, unit: &crate::units::Unit) -> Self {
         let mut copy = self.clone();
-        copy.unit
-            .get_or_insert_with(|| Arc::new(Measurement::Single(unit.clone())));
+        if copy.unit.is_none()
+            || self
+                .get_unit()
+                .is_some_and(|u| u.completes_temperature_with(unit))
+        {
+            copy.unit = Some(Arc::new(Measurement::Single(unit.clone())));
+        }
         copy
     }
 
@@ -337,7 +359,7 @@ impl NumericValues {
         relation: Option<crate::units::Equivalency>,
     ) -> crate::Result<Self> {
         let converters = collect_source(columns.columns().map(|column| {
-            let source = column.get_unit().or(fallback).ok_or_else(|| {
+            let source = column.declared_source(fallback).ok_or_else(|| {
                 Error::Data(format!("{} has no source unit", column.name()).into())
             })?;
             Ok((source, source.converter_in(target, relation)?))
