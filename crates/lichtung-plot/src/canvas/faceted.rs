@@ -384,8 +384,7 @@ impl Placements {
         crate::builder::validate_axis_in_entry(plot, &ViewTarget::Each, &axis, &edit)
             .map_err(|err| err.with_prefix(&self.owner_label(index)))?;
         let (plot, edits) = self.facet_edit(index);
-        edits.root.axis(plot, axis, edit);
-        Ok(())
+        edits.root.axis(plot, axis, edit)
     }
 }
 
@@ -571,6 +570,17 @@ impl Faceted {
         edit(plot, edits);
     }
 
+    /// Place a measured x difference on the selected panels. Each panel
+    /// captures its own current reference before any installation.
+    pub fn scale_bar_with(
+        mut self,
+        length: impl Into<crate::coordinates::AxisBound>,
+        options: crate::elements::ScaleBarOptions,
+    ) -> Result<Self> {
+        self.install_guide(GuideSpec::scale_bar(length, options)?)?;
+        Ok(self)
+    }
+
     /// Install a native guide in the addressed scientific occurrences.
     #[must_use]
     pub fn guide(mut self, guide: GuideSpec) -> Self {
@@ -588,17 +598,19 @@ impl Faceted {
     #[doc(hidden)]
     pub fn install_guide(&mut self, mut guide: GuideSpec) -> Result<()> {
         let indices = self.annotation_targets(guide.take_target())?;
+        let mut guides = Vec::new();
         for &index in &indices {
-            self.positions().require_axes(
-                index,
-                self.canvas.placements.plot(index).expect("occupied facet"),
-            )?;
+            let plot = self.canvas.placements.plot(index).expect("occupied facet");
+            self.positions().require_axes(index, plot)?;
+            let mut local = guide.clone();
+            plot.bind_scale_bar(&mut local)?;
+            guides.push(local);
         }
-        for index in indices {
+        for (index, guide) in indices.into_iter().zip(guides) {
             let cell = self.positions().cells[index].cell.as_ref().clone();
             self.edit_at(index, |plot, edits| {
                 edits.annotation_slots.push(plot.payload.next_added_slot);
-                plot.push_guide(guide.clone().facet(cell));
+                plot.push_guide(guide.facet(cell));
             });
         }
         Ok(())
@@ -644,8 +656,7 @@ impl Faceted {
         let mut target = target.into();
         if self.edit_regions(&mut target, |plot, controls| {
             crate::builder::validate_axis_in_entry(plot, &ViewTarget::Each, &axis, &edit)?;
-            controls.axis(plot, axis.clone(), edit.clone());
-            Ok(())
+            controls.axis(plot, axis.clone(), edit.clone())
         })? {
             return Ok(self);
         }
@@ -686,6 +697,51 @@ impl Faceted {
                 edits.root.set_theme(plot, theme.clone());
             });
         }
+        Ok(self)
+    }
+
+    /// Set the outer CSS width and measure height.
+    #[must_use]
+    pub fn width(mut self, width: u32) -> Self {
+        self.canvas = self.canvas.width(width);
+        self
+    }
+
+    /// Set the outer CSS height at natural width.
+    #[must_use]
+    pub fn height(mut self, height: u32) -> Self {
+        self.canvas = self.canvas.height(height);
+        self
+    }
+
+    /// Cap the natural outer CSS width and measure height.
+    #[must_use]
+    pub fn max_width(mut self, maximum: u32) -> Self {
+        self.canvas = self.canvas.max_width(maximum);
+        self
+    }
+
+    /// Restore natural width and measured height.
+    #[must_use]
+    pub fn clear_size(mut self) -> Self {
+        self.canvas = self.canvas.clear_size();
+        self
+    }
+
+    /// Read the root request before layout, or None for natural sizing.
+    #[must_use]
+    pub fn get_size(&self) -> Option<crate::layout::SizeRequest> {
+        self.canvas.get_size()
+    }
+
+    /// Request an exact physical page for the complete set of panels.
+    pub fn size_with_unit(
+        mut self,
+        width: f64,
+        height: f64,
+        unit: crate::layout::SizeUnit,
+    ) -> Result<Self> {
+        self.canvas = self.canvas.size_with_unit(width, height, unit)?;
         Ok(self)
     }
 

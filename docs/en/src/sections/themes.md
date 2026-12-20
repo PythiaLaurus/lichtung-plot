@@ -88,6 +88,14 @@ stop at its exact normalized physical position. Stops are strictly ordered with
 exact endpoints 0/1; diverging also needs a 0.5 neutral. Built-in sequential
 gradients use `#F7FBFF → #08306B`.
 
+For positive values, `Normalization::log(0.5)?` in Rust or
+`Normalization.log(0.5)` in Python keeps the declared base. Both 0.5 and 2
+place 1 halfway along a color domain from 0.25 to 4. Reverse the gradient
+to exchange the endpoint colors. For signed values, use `symlog` with a
+finite base greater than 1 and positive finite `linthresh` and `linscale`.
+The linear center reaches ±`linscale` at ±`linthresh`. A smaller base such
+as 0.5 would make the outer branches double back and is rejected.
+
 Named static colors use explicit namespaces (`OpaqueColor::named` /
 `Color::named`) across `css:` (148 CSS Color 4 entries), `xkcd:` (949 CC0
 entries), and `crayon:` (120 Seaborn BSD-3-Clause entries) with no cross-catalog

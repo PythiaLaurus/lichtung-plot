@@ -3,6 +3,7 @@
 
 use crate::elements::LayerSlot;
 use crate::layout::PanelPath;
+use crate::units::{IntoUnit, Unit};
 use crate::{CategoryValues, Color, Error, NumericValues, Result};
 
 /// Sharing scope for a [`crate::Canvas`] axis `range_group_with`.
@@ -144,6 +145,18 @@ pub struct ScaleRef {
     component: Option<usize>,
 }
 
+impl From<ScaleChannel> for ScaleRef {
+    fn from(channel: ScaleChannel) -> Self {
+        Self::at(PanelPath::root(), LayerSlot::Primary, channel)
+    }
+}
+
+impl From<&ScaleRef> for ScaleRef {
+    fn from(reference: &ScaleRef) -> Self {
+        reference.clone()
+    }
+}
+
 impl ScaleRef {
     /// Address a scale at `(panel, slot, channel)`.
     #[must_use]
@@ -161,6 +174,15 @@ impl ScaleRef {
     pub const fn component(mut self, index: usize) -> Self {
         self.component = Some(index);
         self
+    }
+
+    pub(crate) fn relocated(&self, panel: PanelPath, slot: LayerSlot) -> Self {
+        Self {
+            panel,
+            slot,
+            channel: self.channel,
+            component: self.component,
+        }
     }
 
     /// Owning panel path.
@@ -238,12 +260,44 @@ pub enum SizeMode {
     Radius,
 }
 
+/// Scale parameters can be supplied as bare numbers or as explicit quantities.
+/// Store one reference for the pair; no display policy is consulted here.
+pub(crate) fn physical_domain<B: Into<crate::coordinates::AxisBound>>(
+    min: B,
+    max: B,
+) -> Result<(f64, f64, Option<Unit>)> {
+    let min = min.into();
+    let max = max.into();
+    let numeric = |bound: &crate::coordinates::AxisBound| {
+        bound.value().as_numeric().ok_or_else(|| {
+            Error::Data("a numeric scale domain requires numbers or quantities".into())
+        })
+    };
+    let lo = numeric(&min)?;
+    let mut hi = numeric(&max)?;
+    let reference = match (min.unit(), max.unit()) {
+        (Some(from), Some(to)) => {
+            hi = to.converter_to(from)?.convert(hi)?;
+            Some(from.clone())
+        }
+        (None, None) => None,
+        _ => {
+            return Err(Error::Data(
+                "scale endpoints must both be quantities or both be bare".into(),
+            ))
+        }
+    };
+    Ok((lo, hi, reference))
+}
+
 /// Continuous point-marker size scale for `Plot::point_size`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SizeScale {
     mode: SizeMode,
     radius_range: (f64, f64),
     domain: Option<(f64, f64)>,
+    pub(crate) domain_unit: Option<Unit>,
+    pub(crate) domain_relation: Option<crate::units::Equivalency>,
 }
 
 impl Default for SizeScale {
@@ -252,6 +306,8 @@ impl Default for SizeScale {
             mode: SizeMode::Area,
             radius_range: (2.0, 9.0),
             domain: None,
+            domain_unit: None,
+            domain_relation: None,
         }
     }
 }
@@ -264,6 +320,8 @@ impl SizeScale {
             mode: SizeMode::Area,
             radius_range: (min_radius, max_radius),
             domain: None,
+            domain_unit: None,
+            domain_relation: None,
         })
     }
 
@@ -274,11 +332,18 @@ impl SizeScale {
             mode: SizeMode::Radius,
             radius_range: (min_radius, max_radius),
             domain: None,
+            domain_unit: None,
+            domain_relation: None,
         })
     }
 
     /// Set an explicit strictly ascending numeric training domain.
-    pub fn domain(mut self, min: f64, max: f64) -> Result<Self> {
+    pub fn domain<B: Into<crate::coordinates::AxisBound>>(
+        mut self,
+        min: B,
+        max: B,
+    ) -> Result<Self> {
+        let (min, max, reference) = physical_domain(min, max)?;
         if !min.is_finite() || !max.is_finite() || min >= max {
             return Err(Error::Data(
                 format!("size scale domain must be finite with min < max; got ({min}, {max})")
@@ -286,6 +351,8 @@ impl SizeScale {
             ));
         }
         self.domain = Some((min, max));
+        self.domain_unit = reference;
+        self.domain_relation = None;
         Ok(self)
     }
 
@@ -299,6 +366,33 @@ impl SizeScale {
     #[must_use]
     pub const fn radius_range(&self) -> (f64, f64) {
         self.radius_range
+    }
+
+    /// Give an exact domain its own physical reference before attaching it.
+    pub fn domain_unit(mut self, unit: impl IntoUnit) -> Result<Self> {
+        if self.domain.is_none() {
+            return Err(Error::Data(
+                "domain_unit requires an explicit scale domain".into(),
+            ));
+        }
+        let unit = unit.into_unit()?;
+        if self
+            .domain_unit
+            .as_ref()
+            .is_some_and(|existing| !existing.same_representation(&unit))
+        {
+            return Err(Error::Data(
+                "scale domain already has a different reference".into(),
+            ));
+        }
+        self.domain_unit = Some(unit);
+        Ok(self)
+    }
+
+    /// Physical reference of the exact training domain.
+    #[must_use]
+    pub const fn get_domain_unit(&self) -> Option<&Unit> {
+        self.domain_unit.as_ref()
     }
 
     /// Explicit training domain, if set.
@@ -329,6 +423,8 @@ impl SizeScale {
 pub struct WidthScale {
     width_range: (f64, f64),
     domain: Option<(f64, f64)>,
+    pub(crate) domain_unit: Option<Unit>,
+    pub(crate) domain_relation: Option<crate::units::Equivalency>,
 }
 
 impl Default for WidthScale {
@@ -336,6 +432,8 @@ impl Default for WidthScale {
         Self {
             width_range: (1.0, 5.0),
             domain: None,
+            domain_unit: None,
+            domain_relation: None,
         }
     }
 }
@@ -347,11 +445,18 @@ impl WidthScale {
         Ok(Self {
             width_range: (min_width, max_width),
             domain: None,
+            domain_unit: None,
+            domain_relation: None,
         })
     }
 
     /// Set an explicit strictly ascending numeric training domain.
-    pub fn domain(mut self, min: f64, max: f64) -> Result<Self> {
+    pub fn domain<B: Into<crate::coordinates::AxisBound>>(
+        mut self,
+        min: B,
+        max: B,
+    ) -> Result<Self> {
+        let (min, max, reference) = physical_domain(min, max)?;
         if !min.is_finite() || !max.is_finite() || min >= max {
             return Err(Error::Data(
                 format!("width scale domain must be finite with min < max; got ({min}, {max})")
@@ -359,6 +464,8 @@ impl WidthScale {
             ));
         }
         self.domain = Some((min, max));
+        self.domain_unit = reference;
+        self.domain_relation = None;
         Ok(self)
     }
 
@@ -366,6 +473,33 @@ impl WidthScale {
     #[must_use]
     pub const fn width_range(&self) -> (f64, f64) {
         self.width_range
+    }
+
+    /// Give an exact domain its own physical reference before attaching it.
+    pub fn domain_unit(mut self, unit: impl IntoUnit) -> Result<Self> {
+        if self.domain.is_none() {
+            return Err(Error::Data(
+                "domain_unit requires an explicit scale domain".into(),
+            ));
+        }
+        let unit = unit.into_unit()?;
+        if self
+            .domain_unit
+            .as_ref()
+            .is_some_and(|existing| !existing.same_representation(&unit))
+        {
+            return Err(Error::Data(
+                "scale domain already has a different reference".into(),
+            ));
+        }
+        self.domain_unit = Some(unit);
+        Ok(self)
+    }
+
+    /// Physical reference of the exact training domain.
+    #[must_use]
+    pub const fn get_domain_unit(&self) -> Option<&Unit> {
+        self.domain_unit.as_ref()
     }
 
     /// Explicit training domain, if set.
@@ -411,8 +545,8 @@ pub enum ColorChannel {
     Numeric {
         /// Bound numeric observation values.
         values: NumericValues,
-        /// Optional literal unit label annotation (`B08` metadata).
-        unit: Option<String>,
+        /// Explicit source declaration, independent of inherited column metadata.
+        unit: Option<Unit>,
     },
     /// Per-observation categorical keys mapped via `CategoricalColorScale`.
     Categorical(CategoryValues),
@@ -422,8 +556,8 @@ pub enum ColorChannel {
         values: Vec<NumericValues>,
         /// Bivariate lookup table or multivariate combination scale.
         scale: super::ComponentColorScale,
-        /// Optional per-component literal display unit annotations (`B08` metadata).
-        units: Vec<Option<String>>,
+        /// Explicit declarations, independent of inherited component metadata.
+        units: Vec<Option<Unit>>,
     },
 }
 
@@ -456,7 +590,7 @@ impl ColorChannel {
     /// Validates that `values.len() == scale.arity()` and all columns share the same row length.
     pub fn components(
         values: impl IntoIterator<Item = NumericValues>,
-        scale: super::ComponentColorScale,
+        mut scale: super::ComponentColorScale,
     ) -> Result<Self> {
         let cols: Vec<NumericValues> = values.into_iter().collect();
         if cols.len() != scale.arity() {
@@ -482,6 +616,7 @@ impl ColorChannel {
                 ));
             }
         }
+        scale.capture_references(&cols)?;
         let units = vec![None; cols.len()];
         Ok(Self::Components {
             values: cols,
@@ -490,16 +625,16 @@ impl ColorChannel {
         })
     }
 
-    /// Attach per-component literal display unit labels to a [`Self::Components`] channel.
-    pub fn component_units(
+    /// Declare per-component measurements to a [`Self::Components`] channel.
+    pub fn component_units<U: IntoUnit>(
         mut self,
-        units: impl IntoIterator<Item = Option<String>>,
+        units: impl IntoIterator<Item = Option<U>>,
     ) -> Result<Self> {
-        let vec: Vec<Option<String>> = units.into_iter().collect();
+        let vec: Vec<_> = units.into_iter().collect();
         let Self::Components {
             values,
             units: slot,
-            ..
+            scale,
         } = &mut self
         else {
             return Err(Error::Data(
@@ -517,33 +652,50 @@ impl ColorChannel {
                 .into(),
             ));
         }
-        *slot = vec;
+        for ((column, declared), supplied) in values.iter_mut().zip(slot).zip(vec) {
+            if let Some(unit) = supplied {
+                *column = column.clone().unit(unit)?;
+                *declared = column.get_unit().cloned();
+            }
+        }
+        scale.capture_references(values)?;
         Ok(self)
     }
 
-    /// Attach a display unit label annotation to a numeric color channel.
-    #[must_use]
-    pub fn unit(mut self, unit: impl Into<String>) -> Self {
-        if let Self::Numeric { unit: slot, .. } = &mut self {
-            *slot = Some(unit.into());
-        }
-        self
+    /// Declare the measurement of a numeric color column. Column metadata
+    /// must agree. Use Plot::scale_target_unit to request a conversion.
+    pub fn unit(mut self, unit: impl IntoUnit) -> Result<Self> {
+        let Self::Numeric { values, unit: slot } = &mut self else {
+            return Err(Error::Data("unit requires a numeric color channel".into()));
+        };
+        let unit = unit.into_unit()?;
+        *values = values.clone().unit(unit.clone())?;
+        *slot = Some(unit);
+        Ok(self)
     }
 
-    /// Inspect the optional literal display unit on a numeric color channel.
+    /// The source measurement, including inherited column metadata.
     #[must_use]
-    pub fn get_unit(&self) -> Option<&str> {
+    pub fn get_unit(&self) -> Option<&Unit> {
         match self {
-            Self::Numeric { unit, .. } => unit.as_deref(),
+            Self::Numeric { values, unit } => unit.as_ref().or_else(|| values.get_unit()),
             _ => None,
         }
     }
 
-    /// Inspect optional literal display units on a multi-component color channel.
+    /// Authored expression for the numeric measurement.
     #[must_use]
-    pub fn get_component_units(&self) -> Option<&[Option<String>]> {
+    pub fn get_unit_declaration(&self) -> Option<&str> {
+        self.get_unit().map(Unit::expression)
+    }
+
+    /// Inspect source measurements on a multi-component color channel.
+    #[must_use]
+    pub fn get_component_units(&self) -> Option<Vec<Option<&Unit>>> {
         match self {
-            Self::Components { units, .. } => Some(units.as_slice()),
+            Self::Components { values, .. } => {
+                Some(values.iter().map(NumericValues::get_unit).collect())
+            }
             _ => None,
         }
     }

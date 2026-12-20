@@ -30,7 +30,7 @@ pub(super) fn author_curve(
     let density = x.get_unit().unwrap_or(reference).difference()?.pow(-1)?;
     Ok((
         column(x, reference, reference)?,
-        column(y, &density, m.height.source())?,
+        column(y, &density, &m.author_height)?,
     ))
 }
 
@@ -44,7 +44,7 @@ pub(super) fn author_geometry(
     if let Some(m) = measure {
         let side = chart.payload.axis_order.pair([0, 1])[1];
         let position = m.position.source();
-        let height = m.height.source();
+        let height = &m.author_height;
         let default = chart.source_unit(side).unwrap_or(height);
         if let Some(declared) = bins.bin_height().get_unit() {
             if chart.source_unit(side).is_some() && !default.same_representation(declared) {
@@ -94,16 +94,32 @@ impl Measure {
     ) -> Result<()> {
         for (slot, bin) in bins.iter_mut().enumerate() {
             crate::operation::check()?;
-            (bin.lower, bin.upper) = self
+            let input = (bin.lower, bin.upper);
+            let output = self
                 .position
-                .convert_interval((bin.lower, bin.upper))
+                .convert_interval(input)
                 .map_err(|e| e.with_prefix(&format!("histogram bin {slot}")))?;
-            bin.height = self.height.convert(bin.height)?;
+            bin.height = if self.density && !self.position.is_affine() {
+                self.height
+                    .convert(self.position.convert_bin_density(input, bin.height)?)?
+            } else {
+                self.ordinate(bin.lower, bin.height)?
+            };
+            (bin.lower, bin.upper) = output;
+        }
+        if self.position.is_decreasing() {
+            bins.reverse();
         }
         if let Some(points) = curve {
-            for point in points.iter_mut() {
+            for (slot, point) in points.iter_mut().enumerate() {
+                crate::operation::check()?;
+                point.y = self
+                    .ordinate(point.x, point.y)
+                    .map_err(|e| e.with_prefix(&format!("histogram KDE node {slot}")))?;
                 point.x = self.position.convert(point.x)?;
-                point.y = self.height.convert(point.y)?;
+            }
+            if self.position.is_decreasing() {
+                points.reverse();
             }
             if points.windows(2).any(|p| p[0].x >= p[1].x) {
                 return Err(Error::Data(
@@ -111,14 +127,58 @@ impl Measure {
                 ));
             }
         }
-        for rug in rugs {
+        // Rug rows are independent observations, not ordered curve nodes.
+        for (slot, rug) in rugs.iter_mut().enumerate() {
             crate::operation::check()?;
+            rug.baseline = self.ordinate(rug.x, rug.baseline)?;
+            rug.top = self.ordinate(rug.x, rug.top)?;
             rug.x = self.position.convert(rug.x)?;
-            (rug.baseline, rug.top) = self.height.convert_interval((rug.baseline, rug.top))?;
+            if rug.baseline >= rug.top {
+                return Err(Error::Data(
+                    format!("histogram rug {slot} collapses in the target unit").into(),
+                ));
+            }
         }
         if let Some(value) = bandwidth {
-            *value = self.width.convert(*value)?;
+            *value = self.bandwidth.convert(*value)?;
         }
         Ok(())
+    }
+
+    pub(super) fn bin_geometry(
+        &self,
+        input: &HistogramGeometry,
+        bins: &[Bin],
+    ) -> Result<HistogramGeometry> {
+        let mut geometry = input.clone();
+        let original = input.get_bins();
+        let (mut lower, mut upper) = (original.bin_lower(), original.bin_upper());
+        if self.position.is_decreasing() {
+            std::mem::swap(&mut lower, &mut upper);
+        }
+        geometry.replace_bins(
+            self.ordered_column(lower, bins.iter().map(|b| b.lower), self.position.target())?,
+            self.ordered_column(upper, bins.iter().map(|b| b.upper), self.position.target())?,
+            self.ordered_column(
+                original.bin_height(),
+                bins.iter().map(|b| b.height),
+                self.height.target(),
+            )?,
+        );
+        Ok(geometry)
+    }
+
+    pub(super) fn ordered_column(
+        &self,
+        column: &NumericValues,
+        values: impl Iterator<Item = f64>,
+        unit: &crate::units::Unit,
+    ) -> Result<NumericValues> {
+        if self.position.is_decreasing() {
+            let slots = crate::data::source::collect_source((0..column.len()).rev().map(Ok))?;
+            column.select(&slots)?.measured_result(values, unit)
+        } else {
+            column.measured_result(values, unit)
+        }
     }
 }

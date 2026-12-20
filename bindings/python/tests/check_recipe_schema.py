@@ -690,7 +690,7 @@ axes.x.time_generation = {kind="calendar", unit="day", format={kind="concise"}}
          NAMED + '\n[plot]\nkind = "scatter"\ninput.xy = {binding="data", x="day", y="rain_mm"}\n'
          + '[[plot.secondary_axes]]\nside = "top"\nkind = "converted"\n'
          + 'transform = { kind = "affine", scale = 2.0, offset = 1.0 }\nlabel = "Top"\n'
-         + '[[plot.secondary_axes]]\nside = "right"\nkind = "independent"\nwindow = [0.0, 100.0]\n'
+         + '[[plot.secondary_axes]]\nside = "right"\nkind = "independent"\nindependent = {window = [0.0, 100.0]}\n'
          + '[plot.coordinates]\nkind = "triangulated"\nu = [0.0, 4.0, 4.0, 0.0]\nv = [0.0, 0.0, 6.0, 6.0]\n'
          + 'triangles = [[0, 1, 2], [0, 2, 3]]\nx = [0.0, 4.0, 4.0, 0.0]\ny = [0.0, 4.0, 10.0, 6.0]\n',
          True, True, True),
@@ -1000,7 +1000,7 @@ drawing_axes=["x","y"]
 primary_present=false
 axes.x.window=[{timestamp="2026-01-01T00:00:00.000000000+01:00",timezone={offset_seconds=3600},offset_seconds=3600},{timestamp="2026-01-01T00:00:01.000000000+01:00",timezone={offset_seconds=3600},offset_seconds=3600}]
 axes.y.window=[0.0,10.0]
-secondary_axes=[{side="top",kind="independent",window=[{date="2026-01-01"},{date="2026-01-10"}],exact_ticks=[{position={date="2026-01-05"},label="mid"}],time_generation={kind="calendar",unit="day",step=2}}]
+secondary_axes=[{side="top",kind="independent",independent={window=[{date="2026-01-01"},{date="2026-01-10"}],exact_ticks=[{position={date="2026-01-05"},label="mid"}],time_generation={kind="calendar",unit="day",step=2}}}]
 [[plot.added_layers]]
 slot=0
 elements=[{kind="rect",x=0.0,y=1.0,width=2.0,height=3.0,blend="soft_light",rotation=30.0,range_effect="exclude"},{kind="image_asset",asset="asset.svg",range_effect="include"},{kind="image_asset",asset={binding="img"}}]

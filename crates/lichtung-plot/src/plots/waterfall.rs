@@ -417,16 +417,12 @@ pub(crate) fn prepare(
     let alpha = chart.prepare_alpha(AlphaTarget::Fill, AlphaUnitKind::Observation, &[])?;
     let (mut spans, mut range) = prepare_spans(base, &deltas, data, &alpha)?;
     if let Some(points) = chart.estimate_converter(0)? {
-        let differences = points
-            .source()
-            .difference()?
-            .converter_to(&points.target().difference()?)?;
         let mut start = points.convert(base)?;
         for span in &mut spans {
             crate::operation::check()?;
             span.start = start;
             span.end = points.convert(span.end)?;
-            span.delta = differences.convert(span.delta)?;
+            span.delta = points.signed_difference(span.delta)?;
             start = span.end;
         }
         range = points.convert_interval(range)?;

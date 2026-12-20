@@ -30,11 +30,13 @@ docs:
 
 # Regenerate the published schema from the native declaration tables.
 recipe-schema:
+    mkdir -p target
     cargo run --locked --offline -q -p lichtung-plot --example recipe_schema > target/recipe-schema.json
     mv target/recipe-schema.json specs/recipe-0.7.0.schema.json
 
 # Check that the published grammar is precisely the native projection.
 recipe-schema-check:
+    mkdir -p target
     cargo run --locked --offline -q -p lichtung-plot --example recipe_schema > target/recipe-schema.json
     cmp target/recipe-schema.json specs/recipe-0.7.0.schema.json
 
@@ -97,9 +99,24 @@ deps-check:
 test-cli:
     cargo test --locked --offline -p lichtung-plot-cli --test commands
 
-# Exercise native atomic-output contracts, including target-specific handle rules.
+# Compare physical conversions, axis placement and replacement requirements.
+test-units:
+    cargo test --locked --offline -p lichtung-plot --no-fail-fast --lib \
+        --test lines --test recipes --test distributions --test estimates --test layout --test composition -- \
+        units:: measurements:: measurement_format:: cf_time:: calendar_tests:: scale_bar:: bar_range:: \
+        animation::tests::measured_ composites::projected_ table::alignment::tests:: table_alignment_replays_ \
+        physical_pages_keep_exact_viewport height_uses_natural_width natural_columns_reserve_ \
+        calendar_keys_rebuild_across_the_full_native_year_range
+
+# Enable uom only on the adapter that consumes typed SI values.
+test-unit-adapters:
+    cargo test --locked --offline -p lichtung-plot-ndarray -p lichtung-plot-polars \
+        --features lichtung-plot-ndarray/uom --test units --test table --test bar_intervals --test distribution_units
+
+# Exercise native atomic output, font embedding and physical image metadata.
 test-output:
-    cargo test --locked --offline -p lichtung-plot --lib orchestrator::artifacts::
+    cargo test --locked --offline -p lichtung-plot --lib --test output -- \
+        orchestrator::artifacts:: pdf::embed explicit_matte_reaches_ jp2_dpi_sets_
 
 # Exercise canonical font discovery, selection and retained-face use contracts.
 test-font:

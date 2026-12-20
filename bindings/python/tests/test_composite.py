@@ -601,3 +601,80 @@ def test_composition_plan_pick_frame_releases_placement_transform_after_plan():
     del out
     gc.collect()
     assert base_ref() is None
+
+
+def test_projected_quantities_retain_units_and_replay_on_another_target(tmp_path):
+    from lichtung_plot import DataError
+    from lichtung_plot.layout import PanelPath, PlacePoint
+    from lichtung_plot.recipe import Recipe
+    from lichtung_plot.units import Quantity, Unit, UnitRegistry
+
+    plot = (scatter(x=[0., 20.], y=[0., 10.]).x_unit("mm").y_unit("mm")
+            .x_limits(0., 20.).y_limits(0., 10.).x_target_unit("cm"))
+    frozen = plot.render()
+    updated = plot.x_target_unit("m").render()
+    panel = PanelPath.root()
+    pitch = UnitRegistry.standard().define("pitch_size", Quantity(0.5, "mm")).parse("pitch_size")
+    mark = solid(8, 8, "#f113e2")
+    pin = PlacePoint.project((Quantity(20., pitch), Quantity(5., "mm")), panel=panel).offset(9., -6.)
+    assert pin.projected_units == (pitch, Unit("mm"))
+    position, owner = pin.projected_target
+    assert (position.x.value, position.y.value, owner) == (20., 5., panel)
+    assert PlacePoint.project((1., Quantity(5., "mm"))).projected_units == (None, Unit("mm"))
+    assert PlacePoint.project((Quantity(10., "mm"), 5.)).projected_units == (Unit("mm"), None)
+    assert PlacePoint.xy(1., 2.).projected_units == (None, None)
+    placed = Placement(mark, at=pin, anchor="center")
+    path = tmp_path / "physical-pin.toml"
+    placed.recipe(path)
+    loaded = Recipe.read(path).placements({"placement_0_asset": mark})
+    for output, x in ((frozen, 1.), (updated, 0.01)):
+        raw = PlacePoint.project((x, 5.), panel=panel).offset(9., -6.)
+        expected = output.compose(mark, at=raw, anchor="center").encode("png", scale=1)
+        assert output.compose([placed]).encode("png", scale=1) == expected
+        assert output.compose(loaded).encode("png", scale=1) == expected
+    with pytest.raises(DataError, match="projected x"):
+        frozen.compose(mark, at=PlacePoint.project((Quantity(1., "s"), 5.)))
+
+
+def test_spectral_projection_uses_the_frozen_axis_relation_for_pins_and_layers():
+    import lichtung_plot as lp
+    from lichtung_plot.data import DataRole
+    from lichtung_plot.elements import LayerSlot
+    from lichtung_plot.layout import PanelPath, PlacePoint, RectRef
+    from lichtung_plot.units import Equivalency, Quantity
+
+    panel = PanelPath.root()
+    plot = (scatter(x=[400., 800.], y=[0., 10.]).x_unit("nm")
+            .x_limits(400., 800.).y_limits(0., 10.)
+            .x_target_unit("Hz", equivalency=Equivalency.spectral()))
+    frozen = plot.render()
+    plot.x_target_unit(None)
+    frequency = 599_584_916_000_000.
+    mark = solid(8, 8, "#f113e2")
+    pin = PlacePoint.project((Quantity(500., "nm"), 5.))
+    expected = frozen.compose(mark, at=PlacePoint.project((frequency, 5.))).encode("png", scale=1)
+    assert frozen.compose(mark, at=pin).encode("png", scale=1) == expected
+    hz = PlacePoint.project((Quantity(frequency, "Hz"), 5.))
+    assert frozen.compose(mark, at=hz).encode("png", scale=1) == expected
+    with pytest.raises(lp.DataError):
+        frozen.compose(mark, at=PlacePoint.project((Quantity(0., "nm"), 5.)))
+    plain = scatter(x=[frequency / 2, frequency * 2], y=[0., 10.]).x_unit("Hz").render()
+    with pytest.raises(lp.DataError):
+        plain.compose(mark, at=pin)
+
+    def primary(x, unit):
+        source = scatter(x=[x], y=[5.]).x_unit(unit)
+        return source.read_element(source.element_ref(LayerSlot.PRIMARY))
+
+    def image(layer, supplier):
+        return frozen.compose(layer, box=RectRef.plot_area(panel), projection_from=supplier).encode("png", scale=1)
+
+    assert image(primary(0.5, "µm"), panel) == image(primary(frequency, "Hz"), panel)
+
+    def point(x):
+        return lp.Layer(lp.Element.point(), x=x, y=[5.], point_color=lp.Color(235, 7, 91))
+
+    values = lp.line(x=[0.5], y=[5.]).x_unit("µm").data(DataRole.X).numeric()
+    assert image(point(values), (frozen, panel)) == image(point([500.]), panel)
+    with pytest.raises(lp.DataError):
+        image(point(values), (plain, panel))

@@ -1108,3 +1108,36 @@ fn mapped_status_retains_original_rows_when_one_column_becomes_two() -> Result<(
     );
     Ok(())
 }
+
+#[test]
+fn faceted_page_requests_survive_rebinding() -> Result<()> {
+    use lichtung_plot::layout::SizeUnit;
+    let child = Plot::scatter(N::new("x", [1., 2.]), N::new("y", [1., 2.]));
+    let page = Plot::facet_series([("B", &child)], FacetLayout::row())?.size_with_unit(
+        8.5,
+        11.,
+        SizeUnit::Inch,
+    )?;
+    for root in [
+        page.clone(),
+        page.clone().height(800),
+        page.clone().width(700),
+        page.clone().max_width(900),
+        page.clear_size(),
+    ] {
+        let recipe = root.get_recipe()?;
+        let rebuilt = faceted(recipe.build_with(&inputs(&recipe, &[])?)?);
+        assert_eq!(rebuilt.get_size(), root.get_size());
+        let expected = root.render()?;
+        let output = rebuilt.render()?;
+        assert_eq!(
+            (output.width(), output.height(), output.physical_size()),
+            (
+                expected.width(),
+                expected.height(),
+                expected.physical_size()
+            )
+        );
+    }
+    Ok(())
+}

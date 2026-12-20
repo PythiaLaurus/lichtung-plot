@@ -41,6 +41,7 @@ pub use recipe_input::{recipe_column, PolarsBinding};
 mod provenance;
 mod significance;
 mod snapshot;
+mod unit_input;
 
 pub use error::AdapterError;
 #[doc(hidden)]
@@ -54,7 +55,7 @@ pub use frontend::{
 pub use layers::LayerAdapter;
 pub use lichtung_plot::{
     animation, composition, coordinates, data, errors, formatting, guides, kind, layout, operation,
-    output, plots, recipe, scales, stats, style, text, theme, AlignmentBox, AlignmentEdges,
+    output, plots, recipe, scales, stats, style, text, theme, units, AlignmentBox, AlignmentEdges,
     AlignmentGroup, AlignmentOptions, BooleanValues, Canvas, CategoryValues, Color, Drawing,
     Element, Error, Faceted, FormulaBox, InsetOptions, Layer, MathBreaks, MathDirection, MathStyle,
     NumericFormat, NumericValues, Output, Plot, Result, Text, TextLineMetrics, TextMetrics,

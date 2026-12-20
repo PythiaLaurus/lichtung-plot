@@ -865,7 +865,7 @@ pub(crate) fn point_color_numeric(
     config: &Config<kind::Scatter>,
     roots: &InputRoots,
     values: &Bound<'_, PyAny>,
-    unit: Option<String>,
+    unit: Option<core::units::Unit>,
     name: &str,
 ) -> PyResult<Prepared<kind::Scatter>> {
     let py = values.py();
@@ -888,7 +888,7 @@ pub(crate) fn point_color_numeric(
     .expect("single numeric input");
     let mut channel = core::scales::ColorChannel::numeric(nv.clone());
     if let Some(u) = unit {
-        channel = channel.unit(u);
+        channel = channel.unit(u).map_err(crate::native_error)?;
     }
     let config = match config.clone().origin {
         Origin::Core => Config {
@@ -934,7 +934,7 @@ pub(crate) fn point_color_components(
     roots: &InputRoots,
     items: &[Bound<'_, PyAny>],
     scale: core::scales::ComponentColorScale,
-    units: Option<Vec<Option<String>>>,
+    units: Option<Vec<Option<core::units::Unit>>>,
     py: Python<'_>,
 ) -> PyResult<Prepared<kind::Scatter>> {
     let mut staged = roots.stage(py)?;

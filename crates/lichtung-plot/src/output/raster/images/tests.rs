@@ -149,6 +149,7 @@ fn jp2_container_color_opacity_and_wavelet() -> Result<()> {
         stream[cod + 13]
     };
     assert_eq!(transform(&bytes), 1);
+    assert!(boxes(header, *b"res ").next().is_none());
     let lossy = out.encode(
         Jp2Options::lossy_ratio(10.)?
             .alpha(false)
@@ -160,6 +161,47 @@ fn jp2_container_color_opacity_and_wavelet() -> Result<()> {
     assert_eq!(&payload(header, *b"ihdr")[8..10], &[0, 3]);
     assert!(boxes(header, *b"cdef").next().is_none());
     assert_eq!(payload(header, *b"colr"), [1, 0, 0, 0, 0, 0, 16]);
+    Ok(())
+}
+
+#[test]
+fn jp2_dpi_sets_sampling_and_physical_resolution() -> Result<()> {
+    let out = Drawing::new().size(96, 48).render()?;
+    let icc = profile();
+    for (dpi, expected) in [(147.5, (148, 74)), (300., (300, 150))] {
+        let options = Jp2Options::lossless()
+            .icc(icc.clone())
+            .sizing(PngSizing::Dpi(dpi));
+        let bytes = out.encode(options)?;
+        let header = payload(&bytes, *b"jp2h");
+        let dims = payload(header, *b"ihdr");
+        assert_eq!((word(&dims[4..]), word(dims)), expected);
+        assert_eq!(&payload(header, *b"colr")[3..], icc);
+        assert!(payload(header, *b"cdef").ends_with(&[0, 3, 0, 1, 0, 0]));
+        let res = payload(header, *b"res ");
+        for kind in [*b"resc", *b"resd"] {
+            let res = payload(res, kind);
+            assert_eq!(res.len(), 10);
+            for axis in 0..2 {
+                let pair = &res[4 * axis..];
+                let n = f64::from(u16::from_be_bytes([pair[0], pair[1]]));
+                let d = f64::from(u16::from_be_bytes([pair[2], pair[3]]));
+                let e = i8::from_be_bytes([res[8 + axis]]);
+                assert_eq!(
+                    (n * 10_f64.powi(i32::from(e)) * 127.).to_bits(),
+                    (dpi * d * 5000.).to_bits()
+                );
+            }
+        }
+    }
+    let mut stream = Vec::new();
+    assert!(out
+        .write_to(
+            &mut stream,
+            Format::jp2().sizing(PngSizing::Dpi(300_f64.next_up()))
+        )
+        .is_err());
+    assert!(stream.is_empty());
     Ok(())
 }
 
@@ -324,6 +366,7 @@ fn recipe_round_trips_and_rejects_incompatible_settings() -> Result<()> {
     for format in [
         Format::avif(),
         Format::jp2(),
+        Format::jp2().sizing(PngSizing::Dpi(147.5)),
         Format::from(
             AvifOptions::default()
                 .speed(4)
@@ -360,7 +403,7 @@ fn recipe_round_trips_and_rejects_incompatible_settings() -> Result<()> {
         "device='avif'\nxmp='<'",
         "device='jp2'\nlossless=false",
         "device='jp2'\nlossless=true\nratio=10",
-        "device='jp2'\ndpi=96",
+        "device='jp2'\ndpi=96\nscale=1",
         "device='jp2'\nquality=5",
         "device='jp2'\nicc='AAAA'",
         "device='png'\nchroma='420'",

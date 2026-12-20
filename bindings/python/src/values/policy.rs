@@ -187,7 +187,9 @@ pub(crate) struct PyColorDomain {
 #[pymethods]
 impl PyColorDomain {
     #[new]
-    fn new(minimum: f64, maximum: f64) -> PyResult<Self> {
+    fn new(minimum: &Bound<'_, PyAny>, maximum: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let minimum = super::data::capture_axis_bound(minimum)?;
+        let maximum = super::data::capture_axis_bound(maximum)?;
         Ok(Self {
             native: core::scales::ColorDomain::exact(minimum, maximum).map_err(native_error)?,
         })
@@ -208,18 +210,30 @@ impl PyColorDomain {
     fn copy_with(&self, py: Python<'_>, minimum: Py<PyAny>, maximum: Py<PyAny>) -> PyResult<Self> {
         let minimum = &minimum.into_bound(py);
         let maximum = &maximum.into_bound(py);
-        Self::new(
-            if is_omitted(minimum) {
-                self.native.minimum()
-            } else {
-                minimum.extract()?
-            },
-            if is_omitted(maximum) {
-                self.native.maximum()
-            } else {
-                maximum.extract()?
-            },
-        )
+        let bound =
+            |value: &Bound<'_, PyAny>, previous: f64| -> PyResult<core::coordinates::AxisBound> {
+                if !is_omitted(value) {
+                    return super::data::capture_axis_bound(value);
+                }
+                if let Some(unit) = self.native.get_unit() {
+                    return Ok(core::units::Quantity::new(previous, unit)
+                        .map_err(native_error)?
+                        .into());
+                }
+                Ok(previous.into())
+            };
+        Ok(Self {
+            native: core::scales::ColorDomain::exact(
+                bound(minimum, self.native.minimum())?,
+                bound(maximum, self.native.maximum())?,
+            )
+            .map_err(native_error)?,
+        })
+    }
+
+    #[getter]
+    fn unit(&self) -> Option<super::units::PyUnit> {
+        self.native.get_unit().map(Into::into)
     }
 }
 
@@ -402,6 +416,22 @@ impl PyContinuousColorScale {
             native = native.alpha_range(alpha_range).map_err(native_error)?;
         }
         Ok(Self::plain(native))
+    }
+
+    /// Give bare domain, center and normalization parameters a physical reference.
+    fn with_reference_unit(&self, py: Python<'_>, unit: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        Ok(Self::from_parts(
+            native
+                .reference_unit(super::units::extract_unit(unit)?)
+                .map_err(native_error)?,
+            roots,
+        ))
+    }
+
+    #[getter]
+    fn reference_unit(&self, py: Python<'_>) -> PyResult<Option<super::units::PyUnit>> {
+        Ok(self.live_native(py)?.get_reference_unit().map(Into::into))
     }
 
     #[getter]
@@ -648,6 +678,20 @@ impl PyContinuousColorScale {
         )?;
         base = base.extremes(next_ext);
         base = base.alpha_range(next_alpha).map_err(native_error)?;
+        if let Some(unit) = cur_native
+            .get_reference_unit()
+            .filter(|_| base.get_reference_unit().is_none())
+        {
+            if base.get_domain().is_some()
+                || base.get_center().is_some()
+                || !matches!(
+                    base.get_normalization(),
+                    core::scales::Normalization::Linear | core::scales::Normalization::Power { .. }
+                )
+            {
+                base = base.reference_unit(unit).map_err(native_error)?;
+            }
+        }
         Ok(Self::from_parts(base, next_roots))
     }
 

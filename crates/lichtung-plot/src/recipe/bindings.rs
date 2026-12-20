@@ -1,7 +1,12 @@
 //! The in-memory side of native Recipe evaluation. Sources are borrowed only
 //! for the operation that actually adopts them; the resulting plot owns values.
 
-use std::{cell::OnceCell, collections::HashSet, marker::PhantomData, rc::Rc};
+use std::{
+    cell::OnceCell,
+    collections::{BTreeMap, HashSet},
+    marker::PhantomData,
+    rc::Rc,
+};
 
 use crate::{
     data::{
@@ -12,6 +17,8 @@ use crate::{
 };
 
 use super::{codec::invalid, keys::selector_pending};
+mod measurements;
+use measurements::FieldUnit;
 
 /// A lazy native input bridge for adapters. The marker permits another crate
 /// to implement this protocol for its own supported external container.
@@ -33,6 +40,22 @@ impl<T: BindingInput<M>, M> Provider for Input<T, M> {
     }
 }
 
+struct NamedInput<'a> {
+    key: RawKey,
+    provider: Box<dyn Provider + 'a>,
+    units: Vec<(BindingSelector, crate::units::Unit)>,
+}
+
+impl NamedInput<'_> {
+    fn deferred(&self) -> BindingObject<'_> {
+        BindingObject::deferred(move || {
+            self.provider
+                .object()?
+                .attach_units(&self.units, |unit| FieldUnit::Memory(unit.clone()))
+        })
+    }
+}
+
 /// A heterogeneous collection of independent named in-memory binding sources.
 /// It can also supply a structured object as one binding.
 #[derive(Default)]
@@ -40,7 +63,7 @@ pub struct Bindings<'a> {
     // A panel recipe can use only declared projections and independent regions.
     pub(super) panel: Option<&'a super::panel::PanelRecipe>,
     pub(super) panel_data: Option<&'a crate::data::PanelData>,
-    inputs: Vec<(RawKey, Box<dyn Provider + 'a>)>,
+    inputs: Vec<NamedInput<'a>>,
 }
 
 impl<'a> Bindings<'a> {
@@ -56,20 +79,26 @@ impl<'a> Bindings<'a> {
         input: T,
     ) -> Result<Self> {
         let key = name.into();
-        if self.inputs.iter().any(|(existing, _)| existing == &key) {
+        if self.inputs.iter().any(|existing| existing.key == key) {
             return Err(invalid(format!("duplicate binding {key:?}")));
         }
-        self.inputs.push((key, Box::new(Input(input, PhantomData))));
+        self.inputs.push(NamedInput {
+            key,
+            provider: Box::new(Input(input, PhantomData)),
+            units: Vec::new(),
+        });
         Ok(self)
     }
 
     pub(super) fn names(&self) -> impl Iterator<Item = &RawKey> {
-        self.inputs.iter().map(|(name, _)| name)
+        self.inputs.iter().map(|input| &input.key)
     }
 
     pub(super) fn get(&self, name: &RawKey) -> Option<BindingObject<'_>> {
-        let (_, provider) = self.inputs.iter().find(|(key, _)| key == name)?;
-        Some(BindingObject::deferred(move || provider.object()))
+        self.inputs
+            .iter()
+            .find(|input| &input.key == name)
+            .map(NamedInput::deferred)
     }
 }
 
@@ -78,12 +107,7 @@ impl BindingInput for &Bindings<'_> {
         Ok(BindingObject::members(
             self.inputs
                 .iter()
-                .map(|(key, provider)| {
-                    (
-                        key.clone(),
-                        BindingObject::deferred(move || provider.object()),
-                    )
-                })
+                .map(|input| (input.key.clone(), input.deferred()))
                 .collect(),
         ))
     }
@@ -171,6 +195,12 @@ pub struct BindingObject<'a>(Rc<Object<'a>>);
 mod table;
 
 enum Object<'a> {
+    Measured {
+        input: BindingObject<'a>,
+        selector: BindingSelector,
+        unit: FieldUnit,
+        resolved: OnceCell<crate::units::Unit>,
+    },
     TableColumn {
         len: usize,
         load: Box<dyn Fn() -> Result<crate::plots::TableColumn> + 'a>,
@@ -220,6 +250,16 @@ pub enum BindingColumnType {
     Keys,
 }
 
+fn boolean_token(token: &str) -> Option<bool> {
+    if token.eq_ignore_ascii_case("true") {
+        Some(true)
+    } else if token.eq_ignore_ascii_case("false") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum TextType {
     String,
@@ -261,9 +301,7 @@ impl TextType {
         }
         match self {
             Self::String => true,
-            Self::Boolean => {
-                token.eq_ignore_ascii_case("true") || token.eq_ignore_ascii_case("false")
-            }
+            Self::Boolean => boolean_token(token).is_some(),
             Self::F32 => token.parse::<f32>().is_ok(),
             Self::F64 => token.parse::<f64>().is_ok(),
             Self::Signed(bits) => token.parse::<i128>().is_ok_and(|value| {
@@ -289,7 +327,7 @@ impl TextType {
         }
         let key = match self {
             Self::String => unreachable!("handled string tokens"),
-            Self::Boolean => RawKey::Boolean(token.eq_ignore_ascii_case("true")),
+            Self::Boolean => RawKey::Boolean(boolean_token(token).expect("validated Boolean")),
             Self::F32 => RawKey::Float(f64::from(token.parse::<f32>().expect("validated f32"))),
             Self::F64 => RawKey::Float(token.parse::<f64>().expect("validated f64")),
             Self::Signed(_) | Self::Unsigned(_) => {
@@ -318,7 +356,9 @@ pub(super) enum Column {
     Keys {
         values: RawKeyValues,
         dtype: BindingColumnType,
-        integer_negative_zero: std::sync::Arc<[usize]>,
+        // Sparse scientific values that cannot be recovered from the key
+        // alone (JSON integer -0, or a non-transferable floating key).
+        numeric_projections: std::sync::Arc<BTreeMap<usize, f64>>,
         display_labels: Option<std::sync::Arc<std::collections::HashMap<RawKey, String>>>,
     },
     Text {
@@ -422,7 +462,7 @@ impl BindingObject<'_> {
 
     /// Capture original scalar keys with their actual logical dtype.
     pub fn typed_keys(values: RawKeyValues, dtype: BindingColumnType) -> Self {
-        Self::keys_with_integer_zero(values, dtype, Vec::new())
+        Self::projected_keys(values, dtype, BTreeMap::new(), None)
     }
 
     pub(super) fn keys_with_integer_zero(
@@ -430,12 +470,8 @@ impl BindingObject<'_> {
         dtype: BindingColumnType,
         negative_zero: Vec<usize>,
     ) -> Self {
-        Self(Rc::new(Object::Column(Column::Keys {
-            values,
-            dtype,
-            integer_negative_zero: negative_zero.into(),
-            display_labels: None,
-        })))
+        let numbers = negative_zero.into_iter().map(|row| (row, -0.0)).collect();
+        Self::projected_keys(values, dtype, numbers, None)
     }
 
     /// Retain actual host display projections independently of original key identity.
@@ -444,11 +480,22 @@ impl BindingObject<'_> {
         dtype: BindingColumnType,
         labels: Vec<(RawKey, String)>,
     ) -> Self {
+        Self::projected_keys(values, dtype, BTreeMap::new(), Some(labels))
+    }
+
+    /// Keep the host's numeric projections separate from the original identities.
+    #[doc(hidden)]
+    pub fn projected_keys(
+        values: RawKeyValues,
+        dtype: BindingColumnType,
+        numbers: BTreeMap<usize, f64>,
+        labels: Option<Vec<(RawKey, String)>>,
+    ) -> Self {
         Self(Rc::new(Object::Column(Column::Keys {
             values,
             dtype,
-            integer_negative_zero: Vec::new().into(),
-            display_labels: Some(std::sync::Arc::new(labels.into_iter().collect())),
+            numeric_projections: std::sync::Arc::new(numbers),
+            display_labels: labels.map(|v| std::sync::Arc::new(v.into_iter().collect())),
         })))
     }
 
@@ -523,12 +570,17 @@ impl BindingInput for crate::data::DateValues {
 
 impl BindingInput for &crate::data::TimeValues {
     fn binding_object(&self) -> Result<BindingObject<'_>> {
-        Ok(BindingObject::keys(time_keys(self)?, false))
+        BindingInput::binding_object(*self)
     }
 }
 
 impl BindingInput for crate::data::TimeValues {
     fn binding_object(&self) -> Result<BindingObject<'_>> {
+        if self.cf_reference().is_some() {
+            return Ok(BindingObject(Rc::new(Object::Column(Column::Instant(
+                self.clone(),
+            )))));
+        }
         Ok(BindingObject::keys(time_keys(self)?, false))
     }
 }
@@ -899,6 +951,12 @@ impl<'a> BindingObject<'a> {
     }
 
     pub(super) fn adopt(&self, rectangle: bool) -> Result<Self> {
+        if let Object::Measured { .. } = self.loaded_object()? {
+            if rectangle {
+                return Err(invalid("column_units requires a vector field"));
+            }
+            return Ok(self.clone());
+        }
         match self.object()? {
             Object::Sequence {
                 vector,
@@ -914,13 +972,20 @@ impl<'a> BindingObject<'a> {
     }
 
     fn object(&self) -> Result<&Object<'a>> {
+        match self.loaded_object()? {
+            Object::Measured { input, .. } => input.object(),
+            value => Ok(value),
+        }
+    }
+
+    fn loaded_object(&self) -> Result<&Object<'a>> {
         if let Object::Deferred { load, ready } = self.0.as_ref() {
             if ready.get().is_none() {
                 crate::operation::checkpoint()?;
                 let value = load()?;
                 let _ = ready.set(value);
             }
-            return ready.get().expect("loaded binding").object();
+            return ready.get().expect("loaded binding").loaded_object();
         }
         Ok(self.0.as_ref())
     }
@@ -1008,7 +1073,7 @@ impl<'a> BindingObject<'a> {
             | Object::Path2D(_) => Ok(Vec::new()),
             Object::Indexed(values) => Ok(vec![values.len()]),
             Object::Sequence { rows, .. } => Ok(vec![*rows]),
-            Object::Deferred { .. } => unreachable!("resolved input"),
+            Object::Deferred { .. } | Object::Measured { .. } => unreachable!("resolved input"),
         }
     }
 
@@ -1256,6 +1321,9 @@ impl crate::data::BindingSlice {
         let width = isize::try_from(width)
             .map_err(|_| invalid("column axis exceeds signed index range"))?;
         let negative = self.step().is_negative();
+        // The exclusive boundary moves from just past the last column to
+        // just before the first when traversing in reverse.
+        let bounds = if negative { -1..=width - 1 } else { 0..=width };
         let endpoint = |value: Option<isize>, default| -> Result<isize> {
             let Some(value) = value else {
                 return Ok(default);
@@ -1266,7 +1334,7 @@ impl crate::data::BindingSlice {
                 Some(value)
             };
             resolved
-                .filter(|&value| value >= 0 && value <= width && (!negative || value < width))
+                .filter(|value| bounds.contains(value))
                 .ok_or_else(|| invalid("slice endpoint is outside the logical column axis"))
         };
         let start = endpoint(self.start(), if negative { width - 1 } else { 0 })?;
@@ -1417,19 +1485,12 @@ pub(super) fn key_name(key: &RawKey) -> String {
             "({})",
             values.iter().map(key_name).collect::<Vec<_>>().join(", ")
         ),
-        RawKey::Date(value) => format!(
-            "{:04}-{:02}-{:02}",
-            value.year(),
-            value.month(),
-            value.day()
-        ),
+        RawKey::Date(value) => value.to_string(),
         RawKey::Duration(value) => format!("{} ns", value.nanoseconds()),
         RawKey::Instant(value) => format!("{} ns", value.unix_ns()),
         RawKey::LocalTimestamp(value) => format!(
-            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:09}",
-            value.date().year(),
-            value.date().month(),
-            value.date().day(),
+            "{} {:02}:{:02}:{:02}.{:09}",
+            value.date(),
             value.hour(),
             value.minute(),
             value.second(),
@@ -1682,11 +1743,11 @@ impl Column {
                 values,
                 dtype:
                     BindingColumnType::Numeric | BindingColumnType::Keys | BindingColumnType::Null,
-                integer_negative_zero,
+                numeric_projections,
                 ..
             } => collect_source(values.iter().enumerate().map(|(row, key)| {
-                if integer_negative_zero.binary_search(&row).is_ok() {
-                    return Ok(Some(-0.0));
+                if let Some(&value) = numeric_projections.get(&row) {
+                    return Ok(Some(value));
                 }
                 key.map(number).transpose()
             }))?,
@@ -1903,16 +1964,19 @@ impl Column {
             }
             Self::Keys {
                 values,
-                integer_negative_zero,
+                numeric_projections,
                 ..
             } => crate::data::source::collect_source(values.iter().enumerate().map(
-                |(index, value)| match value {
-                    Some(_) if integer_negative_zero.binary_search(&index).is_ok() => {
-                        Ok(SignificanceMark::PValue(-0.0))
+                |(index, value)| {
+                    match value {
+                        Some(RawKey::String(value)) => text_mark(value),
+                        Some(key) => numeric_projections
+                            .get(&index)
+                            .copied()
+                            .map_or_else(|| number(key), Ok)
+                            .map(SignificanceMark::PValue),
+                        None => Err(invalid("missing significance mark")),
                     }
-                    Some(RawKey::String(value)) => text_mark(value),
-                    Some(key) => number(key).map(SignificanceMark::PValue),
-                    None => Err(invalid("missing significance mark")),
                 },
             ))?,
             Self::Numeric(values) => {
@@ -1947,14 +2011,14 @@ impl Column {
                 Some(RawKey::Boolean(value)) => Ok(Some(*value)),
                 _ => Err(invalid("Boolean role requires Boolean values")),
             }))?,
-            Self::Text { values, .. } => {
-                collect_source(values.iter().map(|value| match value.map(str::trim) {
+            Self::Text { values, .. } => collect_source(values.iter().map(|value| {
+                match value.map(str::trim) {
                     None | Some("") => Ok(None),
-                    Some("true" | "True" | "TRUE") => Ok(Some(true)),
-                    Some("false" | "False" | "FALSE") => Ok(Some(false)),
-                    Some(value) => Err(invalid(format!("invalid Boolean token {value:?}"))),
-                }))?
-            }
+                    Some(value) => boolean_token(value)
+                        .map(Some)
+                        .ok_or_else(|| invalid(format!("invalid Boolean token {value:?}"))),
+                }
+            }))?,
             _ => return Err(invalid("Boolean role requires actual Boolean values")),
         };
         Ok(BooleanValues::nullable(name, values))

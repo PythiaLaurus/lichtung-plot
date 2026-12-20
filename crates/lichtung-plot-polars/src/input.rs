@@ -13,6 +13,10 @@ use crate::{
 
 pub(crate) mod sealed {
     pub trait Sealed {
+        fn projected_units(&self) -> crate::unit_input::ColumnUnits {
+            Vec::new()
+        }
+
         fn binding_selector(&self) -> Option<crate::data::BindingSelector> {
             None
         }

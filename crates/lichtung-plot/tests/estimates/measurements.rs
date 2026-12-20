@@ -228,12 +228,25 @@ fn stacks_require_additive_contributions() -> Result<()> {
     let groups = CategoryValues::new("group", ["a", "a", "a"])?;
     let series = CategoryValues::new("series", ["p", "p", "q"])?;
     let values = NumericValues::new("amount", [10., 20., -5.]);
-    for unit in ["K", "°C"] {
+    for unit in ["K", "°C", "dBm", "dB_SPL_20uPa"] {
         let stack =
             Plot::stacked_bar(groups.clone(), values.clone(), series.clone()).y_unit(unit)?;
         assert!(stack.stat_result().is_err());
         assert!(stack.render().is_err());
     }
+    // Independent powers add in linear coordinates. Two readings of
+    // 0 dBm amount to 2 mW.
+    let powers = NumericValues::new("power", [0., 0., 10.])
+        .unit("dBm")?
+        .converted("mW")?;
+    let linear = Plot::stacked_bar(groups.clone(), powers, series.clone()).stat_result()?;
+    let amounts = column(&linear, F::Estimate);
+    measured(amounts, "mW");
+    assert_eq!(amounts.get(0), Some(Some(2.)));
+    assert_eq!(
+        amounts.converted("dBm")?.get(0),
+        Some(Some(3.010_299_956_639_812))
+    );
     let stack = Plot::stacked_horizontal_bar(groups, values, series)
         .x_unit("Δ°C")?
         .x_target_unit("Δ°F")?
@@ -383,6 +396,151 @@ fn supplied_interval_extent_trains_the_axis_and_rejects_loss_of_width() -> Resul
         .unwrap_err()
         .to_string()
         .contains("collaps"));
+    Ok(())
+}
+
+#[test]
+fn fitted_models_keep_the_selected_physical_relations_for_signed_derivatives() -> Result<()> {
+    use lichtung_plot::{stats::RegressionBand, units::Equivalency};
+    let plot = Plot::regression(
+        NumericValues::new("drive", [1., 2., 3., 4.]).unit("Hz")?,
+        NumericValues::new("response", [2., 3., 6., 7.]).unit("Hz")?,
+    )
+    .band(RegressionBand::Hidden);
+    let raw = plot.stat_result()?;
+    let display = plot
+        .clone()
+        .x_target_unit_with("rad/s", Equivalency::frequency_angular_frequency())?
+        .y_target_unit_with("J", Equivalency::spectral())?;
+    let result = display.stat_result()?;
+    let h = 6.626_070_15e-34;
+    let check = |a: f64, b: f64| assert!((a - b).abs() <= b.abs() * 5e-15, "{a} vs {b}");
+    let original = &raw.groups()[0];
+    let group = &result.groups()[0];
+    let before = original.parameters().get_coefficients().unwrap().values();
+    let params = group.parameters().get_coefficients().unwrap();
+    check(
+        params.values().get(1).flatten().unwrap(),
+        before.get(1).flatten().unwrap() * h / std::f64::consts::TAU,
+    );
+    check(
+        params.values().get(0).flatten().unwrap(),
+        before.get(0).flatten().unwrap() * h,
+    );
+    let residual = group.observations().residual();
+    measured(residual, "J");
+    assert!(residual.iter().flatten().any(|v| v < 0.));
+    for (a, b) in residual
+        .iter()
+        .zip(original.observations().residual().iter())
+    {
+        check(a.unwrap(), b.unwrap() * h);
+    }
+    check(
+        group.diagnostics().residual_sum_squares().unwrap(),
+        original.diagnostics().residual_sum_squares().unwrap() * h * h,
+    );
+    let frozen = display.render_with_results()?;
+    let ScientificResult::Fit(fit) = frozen.results()[0].value() else {
+        panic!("expected original fit")
+    };
+    assert_eq!(fit.groups()[0].observations().residual(), residual);
+    assert!(plot
+        .y_target_unit_with("s", Equivalency::period_frequency())?
+        .stat_result()
+        .is_err());
+    Ok(())
+}
+
+#[test]
+fn automatic_units_train_on_complete_fit_rows_and_cumulative_waterfall_positions() -> Result<()> {
+    use lichtung_plot::{stats::WaterfallField as W, units::UnitTarget};
+    let fit = Plot::regression(
+        NumericValues::new("x", [0.001, 0.002, 0.003, 5000.]).unit("m")?,
+        NumericValues::new("y", [1., 3., 4., f64::NAN]),
+    )
+    .x_target_unit(UnitTarget::automatic())?
+    .stat_result()?;
+    measured(column(fit.stat_fields(), FitField::X), "mm");
+    let changes = Plot::waterfall(
+        CategoryValues::new("stage", ["first", "second"])?,
+        NumericValues::new("change", [500., -250.]).unit("mm")?,
+        2000.,
+    )
+    .x_unit("m")?
+    .x_target_unit(UnitTarget::automatic())?
+    .stat_result()?;
+    measured(column(&changes, W::End), "km");
+    assert_eq!(column(&changes, W::End).get(1), Some(Some(2.00025)));
+    Ok(())
+}
+
+#[test]
+fn nonlinear_displays_keep_authored_bar_reductions_and_ordered_probability_pairs() -> Result<()> {
+    use lichtung_plot::{
+        plots::{BarInput, QqLine},
+        stats::SummaryField as F,
+        units::Equivalency,
+    };
+    // A mean of levels is a geometric mean of independent linear values.
+    let chart = Plot::bar(
+        CategoryValues::new("group", ["a", "a"])?,
+        BarInput::samples(NumericValues::new("reading", [0., 20.]).unit("dBm")?),
+    )
+    .y_target_unit("mW")?;
+    let result = chart.stat_result()?;
+    assert_eq!(column(&result, F::Estimate).get(0), Some(Some(10.)));
+    chart.render()?;
+    let quantiles = Plot::qq(NumericValues::new("period", [1., 4., 2., 4.]).unit("s")?)
+        .y_target_unit_with("Hz", Equivalency::period_frequency())?;
+    assert!(quantiles.stat_result().is_err());
+    let points = quantiles.reference_line(QqLine::Hidden);
+    let result = points.stat_result()?;
+    assert_eq!(
+        result.observed().iter().collect::<Vec<_>>(),
+        [0.25, 0.25, 0.5, 1.].map(Some)
+    );
+    assert_eq!(
+        [0, 1, 2, 3].map(|i| result.observed().source_slot(i)),
+        [1, 3, 2, 0].map(Some)
+    );
+    points.render()?;
+    Ok(())
+}
+
+#[test]
+fn mixed_fit_keeps_recorded_slots_and_trains_only_on_paired_measurements() -> Result<()> {
+    use lichtung_plot::{
+        data::{AxisValues, DataSourceInfo},
+        units::UnitTarget,
+    };
+    let x = NumericValues::new("distance", [1., 0.2, 3., 500_000.])
+        .with_source(DataSourceInfo::direct_fields(vec![2, 2], None))?
+        .with_column_units(vec![Some(Unit::parse("mm")?), Some(Unit::parse("cm")?)])?
+        .select(&[2, 1, 0, 3, 2])?;
+    let plot = Plot::regression(
+        x.clone(),
+        NumericValues::new("response", [7., 5., 3., f64::NAN, 7.]),
+    )
+    .x_target_unit(UnitTarget::automatic())?;
+    let result = plot.stat_result()?;
+    let run = plot.render_with_results()?;
+    let ScientificResult::Fit(frozen) = run.results()[0].value() else {
+        panic!("missing fit")
+    };
+    for fit in [&result, frozen] {
+        measured(column(fit.stat_fields(), FitField::X), "mm");
+        let g = &fit.groups()[0];
+        let AxisValues::Numeric(raw) = g.observations().original_x() else {
+            panic!("numeric")
+        };
+        assert_eq!(raw, &x);
+        assert_eq!(raw.source_slot(4), Some(2));
+        assert_eq!(raw.converted("mm")?.get(3), Some(Some(5_000_000.)));
+        let values = g.parameters().get_coefficients().unwrap().values();
+        assert!((values.get(1).flatten().unwrap() - 2.).abs() < 1e-12);
+        assert!((values.get(0).flatten().unwrap() - 1.).abs() < 1e-12);
+    }
     Ok(())
 }
 

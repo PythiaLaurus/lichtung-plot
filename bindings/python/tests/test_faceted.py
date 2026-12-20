@@ -360,3 +360,20 @@ def test_canvas_series_style_releases_replaced_guides_but_keeps_locator():
     del canvas
     gc.collect()
     assert retained() is None
+
+
+def test_page_requests_replace_and_clear_across_roots():
+    panels = lp.facet_series([("A", line())], layout=FacetLayout.row())
+    for root in (scatter(), lp.Canvas.grid(1, 1).panel(0, 0, line()), panels):
+        assert root.get_size() is None
+        page = root.size(8.5, 11, unit="in")
+        assert page.get_size() == {"width": 8.5, "height": 11, "unit": "in"}
+        with pytest.raises(ValueError, match="physical size unit"):
+            root.size(1, 1, unit="kg")
+        assert root.render().physical_size.unit == "in"
+        assert root.height(800).get_size() == {"height": 800}
+        output = root.render()
+        assert output.height == 800 and output.physical_size is None
+        assert root.width(700).get_size() == {"width": 700}
+        assert root.max_width(900).get_size() == {"max_width": 900}
+        assert root.clear_size().get_size() is None

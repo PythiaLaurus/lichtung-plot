@@ -170,6 +170,21 @@ impl Default for UnitPolicy {
 }
 
 impl NumericFormat {
+    /// A factor-only explanation leaves the scientific unit to the axis.
+    /// Consult the declaration without materializing a callback or a tick set.
+    pub(crate) fn presents_unit(&self) -> bool {
+        self.units.unit.as_ref().is_some_and(|unit| {
+            !unit.text.is_empty()
+                && (unit.placement == NumericUnitPlacement::PerLabel
+                    || !self
+                        .units
+                        .explanation
+                        .slot()
+                        .get_layout()
+                        .is_some_and(TextLayout::hidden))
+        })
+    }
+
     pub(super) fn numeric_explanation(&self, scales: &[SelectedScale]) -> Result<Option<Text>> {
         let generated = if let Some(unit) = self
             .units

@@ -106,6 +106,17 @@ attachment = out.encode("png", width=1200)
 从同一定稿改变出版尺寸、写入二进制流，或依据真实布局添加已有 SVG／PNG 素材。
 复用 Output 不再进行科学准备、字体发现或布局测量。
 
+## 换算光谱的单位
+
+探测器按纳米记录功率密度。要和以太赫兹为横轴的光谱比较，两个轴都要换算：
+波长越长，频率越低；同一份功率在频率轴上占据的区间宽度也会改变。例如，
+475–525 nm 波段的平均功率密度为 0.7 W/nm，换算后该波段的总功率仍为 35 W。
+
+本开发分支的 [Rust](crates/lichtung-plot/examples/spectral_density.rs) 和
+[Python](bindings/python/examples/scientific_units.py) 示例都演示了如何换算各个采样点和整个波段。
+[单位指南](docs/zh-CN/src/sections/axes.md#measurements) 还介绍了自动选择前缀、
+设置带单位的坐标范围和指定声压参考值。
+
 ## 复用声明
 
 提取可编辑的 TOML 配方；配方文件不保存观测数据行。

@@ -21,9 +21,10 @@ use crate::callbacks::{self, CallbackRoots};
 use crate::values::{
     data::{
         access::{axis_object, panel_selector, PyPanelPath},
-        axis_value_object, capture_axis_window, capture_key, key_tuple, key_values_object,
+        axis_value_object, capture_key, key_tuple, key_values_object,
     },
-    object_model::extract_axis_options,
+    object_model::{extract_axis_options, measured_window},
+    units::{PyEquivalency, PyUnit, PyUnitTarget},
     PyLabels,
 };
 use crate::{input, native_error};
@@ -68,7 +69,7 @@ impl AxisRoots {
         })
     }
 
-    fn pinned_roots(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
+    pub(super) fn pinned_roots(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
         let count = self
             .groups()
             .into_iter()
@@ -133,7 +134,7 @@ macro_rules! axis_factories {
                 #[staticmethod]
                 #[pyo3(signature = (*, window=None, values=None, scale=None, reversed=None, major=None, ticks=None,
                     minor=None, minor_ticks=None, breaks=None, format=None, minor_format=omitted(),
-                    title=None, visible=None, result_unit=None, category_order=None,
+                    title=None, visible=None, unit=None, target_unit=None, equivalency=None, category_order=None,
                     category_label=None, category_labels=None, labels=None))]
                 #[allow(clippy::too_many_arguments, reason = "shared axis_in keywords")]
                 fn $side(
@@ -151,7 +152,9 @@ macro_rules! axis_factories {
                     minor_format: Py<PyAny>,
                     title: Option<&Bound<'_, PyAny>>,
                     visible: Option<bool>,
-                    result_unit: Option<String>,
+                    unit: Option<&Bound<'_, PyAny>>,
+                    target_unit: Option<&Bound<'_, PyAny>>,
+                    equivalency: Option<&PyEquivalency>,
                     category_order: Option<&Bound<'_, PyAny>>,
                     category_label: Option<&Bound<'_, PyAny>>,
                     category_labels: Option<&PyCategoryLabelSelection>,
@@ -163,7 +166,7 @@ macro_rules! axis_factories {
                             Axis::$side(input::direct_axis(values)?),
                             window.map(Bound::as_any),
                         ),
-                        (None, Some(window)) => (Axis::$side(capture_axis_window(window)?), None),
+                        (None, Some(window)) => (Axis::$side(measured_window(window)?), None),
                         (None, None) => return Err(PyTypeError::new_err(
                             "Axis requires values or a window",
                         )),
@@ -189,7 +192,7 @@ macro_rules! axis_factories {
                     let (options, roots) = extract_axis_options(
                         limits, scale, reversed, policy, None, minor, minor_ticks, breaks,
                         format, false, (!is_omitted(minor_format)).then_some(minor_format),
-                        minor_format.is_none(), title, visible, result_unit, false,
+                        minor_format.is_none(), title, visible, unit, target_unit, equivalency, (false, false), None, false,
                     )?;
                     Ok(Self { native: axis.options(options), roots })
                 }
@@ -243,8 +246,8 @@ macro_rules! axis_factories {
             }
 
             /// Read the immutable declaration, before tick selection and layout.
-            fn get_options(slf: &Bound<'_, Self>) -> PyAxisOptions {
-                PyAxisOptions { axis: slf.clone().unbind() }
+            fn get_options(&self, py: Python<'_>) -> PyResult<PyAxisOptions> {
+                Ok(PyAxisOptions { options: self.native.get_options().clone(), roots: self.roots.snapshot(py)? })
             }
 
             /// Return a new declaration with tick labels requested or hidden.
@@ -322,18 +325,98 @@ axis_factories!(bottom, top, left, right);
 
 /// Read-only view of the native declaration. No generated positions or fitted text.
 #[pyclass(name = "AxisOptions", module = "lichtung_plot.coordinates", frozen)]
-struct PyAxisOptions {
-    axis: Py<PyAxis>,
+pub(super) struct PyAxisOptions {
+    pub(super) options: AxisOptions,
+    pub(super) roots: AxisRoots,
 }
 
 impl PyAxisOptions {
     fn native(&self) -> &AxisOptions {
-        self.axis.get().native.get_options()
+        &self.options
     }
 }
 
+type PhysicalLimits = ((f64, Option<PyUnit>), (f64, Option<PyUnit>));
+
 #[pymethods]
 impl PyAxisOptions {
+    #[new]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "same declaration keywords as axis_in"
+    )]
+    #[pyo3(signature = (*, window=None, scale=None, reversed=None, major=None, ticks=None, minor=None, minor_ticks=None,
+        breaks=None, format=None, minor_format=None, title=None, visible=None, unit=None, target_unit=None, equivalency=None, result_unit=None))]
+    fn new(
+        window: Option<&Bound<'_, PyAny>>,
+        scale: Option<&Bound<'_, PyAny>>,
+        reversed: Option<bool>,
+        major: Option<&Bound<'_, PyAny>>,
+        ticks: Option<&Bound<'_, PyAny>>,
+        minor: Option<&Bound<'_, PyAny>>,
+        minor_ticks: Option<&Bound<'_, PyAny>>,
+        breaks: Option<&Bound<'_, PyAny>>,
+        format: Option<&Bound<'_, PyAny>>,
+        minor_format: Option<&Bound<'_, PyAny>>,
+        title: Option<&Bound<'_, PyAny>>,
+        visible: Option<bool>,
+        unit: Option<&Bound<'_, PyAny>>,
+        target_unit: Option<&Bound<'_, PyAny>>,
+        equivalency: Option<&PyEquivalency>,
+        result_unit: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let (options, roots) = extract_axis_options(
+            window,
+            scale,
+            reversed,
+            major,
+            ticks,
+            minor,
+            minor_ticks,
+            breaks,
+            format,
+            false,
+            minor_format,
+            false,
+            title,
+            visible,
+            unit,
+            target_unit,
+            equivalency,
+            (false, false),
+            result_unit,
+            false,
+        )?;
+        Ok(Self { options, roots })
+    }
+
+    #[getter]
+    fn unit(&self) -> Option<PyUnit> {
+        self.native().get_unit().map(Into::into)
+    }
+
+    #[getter]
+    fn unit_declaration(&self) -> Option<&str> {
+        self.native().get_unit_declaration()
+    }
+
+    #[getter]
+    fn target_unit(&self) -> Option<PyUnitTarget> {
+        self.native().get_target_unit().map(Into::into)
+    }
+
+    #[getter]
+    fn equivalency(&self) -> Option<PyEquivalency> {
+        self.native().get_equivalency().map(PyEquivalency)
+    }
+
+    #[getter]
+    fn physical_limits(&self) -> Option<PhysicalLimits> {
+        self.native()
+            .get_physical_limits()
+            .map(|[(lo, a), (hi, b)]| ((lo, a.map(Into::into)), (hi, b.map(Into::into))))
+    }
+
     #[getter]
     fn window(&self, py: Python<'_>) -> PyResult<Option<(Py<PyAny>, Py<PyAny>)>> {
         self.native()
@@ -346,7 +429,7 @@ impl PyAxisOptions {
     fn scale(&self, py: Python<'_>) -> PyResult<PyAxisScale> {
         Ok(PyAxisScale::from_parts(
             self.native().scale.clone(),
-            policy_roots(py, &self.axis.get().roots.scale)?,
+            policy_roots(py, &self.roots.scale)?,
         ))
     }
 
@@ -370,9 +453,7 @@ impl PyAxisOptions {
     /// Explicit positions and full Text labels in declaration order, or None.
     #[getter]
     fn exact_ticks<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
-        self.axis
-            .get()
-            .native
+        self.native()
             .get_major()
             .map(|ticks| {
                 let pairs = ticks
@@ -389,7 +470,7 @@ impl PyAxisOptions {
         tick_policy_object(
             py,
             self.native().get_tick_generation(),
-            policy_roots(py, &self.axis.get().roots.generation)?,
+            policy_roots(py, &self.roots.generation)?,
         )
     }
 
@@ -401,7 +482,7 @@ impl PyAxisOptions {
             .map(|fmt| {
                 Ok(PyNumericFormat::from_parts(
                     fmt.clone(),
-                    policy_roots(py, &self.axis.get().roots.format)?,
+                    policy_roots(py, &self.roots.format)?,
                 ))
             })
             .transpose()
@@ -411,7 +492,7 @@ impl PyAxisOptions {
     fn minor_ticks(&self, py: Python<'_>) -> PyResult<PyMinorTicks> {
         Ok(PyMinorTicks::from_parts(
             self.native().minor_ticks.clone(),
-            policy_roots(py, &self.axis.get().roots.minor)?,
+            policy_roots(py, &self.roots.minor)?,
         ))
     }
 
@@ -426,13 +507,16 @@ impl PyAxisOptions {
     }
 
     #[getter]
-    fn result_unit(&self) -> Option<&str> {
-        self.native().result_unit.as_deref()
+    fn result_unit(&self) -> Option<PyUnit> {
+        self.native().get_result_unit().map(Into::into)
     }
 
     #[expect(clippy::needless_pass_by_value, reason = "PyO3 traversal signature")]
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
-        visit.call(&self.axis)
+        for root in self.roots.groups().into_iter().flatten() {
+            visit.call(root)?;
+        }
+        Ok(())
     }
 }
 

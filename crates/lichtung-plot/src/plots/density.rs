@@ -291,7 +291,7 @@ impl PreparedDensity {
             prepared.x_range = units.position.convert_interval(prepared.x_range)?;
             prepared.maximum = 0.;
             for curve in &mut prepared.curves {
-                units.densities(&mut curve.densities)?;
+                units.densities(&curve.grid, &mut curve.densities)?;
                 units.grid(&mut curve.grid)?;
                 prepared.maximum = curve
                     .densities
@@ -299,7 +299,7 @@ impl PreparedDensity {
                     .copied()
                     .fold(prepared.maximum, f64::max);
                 if let Some(capture) = &mut curve.capture {
-                    capture.bandwidth = units.width.convert(capture.bandwidth)?;
+                    capture.bandwidth = units.bandwidth.convert(capture.bandwidth)?;
                 }
             }
         }

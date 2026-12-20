@@ -13,7 +13,74 @@ use sha2::{Digest, Sha256};
 use ttf_parser::{name_id, Tag};
 
 const CFF: Tag = Tag::from_bytes(b"CFF ");
+const CFF2: Tag = Tag::from_bytes(b"CFF2");
 const GLYF: Tag = Tag::from_bytes(b"glyf");
+
+// A broken variation table must not turn into an apparently static
+// default face. In particular, the outline parser tolerates missing fvar.
+fn check_instance(face: &Face<'_>, weight: Option<f32>) -> Result<()> {
+    let raw = face.raw_face();
+    let declares = |tag| raw.table_records.into_iter().any(|r| r.tag == tag);
+    let tables = face.tables();
+    let variation_tables = [
+        (b"fvar", tables.fvar.is_some()),
+        (b"gvar", tables.gvar.is_some()),
+        (b"avar", tables.avar.is_some()),
+        (b"HVAR", tables.hvar.is_some()),
+        (b"MVAR", tables.mvar.is_some()),
+        (b"CFF2", tables.cff2.is_some()),
+    ];
+    if variation_tables
+        .iter()
+        .any(|(tag, parsed)| declares(Tag::from_bytes(tag)) && (!face.is_variable() || !parsed))
+    {
+        return Err(Error::Render(
+            "missing or invalid font instance information".into(),
+        ));
+    }
+    let mut weights = face
+        .variation_axes()
+        .into_iter()
+        .filter(|a| a.tag == Tag::from_bytes(b"wght"));
+    let valid = match (weights.next(), weight) {
+        (Some(axis), Some(w)) => {
+            (axis.min_value..=axis.max_value).contains(&w) && weights.next().is_none()
+        }
+        (None, None) => true,
+        _ => false,
+    };
+    if !valid
+        || face.variation_coordinates().len() != usize::from(face.variation_axes().len())
+        || face.is_variable()
+            && (declares(CFF)
+                || declares(GLYF) == declares(CFF2)
+                || declares(GLYF) && tables.gvar.is_none()
+                || declares(CFF2) && tables.hvar.is_none())
+    {
+        return Err(Error::Render(
+            "cannot verify retained font instance or outlines".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn static_subset(
+    font: &PublicationFont,
+    face: &Face<'_>,
+    mapper: &GlyphRemapper,
+) -> Result<Vec<u8>> {
+    let bytes = face.raw_face().data;
+    let index = font.face_index();
+    let result = if face.is_variable() {
+        let coordinate = font
+            .weight_axis()
+            .map(|w| (subsetter::Tag::new(b"wght"), w));
+        subsetter::subset_with_variations(bytes, index, coordinate.as_slice(), mapper)
+    } else {
+        subsetter::subset(bytes, index, mapper)
+    };
+    result.map_err(|e| Error::Render(format!("font subset failed: {e}").into()))
+}
 
 impl UsedFace {
     pub(super) fn new(font: &PublicationFont, face: &Face<'_>, context: String) -> Result<Self> {
@@ -22,23 +89,21 @@ impl UsedFace {
                 "font permission prohibits embedding outlines".into(),
             ));
         }
-        if face.is_variable() || face.raw_face().table(Tag::from_bytes(b"CFF2")).is_some() {
-            return Err(Error::Render(
-                "cannot guarantee the selected variation of a variable or CFF2 font".into(),
-            ));
-        }
+        check_instance(face, font.weight_axis())?;
         let ttf = face.raw_face().table(GLYF).is_some();
-        if !ttf && face.raw_face().table(CFF).is_none() {
+        if !ttf && face.raw_face().table(CFF).is_none() && face.tables().cff2.is_none() {
             return Err(Error::Render(
                 "font has neither TrueType nor CFF outlines".into(),
             ));
         }
         let subset = font.allows_subsetting().then(GlyphRemapper::new);
         if subset.is_none()
-            && (!ttf || ttf_parser::fonts_in_collection(face.raw_face().data).is_some())
+            && (!ttf
+                || face.is_variable()
+                || ttf_parser::fonts_in_collection(face.raw_face().data).is_some())
         {
             return Err(Error::Render(
-                "font prohibits subsetting; cannot safely embed a collection or CFF face whole"
+                "font prohibits subsetting; cannot safely embed a collection, variable or CFF face whole"
                     .into(),
             ));
         }
@@ -55,8 +120,7 @@ impl UsedFace {
         let bytes = face.raw_face().data;
         let subset;
         let program = if let Some(mapper) = &self.subset {
-            subset = subsetter::subset(bytes, self.font.face_index(), mapper)
-                .map_err(|e| Error::Render(format!("font subset failed: {e}").into()))?;
+            subset = static_subset(&self.font, &face, mapper)?;
             &subset[..]
         } else {
             bytes
@@ -121,7 +185,9 @@ impl UsedFace {
             let mut cmap = UnicodeCmap::<u16>::new(Name(cmap_name.as_bytes()), system(b"UCS"));
             for (&code, text) in &map.unicode {
                 crate::operation::check()?;
-                cmap.pair_with_multiple(code, text.chars());
+                if !text.is_empty() {
+                    cmap.pair_with_multiple(code, text.chars());
+                }
             }
             let cmap = cmap.finish();
             doc.pdf.cmap(to_unicode, data(cmap.as_slice())?).finish();
@@ -195,4 +261,118 @@ fn descriptor(
         desc.font_file2(stream);
     }
     Ok(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Affine2D, Fonts, PublicationGlyph, PublicationItem, Stream};
+    use super::*;
+    use crate::font::canonical::{
+        named_stack, tests::variable::rectangle, PreparedFontEnvironment, RequestedWeight,
+        ShapingDirection,
+    };
+
+    fn selected(bytes: Vec<u8>, weight: RequestedWeight) -> PublicationFont {
+        let env = PreparedFontEnvironment::synthetic_shaping_fonts(vec![bytes]);
+        let pair = env
+            .resolve_pair(0, &named_stack(&["Variable"]), weight, &['A'])
+            .unwrap();
+        PublicationFont::new(&env.materialized_snapshot_for_test(), pair.primary).unwrap()
+    }
+
+    #[test]
+    fn both_variable_formats_embed_the_shaped_instance_as_static_truetype() {
+        for cff2 in [false, true] {
+            let env = PreparedFontEnvironment::synthetic_shaping_fonts(vec![rectangle(cff2, 0)]);
+            let mut instances = Fonts::default();
+            let mut next = 3;
+            for (ordinal, weight, width) in [
+                (0, RequestedWeight::Normal, 500),
+                (1, RequestedWeight::Semibold, 540),
+                (2, RequestedWeight::Bold, 560),
+            ] {
+                let pair = env
+                    .resolve_pair(ordinal, &named_stack(&["Variable"]), weight, &['A'])
+                    .unwrap();
+                let shaped = env
+                    .shape_run(
+                        pair.primary,
+                        "A",
+                        ShapingDirection::LeftToRight,
+                        rustybuzz::script::LATIN,
+                    )
+                    .unwrap();
+                let glyph = &shaped.glyphs[0];
+                assert_eq!(glyph.ink.unwrap().x_max, width);
+                let advance = if cff2 { 600 + (width - 500) / 2 } else { 600 };
+                assert_eq!(glyph.x_advance, i32::from(advance));
+                let font =
+                    PublicationFont::new(&env.materialized_snapshot_for_test(), pair.primary)
+                        .unwrap();
+                let glyphs = [PublicationGlyph {
+                    glyph_id: glyph.glyph_id,
+                    cluster: 0,
+                    transform: Affine2D::identity(),
+                    outline: crate::elements::Path2D::new().into(),
+                }];
+                let items = [PublicationItem::GlyphRun {
+                    font: &font,
+                    glyphs: &glyphs,
+                    source: "A",
+                    span: 0..1,
+                    paint: crate::Color::rgb(0, 0, 0),
+                    font_size: 12.,
+                    layer: None,
+                    bidi_level: 0,
+                    construction_part: false,
+                }];
+                for page in [1, 2] {
+                    instances
+                        .show(
+                            &mut Stream::default(),
+                            &items,
+                            Affine2D::identity(),
+                            page,
+                            &mut next,
+                        )
+                        .unwrap();
+                }
+                assert_eq!(instances.0.len(), ordinal as usize + 1);
+
+                let face = parse(&font).unwrap();
+                assert!(check_instance(&face, None).is_err());
+                let mapper = instances.0[&font.identity].subset.as_ref().unwrap();
+                let cid = GlyphId(mapper.get(glyph.glyph_id).unwrap());
+                let bytes = static_subset(&font, &face, mapper).unwrap();
+                let program = Face::parse(&bytes, 0).unwrap();
+                assert!(!program.is_variable());
+                assert!(
+                    program.tables().glyf.is_some()
+                        && program.tables().cff2.is_none()
+                        && program.tables().gvar.is_none()
+                );
+                assert_eq!(program.glyph_bounding_box(cid).unwrap().x_max, width);
+                assert_eq!(
+                    i32::from(program.glyph_hor_advance(cid).unwrap()),
+                    glyph.x_advance
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn no_default_or_whole_file_escape_for_an_unavailable_instance() {
+        for cff2 in [false, true] {
+            let denied = selected(rectangle(cff2, 2), RequestedWeight::Normal);
+            assert!(denied.embedding_bytes().is_none());
+            assert!(parse(&denied).is_err());
+            let whole = selected(rectangle(cff2, 256), RequestedWeight::Normal);
+            assert!(UsedFace::new(&whole, &parse(&whole).unwrap(), String::new()).is_err());
+            let mut broken = rectangle(cff2, 0);
+            let offset = broken.windows(4).position(|w| w == b"fvar").unwrap();
+            broken[offset..offset + 4].copy_from_slice(b"fvaa");
+            let font = selected(broken, RequestedWeight::Normal);
+            assert!(UsedFace::new(&font, &parse(&font).unwrap(), String::new()).is_err());
+        }
+    }
 }

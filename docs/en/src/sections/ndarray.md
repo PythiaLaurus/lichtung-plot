@@ -54,6 +54,11 @@ repeat by source row. `_cells` methods explicitly bind expanded slots, and
 select the generated dimension. Scope is never guessed from matching lengths.
 Many-y Line bounds require matching collections/matrices; one pair is not reused.
 
+Use `binding::with_unit` to declare a unit on a view, for example
+`Histogram::new(with_unit(periods.view(), "s")?)?`. You can also wrap supplied bin edges,
+heights and independent curve columns individually. See [distribution units](#distribution-units)
+for target selection, bin widths and density readback.
+
 Histogram `geometry(lower, upper, height, stat)` accepts supplied bins alone.
 Use `geometry_from_data(source, lower, upper, height, stat)` for source columns.
 Add optional `kde(x, density)` and `rug(x, baseline, top)` with direct variables,
@@ -143,6 +148,26 @@ fails capture at its rule path.
 snapshot owned or borrowed exact-family children while retaining the parent's
 family, lookup context and binding metadata; core `InsetOptions` is re-exported
 at the adapter root and `coordinates::AxisWindow2D` supplies typed source windows.
+
+### Reading typed SI values
+
+Enable the `uom` feature on `lichtung-plot-ndarray` and add `uom` 0.38.0.
+`binding::uom_values` snapshots any of its 117 named SI quantities as stored,
+including nullable `f32` and `f64` values. For example, `uom` stores information
+in bytes. To display bits, convert the snapshot or set a plot target.
+
+```rust
+use lichtung_plot_ndarray::{binding::uom_values, Result};
+use uom::si::{f32::Information, information::bit};
+
+fn main() -> Result<()> {
+    let sizes = [Information::new::<bit>(12.), Information::new::<bit>(24.)];
+    let bytes = uom_values("payload", &sizes)?;
+    assert_eq!(bytes.get(0), Some(Some(1.5)));
+    assert_eq!(bytes.converted("bit")?.get(0), Some(Some(12.)));
+    Ok(())
+}
+```
 
 Run `cargo run --locked --offline -p lichtung-plot-ndarray --example strided_heatmap`.
 No output argument is required; one optional directory redirects the SVGs and is

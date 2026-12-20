@@ -1256,7 +1256,22 @@ pub(crate) fn populate_secondary_auto_ranges(
                 if facet_cell.is_some() && !filter_by_facet {
                     panels
                         .iter()
-                        .filter(|other| std::ptr::eq(other.source, source))
+                        .filter(|other| {
+                            std::ptr::eq(other.source, source)
+                                || (other.source.identity == source.identity
+                                    && other
+                                        .scope
+                                        .panel_path()
+                                        .steps()
+                                        .split_last()
+                                        .map(|(_, parent)| parent)
+                                        == panel
+                                            .scope
+                                            .panel_path()
+                                            .steps()
+                                            .split_last()
+                                            .map(|(_, parent)| parent))
+                        })
                         .map(|other| other.scientific_overlays.as_slice())
                         .collect()
                 } else {

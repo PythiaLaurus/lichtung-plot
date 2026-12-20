@@ -425,6 +425,37 @@ pub(crate) enum PlotInput {
 }
 
 impl PlotInput {
+    /// Samples whose statistical reduction precedes display conversion.
+    pub(crate) fn reduction_samples(&mut self, logical: usize) -> Option<&mut NumericValues> {
+        use crate::spec::BarSource;
+        match self {
+            Self::Regression { x, y } | Self::Marginal { x, y } => {
+                Some(if logical == 0 { x } else { y })
+            }
+            Self::Density { values }
+            | Self::Qq { values }
+            | Self::Boxplot { value: values, .. }
+            | Self::Violin { value: values, .. }
+            | Self::StackedBar { value: values, .. }
+            | Self::StackedHorizontalBar { value: values, .. } => Some(values),
+            Self::Histogram { input } => match &mut input.source {
+                HistogramSource::Samples(v) => Some(v),
+                HistogramSource::Geometry(_) => None,
+            },
+            Self::Raincloud { input } => match &mut input.source {
+                RaincloudSource::Samples { values, .. } => Some(values),
+                RaincloudSource::Geometry(_) => None,
+            },
+            Self::Bar { input, .. } | Self::HorizontalBar { input, .. } => {
+                match &mut input.source {
+                    BarSource::Samples { values, .. } => Some(values),
+                    BarSource::Estimates { .. } | BarSource::Intervals { .. } => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn len(&self) -> usize {
         match self {
             Self::Regression { x, .. } | Self::Marginal { x, .. } => x.len(),

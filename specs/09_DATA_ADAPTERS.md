@@ -8,6 +8,11 @@ including through development dependencies. Neither adapter depends on the other
 They own lookup, conversion, origin metadata and configuration forwarding, not
 another renderer, statistical model, runtime, network or asset provisioner.
 
+A measured binding delegates to the [scientific measurement contract](10_SCIENTIFIC_UNITS.md).
+Keep the original unit on its field when projecting or gathering rows. Rebinding
+checks actual unit metadata and keeps the physical references of authored
+settings. The target is independent of the replacement source.
+
 Both adapters re-export native roots and functional modules at their canonical
 relative paths, including descendants of `kind` and `stats`. Every native value
 retains its original definition, methods, bounds, errors and usage after only a
@@ -325,6 +330,67 @@ NaN, infinity and signed zero. Temporal columns retain exact calendar days,
 Unix nanoseconds and timezone metadata, or signed nanoseconds and the
 declared elapsed unit. These owning values do not depend on a borrowed host
 array or a machine-local timezone.
+
+`data::Duration::from_unit` and `from_ratio` accept fixed rational time
+units. `Quantity::to_duration` uses the exact represented binary64 input.
+Rounding to nanoseconds happens once, to nearest with ties to even. A
+nonzero interval rounding to zero, overflow, calendar units and incompatible
+quantity kinds fail. `whole_units` requires an integral result; `to_quantity`
+rounds only the final value. All directions require a linear time unit
+with a rational scale and zero origin. Convert logarithmic levels explicitly
+to linear units first, even when their reference is a duration. An elapsed
+day is 86,400 seconds. The fixed Julian year (`yr`, `julian_year`) is
+31,557,600 seconds. Calendar `month` and ambiguous `year` fail.
+
+`data::CfTimeReference` admits a fixed-day subset of CF 1.12 §4.4.
+`TimeValues::from_cf` decodes nullable integer or binary64 offsets with
+their original row numbers. The reference retains `units`, `calendar` and
+`time_scale` and validates them on deserialization. `cf_reference()` reads
+it on the column, its source component or a single-column role. The epoch
+and decoded instants retain the fixed offset. A display timezone change
+does not affect these instants.
+
+- Accept `since` with nanoseconds, microseconds, milliseconds, seconds,
+  minutes, hours or days. Reference dates use `year-month-day`, optionally
+  followed by a space or `T`, `hour:minute[:second[.fraction]]` and an
+  optional fixed offset (`Z`, `UTC`, `±h`, `±hh`, `±hmm`, `±hhmm` or
+  `±h:mm`/`±hh:mm`). At most nine fractional digits are accepted.
+  An omitted clock or zone means midnight or zero offset respectively.
+  Whitespace between fields may include runs of Unicode whitespace. Preserve
+  `units` verbatim through replay; storage depends on the actual input size.
+- `standard` (default) and `gregorian` admit epochs and results from
+  1582-10-15 in both the reference zone and UTC. `proleptic_gregorian`
+  admits earlier Gregorian dates. Other calendars fail at the instant boundary.
+  A producer can retain raw offsets, units, calendar and scale as source
+  metadata for `360_day`, `365_day`/`noleap`, `366_day`/`all_leap`, `julian`
+  or `none`. Custom calendars also need their month lengths and leap rules.
+  These remain calendar coordinates outside `CfTimeReference` and `TimeValues`;
+  no Unix epoch or Gregorian `Date` is inferred for them.
+- Absent time-scale metadata uses Unix civil coordinates. This convention
+  makes no assertion about leap seconds in the producer's observations.
+  Explicit `unix`, `posix` and `leap_seconds: none` use fixed seconds.
+  `Z` and `UTC` in the zone position denote a zero offset only.
+  Explicit UTC/TAI scales, other leap-second policies and second 60 fail.
+  Conversion requires a known source scale and epoch, an authoritative
+  UTC–TAI offset history covering the epoch and observations (including
+  leap transitions), and a policy for instants unrepresentable on the Unix
+  timeline. Never extrapolate a current offset or guess future leap seconds.
+- `decode_integer` and `encode_integer` keep integral offsets exact.
+  `decode` and `decode_ratio` round the final instant once to the nearest
+  Unix nanosecond, ties to even. A nonzero offset rounding back to the epoch
+  fails. `encode` subtracts exact instants before rounding to binary64.
+  Use integer encoding to retain large exact counts.
+
+Full recipes record the observed reference under `<role>_cf_time` for
+an instant input (including `values_cf_time` for a standalone axis) or
+`cf_time` on an instant panel field.
+The declaration contains the three strings `units`, `calendar` and
+`time_scale`. `BindingRequirement::cf_reference()` exposes this requirement.
+`BindingRequirement::temporal_type()` identifies a date, instant or
+duration role from the declaration, including for empty key vectors.
+Rebinding supplies a decoded CF instant column. Its own validated reference
+follows the new data, including a changed epoch. Missing CF metadata fails;
+the saved reference never reinterprets raw numbers or shifts decoded instants.
 
 Explicit estimate availability retains the actual statuses and, when mapped,
 the original Boolean or category values and the complete ordered mapping.
@@ -1305,8 +1371,11 @@ precedence over inherited IDs. Sampling units are actual categorical inputs
 on that same observation domain.
 
 The selection grammar distinguishes original keys, signed logical indices,
-ordered collections, slices, all columns, and numeric-only discovery. Named
-members of a structured object have no implied table axis. Dynamic discovery
+ordered collections, slices, all columns, and numeric-only discovery. Resolve
+authored slice bounds against the current width without clipping. For a
+reverse slice the exclusive stop may resolve to the boundary before column
+zero; an explicit negative stop remains relative to the new width on replay.
+Named members of a structured object have no implied table axis. Dynamic discovery
 requires a real logical column axis and actual logical numeric types. Direct
 vectors preserve their declared semantic names separately from binding names.
 Automatic binding groups use actual logical-source and capture evidence.
@@ -1320,6 +1389,10 @@ positional selection, a tuple is one complete key, and an unresolved key
 cannot silently become another field. Portable keys preserve exact integer
 and temporal values and finite binary64 keys. A missing portable key is an
 explicit unresolved declaration rather than a guessed column.
+When a Python recipe vector supplies a NumPy floating scalar wider than
+binary64, numeric roles may use its binary64 projection. A finite scalar
+of that type retains an unavailable key identity, even when the projection
+equals an existing key.
 
 Wide and indexed Line/Scatter inputs, wide and column-category distribution
 inputs, rectangular Heatmap grids and ordered Matrix variables retain their
@@ -1406,16 +1479,31 @@ The six local readers are ordinary internal core dependencies. CSV and TSV
 retain original text tokens, with the declared delimiter, encoding, header,
 schema and missing-token policy. Each actual consuming role interprets the
 tokens independently, respecting declared binary32 precision for numeric
-interpretation. JSON uses explicit members and logical vector/rectangle
-shape; repeated object members are rejected. Integer tokens retain exact
-record identities, including integer zero written with a negative sign,
+interpretation. Boolean schema checks, typed keys and Boolean roles accept
+trimmed `true` and `false` in any ASCII letter case. Empty tokens remain
+missing for Boolean consumption. JSON uses explicit members and logical
+vector/rectangle shape; repeated object members are rejected. Integer tokens
+retain exact record identities, including integer zero written with a negative sign,
 while numeric consumption retains that sign. NPY and NPZ preserve the admitted
 array rank, dtype, logical coordinate order and declared byte order; NPZ
 members remain independently shaped and are selected by their real member
-keys. Parquet supplies actual schema, nullable primitive values, dictionary
-identities and exact supported temporal values; only adopted fields are
-decoded. Local sources are resolved when used, with explicit format taking
+keys. NumPy day and week datetime arrays represent whole calendar dates
+relative to 1970-01-01, with `NaT` missing. No timezone is inferred from
+sub-day datetime arrays. Parquet supplies actual schema, nullable primitive
+values, dictionary identities and exact supported temporal values; only
+adopted fields are decoded. For a zoned timestamp, derive the offset and
+fold from the exact instant in its declared zone, as for Polars. A timestamp
+without a zone retains its local wall-clock fields. Local sources are resolved when used, with explicit format taking
 precedence over suffix selection. The renderer has no network reader.
+
+Recipe `date` keys and the date part of `local_timestamp` keys use the
+proleptic Gregorian calendar, including year zero and the full signed 32-bit
+year range. Write year, month and day in that order, with at least four year
+digits and a leading minus for negative years. A date has no timezone.
+Python reads years 1 through 9999 as `datetime.date` and other years as
+immutable `data.Date`. Both representations round-trip as the same Gregorian
+date type in keys, table cells, columns and axis coordinates. In the shared
+year range they compare and hash equally.
 
 `key_map` is an optional property of an adopted file source. It resolves
 logical keys against actual file keys or positions simultaneously, preserving
@@ -3283,7 +3371,7 @@ once within one operation.
 
 The `.avif` and `.jp2` suffixes select `avif` and `jp2`. Both devices
 default to source size and accept at most one of `sizing="source"`,
-`width`, `height` or `scale`. AVIF also accepts `dpi` as an alternative.
+`width`, `height`, `scale` or `dpi`.
 Both keep alpha by default. With `alpha=false`, supply an opaque `matte`
 if any transparency remains. `icc` is a complete RGB profile describing
 the sRGB samples. Encode `icc` and AVIF `exif` as standard base64 strings
@@ -3303,7 +3391,9 @@ in the document. AVIF `xmp` is UTF-8 XML text.
   page sizes and order without durations. Remove bookmarks before export.
 * JP2 accepts one image. Omitting `ratio` selects lossless coding.
   A finite `ratio` greater than one selects lossy coding. An explicit
-  `lossless` must agree with that choice. JP2 rejects `quality` and `dpi`.
+  `lossless` must agree with that choice. JP2 rejects `quality`. Explicit
+  `dpi` must round-trip through the JP2 resolution fields (see the
+  rendering contract). This also applies to independent images in ZIPs.
 
 For example, this output declaration keeps full chroma resolution in a
 resized AVIF preview:
@@ -3315,8 +3405,8 @@ image = "preview.avif"
 image_options = { width = 960, quality = 85, chroma = "444" }
 ```
 
-For `composite`, `.avif` and `.jp2` accept `--lossless`, `--no-alpha`
-and `--icc FILE`. AVIF also accepts `--quality`, `--dpi`, `--avif-speed`,
+For `composite`, `.avif` and `.jp2` accept `--lossless`, `--no-alpha`,
+`--dpi` and `--icc FILE`. AVIF also accepts `--quality`, `--avif-speed`,
 `--avif-chroma`, `--avif-limited-range`, `--avif-pasp H V`,
 `--avif-exif FILE` and `--avif-xmp FILE`. Supply binary ICC and Exif
 files and UTF-8 XMP. Use `--jp2-ratio N` for lossy JP2.
@@ -3553,8 +3643,8 @@ and `threshold` from 0 through 1. A threshold and a matte are mutually
 exclusive.
 SGI takes `compression` (`none` or `rle`). JPEG and WebP accept integer
 `quality` from 0 through 100. WebP `lossless=true` conflicts with `quality`.
-TIFF accepts `compression` (`none`, `deflate` or `lzw`). WebP and TIFF do
-not take `matte`. Device names are `jpeg`, `webp` and `tiff`; paths with
+TIFF accepts `compression` (`none`, `deflate` or `lzw`). WebP and TIFF keep
+alpha unless an opaque `matte` is supplied. Device names are `jpeg`, `webp` and `tiff`; paths with
 `.jpg` or `.tif` infer the same devices as `.jpeg` or `.tiff`.
 
 For an image or a collection of pages, `device="pictex"` selects a
@@ -3670,7 +3760,7 @@ SVGZ also accepts `--compression-level`. Vector devices other than PiCTeX accept
 `--raster-dpi`. Use `--matte "#RRGGBB"` to supply an opaque background,
 for example when expanding a canvas for PPM. For raster output, a flat composite uses source dimensions
 unless given one of `--scale`, `--output-width`, `--output-height` or
-(PNG, BMP, JPEG, WebP and TIFF only) `--dpi`. Use `--quality` for JPEG or
+(PNG, BMP, JPEG, WebP, TIFF, AVIF, JP2 and PSD) `--dpi`. Use `--quality` for JPEG or
 lossy WebP, `--lossless` for WebP and `--tiff-compression` for TIFF.
 Other device-specific options are `--png-compression`,
 `--bmp-bit-depth`, `--ppm-encoding`, `--ppm-transfer`, `--ppm-maxval` and

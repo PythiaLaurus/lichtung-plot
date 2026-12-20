@@ -85,11 +85,11 @@ impl Column {
             Self::Duration(values) => values.iter().map(V::from).collect(),
             Self::Keys {
                 values,
-                integer_negative_zero,
+                numeric_projections,
                 ..
             } => collect_source(values.iter().enumerate().map(|(i, v)| {
-                if integer_negative_zero.binary_search(&i).is_ok() {
-                    return Ok(V::Float(-0.0));
+                if let Some(&value) = numeric_projections.get(&i) {
+                    return Ok(V::Float(value));
                 }
                 scalar(v.cloned())
             }))?,

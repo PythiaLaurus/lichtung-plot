@@ -264,6 +264,7 @@ pub struct DataComponentInfo {
     name: Option<String>,
     value_type: DataValueType,
     axis_type: Option<AxisValueType>,
+    cf_reference: Option<super::CfTimeReference>,
     shape: Arc<[usize]>,
     nullable: bool,
     has_nulls: bool,
@@ -291,6 +292,7 @@ impl DataComponentInfo {
             name: name.map(str::to_owned),
             value_type,
             axis_type: None,
+            cf_reference: None,
             shape: Arc::from([length]),
             nullable,
             has_nulls,
@@ -397,6 +399,7 @@ impl DataComponentInfo {
             values.has_nulls(),
         );
         info.axis_type = Some(AxisValueType::Instant);
+        info.cf_reference = values.cf_reference().cloned();
         info
     }
 
@@ -508,6 +511,7 @@ impl DataComponentInfo {
                 name: None,
                 value_type: DataValueType::EstimateStatuses,
                 axis_type: None,
+                cf_reference: None,
                 shape: Arc::from([statuses.len()]),
                 nullable: false,
                 has_nulls: false,
@@ -572,6 +576,10 @@ impl DataComponentInfo {
     /// Axis type, when the component itself is an axis.
     pub fn axis_type(&self) -> Option<AxisValueType> {
         self.axis_type
+    }
+    /// Validated CF reference of this instant column, if present.
+    pub fn cf_reference(&self) -> Option<&super::CfTimeReference> {
+        self.cf_reference.as_ref()
     }
     /// Actual value shape.
     pub fn shape(&self) -> Option<&[usize]> {
@@ -856,6 +864,16 @@ impl DataRoleInfo {
     /// Actual native axis type, if an axis.
     pub fn axis_type(&self) -> Option<AxisValueType> {
         self.axis_type
+    }
+    /// Validated CF reference of a single instant column.
+    pub fn cf_reference(&self) -> Option<&super::CfTimeReference> {
+        let [domain] = self.domains() else {
+            return None;
+        };
+        let [component] = domain.components.as_ref() else {
+            return None;
+        };
+        component.cf_reference()
     }
     /// Actual payload shape, if it has one shape.
     pub fn shape(&self) -> Option<&[usize]> {

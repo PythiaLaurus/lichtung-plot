@@ -18,6 +18,15 @@ pub(crate) mod sealed {
     }
 
     pub trait Sealed {
+        fn projected_source(&self) -> Option<(&dyn super::ArraySource, Vec<usize>)> {
+            None
+        }
+        fn projected_units(&self) -> crate::unit_input::ColumnUnits {
+            Vec::new()
+        }
+        fn unit_map(&self) -> Option<&std::collections::HashMap<usize, crate::units::Unit>> {
+            None
+        }
         fn selected_index(&self) -> Option<usize> {
             None
         }
@@ -175,7 +184,7 @@ pub(crate) fn repeat<T: Clone>(
 }
 
 macro_rules! role_input {
-    ($trait:ident, $bind:ident, $raw:ident, $repeated:ident, $ty:ty, $native:ident, $bound:path, $supported:ident, $convert:expr, $column:ident, $construct:expr) => {
+    ($trait:ident, $bind:ident, $raw:ident, $repeated:ident, $ty:ty, $native:ident, $bound:path, $supported:ident, $convert:expr, $column:ident, $construct:expr $(, $declare:path)?) => {
         #[doc = concat!("Sealed ", stringify!($trait), " role: logical column index, foreign vector, validity pair or native values.")]
         pub trait $trait: sealed::Sealed + Sized {
             #[doc(hidden)] fn $raw(self, source: Option<&dyn ArraySource>, role: &'static str) -> BindingResult<Raw<$ty>>;
@@ -189,6 +198,17 @@ macro_rules! role_input {
             }
         }
         impl $trait for usize {
+            $(
+                fn $bind(self, source: Option<&dyn ArraySource>, role: &'static str) -> BindingResult<$native> {
+                    self.$repeated(source, role, 1)
+                }
+                fn $repeated(self, source: Option<&dyn ArraySource>, role: &'static str, copies: usize) -> BindingResult<$native> {
+                    let (name, values) = self.$raw(source, role)?;
+                    let unit = source.and_then(sealed::Sealed::unit_map).and_then(|map| map.get(&self));
+                    let values = if copies == 1 { values } else { repeat(values, copies, role)? };
+                    $declare(NumericValues::nullable(name, values), unit)
+                }
+            )?
             fn $raw(self, source: Option<&dyn ArraySource>, role: &'static str) -> BindingResult<Raw<$ty>> {
                 let source = crate::source::lookup(source, self, role)?;
                 let values = source.$column(self, role)?;
@@ -225,7 +245,8 @@ role_input!(
     NUMERIC,
     ArrayElement::numeric,
     numeric_column,
-    |name, values| Ok(NumericValues::nullable(name, values))
+    |name, values| Ok(NumericValues::nullable(name, values)),
+    crate::unit_input::declare
 );
 role_input!(
     CategoryInput,
@@ -441,6 +462,25 @@ impl AxisInput for usize {
         role: &'static str,
     ) -> BindingResult<AxisValues> {
         crate::source::lookup(source, self, role)?.axis_column(self, role)
+    }
+    fn bind_axis_repeated(
+        self,
+        source: Option<&dyn ArraySource>,
+        role: &'static str,
+        copies: usize,
+    ) -> BindingResult<AxisValues> {
+        let source = crate::source::lookup(source, self, role)?;
+        if source.unit_map().is_some_and(|map| map.contains_key(&self))
+            && matches!(source.axis_kind(self, role)?, sealed::AxisKind::Numeric)
+        {
+            return self
+                .bind_numeric_repeated(Some(source), role, copies)
+                .map(AxisValues::Numeric);
+        }
+        source
+            .axis_column(self, role)?
+            .repeat_rows(copies)
+            .map_err(|error| binding(role, error.to_string()))
     }
 }
 fn axis<T: ArrayElement>(

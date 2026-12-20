@@ -23,6 +23,99 @@ use crate::{
 };
 use std::path::Path;
 
+macro_rules! axis_units {
+    ($source:ident, $target:ident, $with:ident, $relation:ident, $get:ident, $declaration:ident, $get_target:ident, $clear:ident, $clear_target:ident, $limits:ident) => {
+        impl<K: kind::Marker> PlotAdapter<'_, K> {
+            /// Declare the source unit of bare values. This preserves the original magnitudes.
+            pub fn $source(mut self, unit: impl crate::units::IntoUnit) -> crate::Result<Self> {
+                self.plot = self.plot.$source(unit)?;
+                Ok(self)
+            }
+
+            /// Set the display target. With a fixed target, subsequent bare limits use that unit.
+            pub fn $target(
+                mut self,
+                unit: impl crate::units::IntoUnitTarget,
+            ) -> crate::Result<Self> {
+                self.plot = self.plot.$target(unit)?;
+                Ok(self)
+            }
+
+            /// Convert to a fixed target through an explicit physical relation.
+            /// Setting or clearing the ordinary target removes the relation.
+            pub fn $with(
+                mut self,
+                target: impl crate::units::IntoUnit,
+                relation: crate::units::Equivalency,
+            ) -> crate::Result<Self> {
+                self.plot = self.plot.$with(target, relation)?;
+                Ok(self)
+            }
+
+            /// Physical relation explicitly selected for this axis.
+            pub fn $relation(&self) -> Option<crate::units::Equivalency> {
+                self.plot.$relation()
+            }
+
+            /// Clear the axis declaration while retaining any source column unit.
+            pub fn $clear(mut self) -> crate::Result<Self> {
+                self.plot = self.plot.$clear()?;
+                Ok(self)
+            }
+
+            /// Clear the authored target and infer it from participating sources.
+            pub fn $clear_target(mut self) -> crate::Result<Self> {
+                self.plot = self.plot.$clear_target()?;
+                Ok(self)
+            }
+
+            /// Read the limits and the references captured when they were set.
+            pub fn $limits(&self) -> Option<[(f64, Option<&crate::units::Unit>); 2]> {
+                self.plot.$limits()
+            }
+
+            /// Read the source unit, including any column declaration.
+            pub fn $get(&self) -> Option<&crate::units::Unit> {
+                self.plot.$get()
+            }
+
+            /// Read the original source declaration without preparing the plot.
+            pub fn $declaration(&self) -> Option<&str> {
+                self.plot.$declaration()
+            }
+
+            /// Read the configured target, including an automatic selection policy.
+            pub fn $get_target(&self) -> Option<&crate::units::UnitTarget> {
+                self.plot.$get_target()
+            }
+        }
+    };
+}
+axis_units!(
+    x_unit,
+    x_target_unit,
+    x_target_unit_with,
+    get_x_equivalency,
+    get_x_unit,
+    get_x_unit_declaration,
+    get_x_target_unit,
+    clear_x_unit,
+    clear_x_target_unit,
+    get_x_physical_limits
+);
+axis_units!(
+    y_unit,
+    y_target_unit,
+    y_target_unit_with,
+    get_y_equivalency,
+    get_y_unit,
+    get_y_unit_declaration,
+    get_y_target_unit,
+    clear_y_unit,
+    clear_y_target_unit,
+    get_y_physical_limits
+);
+
 macro_rules! forward {
     ($name:ident($($arg:ident:$ty:ty),*) $(=>$bound:ident)?) => {
         impl<K:kind::Marker> PlotAdapter<'_,K> {
@@ -55,6 +148,8 @@ forward!(subtitle_alignment(alignment:TextAlignment));
 forward!(theme(theme:impl Into<Option<Theme>>));
 forward!(default_theme(theme: impl Into<Option<Theme>>));
 forward!(width(width:u32));
+forward!(height(height: u32));
+forward!(clear_size());
 forward!(max_width(maximum:u32));
 forward!(size(width:u32,height:u32));
 forward!(color_label(label:impl Into<Text>)=>ContinuousColor);
@@ -93,6 +188,25 @@ forward!(y_window(window: lichtung_plot::coordinates::AxisWindow)=>NumericY);
 forward!(x_tick_generation(generation: impl Into<lichtung_plot::coordinates::AxisTickPolicy>)=>NumericX);
 forward!(y_tick_generation(generation: impl Into<lichtung_plot::coordinates::AxisTickPolicy>)=>NumericY);
 impl<K: kind::NumericX> PlotAdapter<'_, K> {
+    /// Add an x difference in the current fixed target or unique source unit.
+    pub fn scale_bar(
+        mut self,
+        length: impl Into<lichtung_plot::coordinates::AxisBound>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.scale_bar(length)?;
+        Ok(self)
+    }
+
+    /// Add a measured x difference with a corner, explicit unit or facet target.
+    pub fn scale_bar_with(
+        mut self,
+        length: impl Into<lichtung_plot::coordinates::AxisBound>,
+        options: crate::elements::ScaleBarOptions,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.scale_bar_with(length, options)?;
+        Ok(self)
+    }
+
     /// Read the authored primary x-axis generation policy.
     #[must_use]
     pub fn get_x_tick_generation(&self) -> lichtung_plot::coordinates::AxisTickPolicy {
@@ -100,6 +214,9 @@ impl<K: kind::NumericX> PlotAdapter<'_, K> {
     }
 
     /// Forward native `x_limits` configuration for numeric or temporal bounds.
+    /// Bare limits capture the current fixed target, or the unique source unit.
+    /// Later target changes preserve that physical window. Pass two
+    /// [`crate::units::Quantity`] endpoints to specify their own references.
     #[must_use]
     pub fn x_limits<B: Into<lichtung_plot::coordinates::AxisBound>>(
         mut self,
@@ -127,6 +244,9 @@ impl<K: kind::NumericY> PlotAdapter<'_, K> {
     }
 
     /// Forward native `y_limits` configuration for numeric or temporal bounds.
+    /// Bare limits capture the current fixed target, or the unique source unit.
+    /// Later target changes preserve that physical window. Pass two
+    /// [`crate::units::Quantity`] endpoints to specify their own references.
     #[must_use]
     pub fn y_limits<B: Into<lichtung_plot::coordinates::AxisBound>>(
         mut self,
@@ -169,11 +289,10 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     }
 
     /// Forward native `get_secondary_axis` lookup.
-    #[must_use]
     pub fn get_secondary_axis(
         &self,
         reference: &lichtung_plot::coordinates::AxisRef,
-    ) -> Option<&lichtung_plot::coordinates::SecondaryAxis> {
+    ) -> lichtung_plot::Result<&lichtung_plot::coordinates::SecondaryAxis> {
         self.plot.get_secondary_axis(reference)
     }
 
@@ -294,6 +413,77 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     ) -> crate::Result<Self> {
         self.plot = self.plot.floating_minor_tick_format(name, format)?;
         Ok(self)
+    }
+
+    /// Train and label a numeric channel in the selected unit. The selector
+    /// and its original column metadata stay attached to the adapter.
+    pub fn scale_target_unit(
+        mut self,
+        scale: impl Into<crate::scales::ScaleRef>,
+        target: impl crate::units::IntoUnitTarget,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.scale_target_unit(scale, target)?;
+        Ok(self)
+    }
+
+    /// Apply one physical relation to this channel only.
+    pub fn scale_target_unit_with(
+        mut self,
+        scale: impl Into<crate::scales::ScaleRef>,
+        target: impl crate::units::IntoUnit,
+        relation: crate::units::Equivalency,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.scale_target_unit_with(scale, target, relation)?;
+        Ok(self)
+    }
+
+    /// Restore the channel's original representation.
+    pub fn clear_scale_target_unit(
+        mut self,
+        scale: impl Into<crate::scales::ScaleRef>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.clear_scale_target_unit(scale)?;
+        Ok(self)
+    }
+
+    /// Original column measurement.
+    pub fn get_scale_unit(
+        &self,
+        scale: impl Into<crate::scales::ScaleRef>,
+    ) -> crate::Result<Option<&crate::units::Unit>> {
+        self.plot.get_scale_unit(scale)
+    }
+
+    /// Unresolved display policy, including automatic selection.
+    pub fn get_scale_target_unit(
+        &self,
+        scale: impl Into<crate::scales::ScaleRef>,
+    ) -> crate::Result<Option<&crate::units::UnitTarget>> {
+        self.plot.get_scale_target_unit(scale)
+    }
+
+    /// Explicit relation used for a fixed scale target.
+    pub fn get_scale_equivalency(
+        &self,
+        scale: impl Into<crate::scales::ScaleRef>,
+    ) -> crate::Result<Option<crate::units::Equivalency>> {
+        self.plot.get_scale_equivalency(scale)
+    }
+
+    /// Effective unit after automatic selection and sharing.
+    pub fn get_effective_scale_unit(
+        &self,
+        scale: impl Into<crate::scales::ScaleRef>,
+    ) -> crate::Result<Option<crate::units::Unit>> {
+        self.plot.get_effective_scale_unit(scale)
+    }
+
+    /// Exact physical bounds with the unit captured at configuration time.
+    pub fn get_scale_physical_domain(
+        &self,
+        scale: impl Into<crate::scales::ScaleRef>,
+    ) -> crate::Result<Option<((f64, f64), Option<&crate::units::Unit>)>> {
+        self.plot.get_scale_physical_domain(scale)
     }
 
     /// Forward native `scale_group_with` configuration.
@@ -724,10 +914,18 @@ impl<K: kind::NumericY> PlotAdapter<'_, K> {
     }
 }
 impl<K: kind::Guides> PlotAdapter<'_, K> {
+    /// Inspect single-element guides, including captured scale bar units.
+    pub fn get_guides(&self) -> impl Iterator<Item = &GuideSpec> {
+        self.plot.get_guides()
+    }
+
     /// Forward native `guide_line` configuration.
     pub fn guide_line(
         mut self,
-        anchor: (f64, f64),
+        anchor: (
+            impl Into<crate::coordinates::NumericCoordinate>,
+            impl Into<crate::coordinates::NumericCoordinate>,
+        ),
         definition: impl Into<crate::elements::InfiniteLineSpec>,
     ) -> crate::Result<Self> {
         self.plot = self.plot.guide_line(anchor, definition)?;
@@ -735,13 +933,21 @@ impl<K: kind::Guides> PlotAdapter<'_, K> {
     }
 
     /// Forward native `guide_x_band` configuration.
-    pub fn guide_x_band(mut self, lower: f64, upper: f64) -> crate::Result<Self> {
+    pub fn guide_x_band(
+        mut self,
+        lower: impl Into<crate::coordinates::NumericCoordinate>,
+        upper: impl Into<crate::coordinates::NumericCoordinate>,
+    ) -> crate::Result<Self> {
         self.plot = self.plot.guide_x_band(lower, upper)?;
         Ok(self)
     }
 
     /// Forward native `guide_y_band` configuration.
-    pub fn guide_y_band(mut self, lower: f64, upper: f64) -> crate::Result<Self> {
+    pub fn guide_y_band(
+        mut self,
+        lower: impl Into<crate::coordinates::NumericCoordinate>,
+        upper: impl Into<crate::coordinates::NumericCoordinate>,
+    ) -> crate::Result<Self> {
         self.plot = self.plot.guide_y_band(lower, upper)?;
         Ok(self)
     }
@@ -911,6 +1117,12 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     #[must_use]
     pub fn get_labels(&self) -> &crate::formatting::Labels {
         self.plot.get_labels()
+    }
+
+    /// Inspect the authored standalone page request.
+    #[must_use]
+    pub fn get_size(&self) -> Option<crate::layout::SizeRequest> {
+        self.plot.get_size()
     }
 
     /// Request an exact physical size, retaining the native source lookup.
@@ -1505,6 +1717,8 @@ macro_rules! density_group_result {
 density_group_result!(Density);
 density_group_result!(Marginal);
 density_group_result!(Matrix);
+density_group_result!(MappedMatrix);
+density_group_result!(MappedMarginal);
 
 macro_rules! regional_density_result {
     ($kind:ident) => {
@@ -1530,6 +1744,8 @@ macro_rules! regional_density_result {
 }
 regional_density_result!(Marginal);
 regional_density_result!(Matrix);
+regional_density_result!(MappedMatrix);
+regional_density_result!(MappedMarginal);
 
 impl PlotAdapter<'_, kind::Matrix> {
     /// Remove cells whose zero-based column exceeds their row, or restore them.
@@ -1541,6 +1757,89 @@ impl PlotAdapter<'_, kind::Matrix> {
 }
 
 impl<K: kind::MatrixFamily> PlotAdapter<'_, K> {
+    /// Declare the original measurement of a variable on both Matrix axes.
+    pub fn matrix_unit(
+        mut self,
+        variable: impl Into<crate::data::RawKey>,
+        unit: impl crate::units::IntoUnit,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.matrix_unit(variable, unit)?;
+        Ok(self)
+    }
+
+    /// Set the display policy on both axes of this original variable.
+    pub fn matrix_target_unit(
+        mut self,
+        variable: impl Into<crate::data::RawKey>,
+        target: impl crate::units::IntoUnitTarget,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.matrix_target_unit(variable, target)?;
+        Ok(self)
+    }
+
+    /// Use an explicit physical relation for a fixed display target.
+    pub fn matrix_target_unit_with(
+        mut self,
+        variable: impl Into<crate::data::RawKey>,
+        target: impl crate::units::IntoUnit,
+        relation: crate::units::Equivalency,
+    ) -> crate::Result<Self> {
+        self.plot = self
+            .plot
+            .matrix_target_unit_with(variable, target, relation)?;
+        Ok(self)
+    }
+
+    /// Read the resolved source, including the column's original metadata.
+    pub fn get_matrix_unit(
+        &self,
+        variable: impl Into<crate::data::RawKey>,
+    ) -> crate::Result<Option<&crate::units::Unit>> {
+        self.plot.get_matrix_unit(variable)
+    }
+
+    /// Original spelling of the resolved source.
+    pub fn get_matrix_unit_declaration(
+        &self,
+        variable: impl Into<crate::data::RawKey>,
+    ) -> crate::Result<Option<&str>> {
+        self.plot.get_matrix_unit_declaration(variable)
+    }
+
+    /// Display policy before training.
+    pub fn get_matrix_target_unit(
+        &self,
+        variable: impl Into<crate::data::RawKey>,
+    ) -> crate::Result<Option<&crate::units::UnitTarget>> {
+        self.plot.get_matrix_target_unit(variable)
+    }
+
+    /// Physical relation selected for this original variable.
+    pub fn get_matrix_equivalency(
+        &self,
+        variable: impl Into<crate::data::RawKey>,
+    ) -> crate::Result<Option<crate::units::Equivalency>> {
+        self.plot.get_matrix_equivalency(variable)
+    }
+
+    /// Remove the variable declaration, preserving any column metadata.
+    pub fn clear_matrix_unit(
+        mut self,
+        variable: impl Into<crate::data::RawKey>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.clear_matrix_unit(variable)?;
+        Ok(self)
+    }
+
+    /// Clear this variable's target and explicit physical relation.
+    pub fn clear_matrix_target_unit(
+        mut self,
+        variable: impl Into<crate::data::RawKey>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.clear_matrix_target_unit(variable)?;
+        Ok(self)
+    }
+
     /// Forward the original variable's numeric tick format to both Matrix axes.
     pub fn matrix_tick_format(
         mut self,

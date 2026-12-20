@@ -1,7 +1,10 @@
 //! Typed supplemental geometry for numeric charts.
 
+use crate::coordinates::NumericCoordinate;
 mod points;
+mod scale_bar;
 pub(crate) use points::{PointRoute, SupplementalLayer};
+pub use scale_bar::ScaleBarOptions;
 
 use crate::{elements::ViewTarget, Error};
 
@@ -135,6 +138,13 @@ pub enum GuideRangeEffect {
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum GuideGeometry {
+    /// A physical x difference at a panel corner. See [`GuideSpec::get_scale_bar_unit`].
+    ScaleBar {
+        /// Original positive length in the captured reference.
+        length: f64,
+        /// Corner at which to evaluate the local scale.
+        anchor: crate::coordinates::DataAreaCorner,
+    },
     /// A horizontal line across the resolved panel range.
     Horizontal {
         /// Authored numeric y coordinate.
@@ -180,12 +190,19 @@ pub enum GuideGeometry {
 
 /// An authored numeric guide, independent of its owner's effective theme.
 ///
+/// Bare data coordinates take the fixed target of each axis at installation,
+/// or the unique source unit when no fixed target exists. A
+/// [`crate::units::Quantity`] supplies its own reference. Changing the target
+/// later converts the guide without moving the original physical position.
+///
 /// By default (`GuideRangeEffect::Exclude`), geometry never expands the scientific
 /// window. Finite off-window portions are clipped without error; omitted visual fields
 /// resolve at preparation against the effective theme's estimate-reference stroke.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GuideSpec {
-    geometry: GuideGeometry,
+    pub(crate) geometry: GuideGeometry,
+    pub(crate) references: crate::elements::measurements::Coordinates,
+    pub(crate) scale_bar_unit: Option<crate::units::Unit>,
     color: Option<Color>,
     width: Option<f32>,
     pattern: Option<LinePattern>,
@@ -202,7 +219,9 @@ impl GuideSpec {
             GuideGeometry::Horizontal { .. } | GuideGeometry::YBand { .. } => {
                 Transform2D::blend(Transform2D::panel(), Transform2D::data())
             }
-            GuideGeometry::Vertical { .. } | GuideGeometry::XBand { .. } => {
+            GuideGeometry::Vertical { .. }
+            | GuideGeometry::XBand { .. }
+            | GuideGeometry::ScaleBar { .. } => {
                 Transform2D::blend(Transform2D::data(), Transform2D::panel())
             }
             _ => Ok(Transform2D::data()),
@@ -210,10 +229,16 @@ impl GuideSpec {
         .expect("data and panel axes are separable")
     }
 
-    pub(crate) fn transpose_axes(&mut self) {
+    pub(crate) fn transpose_axes(&mut self) -> crate::Result<()> {
         use GuideGeometry as G;
+        self.references.transpose();
         let swap = |(x, y)| (y, x);
         self.geometry = match self.geometry {
+            G::ScaleBar { .. } => {
+                return Err(Error::Data(
+                    "scale_bar measures x; transpose the axes before adding it".into(),
+                ))
+            }
             G::Horizontal { y } => G::Vertical { x: y },
             G::Vertical { x } => G::Horizontal { y: x },
             G::XBand { lower, upper } => G::YBand { lower, upper },
@@ -238,6 +263,12 @@ impl GuideSpec {
                 space,
             },
         };
+        Ok(())
+    }
+
+    /// A bar needs a scientific x domain but supplies no training coordinates.
+    pub(crate) fn uses_axis(&self, horizontal: bool) -> bool {
+        self.anchors(horizontal).is_some() || horizontal && self.is_scale_bar()
     }
 
     pub(crate) fn is_band(&self) -> bool {
@@ -270,9 +301,11 @@ impl GuideSpec {
         }
     }
 
-    const fn new(geometry: GuideGeometry) -> Self {
+    fn new(geometry: GuideGeometry) -> Self {
         Self {
+            references: crate::elements::measurements::Coordinates::default(),
             geometry,
+            scale_bar_unit: None,
             color: None,
             width: None,
             pattern: None,
@@ -285,31 +318,77 @@ impl GuideSpec {
 
     /// Construct a horizontal guide with theme styling.
     #[must_use]
-    pub const fn horizontal(y: f64) -> Self {
-        Self::new(GuideGeometry::Horizontal { y })
+    pub fn horizontal(y: impl Into<NumericCoordinate>) -> Self {
+        let NumericCoordinate(y, unit) = y.into();
+        let mut spec = Self::new(GuideGeometry::Horizontal { y });
+        spec.references.start[1] = unit;
+        spec
     }
 
     /// Construct a vertical guide with theme styling.
     #[must_use]
-    pub const fn vertical(x: f64) -> Self {
-        Self::new(GuideGeometry::Vertical { x })
+    pub fn vertical(x: impl Into<NumericCoordinate>) -> Self {
+        let NumericCoordinate(x, unit) = x.into();
+        let mut spec = Self::new(GuideGeometry::Vertical { x });
+        spec.references.start[0] = unit;
+        spec
     }
 
     /// Construct a finite scientific segment with theme styling.
     #[must_use]
-    pub const fn segment(x_start: f64, y_start: f64, x_end: f64, y_end: f64) -> Self {
-        Self::new(GuideGeometry::Segment {
+    pub fn segment(
+        x_start: impl Into<NumericCoordinate>,
+        y_start: impl Into<NumericCoordinate>,
+        x_end: impl Into<NumericCoordinate>,
+        y_end: impl Into<NumericCoordinate>,
+    ) -> Self {
+        let NumericCoordinate(x_start, xu) = x_start.into();
+        let NumericCoordinate(y_start, yu) = y_start.into();
+        let NumericCoordinate(x_end, xv) = x_end.into();
+        let NumericCoordinate(y_end, yv) = y_end.into();
+        let mut spec = Self::new(GuideGeometry::Segment {
             start: (x_start, y_start),
             end: (x_end, y_end),
-        })
+        });
+        spec.references.start = [xu, yu];
+        spec.references.end = [xv, yv];
+        spec
     }
 
     /// Construct an infinite reference line through `anchor`, passing through a second point
     /// `(x2, y2)`, with slope `m: f64`, or along [`InfiniteLineSpec::Direction`].
     pub fn line(
-        anchor: (f64, f64),
+        anchor: (impl Into<NumericCoordinate>, impl Into<NumericCoordinate>),
         definition: impl Into<InfiniteLineSpec>,
     ) -> Result<Self, Error> {
+        Self::line_with_units(
+            (anchor.0.into(), anchor.1.into()),
+            definition.into(),
+            [None, None],
+        )
+    }
+
+    /// Construct a reference line through two independently measured positions.
+    pub fn line_through(
+        anchor: (impl Into<NumericCoordinate>, impl Into<NumericCoordinate>),
+        other: (impl Into<NumericCoordinate>, impl Into<NumericCoordinate>),
+    ) -> Result<Self, Error> {
+        let (NumericCoordinate(x, xu), NumericCoordinate(y, yu)) = (other.0.into(), other.1.into());
+        Self::line_with_units(
+            (anchor.0.into(), anchor.1.into()),
+            InfiniteLineSpec::Through((x, y)),
+            [xu, yu],
+        )
+    }
+
+    fn line_with_units(
+        anchor: (NumericCoordinate, NumericCoordinate),
+        definition: InfiniteLineSpec,
+        end: crate::elements::measurements::Pair,
+    ) -> Result<Self, Error> {
+        let NumericCoordinate(x, xu) = anchor.0;
+        let NumericCoordinate(y, yu) = anchor.1;
+        let anchor = (x, y);
         if !anchor.0.is_finite() || !anchor.1.is_finite() {
             return Err(Error::Data(
                 format!(
@@ -319,7 +398,6 @@ impl GuideSpec {
                 .into(),
             ));
         }
-        let definition = definition.into();
         match definition {
             InfiniteLineSpec::Through(other) => {
                 if !other.0.is_finite() || !other.1.is_finite() {
@@ -331,7 +409,7 @@ impl GuideSpec {
                         .into(),
                     ));
                 }
-                if (other.0 - anchor.0).abs() == 0.0 && (other.1 - anchor.1).abs() == 0.0 {
+                if xu.is_none() && yu.is_none() && end == [None, None] && other == anchor {
                     return Err(Error::Data("guide line endpoints must be distinct".into()));
                 }
             }
@@ -355,38 +433,64 @@ impl GuideSpec {
                 }
             }
         }
-        Ok(Self::new(GuideGeometry::Infinite {
+        let mut spec = Self::new(GuideGeometry::Infinite {
             anchor,
             definition,
             space: None,
-        }))
+        });
+        spec.references.start = [xu, yu];
+        spec.references.end = end;
+        Ok(spec)
     }
 
     /// Construct an infinite reference line with an explicit non-zero direction vector `(dx, dy)`.
-    pub fn line_direction(anchor: (f64, f64), direction: (f64, f64)) -> Result<Self, Error> {
-        Self::line(anchor, InfiniteLineSpec::Direction(direction))
+    pub fn line_direction(
+        anchor: (impl Into<NumericCoordinate>, impl Into<NumericCoordinate>),
+        direction: (impl Into<NumericCoordinate>, impl Into<NumericCoordinate>),
+    ) -> Result<Self, Error> {
+        let NumericCoordinate(dx, x_unit) = direction.0.into();
+        let NumericCoordinate(dy, y_unit) = direction.1.into();
+        let mut guide = Self::line(anchor, InfiniteLineSpec::Direction((dx, dy)))?;
+        guide.references.end = [x_unit, y_unit];
+        Ok(guide)
     }
 
     /// Construct a shaded vertical band spanning `[lower, upper]` in x.
-    pub fn x_band(lower: f64, upper: f64) -> Result<Self, Error> {
-        if !lower.is_finite() || !upper.is_finite() || lower >= upper {
+    pub fn x_band(
+        lower: impl Into<NumericCoordinate>,
+        upper: impl Into<NumericCoordinate>,
+    ) -> Result<Self, Error> {
+        let NumericCoordinate(lower, lo) = lower.into();
+        let NumericCoordinate(upper, hi) = upper.into();
+        if !crate::elements::measurements::ordered(lower, upper, lo.as_ref(), hi.as_ref())? {
             return Err(Error::Data(
                 format!("guide x_band requires finite lower < upper; got ({lower}, {upper})")
                     .into(),
             ));
         }
-        Ok(Self::new(GuideGeometry::XBand { lower, upper }))
+        let mut spec = Self::new(GuideGeometry::XBand { lower, upper });
+        spec.references.start[0] = lo;
+        spec.references.end[0] = hi;
+        Ok(spec)
     }
 
     /// Construct a shaded horizontal band spanning `[lower, upper]` in y.
-    pub fn y_band(lower: f64, upper: f64) -> Result<Self, Error> {
-        if !lower.is_finite() || !upper.is_finite() || lower >= upper {
+    pub fn y_band(
+        lower: impl Into<NumericCoordinate>,
+        upper: impl Into<NumericCoordinate>,
+    ) -> Result<Self, Error> {
+        let NumericCoordinate(lower, lo) = lower.into();
+        let NumericCoordinate(upper, hi) = upper.into();
+        if !crate::elements::measurements::ordered(lower, upper, lo.as_ref(), hi.as_ref())? {
             return Err(Error::Data(
                 format!("guide y_band requires finite lower < upper; got ({lower}, {upper})")
                     .into(),
             ));
         }
-        Ok(Self::new(GuideGeometry::YBand { lower, upper }))
+        let mut spec = Self::new(GuideGeometry::YBand { lower, upper });
+        spec.references.start[1] = lo;
+        spec.references.end[1] = hi;
+        Ok(spec)
     }
 
     /// Borrow the original scientific geometry.
@@ -573,10 +677,13 @@ impl GuideSpec {
         crate::render::backend::LineStyle {
             color: self.color.unwrap_or(defaults.get_color()),
             width: self.width.unwrap_or(defaults.get_width()),
-            pattern: self
-                .pattern
-                .clone()
-                .unwrap_or_else(|| defaults.get_pattern()),
+            pattern: self.pattern.clone().unwrap_or_else(|| {
+                if self.is_scale_bar() {
+                    LinePattern::Solid
+                } else {
+                    defaults.get_pattern()
+                }
+            }),
         }
     }
 }

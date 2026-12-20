@@ -2,47 +2,103 @@
 //! attach inherited units without turning a display choice into a refit.
 
 use super::{Error, NumericValues, PlotDescription, PlotInput, Result, Unit};
-use crate::units::Converter;
+use crate::units::{Converter, Equivalency};
 
 impl PlotInput {
     pub(super) fn retain_addends(
         values: &mut NumericValues,
         source: &Unit,
         target: &Unit,
+        relation: Option<Equivalency>,
     ) -> Result<()> {
+        if source.is_log_position() || target.is_log_position() {
+            return Err(Error::Data(
+                "stacked bars require additive contributions; convert logarithmic inputs to the underlying linear quantity before summing".into(),
+            ));
+        }
         if source.kind() == crate::units::QuantityKind::Temperature {
             return Err(Error::Data(
                 "stacked bars cannot sum temperature points; use temperature differences".into(),
             ));
         }
-        Self::retain_observations(values, source, target)
+        Self::retain_observations(values, source, target, relation)
     }
 
     pub(super) fn retain_observations(
         values: &mut NumericValues,
         source: &Unit,
         target: &Unit,
+        relation: Option<Equivalency>,
     ) -> Result<()> {
-        if values.variable_units().is_some() {
-            return Err(Error::Data(
-                format!(
-                    "{}: a reduction over mixed columns requires a common observation unit",
-                    values.name()
-                )
-                .into(),
-            ));
-        }
-        if !source.converter_to(target)?.is_affine() {
+        if !source.converter_in(target, relation)?.is_affine() {
             return Err(Error::Data(
                 "this estimator requires an affine unit conversion".into(),
             ));
         }
-        *values = values.with_default_unit(source);
+        Self::retain_samples(values, source);
         Ok(())
+    }
+
+    pub(super) fn retain_samples(values: &mut NumericValues, source: &Unit) {
+        *values = values.with_default_unit(source);
     }
 }
 
 impl PlotDescription {
+    /// Train from the positions a producer actually uses. Auxiliary columns
+    /// have their own observation domain, even when mounted on the same axis.
+    pub(super) fn observation_extent(
+        &self,
+        column: &NumericValues,
+        source: &Unit,
+        rows: Option<&[usize]>,
+    ) -> Result<(f64, f64)> {
+        let mut extent = (f64::INFINITY, f64::NEG_INFINITY);
+        if let PlotInput::Waterfall { base, deltas, .. } = self.input_ref() {
+            if std::ptr::eq(column, deltas) {
+                let difference = source.difference()?;
+                let convert = deltas
+                    .get_unit()
+                    .unwrap_or(&difference)
+                    .converter_to(&difference)?;
+                let mut position = *base;
+                extent = (position, position);
+                for row in super::prepare::observation_slots(deltas, rows) {
+                    let value = deltas.get(row).flatten();
+                    crate::operation::check()?;
+                    let Some(value) = value.filter(|v| v.is_finite()) else {
+                        return Err(Error::Data(
+                            format!("waterfall: expected a finite contribution at row {row}")
+                                .into(),
+                        ));
+                    };
+                    position += convert.convert(value)?;
+                    if !position.is_finite() {
+                        return Err(Error::Data(
+                            format!("waterfall: cumulative position overflows at row {row}").into(),
+                        ));
+                    }
+                    extent.0 = extent.0.min(position);
+                    extent.1 = extent.1.max(position);
+                }
+                return Ok(extent);
+            }
+        }
+        for slot in super::prepare::observation_slots(column, rows) {
+            let value = column.get(slot).flatten();
+            crate::operation::check()?;
+            let Some(value) = value.filter(|v| v.is_finite()) else {
+                continue;
+            };
+            if !self.paired_observation(column, slot) {
+                continue;
+            }
+            extent.0 = extent.0.min(value);
+            extent.1 = extent.1.max(value);
+        }
+        Ok(extent)
+    }
+
     pub(crate) fn estimate_unit(&self, logical: usize) -> Option<&Unit> {
         let side = self.payload.axis_order.pair([0, 1])[logical];
         self.payload.axes[side].effective_unit()
@@ -51,9 +107,9 @@ impl PlotDescription {
     pub(crate) fn estimate_converter(&self, logical: usize) -> Result<Option<Converter>> {
         let side = self.payload.axis_order.pair([0, 1])[logical];
         match (self.source_unit(side), self.estimate_unit(logical)) {
-            (Some(source), Some(target)) if !source.same_representation(target) => {
-                source.converter_to(target).map(Some)
-            }
+            (Some(source), Some(target)) if !source.same_representation(target) => source
+                .converter_in(target, self.axis_equivalency(side))
+                .map(Some),
             _ => Ok(None),
         }
     }
@@ -147,11 +203,18 @@ impl crate::data::Bounds {
         &mut self,
         source: &Unit,
         target: &Unit,
+        relation: Option<crate::units::Equivalency>,
     ) -> Result<()> {
         let lo = self.lower.get_unit().unwrap_or(source);
         let hi = self.upper.get_unit().unwrap_or(source);
-        let lower = self.lower.convert_measurements(lo, target)?;
-        let upper = self.upper.convert_measurements(hi, target)?;
+        let decreasing = lo.converter_in(target, relation)?.is_decreasing();
+        if hi.converter_in(target, relation)?.is_decreasing() != decreasing {
+            return Err(Error::Data(
+                "interval endpoints must have the same physical orientation".into(),
+            ));
+        }
+        let lower = self.lower.convert_in(lo, target, relation)?;
+        let upper = self.upper.convert_in(hi, target, relation)?;
         if lo.same_representation(hi)
             && !lo.same_representation(target)
             && self.lower.variable_units().is_none()
@@ -179,8 +242,11 @@ impl crate::data::Bounds {
                 }
             }
         }
-        self.lower = lower;
-        self.upper = upper;
+        (self.lower, self.upper) = if decreasing {
+            (upper, lower)
+        } else {
+            (lower, upper)
+        };
         Ok(())
     }
 }

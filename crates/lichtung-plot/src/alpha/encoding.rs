@@ -172,6 +172,38 @@ impl AlphaEncoding {
         }
     }
 
+    /// Only the observations of this facet enter the numeric conversion.
+    /// Keep the original indexing of the already materialized coefficients.
+    pub(crate) fn select_scale_rows(&mut self, rows: Vec<bool>) -> Result<()> {
+        let Binding::Observations(values) = &mut self.binding else {
+            return Err(Error::Data(
+                "facet-local alpha requires observation values".into(),
+            ));
+        };
+        match &mut Arc::make_mut(&mut values.data).members {
+            super::AlphaMembers::Numeric(source) | super::AlphaMembers::Threshold(source, _) => {
+                source.select_scale_rows(rows)
+            }
+            _ => Err(Error::Data("alpha requires a numeric mapping".into())),
+        }
+    }
+
+    pub(crate) fn convert_measurement(
+        &mut self,
+        target: &crate::units::Unit,
+        relation: Option<crate::units::Equivalency>,
+    ) -> Result<()> {
+        match &mut self.binding {
+            Binding::Theme | Binding::Fixed(_) => {
+                Err(Error::Data("alpha has no numeric mapping".into()))
+            }
+            Binding::Observations(v)
+            | Binding::Single(v)
+            | Binding::Keyed(_, v)
+            | Binding::Bins(_, v) => v.convert_measurement(target, relation),
+        }
+    }
+
     /// Borrow underlying mapped [`AlphaValues`], or `None` for theme/fixed alpha.
     #[must_use]
     pub(crate) const fn mapped_values(&self) -> Option<&AlphaValues> {

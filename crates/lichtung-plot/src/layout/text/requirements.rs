@@ -848,10 +848,9 @@ impl PreparedTextRequirement {
             prepared_stage.as_deref_mut(),
         )?;
         if kind != PlotKind::Matrix {
-            let labels = plot.prepare_axis_labels(
-                plots
-                    .and_then(|plots| plots.first())
-                    .map(|registered| &registered.policy.labels),
+            let labels = crate::orchestrator::registration::prepare_axis_labels(
+                plot,
+                plots.unwrap_or_default(),
             )?;
             let labels = labels.each_ref().map(Option::as_ref);
             let mut push_pair = |owner: &ComponentAddress,

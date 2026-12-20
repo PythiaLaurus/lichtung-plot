@@ -1,7 +1,9 @@
 //! Compilation of checked physical relations, separate from axis geometry.
+mod model;
+
 use super::{
     algebra::{integer, Scale},
-    error, math, QuantityKind, Result, Unit,
+    calculus, error, math, QuantityKind, Result, Unit,
 };
 use crate::{data::ExactInteger, numeric::affine::ExactAffine};
 use num_rational::BigRational as Q;
@@ -98,12 +100,25 @@ impl Converter {
         target: &Unit,
         equivalency: Option<Equivalency>,
     ) -> Result<Self> {
+        crate::operation::check()?;
         let a = &source.0.form;
         let b = &target.0.form;
+        let logarithmic = source.0.log.is_some() || target.0.log.is_some();
+        if logarithmic && equivalency.is_some() {
+            return Err(error("apply a physical equivalency in linear units"));
+        }
         let (mut scale, reciprocal, domain) = if let Some(relation) = equivalency {
             physical(source, target, relation)?
         } else if source.is_compatible(target) {
-            (Scale::default(), false, Domain::Finite)
+            (
+                Scale::default(),
+                false,
+                if source.0.log.is_none() && target.0.log.is_some() {
+                    Domain::Positive
+                } else {
+                    Domain::Finite
+                },
+            )
         } else {
             return Err(error(format!(
                 "incompatible units {:?} and {:?}: dimension or quantity kind differs",
@@ -113,12 +128,13 @@ impl Converter {
         };
         scale.multiply(&a.scale, if reciprocal { (-1).into() } else { 1.into() })?;
         scale = scale.quotient(&b.scale)?;
-        if !scale.mass.is_zero() {
-            return Err(error(
-                "conversion needs an explicit nominal atomic mass convention",
-            ));
+        if !scale.symbols.0.is_empty() {
+            return Err(error(format!(
+                "uncancelled symbolic factors {:?} have no approved numerical evaluation",
+                scale.symbols.0.keys()
+            )));
         }
-        let offset = if a.offset == b.offset {
+        let mut offset = if a.offset == b.offset {
             Q::zero()
         } else {
             (&a.offset - &b.offset)
@@ -126,7 +142,20 @@ impl Converter {
                     .as_rational()
                     .ok_or_else(|| error("non-rational temperature offset"))?
         };
-        let affine = if let Some(factor) = scale.as_rational().filter(|_| !reciprocal) {
+        // A reference change by an integral power of the common base
+        // is exactly affine. Compile the shift once (e.g. dBm to dBW).
+        let factor = match (&source.0.log, &target.0.log) {
+            (None, None) if !reciprocal => scale.as_rational().cloned(),
+            (Some(from), Some(to)) if from.base == to.base => scale
+                .as_rational()
+                .and_then(|q| to.base.power_index(q))
+                .map(|index| {
+                    offset = index * &to.factor;
+                    &to.factor / &from.factor
+                }),
+            _ => None,
+        };
+        let affine = if let Some(factor) = factor {
             Some(ExactAffine::new(
                 factor.numer() * offset.denom(),
                 offset.numer() * factor.denom(),
@@ -170,20 +199,21 @@ impl Converter {
     }
     /// Whether a single constant derivative applies to the whole domain.
     pub fn is_affine(&self) -> bool {
-        !self.0.reciprocal
+        !self.0.reciprocal && (self.source().0.log.is_some() == self.target().0.log.is_some())
     }
 
     fn validate(&self, positive: bool, negative: bool) -> Result<()> {
         if matches!(self.0.domain, Domain::Positive) && !positive
             || matches!(self.0.domain, Domain::Nonnegative) && negative
         {
-            return Err(error("measurement outside physical equivalency domain"));
+            return Err(error("measurement outside physical conversion domain"));
         }
         Ok(())
     }
     /// Convert a finite binary64 measurement, rounding only the final result.
     pub fn convert(&self, value: f64) -> Result<f64> {
         let apply = || {
+            crate::operation::check()?;
             if !value.is_finite() {
                 return Err(error("unit conversion requires a finite input"));
             }
@@ -191,14 +221,18 @@ impl Converter {
             if let Some(map) = &self.0.affine {
                 return map.apply(value);
             }
-            if value == 0. {
+            if value == 0.
+                && (self.source().0.log.is_none()
+                    || self.target().0.log.is_some()
+                        && self.0.scale.as_rational().is_some_and(One::is_one))
+            {
                 return Ok(value);
             }
             self.evaluate(Q::from_float(value).expect("finite measurement"))
         };
         apply().map_err(|e| {
-            error(format!(
-                "{value} {} to {}: {e}",
+            e.with_prefix(&format!(
+                "{value} {} to {}",
                 self.source().expression(),
                 self.target().expression()
             ))
@@ -207,6 +241,7 @@ impl Converter {
 
     /// Convert a retained integer measurement without first rounding it.
     pub fn convert_integer(&self, value: &ExactInteger) -> Result<f64> {
+        crate::operation::check()?;
         self.validate(
             !value.is_negative() && !value.magnitude_be().is_empty(),
             value.is_negative(),
@@ -222,8 +257,84 @@ impl Converter {
             value = value.recip();
         }
         math::certify(|bits| {
-            let (left, right) = self.0.scale.bounds(bits)?;
-            Ok((left * &value, right * &value))
+            calculus::evaluate(
+                self.source().0.log.as_ref(),
+                self.target().0.log.as_ref(),
+                &self.0.scale,
+                &value,
+                bits,
+            )
+        })
+    }
+
+    fn local_slope(&self, at: f64, bits: usize) -> Result<math::Bounds> {
+        let x = Q::from_float(at).ok_or_else(|| error("derivative requires a finite position"))?;
+        self.validate(at > 0., at < 0.)?;
+        if self.is_decreasing() {
+            return Ok(calculus::times(self.0.scale.bounds(bits)?, &(-x.pow(-2))));
+        }
+        calculus::slope(
+            self.source().0.log.as_ref(),
+            self.target().0.log.as_ref(),
+            &self.0.scale,
+            &x,
+            bits,
+        )
+    }
+
+    /// Signed derivative of the physical transformation at a source position.
+    pub fn derivative(&self, at: f64) -> Result<f64> {
+        math::certify(|bits| self.local_slope(at, bits))
+    }
+
+    /// First-order propagation of a standard uncertainty. For finite intervals
+    /// use [`Self::convert_interval`] to transform both endpoints instead.
+    pub fn propagate_uncertainty(&self, at: f64, uncertainty: f64) -> Result<f64> {
+        calculus::propagate(uncertainty, false, |bits| self.local_slope(at, bits))
+    }
+
+    /// Convert a continuous nonnegative density per source unit to a density
+    /// per target unit at this source position, multiplying by |dx/dy|.
+    pub fn convert_density(&self, at: f64, density: f64) -> Result<f64> {
+        calculus::propagate(density, true, |bits| self.local_slope(at, bits))
+    }
+
+    /// Preserve the mass in a finite bin. Its new average density uses
+    /// the ratio of physical widths, even for decreasing transformations.
+    /// The two boundaries must remain distinct in the destination.
+    pub fn convert_bin_density(&self, range: (f64, f64), density: f64) -> Result<f64> {
+        if range.0 >= range.1 {
+            return Err(error("density bin must have positive width"));
+        }
+        self.convert_interval(range)?;
+        if self.is_affine() {
+            return self.convert_density(range.0, density);
+        }
+        let left = Q::from_float(range.0).expect("finite boundary");
+        let right = Q::from_float(range.1).expect("finite boundary");
+        calculus::propagate(density, true, |bits| {
+            if self.is_decreasing() {
+                // |(k/b-k/a)/(b-a)|=k/(a*b).
+                return Ok(calculus::times(
+                    self.0.scale.bounds(bits)?,
+                    &(&left * &right).recip(),
+                ));
+            }
+            let evaluate = |x: &Q| {
+                calculus::evaluate(
+                    self.source().0.log.as_ref(),
+                    self.target().0.log.as_ref(),
+                    &self.0.scale,
+                    x,
+                    bits,
+                )
+            };
+            let (left_lo, left_hi) = evaluate(&left)?;
+            let (right_lo, right_hi) = evaluate(&right)?;
+            Ok(calculus::times(
+                (right_lo - left_hi, right_hi - left_lo),
+                &(&right - &left).recip(),
+            ))
         })
     }
 

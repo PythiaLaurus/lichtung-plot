@@ -158,6 +158,23 @@ def test_frame_archive_sequence_and_recipe_share_the_same_order(tmp_path):
         assert path.read_bytes() == receiver.encode("zip", image="svg")
 
 
+def test_matte_replays_on_every_webp_frame_and_tiff_page(tmp_path):
+    a, b = sheet(32), sheet(196)
+    for receiver, action, device in [
+        (Frames([(a, 0.2), (b, 0.35)]), "animation", "webp"),
+        (Pages([a, b]), "pages", "tiff"),
+    ]:
+        path = tmp_path / f"paper.{device}"
+        options = dict(transparent=True, matte=lp.Color(12, 34, 56))
+        recipe = receiver.get_recipe()
+        recipe.set_output(action=action, output=path, **options)
+        source = path.with_suffix(".toml")
+        recipe.write(source)
+        Recipe.read(source).run()
+        assert path.read_bytes() == receiver.encode(device, **options)
+        assert path.read_bytes() != receiver.encode(device, transparent=True)
+
+
 def test_timed_delivery_validates_before_writing_and_reports_the_actual_prefix(tmp_path):
     frames = Frames([(sheet(255), 0.2), (sheet(), 0.35)])
     data = frames.encode("apng", loop_count=3)
@@ -190,3 +207,91 @@ def test_timed_delivery_validates_before_writing_and_reports_the_actual_prefix(t
         frames.write_to(partial, "apng", loop_count=3)
     assert isinstance(error.value.effect, StreamPrefix) and error.value.effect.confirmed_bytes == 19
     assert partial.getvalue() == data[:19]
+
+
+def test_physical_frames_share_targets_and_keep_configured_and_frozen_units(tmp_path):
+    from lichtung_plot.data import DataRole
+    from lichtung_plot.units import Unit, UnitTarget
+
+    x = [1., 2.]
+    first = lp.line(x=x, y=[10., 20.]).y_unit("mm").y_limits(0., 25.)
+    second = lp.line(x=x, y=[1., 2.]).y_unit("cm").y_limits(0., 2.5)
+    for policy in (UnitTarget.fixed("cm"), UnitTarget.automatic()):
+        first.y_target_unit(policy)
+        second.y_target_unit(policy)
+        series = Frames([(first, 0.2)]).push(second, Duration(350_000_001), name="second")
+        first.y_target_unit("m")
+        original = series.frame(0).figure
+        assert original.get_y_target_unit() == policy
+        assert original.data(DataRole.Y).numeric().unit == Unit("mm")
+        assert series.frame("second").figure.get_y_unit() == Unit("cm")
+        a, b = series.render()
+        assert a.output.encode("png", scale=1) == b.output.encode("png", scale=1)
+        assert (a.duration_ns, b.duration_ns) == (200_000_000, 350_000_001)
+        replay = Frames([a, b]).render()
+        assert [f.duration_ns for f in replay] == [a.duration_ns, b.duration_ns]
+        assert replay[0].output.encode("png", scale=1) == a.output.encode("png", scale=1)
+
+    path = tmp_path / "physical.toml"
+    series.recipe(path)
+    rebound = Recipe.read(path).build({
+        "frame_0_x": x, "frame_0_y": [10., 20.],
+        "second_x": x, "second_y": [1., 2.],
+    })
+    assert rebound.frame(0).figure.get_y_unit() == Unit("mm")
+    assert rebound.frame("second").figure.get_y_target_unit() == UnitTarget.automatic()
+    assert rebound.render()[1].output.encode("png", scale=1) == b.output.encode("png", scale=1)
+
+
+def test_physical_frames_use_the_full_training_extent_and_report_conflicts():
+    from lichtung_plot.units import Unit, UnitTarget
+
+    def unit(frame):
+        def panels(nodes):
+            for node in nodes:
+                if node.y_unit is not None:
+                    yield node.y_unit
+                yield from panels(node.children)
+        result, = panels(frame.output.layout_report().nodes)
+        return result
+
+    small = lp.line(x=[0., 1.], y=[-2., 2.]).y_unit("mm").y_target_unit(UnitTarget.automatic())
+    large = lp.line(x=[0., 1.], y=[0., 300.]).y_unit("cm").y_target_unit(UnitTarget.automatic())
+    frames = Frames([(small, 0.1), (large, 0.1)])
+    shared = frames.render()
+    assert [unit(f) for f in shared] == [Unit("m"), Unit("m")]
+    local = frames.domains("per_frame").render()
+    assert [unit(f) for f in local] == [Unit("mm"), Unit("m")]
+    assert [unit(f) for f in Frames(shared).render()] == [Unit("m"), Unit("m")]
+    frames.replace(0, small.y_target_unit("cm")).replace(1, large.y_target_unit("m"))
+    assert [unit(f) for f in frames.render()] == [Unit("cm"), Unit("m")]
+    with pytest.raises(lp.DataError, match="frame index 1.*y axis"):
+        frames.domains("shared").render()
+    seconds = lp.line(x=[0., 1.], y=[1., 2.]).y_unit("s")
+    with pytest.raises(lp.DataError, match="frame index 1.*y axis"):
+        frames.replace(1, seconds).render()
+
+
+def test_spectral_frames_require_each_source_to_authorize_its_own_conversion():
+    from lichtung_plot.layout import PlacePoint
+    from lichtung_plot.units import Equivalency, Quantity, Unit
+
+    relation = Equivalency.spectral()
+    wavelength = (lp.scatter(x=[500., 600.], y=[0., 1.]).x_unit("nm")
+                  .x_limits(400., 800.).x_target_unit("Hz", equivalency=relation))
+    frequency = (lp.scatter(x=[599_584_916_000_000., 499_654_096_666_666.7], y=[0., 1.])
+                 .x_unit("Hz").x_limits(374_740_572_500_000., 749_481_145_000_000.))
+    series = Frames([(wavelength, 0.2), (frequency, 0.35)])
+    wavelength.x_target_unit(None)
+    captured = series.frame(0).figure
+    assert captured.get_x_equivalency() == relation
+    assert captured.get_x_unit() == Unit("nm")
+    first, second = series.render()
+    assert first.output.encode("png", scale=1) == second.output.encode("png", scale=1)
+    pin = PlacePoint.project((Quantity(500., "nm"), 0.5))
+    frozen, plain = Frames([first, second]).render()
+    assert frozen.output.compose(lp.Text("line"), at=pin).encode("svg")
+    with pytest.raises(lp.DataError, match="projected x"):
+        plain.output.compose(lp.Text("line"), at=pin)
+    with pytest.raises(lp.DataError, match="frame index 1.*x axis"):
+        series.replace(1, wavelength).render()

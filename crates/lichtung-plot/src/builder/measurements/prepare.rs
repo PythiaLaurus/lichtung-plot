@@ -7,6 +7,7 @@ use crate::{
     data::{AxisValues, Bounds},
     layout::RawWindow,
     spec::BarSource,
+    units::Equivalency,
 };
 use std::sync::Arc;
 
@@ -14,14 +15,49 @@ fn axis_name(side: usize) -> &'static str {
     ["x", "y"][side]
 }
 
+fn include_extent(
+    domain: &mut (f64, f64),
+    from: &Unit,
+    to: &Unit,
+    (lo, hi): (f64, f64),
+) -> Result<()> {
+    if lo <= hi {
+        let converter = from.converter_to(to)?;
+        let (lo, hi) = converter.convert_interval((lo, hi))?;
+        domain.0 = domain.0.min(lo);
+        domain.1 = domain.1.max(hi);
+    }
+    Ok(())
+}
+
 fn primary(axis: Option<&AxisRef>) -> bool {
     !matches!(axis, Some(AxisRef::Secondary { .. }))
 }
 
+pub(super) fn observation_slots<'a>(
+    column: &NumericValues,
+    rows: Option<&'a [usize]>,
+) -> impl Iterator<Item = usize> + 'a {
+    (0..rows.map_or_else(|| column.len(), <[usize]>::len)).map(move |i| rows.map_or(i, |r| r[i]))
+}
+
+type Secondary<'a> = Option<(&'a AxisRef, &'a AuthoredAxisSpec)>;
+
 impl PlotDescription {
-    fn has_measured_axes(&self) -> bool {
-        self.payload.axes.iter().any(|a| a.units.is_some())
+    fn owner_source<'a>(&'a self, side: usize, secondary: Secondary<'a>) -> Option<&'a Unit> {
+        match secondary {
+            Some((_, spec)) => spec.units.as_ref()?.source.as_ref(),
+            None => self.source_unit(side),
+        }
+    }
+
+    pub(super) fn has_measured_axes(&self) -> bool {
+        self.has_secondary_measurements()
+            || self.payload.axes.iter().any(|a| a.units.is_some())
             || (0..2).any(|side| self.supplied_positions_have_units(side))
+            || self
+                .authored_layers()
+                .any(crate::elements::AuthoredLayer::has_measurements)
             || self
                 .input_ref()
                 .measurements()
@@ -40,23 +76,77 @@ impl PlotDescription {
                 .any(|p| p.values().get_unit().is_some())
     }
 
-    fn measured_layers(&self, side: usize) -> impl Iterator<Item = &Self> {
+    fn measured_layers<'a>(
+        &'a self,
+        side: usize,
+        key: Option<&'a AxisRef>,
+    ) -> impl Iterator<Item = &'a Self> {
         self.payload.added_layers.iter().filter_map(move |entry| {
             let AddedLayerContent::Scientific(layer) = &entry.content else {
                 return None;
             };
-            primary([layer.x_axis.as_ref(), layer.y_axis.as_ref()][side]).then_some(&layer.source)
+            if matches!(self.input_ref(), PlotInput::Marginal { .. }) {
+                if let Some(crate::elements::ViewTarget::Members(paths)) = &layer.facet_target {
+                    if !paths.iter().any(|p| {
+                        crate::plots::marginal::MarginalStrip::from_path(p)
+                            .is_some_and(|s| s.measurements().contains(&side))
+                    }) {
+                        return None;
+                    }
+                }
+            }
+            let assigned = [layer.x_axis.as_ref(), layer.y_axis.as_ref()][side];
+            (assigned.filter(|axis| !primary(Some(axis))) == key).then_some(&layer.source)
         })
     }
 
-    fn visit_measurements<'a>(
+    pub(in crate::builder) fn visit_measurements<'a>(
         &'a self,
         side: usize,
-        training: bool,
+        key: Option<&'a AxisRef>,
+        host: Option<&'a Unit>,
         mut visit: impl FnMut(Option<&'a Unit>, &'a NumericValues) -> Result<()>,
     ) -> Result<()> {
-        let host = self.source_unit(side);
-        for plot in std::iter::once(self).chain(self.measured_layers(side)) {
+        self.visit_axis_inputs(side, key, host, false, |_, source, column| {
+            if let Some(variables) = column.variable_units() {
+                for field in variables.columns() {
+                    visit(field.get_unit().or(source), field)?;
+                }
+                Ok(())
+            } else {
+                visit(source, column)
+            }
+        })
+    }
+
+    fn visit_axis_inputs<'a>(
+        &'a self,
+        side: usize,
+        key: Option<&'a AxisRef>,
+        host: Option<&'a Unit>,
+        training: bool,
+        mut visit: impl FnMut(&'a Self, Option<&'a Unit>, &'a NumericValues) -> Result<()>,
+    ) -> Result<()> {
+        let mounted = self
+            .payload
+            .strips
+            .iter()
+            .flatten()
+            .filter(|panel| panel.binding.strip.measurements().contains(&side))
+            .map(|panel| &panel.child);
+        for plot in key
+            .is_none()
+            .then_some(self)
+            .into_iter()
+            .chain(self.measured_layers(side, key))
+            .chain(mounted.filter(|_| key.is_none()))
+        {
+            if plot.payload.measurement_rows[side]
+                .as_deref()
+                .is_some_and(<[usize]>::is_empty)
+            {
+                continue;
+            }
             let source = plot.source_unit(side).or(host);
             if source.is_none() && plot.supplied_positions_have_units(side) {
                 return Err(Error::Data(
@@ -68,27 +158,34 @@ impl PlotDescription {
                 ));
             }
             if let Some(column) = plot.measurement(side) {
-                if let Some(variables) = column.variable_units() {
-                    for field in variables.columns() {
-                        visit(field.get_unit().or(source), field)?;
-                    }
-                } else {
-                    visit(source, column)?;
-                }
+                visit(plot, source, column)?;
             }
             if training {
-                for position in plot.estimate_positions(side).into_iter().flatten() {
-                    visit(position.get_unit().or(source), position)?;
+                if plot.distribution_height_side() == Some(1 - side) {
+                    if let Some(geometry) = plot.histogram_geometry_input() {
+                        let upper = geometry.get_bins().bin_upper();
+                        visit(plot, upper.get_unit().or(source), upper)?;
+                    }
                 }
+                for position in plot.estimate_positions(side).into_iter().flatten() {
+                    visit(plot, position.get_unit().or(source), position)?;
+                }
+            }
+            // Authored bounds are trained together with their inline geometry,
+            // respecting masks, visibility and the owner's range policy.
+            if !training {
+                plot.visit_authored_columns(side, |column| {
+                    visit(plot, column.get_unit().or(source), column)
+                })?;
             }
             for points in &plot.payload.point_layers {
                 let values = [&points.x, &points.y][side];
-                visit(values.get_unit().or(source), values)?;
+                visit(plot, values.get_unit().or(source), values)?;
             }
             if plot.measurement(side).is_some() {
                 for points in &plot.payload.bar_point_layers {
                     let values = points.values();
-                    visit(values.get_unit().or(source), values)?;
+                    visit(plot, values.get_unit().or(source), values)?;
                 }
             }
         }
@@ -101,7 +198,7 @@ impl PlotDescription {
     fn resolve_targets(&self, shared: [Option<&Unit>; 2]) -> Result<[Option<Unit>; 2]> {
         let derived = [0, 1].map(|side| {
             std::iter::once(self)
-                .chain(self.measured_layers(side))
+                .chain(self.measured_layers(side, None))
                 .any(|plot| plot.distribution_height_side() == Some(side))
         });
         let order = if derived[0] { [1, 0] } else { [0, 1] };
@@ -111,7 +208,7 @@ impl PlotDescription {
             result[side] = if let Some(unit) = shared[side] {
                 Some(unit.clone())
             } else if derived[side] {
-                Self::resolve_axis_target(&[self], side, position)?
+                Self::resolve_with_position(&[self], side, self.target_unit(side), position, None)?
             } else {
                 self.resolve_unit(side)?
             };
@@ -119,53 +216,12 @@ impl PlotDescription {
         Ok(result)
     }
 
-    fn distribution_strip(&self, side: usize) -> Option<&Self> {
-        let child = &self.payload.strips[side].as_deref()?.child;
-        (child.distribution_height_side() == Some(1 - side)).then_some(child)
-    }
-
     fn resolve_unit(&self, side: usize) -> Result<Option<Unit>> {
-        if let Some(child) = self.distribution_strip(side) {
-            if child.source_unit(side).is_none() && self.source_unit(side).is_some() {
-                let mut inherited = child.clone();
-                inherited.payload_mut().axes[side].units_mut().source =
-                    self.source_unit(side).cloned();
-                return Self::shared_axis_target(&[self, &inherited], side);
-            }
-            return Self::shared_axis_target(&[self, child], side);
-        }
         Self::shared_axis_target(&[self], side)
     }
 
-    fn prepare_distribution_strips(
-        &self,
-        plot: &mut Self,
-        targets: [Option<&Unit>; 2],
-    ) -> Result<()> {
-        for (side, target) in targets.into_iter().enumerate() {
-            if self.distribution_strip(side).is_none() {
-                continue;
-            }
-            let child = &mut plot.payload_mut().strips[side]
-                .as_mut()
-                .expect("mounted strip")
-                .child;
-            if child.source_unit(side).is_none() {
-                child.payload_mut().axes[side].units_mut().source = self.source_unit(side).cloned();
-            }
-            let mut shared = [None; 2];
-            shared[side] = target;
-            if let Some(measured) = child.measured_copy_with(shared)? {
-                *child = *measured;
-            }
-        }
-        Ok(())
-    }
-
-    /// One policy is resolved once for all physical members. Never use the
-    /// result of independently rounding each member to a display prefix.
     pub(crate) fn shared_axis_target(plots: &[&Self], side: usize) -> Result<Option<Unit>> {
-        Self::resolve_axis_target(plots, side, None)
+        Self::resolve_axis_target(plots, side, Self::shared_unit_policy(plots, side)?)
     }
 
     fn shared_unit_policy<'a>(
@@ -195,15 +251,42 @@ impl PlotDescription {
         Ok(policy)
     }
 
-    fn resolve_axis_target(
+    pub(crate) fn resolve_axis_target(
         plots: &[&Self],
         side: usize,
-        position: Option<&Unit>,
+        policy: Option<&crate::units::UnitTarget>,
     ) -> Result<Option<Unit>> {
+        Self::resolve_with_position(plots, side, policy, None, None)
+    }
+
+    pub(in crate::builder) fn resolve_unit_for(
+        &self,
+        side: usize,
+        key: &AxisRef,
+        spec: &AuthoredAxisSpec,
+    ) -> Result<Option<Unit>> {
+        let policy = spec.units.as_ref().and_then(|units| units.target.as_ref());
+        Self::resolve_with_position(&[self], side, policy, None, Some((key, spec)))
+    }
+
+    fn resolve_with_position(
+        plots: &[&Self],
+        side: usize,
+        policy: Option<&crate::units::UnitTarget>,
+        position: Option<&Unit>,
+        secondary: Secondary<'_>,
+    ) -> Result<Option<Unit>> {
+        use crate::units::UnitTarget;
         let axis = axis_name(side);
-        let policy = Self::shared_unit_policy(plots, side)?;
+        if let Some(target) = policy.and_then(UnitTarget::fixed_unit) {
+            for plot in plots {
+                plot.validate_measurement_target(side, target, position, secondary)?;
+            }
+            return Ok(Some(target.clone()));
+        }
         let mut reference: Option<Unit> = None;
         let mut bare = None;
+        let mut mixed = false;
         let mut include = |unit: &Unit| -> Result<()> {
             if let Some(first) = &reference {
                 if !first.same_representation(unit) {
@@ -218,6 +301,7 @@ impl PlotDescription {
                         ));
                     }
                     unit.converter_to(first)?;
+                    mixed = true;
                 }
             } else {
                 reference = Some(unit.clone());
@@ -225,26 +309,14 @@ impl PlotDescription {
             Ok(())
         };
         for plot in plots {
-            if plot.distribution_height_side() != Some(side) {
-                if let Some(unit) = plot.source_unit(side) {
+            let host = plot.owner_source(side, secondary);
+            if secondary.is_some() || plot.distribution_height_side() != Some(side) {
+                if let Some(unit) = host {
                     include(unit)?;
                 }
             }
-            for layer in std::iter::once(*plot).chain(plot.measured_layers(side)) {
-                if layer.distribution_height_side() == Some(side) {
-                    let position = position
-                        .or_else(|| layer.configuration_unit(1 - side))
-                        .or_else(|| plot.configuration_unit(1 - side));
-                    if let Some(height) = layer.distribution_height_unit(position)? {
-                        include(&height)?;
-                    } else if layer.source_unit(side).is_some() {
-                        return Err(Error::Data(
-                            "distribution height requires a source position unit".into(),
-                        ));
-                    }
-                }
-            }
-            plot.visit_measurements(side, false, |source, column| {
+            plot.visit_heights(side, position, secondary, &mut include)?;
+            plot.visit_measurements(side, secondary.map(|s| s.0), host, |source, column| {
                 if let Some(unit) = source {
                     include(unit)?;
                 } else {
@@ -264,7 +336,8 @@ impl PlotDescription {
         let Some(source) = reference.as_ref() else {
             if policy.is_some()
                 || plots.iter().any(|plot| {
-                    plot.payload.axes[side]
+                    secondary
+                        .map_or(&plot.payload.axes[side], |s| s.1)
                         .units
                         .as_deref()
                         .is_some_and(|u| u.window.iter().any(Option::is_some))
@@ -279,12 +352,137 @@ impl PlotDescription {
         let Some(policy) = policy else {
             return Ok(Some(source.clone()));
         };
-        if let Some(target) = policy.fixed_unit() {
-            source.converter_to(target)?;
-            return Ok(Some(target.clone()));
+        let domain = Self::training_domain(plots, side, source, policy, secondary)?;
+        if mixed && domain.0 == 0. && domain.1 == 0. {
+            return Self::zero_reference(plots, side, source, secondary).map(Some);
         }
-        let domain = Self::training_domain(plots, side, source, policy)?;
         policy.resolve(source, domain).map(Some)
+    }
+
+    fn zero_reference(
+        plots: &[&Self],
+        side: usize,
+        source: &Unit,
+        secondary: Secondary<'_>,
+    ) -> Result<Unit> {
+        let axis = axis_name(side);
+        // A single declared host defines the reference of its layers.
+        // Across independent hosts or fields a common prefix family
+        // must establish that reference, irrespective of order.
+        if let [plot] = plots {
+            if let Some(unit) = secondary
+                .map_or(&plot.payload.axes[side], |s| s.1)
+                .units
+                .as_ref()
+                .and_then(|u| u.source.as_ref())
+            {
+                return Ok(unit.clone());
+            }
+        }
+        let missing = || {
+            Error::Data(
+                format!(
+                "mixed {axis} measurements have no common reference at zero; set {axis}_target_unit"
+            )
+                .into(),
+            )
+        };
+        let base = source.family_reference().ok_or_else(missing)?;
+        let check = |unit: &Unit| {
+            if !unit
+                .family_reference()
+                .is_some_and(|u| u.same_representation(&base))
+            {
+                return Err(missing());
+            }
+            Ok(())
+        };
+        for plot in plots {
+            let host = plot.owner_source(side, secondary);
+            if let Some(unit) = host {
+                check(unit)?;
+            }
+            plot.visit_measurements(side, secondary.map(|s| s.0), host, |unit, _| {
+                check(unit.ok_or_else(missing)?)
+            })?;
+        }
+        Ok(base)
+    }
+
+    fn visit_heights(
+        &self,
+        side: usize,
+        position: Option<&Unit>,
+        secondary: Secondary<'_>,
+        mut visit: impl FnMut(&Unit) -> Result<()>,
+    ) -> Result<()> {
+        for layer in secondary
+            .is_none()
+            .then_some(self)
+            .into_iter()
+            .chain(self.measured_layers(side, secondary.map(|s| s.0)))
+        {
+            if layer.distribution_height_side() == Some(side) {
+                let position = position
+                    .or_else(|| layer.configuration_unit(1 - side))
+                    .or_else(|| self.configuration_unit(1 - side));
+                if let Some(height) = layer.distribution_height_unit(position)? {
+                    visit(&height)?;
+                } else if layer.source_unit(side).is_some() {
+                    return Err(Error::Data(
+                        "distribution height requires a source position unit".into(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_measurement_target(
+        &self,
+        side: usize,
+        target: &Unit,
+        position: Option<&Unit>,
+        secondary: Secondary<'_>,
+    ) -> Result<()> {
+        let host = self.owner_source(side, secondary);
+        let relation = secondary.map_or_else(
+            || self.axis_equivalency(side),
+            |s| s.1.units.as_ref().and_then(|u| u.equivalency),
+        );
+        let mut seen = false;
+        let mut check = |source: &Unit| {
+            source.converter_in(target, relation)?;
+            seen = true;
+            Ok::<_, Error>(())
+        };
+        // A supplied density may have different dimensions in the source
+        // and target coordinates. Compare like measures after the Jacobian.
+        if secondary.is_some() || self.distribution_height_side() != Some(side) {
+            if let Some(source) = host {
+                check(source)?;
+            }
+        }
+        self.visit_heights(side, position, secondary, &mut check)?;
+        self.visit_measurements(side, secondary.map(|s| s.0), host, |unit, column| {
+            let unit = unit.ok_or_else(|| {
+                Error::Data(
+                    format!(
+                        "{} input {} has no source unit",
+                        axis_name(side),
+                        column.name()
+                    )
+                    .into(),
+                )
+            })?;
+            check(unit)
+        })?;
+        if !seen {
+            return Err(Error::Data(
+                format!("{} axis has no measurement unit", axis_name(side)).into(),
+            ));
+        }
+        Ok(())
     }
 
     fn training_domain(
@@ -292,60 +490,102 @@ impl PlotDescription {
         side: usize,
         source: &Unit,
         policy: &crate::units::UnitTarget,
+        secondary: Secondary<'_>,
     ) -> Result<(f64, f64)> {
         let mut domain = (f64::INFINITY, f64::NEG_INFINITY);
-        for plot in plots {
-            if policy.target_domain() == Some(crate::units::UnitTargetDomain::Visible) {
-                let mut axis = plot.payload.axes[side].clone();
+        // An explicit window on any member fixes the *whole* shared
+        // physical domain. Unwindowed members do not enlarge that window.
+        if policy.target_domain() == Some(crate::units::UnitTargetDomain::Visible) {
+            for plot in plots {
+                let spec = secondary.map_or(&plot.payload.axes[side], |s| s.1);
+                let key = secondary.map(|s| s.0);
+                let mut axis = spec.clone();
+                if key.is_none() {
+                    let owner = [AxisRef::X, AxisRef::Y][side].clone();
+                    for (target, axis_ref, edit) in plot.local_axis_overrides_spec() {
+                        if *axis_ref == owner
+                            && (plot.is_single_scientific_area()
+                                || matches!(target, crate::elements::ViewTarget::Each))
+                        {
+                            edit.apply_to_authored(&mut axis, &mut None, &mut true);
+                        }
+                    }
+                }
                 if axis.window.is_some() {
-                    if let Some(unit) = plot.configuration_unit(side) {
+                    if let Some(unit) = secondary.map_or_else(
+                        || plot.configuration_unit(side),
+                        |s| s.1.units.as_ref().and_then(|u| u.source.as_ref()),
+                    ) {
                         axis.capture_pending(unit);
                     }
                     axis.convert_axis(source)?;
                     let window = axis.window.expect("explicit visible domain");
-                    domain.0 = domain.0.min(window.lower);
-                    domain.1 = domain.1.max(window.upper);
-                    continue;
+                    return Ok((window.lower, window.upper));
                 }
             }
-            // A supplied single bin can have its only lower edge at zero.
-            // Include both ends of the actual support in automatic training.
-            for layer in std::iter::once(*plot).chain(plot.measured_layers(side)) {
-                if layer.distribution_height_side() != Some(1 - side) {
-                    continue;
-                }
-                if let Some(geometry) = layer.histogram_geometry_input() {
-                    let upper = geometry.get_bins().bin_upper();
-                    if let Some(value) = upper
-                        .get(upper.len().saturating_sub(1))
-                        .flatten()
-                        .filter(|v| v.is_finite())
-                    {
-                        let from = upper
-                            .get_unit()
-                            .or_else(|| layer.source_unit(side))
-                            .or_else(|| plot.source_unit(side))
-                            .ok_or_else(|| {
-                                Error::Data("histogram upper edge has no measurement unit".into())
-                            })?;
-                        let high = from.converter_to(source)?.convert(value)?;
-                        domain.0 = domain.0.min(high);
-                        domain.1 = domain.1.max(high);
+        }
+        for plot in plots {
+            let key = secondary.map(|s| s.0);
+            for member in key
+                .is_none()
+                .then_some(*plot)
+                .into_iter()
+                .chain(plot.measured_layers(side, key))
+            {
+                member.train_authored(side, source, &mut domain)?;
+            }
+            let host = plot.owner_source(side, secondary);
+            plot.visit_axis_inputs(
+                side,
+                secondary.map(|s| s.0),
+                host,
+                true,
+                |owner, unit, column| {
+                    let rows = owner.payload.measurement_rows[side].as_deref().filter(|_| {
+                        owner
+                            .measurement(side)
+                            .is_some_and(|v| std::ptr::eq(column, v))
+                            || owner
+                                .estimate_positions(side)
+                                .into_iter()
+                                .flatten()
+                                .any(|v| std::ptr::eq(column, v))
+                    });
+                    // A gathered rectangle still refers to the original field
+                    // directory. Only its selected logical slots train this axis.
+                    if let Some(fields) = column.variable_units() {
+                        let mut ranges =
+                            crate::data::source::collect_source(fields.columns().map(|field| {
+                                let from = field.get_unit().or(unit).ok_or_else(|| {
+                                    Error::Data("automatic target requires measured fields".into())
+                                })?;
+                                Ok((from, f64::INFINITY, f64::NEG_INFINITY))
+                            }))?;
+                        if ranges.is_empty() {
+                            return Ok(());
+                        }
+                        for i in observation_slots(column, rows) {
+                            let value = column.get(i).flatten();
+                            crate::operation::check()?;
+                            if let Some(value) = value.filter(|v| v.is_finite()) {
+                                if !owner.paired_observation(column, i) {
+                                    continue;
+                                }
+                                let index = column.vector_source().slot(i) % ranges.len();
+                                ranges[index].1 = ranges[index].1.min(value);
+                                ranges[index].2 = ranges[index].2.max(value);
+                            }
+                        }
+                        for (from, lo, hi) in ranges {
+                            include_extent(&mut domain, from, source, (lo, hi))?;
+                        }
+                    } else if let Some(from) = unit {
+                        let extent = owner.observation_extent(column, from, rows)?;
+                        include_extent(&mut domain, from, source, extent)?;
                     }
-                }
-            }
-            plot.visit_measurements(side, true, |unit, column| {
-                let convert = unit
-                    .expect("every observation has a reference")
-                    .converter_to(source)?;
-                for value in column.iter().flatten().filter(|v| v.is_finite()) {
-                    crate::operation::check()?;
-                    let measured = convert.convert(value)?;
-                    domain.0 = domain.0.min(measured);
-                    domain.1 = domain.1.max(measured);
-                }
-                Ok(())
-            })?;
+                    Ok(())
+                },
+            )?;
         }
         if domain.0 > domain.1 {
             domain = (0., 0.);
@@ -361,43 +601,123 @@ impl PlotDescription {
         &self,
         shared: [Option<&Unit>; 2],
     ) -> Result<Option<Box<Self>>> {
-        let active = self.has_measured_axes()
-            || (0..2).any(|side| self.distribution_strip(side).is_some_and(Self::has_measured_axes))
-            || self.payload.added_layers.iter().any(|entry| {
-                matches!(&entry.content, AddedLayerContent::Scientific(layer) if layer.source.has_measured_axes())
+        if !self.has_facets()
+            || !self
+                .local_axis_overrides_spec()
+                .iter()
+                .any(|(target, _, edit)| {
+                    !matches!(target, crate::elements::ViewTarget::Each)
+                        && (edit.get_target_unit().is_some() || edit.patch.target_unit_clear)
+                })
+        {
+            return self.measure_owner(shared);
+        }
+        let mut root = Box::new(self.clone());
+        let fixed = self.facet_scales_spec().shared();
+        crate::orchestrator::facets::visit_frame_rows(self, |rows, cell| {
+            let mut panel = self.clone();
+            let payload = panel.payload_mut();
+            payload.local_axis_overrides.retain_mut(|(target, _, _)| {
+                if !target.matches_plot_panel(Some(cell)) {
+                    return false;
+                }
+                *target = crate::elements::ViewTarget::Each;
+                true
             });
-        let mut copy = None;
+            let slots: Arc<[usize]> = rows.selected().expect("facet partition").0.into();
+            payload.measurement_rows = fixed.map(|shared| (!shared).then(|| Arc::clone(&slots)));
+            for entry in &mut payload.added_layers {
+                let AddedLayerContent::Scientific(layer) = &mut entry.content else {
+                    continue;
+                };
+                let selected = if layer
+                    .facet_target
+                    .as_ref()
+                    .is_none_or(|t| t.matches_plot_panel(Some(cell)))
+                {
+                    crate::orchestrator::scientific_overlay::build_row_selection(
+                        layer,
+                        Some(cell),
+                        None,
+                    )?
+                } else {
+                    None
+                };
+                let slots: Option<Arc<[usize]>> = match selected {
+                    None => Some(Arc::from([])),
+                    Some(rows) => rows.selected().map(|(slots, _)| slots.into()),
+                };
+                layer.source.payload_mut().measurement_rows =
+                    fixed.map(|shared| if shared { None } else { slots.clone() });
+            }
+            let measured = panel
+                .measure_owner(shared)
+                .map_err(|e| e.with_prefix(&format!("facet {cell:?}")))?;
+            root.payload_mut()
+                .measured_facets
+                .insert(cell.clone(), measured.map_or(panel, |plot| *plot));
+            Ok(())
+        })?;
+        Ok(Some(root))
+    }
+
+    fn measure_owner(&self, shared: [Option<&Unit>; 2]) -> Result<Option<Box<Self>>> {
+        let composite = matches!(
+            self.input_ref(),
+            PlotInput::Matrix { .. } | PlotInput::Marginal { .. }
+        );
+        let active = self.has_measured_axes() || !composite && self.payload.added_layers.iter().any(|entry|
+            matches!(&entry.content, AddedLayerContent::Scientific(layer) if layer.source.has_measured_axes())
+        );
+        let mut copy = self.measured_scales_with(Some(shared))?;
         if active {
             crate::operation::checkpoint()?;
             let targets = self.resolve_targets(shared)?;
-            let plot = copy.insert(Box::new(self.clone()));
+            let plot = copy.get_or_insert_with(|| Box::new(self.clone()));
             let targets = targets.each_ref().map(Option::as_ref);
             plot.apply_targets([None; 2], targets)?;
-            self.prepare_distribution_strips(plot, targets)?;
+            plot.prepare_secondary_axes(targets)?;
             let inherited = [self.source_unit(0), self.source_unit(1)];
-            for entry in &mut plot.payload_mut().added_layers {
+            let payload = plot.payload_mut();
+            for entry in payload.added_layers.iter_mut().filter(|_| !composite) {
                 if let AddedLayerContent::Scientific(layer) = &mut entry.content {
                     let axes = [layer.x_axis.as_ref(), layer.y_axis.as_ref()];
-                    let local = [0, 1].map(|i| primary(axes[i]));
-                    let mut own = [None, None];
+                    let mut relations = [0, 1].map(|i| self.axis_equivalency(i));
+                    let mut sources = inherited;
+                    let mut display = targets;
                     for side in 0..2 {
-                        if !local[side] {
-                            own[side] = layer.source.resolve_unit(side)?;
+                        if let Some(axis @ AxisRef::Secondary { .. }) = axes[side] {
+                            let slot = self.secondary_axis_slot(axis).ok_or_else(|| {
+                                Error::Data(format!("undeclared measurement axis {axis:?}").into())
+                            })?;
+                            let options = payload.secondary_axes[slot]
+                                .get_independent()
+                                .ok_or_else(|| {
+                                    Error::Data(
+                                        format!("converted axis {axis:?} cannot own measurements")
+                                            .into(),
+                                    )
+                                })?;
+                            sources[side] = options.get_unit();
+                            relations[side] = options.units.as_ref().and_then(|u| u.equivalency);
+                            display[side] = options
+                                .units
+                                .as_ref()
+                                .and_then(|units| units.effective.as_ref());
                         }
                     }
-                    layer.source.apply_targets(
-                        [0, 1].map(|i| inherited[i].filter(|_| local[i])),
-                        [0, 1].map(|i| {
-                            if local[i] {
-                                targets[i]
-                            } else {
-                                own[i].as_ref()
-                            }
-                        }),
-                    )?;
+                    for (side, relation) in relations.into_iter().enumerate() {
+                        if relation.is_some() || layer.source.axis_equivalency(side).is_some() {
+                            layer.source.payload_mut().axes[side]
+                                .units_mut()
+                                .equivalency = relation;
+                        }
+                    }
+                    layer.source.apply_targets(sources, display)?;
                 }
             }
         }
+        self.regional_measurements(&mut copy)?;
         for (i, inset) in self.payload.insets.iter().enumerate() {
             let update = |value: &Self| {
                 stacker::maybe_grow(256 * 1024, 2 * 1024 * 1024, || value.measured_copy())
@@ -421,13 +741,20 @@ impl PlotDescription {
         Ok(copy)
     }
 
-    fn apply_targets(
+    pub(super) fn apply_targets(
         &mut self,
         inherited: [Option<&Unit>; 2],
         targets: [Option<&Unit>; 2],
     ) -> Result<()> {
+        self.prepare_authored(inherited, targets)?;
         for (side, target) in targets.into_iter().enumerate() {
             let Some(target) = target else { continue };
+            if self.payload.measurement_rows[side]
+                .as_deref()
+                .is_some_and(<[usize]>::is_empty)
+            {
+                continue;
+            }
             let derived = self.distribution_height_side() == Some(side);
             let source = self
                 .source_unit(side)
@@ -446,14 +773,7 @@ impl PlotDescription {
                     | PlotInput::Raincloud { .. }
                     | PlotInput::Violin { .. }
             );
-            if distribution
-                && self
-                    .measurement(side)
-                    .and_then(NumericValues::variable_units)
-                    .is_some()
-            {
-                return Err(Error::Data("a distribution requires a common source unit before combining mixed measurement columns".into()));
-            }
+            let source = self.normalize_samples(side, source, distribution)?;
             // A fully typed mixed collection has no common source. Each
             // column supplies its own converter; the fallback is unused.
             let source = source.or_else(|| {
@@ -462,6 +782,7 @@ impl PlotDescription {
                     .map(|_| target.clone())
             });
             let logical = self.payload.axis_order.pair([0, 1])[side];
+            let relation = self.axis_equivalency(side);
             let payload = self.payload_mut();
             let spec = &mut payload.axes[side];
             if let Some(reference) = &reference {
@@ -472,6 +793,7 @@ impl PlotDescription {
                     spec.units_mut().source = Some(source.clone());
                 }
             }
+            spec.units_mut().equivalency = relation;
             spec.convert_axis(target)?;
             if let Some(source) = &source {
                 let input = Arc::make_mut(&mut payload.input);
@@ -485,15 +807,16 @@ impl PlotDescription {
                     // when the working column holds converted estimates or deltas.
                     spec.units_mut().source = Some(source.clone());
                 }
-                input.convert_measurement(logical, source, target)?;
+                let rows = payload.measurement_rows[side].as_deref();
+                input.convert_measurement(logical, source, target, relation, rows)?;
                 if logical == 1 {
                     if let Some(band) = &mut payload.line_band {
-                        convert_bounds(band, source, target)?;
+                        convert_bounds(band, source, target, relation, rows)?;
                     }
                 }
                 if let PlotInput::Coefficient { .. } = input {
                     if let Some(value) = &mut payload.coefficient_reference_line {
-                        *value = source.converter_to(target)?.convert(*value)?;
+                        *value = source.converter_in(target, relation)?.convert(*value)?;
                     }
                 }
                 if matches!(
@@ -501,7 +824,7 @@ impl PlotDescription {
                     PlotInput::Bar { .. } | PlotInput::HorizontalBar { .. }
                 ) {
                     for points in &mut payload.bar_point_layers {
-                        convert(&mut points.value, source, target)?;
+                        convert(&mut points.value, source, target, relation)?;
                     }
                 }
             }
@@ -515,7 +838,7 @@ impl PlotDescription {
                     .get_unit()
                     .or(source.as_ref())
                     .ok_or_else(|| Error::Data("point has no measurement unit".into()))?;
-                *values = values.convert_measurements(from, target)?;
+                *values = values.convert_in(from, target, relation)?;
             }
         }
         Ok(())
@@ -526,8 +849,24 @@ impl AuthoredAxisSpec {
     pub(crate) fn convert_axis(&mut self, target: &Unit) -> Result<()> {
         self.units_mut().effective = Some(target.clone());
         let units = self.units.as_ref().expect("effective axis");
+        let relation = units.equivalency;
+        if self
+            .exact_ticks
+            .as_ref()
+            .is_some_and(|ticks| !ticks.is_empty())
+            && units.ticks.is_none()
+            || matches!(&self.minor_ticks.kind, crate::coordinates::scale::MinorTickKind::Positions(v) if !v.is_empty())
+                && units.minor_ticks.is_none()
+            || !self.breaks.is_empty() && units.breaks.is_none()
+            || self.generation.has_data_positions() && units.generation.is_none()
+        {
+            return Err(Error::Data(
+                "ambiguous physical tick or break positions; set a fixed target before specifying them".into(),
+            ));
+        }
         if let Some(window) = self.window {
             let mut values = [window.lower, window.upper];
+            let mut decreasing = None;
             for (value, from) in values.iter_mut().zip(&units.window) {
                 let from = from.as_ref().ok_or_else(|| {
                     Error::Data(
@@ -535,61 +874,114 @@ impl AuthoredAxisSpec {
                             .into(),
                     )
                 })?;
-                *value = from.converter_to(target)?.convert(*value)?;
+                let converter = from.converter_in(target, units.captured.window.or(relation))?;
+                if decreasing
+                    .replace(converter.is_decreasing())
+                    .is_some_and(|previous| previous != converter.is_decreasing())
+                {
+                    return Err(Error::Data(
+                        "physical window endpoints must have the same orientation".into(),
+                    ));
+                }
+                *value = converter.convert(*value)?;
+            }
+            if decreasing == Some(true) {
+                values.reverse();
             }
             self.window = Some(RawWindow::from_pair((values[0], values[1])));
         }
         if let (Some(from), Some(ticks)) = (&units.ticks, &mut self.exact_ticks) {
-            let convert = from.converter_to(target)?;
-            for tick in ticks {
+            let convert = from.converter_in(target, units.captured.ticks.or(relation))?;
+            for tick in &mut *ticks {
                 tick.position = convert.convert(tick.position)?;
+            }
+            if convert.is_decreasing() {
+                ticks.reverse();
+            }
+        }
+        if let (Some(from), crate::coordinates::scale::MinorTickKind::Positions(values)) =
+            (&units.minor_ticks, &mut self.minor_ticks.kind)
+        {
+            let convert = from.converter_in(target, units.captured.minor_ticks.or(relation))?;
+            for value in &mut *values {
+                *value = convert.convert(*value)?;
+            }
+            if convert.is_decreasing() {
+                values.reverse();
             }
         }
         if let Some(from) = &units.breaks {
-            let convert = from.converter_to(target)?;
+            let convert = from.converter_in(target, units.captured.breaks.or(relation))?;
             for interval in &mut self.breaks {
-                *interval = AxisInterval::open(
-                    convert.convert(interval.lower())?,
-                    convert.convert(interval.upper())?,
-                )?;
+                let (lower, upper) =
+                    convert.convert_interval((interval.lower(), interval.upper()))?;
+                *interval = AxisInterval::open(lower, upper)?;
+            }
+            if convert.is_decreasing() {
+                self.breaks.reverse();
             }
         }
         if let Some(from) = &units.generation {
-            self.generation.convert_positions(from, target)?;
+            self.generation.convert_positions(
+                from,
+                target,
+                units.captured.generation.or(relation),
+            )?;
         }
         Ok(())
     }
 }
 
-fn convert(value: &mut NumericValues, source: &Unit, target: &Unit) -> Result<()> {
-    *value = value.convert_measurements(value.get_unit().unwrap_or(source), target)?;
+fn convert(
+    value: &mut NumericValues,
+    source: &Unit,
+    target: &Unit,
+    relation: Option<Equivalency>,
+) -> Result<()> {
+    *value = value.convert_in(value.get_unit().unwrap_or(source), target, relation)?;
     Ok(())
 }
 
-fn convert_bounds(bounds: &mut Bounds, source: &Unit, target: &Unit) -> Result<()> {
-    bounds.convert_estimate_positions(source, target)
+fn convert_bounds(
+    bounds: &mut Bounds,
+    source: &Unit,
+    target: &Unit,
+    relation: Option<Equivalency>,
+    rows: Option<&[usize]>,
+) -> Result<()> {
+    bounds.lower.restrict_measurements(rows)?;
+    bounds.upper.restrict_measurements(rows)?;
+    bounds.convert_estimate_positions(source, target, relation)
 }
 
 impl PlotInput {
-    fn convert_measurement(&mut self, side: usize, source: &Unit, target: &Unit) -> Result<()> {
+    fn convert_measurement(
+        &mut self,
+        side: usize,
+        source: &Unit,
+        target: &Unit,
+        relation: Option<Equivalency>,
+        rows: Option<&[usize]>,
+    ) -> Result<()> {
+        let convert = |value: &mut NumericValues, source: &Unit, target: &Unit, relation| {
+            value.restrict_measurements(rows)?;
+            convert(value, source, target, relation)
+        };
         match self {
             Self::Scatter { x, y }
             | Self::Line { x, y }
             | Self::Trajectory { x, y, .. }
             | Self::LinePath { x, y, .. } => {
                 if let AxisValues::Numeric(value) = if side == 0 { x } else { y } {
-                    convert(value, source, target)?;
+                    convert(value, source, target, relation)?;
                 }
             }
             Self::Regression { x, y } => {
-                Self::retain_observations(if side == 0 { x } else { y }, source, target)?;
-            }
-            Self::Marginal { x, y } => {
-                convert(if side == 0 { x } else { y }, source, target)?;
+                Self::retain_observations(if side == 0 { x } else { y }, source, target, relation)?;
             }
             Self::Qq { values } => {
                 if side == 1 {
-                    Self::retain_observations(values, source, target)?;
+                    Self::retain_samples(values, source);
                 } else if !source.same_representation(&Unit::parse("1")?)
                     || !source.same_representation(target)
                 {
@@ -598,38 +990,38 @@ impl PlotInput {
                     ));
                 }
             }
-            Self::Beeswarm { value: values, .. } => convert(values, source, target)?,
+            Self::Beeswarm { value: values, .. } => convert(values, source, target, relation)?,
             Self::StackedBar { value, .. } | Self::StackedHorizontalBar { value, .. } => {
-                Self::retain_addends(value, source, target)?;
+                Self::retain_addends(value, source, target, relation)?;
             }
             Self::Bar { input, .. } | Self::HorizontalBar { input, .. } => {
                 match &mut input.source {
                     BarSource::Samples { values, .. } => {
-                        Self::retain_observations(values, source, target)?;
+                        Self::retain_samples(values, source);
                     }
                     BarSource::Estimates {
                         values,
                         bounds: None,
-                    } => convert(values, source, target)?,
+                    } => convert(values, source, target, relation)?,
                     BarSource::Estimates {
                         values,
                         bounds: Some(bounds),
                     }
                     | BarSource::Intervals { values, bounds } => {
-                        convert(values, source, target)?;
-                        convert_bounds(bounds, source, target)?;
+                        convert(values, source, target, relation)?;
+                        convert_bounds(bounds, source, target, relation, rows)?;
                     }
                 }
             }
             Self::Coefficient { input, .. } => {
-                convert(&mut input.values, source, target)?;
+                convert(&mut input.values, source, target, relation)?;
                 if let Some(bounds) = &mut input.bounds {
-                    convert_bounds(bounds, source, target)?;
+                    convert_bounds(bounds, source, target, relation, rows)?;
                 }
             }
             Self::Dumbbell { left, right, .. } => {
-                convert(left, source, target)?;
-                convert(right, source, target)?;
+                convert(left, source, target, relation)?;
+                convert(right, source, target, relation)?;
             }
             Self::PointInterval {
                 estimate, bounds, ..
@@ -637,8 +1029,8 @@ impl PlotInput {
             | Self::Interaction {
                 estimate, bounds, ..
             } => {
-                convert(estimate, source, target)?;
-                convert_bounds(bounds, source, target)?;
+                convert(estimate, source, target, relation)?;
+                convert_bounds(bounds, source, target, relation, rows)?;
             }
             Self::Forest {
                 estimate,
@@ -646,19 +1038,20 @@ impl PlotInput {
                 reference,
                 ..
             } => {
-                convert(estimate, source, target)?;
-                convert_bounds(bounds, source, target)?;
-                *reference = source.converter_to(target)?.convert(*reference)?;
+                convert(estimate, source, target, relation)?;
+                convert_bounds(bounds, source, target, relation, rows)?;
+                *reference = source.converter_in(target, relation)?.convert(*reference)?;
             }
             Self::Waterfall { deltas, .. } => {
                 // The base and ordered cumulative pass stay in their original
                 // space. Only normalize independently declared contributions.
                 let difference = source.difference()?;
-                convert(deltas, &difference, &difference)?;
+                convert(deltas, &difference, &difference, None)?;
             }
             // Distribution input and statistical parameters stay in the
             // authored space. The prepared producer maps its finished fields.
             Self::Drawing
+            | Self::Marginal { .. }
             | Self::Histogram { .. }
             | Self::Raincloud { .. }
             | Self::Density { .. }

@@ -82,6 +82,21 @@ pub(super) fn prepare_single_axis(
         .as_authored_mut()
         .expect("one authored Layer")
         .domain_use = [DomainUse::XOnly, DomainUse::YOnly][independent];
+    let unit = crate::builder::PlotDescription::shared_axis_target(&[&source], independent)?;
+    let axes = captured.select_axes(None, None)?;
+    let declaration = source.added_layers_spec()[0]
+        .as_authored()
+        .expect("one authored Layer");
+    if let std::borrow::Cow::Owned(copy) = super::measurements::authored(
+        declaration,
+        captured,
+        &axes,
+        Some((independent, unit.as_ref())),
+    )? {
+        *source.added_layers_mut()[0]
+            .as_authored_mut()
+            .expect("one authored Layer") = copy;
+    }
     let (collector, window) =
         crate::orchestrator::scientific_overlay::collect_primary_temporal_domain(
             &source,
@@ -114,7 +129,7 @@ pub(super) fn prepare_single_axis(
         .map(CategoryProjectionMetadata::drawing)
         .transpose()?;
 
-    let mut selected = captured.select_axes(None, None)?;
+    let mut selected = axes;
     let local = &mut selected.axes[independent];
     local.temporal = temporal.as_ref();
     local.categories = categories.as_ref();
@@ -141,11 +156,10 @@ pub(super) fn prepare_single_axis(
         AxisSide::Bottom => provider.with_frozen_axes(frozen, trained),
         AxisSide::Left => provider.with_frozen_axes(trained, frozen),
     };
-    let layer = source.added_layers_spec()[0]
-        .as_authored()
-        .expect("one authored Layer");
     super::prepare_standalone_authored_projected_layer(
-        layer,
+        source.added_layers_spec()[0]
+            .as_authored()
+            .expect("one authored Layer"),
         captured,
         &projection,
         &selected,

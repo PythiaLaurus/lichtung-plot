@@ -41,6 +41,10 @@ The complete domain is checked for ambiguous displayed names.
 - A sample histogram can retain its bins/rug while adding a caller-computed KDE
   through `HistogramComposite::KdeAndRug(HistogramKde::Precomputed { x, y })`, using
   aligned `NumericValues` columns. `HistogramStat::Density` changes the displayed statistic.
+- If a sample column carries millimetres, `HistogramBins::Width(10.)` sets
+  a 10 mm width. Display the axis in centimetres and each bin spans 1 cm.
+  The recipe keeps that width when you replace the column with centimetre
+  readings. The new column is still available in centimetres through `data`.
 
 The renderer may compute documented display statistics, but it does not select
 hypothesis tests. Supply adjusted p-values as `Significance` display data. The

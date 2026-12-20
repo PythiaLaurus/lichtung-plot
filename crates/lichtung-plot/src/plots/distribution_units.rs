@@ -70,16 +70,23 @@ impl PlotDescription {
             }
             return Ok(None);
         };
-        source.converter_to(target.unwrap_or(source)).map(Some)
+        source
+            .converter_in(target.unwrap_or(source), self.axis_equivalency(side))
+            .map(Some)
     }
 }
 
-/// Compiled once per producer; no unit lookup in kernel or geometry loops.
+/// One scientific measurement and its derived fields. After a nonlinear
+/// change of variable a single kernel bandwidth exists only in author units.
 #[derive(Debug)]
 pub(crate) struct Measure {
     pub position: Converter,
-    pub width: Converter,
+    pub width: Unit,
+    pub bandwidth: Converter,
+    pub author_height: Unit,
     pub height: Converter,
+    pub density: bool,
+    jacobian: bool,
 }
 
 impl Measure {
@@ -87,45 +94,86 @@ impl Measure {
         let Some(position) = chart.distribution_position(logical)? else {
             return Ok(None);
         };
-        let width = position
-            .source()
-            .difference()?
-            .converter_to(&position.target().difference()?)?;
-        let height = if logical == 0 {
-            let side = chart.payload.axis_order.pair([0, 1])[1];
-            let source = chart
-                .distribution_height_unit(Some(position.source()))?
-                .expect("distribution height");
-            let natural = chart
-                .distribution_height_unit(Some(position.target()))?
-                .expect("distribution height");
-            let target = chart.payload.axes[side]
-                .effective_unit()
-                .unwrap_or(&natural);
-            if let Some(declared) = chart.source_unit(side) {
-                if !declared.same_representation(&source)
-                    && chart.histogram_geometry_input().is_none()
+        let [x, y] = chart.payload.axis_order.pair([0, 1]);
+        let stat = if chart.kind() == PlotKind::Histogram {
+            chart.histogram_stat_spec()
+        } else {
+            HistogramStat::Density
+        };
+        let target = if logical == 0 {
+            if let Some(declared) = chart.source_unit(y) {
+                if chart.histogram_geometry_input().is_none()
+                    && !declared.same_representation(&height_unit(stat, position.source())?)
                 {
                     return Err(Error::Data("computed distribution height has a derived unit; use a target to change it".into()));
                 }
             }
-            source.converter_to(target)?
+            chart.payload.axes[y].effective_unit()
         } else {
-            width
-                .source()
-                .pow(-1)?
-                .converter_to(&width.target().pow(-1)?)?
+            None
         };
-        Ok(Some(Box::new(Self {
+        Self::for_position(
+            position,
+            chart.axis_equivalency([x, y][logical]),
+            stat,
+            target,
+        )
+        .map(Box::new)
+        .map(Some)
+    }
+
+    pub(super) fn for_position(
+        position: Converter,
+        relation: Option<crate::units::Equivalency>,
+        stat: HistogramStat,
+        target: Option<&Unit>,
+    ) -> Result<Self> {
+        let source_width = position.source().difference()?;
+        let width = position.target().difference()?;
+        let bandwidth = if position.is_affine() {
+            source_width.converter_in(&width, relation)?
+        } else {
+            source_width.converter_to(&source_width)?
+        };
+        let density = stat == HistogramStat::Density;
+        let author_height = height_unit(stat, position.source())?;
+        let natural = height_unit(stat, position.target())?;
+        let target = target.unwrap_or(&natural);
+        // Ordinary inverse units already include the exact affine factor.
+        // Physical equivalencies instead change the measure itself first.
+        let jacobian = density
+            && (!position.is_affine() || !position.source().is_compatible(position.target()));
+        let height = if jacobian { &natural } else { &author_height }.converter_to(target)?;
+        Ok(Self {
             position,
             width,
+            bandwidth,
+            author_height,
             height,
-        })))
+            density,
+            jacobian,
+        })
+    }
+
+    pub fn ordinate(&self, x: f64, value: f64) -> Result<f64> {
+        let natural = if self.jacobian {
+            self.position.convert_density(x, value)?
+        } else {
+            value
+        };
+        self.height.convert(natural)
     }
 
     pub fn grid(&self, grid: &mut [f64]) -> Result<()> {
-        for value in grid.iter_mut() {
-            *value = self.position.convert(*value)?;
+        for (slot, value) in grid.iter_mut().enumerate() {
+            crate::operation::check()?;
+            *value = self
+                .position
+                .convert(*value)
+                .map_err(|e| e.with_prefix(&format!("density grid node {slot}")))?;
+        }
+        if self.position.is_decreasing() {
+            grid.reverse();
         }
         if grid.windows(2).any(|p| p[0] >= p[1]) {
             return Err(Error::Data(
@@ -135,9 +183,16 @@ impl Measure {
         Ok(())
     }
 
-    pub fn densities(&self, values: &mut [f64]) -> Result<()> {
-        for value in values {
-            *value = self.height.convert(*value)?;
+    pub fn densities(&self, grid: &[f64], values: &mut [f64]) -> Result<()> {
+        debug_assert_eq!(grid.len(), values.len());
+        for (slot, (&x, value)) in grid.iter().zip(values.iter_mut()).enumerate() {
+            crate::operation::check()?;
+            *value = self
+                .ordinate(x, *value)
+                .map_err(|e| e.with_prefix(&format!("density node {slot}")))?;
+        }
+        if self.position.is_decreasing() {
+            values.reverse();
         }
         Ok(())
     }
@@ -190,6 +245,51 @@ fn supplied_distributions_convert_without_evaluating_kernels() -> Result<()> {
     assert_eq!(rain.stat_result()?.median().get(0), Some(Some(2.)));
     hist.render()?;
     rain.render()?;
+    assert_eq!(KDE_CALLS.with(std::cell::Cell::get), 0);
+    Ok(())
+}
+
+#[test]
+fn nonlinear_supplied_geometry_never_calls_the_estimator() -> Result<()> {
+    use crate::{
+        plots::{HistogramGeometry, RaincloudInput},
+        stats::distribution::KDE_CALLS,
+        units::Equivalency,
+        CategoryValues, Plot,
+    };
+    let input = Plot::raincloud(RaincloudInput::samples(
+        CategoryValues::new("group", ["a"; 3])?,
+        NumericValues::new("period", [10., 11., 12.]).unit("s")?,
+    ))
+    .stat_result()?;
+    let rain = Plot::raincloud(RaincloudInput::geometry(input))
+        .y_target_unit_with("Hz", Equivalency::period_frequency())?
+        .size(900, 700);
+    let bins = HistogramGeometry::bins(
+        NumericValues::new("lower", [1., 2.]).unit("s")?,
+        NumericValues::new("upper", [2., 4.]),
+        NumericValues::new("height", [0.5, 0.25]),
+        HistogramStat::Density,
+    )
+    .kde(
+        NumericValues::new("grid", [1., 4.]),
+        NumericValues::new("density", [0.125, 0.125]),
+    );
+    let hist = Plot::histogram(HistogramInput::geometry(bins))
+        .x_target_unit_with("Hz", Equivalency::period_frequency())?
+        .size(900, 700);
+    KDE_CALLS.with(|count| count.set(0));
+    assert_eq!(
+        hist.stat_result()?
+            .geometry()
+            .get_bins()
+            .bin_height()
+            .get(0),
+        Some(Some(2.))
+    );
+    assert_eq!(rain.stat_result()?.median().get(0), Some(Some(1. / 11.)));
+    hist.render_with_results()?;
+    rain.render_with_results()?;
     assert_eq!(KDE_CALLS.with(std::cell::Cell::get), 0);
     Ok(())
 }

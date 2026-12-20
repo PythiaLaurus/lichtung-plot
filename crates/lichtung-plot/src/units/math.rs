@@ -1,13 +1,13 @@
-//! Directed bounds for positive algebraic factors and pi. Each endpoint
+//! Directed bounds for positive algebraic factors, pi and logarithms. Each endpoint
 //! remains rational until the existing binary64 nearest-even conversion.
 use super::{
-    algebra::{Power, Scale},
+    algebra::{Power, Scale, EAGER_BITS, SPAN},
     error, Result,
 };
 use crate::numeric::binary::signed_ratio;
 use num_bigint::BigInt;
 use num_rational::BigRational as Q;
-use num_traits::{One, Zero};
+use num_traits::{One, Signed, Zero};
 
 pub(super) type Bounds = (Q, Q);
 
@@ -20,16 +20,27 @@ pub(super) fn rounded(q: &Q) -> Result<f64> {
 }
 
 pub(super) fn certify(mut enclose: impl FnMut(usize) -> Result<Bounds>) -> Result<f64> {
-    for bits in [96, 192, 384, 768, 1536, 3072] {
+    // Double from a guard-word above the target significand through the
+    // full binary64 span plus a second span for affine cancellation.
+    let mut bits = (f64::MANTISSA_DIGITS as usize).next_power_of_two() * 2;
+    while bits as u64 <= 2 * SPAN {
+        crate::operation::check()?;
         let (lo, hi) = enclose(bits)?;
         if lo == hi {
             return rounded(&lo);
         }
-        if let (Ok(a), Ok(b)) = (rounded(&lo), rounded(&hi)) {
-            if a.to_bits() == b.to_bits() {
-                return Ok(a);
+        match (rounded(&lo), rounded(&hi)) {
+            (Ok(a), Ok(b)) if a.to_bits() == b.to_bits() => return Ok(a),
+            // Failed endpoints prove failure only when both lie in the
+            // same underflow or overflow region. Otherwise refine again.
+            (Err(a), Err(_))
+                if lo.signum() == hi.signum() && (lo.abs() < Q::one()) == (hi.abs() < Q::one()) =>
+            {
+                return Err(a)
             }
+            _ => {}
         }
+        bits *= 2;
     }
     Err(error(
         "unit conversion cannot certify a finite representable result within the precision budget",
@@ -58,7 +69,7 @@ fn atan(q: u32, unit: &BigInt) -> (BigInt, BigInt) {
     (low, high)
 }
 
-fn pi(bits: usize) -> Bounds {
+pub(super) fn pi(bits: usize) -> Bounds {
     let unit = BigInt::one() << (bits + 16);
     let (a, b) = atan(5, &unit);
     let (c, d) = atan(239, &unit);
@@ -77,17 +88,17 @@ fn root(q: &Q, n: i64, bits: usize) -> Result<Bounds> {
     let degree = usize::try_from(n).map_err(|_| error("invalid root degree"))?;
     let shift =
         bits + usize::try_from(q.denom().bits()).map_err(|_| error("oversized radicand"))? / degree;
-    let floor = ((q.numer() << (shift * degree)) / q.denom())
-        .nth_root(u32::try_from(n).expect("checked root"));
+    let expanded = shift
+        .checked_mul(degree)
+        .ok_or_else(|| error("root precision exceeds the expanded power representation"))?;
+    let floor =
+        ((q.numer() << expanded) / q.denom()).nth_root(u32::try_from(n).expect("checked root"));
     let unit = BigInt::one() << shift;
     Ok((Q::new(floor.clone(), unit.clone()), Q::new(floor + 1, unit)))
 }
 
 fn power((low, high): Bounds, exponent: Power, bits: usize) -> Result<Bounds> {
     let p = i32::try_from(*exponent.numer()).expect("checked exponent");
-    if p.unsigned_abs() as usize * (bits + 16) > 131_072 {
-        return Err(error("symbolic power exceeds precision budget"));
-    }
     let (a, b) = if p < 0 { (high, low) } else { (low, high) };
     Ok((
         root(&a.pow(p), *exponent.denom(), bits)?.0,
@@ -96,15 +107,42 @@ fn power((low, high): Bounds, exponent: Power, bits: usize) -> Result<Bounds> {
 }
 
 impl Scale {
+    // Integer root extraction appends roughly degree * bits zero bits.
+    // Logarithmic enclosures use space proportional to precision instead.
+    pub(super) fn needs_log_bounds(&self, bits: usize) -> bool {
+        let span = (bits as u64 + 16).saturating_mul(
+            self.degree
+                .unsigned_abs()
+                .max(self.pi.numer().unsigned_abs())
+                .max(self.pi.denom().unsigned_abs()),
+        );
+        !self.deferred.is_empty()
+            || span > EAGER_BITS
+            || self.logarithms.0.values().any(|power| {
+                (bits as u64 + 16).saturating_mul(
+                    power
+                        .numer()
+                        .unsigned_abs()
+                        .max(power.denom().unsigned_abs()),
+                ) > EAGER_BITS
+            })
+    }
+
     pub fn bounds(&self, bits: usize) -> Result<Bounds> {
-        if !self.mass.is_zero() {
-            return Err(error(
-                "uncancelled measured atomic mass requires a nominal-value convention",
-            ));
+        if !self.symbols.0.is_empty() {
+            return Err(error("uncancelled symbolic unit factors"));
+        }
+        if self.needs_log_bounds(bits) {
+            return self.power_bounds(None, None, &Q::one(), bits);
         }
         let (mut low, mut high) = root(&self.radicand, self.degree, bits)?;
         if !self.pi.is_zero() {
             let (a, b) = power(pi(bits), self.pi, bits)?;
+            low *= a;
+            high *= b;
+        }
+        for (&base, &exponent) in &self.logarithms.0 {
+            let (a, b) = power(base.ln(bits)?, exponent, bits)?;
             low *= a;
             high *= b;
         }

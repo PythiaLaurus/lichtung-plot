@@ -495,7 +495,7 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
             F::Transform,
             F::Clip,
         ],
-        R::ReferenceLine | R::Rug => vec![
+        R::ReferenceLine | R::ScaleBar | R::Rug => vec![
             F::Stroke,
             F::LineColor,
             F::LineWidth,
@@ -776,6 +776,7 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
         R::Polygon | R::ViolinBody | R::Band | R::DensityFill => vec![G::Polygon],
         R::Text | R::PanelTag | R::PathText | R::DataLabel | R::StatusLabel => vec![G::Text],
         R::MissingRow => vec![G::Polygon, G::Text],
+        R::ScaleBar => vec![G::Segment, G::Text],
         R::Bracket | R::Significance => vec![G::Path, G::Text],
         R::Image => vec![G::Image],
         R::Group | R::Layer | R::Custom | R::Frozen => Vec::new(),
@@ -1071,8 +1072,12 @@ pub(crate) fn validate_member_key_payload(
 
 // ── AuthoredLayer data_values readback ───────────────────────────────────────
 
-pub(crate) fn authored_layer_data(layer: &AuthoredLayer, owner: &ElementRef) -> Vec<DataValue> {
-    crate::builder::data_access::authored_layer_data(layer, owner)
+pub(crate) fn authored_layer_data(
+    layer: &AuthoredLayer,
+    owner: &ElementRef,
+    host: Option<&PlotDescription>,
+) -> Vec<DataValue> {
+    crate::builder::data_access::authored_layer_data(layer, owner, host)
 }
 
 // ── Resolved declaration node descriptor ─────────────────────────────────────
@@ -2251,7 +2256,11 @@ pub(crate) fn authored_fields(el: &Element) -> Vec<ElementEditField> {
         fields.push(ElementEditField::Arrow);
     }
     if let Some(guide) = el.get_guide() {
-        fields.push(ElementEditField::PlacementOffset);
+        if guide.is_scale_bar() {
+            fields.retain(|f| *f != ElementEditField::Transform);
+        } else {
+            fields.push(ElementEditField::PlacementOffset);
+        }
         if !guide.is_band() {
             fields.push(ElementEditField::LineAlpha);
         }
@@ -3335,7 +3344,7 @@ pub(crate) fn element_info(
                     }
                 }
             }
-            let roles = authored_layer_data(layer, &decl_ref)
+            let roles = authored_layer_data(layer, &decl_ref, Some(desc))
                 .into_iter()
                 .map(|v| v.info().clone())
                 .collect();
@@ -3493,7 +3502,7 @@ pub(crate) fn element_info(
                 ..scope
             }
             .authored_owner(desc, slot, layer);
-            let roles = authored_layer_data(layer, &layer_decl)
+            let roles = authored_layer_data(layer, &layer_decl, Some(desc))
                 .into_iter()
                 .map(|v| v.info().clone())
                 .collect();
@@ -4475,6 +4484,7 @@ pub(crate) fn read_element(
                 &desc.payload.element_overrides,
                 resolved_theme.as_ref(),
             )?;
+            cloned.freeze_sources(desc);
             cloned.from_read_element = true;
             Ok(ElementSnapshot::Layer(Layer {
                 declaration: LayerDeclaration::Authored(Box::new(cloned)),
@@ -4709,10 +4719,12 @@ pub(crate) fn read_element(
                 active_panel: declaring_panel,
             }
             .authored_owner(desc, LayerSlot::Added(slot), layer);
-            let data_values = authored_layer_data(layer, &owner);
+            let data_values = authored_layer_data(layer, &owner, Some(desc));
             let props = element_properties_resolved(desc, placement, &target, &canonical);
+            layer.freeze_element_sources(&mut el, desc);
             let bindings = || {
                 let mut closed = layer.closed_bindings();
+                closed.freeze_sources(desc);
                 if layer.panel_annotation().is_some() {
                     closed.facet_target.clone_from(&layer.facet_target);
                 }
@@ -7742,6 +7754,8 @@ pub(crate) fn remove_elements(
     if remove_primary {
         let p = staged.payload_mut();
         p.primary_present = false;
+        p.scale_targets
+            .retain(|(key, _)| key.slot() != LayerSlot::Primary);
         p.layer_draw_order.retain(|&s| s != LayerSlot::Primary);
         p.scale_color_formats
             .retain(|sref, _| sref.slot() != LayerSlot::Primary);
@@ -7749,6 +7763,9 @@ pub(crate) fn remove_elements(
 
     if !remove_slots.is_empty() {
         let p = staged.payload_mut();
+        p.scale_targets.retain(
+            |(key, _)| !matches!(key.slot(),LayerSlot::Added(id) if remove_slots.contains(&id)),
+        );
         p.scale_color_formats.retain(|sref, _| match sref.slot() {
             LayerSlot::Added(n) => !remove_slots.contains(&n),
             LayerSlot::Primary => true,

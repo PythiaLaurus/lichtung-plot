@@ -22,12 +22,10 @@ pub(crate) struct PyTextCoordinate {
 #[pymethods]
 impl PyTextCoordinate {
     #[staticmethod]
-    fn data(value: PyRef<'_, PyDataCoordinate>) -> Self {
-        let native = value.native.clone();
-        drop(value);
-        Self {
-            native: core::text::TextCoordinate::data(native),
-        }
+    fn data(value: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: core::text::TextCoordinate::data(PyDataCoordinate::capture(value)?),
+        })
     }
 
     #[staticmethod]
@@ -84,6 +82,14 @@ impl PyTextPosition {
 
     #[staticmethod]
     fn corner(value: &str) -> PyResult<Self> {
+        Ok(Self {
+            native: core::text::TextPosition::corner(Self::parse_corner(value)?),
+        })
+    }
+}
+
+impl PyTextPosition {
+    pub(crate) fn parse_corner(value: &str) -> PyResult<core::coordinates::DataAreaCorner> {
         let corner = match value {
             "top_left" => core::coordinates::DataAreaCorner::TopLeft,
             "top_right" => core::coordinates::DataAreaCorner::TopRight,
@@ -95,9 +101,7 @@ impl PyTextPosition {
                 ))
             }
         };
-        Ok(Self {
-            native: core::text::TextPosition::corner(corner),
-        })
+        Ok(corner)
     }
 }
 

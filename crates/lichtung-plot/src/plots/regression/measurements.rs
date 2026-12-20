@@ -5,7 +5,7 @@
 use crate::{
     builder::PlotDescription,
     units::{Converter, Unit},
-    Error, NumericValues, Result,
+    NumericValues, Result,
 };
 
 #[derive(Debug)]
@@ -76,7 +76,7 @@ impl FitUnits {
 
     pub(super) fn response(&self, values: NumericValues) -> Result<NumericValues> {
         if let Some(map) = &self.response {
-            values.convert_measurements(map.source(), map.target())
+            values.map_measurements(map.target(), |value| map.convert(value))
         } else {
             Ok(self.response_field(values))
         }
@@ -84,7 +84,9 @@ impl FitUnits {
 
     pub(super) fn residual(&self, values: NumericValues) -> Result<NumericValues> {
         if let Some(map) = &self.response {
-            values.convert_measurements(&map.source().difference()?, &map.target().difference()?)
+            values.map_measurements(&map.target().difference()?, |value| {
+                map.signed_difference(value)
+            })
         } else {
             Ok(field(
                 values,
@@ -102,39 +104,12 @@ impl FitUnits {
     }
 
     pub(super) fn coefficients(&self, intercept: f64, slope: f64) -> Result<(f64, f64)> {
-        // x' = ax + b, y' = cy + d. Convert the quotient in one operation,
-        // then shift the intercept to the new predictor origin.
-        let slope = match (&self.predictor, &self.response) {
-            (Some(x), Some(y)) => {
-                let source = y.source().difference()?.div(&x.source().difference()?)?;
-                let target = y.target().difference()?.div(&x.target().difference()?)?;
-                source.converter_to(&target)?.convert(slope)?
-            }
-            (Some(x), None) => x
-                .target()
-                .difference()?
-                .converter_to(&x.source().difference()?)?
-                .convert(slope)?,
-            (None, Some(y)) => y
-                .source()
-                .difference()?
-                .converter_to(&y.target().difference()?)?
-                .convert(slope)?,
-            (None, None) => return Ok((intercept, slope)),
-        };
-        let mut intercept = self
-            .response
-            .as_ref()
-            .map_or(Ok(intercept), |y| y.convert(intercept))?;
-        if let Some(x) = &self.predictor {
-            intercept = (-slope).mul_add(x.convert(0.)?, intercept);
-        }
-        if !intercept.is_finite() {
-            return Err(Error::Data(
-                "regression: converted intercept is not representable".into(),
-            ));
-        }
-        Ok((intercept, slope))
+        Converter::affine_model(
+            self.predictor.as_ref(),
+            self.response.as_ref(),
+            intercept,
+            slope,
+        )
     }
 
     pub(super) fn rss_unit(&self) -> Result<Option<Unit>> {
@@ -143,9 +118,7 @@ impl FitUnits {
 
     pub(super) fn rss(&self, value: Option<f64>) -> Result<Option<f64>> {
         if let (Some(map), Some(value)) = (&self.response, value) {
-            let source = map.source().difference()?.pow(2)?;
-            let target = map.target().difference()?.pow(2)?;
-            return source.converter_to(&target)?.convert(value).map(Some);
+            return map.squared_difference(value).map(Some);
         }
         Ok(value)
     }

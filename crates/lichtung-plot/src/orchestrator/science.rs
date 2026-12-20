@@ -297,7 +297,15 @@ pub(crate) fn with_scope<T>(
 ) -> Result<T> {
     crate::operation::run(options, || {
         crate::operation::phase(OperationPhase::Prepare)?;
-        let measured = source.measured_copy()?;
+        // Native regional statistics resolve their own selected variable
+        // or strip. A full render still prepares every mounted measurement.
+        let measured = match (source.kind(), panel.steps()) {
+            (crate::plots::PlotKind::Matrix, [PanelStep::Matrix(..)]) => None,
+            (crate::plots::PlotKind::Marginal, [PanelStep::Marginal(_)]) => {
+                source.measured_strip(crate::plots::marginal::result::region(panel)?)?
+            }
+            _ => source.measured_copy()?,
+        };
         let source = measured.as_deref().unwrap_or(source);
         let base = crate::elements::OccurrenceIdentity::root_plot(source);
         let resolved = source.resolve_inset_path(&base, panel.steps())?;

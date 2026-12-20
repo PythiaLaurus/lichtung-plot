@@ -214,6 +214,7 @@ impl Iterator for MatrixColumnValues {
 }
 
 struct MatrixAxis {
+    units: crate::unit_input::ColumnUnits,
     rows: usize,
     origin: DataSourceInfo,
     labels: Vec<String>,
@@ -244,6 +245,7 @@ impl MatrixPairBuilder {
         source: Option<&dyn ArraySource>,
     ) -> BindingResult<(Vec<NumericValues>, DataSourceInfo)> {
         let MatrixAxis {
+            units,
             rows,
             origin,
             labels,
@@ -275,6 +277,15 @@ impl MatrixPairBuilder {
                     && existing.origin.reference() == origin.reference()
                     && existing.origin.source_shape() == origin.source_shape()
                 {
+                    if !crate::unit_input::same_unit(
+                        existing.values.get_unit(),
+                        units.get(column).and_then(Option::as_ref),
+                    ) {
+                        return Err(binding(
+                            "matrix variables",
+                            format!("inconsistent source units for {raw_key:?}"),
+                        ));
+                    }
                     values.push(existing.values.clone());
                     continue;
                 }
@@ -295,6 +306,8 @@ impl MatrixPairBuilder {
             };
             let built =
                 layout.values(column, token.clone(), data, (raw_key.clone(), field_label))?;
+            let built =
+                crate::unit_input::declare(built, units.get(column).and_then(Option::as_ref))?;
             values.push(built.clone());
             if !self.records.contains_key(&raw_key) {
                 self.records.insert(
@@ -371,7 +384,7 @@ impl MatrixColumnLayout<'_> {
 
 fn matrix_axis(capture: &Capture<'_>, variables: impl ColumnsInput) -> BindingResult<MatrixAxis> {
     let local = variables.local_identities();
-    let (resolved, mut origin) = capture.matrix_columns(variables)?;
+    let (resolved, mut origin, units) = capture.matrix_columns(variables)?;
     let (rows, indices, bound) = resolved;
     let (columns, labels) = if let Some(bound) = bound {
         normalize_direct_origin(&mut origin, bound.len());
@@ -383,6 +396,7 @@ fn matrix_axis(capture: &Capture<'_>, variables: impl ColumnsInput) -> BindingRe
         (MatrixAxisColumns::Source(indices), labels)
     };
     Ok(MatrixAxis {
+        units,
         rows,
         origin,
         labels,
@@ -459,6 +473,7 @@ impl<'source> PlotAdapter<'source, kind::Matrix> {
         let axis = matrix_axis(&capture, variables)?;
         let reference = capture.reference();
         let MatrixAxis {
+            units,
             rows,
             origin,
             labels,
@@ -493,6 +508,8 @@ impl<'source> PlotAdapter<'source, kind::Matrix> {
             };
             let built =
                 layout.values(column, token.clone(), data, (raw_key.clone(), field_label))?;
+            let built =
+                crate::unit_input::declare(built, units.get(column).and_then(Option::as_ref))?;
             values.push(built);
             keys.push(token.clone());
             if local {

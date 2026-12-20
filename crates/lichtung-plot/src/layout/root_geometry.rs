@@ -180,6 +180,40 @@ pub(crate) fn dpi_to_pixels_per_meter(dpi: f64) -> Result<u32> {
     Ok(pixels)
 }
 
+/// Authored page sizing before layout. CSS requests retain recipe precision.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SizeRequest {
+    /// Exact CSS width with measured height.
+    Width(f64),
+    /// Exact CSS height at natural width.
+    Height(f64),
+    /// Upper bound on natural CSS width.
+    MaxWidth(u32),
+    /// Exact CSS width and height.
+    Size(f64, f64),
+    /// Exact physical page, in the original publication unit.
+    Physical(PhysicalSize),
+}
+
+impl super::RootRequest {
+    pub(crate) fn authored(self) -> Option<SizeRequest> {
+        Some(match self {
+            Self::Natural => return None,
+            Self::ExactWidth(w) => SizeRequest::Width(f64::from_bits(w)),
+            Self::ExactHeight(h) => SizeRequest::Height(f64::from_bits(h)),
+            Self::MaxWidth(w) => SizeRequest::MaxWidth(w),
+            Self::ExactSize(size) => {
+                if let Some(page) = size.physical_size() {
+                    SizeRequest::Physical(page)
+                } else {
+                    let [w, h] = size.viewport.map(f64::from_bits);
+                    SizeRequest::Size(w, h)
+                }
+            }
+        })
+    }
+}
+
 /// One immutable root geometry. The viewport is the actual CSS page size;
 /// the layout budget is the largest inward quantum-aligned rectangle. The
 /// residual belongs to the root, never to a raster target or child allocation.

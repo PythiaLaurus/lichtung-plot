@@ -479,7 +479,7 @@ fn add_variant(
                     ));
                 }
             }
-            if let Err(error) = face.metrics.validate(face.identity) {
+            if let Err(error) = face.instances[0].metrics.validate(face.identity) {
                 let reason = error.to_string();
                 variant.failures.push(reason.clone());
                 issues.push(issue(&file.path, Some(indexed.index), reason));

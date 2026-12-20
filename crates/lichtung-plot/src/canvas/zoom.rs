@@ -253,7 +253,7 @@ impl Canvas {
             .connectors(options.connectors);
         for (axis, window) in [AxisRef::X, AxisRef::Y].into_iter().zip(options.windows) {
             if let Some(window) = window {
-                let edit = AxisOptions::new().axis_limits(window.lower, window.upper)?;
+                let edit = AxisOptions::new().window(window)?;
                 zoom = zoom.panel_axis(axis, edit)?;
             } else {
                 region.inherit_axes.push(axis);

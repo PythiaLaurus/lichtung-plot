@@ -25,6 +25,7 @@
     clippy::redundant_closure_for_method_calls
 )]
 
+mod measure;
 pub(crate) mod precomputed;
 
 use crate::Error;
@@ -460,9 +461,9 @@ pub(crate) fn prepare(
                     (&mut stat.lo_fence, &mut stat.hi_fence),
                 ],
             )?;
-            units.densities(&mut density.densities)?;
+            units.densities(&grid, &mut density.densities)?;
             density.maximum = interior_peak(&density.densities);
-            density.bandwidth = units.width.convert(density.bandwidth)?;
+            density.bandwidth = units.bandwidth.convert(density.bandwidth)?;
         }
         units.grid(&mut grid)?;
         sample.convert_observations(&units.position)?;

@@ -1238,6 +1238,36 @@ impl PyFacetedOwner {
         Self::commit_structure(slf, &expected, candidate, changes, &refs)
     }
 
+    fn width(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] width: u32,
+    ) -> PyResult<()> {
+        Self::update(slf, |canvas| Ok(canvas.width(width)))
+    }
+
+    fn height(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] height: u32,
+    ) -> PyResult<()> {
+        Self::update(slf, |canvas| Ok(canvas.height(height)))
+    }
+
+    fn clear_size(slf: &Bound<'_, Self>) -> PyResult<()> {
+        Self::update(slf, |canvas| Ok(canvas.clear_size()))
+    }
+
+    fn get_size(&self, py: Python<'_>) -> PyResult<Option<Py<pyo3::types::PyDict>>> {
+        let request = self.current_native()?.get_size();
+        super::policy::size_request(py, request)
+    }
+
+    fn max_width(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] maximum: u32,
+    ) -> PyResult<()> {
+        Self::update(slf, |canvas| Ok(canvas.max_width(maximum)))
+    }
+
     #[pyo3(signature = (width, height))]
     fn size(
         slf: &Bound<'_, Self>,
@@ -1248,6 +1278,20 @@ impl PyFacetedOwner {
             let width = crate::input::numeric_argument::<u32>(width)?;
             let height = crate::input::numeric_argument::<u32>(height)?;
             Ok(native.size(width, height))
+        })
+    }
+
+    fn size_with_unit(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] width: f64,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] height: f64,
+        unit: &str,
+    ) -> PyResult<()> {
+        let unit = super::policy::size_unit(unit)?;
+        Self::update(slf, |canvas| {
+            canvas
+                .size_with_unit(width, height, unit)
+                .map_err(crate::native_error)
         })
     }
 
@@ -1308,6 +1352,27 @@ impl PyFacetedOwner {
             .ok_or_else(|| crate::data_error("theme_in requires facet= or target="))?;
             native
                 .theme_in(destination, theme)
+                .map_err(crate::native_error)
+        })
+    }
+
+    #[pyo3(signature = (length, *, unit=None, anchor="bottom_left", axis="x", facet=None, target=None))]
+    fn scale_bar(
+        slf: &Bound<'_, Self>,
+        length: &Bound<'_, PyAny>,
+        unit: Option<&Bound<'_, PyAny>>,
+        anchor: &str,
+        axis: &str,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let (length, options) =
+                annotations::scale_bar(length, unit, anchor, axis, facet, target, |selection| {
+                    native.select_panels(selection).map_err(crate::native_error)
+                })?;
+            native
+                .scale_bar_with(length, options)
                 .map_err(crate::native_error)
         })
     }
@@ -1711,6 +1776,8 @@ impl PyFacetedOwner {
         clear_minor_format=false,
         title=None,
         visible=None,
+        unit=None, target_unit=None, equivalency=None,
+        clear_units=(false, false),
         result_unit=None,
         clear_result_unit=false,
     ))]
@@ -1737,7 +1804,11 @@ impl PyFacetedOwner {
         clear_minor_format: bool,
         title: Option<&Bound<'_, PyAny>>,
         visible: Option<bool>,
-        result_unit: Option<String>,
+        unit: Option<&Bound<'_, PyAny>>,
+        target_unit: Option<&Bound<'_, PyAny>>,
+        equivalency: Option<&crate::values::units::PyEquivalency>,
+        clear_units: (bool, bool),
+        result_unit: Option<&Bound<'_, PyAny>>,
         clear_result_unit: bool,
     ) -> PyResult<()> {
         let expected = {
@@ -1772,6 +1843,10 @@ impl PyFacetedOwner {
             clear_minor_format,
             title,
             visible,
+            unit,
+            target_unit,
+            equivalency,
+            clear_units,
             result_unit,
             clear_result_unit,
         )?;

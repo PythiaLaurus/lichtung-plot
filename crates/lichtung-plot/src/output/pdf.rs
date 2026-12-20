@@ -234,7 +234,11 @@ impl Document {
                 super::page::validate_vector(output, plan, format.encoding)
                     .map_err(|e| e.with_prefix("PDF"))?;
             }
-            let page = output.device_page(format.transparent)?;
+            let page = if self.fonts.is_some() {
+                output.embedded_device_page(format.transparent)?
+            } else {
+                output.device_page(format.transparent)?
+            };
             if let (Some(tree), Some(id)) = (&mut self.structure, page_id) {
                 self.tags = Some(PageTags::prepare(&page, id, tree, &mut self.next)?);
             }

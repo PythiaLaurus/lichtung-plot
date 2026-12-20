@@ -900,14 +900,17 @@ Complete selected style, label, bracket and shelf fit remain mandatory.
 
 ## Root Sizing And Scene Lifecycle
 
-Plot/Canvas each retain one complete sizing request: omitted is natural width
+Plot, Canvas and standalone Faceted each retain one complete sizing request: omitted is natural width
 chosen once followed by measured height; `width(u32)` is exact width/automatic
-height; `max_width(u32)` caps natural outer width with automatic height;
+height; `height(u32)` uses natural width and exact height;
+`max_width(u32)` caps natural outer width with automatic height;
 `size(u32,u32)` is an exact integral pair. Rust `size_with_unit(w,h,SizeUnit)`
 and Python `size(w,h,unit="in"|"cm"|"mm"|"pt")` request an exact physical pair
 of positive finite binary64 lengths; Python's default `unit="px"` retains
-integer inputs. Each call replaces the complete request, so width or maximum
-width clears earlier height and physical provenance. Zero in integer requests rejects at owning-root preflight
+integer inputs. Each call replaces the complete request, so each single-axis
+call clears the prior dimensions and physical provenance. `get_size()` reads
+the authored request (absent for natural sizing); `clear_size()` restores
+natural sizing. Publication lengths are independent of scientific axis units. Zero in integer requests rejects at owning-root preflight
 before preparation, without setter panic; a superseded zero has no effect.
 Canvas controls embedded dimensions and ignores child standalone requests,
 including `max_width(0)`. The owning Plot request also controls all its facets.
@@ -1620,14 +1623,47 @@ borrowed current page does not accept a book, including a one-page book.
 `PdfText::Outline` draws each glyph as a path. `PdfText::Embedded` emits
 visible text operators at the frozen glyph positions, with an embedded
 font program and a Unicode map. No auxiliary text layer is added.
-The same face can share a subset across pages. Font permissions apply to
-the exact face, including the selected index in a collection. If subsetting
-is forbidden, a permitted standalone TrueType face can be embedded whole.
-Unsupported faces (including variable fonts and CFF2), ambiguous cluster
-mappings, mixed-direction runs that cannot be put back in logical order,
-and assembled symbol parts fail before delivery. The diagnostic identifies
-the page and affected text. No font substitution or fallback to outlines
-is implicit.
+A subset is shared only for the same file digest, collection index and
+frozen variation coordinates. Family, style and weight ranking still
+select the physical face. On a face with a `wght` axis, freeze the
+requested weight (400, 600 or 700) clamped to its range. Other axes use
+their defaults in that file. `PublicationFont::weight_axis()` reports
+the selected coordinate. Shaping, metrics, outlines and PDF use this
+same instance. Publication never discovers a replacement or reshapes
+the text.
+
+Variable TrueType and variable CFF2 faces with complete instance data
+produce static TrueType subsets, including at the default location.
+The retained `fvar` axes must be readable. Variable TrueType needs
+`gvar` for its outlines. CFF2 needs `HVAR` for horizontal advances.
+Font permissions apply to the retained file and selected face before
+conversion. Only a permitted standalone static TrueType face can be
+embedded whole when subsetting is forbidden.
+
+Use the actual UTF-8 shaping buffer, byte span, monotone clusters and
+resolved level of each selected run. Within one line and compatible
+paint scope, publish runs in logical order at their frozen positions.
+Readers apply bidi to visually ordered RTL letters, including those in
+a ligature. Keep signs, numbers, units and scripts in source order. Use
+`ReversedChars` for visual RTL segments and `ActualText` for a continuous
+mixed-direction sequence or a multi-glyph cluster. Keep a simple RTL
+label and its signed value in separate selectable spans. A horizontal
+word can use `TJ` adjustments derived from the frozen origins and the
+font widths. A substitution need not have a one-to-one character map.
+A cluster without independently mapped components owns its text once.
+A complete OpenType MATH assembly retains every visible part and maps
+once to its original scalar, including when the selected display glyph
+was mirrored. Neither accessibility descriptions nor source markup
+supply extra selectable characters.
+
+Invalid or incomplete source spans, broken assemblies, reordering across
+incompatible paint scopes, missing or inconsistent variation data,
+unsupported outlines and prohibited embedding fail before delivery.
+The diagnostic identifies the page and affected text. No font substitution
+or fallback to outlines is implicit. A tagged document retains semantic
+labels as structure titles where replacing embedded text would repeat a
+label for each marked span. Reader support for marked content, bidi and
+geometry-based word or line breaks varies.
 
 A `Pages` bookmark has a zero-based page index and an authored `Text`.
 The index selects an occurrence even if the same frozen figure appears
@@ -1797,6 +1833,14 @@ independently. Frozen-only sequences reuse every scene directly. Mixing
 configured and frozen inputs requires both per-frame policies; authors
 can render configurations jointly before assembling a frozen sequence.
 
+Shared physical axes choose one target across the full set of original
+observations and the applicable Canvas range groups before training the
+display domain. Automatic policies include all members; explicit windows
+are compared in the common representation. An equivalency applies only to
+the axis that explicitly selected it, even when frames share a target.
+Per-frame domains retain each figure's own unit selection. Frozen
+occurrences retain the units of their original projections.
+
 ### Timed image and video export
 
 `Frames` accepts a `FrameFormat` through `encode`, `write_to` and `save_with`.
@@ -1906,7 +1950,14 @@ JP2 accepts one image. `Jp2Options::lossless()` uses the reversible 5/3
 transform and preserves RGB and straight opacity exactly. `lossy_ratio`
 selects the irreversible 9/7 transform with a finite target compression
 ratio greater than one. Lossy coding can also change opacity. JP2 uses
-enumerated sRGB unless an ICC profile is supplied. It rejects DPI.
+enumerated sRGB unless an ICC profile is supplied. Explicit DPI sets both
+the sampling grid and the intended display size. Record equal horizontal
+and vertical resolution in the JP2 header's `res ` box, in both `resc`
+(capture) and `resd` (default display). Each axis records samples per
+metre as a positive 16-bit numerator and denominator times a signed
+8-bit power of ten. Conversion back to DPI using 127/5000 metres per inch
+must round to the requested binary64 value. Reject an unrepresentable
+density before publication. Other sizing modes omit the resolution box.
 
 ### Windows metafiles
 
@@ -2018,7 +2069,10 @@ A scale or pixel dimension by itself does not supply a physical density.
   sizes. The destination stream need not be seekable. Clear bookmarks
   before saving a book as TIFF.
 
-WebP and TIFF preserve alpha and reject `matte`. The full extensions are
+WebP and TIFF preserve alpha by default. An explicit opaque `matte`
+composites the completed samples before encoding, after any structural
+paper removal. This applies to every animated WebP frame and TIFF page.
+The full extensions are
 `.jpeg`, `.webp` and `.tiff`; `.jpg` and `.tif` are complete alternatives.
 
 ### PiCTeX document fragments

@@ -240,6 +240,15 @@ impl NumericValues {
         }
     }
 
+    /// A Matrix constructor is shared by cells with distinct physical roles.
+    /// Its exemplar supplies the shape, keys and alignment, never a unit.
+    pub(crate) fn matrix_role_template(&self) -> Self {
+        Self {
+            unit: None,
+            ..self.clone()
+        }
+    }
+
     pub(crate) fn with_default_unit(&self, unit: &crate::units::Unit) -> Self {
         let mut copy = self.clone();
         copy.unit
@@ -251,10 +260,7 @@ impl NumericValues {
     /// rectangle. Values remain in their original representation until the
     /// operation resolves a common display target.
     #[doc(hidden)]
-    pub fn with_column_units(
-        mut self,
-        units: Vec<Option<crate::units::Unit>>,
-    ) -> crate::Result<Self> {
+    pub fn with_column_units(self, units: Vec<Option<crate::units::Unit>>) -> crate::Result<Self> {
         let info = self.get_source();
         let [rows, width] = info.selected_shape() else {
             return Err(Error::Data(
@@ -302,9 +308,14 @@ impl NumericValues {
             }
             Ok(column)
         }))?;
-        let variables = crate::data::VariableValues::from_columns(
-            crate::recipe::collection::panel_columns(info.clone(), columns)?,
-        );
+        let columns = crate::recipe::collection::panel_columns(info.clone(), columns)?;
+        self.with_measurement_columns(columns)
+    }
+
+    // A panel can be a non-contiguous projection of the original rectangle.
+    // Its columns already own their original slots and observation relation.
+    pub(crate) fn with_measurement_columns(mut self, columns: Vec<Self>) -> crate::Result<Self> {
+        let variables = crate::data::VariableValues::from_columns(columns);
         variables.validate()?;
         self.unit = Some(Arc::new(Measurement::Columns(variables)));
         Ok(self)
@@ -322,13 +333,19 @@ impl NumericValues {
         fallback: Option<&crate::units::Unit>,
         target: &crate::units::Unit,
         columns: &crate::data::VariableValues,
+        relation: Option<crate::units::Equivalency>,
     ) -> crate::Result<Self> {
         let converters = collect_source(columns.columns().map(|column| {
             let source = column.get_unit().or(fallback).ok_or_else(|| {
                 Error::Data(format!("{} has no source unit", column.name()).into())
             })?;
-            Ok((source, source.converter_to(target)?))
+            Ok((source, source.converter_in(target, relation)?))
         }))?;
+        if converters.is_empty() && !self.values.is_empty() {
+            return Err(Error::Data(
+                "nonempty measurements require at least one source column".into(),
+            ));
+        }
         let values = collect_source(self.values.iter().enumerate().map(|(row, &value)| {
             if !self.validity.is_valid(row) || !value.is_finite() {
                 return Ok(value);
@@ -353,13 +370,35 @@ impl NumericValues {
     /// Convert finite measurements into a new snapshot. Nulls, nonfinite values,
     /// source selections and field identities keep their original semantics.
     pub fn converted(&self, target: impl crate::units::IntoUnit) -> crate::Result<Self> {
+        self.convert_to(&target.into_unit()?, None)
+    }
+
+    /// Apply an explicit physical equivalency to a snapshot of this column.
+    pub fn converted_with(
+        &self,
+        target: impl crate::units::IntoUnit,
+        relation: crate::units::Equivalency,
+    ) -> crate::Result<Self> {
+        self.convert_to(&target.into_unit()?, Some(relation))
+    }
+
+    fn convert_to(
+        &self,
+        target: &crate::units::Unit,
+        relation: Option<crate::units::Equivalency>,
+    ) -> crate::Result<Self> {
         if let Some(columns) = self.variable_units() {
-            return self.convert_columns(None, &target.into_unit()?, columns);
+            return self.convert_columns(None, target, columns, relation);
         }
         let source = self
             .get_unit()
             .ok_or_else(|| Error::Data(format!("{} has no source unit", self.name()).into()))?;
-        self.convert_measurements(source, &target.into_unit()?)
+        if let Some(relation) = relation {
+            source.converter_to_with(target, relation)?;
+            self.convert_in(source, target, Some(relation))
+        } else {
+            self.convert_measurements(source, target)
+        }
     }
 
     pub(crate) fn convert_measurements(
@@ -367,27 +406,69 @@ impl NumericValues {
         source: &crate::units::Unit,
         target: &crate::units::Unit,
     ) -> crate::Result<Self> {
+        self.convert_in(source, target, None)
+    }
+
+    /// Keep original slots in a panel working copy, excluding observations
+    /// outside this owner's domain before applying a partial physical relation.
+    pub(crate) fn restrict_measurements(&mut self, rows: Option<&[usize]>) -> crate::Result<()> {
+        let Some(rows) = rows else { return Ok(()) };
+        self.retain_measurements(rows.iter().copied(), |_| true)
+    }
+
+    /// Build one bitmap for rows that also satisfy a paired observation
+    /// constraint. Selection slots can be repeated or out of order.
+    pub(crate) fn retain_measurements(
+        &mut self,
+        rows: impl Iterator<Item = usize>,
+        include: impl Fn(usize) -> bool,
+    ) -> crate::Result<()> {
+        let count = self.len().div_ceil(64);
+        let mut words = Vec::new();
+        reserve_source(&mut words, count)?;
+        words.resize(count, 0_u64);
+        for slot in rows {
+            crate::operation::check()?;
+            if slot < self.len() && self.validity.is_valid(slot) && include(slot) {
+                words[slot / 64] |= 1_u64 << (slot % 64);
+            }
+        }
+        self.validity = Validity::Bitmap(words.into());
+        Ok(())
+    }
+
+    pub(crate) fn convert_in(
+        &self,
+        source: &crate::units::Unit,
+        target: &crate::units::Unit,
+        relation: Option<crate::units::Equivalency>,
+    ) -> crate::Result<Self> {
         if let Some(columns) = self.variable_units() {
-            return self.convert_columns(Some(source), target, columns);
+            return self.convert_columns(Some(source), target, columns, relation);
         }
+        if source.same_representation(target) {
+            let mut result = self.clone();
+            result.unit = Some(Arc::new(Measurement::Single(target.clone())));
+            return Ok(result);
+        }
+        let converter = source.converter_in(target, relation)?;
+        self.map_measurements(target, |value| converter.convert(value))
+    }
+
+    /// Map a homogeneous numeric field without changing nulls or source slots.
+    pub(crate) fn map_measurements(
+        &self,
+        target: &crate::units::Unit,
+        mut map: impl FnMut(f64) -> crate::Result<f64>,
+    ) -> crate::Result<Self> {
         let mut result = self.clone();
-        if !source.same_representation(target) {
-            let converter = source.converter_to(target)?;
-            let values = collect_source(self.values.iter().enumerate().map(|(row, &value)| {
-                if !self.validity.is_valid(row) || !value.is_finite() {
-                    return Ok(value);
-                }
-                converter.convert(value).map_err(|error| {
-                    error.with_prefix(&format!(
-                        "{} row {row}: {value} {} to {}",
-                        self.name(),
-                        source.expression(),
-                        target.expression()
-                    ))
-                })
-            }))?;
-            result.values = values.into();
-        }
+        let values = collect_source(self.values.iter().enumerate().map(|(row, &value)| {
+            if !self.validity.is_valid(row) || !value.is_finite() {
+                return Ok(value);
+            }
+            map(value).map_err(|error| error.with_prefix(&format!("{} row {row}", self.name())))
+        }))?;
+        result.values = values.into();
         result.unit = Some(Arc::new(Measurement::Single(target.clone())));
         Ok(result)
     }
@@ -462,6 +543,20 @@ impl NumericValues {
         self.field_key
             .as_deref()
             .map_or(&self.name, |(_, name)| name)
+    }
+
+    /// Restrict a working scale column to its facet without renumbering rows.
+    pub(crate) fn select_scale_rows(&mut self, mut rows: Vec<bool>) -> crate::Result<()> {
+        if rows.len() != self.len() {
+            return Err(Error::Data(
+                "scale selection does not match its observations".into(),
+            ));
+        }
+        for (i, keep) in rows.iter_mut().enumerate() {
+            *keep &= self.validity.is_valid(i);
+        }
+        self.validity = Validity::try_from_flags(&rows)?;
+        Ok(())
     }
 
     pub(crate) fn retain_column_validity(&mut self, columns: &[Self]) -> crate::Result<()> {

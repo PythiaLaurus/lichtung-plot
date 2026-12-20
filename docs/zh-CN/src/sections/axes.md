@@ -38,6 +38,173 @@ Canvas 排布六幅图，第二次 SVG 发布复用第一次返回的 Output：
 [可选择文字 SVG](gallery/numeric-policies/numeric_formats_text.svg) ·
 [NumericFormat API](https://docs.rs/lichtung-plot/latest/lichtung_plot/struct.NumericFormat.html) · [返回图库](#gallery)
 
+<a id="measurements"></a>
+### 按毫米记录位移，按厘米读图
+
+探头依次读到 3、12 和 18 毫米。为了与以厘米为单位的图纸对照，先声明读数单位为
+mm，再选择 cm 作为显示单位。图上第 1 秒的位移是 1.2 cm，原始列仍可按毫米读回。
+
+```rust
+use lichtung_plot::{output::Format, units::Quantity, NumericValues, Plot};
+
+fn main() -> lichtung_plot::Result<()> {
+    let plot = Plot::line(
+        NumericValues::new("time", [0., 1., 2.]),
+        NumericValues::new("displacement", [3., 12., 18.]),
+    )
+    .x_unit("s")?
+    .y_unit("mm")?
+    .y_limits(0., 20.)
+    .y_target_unit("cm")?;
+    plot.save_with("displacement.svg", Format::svg())?;
+    let step = Quantity::new(12., "mm")?.to("cm")?;
+    assert_eq!(step.value(), 1.2);
+    Ok(())
+}
+```
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.data import DataRole
+from lichtung_plot.units import Quantity, UnitTarget
+
+plot = lp.line(x=[0., 1., 2.], y=[3., 12., 18.]).x_unit("s").y_unit("mm")
+plot.y_limits(0, 20).y_target_unit("cm")
+plot.save_with("displacement.svg", "svg")
+assert plot.data(DataRole.Y).numeric().unit.expression == "mm"
+
+plot.y_target_unit(UnitTarget.automatic(domain="visible"))
+plot.y_limits(Quantity(0, "mm"), Quantity(20, "mm"))
+plot.save_with("automatic.svg", "svg")
+```
+
+第一张图的纵轴窗口是 **0–2 cm**。设置上下限时，生效的单位还是 mm。如果先选 cm
+再填写同样的数字，窗口就是 **0–20 cm**。用 `Quantity` 明写每个端点的单位，两种
+调用顺序就能得到同一个物理窗口。自动选择默认使用完整训练范围，第二张 Python 图
+改用可见范围。`NumericUnit` 只为格式化的数字添加文字，改变坐标值要选科学目标单位。
+
+把不同单位的列画在同一条轴上时，应选定共同目标或启用自动选择。没有单位的列需要
+声明来源单位。即使轴标题写着“位移（cm）”，程序也不会用它解释数据。
+
+<a id="distribution-units"></a>
+#### 换单位后怎样读分布
+
+周期直方图有两个箱：1–2 s 和 2–4 s，概率分别为 0.25 和 0.75。
+换成频率后，两个箱的次序颠倒。原来的第二个箱现在覆盖 0.25–0.5 Hz，
+箱高为 0.75 / 0.25 = **3 Hz⁻¹**。箱面积仍等于该箱的概率。
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.stats import BinField
+from lichtung_plot.units import Equivalency
+
+plot = lp.histogram(
+    bin_lower=[1., 2.], bin_upper=[2., 4.],
+    bin_height=[0.25, 0.375], bin_stat="density",
+).x_unit("s").y_unit("1/s")
+plot.x_target_unit("Hz", equivalency=Equivalency.period_frequency())
+result = plot.stat_result()
+units = {info.field: info.get_unit() for info in result.bins.fields()}
+assert units[BinField.DENSITY].same_representation("1/Hz")
+print(list(result.bins.values(BinField.WIDTH)))    # [0.25, 0.5]
+print(list(result.bins.values(BinField.DENSITY)))  # [3.0, 0.5]
+```
+
+从样本分箱时，按输入单位指定箱宽。下面每个箱在换算前宽 1 秒。
+换算时，计数和对应的原始行随箱移动。`width` 用目标单位的差量表示，
+`frequency` 是每单位的计数，`density` 是每单位的概率。带单位的直方图
+保留精确整数计数，`get_unit()` 可读出其单位 `count`。组键等没有单位的
+字段返回 `None`。
+
+```rust
+use lichtung_plot::{
+    plots::HistogramInput, stats::HistogramBins, units::Equivalency, NumericValues, Plot,
+};
+
+fn main() -> lichtung_plot::Result<()> {
+    let periods = NumericValues::new("period", [1., 1.5, 2., 4.]).unit("s")?;
+    let plot = Plot::histogram(HistogramInput::samples(periods))
+        .bins(HistogramBins::Width(1.))
+        .x_target_unit_with("Hz", Equivalency::period_frequency())?;
+    let result = plot.stat_result()?;
+    for field in result.bins().fields() {
+        let unit = field.get_unit().map(|u| u.expression());
+        println!("{}: {unit:?}", field.name());
+    }
+    Ok(())
+}
+```
+
+连续密度的换算逐点进行：每个节点的密度除以该点坐标变换导数的绝对值。
+核密度估计始终使用原始测量值。毫米换成厘米，带宽乘 0.1；周期或波长
+换成频率时，全域没有统一的换算带宽。此时 Python 的
+`DensityResult.bandwidth_unit` 和 `HistogramResult.kde_bandwidth_unit`
+返回原估计空间的差量单位；Rust 调用 `bandwidth_unit()` 或
+`kde_bandwidth_unit()`。整个求值区间都要满足转换的定义域，包括视窗外的节点。
+
+箱线图、小提琴图和雨云图用 `y_unit`、`y_target_unit` 设置数值轴。
+递减变换会交换上下四分位数。小提琴图和样本雨云图可从剖面的 `coordinate`、
+`density` 和 `bandwidth` 列读出单位；归一化宽度和散点横向位置均无量纲。
+给定箱、核密度曲线节点或雨云几何后会直接复用，不再估计核密度，也不为
+给定曲线推断带宽。用 `plot.get_geometry()` 读取原几何，直方图用
+`result.geometry`、雨云图用 `plot.stat_result()` 读取换算后的几何。
+
+#### 怎样读声压级
+
+参考声压是测量定义的一部分。空气测量常用 `dB re 20 µPa`，水下测量常用
+`dB re 1 µPa`。同一个 20 µPa 的均方根声压，用前者表示是 0 dB，用后者表示约为
+26.0206 dB，差值来自 `20 log₁₀(20 / 1)`。仅改变参考值无法推断两种介质之间的
+声能传递。单写 `SPL` 仍需补充参考声压。
+
+| 测量 | 怎样选用明确的约定 |
+| --- | --- |
+| 信号电平 | `dBu_audio` 以 775 mV 有效值为参考，`dBu_field` 以 1 µV/m 为参考，`dBµW` 以 1 µW 为参考 |
+| 燃气计费 | `US_therm` 为 105.4804 MJ，`EC_therm` 为 105.506 MJ |
+| 容量 | `US_cup` 为 236.5882365 mL，营养标签的 `FDA_cup` 为 240 mL，`imperial_cup` 为 284.130625 mL |
+| 像素密度 | `254 ppi` 等于 `100 ppcm`。将像素数换成实际长度还需要像素间距。 |
+
+#### 相加独立信号源的功率
+
+0 dBm 表示 1 mW。两个独立信号源各为 0 dBm，把功率换到毫瓦后相加，
+得到 2 mW，约为 3.0103 dBm。画堆叠柱形图时，先把整列电平换成线性功率。
+
+```rust
+use lichtung_plot::units::Quantity;
+
+fn main() -> lichtung_plot::Result<()> {
+    let source = Quantity::new(0., "dBm")?.to("mW")?;
+    let total = Quantity::new(2. * source.value(), "mW")?.to("dBm")?;
+    assert!((total.value() - 3.0103).abs() < 0.0001);
+    Ok(())
+}
+```
+
+#### 什么时候转换观测值
+
+**0 和 20 dBm** 的平均电平为 10 dBm。把这个均值显示为毫瓦，柱端是 **10 mW**。
+如果要算平均功率，先将两项观测换成 1 和 100 mW，再求算术平均，结果是 **50.5 mW**。
+柱形图的基线也必须能换算：0 dBm 对应 1 mW，0 mW 则没有有限的 dBm 值。
+
+在 Q–Q 图里，可以把周期换成频率显示。两者互为倒数，原来的参考直线一般会变成曲线。
+下例隐藏参考线，按频率从小到大排列观测点。若需要在频率空间拟合直线，
+请先换算样本再作图。
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.stats import SummaryField
+from lichtung_plot.units import Equivalency
+
+levels = lp.bar(category=["A", "A"], samples=[0., 20.]).y_unit("dBm")
+levels.y_target_unit("mW")
+assert levels.stat_result().values(SummaryField.ESTIMATE)[0] == 10.
+
+periods = lp.qq(value=[1., 4., 2., 4.]).y_unit("s")
+periods.reference_line("hidden")
+periods.y_target_unit("Hz", equivalency=Equivalency.period_frequency())
+assert list(periods.stat_result().observed) == [0.25, 0.25, 0.5, 1.]
+periods.save_with("frequency-qq.svg", "svg")
+```
+
 <a id="axis-reference"></a>
 ### 位置与格式选项
 
@@ -173,6 +340,40 @@ Python 可用 `zone=TimeZone.iana("America/New_York")`（`TimeZone` 来自 `data
 日期轴和时长轴不接受时区覆盖。输入本地时间时会校验夏令时折叠和跳空，
 不接受无时区的日期时间。
 
+**重复时间与跳空。** 日历刻度默认按 UTC 顺序保留重复时间的两次出现。
+例如纽约在 2024-11-03 回拨时，UTC 06:00–06:45 每 15 分钟有四个刻度，
+都落在第二个本地 01 点内。用 `TimeFormat.concise()` 可显示 UTC 偏移。
+如果排班只用较晚的一次，并要求遇到不存在的时刻时报错，可以写：
+
+```python
+from lichtung_plot.coordinates import TimeTicks
+from lichtung_plot.data import TimeZone
+
+ticks = TimeTicks.calendar("minute", step=15, zone=TimeZone.iana("America/New_York"),
+                           ambiguous="later", nonexistent="error")
+```
+
+Rust 在日历策略上串接 `.ambiguous(CalendarAmbiguous::Later)?` 和
+`.nonexistent(CalendarNonexistent::Error)?`，两个枚举都从 `coordinates` 导入。
+完整配方使用与 Python 相同的拼写：
+
+```toml
+[plot.axes.x]
+time_generation = { kind = "calendar", unit = "minute", step = 15, zone = "America/New_York", ambiguous = "later", nonexistent = "error" }
+```
+
+`ambiguous` 可取 `both`（默认）、`earlier`、`later` 或 `error`，先选出现次序再按窗口裁剪。
+`nonexistent` 可取 `skip`（秒、分、时默认）、`next_valid`（日及更大单位默认）或 `error`。
+`next_valid` 取当天跳空结束后的首个有效时刻，即使午夜只跳过 15 分钟也能对齐。
+整日不存在时跳过该日，重合的刻度只计一次。要按 UTC 等间隔排列，请用 `elapsed`。
+
+**每周与每两周。** 默认从窗口下界所在周的周一起算。若希望平移窗口后仍在同一组
+隔周周日显示刻度，指定其中一个周日：`TimeTicks.calendar("week", step=2,
+week_anchor=date(2024, 1, 7))`。Rust 写法是
+`TimeTicks::calendar(CalendarUnit::Week).step(2)?.week_anchor(Date::new(2024, 1, 7)?)?`。
+周刻度配方可写 `week_anchor = "2024-01-07"`。刻度从该本地日期向前、向后排列，
+遇到时钟跳变仍按本地日期对齐。
+
 **精确位置。** 使用带类型的日期或瞬间，ndarray 和 Polars 折线图也一样。
 单凭整数不会推断时间轴。投影使用精确整数差。格式器读取 `automatic`、`calendar`、
 `elapsed` 或 `function` 生成的有序刻度，不移动指定位置。例如，回调若返回纽约
@@ -252,6 +453,11 @@ Rust 使用 `point_alpha_label_format(f)` 或
 `Aspect` 纵横比、无限参考线／参考带（`GuideSpec::line`／`x_band`／`y_band`，区分 `data`
 与 `projected` 空间）、换算型与独立型 `SecondaryAxis`、自定义二维 `Coordinates`、叠加
 `CoordinateGrid` 以及 `FloatingAxis`。
+
+轴的 `log` 和 `symlog` 底数须有限且大于 1。要按降序显示 2 的幂，Rust 使用
+`.x_scale(AxisScale::log(2.0)?).x_reversed(true)`，Python 使用
+`.x_scale(AxisScale.log(2.0)).x_reversed(True)`。轴限和刻度值仍按升序提供。
+`symlog` 轴的线性段在 `linthresh` 处达到 `linscale / (1 - 1/base)`。
 
 自适应精度对完整语义集合统一确定，
 不是为每个标签适配尺寸而单独选择。生成轴遇到文本碰撞可尝试另一完整来源，固定

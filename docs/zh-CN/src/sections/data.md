@@ -34,6 +34,9 @@ alias 覆盖展示标签。它们都不改变科学身份，完整类别域仍�
 - 样本直方图可以保留自己的分箱和 rug，同时通过
   `HistogramComposite::KdeAndRug(HistogramKde::Precomputed { x, y })` 添加调用者计算的 KDE；
   坐标使用对齐的 `NumericValues` 列。`HistogramStat::Density` 选择展示的统计量。
+- 样本列自带毫米单位时，`HistogramBins::Width(10.)` 设置的箱宽为 10 mm。
+  横轴改用厘米显示后，每箱宽 1 cm。把配方重绑到自带厘米单位的新列，
+  箱宽仍为 1 cm，`data` 读回的原始列也保留厘米单位。
 
 绘图器可以计算明确约定的展示统计，但不选择假设检验。请将调整后的 p 值作为
 `Significance` 展示数据传入。下面的完整示例构造显式两两比较，本身不进行推断检验：

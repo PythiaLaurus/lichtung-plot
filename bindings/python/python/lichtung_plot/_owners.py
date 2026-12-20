@@ -26,7 +26,7 @@ from . import _native
 from .composition import (ImageAsset, ImageRendering, ObjectFit, PositionInput,
                           Composite, Placement, compose as _compose,
                           _Slot, _Box, _Point, _AnchorInput)
-from .coordinates import Axis, AxisSide, AxisWindow2D, DataClip, Ticks, Transform2D
+from .coordinates import Axis, AxisOptions, UnitTransform, AxisSide, AxisWindow2D, DataClip, Ticks, Transform2D
 from .data import DataRole, DataSelector, GroupKey, PanelData, PanelDraw, RawKey, Wide, _UNSET
 from .elements import (
     DomainUseValue,
@@ -57,6 +57,7 @@ from .guides import (
 )
 from .layout import AlignmentGroup, BoundaryRef, CollectAxes, FacetCell, FacetKey, FacetLayout, FacetVars, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSelection, PanelSlot, PanelTagSequence, PlotComponent, PositionComponent, TextPanel, TrackSize, ZoomRegion
 from .operation import CancelToken
+from .units import Equivalency, Quantity, Unit, UnitTarget
 from .output import Graphics, PublicationDevice, PixelBuffer, PixelFormat, RowOrder, RegionInput, Padding
 from ._publication import _SinglePublication
 from .style import (
@@ -226,7 +227,11 @@ if TYPE_CHECKING:
     _NativeTemporalColumn: TypeAlias = (
         list[_date]
         | list[_date | None]
-        | tuple[_date | None, ...]
+        | list[_native.Date]
+        | list[_native.Date | None]
+        | list[_date | _native.Date]
+        | list[_date | _native.Date | None]
+        | tuple[_date | _native.Date | None, ...]
         | list[_datetime]
         | list[_datetime | None]
         | tuple[_datetime | None, ...]
@@ -288,7 +293,7 @@ if TYPE_CHECKING:
     _M = TypeVar("_M", bound=tuple[str, _ResultMark])
     _ResultMapping: TypeAlias = Mapping[str, _ResultMark] | list[_M] | tuple[_M, ...]
     _ScalarValue: TypeAlias = (
-        bool | int | float | str | _Decimal | _date | _time | _datetime | _timedelta
+        bool | int | float | str | _Decimal | _date | _native.Date | _time | _datetime | _timedelta
         | _native.Timestamp | _native.LocalTimestamp | _native.Duration | None
     )
     _CellValue: TypeAlias = _ScalarValue | _native.Cell
@@ -297,7 +302,7 @@ if TYPE_CHECKING:
         ColumnsSelector | _SingleColumn | Sequence[str | int | _np.integer[Any]]
     )
 
-AxisValueInput: TypeAlias = float | _date | _datetime | _native.Timestamp | _timedelta | _native.Duration
+AxisValueInput: TypeAlias = float | _date | _native.Date | _datetime | _native.Timestamp | _timedelta | _native.Duration
 PathInput: TypeAlias = str | bytes | PathLike[str] | PathLike[bytes]
 TextInput: TypeAlias = str | Text
 _LayerKey: TypeAlias = Literal[False] | TextInput | None
@@ -355,6 +360,13 @@ _StatusMapping: TypeAlias = (
 )
 
 
+class _SizeRequest(TypedDict, total=False):
+    width: float
+    height: float
+    max_width: int
+    unit: Literal["in", "cm", "mm", "pt"]
+
+
 class _KeyOption(TypedDict, total=False):
     key: _LayerKey
 
@@ -389,7 +401,10 @@ class _LocalAxes:
         minor_format: NumericFormat | None | object = _UNSET,
         title: TextInput | None = None,
         visible: bool | None = None,
-        result_unit: str | None | object = _UNSET,
+        unit: Unit | str | None | object = _UNSET,
+        target_unit: UnitTarget | Unit | str | None | object = _UNSET,
+        equivalency: Equivalency | None = None,
+        result_unit: Unit | str | None | object = _UNSET,
     ) -> _AxisOwner:
         """Apply local axis overrides to selected panel(s)."""
         clear_format = format is None
@@ -401,7 +416,7 @@ class _LocalAxes:
             else cast(NumericFormat, minor_format)
         )
         clear_result_unit = result_unit is None
-        ru_val = None if (result_unit is _UNSET or result_unit is None) else cast(str, result_unit)
+        ru_val = None if (result_unit is _UNSET or result_unit is None) else cast(Unit | str, result_unit)
         self._owner.axis_in(
             axis,
             facet=facet,
@@ -420,6 +435,10 @@ class _LocalAxes:
             clear_minor_format=clear_minor_format,
             title=title,
             visible=visible,
+            unit=None if unit is _UNSET else cast(Unit | str | None, unit),
+            target_unit=None if target_unit is _UNSET else cast(UnitTarget | Unit | str | None, target_unit),
+            equivalency=equivalency,
+            clear_units=(unit is None, target_unit is None),
             result_unit=ru_val,
             clear_result_unit=clear_result_unit,
         )
@@ -643,6 +662,12 @@ class _Handle(_Elements, _LocalAxes):
 _P = TypeVar("_P", bound="Plot")
 _H = TypeVar("_H", bound=_Handle)
 _Self = TypeVar("_Self", bound="Plot | Canvas | Faceted")
+
+
+def _scale_ref(scale: ScaleChannel | ScaleRef) -> ScaleRef:
+    if isinstance(scale, ScaleChannel):
+        return ScaleRef.at(PanelPath.root(), channel=scale)
+    return scale
 
 
 class Plot(_Handle):
@@ -911,6 +936,20 @@ class Plot(_Handle):
         self._owner.width(width)
         return self
 
+    def height(self: _P, height: int) -> _P:
+        """Use natural width and an exact outer height in CSS pixels."""
+        self._owner.height(height)
+        return self
+
+    def get_size(self) -> _SizeRequest | None:
+        """Return the authored page fields, or None for natural sizing."""
+        return self._owner.get_size()
+
+    def clear_size(self: _P) -> _P:
+        """Restore natural width and measured height."""
+        self._owner.clear_size()
+        return self
+
     def max_width(self: _P, maximum: int) -> _P:
         self._owner.max_width(maximum)
         return self
@@ -928,7 +967,39 @@ class Plot(_Handle):
         """Return the declared position-training policy, or None for family defaults."""
         return self._owner.get_facet_shrink()
 
-    def secondary_axis(self: _P, axis: SecondaryAxis) -> _P:
+    def secondary_axis(
+        self: _P, axis: SecondaryAxis | AxisSide, *, unit: Unit | str | None = None,
+        equivalency: Equivalency | None = None, independent: AxisOptions | None = None,
+        factor: float | None = None, offset: float | None = None,
+        transform: UnitTransform | None = None, result_unit: Unit | str | None = None,
+        label: TextInput | None = None, visible: bool | None = None,
+    ) -> _P:
+        """Install a standard conversion, an explicit transform, or an independent axis."""
+        if isinstance(axis, SecondaryAxis):
+            if any(v is not None for v in (unit, equivalency, independent, factor, offset,
+                                            transform, result_unit, label, visible)):
+                raise TypeError("a complete SecondaryAxis takes no extra options")
+        else:
+            if sum(v is not None for v in (unit, independent, factor, transform)) != 1:
+                raise TypeError("specify exactly one of unit, independent, factor or transform")
+            if equivalency is not None and unit is None:
+                raise TypeError("equivalency requires a standard unit conversion")
+            if offset is not None and factor is None:
+                raise TypeError("offset requires factor")
+            if result_unit is not None and factor is None and transform is None:
+                raise TypeError("result_unit requires a manual transform")
+            show = True if visible is None else visible
+            if independent is not None:
+                if label is not None or visible is not None:
+                    raise TypeError("set title and visible on the independent AxisOptions")
+                axis = SecondaryAxis.independent(axis, independent)
+            elif unit is not None:
+                axis = SecondaryAxis.converted_unit(axis, unit, equivalency=equivalency, label=label, visible=show)
+            else:
+                if factor is not None:
+                    transform = UnitTransform.affine(factor, 0.0 if offset is None else offset)
+                assert transform is not None
+                axis = SecondaryAxis.converted(axis, transform, result_unit=result_unit, label=label, visible=show)
         self._owner.secondary_axis(axis)
         return self
 
@@ -937,7 +1008,7 @@ class Plot(_Handle):
         axis: AxisRef,
         *,
         panel: PanelPath | None = None,
-    ) -> SecondaryAxis | None:
+    ) -> SecondaryAxis:
         return self._owner.get_secondary_axis(axis, panel)
 
     def secondary_tick_format(self: _P, axis: AxisRef, format: NumericFormat | None) -> _P:
@@ -1175,8 +1246,40 @@ class Plot(_Handle):
         self._owner.scale_group(list(members), mode)
         return self
 
-    def get_scale(self, reference: ScaleRef) -> tuple[float, float] | None:
-        return self._owner.get_scale(reference)
+    def scale_target_unit(
+        self: _P, scale: ScaleChannel | ScaleRef, unit: UnitTarget | Unit | str | None,
+        *, equivalency: Equivalency | None = None,
+    ) -> _P:
+        """Train the addressed numeric scale in this unit. None clears the target."""
+        self._owner.scale_target_unit(_scale_ref(scale), unit, equivalency=equivalency)
+        return self
+
+    def clear_scale_target_unit(self: _P, scale: ScaleChannel | ScaleRef) -> _P:
+        """Restore the source representation without changing physical bounds."""
+        return self.scale_target_unit(scale, None)
+
+    def get_scale_unit(self, scale: ScaleChannel | ScaleRef) -> Unit | None:
+        """Read the source unit of the observations."""
+        return self._owner.get_scale_unit(_scale_ref(scale))
+
+    def get_scale_target_unit(self, scale: ScaleChannel | ScaleRef) -> UnitTarget | None:
+        return self._owner.get_scale_target_unit(_scale_ref(scale))
+
+    def get_effective_scale_unit(self, scale: ScaleChannel | ScaleRef) -> Unit | None:
+        return self._owner.get_effective_scale_unit(_scale_ref(scale))
+
+    def get_scale_equivalency(self, scale: ScaleChannel | ScaleRef) -> Equivalency | None:
+        return self._owner.get_scale_equivalency(_scale_ref(scale))
+
+    def get_scale_physical_domain(
+        self, scale: ScaleChannel | ScaleRef,
+    ) -> tuple[tuple[float, float], Unit | None] | None:
+        """Read exact authored bounds and their captured unit."""
+        return self._owner.get_scale_physical_domain(_scale_ref(scale))
+
+    def get_scale(self, reference: ScaleChannel | ScaleRef) -> tuple[float, float] | None:
+        """Read the trained domain in the effective display unit."""
+        return self._owner.get_scale(_scale_ref(reference))
 
     def scale_groups(self) -> tuple[tuple[Literal["full", "domain"], tuple[ScaleRef, ...]], ...]:
         return tuple((mode, tuple(members)) for mode, members in self._owner.scale_groups())
@@ -1576,10 +1679,71 @@ class Plot(_Handle):
         return self
 
 
-class _NumericX(_Handle):
+_BarSelf = TypeVar("_BarSelf", bound="_ScaleBar")
+
+
+class _ScaleBar:
     __slots__ = ()
 
-    def x_limits(self: _H, minimum: AxisValueInput, maximum: AxisValueInput) -> _H:
+    def scale_bar(
+        self: _BarSelf,
+        length: float | Quantity,
+        *,
+        unit: Unit | str | None = None,
+        anchor: Literal["bottom_left", "bottom_right", "top_left", "top_right"] = "bottom_left",
+        axis: Literal["x"] = "x",
+        facet: _FacetAddress | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
+    ) -> _BarSelf:
+        """Add a local x distance. Bare lengths capture the fixed target or unique source.
+
+        With x in km, scale_bar(5).x_target_unit("m") keeps a 5 km bar.
+        Use a Quantity or unit= for a length independent of the current target.
+        """
+        cast(Any, self)._owner.scale_bar(
+            length, unit=unit, anchor=anchor, axis=axis, facet=facet, target=target
+        )
+        return self
+
+
+class _NumericX(_Handle, _ScaleBar):
+    __slots__ = ()
+
+    def x_unit(self: _H, unit: Unit | str | None) -> _H:
+        """Declare the source unit of bare x values. None preserves column metadata."""
+        self._owner.x_unit(unit)
+        return self
+
+    def get_x_unit(self) -> Unit | None:
+        return self._owner.get_x_unit()
+
+    def get_x_unit_declaration(self) -> str | None:
+        return self._owner.get_x_unit_declaration()
+
+    def x_target_unit(
+        self: _H, unit: UnitTarget | Unit | str | None, *, equivalency: Equivalency | None = None,
+    ) -> _H:
+        """Choose the x display unit. None restores inference.
+
+        Limits set as 0–20 in mm display as 0–2 in cm. Bare limits set
+        after choosing cm are interpreted in cm. An explicit equivalency
+        requires a fixed unit. Omitting it clears the previous relation.
+        """
+        self._owner.x_target_unit(unit, equivalency=equivalency)
+        return self
+
+    def get_x_equivalency(self) -> Equivalency | None:
+        return self._owner.get_x_equivalency()
+
+    def get_x_target_unit(self) -> UnitTarget | None:
+        return self._owner.get_x_target_unit()
+
+    def get_x_physical_limits(self) -> tuple[tuple[float, Unit | None], tuple[float, Unit | None]] | None:
+        """Return the original endpoints and their captured units."""
+        return self._owner.get_x_physical_limits()
+
+    def x_limits(self: _H, minimum: AxisValueInput | Quantity, maximum: AxisValueInput | Quantity) -> _H:
+        """Capture bare limits in the current fixed target or source unit, or supply Quantity endpoints."""
         self._owner.x_limits(minimum, maximum)
         return self
 
@@ -1628,7 +1792,41 @@ class _NumericX(_Handle):
 class _NumericY(_Handle):
     __slots__ = ()
 
-    def y_limits(self: _H, minimum: AxisValueInput, maximum: AxisValueInput) -> _H:
+    def y_unit(self: _H, unit: Unit | str | None) -> _H:
+        """Declare the source unit of bare y values. None preserves column metadata."""
+        self._owner.y_unit(unit)
+        return self
+
+    def get_y_unit(self) -> Unit | None:
+        return self._owner.get_y_unit()
+
+    def get_y_unit_declaration(self) -> str | None:
+        return self._owner.get_y_unit_declaration()
+
+    def y_target_unit(
+        self: _H, unit: UnitTarget | Unit | str | None, *, equivalency: Equivalency | None = None,
+    ) -> _H:
+        """Choose the y display unit. None restores inference.
+
+        Limits set as 0–20 in mm display as 0–2 in cm. Bare limits set
+        after choosing cm are interpreted in cm. An explicit equivalency
+        requires a fixed unit. Omitting it clears the previous relation.
+        """
+        self._owner.y_target_unit(unit, equivalency=equivalency)
+        return self
+
+    def get_y_equivalency(self) -> Equivalency | None:
+        return self._owner.get_y_equivalency()
+
+    def get_y_target_unit(self) -> UnitTarget | None:
+        return self._owner.get_y_target_unit()
+
+    def get_y_physical_limits(self) -> tuple[tuple[float, Unit | None], tuple[float, Unit | None]] | None:
+        """Return the original endpoints and their captured units."""
+        return self._owner.get_y_physical_limits()
+
+    def y_limits(self: _H, minimum: AxisValueInput | Quantity, maximum: AxisValueInput | Quantity) -> _H:
+        """Capture bare limits in the current fixed target or source unit, or supply Quantity endpoints."""
         self._owner.y_limits(minimum, maximum)
         return self
 
@@ -1865,7 +2063,7 @@ class _Guides:
     __slots__ = ()
 
     def guide_horizontal(
-        self: _GuideSelf, y: float, *, color: Color | None = None, width: float | None = None,
+        self: _GuideSelf, y: float | Quantity, *, color: Color | None = None, width: float | None = None,
         pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
@@ -1876,7 +2074,7 @@ class _Guides:
         return self
 
     def guide_vertical(
-        self: _GuideSelf, x: float, *, color: Color | None = None, width: float | None = None,
+        self: _GuideSelf, x: float | Quantity, *, color: Color | None = None, width: float | None = None,
         pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
@@ -1887,7 +2085,7 @@ class _Guides:
         return self
 
     def guide_segment(
-        self: _GuideSelf, x_start: float, y_start: float, x_end: float, y_end: float,
+        self: _GuideSelf, x_start: float | Quantity, y_start: float | Quantity, x_end: float | Quantity, y_end: float | Quantity,
         *, color: Color | None = None, width: float | None = None,
         pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
         alpha: float | None = None,
@@ -1902,11 +2100,11 @@ class _Guides:
 
     def guide_line(
         self: _GuideSelf,
-        anchor: tuple[float, float],
-        second: tuple[float, float] | None = None,
+        anchor: tuple[float | Quantity, float | Quantity],
+        second: tuple[float | Quantity, float | Quantity] | None = None,
         *,
         slope: float | None = None,
-        direction: tuple[float, float] | None = None,
+        direction: tuple[float | Quantity, float | Quantity] | None = None,
         space: Literal["data", "projected"] | None = None,
         color: Color | None = None,
         width: float | None = None,
@@ -1924,8 +2122,8 @@ class _Guides:
 
     def guide_x_band(
         self: _GuideSelf,
-        lower: float,
-        upper: float,
+        lower: float | Quantity,
+        upper: float | Quantity,
         *,
         fill: Color | None = None,
         color: Color | None = None,
@@ -1943,8 +2141,8 @@ class _Guides:
 
     def guide_y_band(
         self: _GuideSelf,
-        lower: float,
-        upper: float,
+        lower: float | Quantity,
+        upper: float | Quantity,
         *,
         fill: Color | None = None,
         color: Color | None = None,
@@ -2702,8 +2900,8 @@ class Scatter(
         colors: Sequence[Color] | None = None,
         components: Sequence[_NumericColumnInput] | None = None,
         scale: _native.ComponentColorScale | None = None,
-        unit: str | None = None,
-        units: Sequence[str | None] | None = None,
+        unit: Unit | str | None = None,
+        units: Sequence[Unit | str | None] | None = None,
         name: str = "Color",
     ) -> Scatter:
         self._owner.point_color(
@@ -3328,6 +3526,36 @@ class Matrix(_RegionalDensity, _Hue, _Group, _Outline, _CategoricalScale, _Point
         self._owner.corner(enabled)
         return self
 
+    def matrix_unit(self, variable: RawKey, unit: Unit | str | None) -> Matrix:
+        """Declare a source by original key. None retains any column metadata."""
+        self._owner.matrix_unit(variable, unit)
+        return self
+
+    def get_matrix_unit(self, variable: RawKey) -> Unit | None:
+        return self._owner.get_matrix_unit(variable)
+
+    def get_matrix_unit_declaration(self, variable: RawKey) -> str | None:
+        unit = self.get_matrix_unit(variable)
+        return None if unit is None else unit.expression
+
+    def matrix_target_unit(
+        self, variable: RawKey, unit: UnitTarget | Unit | str | None, *,
+        equivalency: Equivalency | None = None,
+    ) -> Matrix:
+        """Set both display directions of one variable. None clears its target.
+
+        The physical relation applies only to this key. A nonlinear change
+        keeps the shared diagonal bandwidth in its original coordinates.
+        """
+        self._owner.matrix_target_unit(variable, unit, equivalency=equivalency)
+        return self
+
+    def get_matrix_target_unit(self, variable: RawKey) -> UnitTarget | None:
+        return self._owner.get_matrix_target_unit(variable)
+
+    def get_matrix_equivalency(self, variable: RawKey) -> Equivalency | None:
+        return self._owner.get_matrix_equivalency(variable)
+
     def matrix_tick_format(self, variable: RawKey, format: NumericFormat | None) -> Matrix:
         """Set or clear numeric ticks of both axes for the original variable key."""
         return self.numeric_format(format, target="matrix_tick", variable=variable)
@@ -3515,14 +3743,20 @@ class Table(Plot):
 
     def get_column_style(self, column: SupportsIndex) -> _native.CellStyle | None:
         return self._owner.get_column_style(column)
+
     def align_columns(
         self,
         path: PanelPath | str | tuple[int, int],
         *,
         axis: AxisRef | Literal["x"] = "x",
-        positions: Sequence[AxisValueInput],
+        positions: Sequence[AxisValueInput | Quantity],
     ) -> Table:
-        """Anchor body columns to the primary horizontal scientific axis."""
+        """Anchor columns to a panel's primary X axis.
+
+        Use a Quantity for every physical position, or supply bare numbers
+        and set column_position_reference. Without a physical reference,
+        numbers use the panel's current coordinates.
+        """
         self._owner.align_columns(path, axis, positions)
         return self
 
@@ -3531,6 +3765,15 @@ class Table(Plot):
     ) -> tuple[PanelPath, AxisRef, tuple[AxisValueInput, ...]] | None:
         """Return the authored panel path, axis and exact column positions."""
         return self._owner.get_column_alignment()
+
+    def column_position_reference(self, unit: Unit | str) -> Table:
+        """Interpret bare numeric positions in this unit across target changes."""
+        self._owner.column_position_reference(unit)
+        return self
+
+    def get_column_position_references(self) -> tuple[Unit, ...] | None:
+        """Return each original physical unit in body column order, if declared."""
+        return self._owner.get_column_position_references()
 
     def column_position_unit(self, unit: str) -> Table:
         """Declare the literal unit of numeric column alignment positions."""
@@ -4325,7 +4568,10 @@ class Canvas(_Elements):
         minor_format: NumericFormat | None | object = _UNSET,
         title: TextInput | None = None,
         visible: bool | None = None,
-        result_unit: str | None | object = _UNSET,
+        unit: Unit | str | None | object = _UNSET,
+        target_unit: UnitTarget | Unit | str | None | object = _UNSET,
+        equivalency: Equivalency | None = None,
+        result_unit: Unit | str | None | object = _UNSET,
     ) -> Canvas:
         """Edit a mounted plot. Setting a window ends inheritance on this axis."""
         clear_format = format is None
@@ -4337,7 +4583,7 @@ class Canvas(_Elements):
             else cast(NumericFormat, minor_format)
         )
         clear_result_unit = result_unit is None
-        ru_val = None if (result_unit is _UNSET or result_unit is None) else cast(str, result_unit)
+        ru_val = None if (result_unit is _UNSET or result_unit is None) else cast(Unit | str, result_unit)
         self._owner.axis_in(
             panel, axis,
             window=window,
@@ -4354,6 +4600,10 @@ class Canvas(_Elements):
             clear_minor_format=clear_minor_format,
             title=title,
             visible=visible,
+            unit=None if unit is _UNSET else cast(Unit | str | None, unit),
+            target_unit=None if target_unit is _UNSET else cast(UnitTarget | Unit | str | None, target_unit),
+            equivalency=equivalency,
+            clear_units=(unit is None, target_unit is None),
             result_unit=ru_val,
             clear_result_unit=clear_result_unit,
         )
@@ -4969,6 +5219,20 @@ class Canvas(_Elements):
         self._owner.width(width)
         return self
 
+    def height(self, height: int) -> Canvas:
+        """Use natural width and an exact outer height in CSS pixels."""
+        self._owner.height(height)
+        return self
+
+    def get_size(self) -> _SizeRequest | None:
+        """Return the authored page fields, or None for natural sizing."""
+        return self._owner.get_size()
+
+    def clear_size(self) -> Canvas:
+        """Restore natural width and measured height."""
+        self._owner.clear_size()
+        return self
+
     def max_width(self, maximum: int) -> Canvas:
         self._owner.max_width(maximum)
         return self
@@ -5169,8 +5433,39 @@ class Canvas(_Elements):
             self._owner.scale_group_refs(list(channel), mode=mode)
         return self
 
+    def scale_target_unit(
+        self, scale: ScaleRef, unit: UnitTarget | Unit | str | None,
+        *, equivalency: Equivalency | None = None,
+    ) -> Canvas:
+        """Train the addressed numeric scale in this unit. None clears the target."""
+        self._owner.scale_target_unit(scale, unit, equivalency=equivalency)
+        return self
+
+    def clear_scale_target_unit(self, scale: ScaleRef) -> Canvas:
+        """Restore the source representation without changing physical bounds."""
+        return self.scale_target_unit(scale, None)
+
+    def get_scale_unit(self, scale: ScaleRef) -> Unit | None:
+        """Read the source unit of the observations."""
+        return self._owner.get_scale_unit(scale)
+
+    def get_scale_target_unit(self, scale: ScaleRef) -> UnitTarget | None:
+        return self._owner.get_scale_target_unit(scale)
+
+    def get_effective_scale_unit(self, scale: ScaleRef) -> Unit | None:
+        return self._owner.get_effective_scale_unit(scale)
+
+    def get_scale_equivalency(self, scale: ScaleRef) -> Equivalency | None:
+        return self._owner.get_scale_equivalency(scale)
+
+    def get_scale_physical_domain(
+        self, scale: ScaleRef,
+    ) -> tuple[tuple[float, float], Unit | None] | None:
+        """Read exact authored bounds and their captured unit."""
+        return self._owner.get_scale_physical_domain(scale)
+
     def get_scale(self, reference: ScaleRef) -> tuple[float, float] | None:
-        """Query the trained or authored numeric domain for an addressed scale, or None."""
+        """Read the trained domain in the effective display unit."""
         return self._owner.get_scale(reference)
 
     def scale_groups(self) -> tuple[tuple[Literal["full", "domain"], tuple[ScaleRef, ...]], ...]:
@@ -5346,7 +5641,7 @@ def _draw_parts(
     return cast(Callable[[PanelData], Plot], draw), (), "function"
 
 
-class Faceted(_Elements, _Guides, _Annotations, _LocalAxes):
+class Faceted(_Elements, _ScaleBar, _Guides, _Annotations, _LocalAxes):
     """Scientific panels generated from observations or supplied independently."""
 
     __module__ = "lichtung_plot"
@@ -5366,8 +5661,47 @@ class Faceted(_Elements, _Guides, _Annotations, _LocalAxes):
     def copy(self) -> Faceted:
         return Faceted._from_owner(self._owner.copy())
 
-    def size(self, width: int, height: int) -> Faceted:
-        self._owner.size(width, height)
+    def width(self, width: int) -> Faceted:
+        self._owner.width(width)
+        return self
+
+    def height(self, height: int) -> Faceted:
+        """Use natural width and an exact outer height in CSS pixels."""
+        self._owner.height(height)
+        return self
+
+    def get_size(self) -> _SizeRequest | None:
+        """Return the authored page fields, or None for natural sizing."""
+        return self._owner.get_size()
+
+    def clear_size(self) -> Faceted:
+        """Restore natural width and measured height."""
+        self._owner.clear_size()
+        return self
+
+    def max_width(self, maximum: int) -> Faceted:
+        self._owner.max_width(maximum)
+        return self
+
+    @overload
+    def size(
+        self, width: int, height: int, *, unit: Literal["px"] = "px",
+    ) -> Faceted: ...
+
+    @overload
+    def size(
+        self, width: float, height: float,
+        *, unit: Literal["in", "cm", "mm", "pt"],
+    ) -> Faceted: ...
+
+    def size(
+        self, width: float, height: float,
+        *, unit: Literal["px", "in", "cm", "mm", "pt"] = "px",
+    ) -> Faceted:
+        if unit == "px":
+            self._owner.size(cast(int, width), cast(int, height))
+        else:
+            self._owner.size_with_unit(width, height, unit)
         return self
 
     def theme(self, theme: Theme | None) -> Faceted:

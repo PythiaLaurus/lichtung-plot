@@ -2,7 +2,7 @@
 
 pub use crate::layers::{
     BarPointLayer, GuideGeometry, GuideRangeEffect, GuideSpec, GuideStyle, InfiniteLineSpec,
-    LineSpace, PointLayer,
+    LineSpace, PointLayer, ScaleBarOptions,
 };
 pub use crate::significance::{
     significance_attached, significance_pairwise, Attached, Pairwise, Significance,
@@ -13,6 +13,7 @@ pub use crate::significance::{
 pub use crate::spec::{PanelTagOptions, PlotTextAnnotation, SignificanceMarkStyle};
 
 mod bracket;
+pub(crate) mod measurements;
 pub use bracket::{BracketShape, BracketSide, BracketSpec};
 mod connector;
 pub use connector::ConnectorSpec;

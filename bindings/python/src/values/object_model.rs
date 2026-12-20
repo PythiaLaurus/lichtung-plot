@@ -400,11 +400,17 @@ impl PyColorChannel {
 
     #[staticmethod]
     #[pyo3(signature = (values, *, unit=None, name="color"))]
-    fn numeric(values: &Bound<'_, PyAny>, unit: Option<String>, name: &str) -> PyResult<Self> {
+    fn numeric(
+        values: &Bound<'_, PyAny>,
+        unit: Option<&Bound<'_, PyAny>>,
+        name: &str,
+    ) -> PyResult<Self> {
         let nv = crate::input::direct_numeric(values, name, "point color")?;
         let mut ch = ColorChannel::numeric(nv);
         if let Some(u) = unit {
-            ch = ch.unit(u);
+            ch = ch
+                .unit(super::units::extract_unit(u)?)
+                .map_err(native_error)?;
         }
         Ok(Self::plain(ch))
     }
@@ -435,7 +441,7 @@ impl PyColorChannel {
         py: Python<'_>,
         values: &Bound<'_, PyAny>,
         scale: PyRef<'_, super::color_scales::PyComponentColorScale>,
-        units: Option<Vec<Option<String>>>,
+        units: Option<Vec<Option<Bound<'_, PyAny>>>>,
         names: Option<Vec<String>>,
     ) -> PyResult<Self> {
         if values.is_instance_of::<PyString>() || values.is_instance_of::<pyo3::types::PyBytes>() {
@@ -460,7 +466,7 @@ impl PyColorChannel {
             )?);
         }
         let mut ch = ColorChannel::components(cols, scale_native).map_err(native_error)?;
-        if let Some(u) = units {
+        if let Some(u) = super::units::component_units(units)? {
             ch = ch.component_units(u).map_err(native_error)?;
         }
         Ok(Self::from_parts(ch, scale_roots))
@@ -518,11 +524,23 @@ impl PyColorChannel {
     }
 
     #[getter]
-    fn unit(&self, py: Python<'_>) -> PyResult<Option<String>> {
-        Ok(match self.live_native(py)? {
-            ColorChannel::Numeric { unit, .. } => unit.clone(),
-            _ => None,
-        })
+    fn unit(&self, py: Python<'_>) -> PyResult<Option<super::units::PyUnit>> {
+        Ok(self.live_native(py)?.get_unit().map(Into::into))
+    }
+
+    #[getter]
+    fn component_units<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        self.live_native(py)?
+            .get_component_units()
+            .map(|items| {
+                PyTuple::new(
+                    py,
+                    items
+                        .into_iter()
+                        .map(|unit| unit.map(super::units::PyUnit::from)),
+                )
+            })
+            .transpose()
     }
 
     #[getter]
@@ -1978,6 +1996,19 @@ pub(crate) fn extract_breaks_seq(
     Ok(out)
 }
 
+pub(crate) fn measured_window(
+    window: &Bound<'_, PyTuple>,
+) -> PyResult<core::coordinates::AxisWindow> {
+    if window.len() != 2 {
+        return Err(PyValueError::new_err("window must be a (min, max) tuple"));
+    }
+    core::coordinates::AxisWindow::try_from((
+        super::data::capture_axis_bound(&window.get_item(0)?)?,
+        super::data::capture_axis_bound(&window.get_item(1)?)?,
+    ))
+    .map_err(native_error)
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "shared Axis and Plot.axis_in keywords with typed temporal values and explicit clear flags"
@@ -1997,7 +2028,11 @@ pub(crate) fn extract_axis_options(
     clear_minor_format: bool,
     title: Option<&Bound<'_, PyAny>>,
     visible: Option<bool>,
-    result_unit: Option<String>,
+    unit: Option<&Bound<'_, PyAny>>,
+    target_unit: Option<&Bound<'_, PyAny>>,
+    equivalency: Option<&crate::values::units::PyEquivalency>,
+    clear_units: (bool, bool),
+    result_unit: Option<&Bound<'_, PyAny>>,
     clear_result_unit: bool,
 ) -> PyResult<(core::coordinates::AxisOptions, super::numeric::AxisRoots)> {
     let mut opts = core::coordinates::AxisOptions::default();
@@ -2011,8 +2046,9 @@ pub(crate) fn extract_axis_options(
             }
             opts = opts.window_auto();
         } else {
-            let (lo, hi) = super::data::capture_axis_window(w.cast::<PyTuple>()?)?;
-            opts = opts.axis_limits(lo, hi).map_err(native_error)?;
+            opts = opts
+                .window(measured_window(w.cast::<PyTuple>()?)?)
+                .map_err(native_error)?;
         }
     }
     if let Some(sc) = scale {
@@ -2082,24 +2118,65 @@ pub(crate) fn extract_axis_options(
         opts = opts.minor_format(Some(fnative));
         roots.minor = froots;
     }
-    if let Some(t) = title {
-        if let Ok(pt) = t.extract::<PyRef<'_, PyText>>() {
-            opts = opts.label(pt.native.clone());
-        } else if let Ok(s) = t.extract::<String>() {
-            opts = opts.label(core::Text::new(s));
-        } else {
-            return Err(PyTypeError::new_err("title must be str or Text"));
-        }
+    if let Some(title) = title {
+        opts = opts.label(super::text_value(title)?);
     }
     if let Some(vis) = visible {
         opts = opts.visible(vis);
     }
+    let opts = apply_axis_units(
+        opts,
+        unit,
+        target_unit,
+        equivalency,
+        clear_units,
+        result_unit,
+        clear_result_unit,
+    )?;
+    Ok((opts, roots))
+}
+
+fn apply_axis_units(
+    mut opts: core::coordinates::AxisOptions,
+    unit: Option<&Bound<'_, PyAny>>,
+    target_unit: Option<&Bound<'_, PyAny>>,
+    equivalency: Option<&crate::values::units::PyEquivalency>,
+    (clear_unit, clear_target_unit): (bool, bool),
+    result_unit: Option<&Bound<'_, PyAny>>,
+    clear_result_unit: bool,
+) -> PyResult<core::coordinates::AxisOptions> {
+    if clear_target_unit {
+        opts = opts.clear_target_unit();
+    }
+    if let Some(target) = target_unit {
+        let policy = super::units::extract_target(target)?;
+        opts = if let Some(relation) = equivalency {
+            let fixed = policy
+                .fixed_unit()
+                .ok_or_else(|| PyValueError::new_err("equivalency requires a fixed target_unit"))?;
+            opts.target_unit_with(fixed.clone(), relation.0)
+        } else {
+            opts.target_unit(policy)
+        }
+        .map_err(native_error)?;
+    } else if equivalency.is_some() {
+        return Err(PyValueError::new_err("equivalency requires target_unit"));
+    }
+    if clear_unit {
+        opts = opts.clear_unit();
+    } else if let Some(unit) = unit {
+        opts = opts
+            .unit(super::units::extract_unit(unit)?)
+            .map_err(native_error)?;
+    }
     if clear_result_unit {
         opts = opts.clear_result_unit();
     } else if let Some(ru) = result_unit {
-        opts = opts.result_unit(ru);
+        opts = opts
+            .result_unit(super::units::extract_unit(ru)?)
+            .map_err(native_error)?;
     }
-    Ok((opts, roots))
+    Ok(opts)
 }
 
 pub(crate) fn extract_target_refs(value: &Bound<'_, PyAny>) -> PyResult<Vec<ElementRef>> {
@@ -2769,7 +2846,7 @@ fn capture_pick_coordinate(
     }
     match kind {
         core::elements::PickAxisKind::Numeric => {
-            let num = crate::input::numeric_argument(value)?;
+            let num = super::units::coordinate(value)?;
             core::coordinates::DataCoordinate::numeric(num).map_err(native_error)
         }
         core::elements::PickAxisKind::Date => match crate::values::data::capture_axis_value(value)?

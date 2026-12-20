@@ -80,9 +80,7 @@ pub(crate) fn natural_size(
     theme.text.prepared_font_environment()?;
 
     let panels = topology.producers.as_slice();
-    let labels = crate::orchestrator::registration::prepare_axis_labels(
-        root.plot(&topology.shared_titles_from)?,
-    )?;
+    let labels = topology.axis_labels(root)?;
     data::parent_orders(source, source.kind())?;
     let windows = [source.x_axis_spec(), source.y_axis_spec()]
         .map(|axis| axis.window.map(crate::layout::RawWindow::pair));

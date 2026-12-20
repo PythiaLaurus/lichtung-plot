@@ -275,7 +275,7 @@ enum ComponentScaleKind {
         shape: TableShape,
         outside: OutsidePolicy,
         missing: Option<Color>,
-        domains: [Option<ColorDomain>; 2],
+        domains: [Option<std::sync::Arc<ColorDomain>>; 2],
         normalizations: [Normalization; 2],
         labels: [Option<String>; 2],
     },
@@ -477,11 +477,78 @@ impl ComponentColorScale {
         }
     }
 
+    pub(crate) fn capture_references(&mut self, values: &[crate::NumericValues]) -> Result<()> {
+        for (i, value) in values.iter().enumerate() {
+            let Some(unit) = value.get_unit() else {
+                continue;
+            };
+            match self.kind.as_mut() {
+                ComponentScaleKind::Table { domains, .. } => {
+                    if let Some(domain) = &mut domains[i] {
+                        if domain.get_unit().is_none() {
+                            let (lo, hi) = domain.as_pair();
+                            *domain = std::sync::Arc::new(ColorDomain::exact(
+                                crate::units::Quantity::new(lo, unit)?,
+                                crate::units::Quantity::new(hi, unit)?,
+                            )?);
+                        }
+                    }
+                }
+                ComponentScaleKind::Combine { scales, .. } => {
+                    scales[i].capture_reference(unit.clone());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn reference_unit(&self, index: usize) -> Option<&crate::units::Unit> {
+        match self.kind.as_ref() {
+            ComponentScaleKind::Table { .. } => self.get_component_domain(index)?.get_unit(),
+            ComponentScaleKind::Combine { scales, .. } => scales.get(index)?.get_reference_unit(),
+        }
+    }
+
+    pub(crate) fn convert_measurement(
+        &mut self,
+        index: usize,
+        source: &crate::units::Unit,
+        target: &crate::units::Unit,
+        relation: Option<crate::units::Equivalency>,
+    ) -> Result<()> {
+        match self.kind.as_mut() {
+            ComponentScaleKind::Table {
+                domains,
+                normalizations,
+                ..
+            } => {
+                let domain = &mut domains[index];
+                let reference = domain
+                    .as_deref()
+                    .and_then(ColorDomain::get_unit)
+                    .unwrap_or(source);
+                normalizations[index] =
+                    normalizations[index].convert_physical(reference, target, relation)?;
+                if let Some(d) = domain.as_deref() {
+                    let (lo, hi) = reference
+                        .converter_in(target, relation)?
+                        .convert_interval(d.as_pair())?;
+                    normalizations[index].validate_domain((lo, hi))?;
+                    *domain = Some(std::sync::Arc::new(ColorDomain::exact(lo, hi)?));
+                }
+                Ok(())
+            }
+            ComponentScaleKind::Combine { scales, .. } => {
+                scales[index].convert_physical(source, target, relation)
+            }
+        }
+    }
+
     /// Inspect optional explicit domain for component `index`.
     #[must_use]
     pub fn get_component_domain(&self, index: usize) -> Option<&ColorDomain> {
         match self.kind.as_ref() {
-            ComponentScaleKind::Table { domains, .. } => domains.get(index)?.as_ref(),
+            ComponentScaleKind::Table { domains, .. } => domains.get(index)?.as_deref(),
             ComponentScaleKind::Combine { scales, .. } => scales.get(index)?.get_domain(),
         }
     }
@@ -624,7 +691,7 @@ impl ComponentColorScale {
                         norm.validate_domain(d.as_pair())?;
                     }
                 }
-                *slot = domains;
+                *slot = domains.map(|d| d.map(std::sync::Arc::new));
                 Ok(self)
             }
             ComponentScaleKind::Combine { .. } => Err(Error::Data(
@@ -642,6 +709,7 @@ impl ComponentColorScale {
                 ..
             } => {
                 for (dom, norm) in domains.iter().zip(norms.iter()) {
+                    norm.validate_log_parameters()?;
                     if let Some(d) = dom {
                         norm.validate_domain(d.as_pair())?;
                     }

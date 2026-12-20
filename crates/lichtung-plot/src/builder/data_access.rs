@@ -531,9 +531,20 @@ pub(crate) fn bar_point_layer_data(
 pub(crate) fn authored_layer_data(
     layer: &crate::elements::AuthoredLayer,
     owner: &ElementRef,
+    host: Option<&PlotDescription>,
 ) -> Vec<DataValue> {
     let mut roles = RoleInventory::added(owner, layer.row_count().unwrap_or(0));
     let marker_fallback = layer.single_markers();
+    let sources = host.map_or([None; 2], |host| layer.primary_sources(host));
+    roles.authored_sources = sources;
+    if let (Some(host), Some((x, y, _))) = (host, marker_fallback) {
+        let markers = layer.marker_sources(host, [x, y]);
+        for (i, column) in [&layer.x, &layer.y].into_iter().enumerate() {
+            if column.is_none() {
+                roles.authored_sources[i] = markers[i];
+            }
+        }
+    }
     roles.explicit_rows = layer
         .source_rows
         .clone()
@@ -553,17 +564,16 @@ pub(crate) fn authored_layer_data(
     {
         roles.axis(Role::Y, y);
     }
-    if let Some(x0) = &layer.x0 {
-        roles.axis(Role::X0, x0);
-    }
-    if let Some(y0) = &layer.y0 {
-        roles.axis(Role::Y0, y0);
-    }
-    if let Some(x1) = &layer.x1 {
-        roles.axis(Role::X1, x1);
-    }
-    if let Some(y1) = &layer.y1 {
-        roles.axis(Role::Y1, y1);
+    roles.authored_sources = sources;
+    for (role, column) in [
+        (Role::X0, &layer.x0),
+        (Role::Y0, &layer.y0),
+        (Role::X1, &layer.x1),
+        (Role::Y1, &layer.y1),
+    ] {
+        if let Some(values) = column {
+            roles.axis(role, values);
+        }
     }
     if let Some(h) = &layer.hue {
         roles.category(Role::Hue, h);
@@ -646,6 +656,7 @@ fn category_from_raw_keys(keys: &data::RawKeyValues) -> Result<CategoryValues> {
 }
 
 struct RoleInventory<'a> {
+    authored_sources: [Option<&'a crate::units::Unit>; 2],
     description: Option<&'a PlotDescription>,
     authored_revisions: Option<&'a std::collections::HashMap<DataRole, InstanceId>>,
     owner: &'a ElementRef,
@@ -661,6 +672,7 @@ impl<'a> RoleInventory<'a> {
     fn new(description: &'a PlotDescription, owner: &'a ElementRef) -> Self {
         Self {
             description: Some(description),
+            authored_sources: [None; 2],
             authored_revisions: None,
             owner,
             length: description.row_count(),
@@ -673,6 +685,7 @@ impl<'a> RoleInventory<'a> {
     fn added(owner: &'a ElementRef, length: usize) -> Self {
         Self {
             description: None,
+            authored_sources: [None; 2],
             authored_revisions: None,
             owner,
             length,
@@ -816,6 +829,16 @@ impl<'a> RoleInventory<'a> {
         } else if let Some(unit) = self
             .description
             .and_then(|plot| plot.original_measurement_unit(values))
+            .or_else(|| {
+                match role {
+                    Role::X | Role::X0 | Role::X1 => self.authored_sources[0],
+                    Role::Y | Role::Y0 | Role::Y1 | Role::Lower | Role::Upper => {
+                        self.authored_sources[1]
+                    }
+                    _ => None,
+                }
+                .cloned()
+            })
         {
             values.with_default_unit(&unit)
         } else {
@@ -1084,6 +1107,8 @@ impl<'a> RoleInventory<'a> {
                 }
             }
             PlotInput::Matrix { variables } => {
+                let variables =
+                    variables.with_source_units(|variable| plot.matrix_source(variable));
                 let domain = self.domain(
                     DomainSlot::Observations,
                     self.length,
@@ -1104,7 +1129,7 @@ impl<'a> RoleInventory<'a> {
                 );
                 self.push(
                     Role::Variables,
-                    DataPayload::Variables(variables.clone()),
+                    DataPayload::Variables(variables),
                     None,
                     None,
                     vec![domain],

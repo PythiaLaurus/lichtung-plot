@@ -693,9 +693,12 @@ pub(super) fn try_temporal_axis_scoped(
         return Ok(None);
     }
 
-    // 2D NumPy tables never carry timezone-aware temporal columns; avoid calling
-    // `Source::resolve` (and user `__index__` hooks) before numeric preparation.
-    if let Some(source @ (Source::Polars { .. } | Source::Pandas(_))) = source {
+    // Avoid running user __index__ hooks twice on ordinary numeric arrays.
+    let temporal_source = match source {
+        Some(Source::Numpy { object, .. }) => object.getattr("dtype")?.getattr("kind")?.eq("M")?,
+        _ => true,
+    };
+    if let Some(source) = source.filter(|_| temporal_source) {
         if let Some(selected) = source.resolve(value)? {
             if selected.collection {
                 return Ok(None);
@@ -713,6 +716,12 @@ pub(super) fn try_temporal_axis_scoped(
         }
     }
 
+    if super::arrow::is_vector(value)? {
+        return match super::arrow::temporal_vector(value, role)? {
+            Some(axis) => finish(axis),
+            None => Ok(None),
+        };
+    }
     if super::instance(value, "polars", "Series")? {
         if let Some(axis) = try_polars_temporal_series(value, role)? {
             return finish(axis);
@@ -729,9 +738,7 @@ pub(super) fn try_temporal_axis_scoped(
         let dtype = value.getattr("dtype")?;
         let kind = dtype.getattr("kind")?.extract::<String>()?;
         if kind == "M" {
-            return Err(PyTypeError::new_err(format!(
-                "{role}: NumPy datetime64 lacks timezone information; use DateValues or TimeValues with an explicit timezone"
-            )));
+            return finish(numpy_dates(value, role)?);
         }
         if kind == "m" {
             let py = value.py();
@@ -864,6 +871,59 @@ pub(super) fn try_temporal_axis_scoped(
     Ok(None)
 }
 
+/// A NumPy calendar day or week has no wall clock or timezone. Interpret
+/// the physical integer only in its declared unit, preserving strides and masks.
+fn numpy_dates(value: &Bound<'_, PyAny>, role: &str) -> PyResult<AxisValues> {
+    use lichtung_plot::data::{Date, DateValues};
+    let dtype = value.getattr("dtype")?;
+    let np = PyModule::import(value.py(), "numpy")?;
+    let (unit, step): (String, i128) = np.call_method1("datetime_data", (&dtype,))?.extract()?;
+    let days = match unit.as_str() {
+        "D" => 1,
+        "W" => 7,
+        _ => return Err(PyTypeError::new_err(format!(
+            "{role}: NumPy datetime64[{unit}] is not a day or week date; convert to dates or supply instants with an explicit timezone"
+        ))),
+    };
+    let order: String = dtype.getattr("byteorder")?.extract()?;
+    let view = value.call_method1("view", (format!("{order}i8"),))?;
+    let (Scratch::I64(ints), 1) = array::numpy(&view)? else {
+        return Err(PyTypeError::new_err(format!(
+            "{role}: datetime64 array must be 1D"
+        )));
+    };
+    let values = ints
+        .into_iter()
+        .map(|raw| {
+            raw.filter(|&v| v != i64::MIN)
+                .map(|count| {
+                    let days = i128::from(count)
+                        .checked_mul(step)
+                        .and_then(|n| n.checked_mul(days))
+                        .and_then(|n| i64::try_from(n).ok())
+                        .ok_or_else(|| crate::data_error("NumPy datetime64 day overflow"))?;
+                    Date::from_days_since_epoch(days).map_err(crate::native_error)
+                })
+                .transpose()
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    Ok(AxisValues::Date(
+        DateValues::nullable(role, values).map_err(crate::native_error)?,
+    ))
+}
+
+pub(super) fn numpy_date_column(
+    object: &Bound<'_, PyAny>,
+    index: usize,
+    role: &str,
+) -> PyResult<Option<AxisValues>> {
+    if !object.getattr("dtype")?.getattr("kind")?.eq("M")? {
+        return Ok(None);
+    }
+    let column = object.get_item((pyo3::types::PySlice::full(object.py()), index))?;
+    numpy_dates(&column, role).map(Some)
+}
+
 /// Snapshot one selected table column as its exact temporal axis, retaining
 /// its original selector, field identity and row-slot relation.
 #[allow(
@@ -904,7 +964,12 @@ pub(super) fn temporal_selected_scoped(
                 None
             }
         }
-        Source::Numpy { .. } => None,
+        Source::External(table) => super::arrow::temporal(
+            &table.object,
+            selected.indices[0],
+            &table.names[selected.indices[0]],
+        )?,
+        Source::Numpy { object, .. } => numpy_date_column(object, selected.indices[0], role)?,
     };
     let Some(axis) = extracted else {
         return Ok(None);

@@ -61,6 +61,11 @@ per-observation original keys from the point layer's own source or direct values
 and `get_target()` / `get_split()` readback, checking their own lengths and
 preserving field and source identity.
 
+Use `binding::with_unit` to declare a unit on a selected column, for example
+`Histogram::from_data(&frame, with_unit("period", "s")?)?`. You can also wrap supplied bin edges,
+heights and independent curve columns individually. See [distribution units](#distribution-units)
+for target selection, bin widths and density readback.
+
 Histogram `geometry(lower, upper, height, stat)` accepts supplied bins alone.
 Use `geometry_from_data(source, lower, upper, height, stat)` for source columns.
 Add optional `kde(x, density)` and `rug(x, baseline, top)` with direct variables,

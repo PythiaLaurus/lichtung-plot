@@ -1090,7 +1090,9 @@ impl Layer {
 
     /// Set the visual clipping region for this layer.
     pub fn clip(mut self, clip: crate::coordinates::DataClip) -> Result<Self> {
-        self.authored_mut()?.clip = clip;
+        let layer = self.authored_mut()?;
+        layer.clip = clip;
+        layer.coordinate_refs.clip = [None, None];
         Ok(self)
     }
 
@@ -1151,10 +1153,13 @@ impl Layer {
     pub fn point_size(
         mut self,
         values: crate::NumericValues,
-        scale: crate::scales::SizeScale,
+        mut scale: crate::scales::SizeScale,
     ) -> Result<Self> {
         let layer = self.authored_mut()?;
         check_layer_len(layer.row_count(), values.len(), "point_size")?;
+        if scale.get_domain().is_some() && scale.get_domain_unit().is_none() {
+            scale.domain_unit = values.get_unit().cloned();
+        }
         layer.point_size = Some((values, scale));
         layer.bump_role(crate::data::DataRole::PointSize);
         Ok(self)
@@ -1164,10 +1169,13 @@ impl Layer {
     pub fn line_width(
         mut self,
         values: crate::NumericValues,
-        scale: crate::scales::WidthScale,
+        mut scale: crate::scales::WidthScale,
     ) -> Result<Self> {
         let layer = self.authored_mut()?;
         check_layer_len(layer.row_count(), values.len(), "line_width")?;
+        if scale.get_domain().is_some() && scale.get_domain_unit().is_none() {
+            scale.domain_unit = values.get_unit().cloned();
+        }
         layer.line_width = Some((values, scale));
         layer.bump_role(crate::data::DataRole::LineWidth);
         Ok(self)
@@ -1363,7 +1371,9 @@ impl Layer {
             LayerDeclaration::BarPoints(snapshot) => {
                 crate::builder::data_access::bar_point_layer_data(&snapshot.layer, &owner)
             }
-            LayerDeclaration::Authored(layer) => super::ops::authored_layer_data(layer, &owner),
+            LayerDeclaration::Authored(layer) => {
+                super::ops::authored_layer_data(layer, &owner, None)
+            }
         }
     }
 
