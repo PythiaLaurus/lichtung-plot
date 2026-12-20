@@ -326,8 +326,8 @@ impl MarkTheme {
                         Color::rgb(255, 255, 255),
                         Some(OutlineTheme::new(paint, 1.0)?),
                     )?,
-                    filled(209.0 / 255.0, 0.8)?,
-                    filled(1.0, 0.8)?,
+                    DataFillTheme::new(209.0 / 255.0, None)?,
+                    DataFillTheme::new(1.0, None)?,
                 )?,
                 BandFillRoles::new(
                     DataFillTheme::new(46.0 / 255.0, None)?,

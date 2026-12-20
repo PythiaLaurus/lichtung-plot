@@ -164,13 +164,14 @@ mod tests {
                 .get_font_size();
             assert!(tick > previous);
             previous = tick;
-            assert!(sized
-                .marks()
-                .get_fills()
-                .get_bodies()
-                .get_bar_body()
-                .get_outline()
-                .is_none());
+            let bodies = sized.marks().get_fills().get_bodies();
+            for body in [
+                bodies.get_bar_body(),
+                bodies.get_histogram_bin(),
+                bodies.get_waterfall_bar(),
+            ] {
+                assert!(body.get_outline().is_none());
+            }
         }
         Ok(())
     }

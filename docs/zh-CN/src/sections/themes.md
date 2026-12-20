@@ -64,8 +64,9 @@ Python 用 `with Theme.context(paper): ...`。已有图及其副本保留原来�
 长标题会在可用范围内调整位置，整张 Canvas 的总标题则相对整体内容居中。
 
 局部修改时，Rust 用 `customize()` 与 `build()`，Python 用 `copy_with`。
-例如，普通柱、分组柱、堆叠柱及其图例色块默认省略描边。下面为柱体加一道深色边，
-误差棒、直方图和瀑布图的样式保持不变：
+柱形图、直方图、瀑布图及其图例色块默认省略描边。相邻的直方柱等高时，可为
+`histogram_bin` 设置描边来区分分箱。瀑布图用 `waterfall_bar` 单独设置。
+下面为普通柱、分组柱和堆叠柱加一道深色边，误差棒、直方图和瀑布图保持原样：
 
 ```python
 from lichtung_plot import Color, Theme, bar

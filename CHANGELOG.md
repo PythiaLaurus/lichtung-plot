@@ -86,7 +86,8 @@
 ### Changed
 
 - Publication, Nature, Science and CHI have updated typography and styling.
-  Ordinary, grouped and stacked bars and their keys omit outlines by default.
+  Ordinary, grouped and stacked bars, histogram bins, waterfall bars and their
+  legend keys omit outlines by default.
   Titles and subtitles center on the plot frame when space permits.
 - Legend symbols align with the first line of text. Longer line samples show
   dash patterns. Default point keys are opaque; explicit colors with alpha

@@ -67,9 +67,11 @@ For a series of new plots, use `paper.with_context(|| ...)` in Rust or
 created in that scope. Existing plots and their copies keep their settings.
 
 For individual changes use `customize()` and `build()` in Rust, or `copy_with`
-in Python. For instance, ordinary, grouped and stacked bars and their legend
-keys have no outline by default. To add a dark edge without changing the
-error bars, histogram bins or waterfall bars:
+in Python. Bars, histogram bins, waterfall bars and their legend keys have no
+outline by default. For adjacent bins of the same height, set an outline on
+`histogram_bin` to make the boundary visible. Use `waterfall_bar` for waterfall
+steps. This example adds a dark edge to ordinary, grouped and stacked bars
+without changing error bars or the other two chart types:
 
 ```python
 from lichtung_plot import Color, Theme, bar
