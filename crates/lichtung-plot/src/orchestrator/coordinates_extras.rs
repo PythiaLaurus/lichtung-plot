@@ -1081,12 +1081,7 @@ impl CoordinateExtrasSnapshot {
                 theme,
                 generated_time,
             )?;
-            let measured_stack = generated_time
-                || (opts.visible
-                    && (opts.has_display_ticks()
-                        || (titles::visible(opts.label.as_ref()).is_some()
-                            && !titles::default_literal(opts.label.as_ref()))));
-            if measured_stack {
+            if opts.visible {
                 let primary_extent = match sec.side() {
                     AxisSide::Left => primary.left,
                     AxisSide::Bottom => primary.bottom,
@@ -1094,7 +1089,7 @@ impl CoordinateExtrasSnapshot {
                 };
                 offsets[slot] = offsets[slot].max(primary_extent - SECONDARY_AXIS_STRIDE_PX);
             }
-            let (stride, reserve_from) = emit_secondary_axis(
+            let stride = emit_secondary_axis(
                 source,
                 registered,
                 eff_sec.as_ref(),
@@ -1113,12 +1108,7 @@ impl CoordinateExtrasSnapshot {
                 &mut snap,
             )?;
             offsets[slot] += stride;
-            // Authored display ticks and generated time ticks already have
-            // assigned cells. Clamp only the legacy free-positioned labels.
-            for text in &mut snap.texts[start..reserve_from] {
-                clamp_placed_text(text, safe_root);
-            }
-            reserve(&snap.texts[reserve_from..])?;
+            reserve(&snap.texts[start..])?;
         }
         // 5. Channel guides (host Primary + visible matching Scientific & Authored overlays),
         // offset only by *visible* right axes and wrapped across columns when vertical space is tight.
@@ -2332,7 +2322,7 @@ fn emit_secondary_axis(
     panel_path: &PanelPath,
     spine_color: Color,
     snap: &mut CoordinateExtrasSnapshot,
-) -> std::result::Result<(f64, usize), fit::PlanError> {
+) -> std::result::Result<f64, fit::PlanError> {
     let (x0, x1, y0, y1) = projection.pixel_box();
     let horiz = sec.side().is_horizontal();
     let opts = sec.get_options();
@@ -2499,7 +2489,7 @@ fn emit_secondary_axis(
                 borrowable,
                 frozen: FrozenAxis::hidden(borrowed_mapping, minor_supported, minor_has_format),
             });
-        return Ok((0., snap.texts.len()));
+        return Ok(0.);
     }
 
     let perp_ref = if horiz {
@@ -2650,28 +2640,28 @@ fn emit_secondary_axis(
         .into());
     }
     let first_tick = snap.texts.len();
-    let tick_len = 4.5;
-    let minor_len = 2.8;
     let sec_axis_side = if horiz {
         crate::layout::AxisSide::Bottom
     } else {
         crate::layout::AxisSide::Left
     };
-    let major_direction = theme
-        .axes
-        .get_ticks()
-        .map_or(crate::theme::TickDirection::Outward, |ticks| {
-            ticks.major_direction_for(sec_axis_side)
-        });
-    let minor_direction = theme
-        .axes
-        .get_ticks()
-        .map_or(crate::theme::TickDirection::Outward, |ticks| {
-            ticks.minor_direction_for(sec_axis_side)
-        });
-    let (major_out, major_in) = major_direction.split(tick_len);
-    let (minor_out, minor_in) = minor_direction.split(minor_len);
-    let major_label_out = if tick_opts.minor_ticks.is_enabled() {
+    let ticks = theme.axes.get_ticks();
+    let tick_style = ticks
+        .map(|t| crate::theme::axis::stroke_style(t.get_stroke()))
+        .transpose()?;
+    let (major_out, major_in) = ticks.map_or((0., 0.), |t| {
+        t.major_direction_for(sec_axis_side)
+            .split(f64::from(t.get_length()))
+    });
+    let (minor_out, minor_in) = ticks.map_or((0., 0.), |t| {
+        t.minor_direction_for(sec_axis_side).split(t.minor_length())
+    });
+    let emit_tick = |snap: &mut CoordinateExtrasSnapshot, start, end| {
+        if let Some(style) = &tick_style {
+            snap.unclipped_lines.push((vec![start, end], style.clone()));
+        }
+    };
+    let label_out = if minor_supported {
         major_out.max(minor_out)
     } else {
         major_out
@@ -2683,14 +2673,14 @@ fn emit_secondary_axis(
             (
                 Point2D::new(coord, spine_pos - sign * major_in),
                 Point2D::new(coord, spine_pos + sign * major_out),
-                Point2D::new(coord, spine_pos + sign * (major_label_out + 9.0)),
+                Point2D::new(coord, spine_pos),
                 TextAnchor::Middle,
             )
         } else {
             (
                 Point2D::new(spine_pos - sign * major_in, coord),
                 Point2D::new(spine_pos + sign * major_out, coord),
-                Point2D::new(spine_pos + sign * (major_label_out + 4.0), coord),
+                Point2D::new(spine_pos, coord),
                 if sign > 0.0 {
                     TextAnchor::Start
                 } else {
@@ -2746,7 +2736,7 @@ fn emit_secondary_axis(
         }
         Ok(placed)
     };
-    let measured_ticks = authored.is_some() || generated_time;
+    let has_assigned_cells = authored.is_some();
     let mut major_operands = Vec::new();
     let mut major_source_indices = Vec::new();
     let mut captured_major = Vec::new();
@@ -2792,8 +2782,7 @@ fn emit_secondary_axis(
                 Error::Data(format!("{ctx_name}: exact tick {index} cannot be projected").into())
             })?;
             let (start, end, _, _) = major_tick(coord);
-            snap.unclipped_lines
-                .push((vec![start, end], spine_style.clone()));
+            emit_tick(snap, start, end);
             let scaled = scaled.ok_or_else(|| {
                 Error::Render(
                     "borrowed secondary exact tick missing supplier scaled coordinate".into(),
@@ -2958,8 +2947,7 @@ fn emit_secondary_axis(
         for (index, tick) in generated.ticks.iter().enumerate() {
             if let Some((coord, scaled)) = map_sec_to_pixel(tick.position) {
                 let (start, end, _, _) = major_tick(coord);
-                snap.unclipped_lines
-                    .push((vec![start, end], spine_style.clone()));
+                emit_tick(snap, start, end);
                 let scaled = scaled.ok_or_else(|| {
                     Error::Render(
                         "borrowed secondary temporal tick missing supplier scaled coordinate"
@@ -3072,8 +3060,7 @@ fn emit_secondary_axis(
             continue;
         };
         let (p0, p1, lbl_pt, anchor) = major_tick(coord);
-        snap.unclipped_lines
-            .push((vec![p0, p1], spine_style.clone()));
+        emit_tick(snap, p0, p1);
 
         if let Some(mut placed) = plan_label(
             request,
@@ -3114,6 +3101,11 @@ fn emit_secondary_axis(
         }
     }
 
+    let first_unplaced = if has_assigned_cells {
+        snap.texts.len()
+    } else {
+        first_tick
+    };
     // Optional minor ticks & formatted labels on secondary axis (exact owner = `sec_axis_ref`!).
     let mut minor_numeric = None;
     let mut captured_minor = Vec::new();
@@ -3239,27 +3231,24 @@ fn emit_secondary_axis(
             let Some((coord, scaled)) = map_sec_to_pixel(val) else {
                 continue;
             };
-            let seg = if horiz {
-                vec![
+            let (start, end) = if horiz {
+                (
                     Point2D::new(coord, spine_pos - sign * minor_in),
                     Point2D::new(coord, spine_pos + sign * minor_out),
-                ]
+                )
             } else {
-                vec![
+                (
                     Point2D::new(spine_pos - sign * minor_in, coord),
                     Point2D::new(spine_pos + sign * minor_out, coord),
-                ]
+                )
             };
-            snap.unclipped_lines.push((seg, spine_style.clone()));
+            emit_tick(snap, start, end);
             if !label.is_empty() {
                 let (lbl_pt, anchor) = if horiz {
-                    (
-                        Point2D::new(coord, spine_pos + sign * (minor_out + 8.0)),
-                        TextAnchor::Middle,
-                    )
+                    (Point2D::new(coord, spine_pos), TextAnchor::Middle)
                 } else {
                     (
-                        Point2D::new(spine_pos + sign * (minor_out + 4.0), coord),
+                        Point2D::new(spine_pos, coord),
                         if sign > 0.0 {
                             TextAnchor::Start
                         } else {
@@ -3358,20 +3347,47 @@ fn emit_secondary_axis(
         theme,
         generated_time,
     )?;
-    if !measured_ticks && title.is_none() && explanation.is_none() && minor_explanation.is_none() {
-        return Ok((SECONDARY_AXIS_STRIDE_PX, snap.texts.len()));
+    let tick = &theme.typography.axes.tick_label;
+    let title_role = titles::role(theme, generated_time)?;
+    let lengths = theme
+        .axes
+        .get_spacing()
+        .lengths(tick.get_font_size(), title_role.get_font_size())?;
+    // Automatic and numeric labels start on the spine. Move the whole
+    // row together so the nearest measured edge clears the tick ink.
+    // Authored display cells already use Axis::measure, including offsets.
+    let cap = ticks.map_or(0., |t| f64::from(t.get_stroke().get_width()) / 2.);
+    let ink_edge = (label_out + cap).max(0.5);
+    if first_unplaced < snap.texts.len() {
+        let gap = crate::theme::AxisLengths::hard(if horiz {
+            &lengths.x_tick_label_gap
+        } else {
+            &lengths.y_tick_label_gap
+        })?;
+        let row = &mut snap.texts[first_unplaced..];
+        let mut shift = 0_f64;
+        for text in row.iter() {
+            crate::operation::check()?;
+            let b = crate::layout::text::placement::footprint(text.placement, &text.plan)?;
+            let near = match sec.side() {
+                AxisSide::Top => b.y0 - spine_pos,
+                AxisSide::Bottom => spine_pos - b.y1,
+                AxisSide::Right => b.x0 - spine_pos,
+                AxisSide::Left => spine_pos - b.x1,
+            };
+            shift = shift.max(ink_edge + gap - near);
+        }
+        for text in row {
+            let delta = sign * shift;
+            *text = if horiz {
+                text.shifted(0., delta)
+            } else {
+                text.shifted(delta, 0.)
+            };
+        }
     }
-    let reserve_from = if measured_ticks {
-        first_tick
-    } else {
-        snap.texts.len()
-    };
-    let literal = !measured_ticks
-        && titles::default_literal(title)
-        && explanation.is_none()
-        && minor_explanation.is_none();
     let mut stack = titles::Stack {
-        fixed: literal,
+        fixed: false,
         origin: if horiz {
             Point2D::new(f64::midpoint(x0, x1), spine_pos)
         } else {
@@ -3380,20 +3396,10 @@ fn emit_secondary_axis(
         normal: if horiz { (0., sign) } else { (sign, 0.) },
         rotation: if horiz { 0. } else { sign * 90. },
         span: edge_hi - edge_lo,
-        edge: 0.,
-        minimum_center: if generated_time {
-            0.
-        } else if horiz {
-            34.
-        } else {
-            52.
-        },
+        edge: ink_edge,
+        minimum_center: 0.,
     };
-    if !literal {
-        stack.include_ticks(&snap.texts[first_tick..], None)?;
-    }
-    let title_role = titles::role(theme, generated_time)?;
-    let tick = &theme.typography.axes.tick_label;
+    stack.include_ticks(&snap.texts[first_tick..], None)?;
     for (text, style, role) in [
         (title, &title_role, AxisText::Title),
         (explanation, &title_role, AxisText::Explanation),
@@ -3413,19 +3419,12 @@ fn emit_secondary_axis(
         }
         snap.push_axis_text(Some(&sec_axis_ref), role, text, style, placed)?;
     }
-    if literal {
-        return Ok((SECONDARY_AXIS_STRIDE_PX, snap.texts.len()));
-    }
-    let lengths = theme
-        .axes
-        .get_spacing()
-        .lengths(tick.get_font_size(), title_role.get_font_size())?;
     let gap = crate::theme::AxisLengths::hard(if horiz {
         &lengths.x_title_tick_label_gap
     } else {
         &lengths.y_title_tick_label_gap
     })?;
-    Ok((SECONDARY_AXIS_STRIDE_PX.max(stack.edge + gap), reserve_from))
+    Ok(SECONDARY_AXIS_STRIDE_PX.max(stack.edge + gap))
 }
 
 struct GuideColumnCursor {

@@ -413,9 +413,7 @@ fn primary_and_secondary_ticks_follow_their_axis_and_keep_labels_outside() {
             .unwrap()
             .minor_ticks(MinorTicks::positions([2.5]).unwrap());
         SecondaryAxis::independent(side)
-            .limits(0., 10.)
-            .unwrap()
-            .options(opts)
+            .options(opts.limits(0., 10.).unwrap())
             .unwrap()
     };
     let make_plot = |theme: lichtung_plot::Theme| {
@@ -446,6 +444,87 @@ fn primary_and_secondary_ticks_follow_their_axis_and_keep_labels_outside() {
     assert!(mix_panel.height > out_panel.height && mix_panel.width > out_panel.width);
 
     check_tick_segments(&mixed_svg, mix_panel);
+    check_large_secondary_labels();
+
+    let base = lichtung_plot::Theme::publication();
+    let hidden = base
+        .customize()
+        .axes(base.axes().clone().ticks(None).unwrap())
+        .build()
+        .unwrap();
+    let no_ticks = rendered_axes(&make_plot(hidden));
+    let labels = super::parse_text_elements(&no_ticks);
+    for label in ["T5", "R5"] {
+        assert!(labels.iter().any(|t| t.content == label));
+    }
+    // The two secondary spines remain. No short or zero-length polylines
+    // should be emitted in place of suppressed marks.
+    let doc = roxmltree::Document::parse(&no_ticks).unwrap();
+    for line in doc.descendants().filter(|n| {
+        n.has_tag_name("polyline") && !n.ancestors().any(|a| a.has_attribute("clip-path"))
+    }) {
+        let coords = line
+            .attribute("points")
+            .unwrap()
+            .split_whitespace()
+            .map(|p| {
+                let (x, y) = p.split_once(',').unwrap();
+                (x.parse::<f64>().unwrap(), y.parse::<f64>().unwrap())
+            })
+            .collect::<Vec<_>>();
+        if let [(x, y), (u, v)] = coords.as_slice() {
+            assert!((x - u).hypot(y - v) > 6.);
+        }
+    }
+}
+
+fn check_large_secondary_labels() {
+    use lichtung_plot::coordinates::{
+        AxisOptions, AxisRef, AxisSide, AxisTick, MajorTicks, SecondaryAxis,
+    };
+    use lichtung_plot::layout::{PanelPath, RectRef};
+    use lichtung_plot::{theme::ReadingContext, TextTarget, Theme};
+    let theme = Theme::publication()
+        .for_reading(ReadingContext::Poster)
+        .unwrap();
+    let length = f64::from(theme.axes().get_ticks().unwrap().get_length());
+    let axis = SecondaryAxis::independent(AxisSide::Top)
+        .options(
+            AxisOptions::new()
+                .limits(0., 10.)
+                .unwrap()
+                .major(MajorTicks::exact(vec![AxisTick::new(5., "gyp")]))
+                .unwrap(),
+        )
+        .unwrap()
+        .label("Example");
+    let output = Plot::scatter(
+        NumericValues::new("x", [1., 2.]),
+        NumericValues::new("y", [1., 2.]),
+    )
+    .theme(theme)
+    .secondary_axis(axis)
+    .unwrap()
+    .size(1600, 1000)
+    .render()
+    .unwrap();
+    let panel = output
+        .layout_report()
+        .unwrap()
+        .rect(&RectRef::plot_area(PanelPath::root()))
+        .unwrap();
+    let ink = |target| {
+        output
+            .text_metrics(target)
+            .unwrap()
+            .page_text_ink_bounds()
+            .unwrap()
+    };
+    let top = AxisRef::secondary(AxisSide::Top, 0);
+    let label = ink(TextTarget::tick_label(top.clone(), 0));
+    let title = ink(TextTarget::axis_title(top));
+    assert!(title.top() + title.height() < label.top());
+    assert!(label.top() + label.height() < panel.top() - length);
 }
 
 fn check_tick_segments(mixed_svg: &str, panel: super::support::SvgRect) {
@@ -485,10 +564,10 @@ fn check_tick_segments(mixed_svg: &str, panel: super::support::SvgRect) {
     check(true, x(0.25), bottom, 1., [-1.8, 1.8]);
     check(false, y(0.5), panel.x, -1., [-3., 3.]);
     check(false, y(0.25), panel.x, -1., [-3.6, 0.]);
-    check(true, x(0.5), panel.y, -1., [-4.5, 0.]);
-    check(true, x(0.25), panel.y, -1., [-1.4, 1.4]);
-    check(false, y(0.5), right, 1., [-2.25, 2.25]);
-    check(false, y(0.25), right, 1., [-2.8, 0.]);
+    check(true, x(0.5), panel.y, -1., [-6., 0.]);
+    check(true, x(0.25), panel.y, -1., [-1.8, 1.8]);
+    check(false, y(0.5), right, 1., [-3., 3.]);
+    check(false, y(0.25), right, 1., [-3.6, 0.]);
     let texts = super::parse_text_elements(mixed_svg);
     assert!(texts.iter().any(|t| t.content == "T5" && t.y < panel.y));
     assert!(texts.iter().any(|t| t.content == "R5" && t.x > right));

@@ -436,7 +436,11 @@ length, and four independent axis/kind directions (`TickDirection`: `Outward`
 default, `Inward`, or `Both`): `x_major_direction`, `x_minor_direction`,
 `y_major_direction`, and `y_minor_direction`. On standard primary and secondary
 X/Y axes (including top/bottom horizontal and left/right vertical axes and axis
-panels), `Outward` extends away from the data area toward the labels, `Inward`
+panels), ticks share the configured stroke and length. Minor ticks use 60%
+of the major length, with a minimum of 2 CSS px. Removing ticks leaves
+secondary spines and requested labels in place. Secondary labels clear the
+outward tick ink, and titles clear the measured label row using the axis
+spacing for that orientation. `Outward` extends away from the data area toward the labels, `Inward`
 extends into the data area, and `Both` splits the total tick length evenly
 across the spine centerline. Reserved outward space accounts only for the
 actual outward protrusion of present ticks on that axis (zero extra tick space
