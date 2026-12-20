@@ -95,6 +95,30 @@ specify a common target or request automatic selection. A bare column
 needs a source declaration. A title such as “Distance (cm)” supplies no
 measurement information.
 
+#### Marking a measured position
+
+The guide and the marker below both refer to the 12 mm reading at 1 s.
+The point is specified in milliseconds and centimetres. You can change
+the display unit after adding it. The marker radius stays in CSS pixels.
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.units import Quantity
+
+trace = lp.line(x=[0., 1., 2.], y=[3., 12., 18.]).x_unit("s").y_unit("mm")
+reading = Quantity(12., "mm")
+trace.guide_horizontal(reading)
+trace.add(lp.Element.point(x=Quantity(1000., "ms"), y=Quantity(1.2, "cm")).point_radius(5.))
+trace.y_target_unit("cm")
+frame = trace.render_for_picking()
+assert frame.project(1., reading) == frame.project(1., 1.2)
+frame.output.save_with("reading.svg", "svg")
+```
+
+A bare number in `frame.project` uses the displayed coordinates of that
+frame. A `Quantity` keeps its own unit. The frozen projection still maps
+12 mm to the same point if you edit `trace` later.
+
 <a id="distribution-units"></a>
 #### Reading a distribution after changing units
 

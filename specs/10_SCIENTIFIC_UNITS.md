@@ -238,6 +238,26 @@ of density variable must preserve mass. Formatting and layout consume the
 resolved values. Frozen output keeps its effective units and projections
 even when a later operation makes a different selection.
 
+### Author coordinates and frozen projections
+
+Resolve each data component of a guide, mark, clip or text anchor in the
+coordinate system it uses. A data rectangle has an origin and directed
+spans. Under an affine map convert each span as a difference. Under a
+nonlinear map convert both endpoints and restore their order. A constant
+data-space direction or a regular pixel grid requires a map that preserves
+that geometry. Device lengths, panel fractions and post-projection offsets
+retain their own meaning. An explicit physical position on a device-only
+component is an error.
+
+A numeric `DataCoordinate` stores its magnitude and optional unit together.
+Use the same representation in data positions, mixed text positions, picking
+and projected placements. In a frozen panel a bare inline position uses the
+selected axis's effective unit. A bound observation needs its own source
+or the supplier's explicit source default. Retain the donor's statistical
+coordinate when replacing its display policy. Only the receiving axis can
+authorize a new cross-dimensional conversion. Preparing a placement leaves
+the donor, the panel's domains and the frozen ink unchanged.
+
 ### Regional density estimates
 
 Matrix stores source and target units by original variable key. A physical

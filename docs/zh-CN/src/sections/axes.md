@@ -86,6 +86,28 @@ plot.save_with("automatic.svg", "svg")
 把不同单位的列画在同一条轴上时，应选定共同目标或启用自动选择。没有单位的列需要
 声明来源单位。即使轴标题写着“位移（cm）”，程序也不会用它解释数据。
 
+#### 标出一次测量的位置
+
+下面的参考线和标记都指向第 1 秒的 12 mm 读数。标记的位置用毫秒和厘米给出，
+添加后仍可切换显示单位。标记半径始终以 CSS 像素计。
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.units import Quantity
+
+trace = lp.line(x=[0., 1., 2.], y=[3., 12., 18.]).x_unit("s").y_unit("mm")
+reading = Quantity(12., "mm")
+trace.guide_horizontal(reading)
+trace.add(lp.Element.point(x=Quantity(1000., "ms"), y=Quantity(1.2, "cm")).point_radius(5.))
+trace.y_target_unit("cm")
+frame = trace.render_for_picking()
+assert frame.project(1., reading) == frame.project(1., 1.2)
+frame.output.save_with("reading.svg", "svg")
+```
+
+传给 `frame.project` 的裸数使用该帧的显示坐标，`Quantity` 则自带单位。
+即使之后修改 `trace`，这张冻结图也会把 12 mm 映射到原来的位置。
+
 <a id="distribution-units"></a>
 #### 换单位后怎样读分布
 
