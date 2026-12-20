@@ -179,6 +179,26 @@ def test_recipe_tuple_key_vectors_do_not_become_rectangles():
     assert list(rebuilt.data(DataRole.Y).numeric()) == [1., 3., 2., 4.]
 
 
+@pytest.mark.parametrize("schema", [None, {"A": "bool", "B": "bool"}])
+def test_csv_boolean_role_accepts_mixed_case_and_preserves_missing(tmp_path, schema):
+    import numpy as np
+    import lichtung_plot as lp
+    from lichtung_plot.data import DataRole
+
+    grid = np.array([[1., 2.], [3., 4.]])
+    plot = lp.heatmap(grid=grid).highlight_cells([[True, False], [False, True]])
+    recipe = plot.get_recipe()
+    path = tmp_path / "flags.csv"
+    recipe.set_binding_source("highlight_cells", path, schema=schema, null_values={"A": ["NA"]})
+    path.write_text("A,B\n tRuE ,FaLsE\nNA, \n", encoding="utf-8")
+    built = recipe.build({"fill": grid})
+    assert list(built.data(DataRole.HIGHLIGHT_CELLS).boolean()) == [True, False, None, None]
+
+    path.write_text("A,B\ntrue,1\nfalse,0\n", encoding="utf-8")
+    with pytest.raises(DataError, match="declared type|invalid Boolean token"):
+        recipe.build({"fill": grid})
+
+
 def test_rectangular_heatmap_recipe_preserves_grid_axes_and_cell_domains():
     import math
     import numpy as np

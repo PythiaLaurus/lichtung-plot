@@ -1403,9 +1403,11 @@ The six local readers are ordinary internal core dependencies. CSV and TSV
 retain original text tokens, with the declared delimiter, encoding, header,
 schema and missing-token policy. Each actual consuming role interprets the
 tokens independently, respecting declared binary32 precision for numeric
-interpretation. JSON uses explicit members and logical vector/rectangle
-shape; repeated object members are rejected. Integer tokens retain exact
-record identities, including integer zero written with a negative sign,
+interpretation. Boolean schema checks, typed keys and Boolean roles accept
+trimmed `true` and `false` in any ASCII letter case. Empty tokens remain
+missing for Boolean consumption. JSON uses explicit members and logical
+vector/rectangle shape; repeated object members are rejected. Integer tokens
+retain exact record identities, including integer zero written with a negative sign,
 while numeric consumption retains that sign. NPY and NPZ preserve the admitted
 array rank, dtype, logical coordinate order and declared byte order; NPZ
 members remain independently shaped and are selected by their real member

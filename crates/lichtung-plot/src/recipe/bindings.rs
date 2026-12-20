@@ -245,6 +245,16 @@ pub enum BindingColumnType {
     Keys,
 }
 
+fn boolean_token(token: &str) -> Option<bool> {
+    if token.eq_ignore_ascii_case("true") {
+        Some(true)
+    } else if token.eq_ignore_ascii_case("false") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum TextType {
     String,
@@ -286,9 +296,7 @@ impl TextType {
         }
         match self {
             Self::String => true,
-            Self::Boolean => {
-                token.eq_ignore_ascii_case("true") || token.eq_ignore_ascii_case("false")
-            }
+            Self::Boolean => boolean_token(token).is_some(),
             Self::F32 => token.parse::<f32>().is_ok(),
             Self::F64 => token.parse::<f64>().is_ok(),
             Self::Signed(bits) => token.parse::<i128>().is_ok_and(|value| {
@@ -314,7 +322,7 @@ impl TextType {
         }
         let key = match self {
             Self::String => unreachable!("handled string tokens"),
-            Self::Boolean => RawKey::Boolean(token.eq_ignore_ascii_case("true")),
+            Self::Boolean => RawKey::Boolean(boolean_token(token).expect("validated Boolean")),
             Self::F32 => RawKey::Float(f64::from(token.parse::<f32>().expect("validated f32"))),
             Self::F64 => RawKey::Float(token.parse::<f64>().expect("validated f64")),
             Self::Signed(_) | Self::Unsigned(_) => {
@@ -1988,14 +1996,14 @@ impl Column {
                 Some(RawKey::Boolean(value)) => Ok(Some(*value)),
                 _ => Err(invalid("Boolean role requires Boolean values")),
             }))?,
-            Self::Text { values, .. } => {
-                collect_source(values.iter().map(|value| match value.map(str::trim) {
+            Self::Text { values, .. } => collect_source(values.iter().map(|value| {
+                match value.map(str::trim) {
                     None | Some("") => Ok(None),
-                    Some("true" | "True" | "TRUE") => Ok(Some(true)),
-                    Some("false" | "False" | "FALSE") => Ok(Some(false)),
-                    Some(value) => Err(invalid(format!("invalid Boolean token {value:?}"))),
-                }))?
-            }
+                    Some(value) => boolean_token(value)
+                        .map(Some)
+                        .ok_or_else(|| invalid(format!("invalid Boolean token {value:?}"))),
+                }
+            }))?,
             _ => return Err(invalid("Boolean role requires actual Boolean values")),
         };
         Ok(BooleanValues::nullable(name, values))
