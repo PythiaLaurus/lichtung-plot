@@ -268,8 +268,9 @@ subsets keep a common mapping for a shared legend.
 
 The example compares per-observation and per-series opacity. The legend shows
 up to five representative values for a continuous mapping. Ordinary series
-keys stay legible while the opacity examples display the mapping. A fixed
-coefficient alone adds no legend section.
+keys stay legible while the opacity examples display the mapping. An empty
+square marks the location of a fully transparent sample. Its outline appears
+only in the legend. A fixed coefficient alone adds no legend section.
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/08_data_alpha.rs:example}}
@@ -282,12 +283,15 @@ variable, readers can look up each combination or decode the two features
 separately. With five groups and four colors, `LegendComposition::Combined`
 can show 20 entries. `Separate` needs only five shape keys and four color
 keys. For sparse data the combined legend may be shorter: it lists just the
-combinations present. Mappings of the same variable stay together.
+combinations present. In the separate legend, each color uses the same circle:
+the color can occur with any group shape. Mappings of the same variable stay together.
 
 Symbols align with the center of the first line of each label. Line samples
 are about two em long by default so you can compare dash patterns.
-`LegendSpacing.section_gap` separates sections by 1.5 label em by default;
-`title_gap` sets the space below each heading. Ordinary point keys default
+Headings center over their own sections by default. `LegendSpacing.section_gap`
+separates sections by 1.5 label em, including adjacent size and color scales
+in one column. `title_gap` sets the space below each heading. For horizontal
+entries, `key_label_gap` defaults to 0.4 em and the column gap to 1.6 em. Ordinary point keys default
 to opaque. Explicit alpha values and opacity mappings remain visible.
 
 Use `Shared` to give panels a common legend. The Canvas determines its layout

@@ -204,7 +204,17 @@ fn channel_blocks<'a>(registered: &'a PlotRegistration<'_>) -> Vec<(f64, Option<
     }
     blocks
 }
-fn channel_guide_column_count(heights: &[(f64, Option<&crate::Text>)], panel_height: f64) -> usize {
+fn section_gap(theme: &ResolvedTheme) -> Result<f64> {
+    theme
+        .legend
+        .section_gap_pixels(theme.typography.guides.legend_label.get_font_size())
+}
+
+fn channel_guide_column_count(
+    heights: &[(f64, Option<&crate::Text>)],
+    panel_height: f64,
+    gap: f64,
+) -> usize {
     if heights.is_empty() {
         return 0;
     }
@@ -215,11 +225,12 @@ fn channel_guide_column_count(heights: &[(f64, Option<&crate::Text>)], panel_hei
     let mut cols = 1_usize;
     let mut used = 0.0_f64;
     for &(h, _) in heights {
-        if used > 0.0 && used + h > avail {
+        let advance = if used > 0.0 { gap + h } else { h };
+        if used > 0.0 && used + advance > avail {
             cols += 1;
             used = h;
         } else {
-            used += h;
+            used += advance;
         }
     }
     cols
@@ -507,16 +518,16 @@ pub(crate) fn collect_channel_guide_census_texts(
 }
 
 /// Apply secondary-axis / channel-guide insets while ensuring the remaining panel box stays positive.
-#[must_use]
 pub(crate) fn inset_panel_box_for_panel(
     panel: (f64, f64, f64, f64),
     registered: &PlotRegistration<'_>,
-) -> (f64, f64, f64, f64) {
+) -> Result<(f64, f64, f64, f64)> {
     let heights = channel_blocks(registered);
     let (dl, mut dr, db, dt) = extra_gutters_for_panel(registered, !heights.is_empty());
     if heights.len() > 1 {
         let avail_h = (panel.3 - panel.2 - db - dt).max(1.0);
-        let cols = channel_guide_column_count(&heights, avail_h);
+        let cols =
+            channel_guide_column_count(&heights, avail_h, section_gap(&registered.appearance)?);
         if cols > 1 {
             #[expect(clippy::cast_precision_loss, reason = "small guide column count")]
             let extra_cols = (cols - 1) as f64;
@@ -524,7 +535,7 @@ pub(crate) fn inset_panel_box_for_panel(
         }
     }
     if dl == 0.0 && dr == 0.0 && db == 0.0 && dt == 0.0 {
-        return panel;
+        return Ok(panel);
     }
     let (x0, x1, y0, y1) = panel;
     let w = x1 - x0;
@@ -543,7 +554,7 @@ pub(crate) fn inset_panel_box_for_panel(
     let nx1 = (x1 - dr * scale_x).max(nx0 + 10.0);
     let ny0 = y0 + db * scale_y;
     let ny1 = (y1 - dt * scale_y).max(ny0 + 10.0);
-    (nx0, nx1, ny0, ny1)
+    Ok((nx0, nx1, ny0, ny1))
 }
 
 /// Build a top-down clip path (`FillRule::EvenOdd`) representing the projected
@@ -3439,6 +3450,7 @@ struct GuideColumnCursor {
     col_width: f64,
     cursor_y: f64,
     placed_in_col: bool,
+    section_gap: f64,
     root_width: f64,
     root_height: f64,
     first_unmeasured: usize,
@@ -3452,6 +3464,7 @@ impl GuideColumnCursor {
         panel_y1: f64,
         root_box: PixelRect,
         first_unmeasured: usize,
+        section_gap: f64,
     ) -> Self {
         Self {
             origin_x,
@@ -3460,6 +3473,7 @@ impl GuideColumnCursor {
             col_width: CHANNEL_GUIDE_WIDTH_PX,
             cursor_y: panel_y1 - 8.0,
             placed_in_col: false,
+            section_gap,
             root_width: root_box.width(),
             root_height: root_box.height(),
             first_unmeasured,
@@ -3498,10 +3512,12 @@ impl GuideColumnCursor {
         }
         self.measure_pending(snap)?;
         self.lowest = self.lowest.min(self.cursor_y);
-        if self.placed_in_col && self.cursor_y - height < self.panel_y0 + 2.0 {
+        if self.placed_in_col && self.cursor_y - self.section_gap - height < self.panel_y0 + 2.0 {
             self.origin_x += self.col_width;
             self.col_width = CHANNEL_GUIDE_WIDTH_PX;
             self.cursor_y = self.panel_y1 - 8.0;
+        } else if self.placed_in_col {
+            self.cursor_y -= self.section_gap;
         }
         self.placed_in_col = true;
         Ok(self.origin_x)
@@ -3579,7 +3595,14 @@ fn emit_channel_guides(
     let root_height = root_box.height();
     let (_x0, x1, y0, y1) = projection.pixel_box();
     let origin_x = x1 + right_secondary_width + CHANNEL_GUIDE_INSET;
-    let mut layout_cursor = GuideColumnCursor::new(origin_x, y0, y1, root_box, snap.texts.len());
+    let mut layout_cursor = GuideColumnCursor::new(
+        origin_x,
+        y0,
+        y1,
+        root_box,
+        snap.texts.len(),
+        section_gap(theme)?,
+    );
     let mut seen_full: Vec<EmittedFullGuide> = Vec::new();
 
     if host.payload.primary_present
@@ -4274,7 +4297,7 @@ fn emit_size_guide_block(
         if let Some(placed) = label {
             snap.push_guide_text(
                 numbers.guide.number(index),
-                placed.shifted(base_x + max_r * 2.0 + 0.45 * key.em, cy),
+                placed.shifted(base_x + key.label_x, cy),
             )?;
         }
     }
@@ -4325,7 +4348,7 @@ fn emit_width_guide_block(
         if let Some(placed) = label {
             snap.push_guide_text(
                 numbers.guide.number(index),
-                placed.shifted(base_x + 2.45 * key.em, cy),
+                placed.shifted(base_x + key.label_x, cy),
             )?;
         }
     }
@@ -4440,7 +4463,7 @@ fn emit_numeric_colorbar_block(
         if let Some(placed) = label {
             snap.push_guide_text(
                 numbers.guide.number(index),
-                placed.shifted(base_x + bar_w + 0.4 * key.em, *cursor_y - offset),
+                placed.shifted(base_x + key.label_x, *cursor_y - offset),
             )?;
         }
     }
@@ -4520,7 +4543,7 @@ fn emit_categorical_color_block(
     let em = label_style(theme, 0.8)?.get_font_size();
     let swatch = 0.7 * em;
     let gap = 0.3 * em;
-    let row = |label: &str, scale, symbol: f64| -> std::result::Result<_, fit::PlanError> {
+    let row = |label: &str, scale, symbol: f64, anchor| -> std::result::Result<_, fit::PlanError> {
         let placed = plan_label(
             request,
             theme,
@@ -4528,13 +4551,13 @@ fn emit_categorical_color_block(
             label,
             scale,
             Point2D::new(0., 0.),
-            TextAnchor::Start,
+            anchor,
             0.,
         )?;
         let height = channel_titles::label_height(placed.as_ref())?.max(symbol);
         Ok((placed, height))
     };
-    let (title, title_height) = row(title_text, 0.85, 0.)?;
+    let (title, title_height) = row(title_text, 0.85, 0., TextAnchor::Middle)?;
     let mut height = if title.is_some() {
         title_height + gap
     } else {
@@ -4543,17 +4566,22 @@ fn emit_categorical_color_block(
     let mut rows = Vec::new();
     crate::data::source::reserve_source(&mut rows, resolved_cat_labels.len())?;
     for label in &resolved_cat_labels {
-        let (placed, h) = row(label, 0.8, swatch)?;
+        let (placed, h) = row(label, 0.8, swatch, TextAnchor::Start)?;
         rows.push((height + 0.5 * h, placed));
         height += h + gap;
     }
     height += 0.5 * em;
-    let base_x = layout_cursor.reserve(height, snap, scope)?;
+    let mut base_x = layout_cursor.reserve(height, snap, scope)?;
     let cursor_y = layout_cursor.cursor_y;
+    let label_x = swatch + 0.4 * em;
     if let Some(placed) = title {
+        let body = channel_titles::row_width(&rows, label_x)?;
+        let width = body.max(placed.plan.occupied_size().0);
+        let middle = base_x + width / 2.;
+        base_x += (width - body) / 2.;
         snap.push_guide_text(
             guide.title(),
-            placed.shifted(base_x, cursor_y - 0.5 * title_height),
+            placed.shifted(middle, cursor_y - 0.5 * title_height),
         )?;
     }
     for (idx, ((_, key, _), (offset, placed))) in order.iter().zip(rows).enumerate() {
@@ -4589,7 +4617,7 @@ fn emit_categorical_color_block(
                     guide,
                     GuideText::Label(crate::guides::GuideTextRole::Entry, idx),
                 ),
-                placed.shifted(base_x + swatch + 0.4 * em, cy),
+                placed.shifted(base_x + label_x, cy),
             )?;
         }
     }
@@ -4683,9 +4711,7 @@ fn emit_component_color_block(
                 0.74
             },
         )?;
-        if bivariate {
-            span = span.max(title_width);
-        }
+        span = span.max(title_width);
     }
     if let Some(mode) = scale.get_combination() {
         if bivariate {
@@ -4720,8 +4746,8 @@ fn emit_component_color_block(
             scope,
             &comp_title(1),
             0.78,
-            Point2D::new(kx0, ky0 + key_size + row),
-            TextAnchor::Start,
+            Point2D::new(kx0 + key_size / 2., ky0 + key_size + row),
+            TextAnchor::Middle,
             0.0,
         )? {
             snap.push_guide_text(numbers[1].guide.title(), placed)?;
@@ -4915,8 +4941,8 @@ fn emit_component_color_block(
                 scope,
                 &comp_title(k),
                 0.74,
-                Point2D::new(base_x, cy),
-                TextAnchor::Start,
+                Point2D::new(base_x + bar_w / 2., cy),
+                TextAnchor::Middle,
                 0.0,
             )? {
                 snap.push_guide_text(member.guide.title(), placed)?;

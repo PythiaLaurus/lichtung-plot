@@ -290,6 +290,23 @@ struct ColorSection {
 }
 
 impl MeasuredSection {
+    fn horizontal_offsets(
+        &self,
+        width: &ExactLength,
+        body: &ExactLength,
+    ) -> Result<(i64, i64), Error> {
+        let Some(block) = &self.title else {
+            return Ok((0, 0));
+        };
+        let extent = hard(width)?;
+        let shift = |width| match block.plan().style.alignment {
+            crate::layout::PhysicalTextAlignment::Start => 0,
+            crate::layout::PhysicalTextAlignment::Center => (extent - width) / 2,
+            crate::layout::PhysicalTextAlignment::End => extent - width,
+        };
+        Ok((shift(hard(&self.title_width)?), shift(hard(body)?)))
+    }
+
     fn place_explanation(
         &mut self,
         top: &ExactLength,
@@ -614,7 +631,7 @@ fn measure_title(
         text,
         appearance,
         pixels(width),
-        text.resolved_alignment(crate::text::TextAlignment::Start)
+        text.resolved_alignment(crate::text::TextAlignment::Center)
             .into(),
         "legend section title",
         &scope.child(AddressRole::LegendTitle, 0)?,
@@ -945,13 +962,14 @@ fn stack_sections(
         let section_width = if explanation.is_some() {
             length(assignment.inner_width)?
         } else if section.title_width.compare(&flow.width) == Ordering::Greater {
-            section.title_width
+            section.title_width.clone()
         } else {
-            flow.width
+            flow.width.clone()
         };
+        let (title_x, body_x) = section.horizontal_offsets(&section_width, &flow.width)?;
         let region = crate::layout::PixelRect::new(
-            0.0,
-            pixels(hard(&section_width)?),
+            -pixels(body_x),
+            pixels(hard(&section_width)? - body_x),
             -pixels(hard(&top.add_length(&occupied))?),
             -pixels(hard(&top)?),
         );
@@ -960,6 +978,8 @@ fn stack_sections(
             width = section_width.clone();
         }
         sections.push(SectionLayout {
+            title_x,
+            body_x,
             title: section.title,
             title_baseline: top
                 .add_length(&length(section.title_ascent)?)

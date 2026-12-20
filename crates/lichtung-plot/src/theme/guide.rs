@@ -246,12 +246,12 @@ impl LegendTheme {
         let spacing = LegendSpacing::new(
             Insets::all(Length::Em(RelativeSpacing::from_pixels(8.8, 11)?)),
             RelativeSpacing::ratio(1, 1)?,
-            RelativeSpacing::from_pixels(8.8, 11)?,
+            RelativeSpacing::ratio(2, 5)?,
             RelativeSpacing::from_pixels(8.8, 11)?,
             RelativeSpacing::from_pixels(17.6, 11)?,
             GridGap::zero()
                 .row(Length::Em(RelativeSpacing::from_pixels(3.3, 11)?))
-                .column(Length::Em(RelativeSpacing::from_pixels(13.2, 11)?)),
+                .column(Length::Em(RelativeSpacing::ratio(8, 5)?)),
             RelativeSpacing::from_pixels(7.8, 12)?,
             RelativeSpacing::new(0.2)?,
             Insets::all(Length::short_side(0.04)?),
@@ -355,6 +355,12 @@ impl LegendTheme {
     pub(crate) fn outside_gap_pixels(&self, label_size: f64) -> Result<f64> {
         self.get_spacing()
             .get_outside_gap()
+            .product(LocalMetric::css_pixels(label_size)?)
+            .pixels_rounded(SpatialRounding::NearestEven)
+    }
+    pub(crate) fn section_gap_pixels(&self, label_size: f64) -> Result<f64> {
+        self.get_spacing()
+            .get_section_gap()
             .product(LocalMetric::css_pixels(label_size)?)
             .pixels_rounded(SpatialRounding::NearestEven)
     }

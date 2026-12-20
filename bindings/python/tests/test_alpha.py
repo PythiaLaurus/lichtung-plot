@@ -37,6 +37,24 @@ def test_alpha_mapping_preserves_raw_keys_and_dispatches_continuous_forms():
     AlphaMapping.continuous((0, 1), lambda value: calls.append(value) or value)
     assert calls
 
+    # A zero-opacity sample keeps the mapped fill. Only its legend slot
+    # receives a visible, unfilled frame.
+    plot = lp.scatter(x=[0., 1., 2.], y=[1., 3., 2.]).point_alpha(
+        [0., .5, 1.], continuous=((0., 1.), lambda value: value),
+    ).legend("visible", position="outside_bottom_left").size(780, 420)
+    root = ET.fromstring(plot.encode("svg"))
+    zero = [n for n in root.iter(f"{SVG}circle") if float(n.get("fill-opacity", 1)) == 0]
+    assert len(zero) == 2
+    frame, = [
+        n for n in root.iter(f"{SVG}polygon")
+        if float(n.get("fill-opacity", 1)) == 0 and float(n.get("stroke-width", 0)) > 0
+    ]
+    assert float(frame.get("stroke-opacity", 1)) > 0
+    sample = max(zero, key=lambda n: float(n.get("cy")))
+    corners = [tuple(map(float, pair.split(","))) for pair in frame.get("points").split()]
+    for name, coords in zip(("cx", "cy"), zip(*corners)):
+        assert min(coords) < float(sample.get(name)) < max(coords)
+
 
 def test_alpha_mapping_continuous_mapper_lifetime_and_original_exception():
     import gc

@@ -407,7 +407,7 @@ pub(crate) fn projection_for_panel(
     let inset_box = crate::orchestrator::coordinates_extras::inset_panel_box_for_panel(
         panel.as_tuple(),
         registered,
-    );
+    )?;
     Projection::new(ranges[0], ranges[1], inset_box)
         .with_categories(categories)
         .with_axis_transforms(

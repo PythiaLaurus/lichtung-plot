@@ -14,7 +14,7 @@ from lichtung_plot.layout import PanelPath
 from lichtung_plot.scales import (
     AlphaMapping, ColorDomain, ContinuousColorScale, Normalization, ScaleChannel,
 )
-from lichtung_plot.text import TextTarget
+from lichtung_plot.text import TextLayout, TextTarget
 
 
 def test_symbol_none_inherits_color_but_disables_an_outline():
@@ -50,6 +50,20 @@ def test_legend_entries_capture_order_and_freeze_at_the_named_anchor():
     point, = root.findall(".//{*}circle")
     assert point.get("fill-opacity", "1") == "1"
     assert any(key.get("fill-opacity") == "0.375" for key in root.findall(".//{*}polygon"))
+
+    def title_center(alignment):
+        title = Text("Sample", layout=TextLayout(alignment=alignment))
+        group = LegendGroup.entries([LegendEntry("Treatment", LegendSymbol.point()),
+                                     LegendEntry("Control", blue)], title=title)
+        page = Canvas.grid(1, 1).panel(0, 0, group).render()
+        metrics = page.text_metrics(TextTarget.guide_title(0), panel=PanelPath.root().panel(0, 0))
+        bounds = metrics.page_logical_bounds
+        return bounds.left + bounds.width / 2
+
+    default = out.text_metrics(TextTarget.guide_title(0), panel=anchor).page_logical_bounds
+    left, right = title_center("start"), title_center("end")
+    assert right > left
+    assert default.left + default.width / 2 == pytest.approx((left + right) / 2, abs=.002)
 
 
 def test_colorbar_retains_scale_and_format_callbacks_per_placement():

@@ -157,6 +157,62 @@ fn channel() -> NumericValues {
     NumericValues::new("$raw_1$", [1., 2., 3., 4.])
 }
 
+fn check_channel_spacing() -> Result<()> {
+    use lichtung_plot::{
+        layout::RelativeSpacing,
+        scales::{ColorChannel, SizeScale},
+        theme::ReadingContext,
+        Theme,
+    };
+    let plot = scatter()
+        .point_size(channel(), SizeScale::area(2., 5.)?)
+        .point_color(ColorChannel::numeric(NumericValues::new(
+            "Power",
+            [1., 2., 3., 4.],
+        )))
+        .size(1800, 1400);
+    for context in [
+        ReadingContext::Paper,
+        ReadingContext::Screen,
+        ReadingContext::Presentation,
+        ReadingContext::Poster,
+    ] {
+        let theme = Theme::publication().for_reading(context)?;
+        let em = theme
+            .typography()
+            .get_guides()
+            .get_legend_label()
+            .get_font_size();
+        let positions = |theme: Theme| -> Result<_> {
+            let out = plot.clone().theme(theme).render()?;
+            let title = |channel| -> Result<_> {
+                let scale = ScaleRef::at(PanelPath::root(), LayerSlot::Primary, channel);
+                Ok(out
+                    .text_metrics(TextTarget::scale_title(scale))?
+                    .page_logical_bounds()
+                    .unwrap())
+            };
+            Ok((
+                title(ScaleChannel::PointSize)?,
+                title(ScaleChannel::PointColor)?,
+            ))
+        };
+        let (a, b) = positions(theme.clone())?;
+        let spacing = theme
+            .legend()
+            .get_spacing()
+            .clone()
+            .section_gap(RelativeSpacing::new(0.)?)?;
+        let zero = theme
+            .customize()
+            .legend(theme.legend().clone().spacing(spacing)?)
+            .build()?;
+        let (c, d) = positions(zero)?;
+        assert!(((a.top() - b.top()).abs() - (c.top() - d.top()).abs() - 1.5 * em).abs() < 0.003);
+    }
+    Ok(())
+}
+
 #[test]
 fn scale_title_requires_the_emitting_panel_even_with_a_named_reference() -> Result<()> {
     use lichtung_plot::scales::SizeScale;
@@ -221,6 +277,7 @@ fn scale_title_requires_the_emitting_panel_even_with_a_named_reference() -> Resu
         assert!(previous.top() + previous.height() < row.top());
         previous = row;
     }
+    check_channel_spacing()?;
     // A subnormal bin cannot accommodate its labels on a finite page.
     // Fail the fit before any non-finite geometry reaches a backend.
     let impossible = scatter()

@@ -711,6 +711,8 @@ struct LegendLayout {
 struct SectionLayout {
     title: Option<TextBlock>,
     title_baseline: i64,
+    title_x: i64,
+    body_x: i64,
     top: i64,
     width: i64,
     height: i64,
@@ -991,6 +993,8 @@ impl Legend {
                 layout.width,
                 layout.height,
                 layout.title_baseline,
+                layout.title_x,
+                layout.body_x,
             ]
             .into_iter()
             .chain(layout.capacity)
@@ -1183,6 +1187,16 @@ impl Legend {
         let mut count = usize::try_from(fixed).map_err(|_| overflow())?;
         for (section, layout) in self.descriptor.sections.iter().zip(&self.layout.sections) {
             crate::operation::check()?;
+            // Empty-sample frames are legend decorations, independent of
+            // the original mapped glyph and its source counts.
+            if let discrete::GuideSectionIdentity::Alpha(id) = &section.identity {
+                for entry in section.entries() {
+                    crate::operation::check()?;
+                    if entry.key.transparent_sample(id.target).is_some() {
+                        count = count.checked_add(1).ok_or_else(overflow)?;
+                    }
+                }
+            }
             let explanation =
                 layout.symbol_explanation.is_some() || layout.hidden_explanation(section).is_some();
             let color = layout
@@ -1238,7 +1252,7 @@ impl Legend {
                 let (title_offset, title_anchor) = label_anchor(title)?;
                 let title_placement = crate::layout::text::placement::resolve(
                     PlannedTextPlacement::baseline(
-                        translate([title_offset, layout.title_baseline]),
+                        translate([layout.title_x + title_offset, layout.title_baseline]),
                         title_anchor,
                         0.0,
                     ),
@@ -1254,18 +1268,21 @@ impl Legend {
                     },
                 ))?;
             }
-            self.visit_section_entries(ordinal, section, layout, (x, y), &mut emit)?;
+            let body_x = x + measurement::pixels(layout.body_x);
+            self.visit_section_entries(ordinal, section, layout, (body_x, y), &mut emit)?;
             if let (discrete::GuideSectionBody::Symbol(key), Some(position)) =
                 (&section.body, layout.symbol)
             {
-                key.visit_calls(m, translate(position), Some((ordinal, 0)), &mut emit)?;
+                let mut center = translate(position);
+                center.x += measurement::pixels(layout.body_x);
+                key.visit_calls(m, center, Some((ordinal, 0)), &mut emit)?;
             }
             let body_y = y - measurement::pixels(layout.body_top);
             if let Some(strip) = &layout.swatches {
-                strip.visit_calls(ordinal, x, body_y, &mut emit)?;
+                strip.visit_calls(ordinal, body_x, body_y, &mut emit)?;
             }
             if let Some(color) = &layout.color {
-                color.visit_calls(ordinal, x, body_y, &mut emit)?;
+                color.visit_calls(ordinal, body_x, body_y, &mut emit)?;
             }
             if let Some(explanation) = &layout.symbol_explanation {
                 let mut text = explanation.clone();
@@ -1306,9 +1323,15 @@ impl Legend {
                 ) => Some((ordinal, member.ordinal as usize)),
                 _ => None,
             };
+            let center = translate(slot.key);
             entry
                 .key
-                .visit_calls(&self.metrics, translate(slot.key), authored, &mut *emit)?;
+                .visit_calls(&self.metrics, center, authored, &mut *emit)?;
+            if let discrete::GuideSectionIdentity::Alpha(id) = &section.identity {
+                if let Some(color) = entry.key.transparent_sample(id.target) {
+                    emit(ResolvedGuideKey::sample_frame(color, &self.metrics, center))?;
+                }
+            }
             let label = slot.block.plan();
             let (offset, anchor) = label_anchor(label)?;
             let anchor_x = slot.label[0]

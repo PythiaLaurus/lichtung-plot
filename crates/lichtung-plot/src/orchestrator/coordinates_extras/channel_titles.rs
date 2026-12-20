@@ -156,6 +156,35 @@ pub(super) struct KeyPlan {
     pub inset: f64,
     pub span: f64,
     pub em: f64,
+    pub label_x: f64,
+    width: f64,
+}
+
+/// Width of the keys and labels before any title participates in layout.
+pub(super) fn row_width(rows: &[(f64, Option<PlacedText>)], label_x: f64) -> Result<f64> {
+    let mut width = label_x;
+    for (_, label) in rows {
+        if let Some(text) = label {
+            let bounds = placement::footprint(text.placement, &text.plan)?;
+            width = width.max(label_x + bounds.x1);
+        }
+    }
+    Ok(width)
+}
+
+pub(super) fn heading_offsets(title: &PlacedText, body: f64) -> (f64, f64) {
+    let width = title.plan.occupied_size().0;
+    let spare = (body - width).abs();
+    let shift = match title.plan.style.alignment {
+        crate::layout::PhysicalTextAlignment::Start => 0.,
+        crate::layout::PhysicalTextAlignment::Center => spare / 2.,
+        crate::layout::PhysicalTextAlignment::End => spare,
+    };
+    if width > body {
+        (0., shift)
+    } else {
+        (shift, 0.)
+    }
 }
 
 pub(super) fn label_height(label: Option<&PlacedText>) -> Result<f64> {
@@ -233,7 +262,14 @@ impl Key<'_> {
             }
             offset = 2. * inset + span;
         }
+        let label_x = match self {
+            Self::Size(scale, ..) => 2. * scale.radius_range().1.max(4.) + 0.45 * em,
+            Self::Width(..) => 2.45 * em,
+            Self::Color(..) => 1.4 * em,
+        };
         Ok(KeyPlan {
+            label_x,
+            width: row_width(&labels, label_x)?,
             labels,
             height: offset + 0.8 * em,
             inset,
@@ -350,9 +386,11 @@ impl GuideColumnCursor {
         let numbers = self.measure_numbers(guide, numbers()?, scale, request, scope)?;
         let plan = key.plan(&numbers, scale, request, scope)?;
         let height = heading.as_ref().map_or(0., |h| h.height);
-        let x = self.reserve(plan.height + height + numbers.height, snap, scope)?;
+        let mut x = self.reserve(plan.height + height + numbers.height, snap, scope)?;
         if let Some(heading) = heading {
-            let title = heading.text.shifted(x, self.cursor_y);
+            let (title_dx, body_dx) = heading_offsets(&heading.text, plan.width);
+            let title = heading.text.shifted(x + title_dx, self.cursor_y);
+            x += body_dx;
             snap.push_guide_text(guide.title(), title)?;
             self.cursor_y -= height;
         } else {
@@ -392,7 +430,7 @@ impl GuideColumnCursor {
             text,
             appearance,
             width,
-            TextAlignment::Start.into(),
+            text.resolved_alignment(TextAlignment::Center).into(),
             owner,
             &scope,
         ))?;
@@ -407,7 +445,7 @@ impl GuideColumnCursor {
             .title_gap
             .pixels_rounded(crate::layout::kernel::SpatialRounding::NearestEven)?;
         let region = PixelRect::new(0., w, -h, 0.);
-        let (placement, _) = placement::place_block(&plan, region, TextAlignment::Start, None)?;
+        let (placement, _) = placement::place_block(&plan, region, TextAlignment::Center, None)?;
         let bounds = placement::footprint(placement, &plan)?;
         let height = h.max(-bounds.y0) + gap;
         Ok(Some(Heading {

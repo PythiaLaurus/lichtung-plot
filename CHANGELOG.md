@@ -91,7 +91,12 @@
   Titles and subtitles center on the plot frame when space permits.
 - Legend symbols align with the first line of text. Longer line samples show
   dash patterns. Default point keys are opaque; explicit colors with alpha
-  and data mappings retain their transparency.
+  and data mappings retain their transparency. An empty frame marks a fully
+  transparent sample in an automatic opacity legend.
+- Legend titles center over their sections by default. Horizontal entries
+  keep symbols closer to their labels, and adjacent size and color scales
+  use the same font-relative section gap as other legends.
+
 ### Fixed
 
 - Automatic numeric ticks avoid frame corners even with explicit limits,

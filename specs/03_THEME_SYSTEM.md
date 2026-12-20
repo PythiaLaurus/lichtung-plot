@@ -481,10 +481,10 @@ Let P(p,m) denote exact represented binary64 p divided exactly by integer m.
 | LegendSpacing field | Metric | Built-in ratio |
 | --- | --- | --- |
 | padding | four edges, legend_label em or px | each P(8.8,11) |
-| key_label_gap / outside_gap | legend_label em | each P(8.8,11) |
+| key_label_gap / outside_gap | legend_label em | 2/5; P(8.8,11) |
 | key_width | legend_label em | 1 |
 | shared_gap | Canvas legend_label em | P(17.6,11) |
-| entry_gap.row / entry_gap.column | independent em or px | P(3.3,11); P(13.2,11) |
+| entry_gap.row / entry_gap.column | independent em or px | P(3.3,11); 8/5 |
 | inside_inset | local data rectangle; em, px or short_side | each short_side(0.04) |
 | outside_inset | assigned external guide track; em or px | zero each |
 | title_gap | legend_title em | P(7.8,12) |

@@ -532,6 +532,38 @@ impl ResolvedGuideKey {
         Ok(bounds)
     }
 
+    pub(super) fn transparent_sample(&self, target: crate::alpha::AlphaTarget) -> Option<Color> {
+        use crate::alpha::AlphaTarget;
+        let paint = match target {
+            AlphaTarget::Point => self.point.as_ref().map(|s| s.color),
+            AlphaTarget::Line => self.line.as_ref().map(|s| s.color),
+            AlphaTarget::Fill => self.fill.as_ref().map(|s| s.color),
+        };
+        paint.filter(|color| color.get_alpha() == 0.)
+    }
+
+    /// This frame has no data address and stays inside the nominal key box.
+    pub(super) fn sample_frame(
+        color: Color,
+        metrics: &LegendMetrics,
+        center: Point2D,
+    ) -> LegendCall {
+        let side = metrics.handle_w.min(0.64 * metrics.font_size);
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "bounded by the measured key size"
+        )]
+        let width = (side * 0.1) as f32;
+        let h = (side - f64::from(width)) / 2.;
+        let points = [(-h, -h), (h, -h), (h, h), (-h, h)]
+            .map(|(dx, dy)| Point2D::new(center.x + dx, center.y + dy));
+        LegendCall::Fill(
+            points,
+            FillStyle::new(Color::TRANSPARENT, color.with_alpha(0.65), width),
+            None,
+        )
+    }
+
     pub(super) fn visit_calls(
         &self,
         metrics: &LegendMetrics,

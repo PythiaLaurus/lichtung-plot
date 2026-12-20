@@ -1328,7 +1328,16 @@ sections inherit the guide placement's orientation. Finite vertical capacity
 partitions height across vertical sections while keeping fixed-height
 horizontal sections intact. Exact section gap before section s is the selected
 section_gap under legend_label metrics; title_gap remains the title-to-body
-relationship under legend_title metrics. All continuous along-scale and
+relationship under legend_title metrics. A channel column includes section_gap
+between adjacent blocks in both its initial column estimate and actual measured
+fit, including categorical and multi-component blocks. The first block in each
+column starts without this gap. Component axes belonging to a single key stay
+together. The default section heading centers over its own measured content;
+explicit alignment remains authoritative. An automatic zero-alpha sample
+retains its mapped paint and receives an unfilled frame inside its key slot.
+The frame carries no data address. Authored symbols keep their original parts.
+
+All continuous along-scale and
 explanatory gaps use the row relationship, including horizontal colorbars.
 The column relationship only separates discrete columns. Titles measure at W,
 retaining empty-line metrics and their gap.

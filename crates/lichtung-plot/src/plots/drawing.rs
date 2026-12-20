@@ -394,7 +394,7 @@ pub(crate) fn measure(
     let inset_box = crate::orchestrator::coordinates_extras::inset_panel_box_for_panel(
         raw_panel.as_tuple(),
         context.registered,
-    );
+    )?;
     let pw = (inset_box.1 - inset_box.0).max(1.0);
     let ph = (inset_box.3 - inset_box.2).max(1.0);
     // When no domain was supplied and the axis is hidden, map 1:1 to panel CSS pixels
