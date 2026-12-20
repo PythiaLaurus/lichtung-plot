@@ -14,6 +14,7 @@ mod mark_paint;
 pub(crate) mod named_colors;
 pub(crate) mod normalization;
 pub(crate) mod paint;
+mod reading;
 mod resolved;
 mod scale;
 pub(crate) mod scale_values;
@@ -60,6 +61,7 @@ pub use mark_paint::{
     DataFillTheme, DataLineTheme, DataOutlineTheme, FixedFillTheme, OutlineTheme,
     PointOutlineTheme, PointTheme, SolidStrokeTheme, StrokeTheme,
 };
+pub use reading::ReadingContext;
 pub(crate) use resolved::{AuthoredSource, ResolvedTheme, TextService};
 pub use resolved::{SurfaceTheme, TextTheme};
 

@@ -200,6 +200,13 @@ enum DataOutline {
 }
 
 impl DataOutlineTheme {
+    pub(super) fn resized(&self, width: f32) -> Result<Self> {
+        match &self.choice {
+            DataOutline::Fixed(stroke) => Ok(Self::fixed(stroke.clone().width(width)?)),
+            DataOutline::Mapped { alpha, .. } => Self::mapped(width, *alpha),
+        }
+    }
+
     /// Select a complete independent fixed outline.
     pub fn fixed(stroke: OutlineTheme) -> Self {
         Self {

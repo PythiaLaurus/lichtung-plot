@@ -269,6 +269,28 @@ Publication title leading 1.3 has bits `0x3ff4cccccccccccd`; its exact product w
 20px rounds hard occupancy to 26625 quanta, not rational 26px/26624. Preserve raw
 leading and actual selected glyph occupancy rather than printed decimal estimates.
 
+### Reading contexts
+
+`Theme::for_reading(ReadingContext)` (Python `theme.for_reading(name)`) creates
+a complete immutable theme. It assigns absolute sizes before measurement,
+leaving the canvas size, data encodings, fonts, weights, patterns, colors and
+visibility unchanged. Repeated selection never compounds sizes. Further
+per-role edits take precedence. Font-relative layout lengths follow their
+resized owner; fixed lengths remain fixed. A recipe carries the resulting
+typed values, with no extra context-dependent rendering state.
+
+| Context | Heading | Axis title | Ticks | Legend entry | Panel tag | Pen | Scatter radius | Tick length |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| paper | 9.25 | 9 | 8.5 | 7.5 | 32/3 | 0.75 | 2 | 3 |
+| screen | 20 | 17 | 16 | 14 | 20 | 1 | 3 | 5 |
+| presentation | 32 | 26 | 24 | 22 | 30 | 1.6 | 5 | 8 |
+| poster | 48 | 40 | 36 | 32 | 46 | 2.4 | 8 | 12 |
+
+Sizes are CSS pixels at layout time. Reading presets apply to all text
+roles, axes and major mark dimensions (including data lines, points, fill
+outlines, references, summaries, bracket strokes and highlights). Explicit
+layer overrides and physical output dimensions remain independent.
+
 ## Compound Paint And Mark Components
 
 Compound values are typed appearance, not writable backend records.

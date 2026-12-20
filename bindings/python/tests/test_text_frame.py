@@ -50,6 +50,12 @@ def test_complete_theme_role_metrics_readback():
     assert role.copy_with(fill=None).stroke == stroke
 
     base = Theme.publication()
+    paper = base.for_reading("paper")
+    slides = base.for_reading("presentation")
+    assert paper.typography.guides.legend_label.font_size < slides.typography.guides.legend_label.font_size
+    assert slides.for_reading("paper") == paper
+    assert paper.typography.annotations.panel_tag != paper.typography.annotations.panel_text
+    assert slides.get_recipe().theme() == slides
     annotations = base.annotations.copy_with(text_frame=role)
     assert annotations.text_frame == role
     assert annotations.significance == base.annotations.significance

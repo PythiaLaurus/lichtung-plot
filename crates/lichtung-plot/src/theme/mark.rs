@@ -398,3 +398,88 @@ impl MarkTheme {
         )
     }
 }
+
+impl MarkTheme {
+    pub(super) fn apply_sizes(&mut self, sizes: &super::reading::Sizes) -> Result<()> {
+        let radius = sizes.radius;
+        let dot = radius.saturating_sub(1).max(1);
+        let large = radius + 1;
+        self.points.radii = PointRadii::new(
+            radius, radius, large, radius, radius, radius, dot, large, large, large, radius, dot,
+        )?;
+        self.points.raw_overlay.radius = dot;
+        self.points.mandatory_strip.radius = dot;
+        self.points.supplemental.radius = large;
+        self.extents.point_interval_cap_half_height = large;
+        let pen = sizes.pen;
+        let lines = &mut self.data_lines;
+        for (style, factor) in [
+            (&mut lines.series_line, 1.7),
+            (&mut lines.path_line, 1.4),
+            (&mut lines.density_line, 1.6),
+            (&mut lines.interaction_interval, 1.2),
+            (&mut lines.interaction_connector, 1.7),
+        ] {
+            *style = style.clone().width(pen * factor)?;
+        }
+        let refs = &mut self.strokes.references;
+        let summaries = &mut self.strokes.summaries;
+        let connections = &mut self.strokes.connectors;
+        let curves = &mut self.strokes.curves;
+        for (style, factor) in [
+            (&mut refs.bar_zero, 1.),
+            (&mut refs.waterfall_reference, 1.),
+            (&mut refs.beeswarm_reference, 1.),
+            (&mut refs.point_interval_reference, 1.),
+            (&mut refs.estimate_reference, 1.),
+            (&mut refs.qq_reference, 1.2),
+            (&mut summaries.uncertainty, 1.),
+            (&mut summaries.summary, 1.),
+            (&mut summaries.estimate_interval, 1.4),
+            (&mut summaries.median, 1.5),
+            (&mut connections.waterfall_connector, 1.),
+            (&mut connections.dumbbell_connector, 1.2),
+            (&mut curves.histogram_curve, 1.5),
+            (&mut curves.histogram_rug, 1.),
+            (&mut curves.regression_fit, 1.7),
+            (&mut self.cells.missing_cross, 1.),
+        ] {
+            *style = style.clone().width(pen * factor)?;
+        }
+        let b = &mut self.fills.bodies;
+        let d = &mut self.fills.densities;
+        for fill in [
+            &mut b.bar_body,
+            &mut b.box_body,
+            &mut b.violin_body,
+            &mut b.histogram_bin,
+            &mut b.waterfall_bar,
+            &mut d.density_area,
+            &mut d.marginal_density,
+            &mut d.matrix_density,
+            &mut self.fills.bands.line_band,
+            &mut self.fills.bands.regression_band,
+        ] {
+            if let Some(outline) = fill.get_outline() {
+                *fill = fill.clone().outline(Some(outline.resized(pen)?))?;
+            }
+        }
+        if let Some(edge) = b.inner_summary.get_outline() {
+            b.inner_summary = b
+                .inner_summary
+                .clone()
+                .outline(Some(edge.clone().width(pen)?))?;
+        }
+        for edge in [
+            &mut self.cells.cell_outline,
+            &mut self.cells.missing_row_outline,
+            &mut self.cells.missing_key_outline,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            *edge = edge.clone().width(pen)?;
+        }
+        Ok(())
+    }
+}

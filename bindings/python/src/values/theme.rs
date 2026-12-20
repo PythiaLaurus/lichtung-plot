@@ -1037,6 +1037,25 @@ impl PyTheme {
         }
     }
 
+    /// Choose text and mark sizes for the intended reading distance.
+    fn for_reading(&self, context: &str) -> PyResult<Self> {
+        use core::theme::ReadingContext;
+        let context = match context {
+            "paper" => ReadingContext::Paper,
+            "screen" => ReadingContext::Screen,
+            "presentation" => ReadingContext::Presentation,
+            "poster" => ReadingContext::Poster,
+            _ => {
+                return Err(PyValueError::new_err(
+                    "reading context must be paper, screen, presentation or poster",
+                ))
+            }
+        };
+        Ok(Self {
+            native: self.native.for_reading(context).map_err(native_error)?,
+        })
+    }
+
     #[getter]
     fn typography(&self) -> PyTypographyTheme {
         PyTypographyTheme {
