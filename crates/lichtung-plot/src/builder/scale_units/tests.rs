@@ -736,7 +736,7 @@ fn inherited_size_width_and_alpha_require_metadata_and_keep_physical_styles() ->
                 );
             }
             RecipeFigure::Line(plot) => {
-                assert_eq!(plot.get_scale(&Channel::Width.into()), Some((1., 2.)))
+                assert_eq!(plot.get_scale(&Channel::Width.into()), Some((1., 2.)));
             }
             _ => panic!("unexpected plot"),
         }

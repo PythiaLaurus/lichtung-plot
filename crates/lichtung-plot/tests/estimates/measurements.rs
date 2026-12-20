@@ -37,7 +37,10 @@ fn kelvin_predictions(grid: &NumericValues, fields: &StatResult) {
         let leverage = q(1, 3) + (&x - q(40, 3)).pow(2) * q(3, 1400);
         let square = critical.pow(2) * q(18, 7) * leverage;
         let at = |field| column(fields, field).get(i).flatten().unwrap();
-        assert_eq!(at(FitField::Fitted), center.to_f64().unwrap());
+        assert_eq!(
+            at(FitField::Fitted).to_bits(),
+            center.to_f64().unwrap().to_bits()
+        );
 
         // The true endpoint must lie between the midpoints to its two
         // neighbours. Squaring these distances avoids rounding a square root.
