@@ -1,7 +1,7 @@
 //! Shared Python decoding for scientific guides and panel text annotations.
 
 use core::elements::ViewTarget;
-use core::elements::{GuideSpec, InfiniteLineSpec, LineSpace, PlotTextAnnotation};
+use core::elements::{GuideSpec, LineSpace, PlotTextAnnotation};
 use core::layout::PanelSelection;
 use lichtung_plot as core;
 use pyo3::{
@@ -9,6 +9,7 @@ use pyo3::{
     prelude::*,
 };
 
+use crate::values::units::{coordinate, coordinate_pair};
 use crate::values::{
     self, object_model::extract_view_target_with_selection, PyColor, PyTextPosition,
 };
@@ -26,10 +27,6 @@ pub(super) fn require_no_extra_text(
             "the annotation already declares its text, style and layout",
         ))
     }
-}
-
-fn extract_pair(value: &Bound<'_, PyAny>) -> PyResult<(f64, f64)> {
-    value.extract()
 }
 
 fn extract_f64(value: &Bound<'_, PyAny>) -> PyResult<f64> {
@@ -106,7 +103,7 @@ pub(super) fn horizontal<F>(
 where
     F: FnOnce(&PanelSelection) -> PyResult<ViewTarget>,
 {
-    let y = crate::input::numeric_argument::<f64>(y)?;
+    let y = coordinate(y)?;
     guide_style(
         GuideSpec::horizontal(y),
         color,
@@ -139,7 +136,7 @@ pub(super) fn vertical<F>(
 where
     F: FnOnce(&PanelSelection) -> PyResult<ViewTarget>,
 {
-    let x = crate::input::numeric_argument::<f64>(x)?;
+    let x = coordinate(x)?;
     guide_style(
         GuideSpec::vertical(x),
         color,
@@ -175,10 +172,10 @@ pub(super) fn segment<F>(
 where
     F: FnOnce(&PanelSelection) -> PyResult<ViewTarget>,
 {
-    let x_start = crate::input::numeric_argument::<f64>(x_start)?;
-    let y_start = crate::input::numeric_argument::<f64>(y_start)?;
-    let x_end = crate::input::numeric_argument::<f64>(x_end)?;
-    let y_end = crate::input::numeric_argument::<f64>(y_end)?;
+    let x_start = coordinate(x_start)?;
+    let y_start = coordinate(y_start)?;
+    let x_end = coordinate(x_end)?;
+    let y_end = coordinate(y_end)?;
     guide_style(
         GuideSpec::segment(x_start, y_start, x_end, y_end),
         color,
@@ -215,21 +212,21 @@ pub(super) fn line<F>(
 where
     F: FnOnce(&PanelSelection) -> PyResult<ViewTarget>,
 {
-    let anchor = anchor.extract::<(f64, f64)>()?;
-    let second = second.map(extract_pair).transpose()?;
+    let anchor = coordinate_pair(anchor)?;
+    let second = second.map(coordinate_pair).transpose()?;
     let slope = slope.map(extract_f64).transpose()?;
-    let direction = direction.map(extract_pair).transpose()?;
-    let definition = match (second, slope, direction) {
-        (Some(pt), None, None) => InfiniteLineSpec::Through(pt),
-        (None, Some(m), None) => InfiniteLineSpec::Slope(m),
-        (None, None, Some(dir)) => InfiniteLineSpec::Direction(dir),
+    let direction = direction.map(coordinate_pair).transpose()?;
+    let mut spec = match (second, slope, direction) {
+        (Some(pt), None, None) => GuideSpec::line_through(anchor, pt),
+        (None, Some(m), None) => GuideSpec::line(anchor, m),
+        (None, None, Some(dir)) => GuideSpec::line_direction(anchor, dir),
         _ => {
             return Err(PyTypeError::new_err(
                 "guide_line requires exactly one of second point, slope, or direction",
             ));
         }
-    };
-    let mut spec = GuideSpec::line(anchor, definition).map_err(crate::native_error)?;
+    }
+    .map_err(crate::native_error)?;
     if let Some(space) = space {
         let space = space.extract::<&str>()?;
         spec = spec.space(match space {
@@ -276,8 +273,8 @@ pub(super) fn x_band<F>(
 where
     F: FnOnce(&PanelSelection) -> PyResult<ViewTarget>,
 {
-    let lower = crate::input::numeric_argument::<f64>(lower)?;
-    let upper = crate::input::numeric_argument::<f64>(upper)?;
+    let lower = coordinate(lower)?;
+    let upper = coordinate(upper)?;
     let spec = GuideSpec::x_band(lower, upper).map_err(crate::native_error)?;
     guide_style(
         spec,
@@ -313,8 +310,8 @@ pub(super) fn y_band<F>(
 where
     F: FnOnce(&PanelSelection) -> PyResult<ViewTarget>,
 {
-    let lower = crate::input::numeric_argument::<f64>(lower)?;
-    let upper = crate::input::numeric_argument::<f64>(upper)?;
+    let lower = coordinate(lower)?;
+    let upper = coordinate(upper)?;
     let spec = GuideSpec::y_band(lower, upper).map_err(crate::native_error)?;
     guide_style(
         spec,

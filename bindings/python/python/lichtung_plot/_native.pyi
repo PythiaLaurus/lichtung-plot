@@ -1467,7 +1467,7 @@ class RectAxisPosition:
     def __new__(cls, _unavailable: NoReturn, /) -> RectAxisPosition: ...
 
 _ProjectedCoordinate: TypeAlias = (
-    DataCoordinate | float | str | date | datetime | Timestamp | Duration | timedelta
+    DataCoordinate | Quantity | float | str | date | datetime | Timestamp | Duration | timedelta
 )
 
 @final
@@ -2133,8 +2133,8 @@ class PickFrame:
     @overload
     def project(
         self,
-        x: DataCoordinate | float | date | datetime | Timestamp | Duration | timedelta | RawKey,
-        y: DataCoordinate | float | date | datetime | Timestamp | Duration | timedelta | RawKey,
+        x: DataCoordinate | Quantity | float | date | datetime | Timestamp | Duration | timedelta | RawKey,
+        y: DataCoordinate | Quantity | float | date | datetime | Timestamp | Duration | timedelta | RawKey,
         *,
         panel: PanelPath | None = None,
     ) -> tuple[float, float] | None: ...
@@ -2583,11 +2583,11 @@ class PathText:
 class Element:
     def get_point_labels(self) -> PointLabels | None: ...
     @staticmethod
-    def point(*, x: float | Sequence[float] | None = None, y: float | Sequence[float] | None = None) -> Element: ...
+    def point(*, x: float | Quantity | Sequence[float] | None = None, y: float | Quantity | Sequence[float] | None = None) -> Element: ...
     @staticmethod
     def line(*, x: Sequence[float] | None = None, y: Sequence[float] | None = None) -> Element: ...
     @staticmethod
-    def segment(start: tuple[float, float] | None = None, end: tuple[float, float] | None = None, *, x0: float | Sequence[float] | None = None, y0: float | Sequence[float] | None = None, x1: float | Sequence[float] | None = None, y1: float | Sequence[float] | None = None) -> Element: ...
+    def segment(start: tuple[float | Quantity, float | Quantity] | None = None, end: tuple[float | Quantity, float | Quantity] | None = None, *, x0: float | Quantity | Sequence[float] | None = None, y0: float | Quantity | Sequence[float] | None = None, x1: float | Quantity | Sequence[float] | None = None, y1: float | Quantity | Sequence[float] | None = None) -> Element: ...
     @staticmethod
     def path(path: Path2D) -> Element: ...
     @staticmethod
@@ -2597,7 +2597,7 @@ class Element:
     @staticmethod
     def bracket_template() -> Element: ...
     @staticmethod
-    def curve(start: tuple[float, float] | None = None, end: tuple[float, float] | None = None, *, curvature: float = 0.5, angle: float = 90.0, control_point_count: int = 5, square: bool = False, inflect: bool = False, space: Literal["data", "projected"] = "projected", shape: CurveShape | None = None, x0: Sequence[float] | None = None, y0: Sequence[float] | None = None, x1: Sequence[float] | None = None, y1: Sequence[float] | None = None) -> Element: ...
+    def curve(start: tuple[float | Quantity, float | Quantity] | None = None, end: tuple[float | Quantity, float | Quantity] | None = None, *, curvature: float = 0.5, angle: float = 90.0, control_point_count: int = 5, square: bool = False, inflect: bool = False, space: Literal["data", "projected"] = "projected", shape: CurveShape | None = None, x0: Sequence[float] | None = None, y0: Sequence[float] | None = None, x1: Sequence[float] | None = None, y1: Sequence[float] | None = None) -> Element: ...
     @staticmethod
     def connector(
         start: PlacePoint, end: PlacePoint, *,
@@ -2606,7 +2606,7 @@ class Element:
         stroke: Stroke | Literal[False] | None = None, name: str | None = None,
     ) -> Element: ...
     @staticmethod
-    def rect(x: float, y: float, width: float, height: float) -> Element: ...
+    def rect(x: float | Quantity, y: float | Quantity, width: float | Quantity, height: float | Quantity) -> Element: ...
     @staticmethod
     def polygon(geometry: Polygon | MultiPolygon | Geometry2D | Path2D | Sequence[tuple[float, float]]) -> Element: ...
     @staticmethod
@@ -2636,7 +2636,7 @@ class Element:
     def name(self, name: str) -> Element: ...
     def visible(self, visible: bool) -> Element: ...
     def transform(self, transform: _TransformInput) -> Element: ...
-    def at(self, point: tuple[float, float], *, transform: _TransformInput | None = None) -> Element: ...
+    def at(self, point: tuple[float | Quantity, float | Quantity], *, transform: _TransformInput | None = None) -> Element: ...
     def anchor(self, anchor: Anchor | Literal["top_left", "top", "top_center", "top_right", "left", "center_left", "center", "right", "center_right", "bottom_left", "bottom", "bottom_center", "bottom_right"]) -> Element: ...
     def offset(self, dx: float, dy: float) -> Element: ...
     def clip(self, clip: _ClipInput) -> Element: ...
@@ -6412,7 +6412,7 @@ class TextRotation:
 class DataCoordinate:
     def __new__(cls, _unavailable: NoReturn, /) -> DataCoordinate: ...
     @staticmethod
-    def numeric(value: float) -> DataCoordinate: ...
+    def numeric(value: float | Quantity) -> DataCoordinate: ...
     @staticmethod
     def category(raw: str) -> DataCoordinate: ...
     @staticmethod
@@ -6427,6 +6427,8 @@ class DataCoordinate:
     def instant(value: Timestamp | datetime) -> DataCoordinate: ...
     @staticmethod
     def duration(value: Duration | timedelta) -> DataCoordinate: ...
+    @property
+    def unit(self) -> Unit | None: ...
     @property
     def kind(
         self,
@@ -6445,18 +6447,18 @@ class DataCoordinate:
     def copy_with(
         self,
         *,
-        value: float | _date | datetime | Timestamp | Duration | timedelta | RawKey | tuple[RawKey, RawKey] = ...,
+        value: float | Quantity | _date | datetime | Timestamp | Duration | timedelta | RawKey | tuple[RawKey, RawKey] = ...,
     ) -> DataCoordinate: ...
 
 @final
 class DataPosition:
-    def __new__(cls, *, x: DataCoordinate, y: DataCoordinate) -> DataPosition: ...
+    def __new__(cls, *, x: DataCoordinate | Quantity, y: DataCoordinate | Quantity) -> DataPosition: ...
     @property
     def x(self) -> DataCoordinate: ...
     @property
     def y(self) -> DataCoordinate: ...
     def copy_with(
-        self, *, x: DataCoordinate = ..., y: DataCoordinate = ...
+        self, *, x: DataCoordinate | Quantity = ..., y: DataCoordinate | Quantity = ...
     ) -> DataPosition: ...
 
 @final
@@ -8235,7 +8237,7 @@ class SignificanceMarkStyle:
 class TextCoordinate:
     def __new__(cls, _unavailable: NoReturn, /) -> TextCoordinate: ...
     @staticmethod
-    def data(value: DataCoordinate) -> TextCoordinate: ...
+    def data(value: DataCoordinate | Quantity) -> TextCoordinate: ...
     @staticmethod
     def data_area_fraction(value: float) -> TextCoordinate: ...
     @staticmethod
@@ -12203,21 +12205,21 @@ class _PlotOwner:
     ) -> None: ...
     def total_labels(self, base: _Text | WaterfallLabels, terminal: _Text, unset: object) -> None: ...
     def guide_horizontal(
-        self, y: float, color: Color | None, width: float | None, pattern: _LinePattern | None,
+        self, y: float | Quantity, color: Color | None, width: float | None, pattern: _LinePattern | None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> None: ...
     def guide_vertical(
-        self, x: float, color: Color | None, width: float | None, pattern: _LinePattern | None,
+        self, x: float | Quantity, color: Color | None, width: float | None, pattern: _LinePattern | None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> None: ...
     def guide_segment(
-        self, x_start: float, y_start: float, x_end: float, y_end: float,
+        self, x_start: float | Quantity, y_start: float | Quantity, x_end: float | Quantity, y_end: float | Quantity,
         color: Color | None, width: float | None, pattern: _LinePattern | None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
@@ -12226,10 +12228,10 @@ class _PlotOwner:
     ) -> None: ...
     def guide_line(
         self,
-        anchor: tuple[float, float],
-        second: tuple[float, float] | None,
+        anchor: tuple[float | Quantity, float | Quantity],
+        second: tuple[float | Quantity, float | Quantity] | None,
         slope: float | None,
-        direction: tuple[float, float] | None,
+        direction: tuple[float | Quantity, float | Quantity] | None,
         space: Literal["data", "projected"] | None,
         color: Color | None,
         width: float | None,
@@ -12241,8 +12243,8 @@ class _PlotOwner:
     ) -> None: ...
     def guide_x_band(
         self,
-        lower: float,
-        upper: float,
+        lower: float | Quantity,
+        upper: float | Quantity,
         fill: Color | None,
         color: Color | None,
         width: float | None,
@@ -12254,8 +12256,8 @@ class _PlotOwner:
     ) -> None: ...
     def guide_y_band(
         self,
-        lower: float,
-        upper: float,
+        lower: float | Quantity,
+        upper: float | Quantity,
         fill: Color | None,
         color: Color | None,
         width: float | None,
@@ -12591,21 +12593,21 @@ class _FacetedOwner:
         target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> None: ...
     def guide_horizontal(
-        self, y: float, color: Color | None, width: float | None, pattern: _LinePattern | None,
+        self, y: float | Quantity, color: Color | None, width: float | None, pattern: _LinePattern | None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> None: ...
     def guide_vertical(
-        self, x: float, color: Color | None, width: float | None, pattern: _LinePattern | None,
+        self, x: float | Quantity, color: Color | None, width: float | None, pattern: _LinePattern | None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> None: ...
     def guide_segment(
-        self, x_start: float, y_start: float, x_end: float, y_end: float,
+        self, x_start: float | Quantity, y_start: float | Quantity, x_end: float | Quantity, y_end: float | Quantity,
         color: Color | None, width: float | None, pattern: _LinePattern | None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
@@ -12614,10 +12616,10 @@ class _FacetedOwner:
     ) -> None: ...
     def guide_line(
         self,
-        anchor: tuple[float, float],
-        second: tuple[float, float] | None,
+        anchor: tuple[float | Quantity, float | Quantity],
+        second: tuple[float | Quantity, float | Quantity] | None,
         slope: float | None,
-        direction: tuple[float, float] | None,
+        direction: tuple[float | Quantity, float | Quantity] | None,
         space: Literal["data", "projected"] | None,
         color: Color | None,
         width: float | None,
@@ -12629,8 +12631,8 @@ class _FacetedOwner:
     ) -> None: ...
     def guide_x_band(
         self,
-        lower: float,
-        upper: float,
+        lower: float | Quantity,
+        upper: float | Quantity,
         fill: Color | None,
         color: Color | None,
         width: float | None,
@@ -12642,8 +12644,8 @@ class _FacetedOwner:
     ) -> None: ...
     def guide_y_band(
         self,
-        lower: float,
-        upper: float,
+        lower: float | Quantity,
+        upper: float | Quantity,
         fill: Color | None,
         color: Color | None,
         width: float | None,

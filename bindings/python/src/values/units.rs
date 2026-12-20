@@ -1,5 +1,6 @@
 //! Owned measurement snapshots. Only the core resolves names and converts values.
 use crate::native_error;
+use lichtung_plot::coordinates::NumericCoordinate;
 use lichtung_plot::units::{
     Converter, Equivalency, Quantity, QuantityKind, Unit, UnitFormat, UnitRegistry, UnitSyntax,
     UnitTarget, UnitTargetDomain,
@@ -375,4 +376,22 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyEquivalency>()?;
     module.add_class::<PyConverter>()?;
     Ok(())
+}
+
+/// Read one physical author coordinate without broadening device-number inputs.
+pub(crate) fn coordinate(value: &Bound<'_, PyAny>) -> PyResult<NumericCoordinate> {
+    if let Ok(q) = value.cast::<PyQuantity>() {
+        return Ok(q.get().0.clone().into());
+    }
+    crate::input::numeric_argument::<f64>(value).map(Into::into)
+}
+
+pub(crate) fn coordinate_pair(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<(NumericCoordinate, NumericCoordinate)> {
+    let mut it = value.try_iter()?;
+    let (Some(x), Some(y), None) = (it.next(), it.next(), it.next()) else {
+        return Err(PyValueError::new_err("expected exactly two coordinates"));
+    };
+    Ok((coordinate(&x?)?, coordinate(&y?)?))
 }
