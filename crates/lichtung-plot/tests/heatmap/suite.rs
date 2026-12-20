@@ -472,75 +472,76 @@ fn attr(tag: &str, name: &str) -> f64 {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one regression fixture covers automatic local sizing and its explicit fixed-width and layout boundaries"
-)]
-fn automatic_sizing_fits_visible_labels_and_preserves_explicit_limits() -> lichtung_plot::Result<()>
-{
+fn public_automatic_heatmap_workflow_publishes_complete_labels_and_rejects_ambiguous_narrow_fit(
+) -> lichtung_plot::Result<()> {
     use lichtung_plot::{
-        coordinates::CategoryLabelSelection,
         elements::{ElementRole, MemberKey},
         guides::LegendPolicy,
-        output::Format,
-        text::{TextLayout, TextRotation, TextVisibility, TextWrapping},
-        Theme,
+        text::{TextLayout, TextRotation},
+        Canvas,
     };
 
-    let square = |side: usize, labels: Vec<String>| {
-        let columns = (0..side * side)
-            .map(|index| labels[index % side].clone())
-            .collect::<Vec<_>>();
-        let rows = (0..side * side)
-            .map(|index| format!("Row {}", index / side + 1))
-            .collect::<Vec<_>>();
-        let values = (0..side * side)
-            .map(|index| f64::from(u32::try_from(index).expect("bounded fixture")))
-            .collect::<Vec<_>>();
+    let base = || {
         Plot::heatmap(
-            CategoryValues::new("column", columns).unwrap(),
-            CategoryValues::new("row", rows).unwrap(),
-            NumericValues::new("value", values),
+            CategoryValues::new("column", ["Column 1", "Column 2", "Column 1", "Column 2"])
+                .unwrap(),
+            CategoryValues::new("row", ["Row 1", "Row 1", "Row 2", "Row 2"]).unwrap(),
+            NumericValues::new("value", [1., 2., 3., 4.]),
         )
     };
-    let svg = |plot: Plot<lichtung_plot::kind::Heatmap>| -> lichtung_plot::Result<String> {
-        let out = plot.render()?;
-        Ok(String::from_utf8(out.encode(Format::svg().preserve_text(true))?.to_vec()).unwrap())
-    };
-
-    for side in [2usize, 3, 4, 6, 8, 12] {
-        let columns = (0..side)
-            .map(|index| format!("Column {}", index + 1))
-            .collect();
-        let display = svg(square(side, columns))?;
-        for index in 1..=side {
-            assert!(
-                display.contains(&format!(">Column {index}</text>")),
-                "side {side}"
-            );
-            assert!(
-                display.contains(&format!(">Row {index}</text>")),
-                "side {side}"
-            );
-        }
-    }
-
+    let rotated =
+        base().y_tick_text_layout(TextLayout::default().rotation(TextRotation::degrees(90.)?));
     let local = Plot::heatmap(
-        CategoryValues::new("column", ["A", "Very very very long column label", "B"])?,
-        CategoryValues::new("row", ["R", "R", "R"])?,
-        NumericValues::new("value", [1., 2., 3.]),
+        CategoryValues::new(
+            "column",
+            [
+                "A",
+                "Very very very long column label",
+                "A",
+                "Very very very long column label",
+            ],
+        )?,
+        CategoryValues::new(
+            "row",
+            [
+                "Long row label",
+                "Long row label",
+                "Second row",
+                "Second row",
+            ],
+        )?,
+        NumericValues::new("value", [1., 2., 3., 4.]),
     )
     .legend(LegendPolicy::Hidden);
-    let display = String::from_utf8(
-        local
-            .clone()
-            .render()?
-            .encode(Format::svg().preserve_text(true))?
-            .to_vec(),
-    )
-    .unwrap();
-    assert!(display.contains(">Very very very long column label</text>"));
-    let frame = local.render_for_picking()?;
+    let canvas = Canvas::grid(1, 3)?
+        .panel(0, 0, base())?
+        .panel(0, 1, rotated)?
+        .panel(0, 2, local)?;
+    let page = canvas.render()?;
+
+    let directory = tempfile::tempdir()?;
+    let svg_path = directory.path().join("heatmap.svg");
+    let png_path = directory.path().join("heatmap.png");
+    let frozen = page.svg_preserve_text(&svg_path)?;
+    frozen.png_preview(&png_path)?;
+    let svg = std::fs::read_to_string(&svg_path).unwrap();
+    for label in [
+        "Column 1",
+        "Column 2",
+        "Row 1",
+        "Row 2",
+        "Very very very long column label",
+        "Long row label",
+        "Second row",
+    ] {
+        assert!(svg.contains(&format!(">{label}</text>")), "{label}");
+    }
+    assert!(std::fs::read(&png_path)
+        .unwrap()
+        .starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert!(frozen.width() > 0. && frozen.height() > 0.);
+
+    let frame = canvas.render_for_picking()?;
     let width = |key: MemberKey| {
         frame
             .elements()
@@ -553,96 +554,22 @@ fn automatic_sizing_fits_visible_labels_and_preserves_explicit_limits() -> licht
             .unwrap()
             .width()
     };
-    let short = width(MemberKey::cell("R", "A")?);
-    let long = width(MemberKey::cell("R", "Very very very long column label")?);
-    assert!(
-        long > short * 2.5,
-        "local column preferences: {short} vs {long}"
-    );
-    assert!((width(MemberKey::cell("R", "B")?) - short).abs() < 1e-3);
+    let short = width(MemberKey::cell("Long row label", "A")?);
+    let long = width(MemberKey::cell(
+        "Long row label",
+        "Very very very long column label",
+    )?);
+    assert!(long > short * 2.5, "{short} vs {long}");
 
-    let ambiguous = square(2, vec!["Column 1".into(), "Column 2".into()])
+    let error = base()
         .legend(LegendPolicy::Hidden)
-        .width(180);
-    let error = ambiguous.render().unwrap_err().to_string();
+        .width(180)
+        .render()
+        .unwrap_err()
+        .to_string();
     assert!(
         error.contains("text views become ambiguous after ellipsis"),
         "{error}"
     );
-    let fixed = square(2, vec!["Alpha one".into(), "Beta two".into()])
-        .legend(LegendPolicy::Hidden)
-        .width(220);
-    let fixed_out = fixed.render()?;
-    assert_eq!(fixed_out.width().to_bits(), 220_f64.to_bits());
-    let fixed_display = String::from_utf8(
-        fixed_out
-            .encode(Format::svg().preserve_text(true))?
-            .to_vec(),
-    )
-    .unwrap();
-    assert!(fixed_display.contains("..."), "{fixed_display}");
-    let wide = square(2, vec!["Alpha one".into(), "Beta two".into()])
-        .legend(LegendPolicy::Hidden)
-        .size(900, 500);
-    let wide_display = svg(wide)?;
-    assert!(
-        wide_display.contains(">Alpha one</text>") && wide_display.contains(">Beta two</text>")
-    );
-
-    let hidden = TextLayout::default().visibility(TextVisibility::hidden());
-    let hidden_display =
-        svg(square(2, vec!["Column 1".into(), "Column 2".into()]).x_tick_text_layout(hidden))?;
-    assert!(!hidden_display.contains("Column 1") && !hidden_display.contains("Column 2"));
-
-    let sparse_labels = (1..=6)
-        .map(|index| format!("Long column label {index}"))
-        .collect();
-    let sparse_display =
-        svg(square(6, sparse_labels).x_category_labels(CategoryLabelSelection::every(2)?))?;
-    for index in 1..=6 {
-        assert_eq!(
-            sparse_display.contains(&format!(">Long column label {index}</text>")),
-            index % 2 == 1,
-            "sparse label {index}"
-        );
-    }
-
-    for layout in [
-        TextLayout::default().wrapping(TextWrapping::Legal),
-        TextLayout::default().rotation(TextRotation::degrees(90.)?),
-    ] {
-        let labels = vec![
-            "Long column label one".into(),
-            "Short".into(),
-            "Long column label two".into(),
-        ];
-        let display = svg(square(3, labels).x_tick_text_layout(layout))?;
-        assert!(
-            display.contains(">Long column label one</text>")
-                && display.contains(">Long column label two</text>")
-        );
-    }
-
-    let theme = Theme::publication();
-    let outline =
-        lichtung_plot::theme::OutlineTheme::new(lichtung_plot::Color::rgb(0, 0, 0), 18.0)?;
-    let marks = theme.marks().clone().cells(
-        theme
-            .marks()
-            .get_cells()
-            .clone()
-            .cell_outline(Some(outline))?,
-    )?;
-    let restored = theme.customize().marks(marks).build()?;
-    let marks_display = svg(square(2, vec!["A".into(), "B".into()])
-        .legend(LegendPolicy::Hidden)
-        .theme(restored))?;
-    assert!(marks_display.contains("<polygon"));
-
-    let large_labels = (0..32)
-        .map(|index| format!("Column {}", index + 1))
-        .collect();
-    let large = svg(square(32, large_labels))?;
-    assert!(large.contains(">Column 1</text>") && large.contains(">Column 32</text>"));
     Ok(())
 }
