@@ -5863,8 +5863,12 @@ to literal strings.
 Admit visible title and label sources to the root font census. Use the primary
 axis cell, fit, title and minor-tick plans and Canvas theme. A present
 frame supplies a single spine stroke on the declared side. For top/right,
-reverse the outward direction of tick geometry and move the fitted text
-footprints with their clips, keeping the glyphs upright. A hidden axis
+reverse the outward direction of tick geometry (applying horizontal X tick
+directions to bottom/top and vertical Y tick directions to left/right while
+preserving `Outward`, `Inward`, and `Both` relative to the panel) and move the
+fitted text footprints with their clips, keeping labels outside and glyphs
+upright.
+A hidden axis
 keeps its slot without drawing. Independent panels prefer a 66ch spine
 subject to measured title, exact-label and category-band minima. Measure the zero in the
 visible labels' selected typography, using the title when only it supplies
@@ -5872,12 +5876,13 @@ text. Hidden and empty sources do not require a default tick face.
 
 Before width selection a vertical axis contributes its perpendicular
 preference from exact or selected category text, window-fixed calendar or elapsed sets, or the
-shared low/mid/high probes, plus title, note and stroke geometry. A position
+shared low/mid/high probes, plus title, note and stroke geometry (including
+inward tick protrusion when configured). A position
 function has no intrinsic span. Without a formatter or authored text its
 preference is geometric. For view-dependent temporal sets, estimate unresolved
 labels and any context band geometrically; only the selected set supplies
 concise slots and their glyphs. At the assigned span, reserve measured end
-overhangs, strokes and the outward
+overhangs, strokes (both outward and inward) and the outward
 text band **inside** the spanning slot through ordinary root feedback.
 An inadequate fixed allocation is a fit miss.
 

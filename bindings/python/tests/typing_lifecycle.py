@@ -38,7 +38,7 @@ from lichtung_plot.text import (
 )
 from lichtung_plot.layout import AxisCollection, AxisCollectionKind, CollectAxes, FacetBinding, FacetCell, FacetKey, FacetLayout, FacetMargin, PanelSelection, PanelTagSequence, ReadingDirection, TagNesting, TextPanel
 from lichtung_plot.layout import AlignmentGroup, FreePanel, Insets, LabelConflict, LabelHideReason, LabelRepelReport, LayoutNode, LayoutRect, LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, PlotComponent, PositionComponent, Rect, RectRef, SignificanceComparison, TrackSize
-from lichtung_plot.theme import TextFrameTheme
+from lichtung_plot.theme import TextFrameTheme, TickTheme
 
 
 def color_observation_contract(out: Output) -> None:
@@ -297,6 +297,23 @@ def text_frame_contract(theme: Theme) -> None:
     assert_type(annotations.copy_with(label_leader=Stroke(Color(1, 2, 3))).label_leader, Stroke)
     frame.shape = "pill"  # type: ignore[misc]
     TextFrame(shape="oval")  # type: ignore[arg-type]
+    ticks = theme.axes.ticks
+    assert ticks is not None
+    assert_type(ticks, TickTheme)
+    assert_type(ticks.x_major_direction, Literal["outward", "inward", "both"])
+    assert_type(ticks.x_minor_direction, Literal["outward", "inward", "both"])
+    assert_type(ticks.y_major_direction, Literal["outward", "inward", "both"])
+    assert_type(ticks.y_minor_direction, Literal["outward", "inward", "both"])
+    assert_type(
+        ticks.copy_with(
+            x_major_direction="inward",
+            x_minor_direction="both",
+            y_major_direction="both",
+            y_minor_direction="inward",
+        ),
+        TickTheme,
+    )
+    TickTheme(stroke=ticks.stroke, length=5, x_major_direction="sideways")  # type: ignore[arg-type]
 
 
 def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap, waterfall: Waterfall) -> None:

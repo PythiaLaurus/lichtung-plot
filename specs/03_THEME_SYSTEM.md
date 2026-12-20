@@ -428,9 +428,19 @@ copy alignment/length/side values. Renaming changes neither complete validation
 nor which selected local text metric resolves a relationship.
 
 FrameSides requires a nonempty subset of top/right/bottom/left. No frame is None.
-FrameTheme owns those sides and StrokeTheme; TickTheme owns stroke and positive
-length. AxisTheme owns independent optional frame, cell_frame, ticks, grid and
-complete AxisSpacing. All cell frames show bottom/left sides. Publication uses
+FrameTheme owns those sides and StrokeTheme; TickTheme owns stroke, positive
+length, and four independent axis/kind directions (`TickDirection`: `Outward`
+default, `Inward`, or `Both`): `x_major_direction`, `x_minor_direction`,
+`y_major_direction`, and `y_minor_direction`. On standard primary and secondary
+X/Y axes (including top/bottom horizontal and left/right vertical axes and axis
+panels), `Outward` extends away from the data area toward the labels, `Inward`
+extends into the data area, and `Both` splits the total tick length evenly
+across the spine centerline. Reserved outward space accounts only for the
+actual outward protrusion of present ticks on that axis (zero extra tick space
+for `Inward`, half length for `Both`), while major and minor tick labels remain
+outside the axis and ticks are drawn outside data clipping. Floating axes retain
+their independent normal-side (`tick_side`) API. AxisTheme owns independent
+optional frame, cell_frame, ticks, grid and complete AxisSpacing. All cell frames show bottom/left sides. Publication uses
 a four-side ordinary frame with length 5 ticks and a 0.5 px MediumDash grid
 (RGB 218,224,229). Other ordinary frames show bottom/left sides. Nature and
 Science omit the grid; CHI uses a 0.6 px solid grid (RGB 206,214,222).

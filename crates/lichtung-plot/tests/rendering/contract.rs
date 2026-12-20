@@ -355,6 +355,229 @@ fn default_ticks_avoid_both_frame_corners_without_changing_the_display_domain() 
     assert_preserved_endpoint_semantics(values);
 }
 
+fn tick_theme_with(
+    length: u32,
+    x_major: lichtung_plot::theme::TickDirection,
+    x_minor: lichtung_plot::theme::TickDirection,
+    y_major: lichtung_plot::theme::TickDirection,
+    y_minor: lichtung_plot::theme::TickDirection,
+) -> lichtung_plot::Theme {
+    let base = lichtung_plot::Theme::publication();
+    let ticks = base
+        .axes()
+        .get_ticks()
+        .unwrap()
+        .clone()
+        .length(length)
+        .unwrap()
+        .x_major_direction(x_major)
+        .unwrap()
+        .x_minor_direction(x_minor)
+        .unwrap()
+        .y_major_direction(y_major)
+        .unwrap()
+        .y_minor_direction(y_minor)
+        .unwrap();
+    base.customize()
+        .axes(base.axes().clone().ticks(Some(ticks)).unwrap())
+        .build()
+        .unwrap()
+}
+
+fn assert_primary_and_secondary_tick_directions() {
+    use lichtung_plot::coordinates::{
+        AxisOptions, AxisRef, AxisSide, AxisTick, FloatingAxis, MajorTicks, MinorTicks,
+        SecondaryAxis,
+    };
+    use lichtung_plot::theme::TickDirection;
+
+    // Distinct X (major Inward, minor Both) and Y (major Both, minor Inward).
+    let mixed_xy = tick_theme_with(
+        6,
+        TickDirection::Inward,
+        TickDirection::Both,
+        TickDirection::Both,
+        TickDirection::Inward,
+    );
+    let outward_default = tick_theme_with(
+        6,
+        TickDirection::Outward,
+        TickDirection::Outward,
+        TickDirection::Outward,
+        TickDirection::Outward,
+    );
+
+    let make_sec = |side, label: &str| {
+        let opts = AxisOptions::new()
+            .major(MajorTicks::exact(vec![AxisTick::new(5., label)]))
+            .unwrap()
+            .minor_ticks(MinorTicks::positions([2.5]).unwrap());
+        SecondaryAxis::independent(side)
+            .limits(0., 10.)
+            .unwrap()
+            .options(opts)
+            .unwrap()
+    };
+    let make_plot = |theme: lichtung_plot::Theme| {
+        Plot::scatter(
+            NumericValues::new("x", [2., 5., 8.]),
+            NumericValues::new("y", [2., 5., 8.]),
+        )
+        .size(900, 620)
+        .x_limits(0., 10.)
+        .y_limits(0., 10.)
+        .x_ticks(vec![AxisTick::new(5., "5")])
+        .y_ticks(vec![AxisTick::new(5., "5")])
+        .x_minor_ticks(MinorTicks::positions([2.5]).unwrap())
+        .y_minor_ticks(MinorTicks::positions([2.5]).unwrap())
+        .secondary_axis(make_sec(AxisSide::Top, "T5"))
+        .unwrap()
+        .secondary_axis(make_sec(AxisSide::Right, "R5"))
+        .unwrap()
+        .floating_axis(
+            FloatingAxis::at(AxisRef::X, 5.)
+                .unwrap()
+                .tick_side_positive(false)
+                .options(
+                    AxisOptions::new()
+                        .major(MajorTicks::exact(vec![AxisTick::new(5., "F5")]))
+                        .unwrap(),
+                ),
+        )
+        .unwrap()
+        .theme(theme)
+    };
+
+    let mixed_plot = make_plot(mixed_xy);
+    let outward_svg = rendered_axes(&make_plot(outward_default));
+    let mixed_svg = rendered_axes(&mixed_plot);
+
+    let out_panel = super::parse_first_clip_rect(&outward_svg);
+    let mix_panel = super::parse_first_clip_rect(&mixed_svg);
+    assert!(mix_panel.height > out_panel.height && mix_panel.width > out_panel.width);
+
+    assert_inward_secondary_svg_geometry(&mixed_svg, mix_panel);
+    assert_tick_direction_recipe_and_axis_panels(&mixed_plot);
+}
+
+fn assert_inward_secondary_svg_geometry(svg: &str, panel: super::support::SvgRect) {
+    let doc = roxmltree::Document::parse(svg).unwrap();
+    let bottom = panel.y + panel.height;
+    let right = panel.x + panel.width;
+    // [primary X inward, primary X minor both, primary Y both, sec top inward, sec right both]
+    let mut found = [false; 5];
+    for line in doc.descendants().filter(|n| n.has_tag_name("polyline")) {
+        let Some((a, b)) = line.attribute("points").and_then(|p| p.split_once(' ')) else {
+            continue;
+        };
+        if b.contains(' ') {
+            continue;
+        }
+        let parse = |s: &str| {
+            let (x, y) = s.split_once(',').unwrap();
+            (x.parse::<f64>().unwrap(), y.parse::<f64>().unwrap())
+        };
+        let ((x0, y0), (x1, y1)) = (parse(a), parse(b));
+        let clipped = line
+            .ancestors()
+            .any(|anc| anc.attribute("clip-path").is_some());
+        if x0.total_cmp(&x1).is_eq() && (x0 - (panel.x + panel.width * 0.5)).abs() < 1.0 {
+            let (lo, hi) = (y0.min(y1), y0.max(y1));
+            if (hi - lo - 6.0).abs() < 0.2 && hi < bottom && lo > panel.y {
+                assert!(!clipped, "primary X inward tick must not be data-clipped");
+                found[0] = true;
+            }
+            if (hi - lo - 4.5).abs() < 0.2 && lo >= panel.y - 0.1 && hi > panel.y + 4.0 {
+                assert!(!clipped, "secondary top inward tick must not be clipped");
+                found[3] = true;
+            }
+        }
+        if x0.total_cmp(&x1).is_eq() && (x0 - (panel.x + panel.width * 0.25)).abs() < 1.0 {
+            let (lo, hi) = (y0.min(y1), y0.max(y1));
+            if lo < bottom && hi > bottom && ((bottom - lo) - (hi - bottom)).abs() < 0.2 {
+                found[1] = true;
+            }
+        }
+        if y0.total_cmp(&y1).is_eq() && (y0 - (panel.y + panel.height * 0.5)).abs() < 1.0 {
+            let (lo, hi) = (x0.min(x1), x0.max(x1));
+            if (hi - lo - 6.0).abs() < 0.2
+                && lo < panel.x
+                && hi > panel.x
+                && ((panel.x - lo) - (hi - panel.x)).abs() < 0.2
+            {
+                assert!(!clipped, "primary Y both tick must not be data-clipped");
+                found[2] = true;
+            }
+            if (hi - lo - 4.5).abs() < 0.2
+                && lo < right
+                && hi > right
+                && ((right - lo) - (hi - right)).abs() < 0.2
+            {
+                assert!(!clipped, "secondary right both tick must not be clipped");
+                found[4] = true;
+            }
+        }
+    }
+    assert!(found.into_iter().all(|ok| ok), "{found:?}");
+    let texts = super::parse_text_elements(svg);
+    assert!(texts.iter().any(|t| t.content == "T5" && t.y < panel.y));
+    assert!(texts.iter().any(|t| t.content == "R5" && t.x > right));
+    assert!(texts.iter().any(|t| t.content == "F5"));
+}
+
+fn assert_tick_direction_recipe_and_axis_panels<K: lichtung_plot::kind::Marker>(plot: &Plot<K>) {
+    use lichtung_plot::coordinates::{Axis as PublicAxis, AxisTick, MajorTicks};
+    use lichtung_plot::theme::TickDirection;
+    use lichtung_plot::Canvas;
+
+    let directory = tempfile::tempdir().unwrap();
+    let recipe_path = directory.path().join("ticks.toml");
+    let recipe = plot.get_recipe().unwrap();
+    recipe.write(&recipe_path).unwrap();
+    let toml = std::fs::read_to_string(&recipe_path).unwrap();
+    assert!(toml.contains("x_major_direction = \"inward\""));
+    assert!(toml.contains("x_minor_direction = \"both\""));
+    assert!(toml.contains("y_major_direction = \"both\""));
+    assert!(toml.contains("y_minor_direction = \"inward\""));
+    let parsed = lichtung_plot::recipe::Recipe::read(&recipe_path).unwrap();
+    let roundtrip_path = directory.path().join("ticks-rt.toml");
+    parsed.write(&roundtrip_path).unwrap();
+    assert_eq!(std::fs::read_to_string(&roundtrip_path).unwrap(), toml);
+
+    let canvas = Canvas::grid(2, 2)
+        .unwrap()
+        .theme(tick_theme_with(
+            6,
+            TickDirection::Inward,
+            TickDirection::Both,
+            TickDirection::Both,
+            TickDirection::Inward,
+        ))
+        .panel(
+            0,
+            0,
+            PublicAxis::top((0., 10.))
+                .unwrap()
+                .major(MajorTicks::exact(vec![AxisTick::new(5., "AT")])),
+        )
+        .unwrap()
+        .panel(
+            1,
+            1,
+            PublicAxis::right((0., 10.))
+                .unwrap()
+                .major(MajorTicks::exact(vec![AxisTick::new(5., "AR")])),
+        )
+        .unwrap()
+        .size(600, 400);
+    let path = directory.path().join("axis-panels.svg");
+    canvas.svg_preserve_text(&path).unwrap();
+    let panel_svg = std::fs::read_to_string(path).unwrap();
+    let panel_texts = super::parse_text_elements(&panel_svg);
+    assert!(panel_texts.iter().any(|t| t.content == "AT"));
+    assert!(panel_texts.iter().any(|t| t.content == "AR"));
+}
+
 #[test]
 fn generated_vertical_labels_keep_the_fitted_numeric_request() {
     use lichtung_plot::NumericFormat;
@@ -384,4 +607,5 @@ fn generated_vertical_labels_keep_the_fitted_numeric_request() {
             .strip_prefix("start: ")
             .is_some_and(|value| value.parse::<f64>().is_ok())
     }));
+    assert_primary_and_secondary_tick_directions();
 }

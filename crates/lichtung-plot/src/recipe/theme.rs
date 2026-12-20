@@ -23,7 +23,7 @@ use crate::{
         PointOutlineTheme, PointRadii, PointRoles, PointTheme, ReferenceStrokeRoles, RootTextRoles,
         RootTitleSpacing, SignificanceGeometry, SizedPointTheme, SolidStrokeTheme, StrokeRoles,
         StrokeTheme, SummaryStrokeRoles, SupplementalPointTheme, SurfaceTheme, TextFrameTheme,
-        TextPanelSpacing, TextTheme, TickTheme, TypographyTheme, ValueShelfSpacing,
+        TextPanelSpacing, TextTheme, TickDirection, TickTheme, TypographyTheme, ValueShelfSpacing,
     },
     Color, Result, Theme,
 };
@@ -872,10 +872,120 @@ record!(try FrameTheme {
     stroke => get_stroke [borrow],
 });
 
-record!(try TickTheme {
-    stroke => get_stroke [borrow],
-    length => get_length [copy],
+choice!(TickDirection {
+    Outward => "outward",
+    Inward => "inward",
+    Both => "both",
 });
+
+const TICK_THEME_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<StrokeTheme>("stroke"),
+    grammar::optional::<u32>("length"),
+    grammar::optional::<TickDirection>("x_major_direction"),
+    grammar::optional::<TickDirection>("x_minor_direction"),
+    grammar::optional::<TickDirection>("y_major_direction"),
+    grammar::optional::<TickDirection>("y_minor_direction"),
+];
+
+const TICK_THEME_INHERITED_FIELDS: &[grammar::Field] = &[
+    grammar::custom("stroke", false, StrokeTheme::schema_with_default),
+    grammar::optional::<u32>("length"),
+    grammar::optional::<TickDirection>("x_major_direction"),
+    grammar::optional::<TickDirection>("x_minor_direction"),
+    grammar::optional::<TickDirection>("y_major_direction"),
+    grammar::optional::<TickDirection>("y_minor_direction"),
+];
+
+impl TryEncode for TickTheme {
+    fn try_encode(&self, mut writer: Writer<'_>) -> Result<Value> {
+        let mut record = InlineTable::new();
+        record.insert(
+            "stroke",
+            self.get_stroke()
+                .encode_field(writer.as_deref_mut(), "stroke")?,
+        );
+        record.insert("length", self.get_length().encode_field(writer, "length")?);
+        if self.get_x_major_direction() != TickDirection::Outward {
+            record.insert("x_major_direction", self.get_x_major_direction().encode());
+        }
+        if self.get_x_minor_direction() != TickDirection::Outward {
+            record.insert("x_minor_direction", self.get_x_minor_direction().encode());
+        }
+        if self.get_y_major_direction() != TickDirection::Outward {
+            record.insert("y_major_direction", self.get_y_major_direction().encode());
+        }
+        if self.get_y_minor_direction() != TickDirection::Outward {
+            record.insert("y_minor_direction", self.get_y_minor_direction().encode());
+        }
+        Ok(record.into())
+    }
+}
+
+impl Codec for TickTheme {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::with(
+            grammar::record(ctx, TICK_THEME_FIELDS),
+            grammar::required(&["stroke", "length"]),
+        )
+    }
+
+    fn schema_with_default(ctx: &mut Schema) -> serde_json::Value {
+        ctx.named(
+            &format!("Inherited<{}>", std::any::type_name::<Self>()),
+            |ctx| grammar::record(ctx, TICK_THEME_INHERITED_FIELDS),
+        )
+    }
+
+    fn decode(item: &Item, base: Option<Self>) -> Result<Self> {
+        let fields = grammar::record_fields(item, TICK_THEME_FIELDS)?;
+        let stroke: StrokeTheme = field(
+            fields,
+            "stroke",
+            base.as_ref().map(|value| value.get_stroke().clone()),
+        )?;
+        let length: u32 = field(fields, "length", base.as_ref().map(Self::get_length))?;
+        let x_major_direction: TickDirection = field(
+            fields,
+            "x_major_direction",
+            Some(
+                base.as_ref()
+                    .map_or(TickDirection::Outward, Self::get_x_major_direction),
+            ),
+        )?;
+        let x_minor_direction: TickDirection = field(
+            fields,
+            "x_minor_direction",
+            Some(
+                base.as_ref()
+                    .map_or(TickDirection::Outward, Self::get_x_minor_direction),
+            ),
+        )?;
+        let y_major_direction: TickDirection = field(
+            fields,
+            "y_major_direction",
+            Some(
+                base.as_ref()
+                    .map_or(TickDirection::Outward, Self::get_y_major_direction),
+            ),
+        )?;
+        let y_minor_direction: TickDirection = field(
+            fields,
+            "y_minor_direction",
+            Some(
+                base.as_ref()
+                    .map_or(TickDirection::Outward, Self::get_y_minor_direction),
+            ),
+        )?;
+        Self::from_parts(
+            stroke,
+            length,
+            x_major_direction,
+            x_minor_direction,
+            y_major_direction,
+            y_minor_direction,
+        )
+    }
+}
 
 record!(AxisSpacing {
     x_tick_label_gap => get_x_tick_label_gap [borrow],

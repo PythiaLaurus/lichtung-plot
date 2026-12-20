@@ -122,17 +122,73 @@ impl FrameTheme {
     }
 }
 
-/// Complete tick stroke and positive integral CSS length.
+/// Direction a standard axis tick extends relative to its axis spine.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TickDirection {
+    /// Extend outward from the plot area, toward the axis labels (default).
+    #[default]
+    Outward,
+    /// Extend inward into the plot area, opposite the axis labels.
+    Inward,
+    /// Split the total tick length evenly between inward and outward sides.
+    Both,
+}
+
+impl TickDirection {
+    /// Split `total` length into `(outward, inward)` extents where `outward + inward == total`.
+    #[must_use]
+    pub(crate) fn split(self, total: f64) -> (f64, f64) {
+        match self {
+            Self::Outward => (total, 0.0),
+            Self::Inward => (0.0, total),
+            Self::Both => {
+                let half = total / 2.0;
+                (half, half)
+            }
+        }
+    }
+}
+
+/// Complete tick stroke, positive integral CSS length, and independent X/Y major/minor directions.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TickTheme {
     pub(crate) stroke: StrokeTheme,
     pub(crate) length: u32,
+    pub(crate) x_major_direction: TickDirection,
+    pub(crate) x_minor_direction: TickDirection,
+    pub(crate) y_major_direction: TickDirection,
+    pub(crate) y_minor_direction: TickDirection,
 }
 
 impl TickTheme {
-    /// Construct the tick stroke and positive CSS length.
+    /// Construct the tick stroke and positive CSS length with outward X/Y major and minor ticks.
     pub fn new(stroke: StrokeTheme, length: u32) -> Result<Self> {
-        let value = Self { stroke, length };
+        Self::from_parts(
+            stroke,
+            length,
+            TickDirection::Outward,
+            TickDirection::Outward,
+            TickDirection::Outward,
+            TickDirection::Outward,
+        )
+    }
+
+    pub(crate) fn from_parts(
+        stroke: StrokeTheme,
+        length: u32,
+        x_major_direction: TickDirection,
+        x_minor_direction: TickDirection,
+        y_major_direction: TickDirection,
+        y_minor_direction: TickDirection,
+    ) -> Result<Self> {
+        let value = Self {
+            stroke,
+            length,
+            x_major_direction,
+            x_minor_direction,
+            y_major_direction,
+            y_minor_direction,
+        };
         value.validate()?;
         Ok(value)
     }
@@ -153,17 +209,183 @@ impl TickTheme {
     pub fn get_length(&self) -> u32 {
         self.length
     }
+    /// Inspect the X-axis major tick direction.
+    pub fn get_x_major_direction(&self) -> TickDirection {
+        self.x_major_direction
+    }
+    /// Inspect the X-axis minor tick direction.
+    pub fn get_x_minor_direction(&self) -> TickDirection {
+        self.x_minor_direction
+    }
+    /// Inspect the Y-axis major tick direction.
+    pub fn get_y_major_direction(&self) -> TickDirection {
+        self.y_major_direction
+    }
+    /// Inspect the Y-axis minor tick direction.
+    pub fn get_y_minor_direction(&self) -> TickDirection {
+        self.y_minor_direction
+    }
+
+    pub(crate) fn major_direction_for(&self, side: crate::layout::AxisSide) -> TickDirection {
+        match side {
+            crate::layout::AxisSide::Bottom => self.x_major_direction,
+            crate::layout::AxisSide::Left => self.y_major_direction,
+        }
+    }
+
+    pub(crate) fn minor_direction_for(&self, side: crate::layout::AxisSide) -> TickDirection {
+        match side {
+            crate::layout::AxisSide::Bottom => self.x_minor_direction,
+            crate::layout::AxisSide::Left => self.y_minor_direction,
+        }
+    }
 
     pub(crate) fn minor_length(&self) -> f64 {
         (f64::from(self.length) * 0.6).max(2.)
     }
+
+    /// Outward extent past the spine centerline for major ticks on `side`, clearing `frame_half`.
+    pub(crate) fn major_outward(
+        &self,
+        side: crate::layout::AxisSide,
+        frame_half: &ExactLength,
+    ) -> Result<ExactLength> {
+        let stroke_half = f64::from(self.stroke.get_width()) / 2.0;
+        match self.major_direction_for(side) {
+            TickDirection::Outward => frame_half
+                .add_pixels(f64::from(self.length))?
+                .add_pixels(stroke_half),
+            TickDirection::Inward => Ok(frame_half.clone()),
+            TickDirection::Both => {
+                let tick_out =
+                    ExactLength::pixels(f64::from(self.length) / 2.0)?.add_pixels(stroke_half)?;
+                Ok(if tick_out.compare(frame_half).is_gt() {
+                    tick_out
+                } else {
+                    frame_half.clone()
+                })
+            }
+        }
+    }
+
+    /// Inward extent past the spine centerline for major ticks on `side`, clearing `frame_half`.
+    pub(crate) fn major_inward(
+        &self,
+        side: crate::layout::AxisSide,
+        frame_half: &ExactLength,
+    ) -> Result<ExactLength> {
+        let stroke_half = f64::from(self.stroke.get_width()) / 2.0;
+        match self.major_direction_for(side) {
+            TickDirection::Outward => Ok(frame_half.clone()),
+            TickDirection::Inward => frame_half
+                .add_pixels(f64::from(self.length))?
+                .add_pixels(stroke_half),
+            TickDirection::Both => {
+                let tick_in =
+                    ExactLength::pixels(f64::from(self.length) / 2.0)?.add_pixels(stroke_half)?;
+                Ok(if tick_in.compare(frame_half).is_gt() {
+                    tick_in
+                } else {
+                    frame_half.clone()
+                })
+            }
+        }
+    }
+
+    /// Outward extent past the spine centerline for minor ticks on `side`, clearing `frame_half`.
+    pub(crate) fn minor_outward(
+        &self,
+        side: crate::layout::AxisSide,
+        frame_half: &ExactLength,
+    ) -> Result<ExactLength> {
+        let stroke_half = f64::from(self.stroke.get_width()) / 2.0;
+        match self.minor_direction_for(side) {
+            TickDirection::Outward => {
+                let tick_out = ExactLength::pixels(self.minor_length())?.add_pixels(stroke_half)?;
+                Ok(if tick_out.compare(frame_half).is_gt() {
+                    tick_out
+                } else {
+                    frame_half.clone()
+                })
+            }
+            TickDirection::Inward => Ok(frame_half.clone()),
+            TickDirection::Both => {
+                let tick_out =
+                    ExactLength::pixels(self.minor_length() / 2.0)?.add_pixels(stroke_half)?;
+                Ok(if tick_out.compare(frame_half).is_gt() {
+                    tick_out
+                } else {
+                    frame_half.clone()
+                })
+            }
+        }
+    }
+
     /// Replace only the complete tick stroke.
     pub fn stroke(self, stroke: StrokeTheme) -> Result<Self> {
-        Self::new(stroke, self.length)
+        Self::from_parts(
+            stroke,
+            self.length,
+            self.x_major_direction,
+            self.x_minor_direction,
+            self.y_major_direction,
+            self.y_minor_direction,
+        )
     }
     /// Replace only the positive CSS tick length.
     pub fn length(self, length: u32) -> Result<Self> {
-        Self::new(self.stroke, length)
+        Self::from_parts(
+            self.stroke,
+            length,
+            self.x_major_direction,
+            self.x_minor_direction,
+            self.y_major_direction,
+            self.y_minor_direction,
+        )
+    }
+    /// Replace only the X-axis major tick direction.
+    pub fn x_major_direction(self, x_major_direction: TickDirection) -> Result<Self> {
+        Self::from_parts(
+            self.stroke,
+            self.length,
+            x_major_direction,
+            self.x_minor_direction,
+            self.y_major_direction,
+            self.y_minor_direction,
+        )
+    }
+    /// Replace only the X-axis minor tick direction.
+    pub fn x_minor_direction(self, x_minor_direction: TickDirection) -> Result<Self> {
+        Self::from_parts(
+            self.stroke,
+            self.length,
+            self.x_major_direction,
+            x_minor_direction,
+            self.y_major_direction,
+            self.y_minor_direction,
+        )
+    }
+    /// Replace only the Y-axis major tick direction.
+    pub fn y_major_direction(self, y_major_direction: TickDirection) -> Result<Self> {
+        Self::from_parts(
+            self.stroke,
+            self.length,
+            self.x_major_direction,
+            self.x_minor_direction,
+            y_major_direction,
+            self.y_minor_direction,
+        )
+    }
+    /// Replace only the Y-axis minor tick direction.
+    pub fn y_minor_direction(self, y_minor_direction: TickDirection) -> Result<Self> {
+        Self::from_parts(
+            self.stroke,
+            self.length,
+            self.x_major_direction,
+            self.x_minor_direction,
+            self.y_major_direction,
+            y_minor_direction,
+        )
     }
 }
 
@@ -226,24 +448,38 @@ pub(crate) struct AxisChrome<'a> {
 }
 
 impl AxisChrome<'_> {
+    fn frame_half(&self, side: crate::layout::AxisSide) -> Result<ExactLength> {
+        let frame = self.frame.filter(|frame| match side {
+            crate::layout::AxisSide::Bottom => frame.get_sides().get_bottom(),
+            crate::layout::AxisSide::Left => frame.get_sides().get_left(),
+        });
+        ExactLength::pixels(
+            frame.map_or(0.0, |frame| f64::from(frame.get_stroke().get_width()) / 2.0),
+        )
+    }
+
     pub(crate) fn outward(
         &self,
         side: crate::layout::AxisSide,
         present_ticks: bool,
     ) -> Result<ExactLength> {
-        let frame = self.frame.filter(|frame| match side {
-            crate::layout::AxisSide::Bottom => frame.get_sides().get_bottom(),
-            crate::layout::AxisSide::Left => frame.get_sides().get_left(),
-        });
-        let mut length = ExactLength::pixels(
-            frame.map_or(0.0, |frame| f64::from(frame.get_stroke().get_width()) / 2.0),
-        )?;
-        if let Some(ticks) = self.ticks.filter(|_| present_ticks) {
-            length = length
-                .add_pixels(f64::from(ticks.get_length()))?
-                .add_pixels(f64::from(ticks.get_stroke().get_width()) / 2.0)?;
-        }
-        Ok(length)
+        let frame_half = self.frame_half(side)?;
+        let Some(ticks) = self.ticks.filter(|_| present_ticks) else {
+            return Ok(frame_half);
+        };
+        ticks.major_outward(side, &frame_half)
+    }
+
+    pub(crate) fn inward(
+        &self,
+        side: crate::layout::AxisSide,
+        present_ticks: bool,
+    ) -> Result<ExactLength> {
+        let frame_half = self.frame_half(side)?;
+        let Some(ticks) = self.ticks.filter(|_| present_ticks) else {
+            return Ok(frame_half);
+        };
+        ticks.major_inward(side, &frame_half)
     }
 }
 
@@ -407,6 +643,10 @@ impl AxisTheme {
         }
         if let Some(ticks) = self.get_ticks() {
             round.observe_count(ticks.get_length() as usize)?;
+            round.observe_count(ticks.get_x_major_direction() as usize)?;
+            round.observe_count(ticks.get_x_minor_direction() as usize)?;
+            round.observe_count(ticks.get_y_major_direction() as usize)?;
+            round.observe_count(ticks.get_y_minor_direction() as usize)?;
         }
         for spacing in self.get_spacing().relationships() {
             spacing.observe_feedback(round)?;
@@ -418,6 +658,9 @@ impl AxisTheme {
 impl AxisLengths {
     pub(crate) fn before(value: &ExactLength, anchor: f64) -> Result<f64> {
         Self::pixels(value.before(anchor)?)
+    }
+    pub(crate) fn after(value: &ExactLength, anchor: f64) -> Result<f64> {
+        value.after_pixels(anchor)
     }
     pub(crate) fn hard(value: &ExactLength) -> Result<f64> {
         Self::pixels(value.round(SpatialRounding::Ceil)?)
@@ -434,5 +677,171 @@ impl AxisLengths {
             ));
         }
         Ok(value.quanta() as f64 / 1024.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{style::LinePattern, Color};
+
+    fn stroke(width: f32) -> StrokeTheme {
+        StrokeTheme::new(Color::rgb(0, 0, 0), width, LinePattern::Solid).unwrap()
+    }
+
+    #[test]
+    fn tick_direction_defaults_split_and_outward_inward_reserves() {
+        use crate::layout::AxisSide;
+
+        let base = TickTheme::new(stroke(0.8), 5).unwrap();
+        assert_eq!(base.get_x_major_direction(), TickDirection::Outward);
+        assert_eq!(base.get_x_minor_direction(), TickDirection::Outward);
+        assert_eq!(base.get_y_major_direction(), TickDirection::Outward);
+        assert_eq!(base.get_y_minor_direction(), TickDirection::Outward);
+        assert_eq!(TickDirection::Outward.split(5.0), (5.0, 0.0));
+        assert_eq!(TickDirection::Inward.split(5.0), (0.0, 5.0));
+        assert_eq!(TickDirection::Both.split(5.0), (2.5, 2.5));
+
+        let mixed = base
+            .clone()
+            .x_major_direction(TickDirection::Inward)
+            .unwrap()
+            .x_minor_direction(TickDirection::Both)
+            .unwrap()
+            .y_major_direction(TickDirection::Both)
+            .unwrap()
+            .y_minor_direction(TickDirection::Inward)
+            .unwrap();
+        assert_eq!(mixed.get_x_major_direction(), TickDirection::Inward);
+        assert_eq!(mixed.get_x_minor_direction(), TickDirection::Both);
+        assert_eq!(mixed.get_y_major_direction(), TickDirection::Both);
+        assert_eq!(mixed.get_y_minor_direction(), TickDirection::Inward);
+        // Editing stroke or length preserves all four configured directions.
+        let edited = mixed
+            .clone()
+            .length(6)
+            .unwrap()
+            .stroke(stroke(1.2))
+            .unwrap();
+        assert_eq!(edited.get_length(), 6);
+        assert_eq!(edited.get_x_major_direction(), TickDirection::Inward);
+        assert_eq!(edited.get_x_minor_direction(), TickDirection::Both);
+        assert_eq!(edited.get_y_major_direction(), TickDirection::Both);
+        assert_eq!(edited.get_y_minor_direction(), TickDirection::Inward);
+
+        let frame = ExactLength::pixels(0.4).unwrap();
+        assert_eq!(
+            AxisLengths::hard(&base.major_outward(AxisSide::Bottom, &frame).unwrap()).unwrap(),
+            5.800_781_25
+        );
+        assert_eq!(
+            AxisLengths::hard(&base.major_inward(AxisSide::Bottom, &frame).unwrap()).unwrap(),
+            0.400_390_625
+        );
+        // X is Inward (outward=frame, inward=frame+5+0.4), Y is Both (2.9 on both sides).
+        assert_eq!(
+            AxisLengths::hard(&mixed.major_outward(AxisSide::Bottom, &frame).unwrap()).unwrap(),
+            0.400_390_625
+        );
+        assert_eq!(
+            AxisLengths::hard(&mixed.major_inward(AxisSide::Bottom, &frame).unwrap()).unwrap(),
+            5.800_781_25
+        );
+        assert_eq!(
+            AxisLengths::hard(&mixed.major_outward(AxisSide::Left, &frame).unwrap()).unwrap(),
+            2.900_390_625
+        );
+        assert_eq!(
+            AxisLengths::hard(&mixed.major_inward(AxisSide::Left, &frame).unwrap()).unwrap(),
+            2.900_390_625
+        );
+        // A frame thicker than half the tick length still governs outward clearance.
+        let thick = ExactLength::pixels(4.0).unwrap();
+        assert_eq!(
+            AxisLengths::hard(&mixed.major_outward(AxisSide::Left, &thick).unwrap()).unwrap(),
+            4.0
+        );
+    }
+
+    #[test]
+    fn tick_direction_recipe_round_trip_and_inheritance() {
+        use crate::recipe::codec::{Codec, TryEncode};
+        use crate::Theme;
+
+        let default_theme = Theme::publication();
+        let edited_ticks = default_theme
+            .axes()
+            .get_ticks()
+            .unwrap()
+            .clone()
+            .x_major_direction(TickDirection::Inward)
+            .unwrap()
+            .x_minor_direction(TickDirection::Both)
+            .unwrap()
+            .y_major_direction(TickDirection::Both)
+            .unwrap()
+            .y_minor_direction(TickDirection::Inward)
+            .unwrap();
+        let custom = default_theme
+            .customize()
+            .axes(
+                default_theme
+                    .axes()
+                    .clone()
+                    .ticks(Some(edited_ticks.clone()))
+                    .unwrap(),
+            )
+            .build()
+            .unwrap();
+
+        let encoded = custom.try_encode(None).unwrap();
+        let doc: toml_edit::DocumentMut = format!("theme = {encoded}\n").parse().unwrap();
+        let decoded = Theme::decode(&doc["theme"], None).unwrap();
+        assert_eq!(decoded.axes().get_ticks(), Some(&edited_ticks));
+
+        // Partial override inherits stroke/length/other directions from preset.
+        let partial: toml_edit::DocumentMut =
+            r#"theme = { preset = "publication", axes = { ticks = { x_major_direction = "both", y_minor_direction = "inward" } } }"#
+                .parse()
+                .unwrap();
+        let inherited = Theme::decode(&partial["theme"], None).unwrap();
+        let ticks = inherited.axes().get_ticks().unwrap();
+        assert_eq!(ticks.get_x_major_direction(), TickDirection::Both);
+        assert_eq!(ticks.get_x_minor_direction(), TickDirection::Outward);
+        assert_eq!(ticks.get_y_major_direction(), TickDirection::Outward);
+        assert_eq!(ticks.get_y_minor_direction(), TickDirection::Inward);
+        assert_eq!(ticks.get_length(), 5);
+
+        // Standalone tick table without direction fields defaults to outward.
+        let legacy: toml_edit::DocumentMut =
+            r##"ticks = { stroke = { color = "#000000", width = 1.0, pattern = "solid" }, length = 4 }"##
+                .parse()
+                .unwrap();
+        let decoded_ticks = TickTheme::decode(&legacy["ticks"], None).unwrap();
+        assert_eq!(
+            decoded_ticks.get_x_major_direction(),
+            TickDirection::Outward
+        );
+        assert_eq!(
+            decoded_ticks.get_x_minor_direction(),
+            TickDirection::Outward
+        );
+        assert_eq!(
+            decoded_ticks.get_y_major_direction(),
+            TickDirection::Outward
+        );
+        assert_eq!(
+            decoded_ticks.get_y_minor_direction(),
+            TickDirection::Outward
+        );
+
+        // Unknown directions and removed non-axis-specific keys are rejected.
+        for bad in [
+            r#"theme = { preset = "publication", axes = { ticks = { x_major_direction = "sideways" } } }"#,
+            r#"theme = { preset = "publication", axes = { ticks = { major_direction = "inward" } } }"#,
+        ] {
+            let invalid: toml_edit::DocumentMut = bad.parse().unwrap();
+            assert!(Theme::decode(&invalid["theme"], None).is_err());
+        }
     }
 }

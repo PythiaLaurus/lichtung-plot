@@ -6,7 +6,7 @@ from lichtung_plot import Color, Text, Theme, scatter
 from lichtung_plot.layout import Insets, Length, RelativeSpacing
 from lichtung_plot.style import Paint, Stroke
 from lichtung_plot.text import TextFrame, TextLayout, TextTarget
-from lichtung_plot.theme import TextFrameTheme
+from lichtung_plot.theme import TextFrameTheme, TickTheme
 
 
 def test_frame_override_omission_none_false_and_shape_copy_with():
@@ -62,11 +62,37 @@ def test_complete_theme_role_metrics_readback():
     assert spacing.title_gap == base.legend.spacing.title_gap
     legend = base.legend.copy_with(spacing=spacing)
     assert legend.spacing == spacing
+    ticks = base.axes.ticks
+    assert ticks is not None
+    assert (
+        ticks.x_major_direction,
+        ticks.x_minor_direction,
+        ticks.y_major_direction,
+        ticks.y_minor_direction,
+    ) == ("outward", "outward", "outward", "outward")
+    custom_ticks = TickTheme(
+        stroke=ticks.stroke,
+        length=6,
+        x_major_direction="inward",
+        x_minor_direction="both",
+        y_major_direction="both",
+        y_minor_direction="inward",
+    )
+    assert custom_ticks.copy_with(x_major_direction="outward").x_major_direction == "outward"
+    with pytest.raises(ValueError, match="outward"):
+        TickTheme(stroke=ticks.stroke, length=5, x_major_direction="sideways")
+    with pytest.raises(ValueError, match="outward"):
+        ticks.copy_with(y_minor_direction="diagonal")
+
     annotations = base.annotations.copy_with(text_frame=role)
     assert annotations.text_frame == role
     assert annotations.significance == base.annotations.significance
-    custom = base.copy_with(annotations=annotations)
+    custom = base.copy_with(
+        annotations=annotations, legend=legend,
+        axes=base.axes.copy_with(ticks=custom_ticks),
+    )
     assert custom.annotations.text_frame == role
+    assert custom.get_recipe().theme() == custom
 
     framed = Text("O", style=base.typography.root.title).copy_with(
         layout=TextLayout(frame=TextFrame()),

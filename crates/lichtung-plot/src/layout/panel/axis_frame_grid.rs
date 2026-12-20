@@ -1291,6 +1291,8 @@ impl Axis {
         theme: &crate::text::TextRequestContext<'_, '_>,
         standard: &super::CoordinateLayoutInputs,
         minor_len: f64,
+        minor_direction: crate::theme::TickDirection,
+        frame_half: f64,
         scope: &FitScope,
         minor_scaled: Option<&[f64]>,
         mut record_scaled: Option<&mut Vec<f64>>,
@@ -1298,6 +1300,16 @@ impl Axis {
         let mut minor_ticks = Vec::new();
         if !self.minor_ticks.is_empty() {
             let (x0, x1, y0, y1) = projection.pixel_box();
+            let (minor_out, minor_in) = minor_direction.split(minor_len);
+            let label_offset = if minor_len <= 0.0 {
+                0.0
+            } else {
+                match minor_direction {
+                    crate::theme::TickDirection::Outward => minor_len,
+                    crate::theme::TickDirection::Both => minor_out.max(frame_half),
+                    crate::theme::TickDirection::Inward => frame_half,
+                }
+            };
             fit::reserve(
                 &mut minor_ticks,
                 self.minor_ticks.len(),
@@ -1323,13 +1335,19 @@ impl Axis {
                         if px < x0 - 0.5 || px > x1 + 0.5 {
                             continue;
                         }
-                        [Point2D::new(px, y0), Point2D::new(px, y0 - minor_len)]
+                        [
+                            Point2D::new(px, y0 + minor_in),
+                            Point2D::new(px, y0 - minor_out),
+                        ]
                     }
                     AxisSide::Left => {
                         if py < y0 - 0.5 || py > y1 + 0.5 {
                             continue;
                         }
-                        [Point2D::new(x0, py), Point2D::new(x0 - minor_len, py)]
+                        [
+                            Point2D::new(x0 + minor_in, py),
+                            Point2D::new(x0 - minor_out, py),
+                        ]
                     }
                 };
                 let label = if !minor.label.is_empty() && self.tick_labels_visible {
@@ -1349,7 +1367,8 @@ impl Axis {
                         AxisSide::Bottom => (px, y0),
                         AxisSide::Left => (py, x0),
                     };
-                    let placement = minor_label_placement(&plan, side, parallel, anchor, minor_len);
+                    let placement =
+                        minor_label_placement(&plan, side, parallel, anchor, label_offset);
                     Some((plan, placement))
                 } else {
                     None
@@ -1572,24 +1591,54 @@ impl Axis {
         let tick_style = break_style.clone().filter(|_| marks_visible);
         let major_length = tick_appearance.map_or(0.0, |ticks| f64::from(ticks.get_length()));
         let minor_length = tick_appearance.map_or(0., crate::theme::TickTheme::minor_length);
-        let tick_length = if self.ticks.is_empty() {
-            minor_length
-        } else {
-            major_length
-        };
+        let major_direction = tick_appearance
+            .map_or(crate::theme::TickDirection::Outward, |ticks| {
+                ticks.major_direction_for(side)
+            });
+        let minor_direction = tick_appearance
+            .map_or(crate::theme::TickDirection::Outward, |ticks| {
+                ticks.minor_direction_for(side)
+            });
         let frame_offset = ExactLength::pixels(frame_half)?;
-        let tick_end = frame_offset.add_pixels(tick_length)?;
-        let outward = tick_end.add_pixels(
-            tick_style
-                .as_ref()
-                .map_or(0.0, |style| f64::from(style.width) / 2.0),
-        )?;
+        let major_outward = match tick_appearance.filter(|_| !self.ticks.is_empty()) {
+            Some(ticks) => ticks.major_outward(side, &frame_offset)?,
+            None => frame_offset.clone(),
+        };
+        let minor_outward = match tick_appearance.filter(|_| !self.minor_ticks.is_empty()) {
+            Some(ticks) => ticks.minor_outward(side, &frame_offset)?,
+            None => frame_offset.clone(),
+        };
+        let outward = if minor_outward.compare(&major_outward).is_gt() {
+            minor_outward
+        } else {
+            major_outward
+        };
         let anchor = match side {
             AxisSide::Bottom => panel.y0,
             AxisSide::Left => panel.x0,
         };
-        let segment_start = AxisLengths::before(&frame_offset, anchor)?;
-        let segment_end = AxisLengths::before(&tick_end, anchor)?;
+        let (segment_start, segment_end) = if tick_appearance.is_some() {
+            match major_direction {
+                crate::theme::TickDirection::Outward => (
+                    AxisLengths::before(&frame_offset, anchor)?,
+                    AxisLengths::before(&frame_offset.add_pixels(major_length)?, anchor)?,
+                ),
+                crate::theme::TickDirection::Inward => (
+                    AxisLengths::after(&frame_offset, anchor)?,
+                    AxisLengths::after(&frame_offset.add_pixels(major_length)?, anchor)?,
+                ),
+                crate::theme::TickDirection::Both => {
+                    let half = ExactLength::pixels(major_length / 2.0)?;
+                    (
+                        AxisLengths::after(&half, anchor)?,
+                        AxisLengths::before(&half, anchor)?,
+                    )
+                }
+            }
+        } else {
+            let pos = AxisLengths::before(&frame_offset, anchor)?;
+            (pos, pos)
+        };
         let mut ticks = Vec::new();
         fit::reserve(&mut ticks, self.ticks.len(), "frozen axis ticks")?;
         let (title_gap, title_width, tick_role, title_role) = match side {
@@ -1835,6 +1884,8 @@ impl Axis {
             theme,
             standard,
             minor_length,
+            minor_direction,
+            frame_half,
             scope,
             minor_scaled,
             record_scaled.map(|capture| &mut capture.minor),

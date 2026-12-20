@@ -4340,13 +4340,37 @@ class FrameTheme:
 
 @final
 class TickTheme:
-    def __new__(cls, *, stroke: StrokeTheme, length: int) -> TickTheme: ...
+    def __new__(
+        cls,
+        *,
+        stroke: StrokeTheme,
+        length: int,
+        x_major_direction: Literal["outward", "inward", "both"] = "outward",
+        x_minor_direction: Literal["outward", "inward", "both"] = "outward",
+        y_major_direction: Literal["outward", "inward", "both"] = "outward",
+        y_minor_direction: Literal["outward", "inward", "both"] = "outward",
+    ) -> TickTheme: ...
     @property
     def stroke(self) -> StrokeTheme: ...
     @property
     def length(self) -> int: ...
+    @property
+    def x_major_direction(self) -> Literal["outward", "inward", "both"]: ...
+    @property
+    def x_minor_direction(self) -> Literal["outward", "inward", "both"]: ...
+    @property
+    def y_major_direction(self) -> Literal["outward", "inward", "both"]: ...
+    @property
+    def y_minor_direction(self) -> Literal["outward", "inward", "both"]: ...
     def copy_with(
-        self, *, stroke: StrokeTheme = ..., length: int = ...
+        self,
+        *,
+        stroke: StrokeTheme = ...,
+        length: int = ...,
+        x_major_direction: Literal["outward", "inward", "both"] = ...,
+        x_minor_direction: Literal["outward", "inward", "both"] = ...,
+        y_major_direction: Literal["outward", "inward", "both"] = ...,
+        y_minor_direction: Literal["outward", "inward", "both"] = ...,
     ) -> TickTheme: ...
 
 @final

@@ -27,7 +27,7 @@ pub use annotation::{
     TextFrameTheme, ValueShelfSpacing,
 };
 pub(crate) use axis::AxisLengths;
-pub use axis::{AxisSpacing, AxisTheme, FrameSides, FrameTheme, TickTheme};
+pub use axis::{AxisSpacing, AxisTheme, FrameSides, FrameTheme, TickDirection, TickTheme};
 pub use composition::{
     CompositionTheme, FacetStripSpacing, HeaderSpacing, RootTitleSpacing, TextPanelSpacing,
 };

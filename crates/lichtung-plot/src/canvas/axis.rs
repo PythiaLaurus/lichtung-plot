@@ -938,9 +938,7 @@ impl AxisSource {
             return Ok(width);
         }
         let chrome = standard.axes.coordinate_chrome();
-        let frame = chrome
-            .frame
-            .map_or(0., |f| f64::from(f.get_stroke().get_width()) / 2.);
+        let inward = chrome.inward(self.orientation(), input.ticks)?;
         let mut band = chrome
             .outward(self.orientation(), input.ticks)?
             .add_pixels(input.label_extent)?;
@@ -971,7 +969,7 @@ impl AxisSource {
             band = band.add_length(&lengths.y_title_edge_padding);
         }
         Ok(AxisLengths::hard(&band)?
-            + crate::layout::kernel::required_length(frame)?
+            + AxisLengths::hard(&inward)?
             + if input.fixed_labels || !input.ticks || !self.major_labels(theme) {
                 MINIMUM_PANEL_SPAN
             } else {

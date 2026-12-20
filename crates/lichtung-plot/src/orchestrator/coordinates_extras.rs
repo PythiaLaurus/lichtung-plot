@@ -2651,21 +2651,46 @@ fn emit_secondary_axis(
     }
     let first_tick = snap.texts.len();
     let tick_len = 4.5;
+    let minor_len = 2.8;
+    let sec_axis_side = if horiz {
+        crate::layout::AxisSide::Bottom
+    } else {
+        crate::layout::AxisSide::Left
+    };
+    let major_direction = theme
+        .axes
+        .get_ticks()
+        .map_or(crate::theme::TickDirection::Outward, |ticks| {
+            ticks.major_direction_for(sec_axis_side)
+        });
+    let minor_direction = theme
+        .axes
+        .get_ticks()
+        .map_or(crate::theme::TickDirection::Outward, |ticks| {
+            ticks.minor_direction_for(sec_axis_side)
+        });
+    let (major_out, major_in) = major_direction.split(tick_len);
+    let (minor_out, minor_in) = minor_direction.split(minor_len);
+    let major_label_out = if tick_opts.minor_ticks.is_enabled() {
+        major_out.max(minor_out)
+    } else {
+        major_out
+    };
     // The shared span selects density. Retain text on the actual spine,
     // with the same projected centers for every generated time format.
     let major_tick = |coord| {
         if horiz {
             (
-                Point2D::new(coord, spine_pos),
-                Point2D::new(coord, spine_pos + sign * tick_len),
-                Point2D::new(coord, spine_pos + sign * (tick_len + 9.0)),
+                Point2D::new(coord, spine_pos - sign * major_in),
+                Point2D::new(coord, spine_pos + sign * major_out),
+                Point2D::new(coord, spine_pos + sign * (major_label_out + 9.0)),
                 TextAnchor::Middle,
             )
         } else {
             (
-                Point2D::new(spine_pos, coord),
-                Point2D::new(spine_pos + sign * tick_len, coord),
-                Point2D::new(spine_pos + sign * (tick_len + 4.0), coord),
+                Point2D::new(spine_pos - sign * major_in, coord),
+                Point2D::new(spine_pos + sign * major_out, coord),
+                Point2D::new(spine_pos + sign * (major_label_out + 4.0), coord),
                 if sign > 0.0 {
                     TextAnchor::Start
                 } else {
@@ -3210,32 +3235,31 @@ fn emit_secondary_axis(
                 )?;
             }
         }
-        let minor_len = 2.8;
         for (index, (&val, label)) in mpos.iter().zip(&mlabs).enumerate() {
             let Some((coord, scaled)) = map_sec_to_pixel(val) else {
                 continue;
             };
             let seg = if horiz {
                 vec![
-                    Point2D::new(coord, spine_pos),
-                    Point2D::new(coord, spine_pos + sign * minor_len),
+                    Point2D::new(coord, spine_pos - sign * minor_in),
+                    Point2D::new(coord, spine_pos + sign * minor_out),
                 ]
             } else {
                 vec![
-                    Point2D::new(spine_pos, coord),
-                    Point2D::new(spine_pos + sign * minor_len, coord),
+                    Point2D::new(spine_pos - sign * minor_in, coord),
+                    Point2D::new(spine_pos + sign * minor_out, coord),
                 ]
             };
             snap.unclipped_lines.push((seg, spine_style.clone()));
             if !label.is_empty() {
                 let (lbl_pt, anchor) = if horiz {
                     (
-                        Point2D::new(coord, spine_pos + sign * (minor_len + 8.0)),
+                        Point2D::new(coord, spine_pos + sign * (minor_out + 8.0)),
                         TextAnchor::Middle,
                     )
                 } else {
                     (
-                        Point2D::new(spine_pos + sign * (minor_len + 4.0), coord),
+                        Point2D::new(spine_pos + sign * (minor_out + 4.0), coord),
                         if sign > 0.0 {
                             TextAnchor::Start
                         } else {
