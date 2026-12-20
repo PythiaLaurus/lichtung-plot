@@ -29,7 +29,7 @@ pub enum LogKind {
     ElectricFieldStrength,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 pub(super) enum Base {
     #[serde(rename = "10")]
     Ten,
@@ -157,7 +157,56 @@ impl Additional {
     }
 }
 
+// Only unreferenced rows supply coordinate units. A level must match
+// one of these by convention, base and exact coefficient after dropping
+// its origin. Keep the four measures independent even at equal slopes.
+const MEASURES: [(LogKind, &str, &str); 4] = [
+    (LogKind::Power, "log_power", "[power]"),
+    (LogKind::Amplitude, "log_amplitude", "[amplitude]"),
+    (LogKind::Ratio, "log_ratio", ""),
+    (LogKind::FrequencyRatio, "log_frequency_ratio", ""),
+];
+
+pub(super) type Coordinate = (LogKind, Base, Q);
+
 impl Record {
+    pub(super) fn differences(
+        &self,
+    ) -> impl Iterator<Item = (Coordinate, catalog::Atom, [String; 2])> + '_ {
+        MEASURES
+            .into_iter()
+            .filter_map(|(kind, dimension, qualifier)| {
+                if self.reference.is_some() {
+                    return None;
+                }
+                let factor: Q = self
+                    .factors
+                    .get(&kind)?
+                    .parse()
+                    .expect("reviewed logarithmic factor");
+                let symbol = self.spellings.get(1).unwrap_or(&self.spellings[0]);
+                let name = format!("{symbol}{qualifier}");
+                let labels = [format!("Δ{name}"), format!("delta_{name}")];
+                let mut form = super::Form::default();
+                form.dimension.0 .0.insert(dimension.into(), Power::one());
+                // dx = d(ln r) * factor / ln(base). One coordinate unit
+                // represents ln(base) / factor in the natural coordinate.
+                form.scale = Scale::rational(factor.recip());
+                if self.base != Base::Natural {
+                    form.scale.logarithms.0.insert(self.base, Power::one());
+                }
+                let atom = catalog::Atom {
+                    base: labels[0].clone(),
+                    prefix: String::new(),
+                    delta: true,
+                    form,
+                    custom: false,
+                    prefixable: false,
+                };
+                Some(((kind, self.base, factor), atom, labels))
+            })
+    }
+
     fn resolve(&self, kind: Option<LogKind>) -> Result<(LogKind, Q, Option<Quantity>)> {
         let role = kind
             .or_else(|| {
@@ -189,6 +238,9 @@ fn validate_reference(q: &Quantity, kind: LogKind) -> Result<()> {
     let unit = q.unit();
     if q.value() <= 0.
         || unit.0.log.is_some()
+        || MEASURES
+            .iter()
+            .any(|(_, key, _)| unit.dimension().exponent(key).0 != 0)
         || unit.kind() == QuantityKind::Temperature
         || unit.dimension().iter().next().is_none()
     {
@@ -329,9 +381,25 @@ impl Unit {
     pub fn log_level(expression: &str, reference: Quantity, kind: LogKind) -> Result<Self> {
         build(expression, Some(kind), Some(reference))
     }
-    /// Logarithmic convention, if this is a level or a ratio.
+    pub(crate) fn is_log_position(&self) -> bool {
+        self.0.log.is_some()
+    }
+
+    /// Convention of a level, ratio or single logarithmic coordinate difference.
+    /// A difference has a linear scale and no reference.
     pub fn log_kind(&self) -> Option<LogKind> {
-        self.0.log.as_ref().map(|log| log.kind)
+        self.0.log.as_ref().map(|log| log.kind).or_else(|| {
+            let mut dimensions = self.dimension().iter();
+            let (key, (1, 1)) = dimensions.next()? else {
+                return None;
+            };
+            if dimensions.next().is_some() {
+                return None;
+            }
+            MEASURES
+                .iter()
+                .find_map(|&(kind, dimension, _)| (dimension == key).then_some(kind))
+        })
     }
     /// The captured physical reference of a logarithmic level.
     pub fn reference(&self) -> Option<Quantity> {

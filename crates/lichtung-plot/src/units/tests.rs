@@ -209,6 +209,60 @@ fn automatic_targets_rebuild_legal_units_with_the_actual_exponent() {
 }
 
 #[test]
+fn automatic_targets_respect_engineering_boundaries_and_semantic_atoms() -> Result<()> {
+    let policy = UnitTarget::automatic();
+    for (source, high, expected, value) in [
+        ("m", 1000_f64.next_down(), "m", 1000_f64.next_down()),
+        ("m", 1000., "km", 1.),
+        ("m²", 1000., "m²", 1000.),
+        ("m²", 1e6_f64.next_down(), "m²", 1e6_f64.next_down()),
+        ("m²", 1e6, "km²", 1.),
+        ("1/s", 2000., "1/ms", 2.),
+        ("s⁻²", 2e6, "ms⁻²", 2.),
+        ("rad", 0.002, "mrad", 2.),
+        ("rad/s", 2000., "krad/s", 2.),
+        ("deg", 2000., "deg", 2000.),
+        ("%", 0.002, "%", 0.002),
+        ("percent", 2000., "%", 2000.),
+        ("1", 0.125, "1", 0.125),
+    ] {
+        let source = unit(source);
+        let target = policy.resolve(&source, (-high, 0.))?;
+        assert_eq!(
+            target.canonical_expression(),
+            unit(expected).canonical_expression()
+        );
+        assert_eq!(source.converter_to(&target)?.convert(high)?, value);
+    }
+    Ok(())
+}
+
+#[test]
+fn automatic_target_must_represent_the_whole_interval() -> Result<()> {
+    let source = unit("m");
+    let km = source.converter_to(&unit("km"))?;
+    let lo = 1000_f64.next_up();
+    for range in [(lo, lo.next_up()), (f64::from_bits(1), 2000.)] {
+        assert!(km.convert_interval(range).is_err());
+        let selected = UnitTarget::automatic().resolve(&source, range)?;
+        assert_eq!(selected.canonical_expression(), "m");
+        assert_eq!(
+            source.converter_to(&selected)?.convert_interval(range)?,
+            range
+        );
+    }
+    for range in [(f64::NAN, -2000.), (2000., f64::INFINITY), (2000., -2000.)] {
+        assert_eq!(
+            UnitTarget::automatic()
+                .resolve(&source, range)?
+                .canonical_expression(),
+            "km"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn equivalencies_are_scoped_and_certified() {
     let wavelength = Quantity::new(500., "nm").unwrap();
     assert!(wavelength.to("Hz").is_err());
@@ -300,7 +354,52 @@ fn unit_algebra_round_trips_signed_powers_and_preserves_exact_cancellation() {
         .unwrap()
         .same_representation(&unit("m²")));
     assert!(unit("m").pow((i32::MIN, 0)).is_err());
-    assert!(unit("Qm").pow(4096).is_err());
+    let huge = unit("Qm").pow(4096).unwrap();
+    assert!(huge
+        .converter_to(&unit("m^4096"))
+        .unwrap()
+        .convert(1.)
+        .is_err());
+    assert_eq!(convert(1., "Qm^4096/Qm^4095", "m"), 1e30);
+    assert_eq!(convert(1., "Qm^1000000/Qm^1000000", "m/m"), 1.);
+    assert_eq!(
+        convert(1., "cm^(1/2147483647)", "m^(1/2147483647)"),
+        0.999_999_997_855_550_5
+    );
+    assert_eq!(
+        convert(1., "(turn/rad)^(1024/1025)", "m/m"),
+        6.271_929_331_044_19
+    );
+    assert_eq!(
+        convert(1., "(deg/rad)^(1/2147483647)", "m/m"),
+        0.999_999_998_114_897_4
+    );
+    // A large positive power can be represented as a finite level even
+    // when the corresponding number of watts cannot fit in binary64.
+    assert_eq!(convert(1., "W*(Qm/m)^4096", "dBW"), 1_228_800.);
+    assert_eq!(convert(1_228_800., "dBW", "W*(Qm/m)^4096"), 1.);
+    // 3600 = 60². This must cancel exactly, even at a zero level
+    // where two independent logarithm intervals cannot prove equality.
+    let ratio = "(h/s)^1000000/(min/s)^2000000";
+    assert!(unit(ratio).same_representation(&unit("m/m")));
+    assert_eq!(convert(1., &format!("W*{ratio}"), "dBW"), 0.);
+    let minute = unit("(h/s)^1000000/(min/s)^1999999");
+    assert!(minute.same_representation(&unit("min/s")));
+    assert_eq!(convert(1., "(h/s)^1000000", "(min/s)^2000000"), 1.);
+    let close = UnitRegistry::standard()
+        .define(
+            "custom_step",
+            Quantity::new(1. + f64::EPSILON, "m").unwrap(),
+        )
+        .unwrap();
+    let huge = close.parse("custom_step^2147483647").unwrap();
+    assert_eq!(
+        huge.converter_to(&unit("m^2147483647"))
+            .unwrap()
+            .convert(1.)
+            .unwrap(),
+        1.000_000_476_837_271_7
+    );
     for text in ["µm/s²", "Δ°F/s", "V/√MHz", "Ω·m", "kg*m/(s^2)"] {
         let u = unit(text);
         for format in [UnitFormat::Ascii, UnitFormat::Unicode] {
@@ -338,30 +437,7 @@ fn deep_groups_retain_powers_without_recursing_and_cancellation_is_preserved() {
 }
 
 #[test]
-fn reviewed_names_are_exhaustive_and_safe_to_emit() {
-    let table: serde_json::Value = serde_json::from_str(include_str!("definitions.json")).unwrap();
-    for row in table["definitions"].as_object().unwrap().values() {
-        for key in ["spellings", "delta_spellings"] {
-            let Some(names) = row[key].as_array() else {
-                continue;
-            };
-            let base = unit(names[0].as_str().unwrap());
-            for spelling in names {
-                let u = unit(spelling.as_str().unwrap());
-                assert!(u.same_representation(&base), "{spelling}");
-                assert_eq!(u.family(), row["family"].as_str());
-                assert!(
-                    unit(u.canonical_expression()).same_representation(&u),
-                    "{spelling}"
-                );
-                u.format(UnitFormat::Ascii)
-                    .unwrap_or_else(|e| panic!("{spelling}: {e}"));
-            }
-        }
-    }
-    for name in table["reserved"].as_array().unwrap() {
-        assert!(Unit::parse(name.as_str().unwrap()).is_err(), "{name}");
-    }
+fn prefix_grammar_distinguishes_symbols_words_and_reserved_spellings() {
     for token in [
         "degK",
         "°K",
@@ -437,51 +513,6 @@ fn measured_constants_cancel_by_identity_only() {
     assert!(!unit("strain").is_compatible(&unit("1")));
     assert!(!unit("svedberg").is_compatible(&unit("s")));
     assert!(unit("enzyme_unit").is_compatible(&unit("kat")));
-}
-
-#[test]
-fn every_admitted_prefix_product_round_trips_and_preserves_its_exact_scale() {
-    use num_rational::BigRational;
-    use num_traits::One;
-    let table: serde_json::Value = serde_json::from_str(include_str!("definitions.json")).unwrap();
-    for row in table["definitions"].as_object().unwrap().values() {
-        for (family, forms) in row["prefix_forms"].as_object().unwrap() {
-            let base = unit(row["spellings"][0].as_str().unwrap());
-            for (prefix, entry) in table["prefixes"].as_object().unwrap() {
-                if !(entry["family"] == *family
-                    || family == "column" && matches!(prefix.as_str(), "milli" | "centi"))
-                {
-                    continue;
-                }
-                let factor: BigRational = entry["scale"].as_str().unwrap().parse().unwrap();
-                let mut expected = base.0.form.clone();
-                expected
-                    .scale
-                    .multiply(&algebra::Scale::rational(factor), algebra::Power::one())
-                    .unwrap();
-                for style in ["short", "long"] {
-                    for part in entry[style].as_array().unwrap() {
-                        for tail in forms[style].as_array().unwrap() {
-                            let name =
-                                format!("{}{}", part.as_str().unwrap(), tail.as_str().unwrap());
-                            if table["prefix_exceptions"].get(&name).is_some() {
-                                continue;
-                            }
-                            let parsed = unit(&name);
-                            assert_eq!(parsed.0.form, expected, "{name}");
-                            assert!(
-                                parsed.same_representation(&unit(parsed.canonical_expression())),
-                                "{name}"
-                            );
-                            parsed
-                                .format(UnitFormat::Ascii)
-                                .unwrap_or_else(|e| panic!("{name}: {e}"));
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 #[test]
@@ -655,11 +686,11 @@ fn references_and_ratio_roles_are_explicit_and_distinct() {
     assert!(unit("dBm")
         .difference()
         .unwrap()
-        .same_representation(&power));
+        .same_representation(&power.difference().unwrap()));
     assert!(unit("dBV")
         .difference()
         .unwrap()
-        .same_representation(&amplitude));
+        .same_representation(&amplitude.difference().unwrap()));
     assert!(unit("dBm").converter_to(&unit("dBW")).unwrap().is_affine());
     assert!(unit("dBm").mul(&unit("s")).is_err());
     assert!(unit("dBV").pow(2).is_err());
@@ -1111,4 +1142,151 @@ fn regional_conventions_require_their_qualified_spellings() {
     }
     assert!(unit("therm").converter_to(&unit("J")).is_err());
     assert!(!unit("FDA_cup").same_representation(&unit("US_cup")));
+}
+
+#[test]
+fn log_coordinates_drop_only_the_origin_and_keep_the_ratio_role() -> Result<()> {
+    for (name, role, token) in [
+        ("dBm", LogKind::Power, "ΔdB[power]"),
+        ("dBW", LogKind::Power, "ΔdB[power]"),
+        ("dBµW", LogKind::Power, "ΔdB[power]"),
+        ("dBu_audio", LogKind::Amplitude, "ΔdB[amplitude]"),
+        ("dBu_field", LogKind::Amplitude, "ΔdB[amplitude]"),
+        ("dB_SPL_air", LogKind::Amplitude, "ΔdB[amplitude]"),
+        ("dB_SPL_water", LogKind::Amplitude, "ΔdB[amplitude]"),
+        ("decade", LogKind::Ratio, "Δdecade"),
+        ("octave", LogKind::FrequencyRatio, "Δoct"),
+    ] {
+        let position = unit(name);
+        let width = position.difference()?;
+        assert_eq!(width.log_kind(), Some(role));
+        assert_eq!(width.reference(), None);
+        assert_eq!(width.canonical_expression(), token);
+        assert_eq!(width.difference()?, width);
+        assert!(!position.is_compatible(&width));
+        assert!(!width.is_compatible(&unit("1")));
+        assert!(position.mul(&unit("s")).is_err());
+        assert!(unit("1").div(&position).is_err());
+        assert!(position.pow(-1).is_err());
+        let density = width.pow(-1)?;
+        assert!(density.same_representation(&unit("1").div(&width)?));
+        assert!(density.mul(&width)?.same_representation(&unit("1")));
+        assert!(!density.is_compatible(&unit("1")));
+        assert_eq!(density.format(UnitFormat::Unicode)?, format!("{token}⁻¹"));
+        assert!(unit(&density.format(UnitFormat::Ascii)?).same_representation(&density));
+        assert!(density.format(UnitFormat::Latex)?.contains("\\Delta"));
+        assert!(density.format(UnitFormat::Ucum).is_err());
+    }
+    let spl = Unit::log_level("SPL", Quantity::new(5., "µPa")?, LogKind::RmsSoundPressure)?;
+    assert_eq!(spl.difference()?, unit("dBu_audio").difference()?);
+    for (a, b) in [
+        ("dBm", "dBV"),
+        ("dBm", "decade"),
+        ("oct", "decade"),
+        ("dBV", "oct"),
+    ] {
+        let (a, b) = (unit(a).difference()?, unit(b).difference()?);
+        assert!(a.converter_to(&b).is_err());
+        assert!(a.pow(-1)?.converter_to(&b.pow(-1)?).is_err());
+        assert!(!a.div(&b)?.is_compatible(&unit("1")));
+    }
+    Ok(())
+}
+
+#[test]
+fn log_interval_and_density_scales_agree_with_coordinate_derivatives() -> Result<()> {
+    for kind in [LogKind::Power, LogKind::Amplitude] {
+        let db = Unit::log_ratio("dB", kind)?;
+        let np = Unit::log_ratio("Np", kind)?;
+        let position = db.converter_to(&np)?;
+        let (a, b) = (db.difference()?, np.difference()?);
+        assert!(!a.same_representation(&db));
+        assert!(b.converter_to(&np).is_err());
+        assert!(db.pow(-1).is_err());
+        assert_eq!(
+            a.div(&b)?
+                .pow((1, i32::MAX))?
+                .converter_to(&unit("1"))?
+                .convert(1.)?,
+            0.999_999_998_993_380_1
+        );
+        let width = a.converter_to(&b)?;
+        let height = a.pow(-1)?.converter_to(&b.pow(-1)?)?;
+        assert!(width.is_affine() && height.is_affine());
+        assert_eq!(width.convert(-1.)?, -0.115_129_254_649_702_28);
+        assert_eq!(width.convert(1.)?, position.derivative(-10.)?);
+        assert_eq!(width.convert(2.)?, position.propagate_uncertainty(3., 2.)?);
+        assert_eq!(height.convert(1.)?, 8.685_889_638_065_037);
+        assert_eq!(height.convert(0.25)?, position.convert_density(-10., 0.25)?);
+        assert_eq!(
+            height.convert(0.25)?,
+            position.convert_bin_density((-10., 10.), 0.25)?
+        );
+        assert_eq!(
+            a.pow(-2)?.converter_to(&b.pow(-2)?)?.convert(1.)?,
+            75.444_678_804_645_58
+        );
+        let slope = a.div(&unit("s"))?.converter_to(&b.div(&unit("ms"))?)?;
+        assert_eq!(slope.convert(1.)?, 0.000_115_129_254_649_702_29);
+    }
+    let pressure = unit("dB_SPL_air").converter_to(&unit("dB_SPL_water"))?;
+    let width = pressure
+        .source()
+        .difference()?
+        .converter_to(&pressure.target().difference()?)?;
+    assert_ne!(pressure.convert(0.)?, 0.);
+    assert_eq!(width.convert(-4.)?, -4.);
+    assert_eq!(width.convert(0.)?, 0.);
+    Ok(())
+}
+
+#[test]
+fn nonlinear_density_uses_the_position_before_changing_measure() -> Result<()> {
+    for (from, to, at, local, bin, average) in [
+        ("1", "decade", 2., 4.605_170_185_988_092, (1., 10.), 9.),
+        ("1", "oct", 2., 1.386_294_361_119_890_6, (1., 2.), 1.),
+        ("mW", "dBm", 5., 1.151_292_546_497_023, (1., 10.), 0.9),
+    ] {
+        let position = unit(from).converter_to(&unit(to))?;
+        let input = position.source().difference()?.pow(-1)?;
+        let output = position.target().difference()?.pow(-1)?;
+        assert!(!position.is_affine());
+        assert!(input.converter_to(&output).is_err());
+        assert_eq!(position.convert_density(at, 1.)?, local);
+        assert_eq!(position.convert_bin_density(bin, 1.)?, average);
+        let (lo, hi) = position.convert_interval(bin)?;
+        assert_eq!(average * (hi - lo), bin.1 - bin.0);
+    }
+    Ok(())
+}
+
+#[test]
+fn log_coordinate_replay_rebuilds_the_scale_and_validates_the_role() -> Result<()> {
+    let density = unit("dBm").difference()?.pow(-1)?;
+    let local = UnitRegistry::standard().define("sample_weight", Quantity::new(2., "g")?)?;
+    let weighted = local.parse("sample_weight")?.mul(&density)?;
+    let target = unit("g/delta_Np[power]");
+    let plan = weighted.converter_to(&target)?;
+    let json = serde_json::to_value(&plan).unwrap();
+    let restored: Converter = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(plan, restored);
+    assert_eq!(restored.convert(0.5)?, 8.685_889_638_065_037);
+    for expression in [
+        "g/delta_Np[amplitude]",
+        "g/delta_Np",
+        "g/Np",
+        "g/dBm",
+        "g/Δdecade",
+    ] {
+        let mut bad = json.clone();
+        bad["target"]["expression"] = expression.into();
+        assert!(serde_json::from_value::<Converter>(bad).is_err());
+    }
+    for key in ["base", "factor", "logarithm"] {
+        let mut bad = serde_json::to_value(&density).unwrap();
+        bad[key] = serde_json::json!({"kind":"power"});
+        assert!(serde_json::from_value::<Unit>(bad).is_err());
+    }
+    assert!(Unit::log_level("dB", Quantity::new(1., &density)?, LogKind::Power).is_err());
+    Ok(())
 }

@@ -952,6 +952,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         K: crate::kind::ContinuousColor,
     {
         self.description.payload_mut().continuous_color_scale = Some(scale);
+        self.description.capture_color_reference();
         self
     }
 
@@ -1071,6 +1072,27 @@ impl<K: crate::kind::Marker> Plot<K> {
     #[must_use]
     pub const fn width(mut self, width: u32) -> Self {
         self.description.root_size = crate::layout::RootRequest::width(width as f64);
+        self
+    }
+
+    /// Set the exact outer height in CSS pixels at natural width.
+    /// Replaces any previous size. Zero or insufficient height fails preflight.
+    #[must_use]
+    pub const fn height(mut self, height: u32) -> Self {
+        self.description.root_size = crate::layout::RootRequest::height(height as f64);
+        self
+    }
+
+    /// Read the standalone request before layout, or None for natural sizing.
+    #[must_use]
+    pub fn get_size(&self) -> Option<crate::layout::SizeRequest> {
+        self.description.root_size.authored()
+    }
+
+    /// Restore natural width and measured height.
+    #[must_use]
+    pub const fn clear_size(mut self) -> Self {
+        self.description.root_size = crate::layout::RootRequest::Natural;
         self
     }
 
@@ -1396,7 +1418,11 @@ impl<K: crate::kind::NumericX> Plot<K> {
     /// override on the plot is preserved; providing a format updates the shared slot.
     #[must_use]
     pub fn x_minor_ticks(mut self, mut minor: crate::coordinates::MinorTicks) -> Self {
-        let slot = &mut self.description.payload_mut().axes[0].minor_ticks;
+        let spec = &mut self.description.payload_mut().axes[0];
+        if let Some(units) = &mut spec.units {
+            units.minor_ticks = None;
+        }
+        let slot = &mut spec.minor_ticks;
         if minor.format.is_none() {
             minor.format.clone_from(&slot.format);
         }
@@ -1470,7 +1496,11 @@ impl<K: crate::kind::NumericY> Plot<K> {
     /// Configure vertical minor ticks and optional label visibility/format.
     #[must_use]
     pub fn y_minor_ticks(mut self, mut minor: crate::coordinates::MinorTicks) -> Self {
-        let slot = &mut self.description.payload_mut().axes[1].minor_ticks;
+        let spec = &mut self.description.payload_mut().axes[1];
+        if let Some(units) = &mut spec.units {
+            units.minor_ticks = None;
+        }
+        let slot = &mut spec.minor_ticks;
         if minor.format.is_none() {
             minor.format.clone_from(&slot.format);
         }
@@ -1559,21 +1589,32 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// Append a converted or independent secondary axis to any panel edge (`Top`, `Right`, `Bottom`, `Left`).
     pub fn secondary_axis(
         mut self,
-        axis: crate::coordinates::SecondaryAxis,
+        mut axis: crate::coordinates::SecondaryAxis,
     ) -> crate::Result<Self> {
         self.require_coordinate_plane()?;
         axis.validate()?;
+        let side = usize::from(!axis.side().is_horizontal());
+        let reference = self
+            .description
+            .secondary_reference(side, axis.get_transform().is_some())?;
+        axis.capture_reference(reference.as_ref())
+            .map_err(|e| e.with_prefix(&format!("secondary axis {:?}", axis.side())))?;
         self.description.payload_mut().secondary_axes.push(axis);
         Ok(self)
     }
 
     /// Inspect an authored secondary axis by its stable [`crate::coordinates::AxisRef`].
-    #[must_use]
     pub fn get_secondary_axis(
         &self,
         reference: &crate::coordinates::AxisRef,
-    ) -> Option<&crate::coordinates::SecondaryAxis> {
-        self.description.get_secondary_axis_spec(reference)
+    ) -> crate::Result<&crate::coordinates::SecondaryAxis> {
+        self.description
+            .get_secondary_axis_spec(reference)
+            .ok_or_else(|| {
+                crate::Error::Data(
+                    format!("undeclared secondary axis {reference:?} on plot").into(),
+                )
+            })
     }
 
     /// List all declared secondary axes paired with their stable `AxisRef::secondary(side, index)`.
@@ -2129,6 +2170,11 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// Attach a floating curved axis along a constant `u` or `v` isoline.
     pub fn floating_axis(mut self, axis: crate::coordinates::FloatingAxis) -> crate::Result<Self> {
         self.require_coordinate_plane()?;
+        if axis.options.edits_units() {
+            return Err(crate::Error::Data(
+                "a floating axis has no independent measurement unit".into(),
+            ));
+        }
         if let Some(name) = &axis.name {
             if self
                 .description
@@ -2201,19 +2247,8 @@ impl<K: crate::kind::Marker> Plot<K> {
             share,
             members: list,
         });
-        let reconciled = crate::scales::resolve::reconcile_scale_groups(&staged, |sref| {
-            crate::scales::resolve::resolve_plot_scale(&self.description, sref).map(|r| (0, r))
-        })?;
-        let payload = self.description.payload_mut();
-        payload.scale_groups = staged;
-        payload.shared_channel_domains.clear();
-        for entries in reconciled.numeric_domains.into_values() {
-            for ((panel, slot, ch, comp), dom) in entries {
-                if panel.steps().is_empty() {
-                    payload.shared_channel_domains.insert((slot, ch, comp), dom);
-                }
-            }
-        }
+        self.description.payload_mut().scale_groups = staged;
+        crate::scales::resolve::refresh_plot_scale_groups(&mut self.description)?;
         Ok(self)
     }
 
@@ -2254,7 +2289,10 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// the target panel, layer slot, component, or active numeric scale does not exist.
     #[must_use]
     pub fn get_scale(&self, reference: &crate::scales::ScaleRef) -> Option<(f64, f64)> {
-        self.description.effective_scale_domain(reference)
+        let copy = self.description.measured_scale_copy().ok()?;
+        copy.as_deref()
+            .unwrap_or(&self.description)
+            .effective_scale_domain(reference)
     }
 
     /// Evaluate inverse coordinate projection directly against this plot's configured [`crate::coordinates::Coordinates`].

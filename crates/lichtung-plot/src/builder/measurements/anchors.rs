@@ -16,7 +16,7 @@ impl PlotDescription {
         }
         let mut unique: Option<&Unit> = None;
         let mut mixed = false;
-        self.visit_measurements(side, |unit, _| {
+        self.visit_measurements(side, None, self.source_unit(side), |unit, _| {
             if let Some(unit) = unit {
                 mixed |= !unique.get_or_insert(unit).same_representation(unit);
             }

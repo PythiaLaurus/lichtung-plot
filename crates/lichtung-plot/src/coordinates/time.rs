@@ -3,16 +3,18 @@
 use std::fmt;
 use std::sync::Arc;
 
-use chrono::{Duration as ChronoDuration, NaiveDate, NaiveDateTime, NaiveTime};
-
 use crate::coordinates::{AxisRef, TickGeneration};
-use crate::data::{
-    AxisValueType, Date, Duration, DurationUnit, LocalTimestamp, TimeZone, Timestamp,
-};
+use crate::data::{AxisValueType, Date, Duration, DurationUnit, TimeZone, Timestamp};
 use crate::formatting::NumericOwner;
 use crate::{Error, Result};
 
+mod calendar;
+#[cfg(test)]
+mod calendar_tests;
 mod concise;
+
+use calendar::{calendar_positions, CalendarPolicy};
+pub use calendar::{CalendarAmbiguous, CalendarNonexistent};
 
 pub use concise::TimeGranularity;
 use concise::{
@@ -434,7 +436,7 @@ pub enum CalendarUnit {
     Quarter,
     /// Calendar months.
     Month,
-    /// Calendar weeks (7 days, Monday aligned).
+    /// Calendar weeks (7 days, Monday aligned unless [`TimeTicks::week_anchor`] is set).
     Week,
     /// Calendar days.
     Day,
@@ -1104,7 +1106,11 @@ impl fmt::Debug for TimeLocator {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum TimeTickKind {
     Automatic,
-    Calendar { unit: CalendarUnit, step: u32 },
+    Calendar {
+        unit: CalendarUnit,
+        step: u32,
+        policy: CalendarPolicy,
+    },
     Elapsed(Duration),
     Function(TimeLocator),
 }
@@ -1135,10 +1141,17 @@ impl TimeTicks {
     }
 
     /// Calendar-aligned stepping with default `step = 1`, effective axis zone and default format.
+    /// Repeated readings retain both instants. Missing readings are skipped for sub-day
+    /// units; a missing midnight moves to the first valid time on the same date.
+    /// See [`Self::ambiguous`] and [`Self::nonexistent`] for overrides.
     #[must_use]
     pub const fn calendar(unit: CalendarUnit) -> Self {
         Self {
-            kind: TimeTickKind::Calendar { unit, step: 1 },
+            kind: TimeTickKind::Calendar {
+                unit,
+                step: 1,
+                policy: CalendarPolicy::for_unit(unit),
+            },
             zone: None,
             format: None,
         }
@@ -1185,6 +1198,56 @@ impl TimeTicks {
             _ => Err(Error::Data(
                 "step applies only to calendar TimeTicks".into(),
             )),
+        }
+    }
+
+    /// Set how [`Self::calendar`] handles repeated wall times on instant axes.
+    pub fn ambiguous(mut self, choice: CalendarAmbiguous) -> Result<Self> {
+        let TimeTickKind::Calendar { policy, .. } = &mut self.kind else {
+            return Err(Error::Data(
+                "ambiguous applies only to calendar TimeTicks".into(),
+            ));
+        };
+        policy.ambiguous = choice;
+        Ok(self)
+    }
+
+    /// Set how [`Self::calendar`] handles missing wall times on instant axes.
+    pub fn nonexistent(mut self, choice: CalendarNonexistent) -> Result<Self> {
+        let TimeTickKind::Calendar { policy, .. } = &mut self.kind else {
+            return Err(Error::Data(
+                "nonexistent applies only to calendar TimeTicks".into(),
+            ));
+        };
+        policy.nonexistent = choice;
+        Ok(self)
+    }
+
+    /// Align week ticks to a fixed local date, extending the sequence in both
+    /// directions by `7 * step` days. For example, anchor a fortnightly schedule
+    /// to a particular Sunday. Without an anchor the sequence starts with the
+    /// Monday of the week containing the lower window bound.
+    pub fn week_anchor(mut self, date: Date) -> Result<Self> {
+        let TimeTickKind::Calendar {
+            unit: CalendarUnit::Week,
+            policy,
+            ..
+        } = &mut self.kind
+        else {
+            return Err(Error::Data(
+                "week_anchor requires calendar week ticks".into(),
+            ));
+        };
+        policy.week_anchor = Some(date);
+        Ok(self)
+    }
+
+    /// Explicit weekly alignment date, if any.
+    #[must_use]
+    pub const fn get_week_anchor(&self) -> Option<Date> {
+        match self.kind {
+            TimeTickKind::Calendar { policy, .. } => policy.week_anchor,
+            _ => None,
         }
     }
 
@@ -1255,6 +1318,24 @@ impl TimeTicks {
         }
     }
 
+    /// Effective repeated-time rule for a calendar locator.
+    #[must_use]
+    pub const fn get_ambiguous(&self) -> Option<CalendarAmbiguous> {
+        match self.kind {
+            TimeTickKind::Calendar { policy, .. } => Some(policy.ambiguous),
+            _ => None,
+        }
+    }
+
+    /// Effective missing-time rule for a calendar locator.
+    #[must_use]
+    pub const fn get_nonexistent(&self) -> Option<CalendarNonexistent> {
+        match self.kind {
+            TimeTickKind::Calendar { policy, .. } => Some(policy.nonexistent),
+            _ => None,
+        }
+    }
+
     /// Elapsed duration step if configured via [`Self::elapsed`].
     #[must_use]
     pub const fn get_elapsed(&self) -> Option<Duration> {
@@ -1294,10 +1375,16 @@ impl TimeTicks {
     ) -> Result<()> {
         match &self.kind {
             TimeTickKind::Automatic => round.observe_count(0)?,
-            TimeTickKind::Calendar { unit, step } => {
+            TimeTickKind::Calendar { unit, step, policy } => {
                 round.observe_count(1)?;
                 round.observe_count(*unit as usize)?;
                 round.observe_count(*step as usize)?;
+                round.observe_count(policy.ambiguous as usize)?;
+                round.observe_count(policy.nonexistent as usize)?;
+                round.observe_count(usize::from(policy.week_anchor.is_some()))?;
+                if let Some(anchor) = policy.week_anchor {
+                    round.observe_string(&anchor.to_string())?;
+                }
             }
             TimeTickKind::Elapsed(duration) => {
                 round.observe_count(2)?;
@@ -1400,11 +1487,21 @@ impl TimeTicks {
             "properties": {
                 "kind": { "type": "string", "enum": ["automatic", "calendar", "elapsed"] },
                 "unit": { "type": "string", "enum": units },
-                "step": { "type": "integer", "minimum": 1 },
+                "step": { "type": "integer", "minimum": 1, "maximum": u32::MAX },
+                "ambiguous": { "enum": ["both", "earlier", "later", "error"] },
+                "nonexistent": { "enum": ["skip", "next_valid", "error"] },
+                "week_anchor": { "type": "string", "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$" },
                 "elapsed_ns": { "type": "string", "pattern": "^[1-9][0-9]*$" },
                 "zone": zone_schema,
                 "format": TimeFormat::schema()
-            }
+            },
+            "dependentSchemas": {
+                "week_anchor": {"required": ["kind", "unit"], "properties": {
+                    "kind": {"const": "calendar"}, "unit": {"const": "week"}
+                }}
+            },
+            "if": {"anyOf": [{"required": ["ambiguous"]}, {"required": ["nonexistent"]}]},
+            "then": {"required": ["kind", "unit"], "properties": {"kind": {"const": "calendar"}}}
         })
     }
 
@@ -1414,11 +1511,27 @@ impl TimeTicks {
             TimeTickKind::Automatic => {
                 table.insert("kind", toml_edit::Value::from("automatic"));
             }
-            TimeTickKind::Calendar { unit, step } => {
+            TimeTickKind::Calendar { unit, step, policy } => {
                 table.insert("kind", toml_edit::Value::from("calendar"));
                 table.insert("unit", toml_edit::Value::from(unit.as_str()));
                 if *step != 1 {
                     table.insert("step", toml_edit::Value::from(i64::from(*step)));
+                }
+                if let Some(anchor) = policy.week_anchor {
+                    table.insert("week_anchor", toml_edit::Value::from(anchor.to_string()));
+                }
+                let defaults = CalendarPolicy::for_unit(*unit);
+                if policy.ambiguous != defaults.ambiguous {
+                    table.insert(
+                        "ambiguous",
+                        toml_edit::Value::from(policy.ambiguous.as_str()),
+                    );
+                }
+                if policy.nonexistent != defaults.nonexistent {
+                    table.insert(
+                        "nonexistent",
+                        toml_edit::Value::from(policy.nonexistent.as_str()),
+                    );
                 }
             }
             TimeTickKind::Elapsed(duration) => {
@@ -1451,6 +1564,46 @@ impl TimeTicks {
         Ok(toml_edit::Value::InlineTable(table))
     }
 
+    fn calendar_from_recipe(table: &dyn toml_edit::TableLike) -> Result<Self> {
+        if table.get("elapsed_ns").is_some() {
+            return Err(Error::Data(
+                "calendar time ticks do not accept elapsed_ns".into(),
+            ));
+        }
+        let unit_name = table
+            .get("unit")
+            .and_then(toml_edit::Item::as_str)
+            .ok_or_else(|| Error::Data("calendar time ticks require unit".into()))?;
+        let mut ticks = Self::calendar(CalendarUnit::parse(unit_name)?);
+        if let Some(step_item) = table.get("step") {
+            let step_raw = step_item
+                .as_integer()
+                .ok_or_else(|| Error::Data("calendar tick step must be an integer".into()))?;
+            let step = u32::try_from(step_raw)
+                .map_err(|_| Error::Data("calendar tick step out of range".into()))?;
+            ticks = ticks.step(step)?;
+        }
+        if let Some(item) = table.get("week_anchor") {
+            let text = item
+                .as_str()
+                .ok_or_else(|| Error::Data("calendar week_anchor must be a date string".into()))?;
+            ticks = ticks.week_anchor(calendar::parse_week_anchor(text)?)?;
+        }
+        if let Some(item) = table.get("ambiguous") {
+            let name = item
+                .as_str()
+                .ok_or_else(|| Error::Data("calendar ambiguous must be a string".into()))?;
+            ticks = ticks.ambiguous(CalendarAmbiguous::parse(name)?)?;
+        }
+        if let Some(item) = table.get("nonexistent") {
+            let name = item
+                .as_str()
+                .ok_or_else(|| Error::Data("calendar nonexistent must be a string".into()))?;
+            ticks = ticks.nonexistent(CalendarNonexistent::parse(name)?)?;
+        }
+        Ok(ticks)
+    }
+
     pub(crate) fn from_recipe_value(item: &toml_edit::Item) -> Result<Self> {
         let table = item
             .as_table_like()
@@ -1458,7 +1611,15 @@ impl TimeTicks {
         for (key, _) in table.iter() {
             if !matches!(
                 key,
-                "kind" | "unit" | "step" | "elapsed_ns" | "zone" | "format"
+                "kind"
+                    | "unit"
+                    | "step"
+                    | "elapsed_ns"
+                    | "zone"
+                    | "format"
+                    | "ambiguous"
+                    | "nonexistent"
+                    | "week_anchor"
             ) {
                 return Err(Error::Data(
                     format!("unknown time tick generation field {key:?}").into(),
@@ -1470,6 +1631,15 @@ impl TimeTicks {
                 .as_str()
                 .ok_or_else(|| Error::Data("time tick kind must be a string".into()))
         })?;
+        if kind != "calendar" {
+            for key in ["ambiguous", "nonexistent", "week_anchor"] {
+                if table.contains_key(key) {
+                    return Err(Error::Data(
+                        format!("{key} applies only to calendar time ticks").into(),
+                    ));
+                }
+            }
+        }
         let mut ticks = match kind {
             "automatic" => {
                 if table.get("unit").is_some()
@@ -1482,27 +1652,7 @@ impl TimeTicks {
                 }
                 Self::automatic()
             }
-            "calendar" => {
-                if table.get("elapsed_ns").is_some() {
-                    return Err(Error::Data(
-                        "calendar time ticks do not accept elapsed_ns".into(),
-                    ));
-                }
-                let unit_name = table
-                    .get("unit")
-                    .and_then(toml_edit::Item::as_str)
-                    .ok_or_else(|| Error::Data("calendar time ticks require unit".into()))?;
-                let mut t = Self::calendar(CalendarUnit::parse(unit_name)?);
-                if let Some(step_item) = table.get("step") {
-                    let step_raw = step_item.as_integer().ok_or_else(|| {
-                        Error::Data("calendar tick step must be an integer".into())
-                    })?;
-                    let step = u32::try_from(step_raw)
-                        .map_err(|_| Error::Data("calendar tick step out of range".into()))?;
-                    t = t.step(step)?;
-                }
-                t
-            }
+            "calendar" => Self::calendar_from_recipe(table)?,
             "elapsed" => {
                 if table.get("unit").is_some() || table.get("step").is_some() {
                     return Err(Error::Data(
@@ -1576,8 +1726,8 @@ pub(crate) struct PreparedTemporalAxis {
     pub(crate) kind: TemporalKind,
     /// Reference origin subtracted in exact `i128` before converting to `f64`.
     pub(crate) origin: i128,
-    /// `1.0` when span <= `2^53` (bit-for-bit exact `f64`), else exact positive scale divisor.
-    pub(crate) divisor: f64,
+    /// One for spans up to `2^53`; otherwise the exact positive span.
+    pub(crate) divisor: u128,
     /// Exact prepared domain lower bound (after explicit window or auto range).
     pub(crate) lower: i128,
     /// Exact prepared domain upper bound (strictly greater than `lower`).
@@ -1591,10 +1741,6 @@ pub(crate) struct PreparedTemporalAxis {
 const MAX_EXACT_F64_INT: i128 = 1_i128 << 53;
 
 impl PreparedTemporalAxis {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "divisor is only > 1.0 when span exceeds 2^53, after exact i128 subtraction"
-    )]
     pub(crate) fn new(
         kind: TemporalKind,
         data_bounds: Option<(i128, i128)>,
@@ -1652,9 +1798,9 @@ impl PreparedTemporalAxis {
             Error::Data(format!("{} axis span overflows exact integer range", kind.label()).into())
         })?;
         let divisor = if span <= MAX_EXACT_F64_INT {
-            1.0
+            1
         } else {
-            span as f64
+            span.unsigned_abs()
         };
         Ok(Self {
             kind,
@@ -1667,36 +1813,24 @@ impl PreparedTemporalAxis {
         })
     }
 
-    /// Convert an exact temporal coordinate to its relative display `f64` using
-    /// exact integer subtraction first (never converting absolute timestamps to `f64`).
+    /// Round the origin-relative ratio only after both operands are exact.
     #[expect(
         clippy::cast_precision_loss,
-        reason = "integer difference relative to origin is taken first in i128"
+        reason = "unscaled integer differences round only once at the display boundary"
     )]
     pub(crate) fn to_display(&self, value: i128) -> Result<f64> {
-        let diff = if let Some(d) = value.checked_sub(self.origin) {
-            d as f64
-        } else {
-            // Extreme signed i128 duration difference outside i128: compute in BigInt-free halves.
-            let half = (value / 2) - (self.origin / 2);
-            let rem = (value % 2) - (self.origin % 2);
-            (half as f64) * 2.0 + (rem as f64)
-        };
-        let out = if self.divisor.to_bits() == 1.0_f64.to_bits() {
-            diff
-        } else {
-            diff / self.divisor
-        };
-        if !out.is_finite() {
-            return Err(Error::Data(
-                format!(
-                    "{} axis coordinate overflows display projection",
-                    self.kind.label()
-                )
-                .into(),
-            ));
+        if self.divisor == 1 {
+            let magnitude = value.abs_diff(self.origin) as f64;
+            return Ok(if value < self.origin {
+                -magnitude
+            } else {
+                magnitude
+            });
         }
-        Ok(out)
+        crate::numeric::binary::signed_ratio(
+            num_bigint::BigInt::from(value) - self.origin,
+            self.divisor.into(),
+        )
     }
 
     pub(crate) fn display_extent(&self) -> Result<(f64, f64)> {
@@ -1751,11 +1885,6 @@ impl PreparedTemporalAxis {
 
     /// Invert a relative display `f64` coordinate back to the nearest exact `i128` temporal unit
     /// (`days_since_epoch` for `Date`, `unix_ns` for `Instant`, `nanoseconds` for `Duration`).
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_precision_loss,
-        reason = "rounds finite relative offset back to nearest exact integer step after origin rebase"
-    )]
     pub(crate) fn display_to_nearest_exact(&self, display: f64) -> Option<i128> {
         if !display.is_finite() {
             return None;
@@ -1771,19 +1900,11 @@ impl PreparedTemporalAxis {
                 return Some(self.upper);
             }
         }
-        let scaled = if self.divisor.to_bits() == 1.0_f64.to_bits() {
-            display
-        } else {
-            display * self.divisor
-        };
-        if !scaled.is_finite() {
-            return None;
-        }
-        let rounded = scaled.round();
-        if rounded < (i128::MIN as f64) || rounded >= 1.701_411_834_604_692_3e38_f64 {
-            return None;
-        }
-        self.origin.checked_add(rounded as i128)
+        // Preserve the locator's established ties-away rule, with no intermediate
+        // binary64 multiplication or cancellation at the origin.
+        let scaled = num_rational::BigRational::from_float(display)?
+            * num_bigint::BigInt::from(self.divisor);
+        (scaled.round().to_integer() + self.origin).try_into().ok()
     }
 }
 
@@ -2029,7 +2150,11 @@ impl PreparedTemporalAxis {
 
     fn fixed_positions(&self, policy: Option<&TimeTicks>) -> Result<Option<Vec<i128>>> {
         let positions = match policy.map(|p| &p.kind) {
-            Some(TimeTickKind::Calendar { unit, step }) => calendar_positions(
+            Some(TimeTickKind::Calendar {
+                unit,
+                step,
+                policy: calendar,
+            }) => calendar.positions(
                 self.kind,
                 self.lower,
                 self.upper,
@@ -2398,230 +2523,6 @@ fn elapsed_positions(kind: TemporalKind, lo: i128, hi: i128, step_ns: i128) -> R
 
 #[expect(
     clippy::too_many_lines,
-    reason = "single calendar tick walker across date and zone-aware instant units"
-)]
-fn calendar_positions(
-    kind: TemporalKind,
-    lo: i128,
-    hi: i128,
-    unit: CalendarUnit,
-    step: u32,
-    zone: Option<&TimeZone>,
-) -> Result<Vec<i128>> {
-    let step_i32 = i32::try_from(step)
-        .map_err(|_| Error::Data("calendar tick step exceeds signed 32-bit range".into()))?;
-    match kind {
-        TemporalKind::Date => {
-            let lo_days = i64::try_from(lo)
-                .map_err(|_| Error::Data("date lower bound exceeds day range".into()))?;
-            let hi_days = i64::try_from(hi)
-                .map_err(|_| Error::Data("date upper bound exceeds day range".into()))?;
-            let start = Date::from_days_since_epoch(lo_days)?;
-            let mut cur = align_date(start, unit, step_i32)?;
-            let mut out = Vec::new();
-            while cur.days_since_epoch() <= hi_days {
-                let d = cur.days_since_epoch();
-                if d >= lo_days {
-                    if out.len() >= MAX_GENERATED_TIME_TICKS {
-                        return Err(Error::Data(
-                            "calendar tick step produces too many ticks for the axis window".into(),
-                        ));
-                    }
-                    out.push(i128::from(d));
-                }
-                cur = advance_date(cur, unit, step_i32)?;
-            }
-            Ok(out)
-        }
-        TemporalKind::Instant => {
-            let tz = zone.cloned().unwrap_or_else(TimeZone::utc);
-            match unit {
-                CalendarUnit::Second => {
-                    elapsed_positions(kind, lo, hi, i128::from(step) * NS_PER_SEC)
-                }
-                CalendarUnit::Minute => {
-                    let start_ts = Timestamp::from_unix_ns(lo)?;
-                    let (local, _, _) = tz.to_local(&start_ts)?;
-                    let base_date = local.date().to_naive_date()?;
-                    let aligned_min = (u32::from(local.minute()) / step) * step;
-                    let mut cur = NaiveDateTime::new(
-                        base_date,
-                        NaiveTime::from_hms_opt(u32::from(local.hour()), aligned_min.min(59), 0)
-                            .expect("valid minute"),
-                    );
-                    let mut out = Vec::new();
-                    let delta = ChronoDuration::minutes(i64::from(step));
-                    for _ in 0..(MAX_GENERATED_TIME_TICKS + 120) {
-                        let local_ts = LocalTimestamp::from_naive(cur)?;
-                        if let Ok(ts) = tz.resolve_local(local_ts, Some(0)) {
-                            let ns = ts.unix_ns();
-                            if ns > hi {
-                                break;
-                            }
-                            if ns >= lo && out.last().copied() != Some(ns) {
-                                if out.len() >= MAX_GENERATED_TIME_TICKS {
-                                    return Err(Error::Data(
-                                        "calendar minute ticks exceed limit for window".into(),
-                                    ));
-                                }
-                                out.push(ns);
-                            }
-                        }
-                        cur += delta;
-                    }
-                    Ok(out)
-                }
-                CalendarUnit::Hour => {
-                    // Step in wall-clock / UTC hours respecting DST transitions when fixed offset or IANA.
-                    let start_ts = Timestamp::from_unix_ns(lo)?;
-                    let (local, _, _) = tz.to_local(&start_ts)?;
-                    let base_date = local.date().to_naive_date()?;
-                    let aligned_hour = (u32::from(local.hour()) / step) * step;
-                    let mut cur = NaiveDateTime::new(
-                        base_date,
-                        NaiveTime::from_hms_opt(aligned_hour.min(23), 0, 0).expect("valid hour"),
-                    );
-                    let mut out = Vec::new();
-                    let delta = ChronoDuration::hours(i64::from(step));
-                    // Walk at most MAX_GENERATED_TIME_TICKS + 48 wall-clock steps.
-                    for _ in 0..(MAX_GENERATED_TIME_TICKS + 48) {
-                        let local_ts = LocalTimestamp::from_naive(cur)?;
-                        // During DST fall-back, emit the first (fold 0) occurrence; skip spring-forward gaps.
-                        if let Ok(ts) = tz.resolve_local(local_ts, Some(0)) {
-                            let ns = ts.unix_ns();
-                            if ns > hi {
-                                break;
-                            }
-                            if ns >= lo && out.last().copied() != Some(ns) {
-                                if out.len() >= MAX_GENERATED_TIME_TICKS {
-                                    return Err(Error::Data(
-                                        "calendar hour ticks exceed limit for window".into(),
-                                    ));
-                                }
-                                out.push(ns);
-                            }
-                        }
-                        cur += delta;
-                    }
-                    Ok(out)
-                }
-                CalendarUnit::Day
-                | CalendarUnit::Week
-                | CalendarUnit::Month
-                | CalendarUnit::Quarter
-                | CalendarUnit::Year => {
-                    let start_ts = Timestamp::from_unix_ns(lo)?;
-                    let (local, _, _) = tz.to_local(&start_ts)?;
-                    let mut cur = align_date(local.date(), unit, step_i32)?;
-                    let mut out = Vec::new();
-                    for _ in 0..(MAX_GENERATED_TIME_TICKS + 8) {
-                        let midnight = LocalTimestamp::new(cur, 0, 0, 0, 0)?;
-                        let resolved = tz.resolve_local(midnight, Some(0)).or_else(|_| {
-                            // Some zones spring forward at 00:00 -> advance 1 hour to 01:00.
-                            tz.resolve_local(LocalTimestamp::new(cur, 1, 0, 0, 0)?, Some(0))
-                        });
-                        if let Ok(ts) = resolved {
-                            let ns = ts.unix_ns();
-                            if ns > hi {
-                                break;
-                            }
-                            if ns >= lo {
-                                if out.len() >= MAX_GENERATED_TIME_TICKS {
-                                    return Err(Error::Data(
-                                        "calendar ticks exceed limit for window".into(),
-                                    ));
-                                }
-                                out.push(ns);
-                            }
-                        }
-                        cur = advance_date(cur, unit, step_i32)?;
-                    }
-                    Ok(out)
-                }
-            }
-        }
-        TemporalKind::Duration => Err(Error::Data(
-            "calendar stepping is not valid on a duration axis".into(),
-        )),
-    }
-}
-
-fn align_date(date: Date, unit: CalendarUnit, step: i32) -> Result<Date> {
-    match unit {
-        CalendarUnit::Year => {
-            let y = date.year().div_euclid(step) * step;
-            Date::new(y, 1, 1)
-        }
-        CalendarUnit::Quarter => {
-            let q = (i32::from(date.month()) - 1) / 3;
-            let total_q = date.year() * 4 + q;
-            let aligned = total_q.div_euclid(step) * step;
-            let y = aligned.div_euclid(4);
-            let m = u8::try_from(aligned.rem_euclid(4) * 3 + 1)
-                .expect("quarter start month is in 1..=10");
-            Date::new(y, m, 1)
-        }
-        CalendarUnit::Month => {
-            let total_m = date.year() * 12 + (i32::from(date.month()) - 1);
-            let aligned = total_m.div_euclid(step) * step;
-            let y = aligned.div_euclid(12);
-            let m = u8::try_from(aligned.rem_euclid(12) + 1).expect("calendar month is in 1..=12");
-            Date::new(y, m, 1)
-        }
-        CalendarUnit::Week => {
-            // Monday-aligned: 1970-01-01 was Thursday (offset +3 from Monday 1969-12-29).
-            let days = date.days_since_epoch();
-            let monday_offset = (days + 3).rem_euclid(7);
-            Date::from_days_since_epoch(days - monday_offset)
-        }
-        CalendarUnit::Day => {
-            let days = date.days_since_epoch();
-            let step64 = i64::from(step);
-            Date::from_days_since_epoch(days.div_euclid(step64) * step64)
-        }
-        CalendarUnit::Hour | CalendarUnit::Minute | CalendarUnit::Second => {
-            Err(Error::Data("sub-day calendar unit invalid for date".into()))
-        }
-    }
-}
-
-fn advance_date(date: Date, unit: CalendarUnit, step: i32) -> Result<Date> {
-    match unit {
-        CalendarUnit::Year => {
-            let y = date
-                .year()
-                .checked_add(step)
-                .ok_or_else(|| Error::Data("calendar year overflow".into()))?;
-            Date::new(y, 1, 1)
-        }
-        CalendarUnit::Quarter => advance_months(date, step.saturating_mul(3)),
-        CalendarUnit::Month => advance_months(date, step),
-        CalendarUnit::Week => Date::from_days_since_epoch(
-            date.days_since_epoch()
-                .checked_add(i64::from(step) * 7)
-                .ok_or_else(|| Error::Data("calendar week overflow".into()))?,
-        ),
-        CalendarUnit::Day => Date::from_days_since_epoch(
-            date.days_since_epoch()
-                .checked_add(i64::from(step))
-                .ok_or_else(|| Error::Data("calendar day overflow".into()))?,
-        ),
-        CalendarUnit::Hour | CalendarUnit::Minute | CalendarUnit::Second => {
-            Err(Error::Data("sub-day calendar unit invalid for date".into()))
-        }
-    }
-}
-
-fn advance_months(date: Date, months: i32) -> Result<Date> {
-    let total = i64::from(date.year()) * 12 + i64::from(date.month() - 1) + i64::from(months);
-    let y = i32::try_from(total.div_euclid(12))
-        .map_err(|_| Error::Data("calendar year overflow".into()))?;
-    let m = u8::try_from(total.rem_euclid(12) + 1).expect("calendar month is in 1..=12");
-    Date::new(y, m, 1)
-}
-
-#[expect(
-    clippy::too_many_lines,
     reason = "single automatic temporal step table covering dates, instants and durations"
 )]
 fn automatic_positions(
@@ -2719,10 +2620,9 @@ fn automatic_positions(
             let approx = (span / target_i).max(1);
             for &(unit, step, est) in candidates {
                 if est >= approx {
-                    if let Ok(ticks) = calendar_positions(kind, lo, hi, unit, step, zone) {
-                        if ticks.len() >= 2 {
-                            return Ok(ticks);
-                        }
+                    let ticks = calendar_positions(kind, lo, hi, unit, step, zone)?;
+                    if ticks.len() >= 2 {
+                        return Ok(ticks);
                     }
                 }
             }
@@ -3017,26 +2917,28 @@ fn format_duration_auto(raw: i128, span: i128, hint: Option<DurationUnit>) -> St
     };
     let whole = abs / divisor;
     let rem = abs % divisor;
-    if rem == 0 {
-        format!("{sign}{whole}{suffix}")
-    } else {
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "fractional display formatting only when non-integral"
-        )]
-        let value = (abs as f64) / (divisor as f64);
-        let text = format!("{value:.3}");
-        let trimmed = text.trim_end_matches('0').trim_end_matches('.');
-        format!("{sign}{trimmed}{suffix}")
+    // Round only the remainder to three decimal places. Even the largest
+    // divisor (one week) leaves room for the extra decimal digits.
+    let thousandths = rem * 1000;
+    let mut fraction = thousandths / divisor;
+    let twice = 2 * (thousandths % divisor);
+    if twice > divisor || (twice == divisor && !fraction.is_multiple_of(2)) {
+        fraction += 1;
+    }
+    match fraction {
+        0 => format!("{sign}{whole}{suffix}"),
+        1000 => format!("{sign}{}{suffix}", whole + 1),
+        _ => {
+            let digits = format!("{fraction:03}");
+            format!("{sign}{whole}.{}{suffix}", digits.trim_end_matches('0'))
+        }
     }
 }
-
-/// Suppress unused import warnings when compiling without extra date helpers.
-const _: fn() -> Option<NaiveDate> = || NaiveDate::from_ymd_opt(1970, 1, 1);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::LocalTimestamp;
 
     #[test]
     fn date_hinnant_round_trips_negative_leap_and_epoch() {
@@ -3082,6 +2984,24 @@ mod tests {
         let gap = LocalTimestamp::new(Date::new(2024, 3, 10).unwrap(), 2, 30, 0, 0).unwrap();
         assert!(ny.resolve_local(gap, None).is_err());
         assert!(ny.resolve_local(gap, Some(0)).is_err());
+    }
+
+    #[test]
+    fn wide_temporal_projection_uses_the_exact_span_and_elapsed_labels() -> Result<()> {
+        let span = (1_i128 << 53) + 1;
+        let axis =
+            PreparedTemporalAxis::new(TemporalKind::Duration, None, Some((0, span)), None, None)?;
+        assert_eq!(
+            axis.to_display(1)?.to_bits(),
+            2_f64.powi(-53).next_down().to_bits()
+        );
+        assert_eq!(axis.display_to_nearest_exact(0.5), Some((span + 1) / 2));
+        assert_eq!(
+            format_duration_auto(1_800_000_000_000_500_001, NS_PER_SEC, None),
+            "1800000000.001s"
+        );
+        assert_eq!(format_duration_auto(-999_500_000, NS_PER_SEC, None), "-1s");
+        Ok(())
     }
 
     #[test]

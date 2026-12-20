@@ -1,5 +1,6 @@
 //! Canvas captures native configurations, never external Python Plot or Canvas objects.
 
+use crate::values::units::{extract_target, PyEquivalency, PyUnit, PyUnitTarget};
 use std::sync::Arc;
 
 use crate::operation::{self, PyCancelToken};
@@ -1304,6 +1305,8 @@ impl PyCanvasOwner {
         clear_minor_format=false,
         title=None,
         visible=None,
+        unit=None, target_unit=None, equivalency=None,
+        clear_units=(false, false),
         result_unit=None,
         clear_result_unit=false,
     ))]
@@ -1329,7 +1332,11 @@ impl PyCanvasOwner {
         clear_minor_format: bool,
         title: Option<&Bound<'_, PyAny>>,
         visible: Option<&Bound<'_, PyAny>>,
-        result_unit: Option<String>,
+        unit: Option<&Bound<'_, PyAny>>,
+        target_unit: Option<&Bound<'_, PyAny>>,
+        equivalency: Option<&crate::values::units::PyEquivalency>,
+        clear_units: (bool, bool),
+        result_unit: Option<&Bound<'_, PyAny>>,
         clear_result_unit: bool,
     ) -> PyResult<()> {
         let py = slf.py();
@@ -1369,6 +1376,10 @@ impl PyCanvasOwner {
             clear_minor_format,
             title,
             visible.map(PyAnyMethods::extract).transpose()?,
+            unit,
+            target_unit,
+            equivalency,
+            clear_units,
             result_unit,
             clear_result_unit,
         )?;
@@ -2829,6 +2840,22 @@ impl PyCanvasOwner {
         Self::update(slf, |canvas| Ok(canvas.width(width)))
     }
 
+    fn height(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] height: u32,
+    ) -> PyResult<()> {
+        Self::update(slf, |canvas| Ok(canvas.height(height)))
+    }
+
+    fn clear_size(slf: &Bound<'_, Self>) -> PyResult<()> {
+        Self::update(slf, |canvas| Ok(canvas.clear_size()))
+    }
+
+    fn get_size(&self, py: Python<'_>) -> PyResult<Option<Py<pyo3::types::PyDict>>> {
+        let request = native_snapshot(self.native.as_ref())?.get_size();
+        super::policy::size_request(py, request)
+    }
+
     fn max_width(
         slf: &Bound<'_, Self>,
         #[pyo3(from_py_with = crate::input::numeric_argument)] maximum: u32,
@@ -3133,6 +3160,89 @@ impl PyCanvasOwner {
         let refs: Vec<_> = members.iter().map(|m| m.native.clone()).collect();
         drop(members);
         Self::update(slf, |canvas| canvas.scale_group_with(share, refs))
+    }
+
+    #[pyo3(signature=(reference,unit,*,equivalency=None))]
+    fn scale_target_unit(
+        slf: &Bound<'_, Self>,
+        reference: &crate::values::numeric::coords::PyScaleRef,
+        unit: Option<&Bound<'_, PyAny>>,
+        equivalency: Option<&PyEquivalency>,
+    ) -> PyResult<()> {
+        let target = unit.map(extract_target).transpose()?;
+        if equivalency.is_some()
+            && target
+                .as_ref()
+                .and_then(lichtung_plot::units::UnitTarget::fixed_unit)
+                .is_none()
+        {
+            return Err(PyValueError::new_err(
+                "equivalency requires a fixed scale target",
+            ));
+        }
+        let key = &reference.native;
+        Self::update(slf, |canvas| match (target, equivalency) {
+            (Some(lichtung_plot::units::UnitTarget::Fixed(unit)), Some(eq)) => {
+                canvas.scale_target_unit_with(key, unit, eq.0)
+            }
+            (Some(target), _) => canvas.scale_target_unit(key, target),
+            (None, _) => canvas.clear_scale_target_unit(key),
+        })
+    }
+
+    fn get_scale_unit(
+        &self,
+        reference: &crate::values::numeric::coords::PyScaleRef,
+    ) -> PyResult<Option<PyUnit>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let value = native
+            .get_scale_unit(&reference.native)
+            .map_err(crate::native_error)?;
+        Ok(value.map(PyUnit::from))
+    }
+
+    fn get_scale_target_unit(
+        &self,
+        reference: &crate::values::numeric::coords::PyScaleRef,
+    ) -> PyResult<Option<PyUnitTarget>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let value = native
+            .get_scale_target_unit(&reference.native)
+            .map_err(crate::native_error)?;
+        Ok(value.map(PyUnitTarget::from))
+    }
+
+    fn get_scale_equivalency(
+        &self,
+        reference: &crate::values::numeric::coords::PyScaleRef,
+    ) -> PyResult<Option<PyEquivalency>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let value = native
+            .get_scale_equivalency(&reference.native)
+            .map_err(crate::native_error)?;
+        Ok(value.map(PyEquivalency))
+    }
+
+    fn get_scale_physical_domain(
+        &self,
+        reference: &crate::values::numeric::coords::PyScaleRef,
+    ) -> PyResult<Option<((f64, f64), Option<PyUnit>)>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let value = native
+            .get_scale_physical_domain(&reference.native)
+            .map_err(crate::native_error)?;
+        Ok(value.map(|(domain, unit)| (domain, unit.map(PyUnit::from))))
+    }
+
+    fn get_effective_scale_unit(
+        &self,
+        reference: &crate::values::numeric::coords::PyScaleRef,
+    ) -> PyResult<Option<PyUnit>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let value = native
+            .get_effective_scale_unit(&reference.native)
+            .map_err(crate::native_error)?;
+        Ok(value.map(PyUnit))
     }
 
     fn get_scale(

@@ -328,3 +328,53 @@ def test_pairwise_layout_boundary_readback_report_and_copy_with_clear():
             assert abs((tip_y - left_y) - 4.0) < 1e-3
     heights = [record.line[0][1] for record in visible]
     assert max(heights) - min(heights) < 1e-3
+
+
+@pytest.mark.parametrize("factory", [lp.bar, lp.horizontal_bar])
+def test_supplied_bar_intervals_are_independent_of_the_estimate(factory):
+    from lichtung_plot.stats import SummaryField as F
+
+    fields = (F.ESTIMATE, F.LOWER, F.UPPER)
+    plot = factory(category=["a"], estimate=[20.], interval=([1.], [3.]))
+    result = plot.stat_result()
+    assert [result.values(f)[0] for f in fields] == [20., 1., 3.]
+    assert F.N not in [info.field for info in result.fields()]
+    assert all(result.members(f)[0].entries for f in fields)
+    restored = factory(category=result.values(F.X), estimate=result.values(F.ESTIMATE),
+                       interval=(result.values(F.LOWER), result.values(F.UPPER)))
+    assert [restored.stat_result().values(f)[0] for f in fields] == [20., 1., 3.]
+    with pytest.raises(ValueError, match="lower <= value <= upper"):
+        factory(category=["a"], estimate=[20.], lower=[1.], upper=[3.]).stat_result()
+    with pytest.raises(ValueError, match="lower <= upper"):
+        factory(category=["a"], estimate=[20.], interval=([3.], [1.])).stat_result()
+    with pytest.raises(TypeError):
+        factory(category=["a"], estimate=[20.], lower=[1.], upper=[3.], interval=([1.], [3.]))
+    with pytest.raises(TypeError):
+        factory(category=["a"], samples=[20.], interval=([1.], [3.]))
+    with pytest.raises(TypeError):
+        factory(category=["a"], estimate=[20.], interval=([1.],))
+
+
+def test_supplied_bar_intervals_polars_columns():
+    from lichtung_plot.stats import SummaryField as F
+
+    pl = pytest.importorskip("polars")
+    frame = pl.DataFrame({"category": ["a"], "mean": [20.], "lo": [1.], "hi": [3.]})
+    result = lp.bar(frame, category="category", estimate="mean", interval=("lo", "hi")).stat_result()
+    assert [result.values(f)[0] for f in (F.ESTIMATE, F.LOWER, F.UPPER)] == [20., 1., 3.]
+
+
+def test_constant_ols_retains_fit_with_undefined_r_squared():
+    plot = lp.regression(x=[0., 1., 2.], y=[5., 5., 5.])
+    for fit in (plot.stat_result(), plot.render_with_results().results[0].value):
+        group, = fit.groups()
+        assert group.diagnostics.r_squared is None
+        assert group.diagnostics.residual_sum_squares == 0.
+        assert group.diagnostics.df == 1
+        assert list(group.parameters.get_coefficients().values) == [5., 0.]
+        assert list(group.observations.residual) == [0., 0., 0.]
+        assert set(group.predictions.fitted) == {5.}
+        assert group.predictions.bounds is not None
+    for values, expected in [([-1e-200, 0., 1e-200], 1.), ([1e-200, 0., 1e-200], 0.)]:
+        fit = lp.regression(x=[-1., 0., 1.], y=values).stat_result()
+        assert fit.groups()[0].diagnostics.r_squared == pytest.approx(expected)

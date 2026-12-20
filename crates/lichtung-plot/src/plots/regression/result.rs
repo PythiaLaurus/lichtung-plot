@@ -39,11 +39,13 @@ pub enum FitResponse {
     Numeric(NumericValues),
 }
 
-/// Coefficients in the original predictor/response space.
+/// Coefficients in the effective predictor/response space.
 #[derive(Debug, Clone)]
 pub struct FitCoefficients {
     keys: Arc<[RawKey]>,
     values: NumericValues,
+    intercept_unit: Option<crate::units::Unit>,
+    slope_unit: Option<crate::units::Unit>,
 }
 
 impl FitCoefficients {
@@ -51,7 +53,16 @@ impl FitCoefficients {
     pub fn keys(&self) -> &[RawKey] {
         &self.keys
     }
-    /// Actual fitted coefficients in the same order.
+    /// Unit of the response at zero of the effective predictor.
+    pub fn intercept_unit(&self) -> Option<&crate::units::Unit> {
+        self.intercept_unit.as_ref()
+    }
+    /// Response difference per predictor difference, when both are known.
+    pub fn slope_unit(&self) -> Option<&crate::units::Unit> {
+        self.slope_unit.as_ref()
+    }
+    /// Actual fitted coefficients in the same order. The two terms have
+    /// separate units, so the combined vector has no single unit.
     pub fn values(&self) -> &NumericValues {
         &self.values
     }
@@ -130,7 +141,7 @@ pub struct FitPredictionRows {
 }
 
 impl FitPredictionRows {
-    /// Actual original-space prediction coordinates.
+    /// Actual prediction coordinates on the effective predictor axis.
     pub fn x(&self) -> &AxisValues {
         &self.x
     }
@@ -155,8 +166,9 @@ impl FitPredictionRows {
 pub struct FitDiagnostics {
     rank: usize,
     df: ExactInteger,
-    r_squared: f64,
+    r_squared: Option<f64>,
     rss: Option<f64>,
+    rss_unit: Option<crate::units::Unit>,
     leverage: NumericValues,
 }
 
@@ -169,11 +181,16 @@ impl FitDiagnostics {
     pub fn df(&self) -> Option<&ExactInteger> {
         Some(&self.df)
     }
-    /// Actual coefficient of determination.
-    pub fn r_squared(&self) -> f64 {
+    /// Coefficient of determination, or `None` when all participating
+    /// responses are equal and the total sum of squares is zero.
+    pub fn r_squared(&self) -> Option<f64> {
         self.r_squared
     }
-    /// Residual sum of squares, when representable in the original response space.
+    /// Squared response difference unit of the residual sum of squares.
+    pub fn residual_sum_squares_unit(&self) -> Option<&crate::units::Unit> {
+        self.rss_unit.as_ref()
+    }
+    /// Residual sum of squares, when representable in the effective response space.
     pub fn residual_sum_squares(&self) -> Option<f64> {
         self.rss
     }
@@ -323,12 +340,16 @@ impl super::PreparedRegression {
         }
         crate::operation::check()?;
         let used = BooleanValues::new("used", used_values);
-        let fitted = nullable_column("fitted", fitted_values.into_iter())?;
-        let residual = nullable_column("residual", residual_values.into_iter())?;
+        let fitted = capture
+            .units
+            .response(nullable_column("fitted", fitted_values.into_iter())?)?;
+        let residual = capture
+            .units
+            .residual(nullable_column("residual", residual_values.into_iter())?)?;
         let leverage = nullable_column("leverage", leverage_values.into_iter())?;
         // Own the same original values, including present NaN and null.
-        let original_x = raw_x.select(&original_slots)?;
-        let original_y = raw_y.select(&original_slots)?;
+        let original_x = source.original_samples(0, &raw_x).select(&original_slots)?;
+        let original_y = source.original_samples(1, &raw_y).select(&original_slots)?;
         for slot in &mut original_slots {
             *slot = source.observation_slot(*slot);
         }
@@ -394,6 +415,14 @@ impl super::PreparedRegression {
                 None,
             )
         };
+        let predict_x = capture.units.predictor_field(predict_x);
+        let predicted = capture.units.response_field(predicted);
+        let bounds = bounds.map(|bounds| {
+            Bounds::new(
+                capture.units.response_field(bounds.lower),
+                capture.units.response_field(bounds.upper),
+            )
+        });
         let mut columns = vec![
             (FitField::X.into(), DataPayload::Numeric(predict_x.clone())),
             (
@@ -442,9 +471,12 @@ impl super::PreparedRegression {
         let mut domains = observations.domains.clone();
         domains.extend(predictions.fields.result_domains())?;
         let (intercept, slope, r_squared) = capture.fit.coefficients();
+        let (intercept, slope) = capture.units.coefficients(intercept, slope)?;
         let coefficients = FitCoefficients {
             keys: Arc::from([RawKey::from("intercept"), RawKey::from("slope")]),
             values: numeric_column("coefficient", [intercept, slope].into_iter())?,
+            intercept_unit: capture.units.y.clone(),
+            slope_unit: capture.units.slope_unit()?,
         };
         let terms = crate::data::RawKeyValues::new("term", coefficients.keys.iter().cloned())?;
         let coefficient_components = vec![
@@ -471,7 +503,8 @@ impl super::PreparedRegression {
             rank: 2,
             df: ExactInteger::from(self.alphas.len() - 2),
             r_squared,
-            rss: capture.fit.residual_sum_squares(),
+            rss: capture.units.rss(capture.fit.residual_sum_squares())?,
+            rss_unit: capture.units.rss_unit()?,
             leverage,
         };
         let group = FitGroupResult {

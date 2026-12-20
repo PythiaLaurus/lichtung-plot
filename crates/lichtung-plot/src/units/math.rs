@@ -1,7 +1,7 @@
-//! Directed bounds for positive algebraic factors and pi. Each endpoint
+//! Directed bounds for positive algebraic factors, pi and logarithms. Each endpoint
 //! remains rational until the existing binary64 nearest-even conversion.
 use super::{
-    algebra::{Power, Scale, POWER_BITS, SPAN},
+    algebra::{Power, Scale, EAGER_BITS, SPAN},
     error, Result,
 };
 use crate::numeric::binary::signed_ratio;
@@ -69,7 +69,7 @@ fn atan(q: u32, unit: &BigInt) -> (BigInt, BigInt) {
     (low, high)
 }
 
-fn pi(bits: usize) -> Bounds {
+pub(super) fn pi(bits: usize) -> Bounds {
     let unit = BigInt::one() << (bits + 16);
     let (a, b) = atan(5, &unit);
     let (c, d) = atan(239, &unit);
@@ -90,7 +90,6 @@ fn root(q: &Q, n: i64, bits: usize) -> Result<Bounds> {
         bits + usize::try_from(q.denom().bits()).map_err(|_| error("oversized radicand"))? / degree;
     let expanded = shift
         .checked_mul(degree)
-        .filter(|&n| n as u64 <= POWER_BITS)
         .ok_or_else(|| error("root precision exceeds the expanded power representation"))?;
     let floor =
         ((q.numer() << expanded) / q.denom()).nth_root(u32::try_from(n).expect("checked root"));
@@ -100,9 +99,6 @@ fn root(q: &Q, n: i64, bits: usize) -> Result<Bounds> {
 
 fn power((low, high): Bounds, exponent: Power, bits: usize) -> Result<Bounds> {
     let p = i32::try_from(*exponent.numer()).expect("checked exponent");
-    if u64::from(p.unsigned_abs()) * (bits as u64 + 16) > POWER_BITS {
-        return Err(error("symbolic power exceeds precision budget"));
-    }
     let (a, b) = if p < 0 { (high, low) } else { (low, high) };
     Ok((
         root(&a.pow(p), *exponent.denom(), bits)?.0,
@@ -111,13 +107,42 @@ fn power((low, high): Bounds, exponent: Power, bits: usize) -> Result<Bounds> {
 }
 
 impl Scale {
+    // Integer root extraction appends roughly degree * bits zero bits.
+    // Logarithmic enclosures use space proportional to precision instead.
+    pub(super) fn needs_log_bounds(&self, bits: usize) -> bool {
+        let span = (bits as u64 + 16).saturating_mul(
+            self.degree
+                .unsigned_abs()
+                .max(self.pi.numer().unsigned_abs())
+                .max(self.pi.denom().unsigned_abs()),
+        );
+        !self.deferred.is_empty()
+            || span > EAGER_BITS
+            || self.logarithms.0.values().any(|power| {
+                (bits as u64 + 16).saturating_mul(
+                    power
+                        .numer()
+                        .unsigned_abs()
+                        .max(power.denom().unsigned_abs()),
+                ) > EAGER_BITS
+            })
+    }
+
     pub fn bounds(&self, bits: usize) -> Result<Bounds> {
         if !self.symbols.0.is_empty() {
             return Err(error("uncancelled symbolic unit factors"));
         }
+        if self.needs_log_bounds(bits) {
+            return self.power_bounds(None, None, &Q::one(), bits);
+        }
         let (mut low, mut high) = root(&self.radicand, self.degree, bits)?;
         if !self.pi.is_zero() {
             let (a, b) = power(pi(bits), self.pi, bits)?;
+            low *= a;
+            high *= b;
+        }
+        for (&base, &exponent) in &self.logarithms.0 {
+            let (a, b) = power(base.ln(bits)?, exponent, bits)?;
             low *= a;
             high *= b;
         }

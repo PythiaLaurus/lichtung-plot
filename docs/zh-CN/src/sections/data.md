@@ -20,8 +20,12 @@ alias 覆盖展示标签。它们都不改变科学身份，完整类别域仍�
 - `BarInput::samples` 展示单元均值，默认使用确定性的 95% 百分位 bootstrap 区间。
   `ErrorBar::confidence_interval().level(...)?` 可指定水平，并选择 Student-t，
   或显式配置 `Bootstrap` 的种子和重采样次数。
-- `BarInput::estimates`、`estimates_with_error_bars` 接收调用者给定的估计及边界，
-  不自行赋予置信区间或可信区间含义。
+- `BarInput::estimates` 接收每个单元的一个估计。`estimates_with_error_bars`
+  的 `Bounds` 必须包含该估计。
+- 独立区间使用 `BarInput::estimates_with_intervals(mean, lower, upper)`。
+  例如 `[0, 1, 2, 3, 94]` 的均值是 20，中央 50% 区间为 `[1, 3]`。Python 写作
+  `bar(category=["A"], estimate=[20.], interval=([1.], [3.]))`。图中同时显示估计和区间，
+  读回保留三个给定值。两端点默认继承估计单位，也可各自声明相容的单位。
 - `HistogramInput`、`RaincloudInput` 在构造时选择样本或给定几何，之后不能混用。
   `HistogramGeometry::bins(lower,upper,height,stat)` 保留给定箱高；可选的
   `.kde(...)`、`.rug(...)` 各自拥有独立对齐的列，省略组件不补算。
@@ -30,6 +34,9 @@ alias 覆盖展示标签。它们都不改变科学身份，完整类别域仍�
 - 样本直方图可以保留自己的分箱和 rug，同时通过
   `HistogramComposite::KdeAndRug(HistogramKde::Precomputed { x, y })` 添加调用者计算的 KDE；
   坐标使用对齐的 `NumericValues` 列。`HistogramStat::Density` 选择展示的统计量。
+- 样本列自带毫米单位时，`HistogramBins::Width(10.)` 设置的箱宽为 10 mm。
+  横轴改用厘米显示后，每箱宽 1 cm。把配方重绑到自带厘米单位的新列，
+  箱宽仍为 1 cm，`data` 读回的原始列也保留厘米单位。
 
 绘图器可以计算明确约定的展示统计，但不选择假设检验。请将调整后的 p 值作为
 `Significance` 展示数据传入。下面的完整示例构造显式两两比较，本身不进行推断检验：
@@ -77,3 +84,29 @@ assert_eq!(restored.get_significance_layout(), None);
 `level()`、`line()` 与 `tips()`；隐藏项保留原槽和放置类型，几何为 `None`。
 Full 与 Style 配方都携带 `significance_layout`；套用 Style 配方只改变呈现策略，
 不替换已给定结果。
+
+### 常量响应的 R² 读回
+
+当参与拟合的响应值全部相等时，总平方和为零，R² 未定义。
+`stats::regression::ols` 和 `ols_with_operation` 返回
+`(intercept, slope, Option<f64>)`，此时第三项和
+`FitDiagnostics::r_squared()` 均为 `None`。拟合线和残差仍可读回。
+若预测变量为常量，斜率无法确定，拟合仍报错。
+
+若应用明确约定对精确拟合的常量响应记 1 分，可在调用端选择该约定：
+
+```rust
+use lichtung_plot::stats::regression::ols;
+let (_, _, r2) = ols(&[0., 1., 2.], &[5., 5., 5.])?;
+assert_eq!(r2, None);
+let score = r2.unwrap_or(1.0);
+# Ok::<(), lichtung_plot::Error>(())
+```
+
+```python
+from lichtung_plot import regression
+
+fit = regression(x=[0., 1., 2.], y=[5., 5., 5.]).stat_result()
+r2 = fit.groups()[0].diagnostics.r_squared
+score = 1.0 if r2 is None else r2
+```

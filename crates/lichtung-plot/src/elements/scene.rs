@@ -1234,7 +1234,7 @@ pub enum ElementKind {
         /// Original endpoints and shape.
         spec: Box<super::ConnectorSpec>,
     },
-    /// A scientific reference line or band, projected against the receiving axes.
+    /// A scientific guide, projected against the receiving axes.
     Guide {
         /// Original geometry, styling, range policy and facet key.
         guide: Box<crate::elements::GuideSpec>,
@@ -2153,7 +2153,7 @@ impl Element {
         el
     }
 
-    /// A numeric reference line or band. Missing style fields resolve on the receiving plot.
+    /// A numeric reference line, band or scale bar. Missing style fields resolve on the receiving plot.
     #[must_use]
     pub fn guide(guide: crate::elements::GuideSpec) -> Self {
         let transform = guide.default_transform();
@@ -2653,6 +2653,7 @@ impl Element {
         match &self.kind {
             ElementKind::Point { .. } | ElementKind::Markers { .. } => R::Point,
             ElementKind::Line { .. } => R::Line,
+            ElementKind::Guide { guide } if guide.is_scale_bar() => R::ScaleBar,
             ElementKind::Guide { guide } if guide.is_band() => R::ReferenceBand,
             ElementKind::Guide { .. } => R::ReferenceLine,
             ElementKind::Connector { .. } => R::Connector,

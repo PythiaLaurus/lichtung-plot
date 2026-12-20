@@ -1472,7 +1472,10 @@ impl PyDataDomainRef {
     }
 }
 
-fn axis_type(py: Python<'_>, kind: Option<data::AxisValueType>) -> PyResult<Option<Py<PyAny>>> {
+pub(crate) fn axis_type(
+    py: Python<'_>,
+    kind: Option<data::AxisValueType>,
+) -> PyResult<Option<Py<PyAny>>> {
     kind.map(|kind| {
         let name = match kind {
             data::AxisValueType::Numeric => "numeric",
@@ -1497,6 +1500,13 @@ fn shape_tuple<'py>(
 
 #[pymethods]
 impl PyDataRoleInfo {
+    #[getter]
+    fn cf_reference(&self) -> Option<super::PyCfTimeReference> {
+        self.native
+            .cf_reference()
+            .cloned()
+            .map(super::PyCfTimeReference)
+    }
     #[getter]
     fn unit(&self) -> Option<crate::values::units::PyUnit> {
         self.native.unit().map(Into::into)
@@ -1639,6 +1649,13 @@ impl PyDataDomainInfo {
 
 #[pymethods]
 impl PyDataComponentInfo {
+    #[getter]
+    fn cf_reference(&self) -> Option<super::PyCfTimeReference> {
+        self.native
+            .cf_reference()
+            .cloned()
+            .map(super::PyCfTimeReference)
+    }
     #[getter]
     fn unit(&self) -> Option<crate::values::units::PyUnit> {
         self.native.unit().map(Into::into)

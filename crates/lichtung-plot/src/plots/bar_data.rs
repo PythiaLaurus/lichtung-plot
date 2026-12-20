@@ -299,7 +299,7 @@ pub(crate) fn intrinsic_body_minimum(
     })
 }
 
-/// A prepared bar or stacked-bar segment in data coordinates.
+mod measurements;
 mod result;
 mod seed;
 
@@ -325,6 +325,7 @@ fn first_scientific_slot(capture: bool, row: usize) -> Result<Vec<usize>, Error>
     Ok(slots)
 }
 
+/// A prepared bar or stacked-bar segment in data coordinates.
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedBar {
     /// Index into the owning categorical axis's raw domain.
@@ -385,14 +386,10 @@ pub(crate) struct PreparedBars {
 }
 
 impl PreparedBars {
-    fn new(
-        bars: Vec<PreparedBar>,
-        sample_range: Option<(f64, f64)>,
-        explicit_training: bool,
-    ) -> crate::Result<Self> {
+    fn new(bars: Vec<PreparedBar>, sample_range: Option<(f64, f64)>) -> crate::Result<Self> {
         Ok(Self {
             series: Vec::new(),
-            value_range: value_range(&bars, explicit_training)?,
+            value_range: value_range(&bars)?,
             sample_range,
             bars,
             points: Vec::new(),
@@ -1205,7 +1202,7 @@ fn prepare_core(
             )
         }
     }?;
-    let mut prepared = PreparedBars::new(bars, sample_range, data.facet_shrink().is_some())?;
+    let mut prepared = PreparedBars::new(bars, sample_range)?;
     apply_category_order(
         &mut prepared,
         &mut categories,
@@ -1213,6 +1210,7 @@ fn prepare_core(
         mode,
         !data.is_full_plot(),
     )?;
+    prepared.convert_estimates(chart, mode)?;
     if let Some(bounds) = chart.bar_bound_cols() {
         apply_precomputed_bounds(chart, data, &mut prepared, &categories, &series, bounds)?;
     }
@@ -1336,7 +1334,7 @@ fn apply_attached_significance<'a>(
         let mut positive_edge = None::<f64>;
         let mut negative_edge = None::<f64>;
         for bar in bars {
-            if bar.end >= 0.0 {
+            if bar.end >= bar.start {
                 let edge = bar
                     .interval
                     .map_or(bar.end, |(_, upper)| upper.max(bar.end));
@@ -1365,6 +1363,31 @@ fn apply_attached_significance<'a>(
     Ok(())
 }
 
+/// Both preflight and prepared cells compare finite positions in one unit.
+fn validate_endpoints(
+    input: &BarInput,
+    row: usize,
+    value: f64,
+    lower: f64,
+    upper: f64,
+) -> crate::Result<()> {
+    if input.has_independent_intervals() {
+        if lower > upper {
+            return Err(Error::Data(
+                format!(
+                    "bar interval row {row} requires finite lower <= upper; got {lower} > {upper}"
+                )
+                .into(),
+            ));
+        }
+    } else if lower > value || value > upper {
+        return Err(Error::Data(format!(
+            "bar estimate bounds row {row} requires finite lower <= value <= upper; got {lower} <= {value} <= {upper}"
+        ).into()));
+    }
+    Ok(())
+}
+
 fn apply_precomputed_bounds(
     chart: &crate::builder::PlotDescription,
     data: crate::data::PlotData<'_, '_>,
@@ -1376,6 +1399,7 @@ fn apply_precomputed_bounds(
     let category_column = chart
         .x_col()
         .ok_or_else(|| Error::Data("bar: x column not set".into()))?;
+    let input = chart.bar_input().expect("bounds require ordinary bars");
     let categories = crate::data::strict_strings(data, category_column, "bar estimate bounds")?;
     let groups = chart
         .group_col()
@@ -1415,16 +1439,11 @@ fn apply_precomputed_bounds(
             .ok_or_else(|| {
                 Error::Data("bar estimate bounds cell disappeared during preparation".into())
             })?;
-        if lower[row] > bar.end || bar.end > upper[row] {
-            return Err(Error::Data(format!(
-                "bar estimate bounds row {row} requires finite lower <= value <= upper; got {} <= {} <= {}",
-                lower[row], bar.end, upper[row]
-            ).into()));
-        }
+        validate_endpoints(input, row, bar.end, lower[row], upper[row])?;
         bar.interval = Some((lower[row], upper[row]));
     }
 
-    prepared.value_range = value_range(&prepared.bars, data.facet_shrink().is_some())?;
+    prepared.value_range = value_range(&prepared.bars)?;
     Ok(())
 }
 
@@ -1636,12 +1655,7 @@ pub(crate) fn validate_cells(chart: &crate::builder::PlotDescription) -> Result<
         let lower = numbers(lower_column, "bar estimate bounds")?;
         let upper = numbers(upper_column, "bar estimate bounds")?;
         for row in 0..values.len() {
-            if lower[row] > values[row] || values[row] > upper[row] {
-                return Err(Error::Data(format!(
-                    "bar estimate bounds row {row} requires finite lower <= value <= upper; got {} <= {} <= {}",
-                    lower[row], values[row], upper[row]
-                ).into()));
-            }
+            validate_endpoints(input, row, values[row], lower[row], upper[row])?;
         }
     }
     for (key, rows) in cells {
@@ -2202,7 +2216,7 @@ fn summarize(
             .map_err(contextualize)?;
             Ok((mean, interval))
         }
-        BarSource::Estimates { .. } => match values {
+        BarSource::Estimates { .. } | BarSource::Intervals { .. } => match values {
             [value] if value.is_finite() => Ok((*value, None)),
             _ => Err(Error::Data(
                 format!(
@@ -2515,8 +2529,8 @@ fn sample_range(
     }
 }
 
-fn value_range(bars: &[PreparedBar], explicit_training: bool) -> Result<(f64, f64), Error> {
-    let mut range = (0.0_f64, 0.0_f64);
+fn value_range(bars: &[PreparedBar]) -> Result<(f64, f64), Error> {
+    let mut range = (f64::INFINITY, f64::NEG_INFINITY);
     for bar in bars {
         let (low, high) = bar.interval.unwrap_or((bar.end, bar.end));
         if [bar.start, bar.end, low, high]
@@ -2527,14 +2541,10 @@ fn value_range(bars: &[PreparedBar], explicit_training: bool) -> Result<(f64, f6
                 "bar: derived statistics or geometry are not finite".into(),
             ));
         }
-        // A percentile interval need not contain its mean. Only the
-        // undeclared legacy policy lets it stand in for the bar end.
-        if explicit_training {
-            range = (range.0.min(bar.end), range.1.max(bar.end));
-        }
+        // A percentile interval need not contain the sample mean.
         range = (
-            range.0.min(bar.start).min(low),
-            range.1.max(bar.start).max(high),
+            range.0.min(bar.start).min(bar.end).min(low),
+            range.1.max(bar.start).max(bar.end).max(high),
         );
     }
     Ok(range)

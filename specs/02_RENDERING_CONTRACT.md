@@ -116,8 +116,19 @@ selector keeps `group()`. Each edit validates the complete style.
 
 ### Summaries And Closed Sources
 
-Ordinary bars consume one BarInput: samples, one estimate per cell, or estimates
-with drawable Bounds. Samples render arithmetic cell means; the default error
+Ordinary bars consume one BarInput: samples, one estimate per cell, estimates
+with enclosing error bars, or estimates with independent supplied intervals.
+`BarInput::estimates_with_error_bars` keeps the Bounds containment rule.
+`BarInput::estimates_with_intervals(value, lower, upper)` requires one aligned
+finite triplet per cell and `lower <= upper` in a common physical unit. A
+percentile interval can exclude the mean. Both endpoints are positions and
+inherit the estimate unit unless individually declared. Automatic ranges include
+the baseline, estimate and both endpoints. Recipe `input.estimates_with_intervals`
+requires `category`, `value`, `lower` and `upper`; `input.estimates` with endpoints
+continues to require containment. Supplied results retain their members and
+actual endpoints without estimating a level, sample count or new interval.
+
+Samples render arithmetic cell means; the default error
 bar is deterministic two-sided 95% percentile bootstrap with 1,000 resamples and
 seed zero. Sampling units select multilevel resampling within category/group/facet
 cells. The deterministic cell stream uses original complete facet field and
@@ -127,7 +138,7 @@ independent captures of the same portable key do not change the scientific
 resampling. A singleton observation/unit renders its mean without error bar.
 Stacked bars retain separate sum semantics.
 
-Bounds is the sole caller lower/upper representation; it carries no inferred
+Bounds represents enclosing error bars and drawable bounds; it carries no inferred
 classification, level, scale or statistical provenance. PointInterval and
 Interaction require bounds atomically, Interaction also its graphical group.
 Forest requires bounds and scientific reference. CoefficientInput selects
@@ -889,14 +900,17 @@ Complete selected style, label, bracket and shelf fit remain mandatory.
 
 ## Root Sizing And Scene Lifecycle
 
-Plot/Canvas each retain one complete sizing request: omitted is natural width
+Plot, Canvas and standalone Faceted each retain one complete sizing request: omitted is natural width
 chosen once followed by measured height; `width(u32)` is exact width/automatic
-height; `max_width(u32)` caps natural outer width with automatic height;
+height; `height(u32)` uses natural width and exact height;
+`max_width(u32)` caps natural outer width with automatic height;
 `size(u32,u32)` is an exact integral pair. Rust `size_with_unit(w,h,SizeUnit)`
 and Python `size(w,h,unit="in"|"cm"|"mm"|"pt")` request an exact physical pair
 of positive finite binary64 lengths; Python's default `unit="px"` retains
-integer inputs. Each call replaces the complete request, so width or maximum
-width clears earlier height and physical provenance. Zero in integer requests rejects at owning-root preflight
+integer inputs. Each call replaces the complete request, so each single-axis
+call clears the prior dimensions and physical provenance. `get_size()` reads
+the authored request (absent for natural sizing); `clear_size()` restores
+natural sizing. Publication lengths are independent of scientific axis units. Zero in integer requests rejects at owning-root preflight
 before preparation, without setter panic; a superseded zero has no effect.
 Canvas controls embedded dimensions and ignores child standalone requests,
 including `max_width(0)`. The owning Plot request also controls all its facets.
@@ -1819,6 +1833,14 @@ independently. Frozen-only sequences reuse every scene directly. Mixing
 configured and frozen inputs requires both per-frame policies; authors
 can render configurations jointly before assembling a frozen sequence.
 
+Shared physical axes choose one target across the full set of original
+observations and the applicable Canvas range groups before training the
+display domain. Automatic policies include all members; explicit windows
+are compared in the common representation. An equivalency applies only to
+the axis that explicitly selected it, even when frames share a target.
+Per-frame domains retain each figure's own unit selection. Frozen
+occurrences retain the units of their original projections.
+
 ### Timed image and video export
 
 `Frames` accepts a `FrameFormat` through `encode`, `write_to` and `save_with`.
@@ -1928,7 +1950,14 @@ JP2 accepts one image. `Jp2Options::lossless()` uses the reversible 5/3
 transform and preserves RGB and straight opacity exactly. `lossy_ratio`
 selects the irreversible 9/7 transform with a finite target compression
 ratio greater than one. Lossy coding can also change opacity. JP2 uses
-enumerated sRGB unless an ICC profile is supplied. It rejects DPI.
+enumerated sRGB unless an ICC profile is supplied. Explicit DPI sets both
+the sampling grid and the intended display size. Record equal horizontal
+and vertical resolution in the JP2 header's `res ` box, in both `resc`
+(capture) and `resd` (default display). Each axis records samples per
+metre as a positive 16-bit numerator and denominator times a signed
+8-bit power of ten. Conversion back to DPI using 127/5000 metres per inch
+must round to the requested binary64 value. Reject an unrepresentable
+density before publication. Other sizing modes omit the resolution box.
 
 ### Windows metafiles
 
@@ -2040,7 +2069,10 @@ A scale or pixel dimension by itself does not supply a physical density.
   sizes. The destination stream need not be seekable. Clear bookmarks
   before saving a book as TIFF.
 
-WebP and TIFF preserve alpha and reject `matte`. The full extensions are
+WebP and TIFF preserve alpha by default. An explicit opaque `matte`
+composites the completed samples before encoding, after any structural
+paper removal. This applies to every animated WebP frame and TIFF page.
+The full extensions are
 `.jpeg`, `.webp` and `.tiff`; `.jpg` and `.tif` are complete alternatives.
 
 ### PiCTeX document fragments
@@ -2329,6 +2361,13 @@ coefficients, predictions and optional band from the original fit, with a
 separate original observation domain (including excluded null and NaN rows)
 and an independent parameter domain. The prediction fields share the same
 native column buffers. No readback trains the model again.
+For simple OLS with an intercept, R² is undefined when every participating
+response is equal. `stats::regression::{ols, ols_with_operation}` return
+`(intercept, slope, Option<f64>)`; `FitDiagnostics::r_squared()` uses the
+same option and Python exposes `float | None`. Equality is tested on the
+original finite responses without a tolerance; raw squared deviations can
+underflow. The coefficients, predictions, residuals, leverage and applicable
+mean band remain available. A constant predictor still fails the fit.
 
 Owned native numeric/category/key columns can be supplied directly to subsequent
 bindings; their actual original values, source selection and raw key identities

@@ -250,6 +250,26 @@ and affixes throughout the complete set, removes those repeated selected affixes
 and retains one required explanation. Literal outer prefix/suffix and automatic
 rate/currency presentation remain independent.
 
+For a measured axis, append the effective unit's canonical Unicode text
+to an inferred title, including a level's required reference. Preserve
+authored titles verbatim. Omit the automatic unit when every visible
+major tick owner declares a nonempty PerLabel or Shared unit. Exact tick
+text bypasses that policy. Hidden labels, hidden explanations and
+factor-only units cannot supply a missing unit. Decide this from the
+effective tick policies without evaluating numeric functions.
+
+Keep automatically inferred unit text separate from display factors.
+For 1000 m², SI and compact labels can read `1.0k` and `1.0K` under
+`Area (m²)`. An empty Shared SI unit can explain the same factor as
+`×10³`. Only a scientific target conversion can turn 10⁶ m² into 1 km².
+Explicit NumericUnit text still follows the literal composition rules above.
+
+For a fraction of 0.125, `.1%` displays `12.5%` at coordinate 0.125.
+A physical target of `%` instead places the observation at 12.5 and
+the default formatter displays `12.5` under a title such as `Share (%)`.
+An explicitly selected `.1%` still applies its factor of 100 to that
+effective operand and displays `1250.0%`.
+
 A common decimal power uses deterministic superscript exponent text (`×10⁶`,
 `×10⁻⁶`), retaining its arbitrary-size mathematical exponent in metadata. Shared
 SI with a supplied unit uses the combined prefixed unit, e.g. `km`; other factors
@@ -559,6 +579,31 @@ integer days or Unix nanoseconds, never rounded screen coordinates or a
 machine-local clock. Formatting cannot move fixed positions. Automatic density
 may depend on label size. An empty set has no note.
 
+Calendar locators enumerate aligned local clock readings and return distinct
+instants in ascending UTC order within the closed nanosecond window. Count
+only retained positions against the 4096 limit. Exceeding it is an error.
+Neither a skipped date nor an off-window occurrence may truncate the set.
+Automatic calendar candidates use the same defaults. Keep actual zone,
+offset and fold on captured instants. The options below belong to the
+locator; full recipes retain them, style recipes leave them alone.
+
+- `ambiguous` (`CalendarAmbiguous`): `both` by default; `earlier` or `later`
+  selects the corresponding occurrence before window clipping. `error`
+  rejects a repeated reading if either occurrence would be in view.
+- `nonexistent` (`CalendarNonexistent`): `skip` by default for second, minute
+  and hour. Day and coarser units default to `next_valid`, which takes the
+  first real instant after the gap on that same local date. A missing date
+  contributes nothing. Shifted and aligned ticks at the same instant count
+  once. `error` rejects a missing reading when the transition into valid
+  time is in view. These choices never change source timestamp resolution.
+
+Weekly ticks start on the Monday of the opening local week by default.
+An optional `week_anchor` (Rust `Date`, Python `datetime.date`, canonical
+Gregorian date string in recipes) fixes weekday and phase: use every local
+date `anchor + k × 7 × step` days for any signed integer `k`. Clip only after
+resolving the actual instants. Reject `week_anchor` on other locators and
+units. Date axes use the same schedule directly in Gregorian days.
+
 Select one `TimeGranularity` for the set: `Year`, `Month`, `Day`, `Hour`,
 `Minute`, `Second` or `Subsecond` (lowercase keys in Python and recipes).
 The calendar unit sets a minimum precision, with Quarter mapped to Month and
@@ -624,6 +669,21 @@ in `crates/lichtung-plot/src/kind.rs`. Each replaces that axis's whole instructi
 gain no attachment. Actual categorical axes reject non-Automatic choices before
 fonts; interval scale-kind mismatch rejects. Counts do not change scientific
 limits, transforms, format or automatic display-range policy.
+
+Axis `Log` and `SymLog` require a finite base `b > 1`. The forward
+transform must increase in raw data order. For positive data, `Log` uses
+`log_b(x)` with inverse `b^u`. Exact base 10 retains the `Log10` policy.
+Visual reversal changes projected direction only. Keep the raw domain,
+generated powers, minor subdivisions and exact ticks in increasing data
+order; invert the reversal when mapping page positions back to data.
+Reject bases below one explicitly, without substituting their reciprocals.
+
+Axis `SymLog` uses finite positive `h = linthresh` and `linscale`. Its
+join magnitude is `a = linscale / (1 - 1/b)`. Use `x * (a/h)` inside
+`[-h,h]`, and `sign(x) * (a + log_b(abs(x)/h))` outside. The inverse
+uses `u * (h/a)` for `abs(u) <= a` and `sign(u) * h * b^(abs(u)-a)`
+elsewhere. [Color normalization](03_THEME_SYSTEM.md) defines its own
+join magnitude and allows decreasing scalar logs for ordinary `Log`.
 
 An independent categorical Canvas axis uses supplied category ticks even
 with explicit `TickGeneration::automatic()`. Before replacing a slot, reject

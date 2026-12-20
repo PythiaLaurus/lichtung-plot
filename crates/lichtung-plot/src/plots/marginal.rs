@@ -46,6 +46,7 @@ use crate::Error;
 #[cfg(test)]
 use crate::Plot;
 
+mod measurements;
 mod mount;
 pub(crate) use mount::{MarginalStrip, StripPanel};
 pub(crate) mod result;
@@ -89,6 +90,7 @@ impl HueGroup {
 
 #[derive(Debug)]
 pub(crate) struct PreparedMarginal {
+    measures: [measurements::StripMeasure; 2],
     groups: Vec<HueGroup>,
     curves: MarginalCurves,
     pub(crate) reversed: [bool; 2],
@@ -1298,14 +1300,20 @@ pub(crate) fn prepare(
                     .reversed
             })
     });
-    let range = |side: usize| -> Result<_, Error> {
-        if !native_joint && !native[side] {
-            return Ok(None);
-        }
-        let (lower, upper) = range_from_groups(&groups, side, windows[side])?;
-        Ok(Some(DisplayExtent { lower, upper }))
+    let measure = |side: usize| {
+        measurements::StripMeasure::prepare(
+            chart,
+            &groups,
+            side,
+            windows[side],
+            native_joint || native[side],
+        )
     };
-    let ranges = [range(0)?, range(1)?];
+    let measures = [measure(0)?, measure(1)?];
+    let ranges = measures.each_ref().map(|m| {
+        m.display_range
+            .map(|(lower, upper)| DisplayExtent { lower, upper })
+    });
     let axis_source = |slot, range, range_policy, base_provenance, label| PreparedAxisSource {
         canvas: None,
         witness: AxisSourceWitness {
@@ -1353,6 +1361,7 @@ pub(crate) fn prepare(
     });
     Ok((
         PreparedMarginal {
+            measures,
             groups,
             curves: MarginalCurves::default(),
             reversed,
@@ -1370,27 +1379,16 @@ pub(crate) fn finish(
     prepared: &mut PreparedMarginal,
     axes: &PreparedAxesOwner,
 ) -> Result<(), Error> {
-    prepared.curves = render_curves(&prepared.groups, axes.ranges())?;
-    Ok(())
-}
-
-fn render_curves(groups: &[HueGroup], ranges: [(f64, f64); 2]) -> Result<MarginalCurves, Error> {
-    let (x_grid, x_densities) = if groups.iter().any(|group| group.bandwidths[0].is_some()) {
-        region_curves(groups, ranges[0], 0)?
-    } else {
-        (Vec::new(), Vec::new())
-    };
-    let (y_grid, y_densities) = if groups.iter().any(|group| group.bandwidths[1].is_some()) {
-        region_curves(groups, ranges[1], 1)?
-    } else {
-        (Vec::new(), Vec::new())
-    };
-    Ok(MarginalCurves {
+    let ranges = axes.ranges();
+    let (x_grid, x_densities) = prepared.measures[0].finish(&mut prepared.groups, 0, ranges[0])?;
+    let (y_grid, y_densities) = prepared.measures[1].finish(&mut prepared.groups, 1, ranges[1])?;
+    prepared.curves = MarginalCurves {
         x_grid,
         y_grid,
         x_densities,
         y_densities,
-    })
+    };
+    Ok(())
 }
 
 fn region_curves(
@@ -1417,24 +1415,14 @@ fn region_curves(
     Ok((grid, densities))
 }
 
-fn range_from_groups(
-    groups: &[HueGroup],
-    side: usize,
-    window: Option<crate::layout::RawWindow>,
-) -> Result<(f64, f64), Error> {
+fn range_from_groups(groups: &[HueGroup], side: usize) -> Result<(f64, f64), Error> {
     let range = crate::data::min_max(
         groups
             .iter()
             .flat_map(|group| group.samples(side).iter().copied()),
         "marginal",
     )?;
-    let range = match window {
-        Some(win) => win.pair(),
-        None if groups.iter().any(|g| g.bandwidths[side].is_some()) => {
-            marginal_display_range(groups, side, range)?
-        }
-        None => marginal_data_display_range(range),
-    };
+    let range = marginal_display_range(groups, side, range)?;
     if !range.0.is_finite() || !range.1.is_finite() || range.0 >= range.1 {
         let channel = if side == 0 { "x" } else { "y" };
         return Err(Error::Data(

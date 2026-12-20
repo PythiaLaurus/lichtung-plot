@@ -51,6 +51,7 @@ pub(crate) struct PreparedDensity {
     x_range: (f64, f64),
     maximum: f64,
     curves: Vec<DensityCurve>,
+    measure: Option<Box<super::distribution_units::Measure>>,
 }
 
 /// Group curves, rather than their generated KDE vertices, are the semantic
@@ -283,7 +284,25 @@ impl PreparedDensity {
         let column = chart
             .x_col()
             .ok_or_else(|| Error::Data("density: value column not set".into()))?;
+        let measure = super::distribution_units::Measure::new(chart, 0)?;
         let mut prepared = prepare_density_for_chart(chart, data, column, collectives, group)?;
+        prepared.measure = measure;
+        if let Some(units) = prepared.measure.as_deref() {
+            prepared.x_range = units.position.convert_interval(prepared.x_range)?;
+            prepared.maximum = 0.;
+            for curve in &mut prepared.curves {
+                units.densities(&curve.grid, &mut curve.densities)?;
+                units.grid(&mut curve.grid)?;
+                prepared.maximum = curve
+                    .densities
+                    .iter()
+                    .copied()
+                    .fold(prepared.maximum, f64::max);
+                if let Some(capture) = &mut curve.capture {
+                    capture.bandwidth = units.bandwidth.convert(capture.bandwidth)?;
+                }
+            }
+        }
         prepared.order = chart.payload.axis_order;
         let alpha = chart.prepare_collective_alpha(
             AlphaTarget::Line,
@@ -723,6 +742,7 @@ fn prepare_density_ordered(
     }
     Ok(PreparedDensity {
         order: crate::builder::AxisOrder::Direct,
+        measure: None,
         x_range: (support_low, support_high),
         maximum,
         curves,

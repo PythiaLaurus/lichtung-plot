@@ -90,6 +90,7 @@ pub(crate) fn observations<'a>(
     chart: &PlotDescription,
     owner: &ElementRef,
     input: &DataValue,
+    unit: Option<&crate::units::Unit>,
     observations: impl Iterator<Item = &'a DistributionObservation>,
 ) -> Result<GroupedObservations> {
     let observations = crate::data::source::collect_source(observations.map(Ok))?;
@@ -99,7 +100,13 @@ pub(crate) fn observations<'a>(
             .map(|observation| Ok(observation.alpha.slot)),
     )?;
     let groups = keys_for_slots(chart, &slots)?;
-    let values = input.numeric()?.select(&slots)?;
+    let mut values = input.numeric()?.select(&slots)?;
+    if let Some(unit) = unit {
+        values = values.measured_result(
+            observations.iter().map(|observation| observation.value),
+            unit,
+        )?;
+    }
     let members = crate::data::source::collect_source(
         slots
             .iter()
@@ -142,6 +149,25 @@ pub(crate) struct BoxColumns {
     pub(crate) low: NumericValues,
     pub(crate) high: NumericValues,
     pub(crate) fences: Option<Bounds>,
+}
+
+impl BoxColumns {
+    pub(crate) fn measured(mut self, unit: Option<&crate::units::Unit>) -> crate::Result<Self> {
+        if let Some(unit) = unit {
+            self.q1 = self.q1.unit(unit)?;
+            self.median = self.median.unit(unit)?;
+            self.q3 = self.q3.unit(unit)?;
+            self.low = self.low.unit(unit)?;
+            self.high = self.high.unit(unit)?;
+            if let Some(fences) = self.fences {
+                self.fences = Some(Bounds::new(
+                    fences.lower.unit(unit)?,
+                    fences.upper.unit(unit)?,
+                ));
+            }
+        }
+        Ok(self)
+    }
 }
 
 impl BoxSummary {

@@ -252,11 +252,14 @@ pub(crate) fn collect_family_results(
             )?;
         }
         PreparedFamily::Distribution {
-            marks: crate::plots::categorical_distribution::PreparedDistribution::Supplied(_),
+            marks: crate::plots::categorical_distribution::PreparedDistribution::Supplied(marks),
             ..
         } => {
-            let value =
-                crate::plots::violin::raincloud_result::supplied_result(registered.source, layer)?;
+            let value = crate::plots::violin::raincloud_result::supplied_result(
+                marks,
+                registered.source,
+                layer,
+            )?;
             push_result(
                 results,
                 layer.clone(),
@@ -290,10 +293,20 @@ pub(crate) fn with_scope<T>(
     source: &PlotDescription,
     panel: &PanelPath,
     options: &OperationOptions,
-    compute: impl FnOnce(PlotData<'_, '_>, &ElementRef) -> Result<T>,
+    compute: impl FnOnce(&PlotDescription, PlotData<'_, '_>, &ElementRef) -> Result<T>,
 ) -> Result<T> {
     crate::operation::run(options, || {
         crate::operation::phase(OperationPhase::Prepare)?;
+        // Native regional statistics resolve their own selected variable
+        // or strip. A full render still prepares every mounted measurement.
+        let measured = match (source.kind(), panel.steps()) {
+            (crate::plots::PlotKind::Matrix, [PanelStep::Matrix(..)]) => None,
+            (crate::plots::PlotKind::Marginal, [PanelStep::Marginal(_)]) => {
+                source.measured_strip(crate::plots::marginal::result::region(panel)?)?
+            }
+            _ => source.measured_copy()?,
+        };
+        let source = measured.as_deref().unwrap_or(source);
         let base = crate::elements::OccurrenceIdentity::root_plot(source);
         let resolved = source.resolve_inset_path(&base, panel.steps())?;
         let leaf = resolved.plot;
@@ -358,7 +371,7 @@ pub(crate) fn with_scope<T>(
         )?;
         let row_source = crate::data::source::RowSourceContext::new(leaf, &scope, &operation);
         let data = PlotData::checked(leaf, &scope, &row_source, &operation)?;
-        let value = compute(data, &layer)?;
+        let value = compute(leaf, data, &layer)?;
         crate::operation::checkpoint()?;
         Ok(value)
     })
@@ -398,12 +411,11 @@ macro_rules! stat_result_api {
                 panel: &crate::layout::PanelPath,
                 options: &crate::operation::OperationOptions,
             ) -> crate::Result<$result> {
-                let $source = self.description();
                 crate::orchestrator::science::with_scope(
-                    $source,
+                    self.description(),
                     panel,
                     options,
-                    |$data, $layer| $compute,
+                    |$source, $data, $layer| $compute,
                 )
             }
         }

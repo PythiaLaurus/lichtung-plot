@@ -42,6 +42,15 @@ impl super::PreparedWaterfall {
         )?;
         let ends =
             crate::data::source::collect_source(prefixes[1..].iter().cloned().map(Some).map(Ok))?;
+        let point = source.estimate_unit(0);
+        let difference = point.map(crate::units::Unit::difference).transpose()?;
+        let measured = |values: crate::NumericValues, unit: Option<&crate::units::Unit>| {
+            if let Some(unit) = unit {
+                values.with_default_unit(unit)
+            } else {
+                values
+            }
+        };
         let columns = vec![
             (
                 WaterfallField::Category.into(),
@@ -52,10 +61,13 @@ impl super::PreparedWaterfall {
             ),
             (
                 WaterfallField::Delta.into(),
-                DataPayload::Numeric(numeric_column(
-                    delta.info().name().unwrap_or("delta"),
-                    self.spans.iter().map(|span| span.delta),
-                )?),
+                DataPayload::Numeric(measured(
+                    numeric_column(
+                        delta.info().name().unwrap_or("delta"),
+                        self.spans.iter().map(|span| span.delta),
+                    )?,
+                    difference.as_ref(),
+                )),
             ),
         ];
         let keys = result_keys(&columns, &[WaterfallField::Category.into()])?;
@@ -72,10 +84,10 @@ impl super::PreparedWaterfall {
                 StatDomainInput {
                     columns: vec![(
                         WaterfallField::Start.into(),
-                        DataPayload::Numeric(numeric_column(
-                            "start",
-                            self.spans.iter().map(|span| span.start),
-                        )?),
+                        DataPayload::Numeric(measured(
+                            numeric_column("start", self.spans.iter().map(|span| span.start))?,
+                            point,
+                        )),
                     )],
                     members: starts,
                     group: None,
@@ -85,10 +97,10 @@ impl super::PreparedWaterfall {
                 StatDomainInput {
                     columns: vec![(
                         WaterfallField::End.into(),
-                        DataPayload::Numeric(numeric_column(
-                            "end",
-                            self.spans.iter().map(|span| span.end),
-                        )?),
+                        DataPayload::Numeric(measured(
+                            numeric_column("end", self.spans.iter().map(|span| span.end))?,
+                            point,
+                        )),
                     )],
                     members: ends,
                     group: None,

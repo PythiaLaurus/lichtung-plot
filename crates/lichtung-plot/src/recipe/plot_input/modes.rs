@@ -83,9 +83,11 @@ const SCATTER_XY: &[Field] = &[
     custom("y_type", false, |_| {
         grammar::choices(&["numeric", "date", "instant", "duration"])
     }),
+    optional::<crate::data::CfTimeReference>("x_cf_time"),
     custom("x_duration_unit", false, |_| {
         grammar::choices(DURATION_UNITS)
     }),
+    optional::<crate::data::CfTimeReference>("y_cf_time"),
     custom("y_duration_unit", false, |_| {
         grammar::choices(DURATION_UNITS)
     }),
@@ -112,9 +114,11 @@ const LINE: &[Field] = &[
     custom("y_type", false, |_| {
         grammar::choices(&["numeric", "date", "instant", "duration"])
     }),
+    optional::<crate::data::CfTimeReference>("x_cf_time"),
     custom("x_duration_unit", false, |_| {
         grammar::choices(DURATION_UNITS)
     }),
+    optional::<crate::data::CfTimeReference>("y_cf_time"),
     custom("y_duration_unit", false, |_| {
         grammar::choices(DURATION_UNITS)
     }),
@@ -129,9 +133,11 @@ const TRAJECTORY: &[Field] = &[
     custom("y_type", false, |_| {
         grammar::choices(&["numeric", "date", "instant", "duration"])
     }),
+    optional::<crate::data::CfTimeReference>("x_cf_time"),
     custom("x_duration_unit", false, |_| {
         grammar::choices(DURATION_UNITS)
     }),
+    optional::<crate::data::CfTimeReference>("y_cf_time"),
     custom("y_duration_unit", false, |_| {
         grammar::choices(DURATION_UNITS)
     }),
@@ -146,9 +152,11 @@ const LINE_PATH: &[Field] = &[
     custom("y_type", false, |_| {
         grammar::choices(&["numeric", "date", "instant", "duration"])
     }),
+    optional::<crate::data::CfTimeReference>("x_cf_time"),
     custom("x_duration_unit", false, |_| {
         grammar::choices(DURATION_UNITS)
     }),
+    optional::<crate::data::CfTimeReference>("y_cf_time"),
     custom("y_duration_unit", false, |_| {
         grammar::choices(DURATION_UNITS)
     }),
@@ -198,6 +206,12 @@ const BAR_SAMPLES: &[Field] = &[
     )),
     category("units", false),
 ];
+const BAR_INTERVALS: &[Field] = &[
+    category("category", true),
+    numeric("value", true),
+    numeric("lower", true),
+    numeric("upper", true),
+];
 const BAR_ESTIMATES: &[Field] = &[
     category("category", true),
     numeric("value", true),
@@ -232,6 +246,7 @@ const WIDE_XY: &[Field] = &[
     custom("x_type", false, |_| {
         grammar::choices(&["numeric", "date", "instant", "duration"])
     }),
+    optional::<crate::data::CfTimeReference>("x_cf_time"),
     custom("x_duration_unit", false, |_| {
         grammar::choices(DURATION_UNITS)
     }),
@@ -358,6 +373,7 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
         K::Bar | K::HorizontalBar => vec![
             group("samples", BAR_SAMPLES),
             group("estimates", BAR_ESTIMATES),
+            group("estimates_with_intervals", BAR_INTERVALS),
         ],
         K::Raincloud => vec![
             group("samples", RAINCLOUD_SAMPLES),
@@ -391,6 +407,14 @@ pub(crate) fn schema(ctx: &mut Schema, kind: PlotKind) -> Value {
         };
         if shape["properties"].get("lower").is_some() && shape["properties"].get("upper").is_some(){
             shape=grammar::dependent_pair(shape,"lower","upper");
+        }
+        for (name, kind) in [("x_cf_time","x_type"), ("y_cf_time","y_type")] {
+            if shape["properties"].get(name).is_some() {
+                shape = grammar::with(shape,json!({
+                    "if":{"required":[name]},
+                    "then":{"required":[kind],"properties":{(kind):{"const":"instant"}}}
+                }));
+            }
         }
         if kind==PlotKind::Beeswarm {
             shape=grammar::with(shape,json!({"not":{"required":["color","fixed_color"],"properties":{"fixed_color":{"not":{"const":false}}}}}));

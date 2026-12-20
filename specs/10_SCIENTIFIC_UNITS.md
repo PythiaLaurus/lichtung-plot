@@ -78,7 +78,11 @@ their provenance and uncertainty. Conditional factors without an admitted
 evaluation can cancel with the same factor; otherwise report the missing
 condition. A rounded decimal approximation cannot prove equality. Use
 directed bounds and refine them until both endpoints establish the same
-rounded result for non-rational relations.
+rounded result for non-rational relations. Keep powers that would require
+a large integer expansion as exact bases and exponents. Cancel them before
+evaluation; use directed logarithms and exponentials for the remaining
+factors. A power that overflows as an intermediate linear coordinate can
+still give a finite ratio or level.
 
 Preserve nulls and the producer's existing nonfinite policy. Reject invalid
 domains, finite overflow, a nonzero value rounding to zero, and an interval
@@ -97,6 +101,74 @@ A logarithmic display scale and conversion into a logarithmic quantity are
 different operations. A level requires a positive reference and a defined
 power or amplitude convention.
 
+For an affine display relation, transform the coefficients of the original
+fit. With `x' = a x + b` and `y' = c y + d`, a line of slope `m` and
+intercept `q` has slope `c m/a` and intercept `c q + d - b c m/a`.
+Round the two results independently. Residuals scale by `c`, their sum
+of squares by `c²`. The positive domain of a spectral observation does
+not restrict the sign of a residual. A reciprocal mapping cannot retain
+the straight-line model. A Q–Q reference line follows the same rule.
+
+A sample bar estimates the mean and interval in the supplied coordinates.
+Transform their positions, including the original baseline, for display.
+For 0 and 20 dBm, the mean level is 10 dBm, displayed as 10 mW. A mean
+computed after converting the observations to milliwatts is 50.5 mW.
+Reject a transformation when its domain excludes the baseline or an
+interval endpoint. In a Q–Q plot without a line, a decreasing relation
+reverses the rank order while keeping equal observations in source order.
+
+Stacked bars sum additive contributions. Convert readings of independent
+powers to a common linear unit before grouping or stacking them. A change
+of logarithmic reference can be affine while the readings remain levels:
+the zero point in dBm represents 1 mW. Temperature points also require a
+distinct, additive difference quantity for a stack.
+
+## Logarithmic coordinate differences and densities
+
+For a logarithmic coordinate `z = factor · log_base(r)`, `difference()`
+removes the origin and retains the coordinate convention. One interval
+unit represents `ln(base) / factor` in the corresponding natural logarithm
+coordinate. Derive the scale from the reviewed ratio definition matching
+the base, exact factor and ratio role of the position. Reference changes
+such as dBm to dBW add no offset to widths.
+
+| Position | Coordinate difference | Semantic power | Natural logarithm interval |
+|---|---|---|---|
+| dBm, dBW, dBµW, power dB | `ΔdB[power]` | `log_power` | ln(10) / 10 |
+| dBV, dBu_audio, dBu_field, dBµV, referenced SPL, amplitude dB | `ΔdB[amplitude]` | `log_amplitude` | ln(10) / 20 |
+| power Np | `ΔNp[power]` | `log_power` | 2 |
+| amplitude Np | `ΔNp[amplitude]` | `log_amplitude` | 1 |
+| decade | `Δdecade` | `log_ratio` | ln(10) |
+| octave | `Δoct` | `log_frequency_ratio` | ln(2) |
+
+Levels and logarithmic ratios remain position units. Ordinary products,
+quotients, powers and additive stacking are invalid for those positions.
+Coordinate differences are linear: they can form rates, products and
+inverse measures. `log_kind()` reports the convention of a single
+difference. A difference cannot convert to a position, a linear ratio
+or `1`. Match all signed semantic powers for ordinary conversion, even
+when two numerical slopes happen to coincide. In particular, keep power
+and amplitude separate and keep the generic decade distinct from the
+frequency octave. Cancel matching logarithmic scale factors exactly before
+evaluating remaining powers with directed bounds.
+
+For a density, derive the natural ordinate unit with
+`position.difference()?.pow(-1)?`. Changing between compatible log
+coordinates converts the inverse unit with the reciprocal slope. When
+the position conversion is nonlinear, use `convert_density` at each
+source coordinate or `convert_bin_density` on the actual bin endpoints
+before converting the resulting ordinate to another compatible unit.
+For example, `1` to `decade` gives `p_z = ln(10) · r · p_r` at positive
+`r`. A unit-density bin from 1 to 10 becomes a bin of average density 9
+from 0 to 1. A geometric `AxisScale::Log10` alone leaves the measure intact.
+
+Use the existing scientific `expression` for these atoms and their powers.
+ASCII uses `delta_` in place of `Δ`, for example `delta_dB[power]^-1`.
+The qualifiers on dB and Np are required. Replay parses the expression
+against the captured definition profile. No logarithmic reference, base,
+factor or separate role field is supplied for a difference. Reject UCUM
+export when the coordinate semantics cannot be represented.
+
 ## Sources, configuration and preparation
 
 A source declaration interprets otherwise bare inputs on its actual role.
@@ -104,6 +176,24 @@ An existing column unit takes precedence over inherited defaults. A
 conflicting declaration is an error. An explicit target never supplies a
 missing source. Keep per-field measurements with the original keys, slots
 and validity through selection, duplication, mapping and rebinding.
+
+A reduction across measured fields uses a single observation coordinate.
+For a common prefix family, use the unprefixed family unit (kg for mass)
+before computing means, bins, kernels or fits. A homogeneous input keeps
+its original unit. Interpret estimator parameters such as histogram bin
+widths in that observation coordinate. A display target does not select
+a statistical model. When fields lack a common family, convert samples
+explicitly before constructing the plot: averaging dBm readings and
+averaging their powers answer different questions. Preserve original
+field slots, masks and fit observations for readback.
+
+For measured sample reductions, a full recipe stores the resolved
+`analysis_unit` on the corresponding physical axis. A compatible replacement
+retains its own source unit and is converted to this coordinate on the
+operation's working copy before reduction. This preserves bin widths and
+the distinction between averaging levels and averaging powers. Validate
+the source independently of the display relation. Reject an analysis
+unit on a non-sample role or in the absence of a measured source.
 
 Capture a bare configuration coordinate in the fixed target in force at
 the edit, otherwise in the unique established source reference. If neither
@@ -127,6 +217,19 @@ feedback into a common reference and transform the result back to each
 member. Apply the same physical interpretation to child windows and
 their parent projections.
 
+Automatic prefix selection varies the first eligible atom over approved
+decimal engineering prefixes. Reparse and check the atom, prefix, signed
+power and temperature role, then convert the finite domain endpoints.
+Skip a candidate if either endpoint is unrepresentable or distinct endpoints
+would coincide. Minimize the largest absolute converted endpoint subject
+to it being at least one; if none qualify, maximize it below one. A single
+zero-only or nonfinite source domain retains its unit.
+
+Thus 1000 m² stays in m² and 10⁶ m² reaches 1 km². For a denominator,
+2000 s⁻¹ becomes 2 ms⁻¹. Radians admit prefixes (0.002 rad becomes 2 mrad);
+degrees retain their scale. Automatic selection preserves a percentage
+or a fraction in its own unit. Converting between them needs a fixed target.
+
 Retain original observations, author settings, keys and validity. Convert
 a private working view. Preserve the producer's calculation space and the
 meaning of supplied estimates. Transform positions, intervals, differences,
@@ -134,3 +237,60 @@ areas and probability densities according to their actual roles. A change
 of density variable must preserve mass. Formatting and layout consume the
 resolved values. Frozen output keeps its effective units and projections
 even when a later operation makes a different selection.
+
+### Regional density estimates
+
+Matrix stores source and target units by original variable key. A physical
+equivalency applies to that key in both directions of the matrix. Marginal
+uses the x and y policies of the joint panel. A mounted univariate plot
+shares only the measurement direction. Preparing a standalone regional
+result resolves just its variable or strip; rendering resolves every
+occupied direction. Rebinding a column with an inherited unit still
+requires a compatible source declaration.
+
+Estimate the bandwidth and evaluate each Gaussian curve on the source
+grid. Convert density at each original node using the absolute inverse
+derivative. Reverse the grid and every corresponding curve together for
+a decreasing map. Keep observation order, membership, counts and group
+fractions. Compute the displayed maximum after conversion.
+
+`bandwidth()` and `bandwidth_unit()` refer to the displayed interval for
+an affine map. For a nonlinear map they retain the source width and its
+interval unit, `bandwidth_reference()` identifies the source coordinate
+including any logarithmic reference, and `display_bandwidth()` is absent.
+Density is per additive coordinate interval. For example, dBm and dBW
+share `delta_dB[power]`; amplitude decibels use `delta_dB[amplitude]`.
+A position-only panel needs neither a bandwidth nor a density measure.
+
+## Local x scale bars
+
+`Plot::scale_bar(length)` adds one `ElementRole::ScaleBar` guide in an
+added layer. Without that request there is no scale bar. Its x interval
+and generated text share one element identity, visibility and pick owner.
+The guide contributes no observations to training and does not expand a
+window. `scale_bar_with` selects a corner, unit and guide destination.
+The default anchor is the lower left of the resolved mark panel.
+
+Require a finite positive difference and an actual measured numeric x
+axis. Apply the capture rules above to a bare length. A `Quantity` or an
+explicit unit supplies one reference; specifying both is an error. For
+mixed sources without a unique reference, require an explicit quantity
+or fixed target. Convert between **difference units**: a 10 °C interval
+spans 18 °F. The label shows the declared magnitude and its difference
+unit. The axis title follows the effective display unit unless overridden.
+
+Inset the anchor 12 CSS px from both edges of the selected corner.
+Invert the x mapping there, including reversal and any retained break
+map. Add the converted difference toward the panel interior, then project
+both endpoints. A log or symmetric log bar describes that local interval
+only. Reject a gap at the anchor, a segment spanning a break, collapsed
+endpoints, insufficient space for the interval or its label, and mappings
+without a verifiable horizontal inverse. Never trim a distance to fit.
+This contract covers the primary x axis; it does not define a geodesic.
+
+Reading and remounting retain the length, reference, corner and target.
+A full recipe serializes this declaration, including a portable unit
+definition when bound. Style transfer preserves the receiver's distance.
+Rebuilds measure again on the receiving axes. Frozen replay retains the
+measured geometry and text, and placement on a frozen projection uses
+that panel's captured effective unit.

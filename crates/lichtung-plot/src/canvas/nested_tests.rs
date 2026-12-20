@@ -1494,7 +1494,7 @@ fn nested_canvas_scale_groups_reject_units_bridged_by_untyped_member() -> crate:
             NumericValues::new("y", [2.0, 5.0]),
         )
         .point_color(if let Some(unit) = unit {
-            channel.unit(unit)
+            channel.unit(unit).unwrap()
         } else {
             channel
         })
@@ -1504,9 +1504,15 @@ fn nested_canvas_scale_groups_reject_units_bridged_by_untyped_member() -> crate:
     let b = PanelPath::root().panel(0, 0).panel(0, 1);
     let c = PanelPath::root().panel(0, 1);
     for share in [ScaleShare::Full, ScaleShare::Domain] {
+        let pair = Canvas::grid(1, 2)?
+            .panel(0, 0, chart(1., Some("kg")))?
+            .panel(0, 1, chart(5., None))?;
+        assert!(pair
+            .scale_group_channel_with(share, ScaleChannel::PointColor, [(0, 0), (0, 1)])
+            .is_err());
         let child = Canvas::grid(1, 2)?
             .panel(0, 0, chart(1.0, Some("kg")))?
-            .panel(0, 1, chart(5.0, None))?
+            .panel(0, 1, chart(5.0, Some("kg")))?
             .scale_group_channel_with(
                 ScaleShare::Domain,
                 ScaleChannel::PointColor,

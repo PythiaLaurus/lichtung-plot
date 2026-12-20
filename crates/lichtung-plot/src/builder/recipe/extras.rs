@@ -171,9 +171,9 @@ fn norm_schema(_ctx: &mut Schema) -> serde_json::Value {
         "additionalProperties": false,
         "properties": {
             "kind": { "type": "string", "enum": ["linear", "log", "symlog", "asinh", "power", "two_slope", "control_points", "cyclic", "binned"] },
-            "base": { "type": "number" },
-            "linthresh": { "type": "number" },
-            "linscale": { "type": "number" },
+            "base": { "type": "number", "exclusiveMinimum": 0.0, "not": { "const": 1.0 } },
+            "linthresh": { "type": "number", "exclusiveMinimum": 0.0 },
+            "linscale": { "type": "number", "exclusiveMinimum": 0.0 },
             "linear_width": { "type": "number" },
             "gamma": { "type": "number" },
             "vcenter": { "type": "number" },
@@ -183,6 +183,11 @@ fn norm_schema(_ctx: &mut Schema) -> serde_json::Value {
             "period": { "type": "number" },
             "boundaries": { "type": "array", "items": { "type": "number" } },
             "right_closed": { "type": "boolean" }
+        },
+        "if": { "properties": { "kind": { "const": "symlog" } } },
+        "then": {
+            "required": ["linthresh"],
+            "properties": { "base": { "exclusiveMinimum": 1.0 } }
         }
     })
 }
@@ -319,6 +324,8 @@ const CONTINUOUS_SEQUENTIAL: &[grammar::Field] = &[
     grammar::optional::<crate::scales::Normalization>("normalization"),
     grammar::optional::<crate::scales::ColorExtremes>("extremes"),
     grammar::optional::<Vec<f64>>("alpha_range"),
+    grammar::custom("reference_unit", false, crate::recipe::units::unit_schema),
+    grammar::optional::<crate::units::Equivalency>("reference_equivalency"),
 ];
 
 const CONTINUOUS_DIVERGING: &[grammar::Field] = &[
@@ -329,6 +336,8 @@ const CONTINUOUS_DIVERGING: &[grammar::Field] = &[
     grammar::optional::<crate::scales::Normalization>("normalization"),
     grammar::optional::<crate::scales::ColorExtremes>("extremes"),
     grammar::optional::<Vec<f64>>("alpha_range"),
+    grammar::custom("reference_unit", false, crate::recipe::units::unit_schema),
+    grammar::optional::<crate::units::Equivalency>("reference_equivalency"),
 ];
 
 const CONTINUOUS_CYCLIC: &[grammar::Field] = &[
@@ -338,6 +347,8 @@ const CONTINUOUS_CYCLIC: &[grammar::Field] = &[
     grammar::optional::<Option<crate::scales::SequentialGradient>>("gradient"),
     grammar::optional::<crate::scales::ColorExtremes>("extremes"),
     grammar::optional::<Vec<f64>>("alpha_range"),
+    grammar::custom("reference_unit", false, crate::recipe::units::unit_schema),
+    grammar::optional::<crate::units::Equivalency>("reference_equivalency"),
 ];
 
 const CONTINUOUS_BINNED: &[grammar::Field] = &[
@@ -347,11 +358,19 @@ const CONTINUOUS_BINNED: &[grammar::Field] = &[
     grammar::optional::<Option<crate::scales::SequentialGradient>>("gradient"),
     grammar::optional::<crate::scales::ColorExtremes>("extremes"),
     grammar::optional::<Vec<f64>>("alpha_range"),
+    grammar::custom("reference_unit", false, crate::recipe::units::unit_schema),
+    grammar::optional::<crate::units::Equivalency>("reference_equivalency"),
 ];
 
-impl Encode for ContinuousColorScale {
-    fn encode(&self) -> Value {
+impl TryEncode for ContinuousColorScale {
+    fn try_encode(&self, _: Writer<'_>) -> Result<Value> {
         let mut fields = InlineTable::new();
+        if let Some(unit) = self.get_reference_unit() {
+            fields.insert("reference_unit", crate::recipe::units::encode_unit(unit)?);
+            if let Some(eq) = self.reference_relation {
+                fields.insert("reference_equivalency", eq.encode());
+            }
+        }
         match self.kind() {
             ContinuousScaleKind::Sequential => {
                 fields.insert("kind", Value::from("sequential"));
@@ -416,7 +435,7 @@ impl Encode for ContinuousColorScale {
         if let Some((a0, a1)) = self.get_alpha_range() {
             fields.insert("alpha_range", vec![a0, a1].encode());
         }
-        fields.into()
+        Ok(fields.into())
     }
 }
 
@@ -445,6 +464,8 @@ impl Codec for ContinuousColorScale {
                 "period",
                 "boundaries",
                 "right_closed",
+                "reference_unit",
+                "reference_equivalency",
             ],
         )?;
         let extremes: crate::scales::ColorExtremes = field(
@@ -508,6 +529,17 @@ impl Codec for ContinuousColorScale {
             _ => return Err(invalid("unknown continuous color scale")),
         };
         scale = scale.extremes(extremes).alpha_range(alpha_pair)?;
+        if let Some(item) = fields.get("reference_unit") {
+            scale = scale.reference_unit(crate::recipe::units::decode_unit(item)?)?;
+        }
+        if let Some(item) = fields.get("reference_equivalency") {
+            if scale.get_reference_unit().is_none() {
+                return Err(invalid(
+                    "reference_equivalency requires a physical color reference",
+                ));
+            }
+            scale.reference_relation = Some(crate::units::Equivalency::decode(item, None)?);
+        }
         Ok(scale)
     }
 }
@@ -631,7 +663,14 @@ const GUIDE_LINE: &[grammar::Field] = &[
     ),
 ];
 
+const SCALE_BAR: &[grammar::Field] = &[
+    grammar::mandatory::<f64>("length"),
+    grammar::optional::<crate::coordinates::DataAreaCorner>("anchor"),
+    grammar::custom("unit", false, crate::recipe::units::unit_schema),
+];
+
 const GUIDE_FIELDS: &[grammar::Field] = &[
+    grammar::custom("scale_bar", false, |ctx| grammar::record(ctx, SCALE_BAR)),
     grammar::custom("coordinate_units", false, super::anchor_units::schema),
     grammar::optional::<f64>("horizontal"),
     grammar::optional::<f64>("vertical"),
@@ -663,6 +702,15 @@ impl TryEncode for GuideSpec {
         let mut fields = InlineTable::new();
         super::anchor_units::write(&mut fields, &self.references, &[None, None], &[None, None])?;
         match *self.geometry() {
+            GuideGeometry::ScaleBar { length, anchor } => {
+                let mut bar = InlineTable::new();
+                bar.insert("length", length.encode());
+                bar.insert("anchor", anchor.encode());
+                if let Some(unit) = self.get_scale_bar_unit() {
+                    bar.insert("unit", crate::recipe::units::encode_unit(unit)?);
+                }
+                fields.insert("scale_bar", bar.into())
+            }
             GuideGeometry::Horizontal { y } => fields.insert("horizontal", y.encode()),
             GuideGeometry::Vertical { x } => fields.insert("vertical", x.encode()),
             GuideGeometry::Segment { start, end } => {
@@ -741,6 +789,7 @@ impl Codec for GuideSpec {
                 grammar::at_most_one(&["facet", "target"]),
             ),
             grammar::exclusive(&[
+                "scale_bar",
                 "horizontal",
                 "vertical",
                 "segment",
@@ -753,12 +802,13 @@ impl Codec for GuideSpec {
 
     #[expect(
         clippy::too_many_lines,
-        reason = "decodes all six closed guide geometry variants and optional modifiers"
+        reason = "decodes the closed guide geometry variants and optional modifiers"
     )]
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let fields = grammar::record_fields(item, GUIDE_FIELDS)?;
         let units = super::anchor_units::guide(fields.get("coordinate_units"))?;
         let geometry = [
+            "scale_bar",
             "horizontal",
             "vertical",
             "segment",
@@ -773,6 +823,21 @@ impl Codec for GuideSpec {
             return Err(invalid("guide requires exactly one geometry"));
         };
         let mut value = match *geometry {
+            "scale_bar" => {
+                let bar = grammar::record_fields(
+                    fields.get("scale_bar").expect("validated geometry"),
+                    SCALE_BAR,
+                )?;
+                let mut options = crate::elements::ScaleBarOptions::default().anchor(field(
+                    bar,
+                    "anchor",
+                    Some(crate::coordinates::DataAreaCorner::BottomLeft),
+                )?);
+                if let Some(unit) = bar.get("unit") {
+                    options = options.unit(crate::recipe::units::decode_unit(unit)?)?;
+                }
+                Self::scale_bar(field::<f64>(bar, "length", None)?, options)?
+            }
             "horizontal" => Self::horizontal(field::<f64>(fields, "horizontal", None)?),
             "vertical" => Self::vertical(field::<f64>(fields, "vertical", None)?),
             "segment" => {
@@ -1772,7 +1837,7 @@ pub(super) fn capture(
                 "continuous_color_scale.normalization uses a non-portable callback function and cannot be exported to a recipe".into(),
             ));
         }
-        fields.insert("continuous_color_scale", value.encode());
+        fields.insert("continuous_color_scale", value.try_encode(None)?);
     }
     if let Some(value) = &payload.interaction_styles {
         fields.insert(

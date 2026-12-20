@@ -1,0 +1,295 @@
+//! Distribution estimators consume the authored coordinates. Only the finished
+//! nodes, bin endpoints and summaries are mapped to the axes used for training.
+use crate::{
+    builder::PlotDescription,
+    plots::{HistogramInput, PlotKind, RaincloudInput},
+    stats::HistogramStat,
+    units::{Converter, Unit},
+    Error, NumericValues, Result,
+};
+
+impl HistogramInput {
+    pub(crate) fn measurement(&self) -> &NumericValues {
+        self.samples_input().unwrap_or_else(|| {
+            self.get_geometry()
+                .expect("histogram geometry")
+                .get_bins()
+                .bin_lower()
+        })
+    }
+}
+
+impl RaincloudInput {
+    pub(crate) fn measurement(&self) -> &NumericValues {
+        self.samples_input().map_or_else(
+            || {
+                self.geometry_input()
+                    .expect("raincloud geometry")
+                    .density_y()
+            },
+            |(_, values)| values,
+        )
+    }
+}
+
+pub(super) fn measured(values: NumericValues, unit: Option<&Unit>) -> Result<NumericValues> {
+    match unit {
+        Some(unit) => values.unit(unit),
+        None => Ok(values),
+    }
+}
+
+pub(super) fn height_unit(stat: HistogramStat, position: &Unit) -> Result<Unit> {
+    match stat {
+        HistogramStat::Count => Unit::parse("count"),
+        HistogramStat::Probability => Unit::parse("1"),
+        HistogramStat::Density => position.difference()?.pow(-1),
+    }
+}
+
+impl PlotDescription {
+    /// Logical ordinate of the scientific result for a given abscissa unit.
+    /// Resolve the position first, including axis transposition and inheritance.
+    pub(crate) fn distribution_height_unit(&self, position: Option<&Unit>) -> Result<Option<Unit>> {
+        let stat = match self.kind() {
+            PlotKind::Histogram => self.histogram_stat_spec(),
+            PlotKind::Density => HistogramStat::Density,
+            _ => return Ok(None),
+        };
+        position.map(|unit| height_unit(stat, unit)).transpose()
+    }
+
+    pub(super) fn distribution_position(&self, logical: usize) -> Result<Option<Converter>> {
+        let side = self.payload.axis_order.pair([0, 1])[logical];
+        let target = self.payload.axes[side].effective_unit();
+        let Some(source) = self.source_unit(side) else {
+            if target.is_some() {
+                return Err(Error::Data(
+                    "distribution requires a common analysis unit for mixed measurements".into(),
+                ));
+            }
+            return Ok(None);
+        };
+        source
+            .converter_in(target.unwrap_or(source), self.axis_equivalency(side))
+            .map(Some)
+    }
+}
+
+/// One scientific measurement and its derived fields. After a nonlinear
+/// change of variable a single kernel bandwidth exists only in author units.
+#[derive(Debug)]
+pub(crate) struct Measure {
+    pub position: Converter,
+    pub width: Unit,
+    pub bandwidth: Converter,
+    pub author_height: Unit,
+    pub height: Converter,
+    pub density: bool,
+    jacobian: bool,
+}
+
+impl Measure {
+    pub fn new(chart: &PlotDescription, logical: usize) -> Result<Option<Box<Self>>> {
+        let Some(position) = chart.distribution_position(logical)? else {
+            return Ok(None);
+        };
+        let [x, y] = chart.payload.axis_order.pair([0, 1]);
+        let stat = if chart.kind() == PlotKind::Histogram {
+            chart.histogram_stat_spec()
+        } else {
+            HistogramStat::Density
+        };
+        let target = if logical == 0 {
+            if let Some(declared) = chart.source_unit(y) {
+                if chart.histogram_geometry_input().is_none()
+                    && !declared.same_representation(&height_unit(stat, position.source())?)
+                {
+                    return Err(Error::Data("computed distribution height has a derived unit; use a target to change it".into()));
+                }
+            }
+            chart.payload.axes[y].effective_unit()
+        } else {
+            None
+        };
+        Self::for_position(
+            position,
+            chart.axis_equivalency([x, y][logical]),
+            stat,
+            target,
+        )
+        .map(Box::new)
+        .map(Some)
+    }
+
+    pub(super) fn for_position(
+        position: Converter,
+        relation: Option<crate::units::Equivalency>,
+        stat: HistogramStat,
+        target: Option<&Unit>,
+    ) -> Result<Self> {
+        let source_width = position.source().difference()?;
+        let width = position.target().difference()?;
+        let bandwidth = if position.is_affine() {
+            source_width.converter_in(&width, relation)?
+        } else {
+            source_width.converter_to(&source_width)?
+        };
+        let density = stat == HistogramStat::Density;
+        let author_height = height_unit(stat, position.source())?;
+        let natural = height_unit(stat, position.target())?;
+        let target = target.unwrap_or(&natural);
+        // Ordinary inverse units already include the exact affine factor.
+        // Physical equivalencies instead change the measure itself first.
+        let jacobian = density
+            && (!position.is_affine() || !position.source().is_compatible(position.target()));
+        let height = if jacobian { &natural } else { &author_height }.converter_to(target)?;
+        Ok(Self {
+            position,
+            width,
+            bandwidth,
+            author_height,
+            height,
+            density,
+            jacobian,
+        })
+    }
+
+    pub fn ordinate(&self, x: f64, value: f64) -> Result<f64> {
+        let natural = if self.jacobian {
+            self.position.convert_density(x, value)?
+        } else {
+            value
+        };
+        self.height.convert(natural)
+    }
+
+    pub fn grid(&self, grid: &mut [f64]) -> Result<()> {
+        for (slot, value) in grid.iter_mut().enumerate() {
+            crate::operation::check()?;
+            *value = self
+                .position
+                .convert(*value)
+                .map_err(|e| e.with_prefix(&format!("density grid node {slot}")))?;
+        }
+        if self.position.is_decreasing() {
+            grid.reverse();
+        }
+        if grid.windows(2).any(|p| p[0] >= p[1]) {
+            return Err(Error::Data(
+                "density coordinates collapse in the target unit".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn densities(&self, grid: &[f64], values: &mut [f64]) -> Result<()> {
+        debug_assert_eq!(grid.len(), values.len());
+        for (slot, (&x, value)) in grid.iter().zip(values.iter_mut()).enumerate() {
+            crate::operation::check()?;
+            *value = self
+                .ordinate(x, *value)
+                .map_err(|e| e.with_prefix(&format!("density node {slot}")))?;
+        }
+        if self.position.is_decreasing() {
+            values.reverse();
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn summary(
+    position: &Converter,
+    median: &mut f64,
+    pairs: [(&mut f64, &mut f64); 3],
+) -> Result<()> {
+    *median = position.convert(*median)?;
+    for (lower, upper) in pairs {
+        (*lower, *upper) = position.convert_interval((*lower, *upper))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn supplied_distributions_convert_without_evaluating_kernels() -> Result<()> {
+    use crate::{
+        plots::{HistogramGeometry, RaincloudInput},
+        stats::distribution::KDE_CALLS,
+        CategoryValues, Plot,
+    };
+    let geometry = Plot::raincloud(RaincloudInput::samples(
+        CategoryValues::new("group", ["a"; 3])?,
+        NumericValues::new("length", [10., 20., 30.]).unit("mm")?,
+    ))
+    .stat_result()?;
+    let rain = Plot::raincloud(RaincloudInput::geometry(geometry)).y_target_unit("cm")?;
+    let bins = HistogramGeometry::bins(
+        NumericValues::new("lower", [0., 10.]),
+        NumericValues::new("upper", [10., 20.]),
+        NumericValues::new("height", [0.05, 0.05]),
+        HistogramStat::Density,
+    )
+    .kde(
+        NumericValues::new("grid", [2., 18.]),
+        NumericValues::new("density", [0.03, 0.07]),
+    );
+    let hist = Plot::histogram(HistogramInput::geometry(bins))
+        .x_unit("mm")?
+        .x_target_unit("cm")?;
+    KDE_CALLS.with(|count| count.set(0));
+    let result = hist.stat_result()?;
+    assert_eq!(
+        result.geometry().get_bins().bin_height().get(1),
+        Some(Some(0.5))
+    );
+    assert_eq!(rain.stat_result()?.median().get(0), Some(Some(2.)));
+    hist.render()?;
+    rain.render()?;
+    assert_eq!(KDE_CALLS.with(std::cell::Cell::get), 0);
+    Ok(())
+}
+
+#[test]
+fn nonlinear_supplied_geometry_never_calls_the_estimator() -> Result<()> {
+    use crate::{
+        plots::{HistogramGeometry, RaincloudInput},
+        stats::distribution::KDE_CALLS,
+        units::Equivalency,
+        CategoryValues, Plot,
+    };
+    let input = Plot::raincloud(RaincloudInput::samples(
+        CategoryValues::new("group", ["a"; 3])?,
+        NumericValues::new("period", [10., 11., 12.]).unit("s")?,
+    ))
+    .stat_result()?;
+    let rain = Plot::raincloud(RaincloudInput::geometry(input))
+        .y_target_unit_with("Hz", Equivalency::period_frequency())?
+        .size(900, 700);
+    let bins = HistogramGeometry::bins(
+        NumericValues::new("lower", [1., 2.]).unit("s")?,
+        NumericValues::new("upper", [2., 4.]),
+        NumericValues::new("height", [0.5, 0.25]),
+        HistogramStat::Density,
+    )
+    .kde(
+        NumericValues::new("grid", [1., 4.]),
+        NumericValues::new("density", [0.125, 0.125]),
+    );
+    let hist = Plot::histogram(HistogramInput::geometry(bins))
+        .x_target_unit_with("Hz", Equivalency::period_frequency())?
+        .size(900, 700);
+    KDE_CALLS.with(|count| count.set(0));
+    assert_eq!(
+        hist.stat_result()?
+            .geometry()
+            .get_bins()
+            .bin_height()
+            .get(0),
+        Some(Some(2.))
+    );
+    assert_eq!(rain.stat_result()?.median().get(0), Some(Some(1. / 11.)));
+    hist.render_with_results()?;
+    rain.render_with_results()?;
+    assert_eq!(KDE_CALLS.with(std::cell::Cell::get), 0);
+    Ok(())
+}

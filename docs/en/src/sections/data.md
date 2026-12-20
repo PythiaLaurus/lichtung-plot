@@ -25,8 +25,13 @@ The complete domain is checked for ambiguous displayed names.
 - `BarInput::samples` displays cell means and defaults to deterministic 95%
   percentile-bootstrap intervals. `ErrorBar::confidence_interval().level(...)?`
   can select a level and Student-t or explicit `Bootstrap` seed/resample count.
-- `BarInput::estimates` and `estimates_with_error_bars` accept caller-owned
-  estimates/bounds without inventing confidence or credible semantics.
+- `BarInput::estimates` accepts one estimate per cell. With
+  `estimates_with_error_bars`, the supplied `Bounds` must enclose it.
+- For an independent interval use `BarInput::estimates_with_intervals(mean, lower, upper)`.
+  For `[0, 1, 2, 3, 94]` the mean is 20 and the central 50% interval is `[1, 3]`.
+  In Python use `bar(category=["A"], estimate=[20.], interval=([1.], [3.]))`.
+  The plot shows both positions and preserves all three supplied values. Endpoints
+  inherit the estimate unit unless they specify their own compatible units.
 - `HistogramInput` and `RaincloudInput` select samples or supplied geometry
   at construction. `HistogramGeometry::bins(lower,upper,height,stat)` retains the
   supplied heights; optional `.kde(...)` and `.rug(...)` own their own columns,
@@ -36,6 +41,10 @@ The complete domain is checked for ambiguous displayed names.
 - A sample histogram can retain its bins/rug while adding a caller-computed KDE
   through `HistogramComposite::KdeAndRug(HistogramKde::Precomputed { x, y })`, using
   aligned `NumericValues` columns. `HistogramStat::Density` changes the displayed statistic.
+- If a sample column carries millimetres, `HistogramBins::Width(10.)` sets
+  a 10 mm width. Display the axis in centimetres and each bin spans 1 cm.
+  The recipe keeps that width when you replace the column with centimetre
+  readings. The new column is still available in centimetres through `data`.
 
 The renderer may compute documented display statistics, but it does not select
 hypothesis tests. Supply adjusted p-values as `Significance` display data. The
@@ -93,3 +102,30 @@ records carrying `source_index()`, `placement()`, `is_hidden()`, `level()`,
 with `None` geometry. Full and Style recipes carry `significance_layout`;
 applying a Style recipe changes presentation policy without replacing supplied
 results.
+
+### Read R² when the response is constant
+
+With a constant response, the total sum of squares is zero and R² is
+undefined. `stats::regression::ols` and `ols_with_operation` return
+`(intercept, slope, Option<f64>)`. `FitDiagnostics::r_squared()` also
+returns `None` in this case. The fitted line and residuals remain available.
+A constant predictor still makes the slope undefined and fails the fit.
+
+If an application assigns a finite score of 1 to an exact constant fit,
+apply that convention explicitly:
+
+```rust
+use lichtung_plot::stats::regression::ols;
+let (_, _, r2) = ols(&[0., 1., 2.], &[5., 5., 5.])?;
+assert_eq!(r2, None);
+let score = r2.unwrap_or(1.0);
+# Ok::<(), lichtung_plot::Error>(())
+```
+
+```python
+from lichtung_plot import regression
+
+fit = regression(x=[0., 1., 2.], y=[5., 5., 5.]).stat_result()
+r2 = fit.groups()[0].diagnostics.r_squared
+score = 1.0 if r2 is None else r2
+```

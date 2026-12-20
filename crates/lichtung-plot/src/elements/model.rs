@@ -90,6 +90,8 @@ pub enum ElementRole {
     ReferenceLine,
     /// Shaded reference band guide.
     ReferenceBand,
+    /// A measured local x difference and its label.
+    ScaleBar,
     /// Series/stage connector line (dumbbell, interaction, waterfall).
     Connector,
     /// Dumbbell endpoint marker.
@@ -149,6 +151,7 @@ impl ElementRole {
             Self::ErrorCap => "error_cap",
             Self::ReferenceLine => "reference_line",
             Self::ReferenceBand => "reference_band",
+            Self::ScaleBar => "scale_bar",
             Self::Connector => "connector",
             Self::Endpoint => "endpoint",
             Self::FitLine => "fit_line",
@@ -198,6 +201,7 @@ impl ElementRole {
             "error_cap" => Self::ErrorCap,
             "reference_line" => Self::ReferenceLine,
             "reference_band" => Self::ReferenceBand,
+            "scale_bar" => Self::ScaleBar,
             "connector" => Self::Connector,
             "endpoint" => Self::Endpoint,
             "fit_line" => Self::FitLine,

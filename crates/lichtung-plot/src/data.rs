@@ -31,6 +31,7 @@ pub use binding::{
 };
 #[doc(hidden)]
 pub use binding::{ColumnKeyLookup, ColumnKeySource, GeneratedColumns};
+pub use cf_time::{CfTimeOffset, CfTimeReference};
 #[doc(hidden)]
 pub use identity::InstanceId;
 pub use integer::{ExactInteger, IntegerValues};
@@ -48,6 +49,7 @@ pub use protocol::{
 };
 pub use roles::DataRole;
 pub use status::EstimateStatusBinding;
+pub(crate) use temporal::ResolvedZone;
 pub use temporal::{
     Date, DateValues, Duration, DurationUnit, DurationValues, LocalTimestamp, TimeValues, TimeZone,
     Timestamp,
@@ -61,6 +63,7 @@ pub(crate) mod binding;
 #[doc(hidden)]
 pub use facet_grid::{FacetGridDraw, FacetProjection};
 pub(crate) mod category;
+mod cf_time;
 mod facet_grid;
 pub(crate) mod group_key;
 mod identity;

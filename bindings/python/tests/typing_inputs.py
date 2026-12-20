@@ -22,12 +22,18 @@ from lichtung_plot.elements import CellHit, CellRole, DrawnElement, ElementRef, 
 from lichtung_plot.formatting import TimeFormat, TimeGranularity
 from lichtung_plot.layout import Insets, Length, PanelPath, TrackSize
 from lichtung_plot.plots import Bar, Beeswarm, Cell, CellSide, CellStyle, Heatmap, LinePath, Matrix, Scatter, Table, TableField
+from lichtung_plot.stats import FitDiagnostics
 from lichtung_plot.style import Paint, Stroke
 from lichtung_plot.theme import TextTheme
-from lichtung_plot.data import DateValues, Duration, RawKey, Timestamp, TimeValues, Wide
+from lichtung_plot.units import Equivalency, Quantity, Unit, UnitTarget
+from lichtung_plot.data import Date, DateValues, Duration, RawKey, Timestamp, TimeValues, Wide
 from lichtung_plot.recipe import BindingRequirement
 from lichtung_plot.scales import Alpha, AlphaValues, ColorChannel, ComponentColorScale
 
+
+
+def fit_contract(diagnostics: FitDiagnostics) -> None:
+    assert_type(diagnostics.r_squared, float | None)
 
 
 def table_contract() -> None:
@@ -81,6 +87,10 @@ def table_contract() -> None:
     assert_type(t.row_track(0, TrackSize.weight(1)), Table)
     assert_type(t.get_row_track(0), TrackSize | None)
     assert_type(t.align_columns("curve", axis="x", positions=[0.0, 2.0]), Table)
+    assert_type(t.column_position_reference("s"), Table)
+    assert_type(t.column_position_reference(Unit("s")), Table)
+    assert_type(t.get_column_position_references(), tuple[Unit, ...] | None)
+    assert_type(t.align_columns("curve", positions=[Quantity(0, "s"), Quantity(10, "ms")]), Table)
     assert_type(t.column_position_unit("s"), Table)
     assert_type(t.get_column_position_unit(), str | None)
     alignment = t.get_column_alignment()
@@ -89,7 +99,7 @@ def table_contract() -> None:
         assert_type(alignment[1], AxisRef)
         assert_type(
             alignment[2],
-            tuple[float | date | datetime | Timestamp | timedelta | Duration, ...],
+            tuple[float | date | Date | datetime | Timestamp | timedelta | Duration, ...],
         )
     fmt = NumericFormat()
     assert_type(t.table_value_format(1, fmt), Table)
@@ -179,7 +189,7 @@ def exact_tick_boundaries(times: TimeValues, t: Timestamp, labels: list[tuple[fl
     plot.y_ticks([[1., "one"]])  # type: ignore[list-item]
     sec = SecondaryAxis.independent("top", limits=(t, t), label=label).ticks([(t, label)])
     assert_type(sec.label, Text | None)
-    assert_type(sec.window, tuple[float, float] | tuple[date, date] | tuple[Timestamp, Timestamp] | tuple[Duration, Duration] | None)
+    assert_type(sec.window, tuple[float, float] | tuple[date | Date, date | Date] | tuple[Timestamp, Timestamp] | tuple[Duration, Duration] | None)
     assert_type(SecondaryAxis.independent("right", limits=(date(2024, 1, 1), date(2024, 1, 2))).ticks(labels), SecondaryAxis)
     converted = SecondaryAxis.converted("right", UnitTransform.affine(2., 0.), label=label)
     assert_type(converted.label, Text | None)
@@ -190,7 +200,30 @@ def exact_tick_boundaries(times: TimeValues, t: Timestamp, labels: list[tuple[fl
     SecondaryAxis.independent("top").ticks([(1., 42)])  # type: ignore[list-item]
 
 
+def distribution_measurements() -> None:
+    from lichtung_plot import density, histogram, raincloud
+    from lichtung_plot.units import Equivalency
+
+    sample = histogram(samples=[10., 11., 12.]).x_unit("s")
+    hist = sample.x_target_unit("Hz", equivalency=Equivalency.period_frequency()).stat_result()
+    assert_type(hist.kde_bandwidth_unit, Unit | None)
+    assert_type(hist.bins.fields()[0].get_unit(), Unit | None)
+    bins = hist.geometry.get_bins()
+    histogram(bin_lower=bins.bin_lower, bin_upper=bins.bin_upper, bin_height=bins.bin_height,
+              bin_stat=hist.bin_stat)
+    result = density(value=bins.bin_lower).stat_result()
+    assert_type(result.bandwidth_unit, Unit | None)
+    assert_type(result.fields.fields()[0].get_unit(), Unit | None)
+    cloud = raincloud(category=["a"] * 3, value=[10., 11., 12.]).y_unit("s").stat_result()
+    assert_type(raincloud(geometry=cloud).stat_result().point_y.unit, Unit | None)
+
+
 def temporal_tick_boundaries(days: DateValues, times: TimeValues, unit: CalendarUnit) -> None:
+    extended = Date.fromisoformat("10000-01-01")
+    assert_type(extended, Date)
+    assert_type(DateValues("date", [extended, date.max])[0], date | Date | None)
+    assert_type(extended.isoformat(), str)
+    scatter(x=[Date(0, 1, 1), extended], y=[1., 2.]).x_limits(date.max, extended)
     patterns: dict[TimeGranularity, str] = {"day": "%d", "subsecond": "%S.%f"}
     fmt = TimeFormat.concise(
         locale="fr", formats=patterns, zero_formats={"day": "%d %b"},
@@ -204,6 +237,13 @@ def temporal_tick_boundaries(days: DateValues, times: TimeValues, unit: Calendar
         pattern: str = ticks.format.formats["day"]
         ticks.with_format(pattern)
         ticks.format.formats["day"] = "%Y"  # type: ignore[index]
+    assert_type(TimeTicks.calendar("minute", ambiguous="later", nonexistent="skip"), TimeTicks)
+    TimeTicks.calendar("hour", ambiguous="first")  # type: ignore[arg-type]
+    TimeTicks.calendar("day", nonexistent="later")  # type: ignore[arg-type]
+    weeks = TimeTicks.calendar("week", step=2, week_anchor=date(2024, 1, 7))
+    assert_type(weeks.week_anchor, date | Date | None)
+    assert_type(weeks.with_week_anchor(extended), TimeTicks)
+    weeks.with_week_anchor("2024-01-07")  # type: ignore[arg-type]
     TimeTicks.calendar("subsecond")  # type: ignore[arg-type]
     TimeTicks.calendar("month", format=NumericFormat())  # type: ignore[arg-type]
     TimeFormat.concise(formats={"quarter": "%m"})  # type: ignore[dict-item]
@@ -250,6 +290,22 @@ def role_boundaries(
     pairs: Matrix = matrix(frame, variables=cols["x", "y"])
     pairs = matrix(frame, x_vars=cols["x", "y"], y_vars=cols["y"], corner=True).corner(False)
     matrix(frame, x_vars=cols["x"])  # type: ignore[call-overload]
+    relation = Equivalency.spectral()
+    assert_type(pairs.matrix_unit("x", "nm").matrix_target_unit("x", "Hz", equivalency=relation), Matrix)
+    assert_type(pairs.get_matrix_unit("x"), Unit | None)
+    assert_type(pairs.get_matrix_unit_declaration("x"), str | None)
+    assert_type(pairs.get_matrix_target_unit("x"), UnitTarget | None)
+    assert_type(pairs.get_matrix_equivalency("x"), Equivalency | None)
+    pairs.matrix_target_unit("x", "Hz", equivalency="spectral")  # type: ignore[arg-type]
+    plot.matrix_unit("x", "nm")  # type: ignore[attr-defined]
+    level = Unit.log_level("dB", Quantity(2., "mW"), "power")
+    assert_type(level.reference, Quantity | None)
+    assert_type(level.delta(), Unit)
+    assert_type(Unit("mW").converter_to(level).convert_density(1., 0.2), float)
+    curve = pairs.stat_result(panel=PanelPath.root().matrix("y", "y"))
+    assert_type(curve.bandwidth_reference, Unit | None)
+    assert_type(curve.bandwidth_unit, Unit | None)
+    assert_type(curve.display_bandwidth, float | None)
     pairs.matrix_tick_format("x", NumericFormat()).numeric_format(None, target="matrix_tick", variable="x")
     pairs.get_x_tick_generation()  # type: ignore[attr-defined]
     pairs.get_numeric_format(target="matrix_tick", variable=("raw", 2))
@@ -290,6 +346,7 @@ def role_boundaries(
     plot.point_alpha(fixed=0.5, single=[0.5])  # type: ignore[call-overload]
     plot.point_alpha(frame)  # type: ignore[call-overload]
     result_plot = bar(frame, category="category", estimate="mean")
+    assert_type(bar(frame, category="category", estimate="mean", interval=("lo", "hi")), Bar)
     layout = SignificanceLayout(
         placement="outside", order="span_ascending", hide_ns=True,
         step_px=14, tick_height_px=4,
@@ -377,3 +434,29 @@ def round7_contracts(
         "frozen",
         "native",
     ] = req.value_type
+
+
+def measured_scales_contract(plot: Scatter, canvas: Canvas) -> None:
+    from lichtung_plot.data import NumericValues
+    from lichtung_plot.scales import ColorDomain, ScaleChannel, ScaleRef, SizeScale
+    from lichtung_plot.units import Equivalency, UnitTarget
+
+    color = ScaleChannel.POINT_COLOR
+    size = ScaleChannel.SIZE
+    mounted = ScaleRef.at((0, 1), channel=color)
+    mass = NumericValues.measured([1., 2.], Unit("kg"))
+    assert_type(mass, NumericValues)
+    assert_type(ColorChannel.numeric(mass).unit, Unit | None)
+    assert_type(ColorDomain(Quantity(0., "kg"), Quantity(2000., "g")).unit, Unit | None)
+    plot.point_size(mass, SizeScale.area(2., 6., domain=(Quantity(1., "kg"), Quantity(2., "kg"))))
+    assert_type(plot.scale_target_unit(size, UnitTarget.automatic()), Scatter)
+    assert_type(plot.get_scale_target_unit(size), UnitTarget | None)
+    assert_type(plot.get_effective_scale_unit(size), Unit | None)
+    assert_type(plot.get_scale_physical_domain(size), tuple[tuple[float, float], Unit | None] | None)
+    assert_type(plot.clear_scale_target_unit(size), Scatter)
+    assert_type(canvas.scale_target_unit(mounted, "THz", equivalency=Equivalency.spectral()), Canvas)
+    assert_type(canvas.get_scale_equivalency(mounted), Equivalency | None)
+    assert_type(canvas.get_scale_unit(mounted), Unit | None)
+    assert_type(canvas.clear_scale_target_unit(mounted), Canvas)
+    plot.scale_target_unit("color", "Hz")  # type: ignore[arg-type]
+    canvas.scale_target_unit(color, "Hz")  # type: ignore[arg-type]

@@ -21,7 +21,15 @@ impl super::PreparedMarginal {
         side: usize,
     ) -> Result<Vec<DensityResult>> {
         let (grid, densities) = self.curves.region(side);
-        region_results(chart, owner, side, &self.groups, grid, densities, None)
+        region_results(
+            chart,
+            owner,
+            side,
+            &self.groups,
+            (grid, densities),
+            &self.measures[side].units,
+            None,
+        )
     }
 }
 
@@ -30,8 +38,8 @@ fn region_results(
     owner: &ElementRef,
     side: usize,
     groups: &[super::HueGroup],
-    grid: &[f64],
-    densities: &[Vec<f64>],
+    (grid, densities): (&[f64], &[Vec<f64>]),
+    units: &crate::plots::kde_units::KdeUnits,
     selected: Option<&GroupKey>,
 ) -> Result<Vec<DensityResult>> {
     let originals = chart.primary_layer_data(&owner.declaration());
@@ -59,6 +67,7 @@ fn region_results(
         )?;
         let result = DensityResult::from_curve(
             DensityValues {
+                measure: units.measure.as_ref(),
                 name,
                 grid,
                 densities: density,
@@ -89,10 +98,28 @@ fn prepare_result(
     side: usize,
     selected: Option<&GroupKey>,
 ) -> Result<Vec<DensityResult>> {
-    let (groups, _) = super::build_groups(chart, data, [side == 0, side == 1])?;
-    let range = super::range_from_groups(&groups, side, data.primary_input(side).window)?;
-    let (grid, densities) = super::region_curves(&groups, range, side)?;
-    region_results(chart, owner, side, &groups, &grid, &densities, selected)
+    let (mut groups, _) = super::build_groups(chart, data, [side == 0, side == 1])?;
+    let measure = super::measurements::StripMeasure::prepare(
+        chart,
+        &groups,
+        side,
+        data.primary_input(side).window,
+        true,
+    )?;
+    let (grid, densities) = measure.finish(
+        &mut groups,
+        side,
+        measure.display_range.expect("active strip"),
+    )?;
+    region_results(
+        chart,
+        owner,
+        side,
+        &groups,
+        (&grid, &densities),
+        &measure.units,
+        selected,
+    )
 }
 
 pub(crate) fn region(panel: &PanelPath) -> Result<usize> {
@@ -152,7 +179,7 @@ impl<K: crate::kind::MarginalFamily> crate::Plot<K> {
                 .into(),
             ));
         }
-        crate::orchestrator::science::with_scope(chart, panel, options, |data, owner| {
+        crate::orchestrator::science::with_scope(chart, panel, options, |chart, data, owner| {
             DensityResult::select(prepare_result(chart, data, owner, side, group)?, group)
         })
     }

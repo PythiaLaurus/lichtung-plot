@@ -9,6 +9,7 @@ use crate::{
 
 #[allow(unsafe_code)]
 mod ffi;
+pub(in crate::output) mod jp2;
 
 #[cfg(test)]
 mod tests;

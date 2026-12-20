@@ -1,12 +1,14 @@
+from ._owners import _SizeRequest
 from builtins import tuple as _tuple
 from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
-from datetime import date, date as _date, datetime, time as _time, timedelta
+from datetime import date as _date, datetime, time as _time, timedelta
 from decimal import Decimal
 from os import PathLike
 from pathlib import Path
 from typing import ClassVar, ContextManager, Generic, Literal, NoReturn, Protocol, SupportsIndex, TypeAlias, TypeVar, final, overload
 
 from . import _composite
+from .units import LogKind, QuantityKind
 from ._publication import _SinglePublication
 from ._owners import (
     _Array,
@@ -45,7 +47,7 @@ from .elements import (
     MemberKind,
     SignificanceMark,
 )
-from .coordinates import AxisSide, CalendarUnit
+from .coordinates import AxisSide, CalendarAmbiguous, CalendarNonexistent, CalendarUnit
 from .formatting import NumericTarget, TimeGranularity
 from .text import (
     FontDiscovery, FontStyle, FontSupport, MathBreaks, MathDirection, MathStyle, TextRunKind, TextSyntax,
@@ -301,6 +303,7 @@ __all__: list[str] = [
     "Theme",
     "TextTheme",
     "Color",
+    "Measurement",
     "Unit",
     "Quantity",
     "UnitTarget",
@@ -317,7 +320,9 @@ __all__: list[str] = [
     "DataSourceInfo",
     "DataSourceRef",
     "RawKeyValues",
+    "Date",
     "DateValues",
+    "CfTimeReference",
     "TimeValues",
     "DurationValues",
     "NdArray",
@@ -807,10 +812,17 @@ class Labels:
 class _CallbackHolder:
     def __new__(cls, _unavailable: NoReturn, /) -> _CallbackHolder: ...
 
-_QuantityKind: TypeAlias = Literal[
-    "ordinary", "temperature", "temperature_difference", "frequency", "activity",
-    "energy", "torque", "absorbed_dose", "equivalent_dose", "power", "apparent_power",
-]
+@final
+class Measurement:
+    def __new__(cls, _unavailable: NoReturn, /) -> Measurement: ...
+    @property
+    def unit(self) -> str: ...
+    @property
+    def nominal(self) -> str: ...
+    @property
+    def standard_uncertainty(self) -> str: ...
+    @property
+    def exponent(self) -> tuple[int, int]: ...
 
 @final
 class Unit:
@@ -826,8 +838,24 @@ class Unit:
     @property
     def dimension(self) -> dict[str, tuple[int, int]]: ...
     @property
-    def kind(self) -> _QuantityKind: ...
-    def with_kind(self, kind: _QuantityKind) -> Unit: ...
+    def family(self) -> str | None: ...
+    @property
+    def symbolic_factors(self) -> dict[str, tuple[int, int]]: ...
+    @property
+    def contexts(self) -> dict[str, str]: ...
+    @property
+    def measurements(self) -> dict[str, Measurement]: ...
+    @staticmethod
+    def log_ratio(expression: str, kind: LogKind) -> Unit: ...
+    @staticmethod
+    def log_level(expression: str, reference: Quantity, kind: LogKind) -> Unit: ...
+    @property
+    def log_kind(self) -> LogKind | None: ...
+    @property
+    def reference(self) -> Quantity | None: ...
+    @property
+    def kind(self) -> QuantityKind: ...
+    def with_kind(self, kind: QuantityKind) -> Unit: ...
     def format(self, format: Literal["unicode", "ascii", "ucum", "latex"]) -> str: ...
     def is_compatible(self, other: Unit | str) -> bool: ...
     def same_representation(self, other: Unit | str) -> bool: ...
@@ -839,6 +867,7 @@ class Unit:
 
 @final
 class Quantity:
+    def to_duration(self) -> Duration: ...
     def __new__(cls, value: float, unit: Unit | str) -> Quantity: ...
     @property
     def value(self) -> float: ...
@@ -892,11 +921,17 @@ class Converter:
     def is_decreasing(self) -> bool: ...
     def inverse(self) -> Converter: ...
     def convert(self, value: float) -> float: ...
+    def derivative(self, at: float) -> float: ...
+    def propagate_uncertainty(self, at: float, uncertainty: float) -> float: ...
+    def convert_density(self, at: float, density: float) -> float: ...
+    def convert_bin_density(self, interval: tuple[float, float], density: float) -> float: ...
     def convert_interval(self, interval: tuple[float, float]) -> tuple[float, float]: ...
 
 @final
 class NumericValues:
     def __new__(cls, _unavailable: NoReturn, /) -> NumericValues: ...
+    @staticmethod
+    def measured(values: _DirectNumericColumn, unit: Unit | str, *, name: str = "Value") -> NumericValues: ...
     def converted(self, target: Unit | str, *, equivalency: Equivalency | None = ...) -> NumericValues: ...
     @property
     def unit(self) -> Unit | None: ...
@@ -987,6 +1022,12 @@ class Duration:
     def __new__(cls, nanoseconds: int) -> Duration: ...
     @staticmethod
     def from_units(count: int, unit: DurationUnit) -> Duration: ...
+    @staticmethod
+    def from_unit(value: int, unit: Unit | str) -> Duration: ...
+    @staticmethod
+    def from_ratio(numerator: int, denominator: int, unit: Unit | str) -> Duration: ...
+    def whole_units(self, unit: Unit | str) -> int: ...
+    def to_quantity(self, unit: Unit | str) -> Quantity: ...
     @property
     def nanoseconds(self) -> int: ...
 
@@ -1032,17 +1073,33 @@ class Timestamp:
     def fold(self) -> int | None: ...
 
 @final
+class Date:
+    def __new__(cls, year: int, month: int, day: int) -> Date: ...
+    @staticmethod
+    def fromisoformat(text: str) -> Date: ...
+    @property
+    def year(self) -> int: ...
+    @property
+    def month(self) -> int: ...
+    @property
+    def day(self) -> int: ...
+    def isoformat(self) -> str: ...
+    def __hash__(self) -> int: ...
+
+_CalendarDate: TypeAlias = _date | Date
+
+@final
 class LocalTimestamp:
     def __new__(
         cls,
-        date: date,
+        date: _CalendarDate,
         hour: int = 0,
         minute: int = 0,
         second: int = 0,
         nanos: int = 0,
     ) -> LocalTimestamp: ...
     @property
-    def date(self) -> date: ...
+    def date(self) -> _CalendarDate: ...
     @property
     def hour(self) -> int: ...
     @property
@@ -1070,9 +1127,9 @@ class UnavailableKey:
     @property
     def reason(self) -> str: ...
 
-_RawKey: TypeAlias = str | int | bool | float | tuple["_RawKey", ...] | date | Timestamp | LocalTimestamp | Duration | IntervalKey | UnavailableKey
+_RawKey: TypeAlias = str | int | bool | float | tuple["_RawKey", ...] | _CalendarDate | Timestamp | LocalTimestamp | Duration | IntervalKey | UnavailableKey
 _CellInput: TypeAlias = (
-    bool | int | float | str | Decimal | date | _time | datetime | timedelta
+    bool | int | float | str | Decimal | _CalendarDate | _time | datetime | timedelta
     | Timestamp | LocalTimestamp | Duration | None
 )
 _CellValue: TypeAlias = _CellInput | _RawKey
@@ -1081,21 +1138,48 @@ _KeyValues: TypeAlias = CategoryValues | RawKeyValues
 
 @final
 class DateValues:
-    def __new__(cls, name: str, values: Iterable[date | None]) -> DateValues: ...
+    def __new__(cls, name: str, values: Iterable[_CalendarDate | None]) -> DateValues: ...
     @staticmethod
     def ymd(name: str, values: Iterable[tuple[int, int, int] | None]) -> DateValues: ...
     @property
     def name(self) -> str: ...
     def __len__(self) -> int: ...
-    def __getitem__(self, index: int, /) -> date | None: ...
-    def __iter__(self) -> Iterator[date | None]: ...
+    def __getitem__(self, index: int, /) -> _CalendarDate | None: ...
+    def __iter__(self) -> Iterator[_CalendarDate | None]: ...
     def is_valid(self, index: int) -> bool: ...
     def row_slot(self, index: int, /) -> int | None: ...
     def source_slot(self, index: int, /) -> int | None: ...
 
 @final
+class CfTimeReference:
+    def __new__(cls, units: str, *, calendar: str | None = ..., time_scale: str | None = ...) -> CfTimeReference: ...
+    @property
+    def units(self) -> str: ...
+    @property
+    def calendar(self) -> str: ...
+    @property
+    def time_scale(self) -> str: ...
+    @property
+    def unit(self) -> Unit: ...
+    @property
+    def epoch(self) -> Timestamp: ...
+    def decode_integer(self, value: int) -> Timestamp: ...
+    def decode(self, value: int | float) -> Timestamp: ...
+    def decode_ratio(self, numerator: int, denominator: int) -> Timestamp: ...
+    def encode_integer(self, value: Timestamp) -> int: ...
+    def encode(self, value: Timestamp) -> float: ...
+
+@final
 class TimeValues:
     def __new__(cls, name: str, values: Iterable[Timestamp | datetime | None]) -> TimeValues: ...
+    @overload
+    @staticmethod
+    def from_cf(name: str, offsets: Iterable[int | float | None], units: str, *, calendar: str | None = ..., time_scale: str | None = ...) -> TimeValues: ...
+    @overload
+    @staticmethod
+    def from_cf(name: str, offsets: Iterable[int | float | None], units: CfTimeReference, *, calendar: None = ..., time_scale: None = ...) -> TimeValues: ...
+    @property
+    def cf_reference(self) -> CfTimeReference | None: ...
     @staticmethod
     def unix(
         name: str,
@@ -1467,7 +1551,7 @@ class RectAxisPosition:
     def __new__(cls, _unavailable: NoReturn, /) -> RectAxisPosition: ...
 
 _ProjectedCoordinate: TypeAlias = (
-    DataCoordinate | Quantity | float | str | date | datetime | Timestamp | Duration | timedelta
+    DataCoordinate | Quantity | float | str | _CalendarDate | datetime | Timestamp | Duration | timedelta
 )
 
 @final
@@ -1481,7 +1565,7 @@ class PlacePoint:
     def axes(x: RectAxisPosition | float, y: RectAxisPosition | float) -> PlacePoint: ...
     @staticmethod
     def project(
-        point: DataPosition | TextPosition | tuple[_ProjectedCoordinate, _ProjectedCoordinate],
+        point: DataPosition | TextPosition | tuple[_ProjectedCoordinate | Quantity, _ProjectedCoordinate | Quantity],
         *,
         panel: PanelPath | None = None,
         x_axis: Literal["x", "y"] | AxisRef | None = None,
@@ -1493,6 +1577,8 @@ class PlacePoint:
     def y_axis(self) -> AxisRef | None: ...
     @property
     def projected_target(self) -> tuple[TextPosition | DataPosition, PanelPath | None] | None: ...
+    @property
+    def projected_units(self) -> tuple[Unit | None, Unit | None]: ...
     def get_offset(self) -> tuple[float, float]: ...
     def offset(self, dx: float, dy: float) -> PlacePoint: ...
 
@@ -1803,11 +1889,11 @@ class ColorChannel:
     @staticmethod
     def literal(colors: Sequence[Color | OpaqueColor | str]) -> ColorChannel: ...
     @staticmethod
-    def numeric(values: _DirectNumericColumn, *, unit: str | None = None, name: str = "color") -> ColorChannel: ...
+    def numeric(values: _DirectNumericColumn, *, unit: Unit | str | None = None, name: str = "color") -> ColorChannel: ...
     @staticmethod
     def categorical(values: CategoryValues | Sequence[str | None], *, name: str = "color") -> ColorChannel: ...
     @staticmethod
-    def components(values: Sequence[_DirectNumericColumn], scale: ComponentColorScale, *, units: Sequence[str | None] | None = None, names: Sequence[str] | None = None) -> ColorChannel: ...
+    def components(values: Sequence[_DirectNumericColumn], scale: ComponentColorScale, *, units: Sequence[Unit | str | None] | None = None, names: Sequence[str] | None = None) -> ColorChannel: ...
     @property
     def kind(self) -> Literal["fixed", "literal", "numeric", "categorical", "components"]: ...
     @property
@@ -1817,7 +1903,9 @@ class ColorChannel:
     @property
     def colors(self) -> tuple[Color, ...] | None: ...
     @property
-    def unit(self) -> str | None: ...
+    def unit(self) -> Unit | None: ...
+    @property
+    def component_units(self) -> tuple[Unit | None, ...] | None: ...
     @property
     def numeric_values(self) -> NumericValues | None: ...
     @property
@@ -2133,8 +2221,8 @@ class PickFrame:
     @overload
     def project(
         self,
-        x: DataCoordinate | Quantity | float | date | datetime | Timestamp | Duration | timedelta | RawKey,
-        y: DataCoordinate | Quantity | float | date | datetime | Timestamp | Duration | timedelta | RawKey,
+        x: DataCoordinate | Quantity | float | _CalendarDate | datetime | Timestamp | Duration | timedelta | RawKey,
+        y: DataCoordinate | Quantity | float | _CalendarDate | datetime | Timestamp | Duration | timedelta | RawKey,
         *,
         panel: PanelPath | None = None,
     ) -> tuple[float, float] | None: ...
@@ -2812,6 +2900,8 @@ class DataDomainRef:
 class DataRoleInfo:
     def __new__(cls, _unavailable: NoReturn, /) -> DataRoleInfo: ...
     @property
+    def cf_reference(self) -> CfTimeReference | None: ...
+    @property
     def unit(self) -> Unit | None: ...
     @property
     def unit_declaration(self) -> str | None: ...
@@ -2867,6 +2957,8 @@ class ComponentPathPart:
 @final
 class DataComponentInfo:
     def __new__(cls, _unavailable: NoReturn, /) -> DataComponentInfo: ...
+    @property
+    def cf_reference(self) -> CfTimeReference | None: ...
     @property
     def unit(self) -> Unit | None: ...
     @property
@@ -3529,6 +3621,7 @@ class Recipe:
         device: Literal["webp"] | None = None,
         loop_count: int = 1, lossless: Literal[False] = False, quality: int | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False,
     ) -> Recipe: ...
@@ -3538,6 +3631,7 @@ class Recipe:
         device: Literal["webp"] | None = None,
         loop_count: int = 1, lossless: bool = False, quality: None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False,
     ) -> Recipe: ...
@@ -3752,6 +3846,7 @@ class Recipe:
     def set_output(
         self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['jp2'], lossless: bool | None = None,
         ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        dpi: float | None = None,
         matte: OpaqueColor | Color | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False,
@@ -3778,6 +3873,7 @@ class Recipe:
     def set_output(
         self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['webp'], lossless: bool = False,
         quality: int | None = None, dpi: float | None = None, width: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False,
     ) -> Recipe: ...
@@ -3785,6 +3881,7 @@ class Recipe:
     def set_output(
         self, *, action: Literal["pages"], output: _Path, device: Literal["zip"], image: Literal['tiff'],
         compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
 
@@ -3932,6 +4029,7 @@ class Recipe:
     def set_output(
         self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['jp2'], lossless: bool | None = None,
         ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        dpi: float | None = None,
         matte: OpaqueColor | Color | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False,
@@ -3958,6 +4056,7 @@ class Recipe:
     def set_output(
         self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['webp'], lossless: bool = False,
         quality: int | None = None, dpi: float | None = None, width: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False,
     ) -> Recipe: ...
@@ -3965,6 +4064,7 @@ class Recipe:
     def set_output(
         self, *, action: Literal["animation"], output: _Path, device: Literal["zip"], image: Literal['tiff'],
         compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
 
@@ -4094,6 +4194,10 @@ class BindingRequirement:
     @property
     def observed_column_units(self) -> list[tuple[BindingSelector, Unit]]: ...
     def __new__(cls, _unavailable: NoReturn, /) -> BindingRequirement: ...
+    @property
+    def temporal_type(self) -> AxisValueType | None: ...
+    @property
+    def cf_reference(self) -> CfTimeReference | None: ...
     @property
     def role(self) -> str: ...
     @property
@@ -5947,7 +6051,7 @@ class GuideHit:
     @property
     def outline(self) -> Color | None: ...
     @property
-    def value(self) -> float | date | Timestamp | Duration | None: ...
+    def value(self) -> float | _CalendarDate | Timestamp | Duration | None: ...
     @property
     def numeric_operand(self) -> NumericOperand | None: ...
     @property
@@ -6422,7 +6526,7 @@ class DataCoordinate:
     @staticmethod
     def key_series(category: RawKey, series: RawKey) -> DataCoordinate: ...
     @staticmethod
-    def date(value: date) -> DataCoordinate: ...
+    def date(value: _CalendarDate) -> DataCoordinate: ...
     @staticmethod
     def instant(value: Timestamp | datetime) -> DataCoordinate: ...
     @staticmethod
@@ -6443,11 +6547,11 @@ class DataCoordinate:
         "duration",
     ]: ...
     @property
-    def value(self) -> float | _date | Timestamp | Duration | RawKey | tuple[RawKey, RawKey]: ...
+    def value(self) -> float | _CalendarDate | Timestamp | Duration | RawKey | tuple[RawKey, RawKey]: ...
     def copy_with(
         self,
         *,
-        value: float | Quantity | _date | datetime | Timestamp | Duration | timedelta | RawKey | tuple[RawKey, RawKey] = ...,
+        value: float | Quantity | _CalendarDate | datetime | Timestamp | Duration | timedelta | RawKey | tuple[RawKey, RawKey] = ...,
     ) -> DataCoordinate: ...
 
 @final
@@ -7165,9 +7269,9 @@ class NumericFormat:
     ) -> NumericFormat: ...
 
 _TimePatterns: TypeAlias = Mapping[TimeGranularity, str]
-_TimeInput: TypeAlias = date | datetime | Timestamp | timedelta | Duration
+_TimeInput: TypeAlias = _CalendarDate | datetime | Timestamp | timedelta | Duration
 _AxisValueInput: TypeAlias = float | _TimeInput
-_TimeDomain: TypeAlias = tuple[date, date] | tuple[Timestamp, Timestamp] | tuple[Duration, Duration]
+_TimeDomain: TypeAlias = tuple[_CalendarDate, _CalendarDate] | tuple[Timestamp, Timestamp] | tuple[Duration, Duration]
 _TimeTickFunction: TypeAlias = Callable[[TimeTickContext], Sequence[_TimeInput]]
 
 @final
@@ -7208,9 +7312,9 @@ class TimeTickContext:
     @property
     def display_zone(self) -> TimeZone | None: ...
     @property
-    def lower(self) -> date | Timestamp | Duration: ...
+    def lower(self) -> _CalendarDate | Timestamp | Duration: ...
     @property
-    def upper(self) -> date | Timestamp | Duration: ...
+    def upper(self) -> _CalendarDate | Timestamp | Duration: ...
     @property
     def domain(self) -> _TimeDomain: ...
     @property
@@ -7230,6 +7334,9 @@ class TimeTicks:
         unit: CalendarUnit,
         *,
         step: int = 1,
+        ambiguous: CalendarAmbiguous = "both",
+        nonexistent: CalendarNonexistent | None = None,
+        week_anchor: _CalendarDate | None = None,
         zone: TimeZone | None = None,
         format: TimeFormat | str | None = None,
     ) -> TimeTicks: ...
@@ -7248,6 +7355,9 @@ class TimeTicks:
         format: TimeFormat | str | None = None,
     ) -> TimeTicks: ...
     def with_step(self, step: int) -> TimeTicks: ...
+    def with_ambiguous(self, ambiguous: CalendarAmbiguous) -> TimeTicks: ...
+    def with_nonexistent(self, nonexistent: CalendarNonexistent) -> TimeTicks: ...
+    def with_week_anchor(self, week_anchor: _CalendarDate) -> TimeTicks: ...
     def with_zone(self, zone: TimeZone) -> TimeTicks: ...
     def with_format(self, format: TimeFormat | str) -> TimeTicks: ...
     @property
@@ -7258,6 +7368,12 @@ class TimeTicks:
     def unit(self) -> CalendarUnit | None: ...
     @property
     def step(self) -> int | None: ...
+    @property
+    def ambiguous(self) -> CalendarAmbiguous | None: ...
+    @property
+    def nonexistent(self) -> CalendarNonexistent | None: ...
+    @property
+    def week_anchor(self) -> _CalendarDate | None: ...
     @property
     def elapsed_step(self) -> Duration | None: ...
     @property
@@ -7665,13 +7781,15 @@ class CategoricalColorScale:
 
 @final
 class ColorDomain:
-    def __new__(cls, minimum: float, maximum: float) -> ColorDomain: ...
+    def __new__(cls, minimum: float | Quantity, maximum: float | Quantity) -> ColorDomain: ...
+    @property
+    def unit(self) -> Unit | None: ...
     @property
     def minimum(self) -> float: ...
     @property
     def maximum(self) -> float: ...
     def copy_with(
-        self, *, minimum: float = ..., maximum: float = ...,
+        self, *, minimum: float | Quantity = ..., maximum: float | Quantity = ...,
     ) -> ColorDomain: ...
 
 @final
@@ -7820,6 +7938,9 @@ class ComponentColorScale:
 
 @final
 class ContinuousColorScale:
+    def with_reference_unit(self, unit: Unit | str) -> ContinuousColorScale: ...
+    @property
+    def reference_unit(self) -> Unit | None: ...
     def __new__(cls, _unavailable: NoReturn, /) -> ContinuousColorScale: ...
     @staticmethod
     def sequential(
@@ -7917,6 +8038,7 @@ class RaincloudGeometry:
 @final
 class StatFieldInfo:
     def __new__(cls, _unavailable: NoReturn, /) -> StatFieldInfo: ...
+    def get_unit(self) -> Unit | None: ...
     @property
     def field(self) -> StatField: ...
     @property
@@ -8034,6 +8156,12 @@ class DensityResult:
     @property
     def bandwidth(self) -> float | None: ...
     @property
+    def bandwidth_unit(self) -> Unit | None: ...
+    @property
+    def bandwidth_reference(self) -> Unit | None: ...
+    @property
+    def display_bandwidth(self) -> float | None: ...
+    @property
     def denominator(self) -> int | None: ...
     @property
     def kernel(self) -> Kernel: ...
@@ -8146,7 +8274,7 @@ class FitDiagnostics:
     @property
     def df(self) -> int | None: ...
     @property
-    def r_squared(self) -> float: ...
+    def r_squared(self) -> float | None: ...
     @property
     def residual_sum_squares(self) -> float | None: ...
     def get_leverage(self) -> NumericValues | None: ...
@@ -8164,6 +8292,8 @@ class HistogramResult:
     def denominator(self) -> int | None: ...
     @property
     def kde_bandwidth(self) -> float | None: ...
+    @property
+    def kde_bandwidth_unit(self) -> Unit | None: ...
     def domains(self) -> tuple[DataDomainInfo, ...]: ...
     def members(self, at: int | tuple[int, ...] | MemberAddress, /, *, domain: DataDomainRef | None = None) -> SourceMembers | None: ...
 
@@ -8873,6 +9003,7 @@ class Frames:
         self, path: _Path, *,
         loop_count: int = 1, lossless: Literal[False] = False, quality: int | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> None: ...
@@ -8881,6 +9012,7 @@ class Frames:
         self, path: _Path, *,
         loop_count: int = 1, lossless: bool = False, quality: None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> None: ...
@@ -9091,6 +9223,7 @@ class Frames:
     def encode(
         self, format: Literal["zip"], *, image: Literal['jp2'], lossless: bool | None = None,
         ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        dpi: float | None = None,
         matte: OpaqueColor | Color | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
@@ -9117,6 +9250,7 @@ class Frames:
     def encode(
         self, format: Literal["zip"], *, image: Literal['webp'], lossless: bool = False,
         quality: int | None = None, dpi: float | None = None, width: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
     ) -> bytes: ...
@@ -9124,6 +9258,7 @@ class Frames:
     def encode(
         self, format: Literal["zip"], *, image: Literal['tiff'],
         compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -9195,6 +9330,7 @@ class Frames:
         self, format: Literal["webp"], *,
         loop_count: int = 1, lossless: Literal[False] = False, quality: int | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> bytes: ...
@@ -9203,6 +9339,7 @@ class Frames:
         self, format: Literal["webp"], *,
         loop_count: int = 1, lossless: bool = False, quality: None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> bytes: ...
@@ -9417,6 +9554,7 @@ class Frames:
         self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['jp2'],
         lossless: bool | None = None, ratio: float | None = None, alpha: bool = True,
         icc: bytes | None = None, matte: OpaqueColor | Color | None = None,
+        dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -9443,6 +9581,7 @@ class Frames:
     def write_to(
         self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['webp'],
         lossless: bool = False, quality: int | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -9451,6 +9590,7 @@ class Frames:
     def write_to(
         self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['tiff'],
         compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -9522,6 +9662,7 @@ class Frames:
         self, writer: BinaryWriter, format: Literal["webp"], *,
         loop_count: int = 1, lossless: Literal[False] = False, quality: int | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> None: ...
@@ -9530,6 +9671,7 @@ class Frames:
         self, writer: BinaryWriter, format: Literal["webp"], *,
         loop_count: int = 1, lossless: bool = False, quality: None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> None: ...
@@ -9744,6 +9886,7 @@ class Frames:
         self, path: _Path, format: Literal["zip"], *, image: Literal['jp2'],
         lossless: bool | None = None, ratio: float | None = None, alpha: bool = True,
         icc: bytes | None = None, matte: OpaqueColor | Color | None = None,
+        dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -9770,6 +9913,7 @@ class Frames:
     def save_with(
         self, path: _Path, format: Literal["zip"], *, image: Literal['webp'],
         lossless: bool = False, quality: int | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -9778,6 +9922,7 @@ class Frames:
     def save_with(
         self, path: _Path, format: Literal["zip"], *, image: Literal['tiff'],
         compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -9849,6 +9994,7 @@ class Frames:
         self, path: _Path, format: Literal["webp"], *,
         loop_count: int = 1, lossless: Literal[False] = False, quality: int | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> None: ...
@@ -9857,6 +10003,7 @@ class Frames:
         self, path: _Path, format: Literal["webp"], *,
         loop_count: int = 1, lossless: bool = False, quality: None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> None: ...
@@ -10069,6 +10216,7 @@ class Frames:
     def archive(
         self, path: _Path, *, format: Literal['jp2'], lossless: bool | None = None,
         ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        dpi: float | None = None,
         matte: OpaqueColor | Color | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
@@ -10095,6 +10243,7 @@ class Frames:
     def archive(
         self, path: _Path, *, format: Literal['webp'], lossless: bool = False,
         quality: int | None = None, dpi: float | None = None, width: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
     ) -> None: ...
@@ -10102,6 +10251,7 @@ class Frames:
     def archive(
         self, path: _Path, *, format: Literal['tiff'],
         compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -10249,6 +10399,7 @@ class Frames:
     def write_sequence(
         self, paths: Iterable[_Path], format: Literal['jp2'], *, lossless: bool | None = None,
         ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        dpi: float | None = None,
         matte: OpaqueColor | Color | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
@@ -10275,6 +10426,7 @@ class Frames:
     def write_sequence(
         self, paths: Iterable[_Path], format: Literal['webp'], *, lossless: bool = False,
         quality: int | None = None, dpi: float | None = None, width: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
     ) -> None: ...
@@ -10282,6 +10434,7 @@ class Frames:
     def write_sequence(
         self, paths: Iterable[_Path], format: Literal['tiff'], *,
         compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -10433,6 +10586,7 @@ class Pages:
     def write_sequence(
         self, paths: Iterable[_Path], format: Literal['jp2'], *, lossless: bool | None = None,
         ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        dpi: float | None = None,
         matte: OpaqueColor | Color | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
@@ -10459,6 +10613,7 @@ class Pages:
     def write_sequence(
         self, paths: Iterable[_Path], format: Literal['webp'], *, lossless: bool = False,
         quality: int | None = None, dpi: float | None = None, width: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
     ) -> None: ...
@@ -10466,6 +10621,7 @@ class Pages:
     def write_sequence(
         self, paths: Iterable[_Path], format: Literal['tiff'], *,
         compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -10614,6 +10770,7 @@ class Pages:
     def archive(
         self, path: _Path, *, format: Literal['jp2'], lossless: bool | None = None,
         ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        dpi: float | None = None,
         matte: OpaqueColor | Color | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
@@ -10640,6 +10797,7 @@ class Pages:
     def archive(
         self, path: _Path, *, format: Literal['webp'], lossless: bool = False,
         quality: int | None = None, dpi: float | None = None, width: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
     ) -> None: ...
@@ -10647,6 +10805,7 @@ class Pages:
     def archive(
         self, path: _Path, *, format: Literal['tiff'],
         compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -10698,6 +10857,7 @@ class Pages:
         self, path: _Path, *,
         compression: Literal["none", "deflate", "lzw"] | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> None: ...
@@ -10825,6 +10985,7 @@ class Pages:
     def encode(
         self, format: Literal["zip"], *, image: Literal['jp2'], lossless: bool | None = None,
         ratio: float | None = None, alpha: bool = True, icc: bytes | None = None,
+        dpi: float | None = None,
         matte: OpaqueColor | Color | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
@@ -10851,6 +11012,7 @@ class Pages:
     def encode(
         self, format: Literal["zip"], *, image: Literal['webp'], lossless: bool = False,
         quality: int | None = None, dpi: float | None = None, width: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         height: int | None = None, scale: float | None = None, region: RegionInput = None,
         pad: Padding = None, transparent: bool = False, cancel: CancelToken | None = None,
     ) -> bytes: ...
@@ -10858,6 +11020,7 @@ class Pages:
     def encode(
         self, format: Literal["zip"], *, image: Literal['tiff'],
         compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -10929,6 +11092,7 @@ class Pages:
         self, format: Literal["tiff"], *,
         compression: Literal["none", "deflate", "lzw"] | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> bytes: ...
@@ -11044,6 +11208,7 @@ class Pages:
         self, path: _Path, format: Literal["zip"], *, image: Literal['jp2'],
         lossless: bool | None = None, ratio: float | None = None, alpha: bool = True,
         icc: bytes | None = None, matte: OpaqueColor | Color | None = None,
+        dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -11070,6 +11235,7 @@ class Pages:
     def save_with(
         self, path: _Path, format: Literal["zip"], *, image: Literal['webp'],
         lossless: bool = False, quality: int | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -11078,6 +11244,7 @@ class Pages:
     def save_with(
         self, path: _Path, format: Literal["zip"], *, image: Literal['tiff'],
         compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -11149,6 +11316,7 @@ class Pages:
         self, path: _Path, format: Literal["tiff"], *,
         compression: Literal["none", "deflate", "lzw"] | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> None: ...
@@ -11264,6 +11432,7 @@ class Pages:
         self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['jp2'],
         lossless: bool | None = None, ratio: float | None = None, alpha: bool = True,
         icc: bytes | None = None, matte: OpaqueColor | Color | None = None,
+        dpi: float | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -11290,6 +11459,7 @@ class Pages:
     def write_to(
         self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['webp'],
         lossless: bool = False, quality: int | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -11298,6 +11468,7 @@ class Pages:
     def write_to(
         self, writer: BinaryWriter, format: Literal["zip"], *, image: Literal['tiff'],
         compression: Literal['none', 'deflate', 'lzw'] | None = None, dpi: float | None = None,
+        matte: OpaqueColor | Color | None = None,
         width: int | None = None, height: int | None = None, scale: float | None = None,
         region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         cancel: CancelToken | None = None,
@@ -11369,6 +11540,7 @@ class Pages:
         self, writer: BinaryWriter, format: Literal["tiff"], *,
         compression: Literal["none", "deflate", "lzw"] | None = None,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
+        matte: OpaqueColor | Color | None = None,
         scale: float | None = None, region: RegionInput = None, pad: Padding = None,
         transparent: bool = False, cancel: CancelToken | None = None,
     ) -> None: ...
@@ -11674,11 +11846,13 @@ class _PlotOwner:
     def align_columns(
         self, path: PanelPath | str | tuple[int, int],
         axis: AxisRef | Literal["x"],
-        positions: Sequence[_AxisValueInput],
+        positions: Sequence[_AxisValueInput | Quantity],
     ) -> None: ...
     def get_column_alignment(
         self,
     ) -> tuple[PanelPath, AxisRef, tuple[_AxisValueInput, ...]] | None: ...
+    def column_position_reference(self, unit: Unit | str) -> None: ...
+    def get_column_position_references(self) -> tuple[Unit, ...] | None: ...
     def column_position_unit(self, unit: str) -> None: ...
     def get_column_position_unit(self) -> str | None: ...
     def set_drawing_axes(self, axes: Sequence[Literal["x", "y"] | AxisRef]) -> None: ...
@@ -11746,7 +11920,11 @@ class _PlotOwner:
         clear_minor_format: bool = False,
         title: str | Text | None = None,
         visible: bool | None = None,
-        result_unit: str | None = None,
+        unit: Unit | str | None = None,
+        target_unit: UnitTarget | Unit | str | None = None,
+        equivalency: Equivalency | None = None,
+        clear_units: tuple[bool, bool] = ...,
+        result_unit: Unit | str | None = None,
         clear_result_unit: bool = False,
     ) -> None: ...
     def set_point_shape(self, shape: PointShape | Literal["circle", "triangle_up"] | None) -> None: ...
@@ -11829,13 +12007,13 @@ class _PlotOwner:
     @staticmethod
     def bar(
         data: object = None, *, category: object, samples: object, estimate: object,
-        lower: object, upper: object, error_bar: object, series: object = None,
+        lower: object, upper: object, interval: object, error_bar: object, series: object = None,
         unset: object,
     ) -> _PlotOwner: ...
     @staticmethod
     def horizontal_bar(
         data: object = None, *, category: object, samples: object, estimate: object,
-        lower: object, upper: object, error_bar: object, series: object = None,
+        lower: object, upper: object, interval: object, error_bar: object, series: object = None,
         unset: object,
     ) -> _PlotOwner: ...
     @staticmethod
@@ -11938,6 +12116,9 @@ class _PlotOwner:
     def get_theme(self) -> Theme | None: ...
     def get_default_theme(self) -> Theme | None: ...
     def width(self, width: int) -> None: ...
+    def height(self, height: int) -> None: ...
+    def get_size(self) -> _SizeRequest | None: ...
+    def clear_size(self) -> None: ...
     def max_width(self, maximum: int) -> None: ...
     def size(self, width: int, height: int) -> None: ...
     def size_with_unit(self, width: float, height: float, unit: Literal["in", "cm", "mm", "pt"]) -> None: ...
@@ -11999,6 +12180,11 @@ class _PlotOwner:
         target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> None: ...
     def get_theme_in(self, path: PanelPath) -> Theme | None: ...
+    def matrix_unit(self, variable: RawKey, unit: Unit | str | None) -> None: ...
+    def get_matrix_unit(self, variable: RawKey) -> Unit | None: ...
+    def matrix_target_unit(self, variable: RawKey, unit: UnitTarget | Unit | str | None, *, equivalency: Equivalency | None = ...) -> None: ...
+    def get_matrix_target_unit(self, variable: RawKey) -> UnitTarget | None: ...
+    def get_matrix_equivalency(self, variable: RawKey) -> Equivalency | None: ...
     def x_unit(self, unit: Unit | str | None) -> None: ...
     def get_x_unit(self) -> Unit | None: ...
     def get_x_unit_declaration(self) -> str | None: ...
@@ -12061,7 +12247,7 @@ class _PlotOwner:
         self,
         axis: Literal["x", "y"] | AxisRef,
         panel: PanelPath | None = None,
-    ) -> SecondaryAxis | None: ...
+    ) -> SecondaryAxis: ...
     def coordinates(self, coords: Coordinates) -> None: ...
     def get_coordinates(self) -> Coordinates: ...
     def component(
@@ -12114,6 +12300,12 @@ class _PlotOwner:
     ) -> None: ...
     def unproject_coordinates(self, x: float, y: float) -> Inverse2D: ...
     def scale_group(self, members: list[ScaleRef], mode: Literal["full", "domain"]) -> None: ...
+    def scale_target_unit(self, reference: ScaleRef, unit: UnitTarget | Unit | str | None, *, equivalency: Equivalency | None = ...) -> None: ...
+    def get_scale_unit(self, reference: ScaleRef) -> Unit | None: ...
+    def get_scale_target_unit(self, reference: ScaleRef) -> UnitTarget | None: ...
+    def get_effective_scale_unit(self, reference: ScaleRef) -> Unit | None: ...
+    def get_scale_equivalency(self, reference: ScaleRef) -> Equivalency | None: ...
+    def get_scale_physical_domain(self, reference: ScaleRef) -> tuple[tuple[float, float], Unit | None] | None: ...
     def get_scale(self, reference: ScaleRef) -> tuple[float, float] | None: ...
     def scale_groups(self) -> list[tuple[Literal["full", "domain"], list[ScaleRef]]]: ...
     def clear_scale_group(self, index: int | None = None) -> None: ...
@@ -12130,8 +12322,8 @@ class _PlotOwner:
         colors: list[Color] | None = None,
         components: Sequence[_NumericColumnInput] | None = None,
         scale: ComponentColorScale | None = None,
-        unit: str | None = None,
-        units: list[str | None] | None = None,
+        unit: Unit | str | None = None,
+        units: list[Unit | str | None] | None = None,
         name: str = "Color",
     ) -> None: ...
     def line_width(self, values: _NumericColumnInput, scale: WidthScale | None, name: str) -> None: ...
@@ -12580,7 +12772,13 @@ class _FacetedOwner:
     def remove_elements(self, targets: ElementRef | Iterable[ElementRef], /) -> None: ...
     def data_roles(self, *, target: ElementRef | None = None, panel: PanelPath | None = None, role: DataRole | None = None) -> tuple[DataRoleInfo, ...]: ...
     def data(self, role: DataSelector, /) -> DataValue: ...
+    def width(self, width: int) -> None: ...
+    def height(self, height: int) -> None: ...
+    def get_size(self) -> _SizeRequest | None: ...
+    def clear_size(self) -> None: ...
+    def max_width(self, maximum: int) -> None: ...
     def size(self, width: int, height: int) -> None: ...
+    def size_with_unit(self, width: float, height: float, unit: Literal["in", "cm", "mm", "pt"]) -> None: ...
     def theme(self, theme: Theme | None) -> None: ...
     def default_theme(self, theme: Theme | None) -> None: ...
     def legend_policy(self, policy: Literal["per_plot", "shared", "hidden"]) -> None: ...
@@ -12693,7 +12891,11 @@ class _FacetedOwner:
         clear_minor_format: bool = False,
         title: str | Text | None = None,
         visible: bool | None = None,
-        result_unit: str | None = None,
+        unit: Unit | str | None = None,
+        target_unit: UnitTarget | Unit | str | None = None,
+        equivalency: Equivalency | None = None,
+        clear_units: tuple[bool, bool] = ...,
+        result_unit: Unit | str | None = None,
         clear_result_unit: bool = False,
     ) -> None: ...
     def facet_scales(self, scales: Literal["fixed", "free_x", "free_y", "free"]) -> None: ...
@@ -12774,7 +12976,11 @@ class _CanvasOwner:
         clear_minor_format: bool = False,
         title: str | Text | None = None,
         visible: bool | None = None,
-        result_unit: str | None = None,
+        unit: Unit | str | None = None,
+        target_unit: UnitTarget | Unit | str | None = None,
+        equivalency: Equivalency | None = None,
+        clear_units: tuple[bool, bool] = ...,
+        result_unit: Unit | str | None = None,
         clear_result_unit: bool = False,
     ) -> None: ...
     @staticmethod
@@ -12935,6 +13141,9 @@ class _CanvasOwner:
     def get_theme(self) -> Theme | None: ...
     def get_default_theme(self) -> Theme | None: ...
     def width(self, width: int) -> None: ...
+    def height(self, height: int) -> None: ...
+    def get_size(self) -> _SizeRequest | None: ...
+    def clear_size(self) -> None: ...
     def max_width(self, maximum: int) -> None: ...
     def size(self, width: int, height: int) -> None: ...
     def size_with_unit(self, width: float, height: float, unit: Literal["in", "cm", "mm", "pt"]) -> None: ...
@@ -12980,6 +13189,12 @@ class _CanvasOwner:
     def scale_group_refs(
         self, members: list[ScaleRef], *, mode: Literal["full", "domain"] = "full",
     ) -> None: ...
+    def scale_target_unit(self, reference: ScaleRef, unit: UnitTarget | Unit | str | None, *, equivalency: Equivalency | None = ...) -> None: ...
+    def get_scale_unit(self, reference: ScaleRef) -> Unit | None: ...
+    def get_scale_target_unit(self, reference: ScaleRef) -> UnitTarget | None: ...
+    def get_effective_scale_unit(self, reference: ScaleRef) -> Unit | None: ...
+    def get_scale_equivalency(self, reference: ScaleRef) -> Equivalency | None: ...
+    def get_scale_physical_domain(self, reference: ScaleRef) -> tuple[tuple[float, float], Unit | None] | None: ...
     def get_scale(self, reference: ScaleRef) -> tuple[float, float] | None: ...
     def scale_groups(self) -> list[tuple[Literal["full", "domain"], list[ScaleRef]]]: ...
     def clear_scale_group(self, index: int | None = None) -> None: ...
@@ -13052,11 +13267,11 @@ _AxisTick = TypeVar("_AxisTick", bound=_AxisTickPair)
 _AxisTicks: TypeAlias = list[_AxisTickPair] | tuple[_AxisTickPair, ...] | Literal["auto"]
 
 _TimeWindow: TypeAlias = (
-    tuple[date, date] | tuple[datetime | Timestamp, datetime | Timestamp]
+    tuple[_CalendarDate, _CalendarDate] | tuple[datetime | Timestamp, datetime | Timestamp]
     | tuple[timedelta | Duration, timedelta | Duration]
 )
 _TimeColumn: TypeAlias = _NativeTemporalColumn | _TemporalValues | _Array | _Series | AxisValues
-_TimePosition: TypeAlias = date | Timestamp | Duration
+_TimePosition: TypeAlias = _CalendarDate | Timestamp | Duration
 _TimeTickPair: TypeAlias = tuple[_TimeInput, str | Text]
 _TimeTick = TypeVar("_TimeTick", bound=_TimeTickPair)
 _TimeTicksInput: TypeAlias = list[_TimeTickPair] | tuple[_TimeTickPair, ...] | Literal["auto"]
@@ -13081,7 +13296,29 @@ class CategoryLabelSelection:
 
 @final
 class AxisOptions(Generic[_AxisDomain, _AxisPosition, _AxisPolicy]):
-    def __new__(cls, _unavailable: NoReturn, /) -> AxisOptions: ...
+    def __new__(
+        cls, *, window: tuple[float | Quantity, float | Quantity] | _TimeWindow | Literal["auto"] | None = None,
+        scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
+        reversed: bool | None = None,
+        major: TickGeneration | TimeTicks | Sequence[tuple[object, str]] | Literal["auto"] | None = None,
+        ticks: Sequence[tuple[object, str]] | Literal["auto"] | None = None,
+        minor: MinorTicks | None = None, minor_ticks: MinorTicks | None = None,
+        breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
+        format: NumericFormat | None = None, minor_format: NumericFormat | None = None,
+        title: str | Text | None = None, visible: bool | None = None,
+        unit: Unit | str | None = None, target_unit: UnitTarget | Unit | str | None = None,
+        equivalency: Equivalency | None = None, result_unit: Unit | str | None = None,
+    ) -> AxisOptions: ...
+    @property
+    def unit(self) -> Unit | None: ...
+    @property
+    def unit_declaration(self) -> str | None: ...
+    @property
+    def target_unit(self) -> UnitTarget | None: ...
+    @property
+    def equivalency(self) -> Equivalency | None: ...
+    @property
+    def physical_limits(self) -> tuple[tuple[float, Unit | None], tuple[float, Unit | None]] | None: ...
     @property
     def window(self) -> _AxisDomain: ...
     @property
@@ -13103,14 +13340,14 @@ class AxisOptions(Generic[_AxisDomain, _AxisPosition, _AxisPolicy]):
     @property
     def visible(self) -> bool: ...
     @property
-    def result_unit(self) -> str | None: ...
+    def result_unit(self) -> Unit | None: ...
 
 # The four native factories have the same keyword-only call signature.
 # Contextualize mixed literals first, then accept invariant lists of narrower pairs.
 class _AxisFactory(Protocol):
     @overload
     def __call__(
-        self, *, window: tuple[float, float], values: _DirectNumericColumn | None = None,
+        self, *, window: tuple[float | Quantity, float | Quantity], values: _DirectNumericColumn | None = None,
         scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
         reversed: bool | None = None,
         major: TickGeneration | _AxisTicks | None = None,
@@ -13118,11 +13355,13 @@ class _AxisFactory(Protocol):
         minor: MinorTicks | None = None, minor_ticks: MinorTicks | None = None,
         breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
         format: NumericFormat | None = None, minor_format: NumericFormat | None = ...,
-        title: str | Text | None = None, visible: bool | None = None, result_unit: str | None = None,
+        title: str | Text | None = None, visible: bool | None = None,
+        unit: Unit | str | None = None, target_unit: UnitTarget | Unit | str | None = None,
+        equivalency: Equivalency | None = None,
     ) -> Axis[tuple[float, float], float, TickGeneration]: ...
     @overload
     def __call__(
-        self, *, window: tuple[float, float], values: _DirectNumericColumn | None = None,
+        self, *, window: tuple[float | Quantity, float | Quantity], values: _DirectNumericColumn | None = None,
         scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
         reversed: bool | None = None,
         major: TickGeneration | list[_AxisTick] | None = None,
@@ -13130,7 +13369,9 @@ class _AxisFactory(Protocol):
         minor: MinorTicks | None = None, minor_ticks: MinorTicks | None = None,
         breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
         format: NumericFormat | None = None, minor_format: NumericFormat | None = ...,
-        title: str | Text | None = None, visible: bool | None = None, result_unit: str | None = None,
+        title: str | Text | None = None, visible: bool | None = None,
+        unit: Unit | str | None = None, target_unit: UnitTarget | Unit | str | None = None,
+        equivalency: Equivalency | None = None,
     ) -> Axis[tuple[float, float], float, TickGeneration]: ...
     @overload
     def __call__(
@@ -13162,7 +13403,9 @@ class _AxisFactory(Protocol):
         minor: MinorTicks | None = None, minor_ticks: MinorTicks | None = None,
         breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
         format: NumericFormat | None = None, minor_format: NumericFormat | None = ...,
-        title: str | Text | None = None, visible: bool | None = None, result_unit: str | None = None,
+        title: str | Text | None = None, visible: bool | None = None,
+        unit: Unit | str | None = None, target_unit: UnitTarget | Unit | str | None = None,
+        equivalency: Equivalency | None = None,
     ) -> Axis[None, float, TickGeneration]: ...
     @overload
     def __call__(
@@ -13174,7 +13417,9 @@ class _AxisFactory(Protocol):
         minor: MinorTicks | None = None, minor_ticks: MinorTicks | None = None,
         breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
         format: NumericFormat | None = None, minor_format: NumericFormat | None = ...,
-        title: str | Text | None = None, visible: bool | None = None, result_unit: str | None = None,
+        title: str | Text | None = None, visible: bool | None = None,
+        unit: Unit | str | None = None, target_unit: UnitTarget | Unit | str | None = None,
+        equivalency: Equivalency | None = None,
     ) -> Axis[None, float, TickGeneration]: ...
     @overload
     def __call__(
@@ -13425,6 +13670,8 @@ class AxisRef:
 
 @final
 class UnitTransform:
+    def forward(self, value: float) -> float: ...
+    def inverse(self, value: float) -> float: ...
     def __new__(cls, _unavailable: NoReturn, /) -> UnitTransform: ...
     @staticmethod
     def affine(scale: float, offset: float = 0.0) -> UnitTransform: ...
@@ -13435,29 +13682,45 @@ class UnitTransform:
         forward: Callable[[float], float], inverse: Callable[[float], float],
     ) -> UnitTransform: ...
 
+class _IndependentAxis:
+    @overload
+    def __get__(self, instance: None, owner: type[SecondaryAxis]) -> _IndependentAxis: ...
+    @overload
+    def __get__(self, instance: SecondaryAxis, owner: type[SecondaryAxis]) -> AxisOptions | None: ...
+    def __set__(self, instance: SecondaryAxis, value: NoReturn) -> None: ...
+    def __call__(
+        self, side: Literal["bottom", "left", "top", "right"], options: AxisOptions | None = None, *,
+        limits: tuple[float | Quantity, float | Quantity] | _TimeWindow | None = None,
+        scale: Literal["linear", "log10", "logit"] | AxisScale | None = None,
+        reversed: bool | None = None, label: str | Text | None = None, visible: bool | None = None,
+        unit: Unit | str | None = None, target_unit: UnitTarget | Unit | str | None = None,
+        equivalency: Equivalency | None = None,
+    ) -> SecondaryAxis: ...
+
 @final
 class SecondaryAxis:
     def __new__(cls, _unavailable: NoReturn, /) -> SecondaryAxis: ...
+    independent: _IndependentAxis
     @staticmethod
     def converted(
-        side: Literal["bottom", "left", "top", "right"],
-        transform: UnitTransform,
-        *,
-        label: str | Text | None = None,
-        result_unit: str | None = None,
+        side: Literal["bottom", "left", "top", "right"], transform: UnitTransform, *,
+        label: str | Text | None = None, result_unit: Unit | str | None = None,
         visible: bool = True,
     ) -> SecondaryAxis: ...
     @staticmethod
-    def independent(
-        side: Literal["bottom", "left", "top", "right"],
-        *,
-        limits: tuple[float, float] | _TimeWindow | None = None,
-        scale: Literal["linear", "log10", "logit"] | AxisScale | None = None,
-        reversed: bool = False,
-        label: str | Text | None = None,
-        result_unit: str | None = None,
+    def converted_unit(
+        side: Literal["bottom", "left", "top", "right"], unit: Unit | str, *,
+        equivalency: Equivalency | None = None, label: str | Text | None = None,
         visible: bool = True,
     ) -> SecondaryAxis: ...
+    @property
+    def unit(self) -> Unit | None: ...
+    @property
+    def input_unit(self) -> Unit | None: ...
+    @property
+    def equivalency(self) -> Equivalency | None: ...
+    @property
+    def transform(self) -> UnitTransform | None: ...
     def format(self, format: NumericFormat | None) -> SecondaryAxis: ...
     def minor_ticks(self, minor: MinorTicks) -> SecondaryAxis: ...
     def breaks(self, breaks: Sequence[AxisInterval | tuple[float, float]]) -> SecondaryAxis: ...
@@ -13477,7 +13740,7 @@ class SecondaryAxis:
     @property
     def kind(self) -> Literal["converted", "independent"]: ...
     @property
-    def result_unit(self) -> str | None: ...
+    def result_unit(self) -> Unit | None: ...
     @property
     def visible(self) -> bool: ...
 
@@ -13517,8 +13780,8 @@ class Inverse2D:
         self,
     ) -> (
         tuple[
-            float | date | Timestamp | Duration | RawKey | tuple[RawKey, RawKey],
-            float | date | Timestamp | Duration | RawKey | tuple[RawKey, RawKey],
+            float | _CalendarDate | Timestamp | Duration | RawKey | tuple[RawKey, RawKey],
+            float | _CalendarDate | Timestamp | Duration | RawKey | tuple[RawKey, RawKey],
         ]
         | None
     ): ...
@@ -13527,8 +13790,8 @@ class Inverse2D:
         self,
     ) -> tuple[
         tuple[
-            float | date | Timestamp | Duration | RawKey | tuple[RawKey, RawKey],
-            float | date | Timestamp | Duration | RawKey | tuple[RawKey, RawKey],
+            float | _CalendarDate | Timestamp | Duration | RawKey | tuple[RawKey, RawKey],
+            float | _CalendarDate | Timestamp | Duration | RawKey | tuple[RawKey, RawKey],
         ],
         ...,
     ]: ...
@@ -13596,14 +13859,18 @@ class ScaleRef:
 
 @final
 class SizeScale:
+    @property
+    def domain(self) -> tuple[float, float] | None: ...
+    @property
+    def domain_unit(self) -> Unit | None: ...
     def __new__(cls, _unavailable: NoReturn, /) -> SizeScale: ...
     @staticmethod
     def area(
-        min_radius: float, max_radius: float, *, domain: tuple[float, float] | None = None,
+        min_radius: float, max_radius: float, *, domain: tuple[float | Quantity, float | Quantity] | None = None,
     ) -> SizeScale: ...
     @staticmethod
     def radius(
-        min_radius: float, max_radius: float, *, domain: tuple[float, float] | None = None,
+        min_radius: float, max_radius: float, *, domain: tuple[float | Quantity, float | Quantity] | None = None,
     ) -> SizeScale: ...
     @property
     def mode(self) -> Literal["area", "radius"]: ...
@@ -13612,10 +13879,14 @@ class SizeScale:
 
 @final
 class WidthScale:
+    @property
+    def domain(self) -> tuple[float, float] | None: ...
+    @property
+    def domain_unit(self) -> Unit | None: ...
     def __new__(cls, _unavailable: NoReturn, /) -> WidthScale: ...
     @staticmethod
     def linear(
-        min_width: float, max_width: float, *, domain: tuple[float, float] | None = None,
+        min_width: float, max_width: float, *, domain: tuple[float | Quantity, float | Quantity] | None = None,
     ) -> WidthScale: ...
     @property
     def width_range(self) -> tuple[float, float]: ...

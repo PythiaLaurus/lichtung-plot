@@ -76,13 +76,13 @@ arguments!(HeatmapArgs {
 arguments!(BarArgs {
     category: &'a Bound<'py, PyAny>, samples: &'a Bound<'py, PyAny>,
     estimate: &'a Bound<'py, PyAny>, lower: &'a Bound<'py, PyAny>,
-    upper: &'a Bound<'py, PyAny>, error_bar: &'a Bound<'py, PyAny>,
+    upper: &'a Bound<'py, PyAny>, interval: &'a Bound<'py, PyAny>, error_bar: &'a Bound<'py, PyAny>,
     series: Option<&'a Bound<'py, PyAny>>, unset: &'a Bound<'py, PyAny>,
 });
 arguments!(HorizontalBarArgs {
     category: &'a Bound<'py, PyAny>, samples: &'a Bound<'py, PyAny>,
     estimate: &'a Bound<'py, PyAny>, lower: &'a Bound<'py, PyAny>,
-    upper: &'a Bound<'py, PyAny>, error_bar: &'a Bound<'py, PyAny>,
+    upper: &'a Bound<'py, PyAny>, interval: &'a Bound<'py, PyAny>, error_bar: &'a Bound<'py, PyAny>,
     series: Option<&'a Bound<'py, PyAny>>, unset: &'a Bound<'py, PyAny>,
 });
 arguments!(StackedBarArgs {
@@ -664,7 +664,26 @@ macro_rules! bar {
                     "supply exactly one of samples and estimate",
                 ));
             }
-            let intervals = pair(args.lower, args.upper, args.unset)?;
+            let endpoints = if present(args.interval, args.unset) {
+                if present(args.lower, args.unset) || present(args.upper, args.unset) {
+                    return Err(PyTypeError::new_err(
+                        "interval and lower/upper are mutually exclusive",
+                    ));
+                }
+                Some(
+                    args.interval
+                        .extract::<(Bound<'_, PyAny>, Bound<'_, PyAny>)>()
+                        .map_err(|_| {
+                            PyTypeError::new_err("interval must be a (lower, upper) tuple")
+                        })?,
+                )
+            } else {
+                None
+            };
+            let (lo, hi) = endpoints
+                .as_ref()
+                .map_or((args.lower, args.upper), |(lo, hi)| (lo, hi));
+            let intervals = pair(lo, hi, args.unset)?;
             let policy = present(args.error_bar, args.unset);
             if (samples && intervals) || (!samples && policy) {
                 return Err(PyTypeError::new_err(
@@ -680,7 +699,7 @@ macro_rules! bar {
             };
             let mut values = vec![args.category, value];
             if intervals {
-                values.extend([args.lower, args.upper]);
+                values.extend([lo, hi]);
             }
             let native = native_call(data, &values)?;
             let (source, mut roots) = context(data)?;
@@ -736,7 +755,7 @@ macro_rules! bar {
             } else if intervals {
                 let lower = bind_role!(
                     source.as_ref(),
-                    args.lower,
+                    lo,
                     &mut roots,
                     &mut aliases,
                     lower,
@@ -744,7 +763,7 @@ macro_rules! bar {
                 )?;
                 let upper = bind_role!(
                     source.as_ref(),
-                    args.upper,
+                    hi,
                     &mut roots,
                     &mut aliases,
                     upper,
@@ -754,22 +773,34 @@ macro_rules! bar {
                     Config {
                         native: Plot::$native(
                             category,
-                            core::plots::BarInput::estimates_with_error_bars(
-                                value,
-                                core::data::Bounds::new(lower, upper),
-                            ),
+                            if endpoints.is_some() {
+                                core::plots::BarInput::estimates_with_intervals(value, lower, upper)
+                            } else {
+                                core::plots::BarInput::estimates_with_error_bars(
+                                    value,
+                                    core::data::Bounds::new(lower, upper),
+                                )
+                            },
                         ),
                         origin: Origin::Core,
                     }
                 } else if polars {
                     from_pl(
-                        pl::$kind::estimates_with_error_bars(category, value, lower, upper)
-                            .map_err(super::pl_error)?,
+                        if endpoints.is_some() {
+                            pl::$kind::estimates_with_intervals(category, value, lower, upper)
+                        } else {
+                            pl::$kind::estimates_with_error_bars(category, value, lower, upper)
+                        }
+                        .map_err(super::pl_error)?,
                     )
                 } else {
                     from_nd(
-                        nd::$kind::estimates_with_error_bars(category, value, lower, upper)
-                            .map_err(super::nd_error)?,
+                        if endpoints.is_some() {
+                            nd::$kind::estimates_with_intervals(category, value, lower, upper)
+                        } else {
+                            nd::$kind::estimates_with_error_bars(category, value, lower, upper)
+                        }
+                        .map_err(super::nd_error)?,
                     )
                 }
             } else if native {

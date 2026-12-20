@@ -920,7 +920,8 @@ impl CapturedPanelProjection {
             ));
         }
         self.metadata
-            .resolve_side(side, coordinate, axis_name)?
+            .resolve_side(side, coordinate, axis_name)
+            .map_err(|e| e.at_panel(["projected x", "projected y"][side], &self.panel))?
             .ok_or_else(|| {
                 Error::Data(
                     format!("project {axis_name}: coordinate is absent from the frozen panel axis")
@@ -1010,7 +1011,9 @@ impl CapturedPanelProjection {
                             .0
                             .precheck_primary_axis(axis_side, axis_name)?;
                         let secondary = match &coordinate.0 {
-                            DataValue::Numeric(value) => value.get(),
+                            DataValue::Numeric(value) => {
+                                self.metadata.resolve_number(axis, value, axis_name)?
+                            }
                             _ => {
                                 return Err(Error::Data(
                                     format!(
@@ -1075,7 +1078,9 @@ impl CapturedPanelProjection {
                             temporal.to_display(raw)?
                         } else {
                             match &coordinate.0 {
-                                DataValue::Numeric(value) => value.get(),
+                                DataValue::Numeric(value) => {
+                                    self.metadata.resolve_number(axis, value, axis_name)?
+                                }
                                 _ => {
                                     return Err(Error::Data(
                                         format!(

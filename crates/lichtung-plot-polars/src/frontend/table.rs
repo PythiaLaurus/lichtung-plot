@@ -4,7 +4,7 @@ use crate::capture::Capture;
 use crate::error::BindingResult;
 use crate::{
     binding::ColumnsInput,
-    coordinates::{AxisRef, AxisValue},
+    coordinates::{AxisBound, AxisRef, AxisValue},
     data::{Date, Duration, ExactInteger, LocalTimestamp, RawKey, SourceRows, Timestamp},
     kind,
     layout::{PanelPath, TrackSize},
@@ -319,7 +319,7 @@ impl<'source> PlotAdapter<'source, kind::Table> {
         mut self,
         panel: impl Into<PanelPath>,
         axis: AxisRef,
-        positions: impl IntoIterator<Item = impl Into<AxisValue>>,
+        positions: impl IntoIterator<Item = impl Into<AxisBound>>,
     ) -> crate::Result<Self> {
         self.plot = self.plot.align_columns(panel, axis, positions)?;
         Ok(self)
@@ -328,6 +328,20 @@ impl<'source> PlotAdapter<'source, kind::Table> {
     /// Authored panel, axis and column positions before projection.
     pub fn get_column_alignment(&self) -> Option<(&PanelPath, &AxisRef, &[AxisValue])> {
         self.plot.get_column_alignment()
+    }
+
+    /// Give bare numeric table positions a physical reference independent of the X target.
+    pub fn column_position_reference(
+        mut self,
+        unit: impl lichtung_plot::units::IntoUnit,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.column_position_reference(unit)?;
+        Ok(self)
+    }
+
+    /// Original physical units in body column order.
+    pub fn get_column_position_references(&self) -> Option<&[lichtung_plot::units::Unit]> {
+        self.plot.get_column_position_references()
     }
 
     /// Declare the literal unit of numeric column alignment positions.

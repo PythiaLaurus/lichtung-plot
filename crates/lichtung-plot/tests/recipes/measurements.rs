@@ -4,7 +4,7 @@ use lichtung_plot::{
         BindingInfo, BindingRequirement, BindingSelector, BindingSource, Bindings, Recipe,
         RecipeFigure,
     },
-    units::Unit,
+    units::{Unit, UnitTarget},
     NumericValues as N, Plot, Result,
 };
 
@@ -388,6 +388,24 @@ axes.y.target_unit="cm"
 }
 
 #[test]
+fn inherited_matrix_units_are_required_on_rebinding_even_for_unselected_columns() -> Result<()> {
+    let x = N::new("x", [0.001, 0.002, 0.004]).unit("m")?;
+    let y = N::new("y", [1., 2., 4.]);
+    let plot = Plot::matrix(vec![x.clone(), y.clone().unit("kg")?])
+        .matrix_target_unit("x", UnitTarget::automatic())?
+        .matrix_target_unit("y", "g")?;
+    let recipe = round_trip(&plot.get_recipe()?)?;
+    let replace = |column| recipe.build_with([("variables", &vec![x.clone(), column])]);
+    assert!(replace(y.clone()).is_err());
+    assert!(replace(y.clone().unit("s")?).is_err());
+    let RecipeFigure::Matrix(restored) = replace(y.unit("g")?)? else {
+        panic!("matrix")
+    };
+    assert_eq!(restored.get_matrix_unit_declaration("y")?, Some("g"));
+    Ok(())
+}
+
+#[test]
 fn positional_variable_requirements_survive_reordered_selection_and_renamed_headers() -> Result<()>
 {
     let recipe = read(
@@ -455,5 +473,127 @@ fn rebinding_a_wavelength_column_keeps_the_relation_on_its_display_axis() -> Res
     assert_eq!(y(restored)?.get_unit(), microns.get_unit());
     assert!(replace(&N::new("frequency", [5e14, 6e14]).unit("Hz")?).is_err());
     assert!(replace(&N::new("untyped", [500., 600.])).is_err());
+    Ok(())
+}
+
+#[test]
+fn waterfall_rebinds_contributions_in_difference_units_and_preserves_the_base() -> Result<()> {
+    use lichtung_plot::{stats::WaterfallField, CategoryValues};
+    let labels = CategoryValues::new("stage", ["one", "two"])?;
+    let values = N::new("change", [5., -10.]).unit("Δ°C")?;
+    let chart = Plot::waterfall(labels.clone(), values.clone(), 68.)
+        .x_unit("°F")?
+        .x_target_unit("°C")?;
+    let recipe = round_trip(&chart.get_recipe()?)?;
+    let input = role(&recipe, "plot.input.deltas.deltas");
+    assert_eq!(input.source_unit(), Some(&Unit::parse("Δ°F")?));
+    assert_eq!(input.observed_unit(), values.get_unit());
+    assert_eq!(
+        input.target_unit().unwrap().fixed_unit(),
+        Some(&Unit::parse("Δ°C")?)
+    );
+    let build = |changes: &N| {
+        let bindings = Bindings::new()
+            .bind("labels", &labels)?
+            .bind("deltas", changes)?;
+        recipe.build_with(&bindings)
+    };
+    for changes in [values, N::new("change", [9., -18.])] {
+        let RecipeFigure::Waterfall(rebuilt) = build(&changes)? else {
+            panic!("waterfall")
+        };
+        let result = rebuilt.stat_result()?;
+        let DataPayload::Numeric(end) = result.values(WaterfallField::End).unwrap() else {
+            panic!("numeric endpoints")
+        };
+        assert_eq!(end.iter().collect::<Vec<_>>(), [Some(25.), Some(15.)]);
+    }
+    assert!(build(&N::new("change", [9., -18.]).unit("°F")?).is_err());
+    Ok(())
+}
+
+#[test]
+fn logarithmic_coordinates_keep_their_reference_and_distinct_interval_measures() -> Result<()> {
+    use lichtung_plot::units::{LogKind, Quantity};
+    let level = Unit::log_level("dB", Quantity::new(2., "mW")?, LogKind::Power)?;
+    let interval = level.difference()?;
+    assert!(interval.same_representation(&Unit::parse("dBm")?.difference()?));
+    assert!(!interval.is_compatible(&Unit::parse("dBV")?.difference()?));
+    assert!(!interval.is_compatible(&Unit::parse("1")?));
+    assert!(interval
+        .pow(-1)?
+        .same_representation(&Unit::parse("1/delta_dB[power]")?));
+    assert!(level.pow(-1).is_err());
+    let x = N::new("t", [1., 2.]);
+    let y = N::new("signal", [2., 4.]).unit("mW")?;
+    let plot = Plot::line(x.clone(), y.clone()).y_target_unit(&level)?;
+    let recipe = round_trip(&plot.get_recipe()?)?;
+    let RecipeFigure::Line(restored) = recipe.build_with([("x", x), ("y", y)])? else {
+        panic!("line")
+    };
+    assert_eq!(
+        restored.get_y_target_unit().unwrap().fixed_unit(),
+        Some(&level)
+    );
+    Ok(())
+}
+
+#[test]
+fn replacement_preserves_the_estimator_coordinate_and_original_columns() -> Result<()> {
+    use lichtung_plot::{
+        plots::{BarInput, HistogramInput},
+        stats::{BinField, HistogramBins, SummaryField},
+        CategoryValues,
+    };
+
+    let length = N::new("length", [0., 4., 10., 20.]).unit("mm")?;
+    let histogram = Plot::histogram(HistogramInput::samples(length.clone()))
+        .bins(HistogramBins::Width(10.))
+        .x_target_unit("cm")?;
+    let mut recipe = round_trip(&histogram.get_recipe()?)?;
+    for unit in ["cm", "m"] {
+        let column = length.converted(unit)?;
+        let RecipeFigure::Histogram(rebuilt) = recipe.build_with([("values", &column)])? else {
+            panic!("histogram")
+        };
+        assert_eq!(rebuilt.data(DataRole::Samples)?.numeric()?, column);
+        let result = rebuilt.stat_result()?;
+        let DataPayload::Numeric(widths) = result.bins().values(BinField::Width)? else {
+            panic!("numeric bin widths")
+        };
+        assert_eq!(widths.iter().collect::<Vec<_>>(), [Some(1.), Some(1.)]);
+        assert_eq!(widths.get_unit(), Some(&Unit::parse("cm")?));
+        recipe = rebuilt.clear_x_unit()?.get_recipe()?;
+    }
+
+    let bare = N::new("reading", [0., 4., 10., 20.]);
+    let declared = Plot::histogram(HistogramInput::samples(bare.clone())).x_unit("mm")?;
+    let RecipeFigure::Histogram(rebuilt) =
+        declared.get_recipe()?.build_with([("values", &bare)])?
+    else {
+        panic!("histogram")
+    };
+    let redefined = rebuilt.clear_x_unit()?.x_unit("s")?;
+    let replay = round_trip(&redefined.get_recipe()?)?.build_with([("values", &bare)])?;
+    assert!(
+        matches!(replay, RecipeFigure::Histogram(p) if p.get_x_unit_declaration() == Some("s"))
+    );
+
+    // Averaging levels and averaging powers estimate different quantities.
+    let group = CategoryValues::new("group", ["a", "a"])?;
+    let levels = N::new("power", [0., 20.]).unit("dBm")?;
+    let power = levels.converted("mW")?;
+    let bar = Plot::bar(group.clone(), BarInput::samples(levels)).y_target_unit("mW")?;
+    let bindings = Bindings::new()
+        .bind("category", &group)?
+        .bind("value", &power)?;
+    let RecipeFigure::Bar(rebuilt) = bar.get_recipe()?.build_with(&bindings)? else {
+        panic!("sample bar")
+    };
+    let result = rebuilt.stat_result()?;
+    let DataPayload::Numeric(values) = result.values(SummaryField::Estimate)? else {
+        panic!("numeric estimate")
+    };
+    assert_eq!(values.get(0), Some(Some(10.)));
     Ok(())
 }

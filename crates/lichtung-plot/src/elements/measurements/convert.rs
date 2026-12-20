@@ -184,6 +184,8 @@ impl Plan<'_> {
         let at = self.mapping(tf, &refs.start, false)?;
         let end = || self.mapping(tf, &refs.end, false);
         match &mut guide.geometry {
+            // Lengths are differences evaluated at the final projected anchor.
+            G::ScaleBar { .. } => {}
             G::Horizontal { y } => *y = map(at[1].as_ref(), *y)?,
             G::Vertical { x } => *x = map(at[0].as_ref(), *x)?,
             G::XBand { lower, upper } | G::YBand { lower, upper } => {

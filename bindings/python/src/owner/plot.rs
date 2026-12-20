@@ -411,6 +411,20 @@ macro_rules! prepare_owner_input {
     };
 }
 
+macro_rules! matrix_measurement {
+    ($owner:expr, $variable:expr, $getter:ident, $convert:expr) => {{
+        let key = values::data::capture_key($variable)?;
+        let native = native_snapshot($owner.native.as_ref())?;
+        match native.as_ref() {
+            NativePlot::Matrix(config) => config.native.$getter(key),
+            NativePlot::MappedMatrix(config) => config.native.$getter(key),
+            _ => return Err(PyTypeError::new_err("expected a Matrix plot")),
+        }
+        .map_err(crate::native_error)?
+        .map($convert)
+    }};
+}
+
 // Compile-time method plumbing only. Signatures and exact Args fields remain
 // explicit; there is no runtime keyword bag, role inference or builder protocol.
 macro_rules! owner_api {
@@ -1489,25 +1503,25 @@ owner_api! {
             grid: &Bound<'_, PyAny>, x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>,
             fill: &Bound<'_, PyAny>, unset: &Bound<'_, PyAny>,
         ) => Heatmap, HeatmapArgs { grid, x, y, fill, unset };
-        #[pyo3(signature = (data=None, *, category, samples, estimate, lower, upper,
+        #[pyo3(signature = (data=None, *, category, samples, estimate, lower, upper, interval,
             error_bar, series=None, unset))]
         #[allow(clippy::too_many_arguments, reason = "complete sample/estimate Bar alternatives")]
         fn bar(
             category: &Bound<'_, PyAny>, samples: &Bound<'_, PyAny>,
             estimate: &Bound<'_, PyAny>, lower: &Bound<'_, PyAny>,
-            upper: &Bound<'_, PyAny>, error_bar: &Bound<'_, PyAny>,
+            upper: &Bound<'_, PyAny>, interval: &Bound<'_, PyAny>, error_bar: &Bound<'_, PyAny>,
             series: Option<&Bound<'_, PyAny>>, unset: &Bound<'_, PyAny>,
-        ) => Bar, BarArgs { category, samples, estimate, lower, upper, error_bar, series, unset };
-        #[pyo3(signature = (data=None, *, category, samples, estimate, lower, upper,
+        ) => Bar, BarArgs { category, samples, estimate, lower, upper, interval, error_bar, series, unset };
+        #[pyo3(signature = (data=None, *, category, samples, estimate, lower, upper, interval,
             error_bar, series=None, unset))]
         #[allow(clippy::too_many_arguments, reason = "complete sample/estimate HorizontalBar alternatives")]
         fn horizontal_bar(
             category: &Bound<'_, PyAny>, samples: &Bound<'_, PyAny>,
             estimate: &Bound<'_, PyAny>, lower: &Bound<'_, PyAny>,
-            upper: &Bound<'_, PyAny>, error_bar: &Bound<'_, PyAny>,
+            upper: &Bound<'_, PyAny>, interval: &Bound<'_, PyAny>, error_bar: &Bound<'_, PyAny>,
             series: Option<&Bound<'_, PyAny>>, unset: &Bound<'_, PyAny>,
         ) => HorizontalBar, HorizontalBarArgs {
-            category, samples, estimate, lower, upper, error_bar, series, unset
+            category, samples, estimate, lower, upper, interval, error_bar, series, unset
         };
         #[pyo3(signature = (data=None, *, category, value, series))]
         fn stacked_bar(
@@ -2659,6 +2673,8 @@ owner_api! {
         clear_minor_format=false,
         title=None,
         visible=None,
+        unit=None, target_unit=None, equivalency=None,
+        clear_units=(false, false),
         result_unit=None,
         clear_result_unit=false,
     ))]
@@ -2685,7 +2701,11 @@ owner_api! {
         clear_minor_format: bool,
         title: Option<&Bound<'_, PyAny>>,
         visible: Option<bool>,
-        result_unit: Option<String>,
+        unit: Option<&Bound<'_, PyAny>>,
+        target_unit: Option<&Bound<'_, PyAny>>,
+        equivalency: Option<&crate::values::units::PyEquivalency>,
+        clear_units: (bool, bool),
+        result_unit: Option<&Bound<'_, PyAny>>,
         clear_result_unit: bool,
     ) -> PyResult<()> {
         // Target iteration and numeric conversions may edit this same plot.
@@ -2729,6 +2749,7 @@ owner_api! {
             clear_minor_format,
             title,
             visible,
+            unit, target_unit, equivalency, clear_units,
             result_unit,
             clear_result_unit,
         )?;
@@ -3556,6 +3577,29 @@ owner_api! {
         })
     }
 
+    fn height(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] height: u32,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            map_capability!(All, native, plot => plot.height(height))
+        })
+    }
+
+    fn clear_size(
+        slf: &Bound<'_, Self>,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            map_capability!(All, native, plot => plot.clear_size())
+        })
+    }
+
+    fn get_size(&self, py: Python<'_>) -> PyResult<Option<Py<pyo3::types::PyDict>>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let request = all_families!(call_configs, native.as_ref(), config => config.native.get_size());
+        super::policy::size_request(py, request)
+    }
+
     fn max_width(
         slf: &Bound<'_, Self>,
         #[pyo3(from_py_with = crate::input::numeric_argument)] maximum: u32,
@@ -3839,6 +3883,48 @@ owner_api! {
             prepare_capability!(Histogram, native, config =>
                 input::composite_precomputed_kde(config, roots, Some(data), x, y))
         })
+    }
+
+    fn matrix_unit(
+        slf: &Bound<'_, Self>, variable: &Bound<'_, PyAny>, unit: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let key = values::data::capture_key(variable)?;
+        let unit = unit.map(extract_unit).transpose()?;
+        Self::update(slf, |native| {
+            try_map_kinds!(native, [Matrix, MappedMatrix], plot => match unit {
+                Some(unit) => plot.matrix_unit(key, unit),
+                None => plot.clear_matrix_unit(key),
+            })
+        })
+    }
+
+    #[pyo3(signature = (variable, unit, *, equivalency=None))]
+    fn matrix_target_unit(
+        slf: &Bound<'_, Self>, variable: &Bound<'_, PyAny>, unit: Option<&Bound<'_, PyAny>>,
+        equivalency: Option<&PyEquivalency>,
+    ) -> PyResult<()> {
+        let key = values::data::capture_key(variable)?;
+        let target = unit.map(extract_target).transpose()?;
+        Self::update(slf, |native| {
+            try_map_kinds!(native, [Matrix, MappedMatrix], plot => match (target, equivalency) {
+                (Some(core::units::UnitTarget::Fixed(unit)), Some(eq)) => plot.matrix_target_unit_with(key, unit, eq.0),
+                (_, Some(_)) => return Err(PyValueError::new_err("equivalency requires a fixed target unit")),
+                (Some(unit), None) => plot.matrix_target_unit(key, unit),
+                (None, None) => plot.clear_matrix_target_unit(key),
+            })
+        })
+    }
+
+    fn get_matrix_unit(&self, variable: &Bound<'_, PyAny>) -> PyResult<Option<PyUnit>> {
+        Ok(matrix_measurement!(self, variable, get_matrix_unit, Into::into))
+    }
+
+    fn get_matrix_target_unit(&self, variable: &Bound<'_, PyAny>) -> PyResult<Option<PyUnitTarget>> {
+        Ok(matrix_measurement!(self, variable, get_matrix_target_unit, Into::into))
+    }
+
+    fn get_matrix_equivalency(&self, variable: &Bound<'_, PyAny>) -> PyResult<Option<PyEquivalency>> {
+        Ok(matrix_measurement!(self, variable, get_matrix_equivalency, PyEquivalency))
     }
 
     fn x_unit(slf: &Bound<'_, Self>, unit: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
@@ -4369,33 +4455,19 @@ owner_api! {
         py: Python<'_>,
         axis: &Bound<'_, PyAny>,
         panel: Option<&crate::values::data::access::PyPanelPath>,
-    ) -> PyResult<Option<crate::values::numeric::coords::PySecondaryAxis>> {
+    ) -> PyResult<crate::values::numeric::coords::PySecondaryAxis> {
         let axis_ref = crate::values::numeric::coords::extract_axis_ref(axis)?;
         let native = native_snapshot(self.native.as_ref())?;
-        let found = if let Some(p) = panel {
-            let exists = all_families!(call_configs, native.as_ref(), config =>
-                config.native.get_secondary_axis(&axis_ref).is_some());
-            if exists {
-                Some(
-                    all_families!(call_configs, native.as_ref(), config =>
-                        config.native.get_secondary_axis_in(&p.native, &axis_ref))
-                    .map_err(crate::native_error)?,
-                )
-            } else {
-                None
-            }
+        let sec = if let Some(p) = panel {
+            all_families!(call_configs, native.as_ref(), config =>
+                config.native.get_secondary_axis_in(&p.native, &axis_ref))
         } else {
             all_families!(call_configs, native.as_ref(), config =>
                 config.native.get_secondary_axis(&axis_ref).cloned())
-        };
-        found
-            .map(|sec| {
-                Ok(crate::values::numeric::coords::PySecondaryAxis::from_parts(
-                    sec,
-                    callbacks::clone_roots(py, self.roots.for_slot(&CallbackSlot::AppendProjection))?,
-                ))
-            })
-            .transpose()
+        }.map_err(crate::native_error)?;
+        Ok(crate::values::numeric::coords::PySecondaryAxis::from_parts(
+            sec, callbacks::clone_roots(py, self.roots.for_slot(&CallbackSlot::AppendProjection))?,
+        ))
     }
 
     fn coordinates(
@@ -4693,6 +4765,95 @@ owner_api! {
         })
     }
 
+    #[pyo3(signature = (reference, unit, *, equivalency=None))]
+    fn scale_target_unit(
+        slf: &Bound<'_, Self>,
+        reference: &crate::values::numeric::coords::PyScaleRef,
+        unit: Option<&Bound<'_, PyAny>>,
+        equivalency: Option<&PyEquivalency>,
+    ) -> PyResult<()> {
+        let target = unit.map(extract_target).transpose()?;
+        if equivalency.is_some()
+            && target
+                .as_ref()
+                .and_then(core::units::UnitTarget::fixed_unit)
+                .is_none()
+        {
+            return Err(PyValueError::new_err(
+                "equivalency requires a fixed scale target",
+            ));
+        }
+        let key = &reference.native;
+        Self::update(slf, |native| {
+            Ok(all_families!(map_configs, native, config => {
+                let mut config = config;
+                config.native = match (target, equivalency) {
+                    (Some(core::units::UnitTarget::Fixed(unit)), Some(eq)) => {
+                        config.native.scale_target_unit_with(key, unit, eq.0)
+                    }
+                    (Some(target), _) => config.native.scale_target_unit(key, target),
+                    (None, _) => config.native.clear_scale_target_unit(key),
+                }.map_err(crate::native_error)?;
+                config
+            }))
+        })
+    }
+
+    fn get_scale_unit(
+        &self,
+        reference: &crate::values::numeric::coords::PyScaleRef,
+    ) -> PyResult<Option<PyUnit>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let value = all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_scale_unit(&reference.native))
+            .map_err(crate::native_error)?;
+        Ok(value.map(PyUnit::from))
+    }
+
+    fn get_scale_target_unit(
+        &self,
+        reference: &crate::values::numeric::coords::PyScaleRef,
+    ) -> PyResult<Option<PyUnitTarget>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let value = all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_scale_target_unit(&reference.native))
+            .map_err(crate::native_error)?;
+        Ok(value.map(PyUnitTarget::from))
+    }
+
+    fn get_scale_equivalency(
+        &self,
+        reference: &crate::values::numeric::coords::PyScaleRef,
+    ) -> PyResult<Option<PyEquivalency>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let value = all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_scale_equivalency(&reference.native))
+            .map_err(crate::native_error)?;
+        Ok(value.map(PyEquivalency))
+    }
+
+    fn get_scale_physical_domain(
+        &self,
+        reference: &crate::values::numeric::coords::PyScaleRef,
+    ) -> PyResult<Option<((f64, f64), Option<PyUnit>)>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let value = all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_scale_physical_domain(&reference.native))
+            .map_err(crate::native_error)?;
+        Ok(value.map(|(domain, unit)| (domain, unit.map(PyUnit::from))))
+    }
+
+    fn get_effective_scale_unit(
+        &self,
+        reference: &crate::values::numeric::coords::PyScaleRef,
+    ) -> PyResult<Option<PyUnit>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let value = all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_effective_scale_unit(&reference.native))
+            .map_err(crate::native_error)?;
+        Ok(value.map(PyUnit))
+    }
+
     fn get_scale(
         &self,
         reference: &crate::values::numeric::coords::PyScaleRef,
@@ -4811,10 +4972,15 @@ owner_api! {
         colors: Option<Vec<PyRef<'_, PyColor>>>,
         components: Option<&Bound<'_, PyAny>>,
         scale: Option<PyRef<'_, crate::values::color_scales::PyComponentColorScale>>,
-        unit: Option<String>,
-        units: Option<Vec<Option<String>>>,
+        unit: Option<&Bound<'_,PyAny>>,
+        units: Option<Vec<Option<Bound<'_,PyAny>>>>,
         name: &str,
     ) -> PyResult<()> {
+        if unit.is_some() && numeric.is_none() || units.is_some() && components.is_none() {
+            return Err(PyTypeError::new_err("unit requires numeric=; units requires components="));
+        }
+        let unit=unit.map(extract_unit).transpose()?;
+        let units=crate::values::units::component_units(units)?;
         let count = usize::from(fixed.is_some())
             + usize::from(numeric.is_some())
             + usize::from(categories.is_some())
@@ -5764,7 +5930,7 @@ owner_api! {
             let entries = input::entries(positions, "table column positions")?;
             let positions = entries
                 .iter()
-                .map(|value| values::data::capture_axis_value(value))
+                .map(values::data::capture_axis_bound)
                 .collect::<PyResult<Vec<_>>>()?;
             match native {
                 NativePlot::Table(mut config) => {
@@ -5820,6 +5986,39 @@ owner_api! {
             ],
         )?;
         Ok(Some(result.into_any().unbind()))
+    }
+
+    fn column_position_reference(slf: &Bound<'_, Self>, unit: &Bound<'_, PyAny>) -> PyResult<()> {
+        let unit = extract_unit(unit)?;
+        Self::update(slf, move |native| match native {
+            NativePlot::Table(mut config) => {
+                config.native = config
+                    .native
+                    .column_position_reference(unit)
+                    .map_err(crate::native_error)?;
+                Ok(NativePlot::Table(config))
+            }
+            _ => Err(PyTypeError::new_err(
+                "this exact plot family does not support table operations",
+            )),
+        })
+    }
+
+    fn get_column_position_references<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        match native.as_ref() {
+            NativePlot::Table(config) => config
+                .native
+                .get_column_position_references()
+                .map(|units| PyTuple::new(py, units.iter().map(PyUnit::from)))
+                .transpose(),
+            _ => Err(PyTypeError::new_err(
+                "this exact plot family does not support table operations",
+            )),
+        }
     }
 
     fn column_position_unit(slf: &Bound<'_, Self>, unit: &str) -> PyResult<()> {

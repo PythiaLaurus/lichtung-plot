@@ -49,6 +49,7 @@ pub(super) fn parse(
             crate::operation::check()?;
             form.combine(&term.atom.form, term.power)?;
         }
+        form.scale.cancel_factors()?;
         form
     };
     Ok((terms, form))

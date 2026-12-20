@@ -1,5 +1,6 @@
 //! Scientific values of an actual Gaussian density curve.
 
+use crate::plots::distribution_units::measured;
 use std::sync::Arc;
 
 use crate::{
@@ -21,6 +22,9 @@ pub struct DensityResult(Arc<DensityData>);
 struct DensityData {
     fields: StatResult,
     bandwidth: Option<f64>,
+    bandwidth_unit: Option<crate::units::Unit>,
+    bandwidth_reference: Option<crate::units::Unit>,
+    nonlinear: bool,
     denominator: Option<ExactInteger>,
     support: (f64, f64),
     display: Option<DensityDisplayData>,
@@ -43,6 +47,20 @@ impl DensityResult {
     /// Bandwidth used to evaluate the curve, absent for supplied values.
     pub fn bandwidth(&self) -> Option<f64> {
         self.0.bandwidth
+    }
+    /// Physical difference unit of the bandwidth used by the estimator.
+    /// Nonlinear display conversions retain the original kernel unit.
+    pub fn bandwidth_unit(&self) -> Option<&crate::units::Unit> {
+        self.0.bandwidth_unit.as_ref()
+    }
+    /// Coordinate reference for the kernel width. For a nonlinear projection
+    /// this is the original source, including any logarithmic reference.
+    pub fn bandwidth_reference(&self) -> Option<&crate::units::Unit> {
+        self.0.bandwidth_reference.as_ref()
+    }
+    /// Common kernel width in displayed coordinates, if one exists.
+    pub fn display_bandwidth(&self) -> Option<f64> {
+        self.bandwidth().filter(|_| !self.0.nonlinear)
     }
     /// Actual normalizing observation count, when known.
     pub fn denominator(&self) -> Option<&ExactInteger> {
@@ -105,8 +123,14 @@ impl DensityResult {
     ) -> Result<Self> {
         let keys = crate::data::group_key::CollectiveKeys::new(chart, identity)?;
         let group = keys.key();
-        let x = numeric_column(values.name, values.grid.iter().copied())?;
-        let density = numeric_column("density", values.densities.iter().copied())?;
+        let x = measured(
+            numeric_column(values.name, values.grid.iter().copied())?,
+            values.measure.map(|m| m.position.target()),
+        )?;
+        let density = measured(
+            numeric_column("density", values.densities.iter().copied())?,
+            values.measure.map(|m| m.height.target()),
+        )?;
         let mut columns = vec![
             (DensityField::X.into(), DataPayload::Numeric(x)),
             (DensityField::Density.into(), DataPayload::Numeric(density)),
@@ -130,10 +154,14 @@ impl DensityResult {
             (0..values.grid.len()).map(|_| Ok(Some(members.clone()))),
         )?;
         let fields = StatResult::single_domain(owner, group.as_ref(), columns, relations)?;
+        let values_measure = values.measure;
         let display = values
             .display
             .map(|display| {
-                let values = numeric_column("display_density", display.values.iter().copied())?;
+                let mut values = numeric_column("display_density", display.values.iter().copied())?;
+                if let Some(unit) = values_measure.map(|m| m.height.target()) {
+                    values = values.unit(unit)?;
+                }
                 let domain =
                     fields.domains()[0]
                         .clone()
@@ -154,6 +182,16 @@ impl DensityResult {
             fields,
             display,
             bandwidth: Some(values.bandwidth),
+            bandwidth_unit: values.measure.map(|m| m.bandwidth.target().clone()),
+            bandwidth_reference: values.measure.map(|m| {
+                if m.position.is_affine() {
+                    m.position.target()
+                } else {
+                    m.position.source()
+                }
+                .clone()
+            }),
+            nonlinear: values.measure.is_some_and(|m| !m.position.is_affine()),
             denominator: Some(values.denominator.into()),
             support: (
                 *values.grid.first().expect("actual evaluated nodes"),
@@ -202,6 +240,7 @@ impl DensityResult {
 
 #[derive(Clone, Copy)]
 pub(crate) struct DensityValues<'a> {
+    pub(crate) measure: Option<&'a crate::plots::distribution_units::Measure>,
     pub(crate) name: &'a str,
     pub(crate) grid: &'a [f64],
     pub(crate) densities: &'a [f64],
@@ -232,6 +271,7 @@ impl super::PreparedDensity {
             let members = SourceMembers::from_slots(&[&samples], capture.slots.iter().copied())?;
             DensityResult::from_curve(
                 DensityValues {
+                    measure: self.measure.as_deref(),
                     name,
                     grid: &curve.grid,
                     densities: &curve.densities,
@@ -300,18 +340,24 @@ impl crate::Plot<crate::kind::Density> {
         group: Option<&GroupKey>,
         options: &crate::operation::OperationOptions,
     ) -> Result<DensityResult> {
-        let chart = self.description();
-        crate::orchestrator::science::with_scope(chart, panel, options, |data, layer| {
-            let parent = (!data.is_full_plot())
-                .then(|| crate::data::observed_source_collectives(chart, "density facet channels"))
-                .transpose()?;
-            let prepared = super::PreparedDensity::new_selected(
-                chart,
-                data,
-                parent.as_ref().map(|parent| parent.identities.as_slice()),
-                group,
-            )?;
-            DensityResult::select(prepared.scientific_results(chart, layer)?, group)
-        })
+        crate::orchestrator::science::with_scope(
+            self.description(),
+            panel,
+            options,
+            |chart, data, layer| {
+                let parent = (!data.is_full_plot())
+                    .then(|| {
+                        crate::data::observed_source_collectives(chart, "density facet channels")
+                    })
+                    .transpose()?;
+                let prepared = super::PreparedDensity::new_selected(
+                    chart,
+                    data,
+                    parent.as_ref().map(|parent| parent.identities.as_slice()),
+                    group,
+                )?;
+                DensityResult::select(prepared.scientific_results(chart, layer)?, group)
+            },
+        )
     }
 }

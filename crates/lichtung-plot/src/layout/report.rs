@@ -752,35 +752,22 @@ impl LayoutNode {
         }
         let marks = plot.result.marks.as_ref().expect("accepted plot has marks");
         match &marks.payload {
-            MarkPayload::Matrix(payload) => {
-                let variables = source
-                    .matrix_variables()
-                    .expect("accepted matrix variables");
-                let regions = payload.layout_regions();
-                for ([column, row], allocation, area) in regions {
-                    crate::layout::fit::reserve_growth(
-                        &mut node.children,
-                        1,
-                        "Matrix layout region",
-                    )?;
-                    let x = &variables.variables()[column].key;
-                    let y = &variables.variables()[row].key;
-                    node.children.push(Self::region(
-                        owner.clone().matrix(x.clone(), y.clone()),
-                        allocation,
-                        area,
-                        root_height,
-                    )?);
-                }
-            }
+            MarkPayload::Matrix(payload) => node.matrix_regions(payload, source, root_height)?,
             MarkPayload::Marginal(payload) => {
                 for (region, area) in payload.layout_regions() {
-                    node.children.push(Self::region(
-                        owner.clone().marginal(region),
-                        area,
-                        area,
-                        root_height,
-                    )?);
+                    let mut strip =
+                        Self::region(owner.clone().marginal(region), area, area, root_height)?;
+                    // The second strip coordinate is a normalized amplitude.
+                    if let Some(axes) = &node.measurements {
+                        let mut axes = axes.clone();
+                        match region {
+                            super::MarginalRegion::Top => axes[1] = None,
+                            super::MarginalRegion::Right => axes[0] = None,
+                            super::MarginalRegion::Joint => {}
+                        }
+                        strip.measurements = Some(axes);
+                    }
+                    node.children.push(strip);
                 }
             }
             _ => node.children.push(Self::plot_area(
@@ -807,6 +794,41 @@ impl LayoutNode {
             node.children.push(child);
         }
         Ok(node)
+    }
+
+    fn matrix_regions(
+        &mut self,
+        payload: &crate::plots::matrix::MatrixPayload,
+        source: &crate::builder::PlotDescription,
+        root_height: f64,
+    ) -> Result<()> {
+        let variables = source
+            .matrix_variables()
+            .expect("accepted matrix variables");
+        let regions = payload.layout_regions();
+        for ([column, row], allocation, area, density_unit) in regions {
+            crate::layout::fit::reserve_growth(&mut self.children, 1, "Matrix layout region")?;
+            let x = &variables.variables()[column].key;
+            let y = &variables.variables()[row].key;
+            let mut cell = Self::region(
+                self.owner.clone().matrix(x.clone(), y.clone()),
+                allocation,
+                area,
+                root_height,
+            )?;
+            let [horizontal, mut vertical] =
+                [column, row].map(|i| source.matrix_display(&variables.variables()[i]).cloned());
+            if column == row && source.matrix_density(column) {
+                vertical = density_unit.cloned();
+            }
+            if horizontal.is_some() || vertical.is_some() {
+                cell.measurements = Some(Box::new(
+                    [horizontal, vertical].map(|u| u.map(|u| (u, None))),
+                ));
+            }
+            self.children.push(cell);
+        }
+        Ok(())
     }
 
     fn region(

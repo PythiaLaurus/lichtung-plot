@@ -1733,6 +1733,8 @@ pub(crate) struct SharedPayload {
         std::collections::HashMap<crate::data::DomainSlot, crate::data::InstanceId>,
     pub(crate) alpha: crate::alpha::AlphaInputs,
     pub(super) alpha_label_formats: [Option<Arc<NumericFormat>>; 3],
+    pub(super) matrix_units:
+        std::collections::HashMap<crate::data::RawKey, super::matrix_units::MatrixUnits>,
     pub(super) matrix_tick_formats:
         std::collections::HashMap<crate::data::RawKey, Arc<NumericFormat>>,
     /// A plot-level override takes precedence over inherited panel IDs.
@@ -1812,6 +1814,8 @@ pub(crate) struct SharedPayload {
     pub(crate) scale_color_formats:
         std::collections::HashMap<crate::scales::ScaleRef, Arc<NumericFormat>>,
     pub(crate) scale_groups: Vec<crate::scales::ScaleGroup>,
+    pub(crate) facet_scale_views: Vec<(crate::layout::PanelPath, PlotDescription)>,
+    pub(crate) scale_targets: Vec<(crate::scales::ScaleRef, super::scale_units::ScaleTarget)>,
     pub(crate) shared_channel_domains:
         std::collections::HashMap<crate::scales::resolve::SharedScaleKey, (f64, f64)>,
     pub(super) facet: Option<FacetSpec>,
@@ -1840,6 +1844,10 @@ pub(crate) struct SharedPayload {
     pub(crate) point_shape_override: Option<crate::style::PointShape>,
     pub(crate) point_outline_stroke: crate::style::StyleOverride<crate::style::Stroke>,
     pub(crate) primary_path_effects: Vec<crate::style::PathEffect>,
+    /// Operation-local copies keyed by original facet, before presentation labels.
+    pub(crate) measured_facets:
+        std::collections::HashMap<crate::layout::FacetCell, PlotDescription>,
+    pub(crate) measurement_rows: [Option<Arc<[usize]>>; 2],
     pub(crate) local_axis_overrides: Vec<(
         crate::elements::ViewTarget,
         crate::coordinates::AxisRef,
@@ -1864,6 +1872,7 @@ impl SharedPayload {
         self.domain_revisions.clone_from(&src.domain_revisions);
         self.source_rows.clone_from(&src.source_rows);
         self.panel_rows.clone_from(&src.panel_rows);
+        self.matrix_units.clone_from(&src.matrix_units);
         self.matrix_regions.clone_from(&src.matrix_regions);
         self.strips.clone_from(&src.strips);
     }
@@ -1988,6 +1997,12 @@ impl PlotDescription {
         dst.point_size_legend = src.point_size_legend;
         dst.point_size_label.clone_from(&src.point_size_label);
         dst.point_color.clone_from(&src.point_color);
+        dst.scale_targets.extend(
+            src.scale_targets
+                .iter()
+                .filter(|(r, _)| matches!(r.slot(), crate::elements::LayerSlot::Primary))
+                .cloned(),
+        );
         dst.line_width.clone_from(&src.line_width);
         dst.line_width_legend = src.line_width_legend;
         dst.line_width_label.clone_from(&src.line_width_label);
@@ -2145,6 +2160,7 @@ impl PlotDescription {
                 domain_revisions: std::collections::HashMap::new(),
                 alpha: crate::alpha::AlphaInputs::default(),
                 alpha_label_formats: [None, None, None],
+                matrix_units: std::collections::HashMap::new(),
                 matrix_tick_formats: std::collections::HashMap::new(),
                 source_rows: None,
                 panel_rows: None,
@@ -2218,6 +2234,8 @@ impl PlotDescription {
                 line_width_label_format: None,
                 scale_color_formats: std::collections::HashMap::new(),
                 scale_groups: Vec::new(),
+                facet_scale_views: Vec::new(),
+                scale_targets: Vec::new(),
                 shared_channel_domains: std::collections::HashMap::new(),
                 facet: None,
                 interaction_styles: None,
@@ -2246,6 +2264,8 @@ impl PlotDescription {
                 point_shape_override: None,
                 point_outline_stroke: crate::style::StyleOverride::Inherited,
                 primary_path_effects: Vec::new(),
+                measured_facets: std::collections::HashMap::new(),
+                measurement_rows: Default::default(),
                 local_axis_overrides: Vec::new(),
             }),
         }
@@ -2562,7 +2582,13 @@ impl PlotDescription {
         }
         // Rebinding can still reject a filtered or invalid dependency after
         // slot allocation. Publish axes, order, edits and births together.
-        let mut staged = transfer.as_ref().map(|_| self.clone());
+        let mut staged = (transfer.is_some()
+            || !self.secondary_axes_spec().is_empty()
+            || self.source_unit(0).is_some()
+            || self.source_unit(1).is_some()
+            || new_horiz_sec.is_some()
+            || new_vert_sec.is_some())
+        .then(|| self.clone());
         let destination = staged.as_mut().unwrap_or(self);
         let payload = destination.payload_mut();
         if let Some(created) = new_horiz_sec {
@@ -2594,8 +2620,14 @@ impl PlotDescription {
             slots.push(slot);
         }
         destination.capture_new_sources();
-        if let (Some(t), Some(mut staged)) = (transfer, staged) {
-            t.finish(&mut staged)?;
+        destination.capture_scale_bars()?;
+        if let Some(mut staged) = staged {
+            if let Some(t) = transfer {
+                t.finish(&mut staged)?;
+            }
+            for side in 0..2 {
+                staged.capture_secondary_references(side)?;
+            }
             *self = staged;
         }
         Ok(slots)
@@ -2669,6 +2701,7 @@ impl PlotDescription {
         payload.install_snapshot_edits(&mut content)?;
         payload.install_added_entry(AddedLayerEntry { slot, content });
         self.capture_new_sources();
+        self.capture_scale_bars()?;
         Ok(slot)
     }
 
@@ -2676,7 +2709,14 @@ impl PlotDescription {
         self.push_annotation_layer(annotation.into_layer());
     }
 
-    pub(crate) fn push_guide(&mut self, guide: GuideSpec) {
+    pub(crate) fn push_guide(&mut self, mut guide: GuideSpec) {
+        // The infallible guide API can receive a clone from an unbound Drawing.
+        // Leave an ambiguous reference unresolved so preflight diagnoses it.
+        if guide.is_scale_bar() && guide.get_scale_bar_unit().is_none() {
+            if let Ok(reference) = self.scale_bar_reference() {
+                guide.scale_bar_unit = reference;
+            }
+        }
         self.push_annotation_layer(crate::elements::AuthoredLayer::new(vec![
             crate::Element::guide(guide),
         ]));
@@ -2732,16 +2772,19 @@ impl PlotDescription {
 
     pub(crate) fn set_point_color(&mut self, channel: Option<crate::scales::ColorChannel>) {
         self.payload_mut().point_color = channel;
+        self.capture_color_reference();
         self.renew_role(crate::data::DataRole::PointColor);
     }
 
     pub(crate) fn set_point_size(&mut self, decl: Option<PointSizeDeclaration>) {
         self.payload_mut().point_size = decl;
+        self.capture_size_reference();
         self.renew_role(crate::data::DataRole::PointSize);
     }
 
     pub(crate) fn set_line_width(&mut self, decl: Option<LineWidthDeclaration>) {
         self.payload_mut().line_width = decl;
+        self.capture_width_reference();
         self.renew_role(crate::data::DataRole::LineWidth);
     }
 
@@ -2918,6 +2961,9 @@ impl PlotDescription {
 
     pub(crate) fn prune_facet_occurrence_overrides(&mut self) {
         let payload = self.payload_mut();
+        payload
+            .scale_targets
+            .retain(|(key, _)| key.panel().steps().is_empty());
         payload.element_overrides.retain(|key, _| {
             let Some(occ) = &key.occurrence else {
                 return true;

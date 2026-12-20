@@ -181,6 +181,10 @@ macro_rules! bar_modes {
             (category: CategoryInput => bind_category, estimate: NumericInput => bind_numeric,
                 lower: NumericInput => bind_numeric, upper: NumericInput => bind_numeric), (),
             Plot::$native(category, BarInput::estimates_with_error_bars(estimate, Bounds::new(lower, upper))));
+        records!($kind, estimates_with_intervals, estimates_with_intervals_from_data, independent_interval_input,
+            (category: CategoryInput => bind_category, estimate: NumericInput => bind_numeric,
+                lower: NumericInput => bind_numeric, upper: NumericInput => bind_numeric), (),
+            Plot::$native(category, BarInput::estimates_with_intervals(estimate, lower, upper)));
     };
 }
 bar_modes!(Bar, bar);

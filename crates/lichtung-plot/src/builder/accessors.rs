@@ -1562,23 +1562,22 @@ impl PlotDescription {
     ) -> Option<(f64, f64)> {
         let resolved = crate::scales::resolve::resolve_plot_scale(self, reference).ok()?;
         if !self.payload.scale_groups.is_empty() {
-            if let Ok(reconciled) =
-                crate::scales::resolve::reconcile_scale_groups(&self.payload.scale_groups, |sref| {
-                    crate::scales::resolve::resolve_plot_scale(self, sref).map(|r| (0, r))
-                })
+            let reconciled = crate::scales::resolve::reconcile_scale_groups(
+                &self.payload.scale_groups,
+                |sref| crate::scales::resolve::resolve_plot_scale(self, sref).map(|r| (0, r)),
+            )
+            .ok()?;
+            let root_key = (
+                crate::layout::PanelPath::root(),
+                resolved.key.0,
+                resolved.key.1,
+                resolved.key.2,
+            );
+            if let Some(dom) = reconciled
+                .numeric_domain(0, &resolved.scoped_key)
+                .or_else(|| reconciled.numeric_domain(0, &root_key))
             {
-                let root_key = (
-                    crate::layout::PanelPath::root(),
-                    resolved.key.0,
-                    resolved.key.1,
-                    resolved.key.2,
-                );
-                if let Some(dom) = reconciled
-                    .numeric_domain(0, &resolved.scoped_key)
-                    .or_else(|| reconciled.numeric_domain(0, &root_key))
-                {
-                    return Some(dom);
-                }
+                return Some(dom);
             }
         }
         self.payload
@@ -1935,8 +1934,8 @@ impl PlotDescription {
 
     pub(crate) fn prepare_axis_labels(
         &self,
-
         policy: Option<&crate::formatting::Labels>,
+        ticks_present_unit: impl Fn(usize) -> bool,
     ) -> Result<[Option<crate::Text>; 2], Error> {
         let mut labels = [None, None];
         for (side, ((target, source), authored)) in labels
@@ -1967,9 +1966,12 @@ impl PlotDescription {
                     .transpose()?
             };
             if authored.is_none() {
-                if let Some(unit) = self.payload.axes[side].effective_unit() {
+                if let Some(unit) = self.payload.axes[side]
+                    .effective_unit()
+                    .filter(|_| !ticks_present_unit(side))
+                {
                     let name = target.as_ref().map_or("", crate::Text::as_str);
-                    let symbol = unit.expression();
+                    let symbol = unit.canonical_expression();
                     *target = Some(crate::Text::from(if name.is_empty() {
                         symbol.to_owned()
                     } else {
@@ -2045,6 +2047,10 @@ impl PlotDescription {
             let source = policy
                 .unwrap_or(&self.payload.labels)
                 .resolve(values.raw_name())?;
+            let source = match values.get_unit() {
+                Some(unit) => format!("{source} ({})", unit.expression()),
+                None => source,
+            };
             self.payload.color_label.resolve_source(source)
         } else {
             Ok(crate::Text::new(String::new()))

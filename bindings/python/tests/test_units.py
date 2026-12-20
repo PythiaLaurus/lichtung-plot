@@ -279,3 +279,76 @@ def test_spectral_axis_rejects_nonpositive_wavelengths():
     plot.y_target_unit("Hz", equivalency=Equivalency.spectral())
     with pytest.raises(lp.DataError):
         plot.render()
+
+
+def test_matrix_measurements_follow_original_keys_and_frozen_curves(tmp_path):
+    from lichtung_plot.layout import PanelPath
+    from lichtung_plot.recipe import Recipe
+    from lichtung_plot.stats import DensityField
+
+    frame = pytest.importorskip("pandas").DataFrame({
+        7: [490., 500., 512., 532.], "7": [8., 9., 10., 11.],
+    })
+    wave = PanelPath.root().matrix(7, 7)
+    relation = Equivalency.spectral()
+    plot = lp.matrix(frame, variables=lp.cols[7, "7"]).matrix_unit(7, "nm").matrix_unit("7", "mW")
+    plot.column_labels(["Wavelength", "Power"])
+    native = plot.stat_result(panel=wave)
+    with pytest.raises(lp.DataError):
+        plot.matrix_target_unit(7, "THz")
+    plot.matrix_target_unit(7, UnitTarget.fixed("THz"), equivalency=relation)
+    plot.matrix_target_unit("7", "dBm")
+    assert plot.get_matrix_equivalency(7) == relation
+    assert plot.get_matrix_equivalency("7") is None
+    assert plot.get_matrix_unit_declaration(7) == "nm"
+    assert plot.get_matrix_unit("7") == Unit("mW")
+    with pytest.raises(ValueError, match="fixed"):
+        plot.matrix_target_unit(7, UnitTarget.automatic(), equivalency=relation)
+    assert plot.get_matrix_target_unit(7) == UnitTarget.fixed("THz")
+    path = tmp_path / "regional.toml"
+    plot.recipe(path)
+    restored = Recipe.read(path).build({"data": frame})
+    assert restored.get_matrix_equivalency(7) == relation
+    restored.off_diagonal(lp.scatter)
+    restored.recipe(path)
+    restored = Recipe.read(path).build({"data": frame})
+    frozen = next(r.value for r in restored.render_with_results().results if r.panel == wave)
+    restored.matrix_target_unit(7, None).matrix_unit(7, None)
+    assert restored.get_matrix_unit(7) is None and restored.get_matrix_equivalency(7) is None
+    x = list(native.fields.values(DensityField.X))
+    y = list(native.fields.values(DensityField.DENSITY))
+    transform = Unit("nm").converter_to("THz", equivalency=relation)
+    for curve in (frozen, plot.stat_result(panel=wave)):
+        grid = curve.fields.values(DensityField.X)
+        assert grid.unit == Unit("THz")
+        assert list(grid) == pytest.approx([transform.convert(v) for v in reversed(x)])
+        assert list(curve.fields.values(DensityField.DENSITY)) == pytest.approx([
+            transform.convert_density(v, d) for v, d in zip(reversed(x), reversed(y))
+        ])
+        assert curve.bandwidth == native.bandwidth
+        assert curve.bandwidth_reference == curve.bandwidth_unit == Unit("nm")
+        assert curve.display_bandwidth is None
+
+
+def test_marginal_preserves_logarithmic_source_reference_and_kernel(tmp_path):
+    from lichtung_plot.layout import MarginalRegion, PanelPath
+    from lichtung_plot.recipe import Recipe
+
+    level = Unit.log_level("dB", Quantity(2., "mW"), "power")
+    assert level.reference == Quantity(2., "mW") and level.log_kind == "power"
+    data = {"x": [0., 1., 2., 3.], "y": [8., 9., 10., 11.]}
+    plot = lp.marginal(**data).x_unit(level).y_unit("mW")
+    top = PanelPath.root().marginal(MarginalRegion.TOP)
+    right = PanelPath.root().marginal(MarginalRegion.RIGHT)
+    width = plot.stat_result(panel=top).bandwidth
+    plot.x_target_unit("mW").y_target_unit("dBm")
+    path = tmp_path / "levels.toml"
+    plot.recipe(path)
+    restored = Recipe.read(path).build(data)
+    result = restored.stat_result(panel=top)
+    assert result.bandwidth_reference == level and result.bandwidth == width
+    assert result.bandwidth_unit == level.delta()
+    assert result.display_bandwidth is None
+    curve = next(r.value for r in restored.render_with_results().results if r.panel == right)
+    assert curve.bandwidth_unit == Unit("mW")
+    assert curve.get_display_density().unit == Unit("dBm").delta().pow(-1)

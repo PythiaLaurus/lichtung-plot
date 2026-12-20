@@ -24,6 +24,25 @@ fn kind_schema(_: &mut Schema) -> Json {
         "equivalent_dose",
         "power",
         "apparent_power",
+        "action",
+        "catalytic_activity",
+        "entropy",
+        "exposure",
+        "heart_rate",
+        "linear_mass_density",
+        "luminance",
+        "magnetic_moment",
+        "magnetomotive_force",
+        "membrane_flux",
+        "molar_entropy",
+        "permeability",
+        "radiant_exposure",
+        "reduced_electric_field",
+        "sedimentation_coefficient",
+        "specific_length",
+        "strain",
+        "volume_flow_rate",
+        "wavenumber",
     ])
 }
 const DEFINITION: &[grammar::Field] = &[
@@ -44,11 +63,40 @@ const SNAPSHOT: &[grammar::Field] = &[
         grammar::array(grammar::record(ctx, DEFINITION))
     }),
 ];
+fn syntax_schema(_: &mut Schema) -> Json {
+    grammar::choices(&["scientific", "ucum"])
+}
+
+// The linear reference shares the owning declaration's registry closure.
+// A nested level, a multiplier or an arbitrary log base cannot be supplied.
+const REFERENCE: &[grammar::Field] = &[
+    grammar::custom(
+        "bits",
+        true,
+        |_| json!({"type":"string","pattern":"^[0-9a-f]{16}$"}),
+    ),
+    grammar::mandatory::<String>("expression"),
+    grammar::custom("syntax", true, syntax_schema),
+    grammar::custom("kind", false, kind_schema),
+];
+const LOGARITHM: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| {
+        grammar::choices(&[
+            "power",
+            "amplitude",
+            "ratio",
+            "frequency_ratio",
+            "rms_sound_pressure",
+            "rms_voltage",
+            "electric_field_strength",
+        ])
+    }),
+    grammar::custom("reference", false, |ctx| grammar::record(ctx, REFERENCE)),
+];
 const UNIT: &[grammar::Field] = &[
     grammar::mandatory::<String>("expression"),
-    grammar::custom("syntax", true, |_| {
-        grammar::choices(&["scientific", "ucum"])
-    }),
+    grammar::custom("syntax", true, syntax_schema),
+    grammar::custom("logarithm", false, |ctx| grammar::record(ctx, LOGARITHM)),
     grammar::custom("kind", false, kind_schema),
     grammar::custom("scope", true, |ctx| grammar::record(ctx, SNAPSHOT)),
 ];
@@ -81,6 +129,24 @@ fn definition(item: &Item) -> Result<Json> {
     }))
 }
 
+fn reference(item: &Item) -> Result<Json> {
+    let record = grammar::record_fields(item, REFERENCE)?;
+    Ok(json!({
+        "bits": field::<String>(record, "bits", None)?,
+        "expression": field::<String>(record, "expression", None)?,
+        "syntax": field::<String>(record, "syntax", None)?,
+        "kind": optional_at::<String>(record, "reference", "kind")?,
+    }))
+}
+
+fn logarithm(item: &Item) -> Result<Json> {
+    let record = grammar::record_fields(item, LOGARITHM)?;
+    Ok(json!({
+        "kind": field::<String>(record, "kind", None)?,
+        "reference": record.get("reference").map(reference).transpose()?,
+    }))
+}
+
 pub(crate) fn decode_unit(item: &Item) -> Result<Unit> {
     if let Some(text) = item.as_str() {
         return Unit::parse(text);
@@ -107,6 +173,7 @@ pub(crate) fn decode_unit(item: &Item) -> Result<Unit> {
         "expression": field::<String>(record,"expression",None)?,
         "syntax": field::<String>(record,"syntax",None)?,
         "kind": optional_at::<String>(record,"unit","kind")?,
+        "logarithm": record.get("logarithm").map(logarithm).transpose()?,
         "scope": { "profile": field::<String>(scope,"profile",None)?, "definitions": definitions },
     }))
     .map_err(|e| invalid(format!("invalid scientific unit: {e}")))

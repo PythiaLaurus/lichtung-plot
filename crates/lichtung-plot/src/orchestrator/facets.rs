@@ -320,6 +320,10 @@ pub(crate) fn prepare_facet_scopes<'src>(
     )?;
     let mut themes = source.payload.panel_themes.facets()?;
     for (slot, (grid_slot, cell, rows)) in panels.into_iter().enumerate() {
+        let source = rows
+            .original_cell(source)
+            .and_then(|key| source.payload.measured_facets.get(&key))
+            .unwrap_or(source);
         let render_name = data::render_scope(source, &rows)?;
         let scope = super::registration::Scope::new(
             source,
@@ -475,6 +479,15 @@ impl OwnedFacetChild {
 }
 
 impl PreparedFacetTopology {
+    fn axis_labels(&self, root: &Root<'_>) -> crate::Result<[Option<crate::Text>; 2]> {
+        let owner = root.plot(&self.shared_titles_from)?;
+        let start = self.shared_titles_from.slot;
+        super::registration::prepare_axis_labels(
+            owner.source,
+            &root.plots[start..start + self.producers.len()],
+        )
+    }
+
     pub(crate) fn append_mounted_requirements(
         &self,
         plots: &[super::registration::PlotRegistration<'_>],
@@ -797,8 +810,7 @@ impl OwnedFacetPlan {
         }
 
         let panels = topology.producers.as_slice();
-        let [horizontal_axis_label, vertical_axis_label] =
-            super::registration::prepare_axis_labels(root.plot(&topology.shared_titles_from)?)?;
+        let [horizontal_axis_label, vertical_axis_label] = topology.axis_labels(root)?;
         let parent = FitScope::new(&topology.address, 0);
         let (width, height) = measurement.measurement_size.layout_dimensions()?;
         let mut canvas_layout = planning::canvas_layout(

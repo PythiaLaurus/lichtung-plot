@@ -109,6 +109,9 @@ pub(super) struct Measurements {
     source: Option<Unit>,
     target: Option<UnitTarget>,
     equivalency: Option<Equivalency>,
+    // Secondary positions may be authored in a compatible unit of their
+    // own. A bare endpoint or contribution inherits its role's reference.
+    auxiliary: bool,
     observed: Option<Unit>,
     columns: Vec<(BindingSelector, Unit)>,
 }
@@ -161,7 +164,9 @@ impl Measurements {
     pub(super) fn check(&self, actual: Option<&Unit>, column: Option<&Unit>) -> Result<()> {
         if let Some(source) = &self.source {
             if let Some(actual) = actual {
-                if !actual.same_representation(source) {
+                if self.auxiliary {
+                    actual.converter_to(source)?;
+                } else if !actual.same_representation(source) {
                     return Err(invalid(format!(
                         "declared source unit {} conflicts with column unit {}",
                         source.expression(),
@@ -228,7 +233,7 @@ impl Measurements {
 }
 
 impl BindingRequirement {
-    /// Explicit source declaration on the owning axis. Bare values use this
+    /// Explicit source declaration on the owning axis or channel. Bare values use this
     /// representation; supplied metadata must agree with it.
     pub fn source_unit(&self) -> Option<&Unit> {
         self.reference.measurements.as_ref()?.source.as_ref()
@@ -239,7 +244,7 @@ impl BindingRequirement {
         self.reference.measurements.as_ref()?.target.as_ref()
     }
 
-    /// Relation selected for display on this role's owning axis.
+    /// Relation selected for display on this role's owning axis or channel.
     pub fn equivalency(&self) -> Option<Equivalency> {
         self.reference.measurements.as_ref()?.equivalency
     }
@@ -259,7 +264,35 @@ impl BindingRequirement {
             .map_or(&[], |m| &m.columns)
     }
 
-    pub(super) fn set_measurement_axis(&mut self, axis: Option<&AuthoredAxisSpec>) -> Result<()> {
+    /// Record the authored policy for binding inspection. Replacement checks
+    /// still require the original physical quantity independently of display.
+    pub(crate) fn set_scale_target(&mut self, target: &UnitTarget, relation: Option<Equivalency>) {
+        let policy = Arc::make_mut(self.reference.measurements.get_or_insert_with(Arc::default));
+        policy.target = Some(target.clone());
+        policy.equivalency = relation;
+    }
+
+    pub(super) fn declare_scale_unit(&mut self, unit: &Unit) -> Result<()> {
+        let policy = Arc::make_mut(self.reference.measurements.get_or_insert_with(Arc::default));
+        if policy
+            .observed
+            .as_ref()
+            .is_some_and(|u| !u.same_representation(unit))
+        {
+            return Err(invalid(
+                "scale source unit conflicts with observed column unit",
+            ));
+        }
+        policy.source = Some(unit.clone());
+        policy.observed = None;
+        Ok(())
+    }
+
+    pub(super) fn set_measurement_axis(
+        &mut self,
+        axis: Option<&AuthoredAxisSpec>,
+        key: &str,
+    ) -> Result<()> {
         let measurements = &mut self.reference.measurements;
         if !matches!(
             self.value_type,
@@ -280,9 +313,20 @@ impl BindingRequirement {
         }
         if let Some(units) = axis.and_then(|axis| axis.units.as_deref()) {
             let policy = Arc::make_mut(measurements.get_or_insert_with(Arc::default));
-            policy.source.clone_from(&units.source);
-            policy.target.clone_from(&units.target);
-            policy.equivalency = units.equivalency;
+            policy.auxiliary = matches!(key, "lower" | "upper" | "right" | "deltas");
+            if key == "deltas" {
+                policy.source = units.source.as_ref().map(Unit::difference).transpose()?;
+                policy.target = match &units.target {
+                    Some(UnitTarget::Fixed(target)) => {
+                        Some(UnitTarget::Fixed(target.difference()?))
+                    }
+                    other => other.clone(),
+                };
+            } else {
+                policy.source.clone_from(&units.source);
+                policy.target.clone_from(&units.target);
+                policy.equivalency = units.equivalency;
+            }
         }
         Ok(())
     }

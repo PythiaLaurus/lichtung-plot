@@ -16,11 +16,13 @@ use toml_edit::{InlineTable, Item, TableLike, Value};
 const REFERENCES: &[grammar::Field] = &[
     grammar::optional::<Equivalency>("window_equivalency"),
     grammar::optional::<Equivalency>("ticks_equivalency"),
+    grammar::optional::<Equivalency>("minor_ticks_equivalency"),
     grammar::optional::<Equivalency>("breaks_equivalency"),
     grammar::optional::<Equivalency>("generation_equivalency"),
     grammar::custom("lower", false, unit_schema),
     grammar::custom("upper", false, unit_schema),
     grammar::custom("ticks", false, unit_schema),
+    grammar::custom("minor_ticks", false, unit_schema),
     grammar::custom("breaks", false, unit_schema),
     grammar::custom("generation", false, unit_schema),
 ];
@@ -41,6 +43,7 @@ pub(super) fn read(fields: &dyn TableLike, spec: &mut AuthoredAxisSpec) -> Resul
     };
     let mut units = AxisUnits {
         source: read(fields, "source_unit")?,
+        analysis: read(fields, "analysis_unit")?,
         equivalency: fields
             .get("equivalency")
             .map(|value| crate::units::Equivalency::decode(value, None))
@@ -85,7 +88,11 @@ pub(super) fn read(fields: &dyn TableLike, spec: &mut AuthoredAxisSpec) -> Resul
     Ok(())
 }
 
-fn read_references(item: &Item, spec: &AuthoredAxisSpec, units: &mut AxisUnits) -> Result<()> {
+pub(super) fn read_references(
+    item: &Item,
+    spec: &AuthoredAxisSpec,
+    units: &mut AxisUnits,
+) -> Result<()> {
     let refs = grammar::record_fields(item, REFERENCES)?;
     let read = |key: &str, applicable: bool| {
         let Some(value) = refs.get(key) else {
@@ -103,6 +110,13 @@ fn read_references(item: &Item, spec: &AuthoredAxisSpec, units: &mut AxisUnits) 
         read("upper", spec.window.is_some())?,
     ];
     units.ticks = read("ticks", spec.exact_ticks.is_some())?;
+    units.minor_ticks = read(
+        "minor_ticks",
+        matches!(
+            spec.minor_ticks.kind,
+            crate::coordinates::scale::MinorTickKind::Positions(_)
+        ),
+    )?;
     units.breaks = read("breaks", !spec.breaks.is_empty())?;
     units.generation = read("generation", spec.generation.has_data_positions())?;
     let transport = |key: &str, exists: bool| {
@@ -123,6 +137,7 @@ fn read_references(item: &Item, spec: &AuthoredAxisSpec, units: &mut AxisUnits) 
         units.window.iter().all(Option::is_some),
     )?;
     units.captured.ticks = transport("ticks_equivalency", units.ticks.is_some())?;
+    units.captured.minor_ticks = transport("minor_ticks_equivalency", units.minor_ticks.is_some())?;
     units.captured.breaks = transport("breaks_equivalency", units.breaks.is_some())?;
     units.captured.generation = transport("generation_equivalency", units.generation.is_some())?;
     Ok(())
@@ -138,6 +153,10 @@ pub(super) fn write(spec: &AuthoredAxisSpec, table: &mut InlineTable) -> Result<
     if let Some(policy) = &units.target {
         table.insert("target_unit", encode_target(policy)?);
     }
+    write_references(units, table)
+}
+
+pub(super) fn write_references(units: &AxisUnits, table: &mut InlineTable) -> Result<()> {
     if let Some(relation) = units.equivalency {
         table.insert("equivalency", relation.encode());
     }
@@ -146,6 +165,7 @@ pub(super) fn write(spec: &AuthoredAxisSpec, table: &mut InlineTable) -> Result<
         ("lower", &units.window[0]),
         ("upper", &units.window[1]),
         ("ticks", &units.ticks),
+        ("minor_ticks", &units.minor_ticks),
         ("breaks", &units.breaks),
         ("generation", &units.generation),
     ] {
@@ -156,6 +176,7 @@ pub(super) fn write(spec: &AuthoredAxisSpec, table: &mut InlineTable) -> Result<
     for (key, relation) in [
         ("window_equivalency", units.captured.window),
         ("ticks_equivalency", units.captured.ticks),
+        ("minor_ticks_equivalency", units.captured.minor_ticks),
         ("breaks_equivalency", units.captured.breaks),
         ("generation_equivalency", units.captured.generation),
     ] {

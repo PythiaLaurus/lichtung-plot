@@ -62,8 +62,9 @@ NumPy strided/reversed views and MaskedArray inputs retain logical order and
 validity; a true NumPy mask means missing. pandas nullable columns retain their
 available null/NaN distinction. Dates, timezone-aware datetimes and durations
 bind as exact temporal coordinates from native Python values and NumPy, pandas or
-Polars data; naive datetimes, including NumPy `datetime64`, are rejected rather
-than assigned a zone. Decimal/nested observations and NumPy object arrays require
+Polars data. NumPy `datetime64[D]` and `datetime64[W]` arrays supply calendar
+dates; `NaT` and masked entries are missing. Sub-day `datetime64` columns
+carry no timezone and cannot supply instants. Decimal/nested observations and NumPy object arrays require
 an explicit upstream projection. pandas object columns are admitted only as
 string/null categories. Unbound columns are not materialized
 merely because they belong to a source.
@@ -164,6 +165,33 @@ supplied `ns` marks while preserving the records. `step_px` and
 `tick_height_px` override theme spacing. Use `plot.significance_layout(None)`
 to reset. Each layout node's `significance` records retain the original
 `source_index`, level, line and tips. See [supplied_results.py](examples/supplied_results.py).
+
+### Supplied bar intervals
+
+`bar` and `horizontal_bar` accept `estimate` with `interval=(lower, upper)`.
+For example, `bar(category=["A"], estimate=[20.], interval=([1.], [3.]))`
+shows a mean outside its central percentile interval. Each endpoint is a
+column or a data selector. All positions must be finite and `lower <= upper`.
+Use the separate `lower=` and `upper=` keywords for error bars that must
+enclose the estimate. Both forms preserve the supplied values and member
+rows in `stat_result()` and omit sample counts.
+
+### Read R² for a constant response
+
+`FitDiagnostics.r_squared` is `float | None`. Equal responses have zero
+total variation, so R² is undefined even when every prediction is exact.
+The fitted coefficients and residuals remain available. If a downstream
+score must be finite, choose a policy explicitly. This example assigns 1.0
+to an exact constant fit and preserves a defined score of 0.0:
+
+```python
+from lichtung_plot import regression
+
+fit = regression(x=[0., 1., 2.], y=[5., 5., 5.]).stat_result()
+r2 = fit.groups()[0].diagnostics.r_squared
+assert r2 is None
+score = 1.0 if r2 is None else r2
+```
 
 ## Map opacity to data
 
@@ -435,6 +463,160 @@ measured quantity. The spectral relation applies only to the display.
 For a group of columns, `observed_column_units` pairs each original
 selector with its measurement unit.
 
+A sample recipe also remembers the unit used for the statistic. Here the
+instrument switches from millimetres to centimetres between runs. The
+10 mm bins still span 1 cm after rebinding.
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.data import NumericValues
+from lichtung_plot.stats import BinField
+
+first = NumericValues.measured([0., 4., 10., 20.], "mm")
+chart = lp.histogram(samples=first).bins(width=10.).x_target_unit("cm")
+second = NumericValues.measured([0., 0.4, 1., 2.], "cm")
+updated = chart.get_recipe().build({"values": second})
+assert list(updated.stat_result().bins.values(BinField.WIDTH)) == [1., 1.]
+```
+
+### Matrix variables and marginal densities
+
+Use original column keys to set the measurement on both axes of a matrix
+variable. For example, a wavelength column can display frequency alongside
+a power column in dBm:
+
+```python
+import pandas as pd
+from lichtung_plot import cols, matrix
+from lichtung_plot.layout import PanelPath
+from lichtung_plot.units import Equivalency, Quantity, Unit
+
+data = pd.DataFrame({"wave": [490., 500., 512., 532.], "power": [8., 9., 10., 11.]})
+plot = matrix(data, variables=cols["wave", "power"])
+plot.matrix_unit("wave", "nm").matrix_unit("power", "mW")
+plot.matrix_target_unit("wave", "THz", equivalency=Equivalency.spectral())
+plot.matrix_target_unit("power", "dBm")
+curve = plot.stat_result(panel=PanelPath.root().matrix("wave", "wave"))
+assert curve.bandwidth_reference == Unit("nm")
+assert curve.display_bandwidth is None
+```
+
+`matrix_target_unit("wave", None)` clears the target and relation.
+`matrix_unit("wave", None)` removes the explicit declaration and keeps
+any column metadata. For `marginal`, use `x_target_unit` for the top
+strip and `y_target_unit` for the right strip. A custom power level can
+be passed as `Unit.log_level("dB", Quantity(2., "mW"), "power")`.
+
+The kernel is evaluated in the original coordinates. Under a nonlinear
+projection, `bandwidth` is still the source width, `bandwidth_unit` is
+its interval unit, and the display has no single width. Each density
+is converted at its own position. On a dBm axis the density unit is
+`Unit("dBm").delta().pow(-1)`.
+
+### Align table columns to a physical X axis
+
+```python
+from lichtung_plot import line, table
+from lichtung_plot.layout import PanelPath
+
+clock = line(x=[0, 10000], y=[0, 1]).x_unit("ms").x_limits(0, 10000)
+labels = table(rows=[["start", "sample", "end"]])
+labels.align_columns(PanelPath.root(), positions=[0, 2, 10]).column_position_reference("s")
+clock.component(labels, side="bottom")
+clock.x_target_unit("s")  # "sample" stays at 2 s, previously 2000 ms
+```
+
+For different units in the same table, pass a `Quantity` for each position.
+`get_column_alignment()` returns the original magnitudes and
+`get_column_position_references()` returns the units in column order.
+Bare numbers without a reference use the panel's current coordinates.
+`column_position_unit()` only checks the literal unit on major tick labels.
+
+### Logarithmic levels and densities
+
+```python
+from lichtung_plot.units import Quantity, Unit
+
+air = Unit("dB_SPL_20uPa")
+water = Unit("dB_SPL_1uPa")
+custom = Unit.log_level("SPL", Quantity(5, "µPa"), kind="rms_sound_pressure")
+reading = Quantity(20, "µPa")
+assert reading.to(air).value == 0
+assert round(reading.to(water).value, 4) == 26.0206
+assert air.reference == Quantity(20, "µPa")
+assert air.format("unicode") == "dB re 20 µPa"
+assert Quantity(50, "µPa").to(custom).value == 20
+assert air.delta().log_kind == "amplitude"
+```
+
+A level captures a positive linear reference with physical dimensions.
+Use `Unit.log_ratio("dB", kind="power")` for a power ratio or
+`kind="amplitude"` for an amplitude ratio. Named levels such as `dBm`
+carry their own reference. Bare `SPL` needs a reference pressure. Bare
+`dBu` is ambiguous. Use `dBu_audio` for voltage relative to 775 mV RMS,
+`dBu_field` for field strength relative to 1 µV/m, or `dBµW` for power
+relative to 1 µW. Read the original spelling with `expression` and use
+`format("unicode")` for a canonical label. Automatic axis titles retain the
+input spelling. Use `plot.y_label(air.format("unicode"))` to display
+`dB re 20 µPa` when the target was supplied as `dB_SPL_20uPa`.
+
+Inspect `Unit.family`, `kind`, `dimension` and `symbolic_factors` to identify
+the measurement and its remaining dependencies. `contexts` maps conditional
+identities to descriptions. `measurements` maps versioned CODATA identities
+to immutable `Measurement` records with a source definition name (`unit`),
+decimal strings (`nominal`, `standard_uncertainty`) and a rational `exponent`.
+A nominal value alone cannot authorize conversion. These factors must cancel.
+
+`Converter.derivative(at)` returns the signed local slope.
+`propagate_uncertainty(at, uncertainty)` uses its magnitude for first-order
+propagation. Use `convert_density(at, density)` for a continuous density and
+`convert_bin_density((lower, upper), density)` for the mean density of a
+finite bin. Both take values in the source coordinate. See
+`examples/scientific_units.py` for sound pressure plots and a vacuum
+spectrum converted from W/nm to W/THz.
+
+### Fixed durations and CF time coordinates
+
+```python
+from lichtung_plot.data import CfTimeReference, Duration, TimeValues
+from lichtung_plot.units import Quantity, Unit
+
+step = Duration.from_ratio(1, 1000, "s")
+assert step == Duration.from_unit(1, Unit("ms")) == Quantity(1, "ms").to_duration()
+assert step.whole_units("ns") == 1_000_000
+assert step.to_quantity("s").value == 0.001
+
+ref = CfTimeReference("ns since 2000-01-01 00:00:00.000000001Z")
+times = TimeValues.from_cf("clock", [0, None, 1], ref)
+assert times.cf_reference == ref
+assert ref.encode_integer(ref.decode_integer(2**63 + 1)) == 2**63 + 1
+```
+
+Use integer counts or `from_ratio` for exact input. `whole_units` requires a
+whole count. Use fixed linear units such as `yr` (365.25 days). Calendar
+`month`, ambiguous `year` and logarithmic levels are rejected. Convert
+a level to a linear quantity before taking its duration.
+`Quantity` holds a binary64 value. Converting to nanoseconds
+rounds once, with ties to even; a nonzero duration that rounds to zero fails.
+
+`TimeValues.from_cf("clock", offsets, units="hours since 2000-01-01",
+calendar="gregorian", time_scale="unix")` also accepts the declaration
+directly. Integer offsets stay exact. For fractional offsets `decode` and
+`decode_ratio` round the final instant to even nanoseconds. An offset that
+would disappear at the epoch raises `DataError`. `encode` returns a float
+after exact subtraction; `encode_integer` requires a whole offset.
+
+Read `cf_reference` on a time column, its role or component info, or a recipe
+binding requirement. For a key vector, `requirement.temporal_type` identifies
+a date, instant or duration even when no values are present. Other roles
+return `None`. A full CF recipe expects another decoded CF time column.
+It keeps the replacement column's own epoch and reference.
+
+The [shared time contract](../../specs/09_DATA_ADAPTERS.md) defines the
+fixed-day Gregorian subset. Missing scale uses Unix civil time. UTC/TAI
+conversion needs an authoritative offset history and leap-second policy.
+Keep other calendar coordinates with their source offsets and metadata.
+
 ### Numeric and temporal rulers
 
 Pass `values=` for automatic limits, `window=` for an
@@ -486,12 +668,52 @@ second = out.text_metrics(TextTarget.tick_label(AxisRef.x(), 1), panel=anchor)
 original positions and `Text` labels; it is `None` when using `generation`.
 Omit `major` for automatic ticks. For numbers, pass a `TickGeneration` and use the
 `axis_in` keywords for `scale`, `reversed`, `breaks`, `format`, `minor`,
-`minor_format`, `title`, `visible` and `result_unit`. The effective minor
+`minor_format`, `title`, `visible`, `unit` and `target_unit`. The effective minor
 formatter is available through `options.minor_ticks.get_format()`.
 
-Use `datetime.date` for dates, an aware `datetime` or `Timestamp` for
+### Secondary measurements
+
+```python
+from lichtung_plot import scatter
+from lichtung_plot.coordinates import AxisOptions, AxisRef
+from lichtung_plot.layout import PanelPath
+from lichtung_plot.units import Quantity, Unit
+
+plot = scatter(x=[1., 2.], y=[15., 25.]).y_unit("°C")
+plot.secondary_axis("right", unit="°F")
+rain = AxisOptions(unit="mm", target_unit="cm", window=(Quantity(0, "mm"), Quantity(3, "cm")))
+plot.secondary_axis("right", independent=rain)
+rain_axis = AxisRef.secondary("right", 1)
+plot.overlay(scatter(x=[1., 2.], y=[10., 20.]), y_axis=rain_axis)
+plot.axis_in(rain_axis, target_unit="m")
+assert plot.get_secondary_axis(rain_axis, panel=PanelPath.root()).independent.unit == Unit("mm")
+```
+
+`unit=` on a standard secondary axis names its fixed display unit. Use
+`equivalency=Equivalency.spectral()` explicitly to show wavelength as frequency.
+`factor=` with optional `offset=`, or `transform=UnitTransform...`, installs
+a manual relationship. Its `input_unit` retains the primary reference used
+when it was installed; `result_unit` describes its output. The three forms
+are mutually exclusive. Missing secondary indices raise `DataError`.
+
+`axis_in` accepts `unit`, `target_unit`, `equivalency` and `result_unit`
+where applicable. Pass `None` to clear a source, independent target, or manual
+result. An independent facet can have its own display target while all rows
+keep their source unit. `AxisOptions.physical_limits` records both endpoint
+references. `get_secondary_axis` without `panel` reads the original declaration.
+
+### Date and time coordinates
+
+Dates outside years 1–9999 are returned as immutable `data.Date` values.
+For example, `data.Date(0, 2, 29).isoformat()` returns `"0000-02-29"`.
+Use `data.Date.fromisoformat("-0001-12-31")` or pass a signed year, month
+and day. The `year`, `month` and `day` properties are exact. A date works
+as a recipe key or axis coordinate without a timezone. Years 1–9999 read
+back as `datetime.date` and match the corresponding `data.Date` keys.
+
+Use `datetime.date` or `data.Date` for dates, an aware `datetime` or `Timestamp` for
 instants, and `timedelta` or `Duration` for elapsed time. The `window` and
-`exact_ticks` properties return `date`, `Timestamp` or `Duration`, respectively.
+`exact_ticks` properties return `date`/`data.Date`, `Timestamp` or `Duration`, respectively.
 Use `major=TimeTicks(...)` for time ticks, or pair typed positions with
 `str` or `Text` labels. Numeric scales, breaks, formatters, minor ticks
 and result units do not apply.
@@ -585,6 +807,20 @@ boundary ticks and the note respectively. Each accepts a mapping from
 Quarter and week steps use month and day formatting. `TimeTicks.elapsed`
 and `TimeTicks.function` accept the same format. A plain pattern string is
 shorthand for `TimeFormat.pattern(...)`; explicit tick labels are verbatim.
+
+`TimeTicks.calendar("minute", step=15, ambiguous="both", nonexistent="skip")`
+keeps both occurrences of a repeated local time and skips missing readings.
+For `ambiguous`, choose `"earlier"` or `"later"` to select one occurrence
+before clipping, or `"error"` to reject ambiguity. For `nonexistent`,
+`"next_valid"` moves to the first valid time on the same date and `"error"`
+rejects a gap. Seconds, minutes and hours default to `"skip"`; day and
+larger units default to `"next_valid"`. Both omit a wholly skipped date.
+`TimeFormat.concise()` shows each repeated reading's actual UTC offset.
+
+Weekly ticks align to the Monday of the opening week. Set `week_anchor`
+to a `datetime.date` or `data.Date` to choose a weekday and a fixed starting week. For
+example, `TimeTicks.calendar("week", step=2, week_anchor=date(2024, 1, 7))`
+keeps the same alternating Sundays when the window changes.
 
 ## Move a legend into the grid
 
@@ -1218,7 +1454,8 @@ Pages([out, evening]).tiff("readings.tif", dpi=300, compression="lzw")
 
 JPEG needs an opaque canvas. If your image has transparent edges, pass
 `matte=Color(255, 255, 255)` with `Color` from `lichtung_plot` to print
-them on white. WebP and TIFF preserve transparency. A lossless WebP takes
+them on white. WebP and TIFF preserve transparency by default. Pass
+`matte` to apply a background to every frame or page. A lossless WebP takes
 no quality setting. TIFF compression changes the file size without changing
 the samples.
 
@@ -1242,6 +1479,14 @@ first, second = series.render()
 assert (first.duration_ns, second.duration_ns) == (200_000_000, 350_000_000)
 frames = Frames([first, second])
 ```
+
+For physical axes, set a common target such as `y_target_unit("cm")` or
+`y_target_unit(UnitTarget.automatic())` on the plots. With shared domains,
+automatic selection uses observations from all configured frames. Each
+axis that needs an equivalency must explicitly select it on its own plot.
+`series.domains("per_frame")` allows each figure to select its own unit.
+Inspect the effective units on the rendered layout nodes. A `TimedOutput`
+keeps the units and projection of that particular render.
 
 Each pair gives a figure and a positive display time. You can also append
 an existing `ConfiguredFrame` or `TimedOutput` without passing another duration.
@@ -1386,7 +1631,10 @@ Both formats start at source size and keep transparency. Use
 opaque pixels; the example fills any transparent areas with white.
 JP2 saves one image losslessly by default. A finite `ratio` above 1
 requests lossy compression, which can affect opacity too. JP2 rejects
-`quality` and `dpi`. If you pass `lossless=False`, supply `ratio` too.
+`quality`. If you pass `lossless=False`, supply `ratio` too. Use
+`out.encode("jp2", dpi=300)` to sample at 300 DPI and record the capture
+and display resolution. A density that cannot round-trip through the JP2
+fields raises `DataError`. Width, height and scale omit physical density.
 
 AVIF defaults to `quality=75` (0–100), `speed=6` (0–10), `full_range=True` and
 `chroma="420"`. Choose `"444"` for fine colored lines, `"422"` for half
@@ -1605,7 +1853,10 @@ When adding a `composition.Placement`, distinguish **where it goes** from
 - `layout.PlacePoint.axes(rect.x(0.5), 20)` combines a rectangle coordinate
   with a fixed CSS-pixel coordinate. Apply `.offset(dx, dy)` after positioning.
 - `PlacePoint.project((x, y), panel=path)` places the target on the frozen
-  base's scientific axes. Choose a secondary axis with, for example,
+  base's scientific axes. Either coordinate may be a `Quantity`. For example,
+  `PlacePoint.project((Quantity(10, "mm"), 5.))` places x at 1 on a cm axis.
+  `projected_units` returns the two source units alongside the raw coordinates
+  in `projected_target`. Choose a secondary axis with, for example,
   `x_axis=AxisRef.secondary("top", 0)`. Use typed dates, aware instants or
   durations. For Boolean, numeric or tuple category keys use
   `DataCoordinate.key(...)`; for positioned series use `key_series` or
@@ -1613,5 +1864,8 @@ When adding a `composition.Placement`, distinguish **where it goes** from
 - For content that needs a scientific projection, use
   `Placement(..., projection_from=path)` to borrow from the first base or
   `projection_from=(output, path)` to borrow from another frozen figure.
+  New measurements convert to the supplier's frozen units. Bare columns
+  require explicit source defaults on physical axes. Each projected quantity
+  or new layer can use the equivalency selected on its own frozen axis.
   The placement's `x_axis` and `y_axis` select the content axes independently
   of the projected target. Fixed images and text do not take a projection.

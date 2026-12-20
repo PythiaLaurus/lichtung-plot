@@ -148,6 +148,10 @@ frames.archive("river.zip", format="png", scale=1)
 开始播放后会无限循环（`loop_count=0`）。若需要 MP4 视频，可用
 `frames.mp4("river.mp4", codec="h264", fps=20)`，播放次数由播放器控制。
 
+`Frames` 以整数纳秒记录时长。Python 中的 `1/30` 秒会舍入到 33,333,333 纳秒，
+约分后的分母超过 65,535，导出 APNG 时会报错。`0.04` 秒（1/25 秒）则可精确
+保存。视频的 `fps` 只接受整数，无法指定 30000/1001 帧/秒。
+
 若同事需要逐张查看或复用图片，可交付 ZIP 图包，每帧对应一张 PNG。
 按 `manifest.json` 中 `items` 的顺序读取文件名和每帧的 `duration_seconds`，
 本例的两个时长分别为 `"1/5"` 和 `"7/20"` 秒。
@@ -184,14 +188,28 @@ alpha 边界。留白不会重新露出已裁内容。`transparent=True` 移除�
 纸面，包括固定原生面板内的纸面；`matte=Color(...)` 给最终画面提供不透明底色。
 这些选择均不改原定稿，指定矩形也可以越出原视口。
 
+WebP 和 TIFF 默认保留透明度。用 `transparent=True, matte=Color(255, 250, 230)`
+可将纸面换成米黄色；动画 WebP 的每一帧和多页 TIFF 的每一页都使用同一底色。
+需要 WebP 精确保留颜色时，指定 `lossless=True`。
+
+JPEG 2000（`.jp2`）默认使用源尺寸。用 `out.encode("jp2", dpi=300)`
+或 Rust 的 `Format::jp2().sizing(PngSizing::Dpi(300.))`，一英寸见方的画面会
+输出为 300 × 300 像素，并记录采样和显示分辨率。若 JP2 字段无法还原请求的
+密度，导出会报错。只需指定像素尺寸时，可选宽度、高度或缩放比例。
+
 ### 尺寸与目的地
 
-Plot／Canvas 默认按内容推导尺寸。`width(600)` 指定完整外部 CSS 宽度并推导高度；
+Plot、Canvas 和独立分面根 Faceted 默认按内容推导尺寸。`width(600)` 指定完整外部 CSS 宽度并推导高度；
+`height(800)` 保留自然宽度，内容必须放得进 800 CSS 像素的指定高度。
 `max_width(600)` 限制完整自然宽度，不拉伸较小图形。`size(600,400)` 请求精确尺寸对。
 每次都替换完整的旧请求，因此 size(...).max_width(...) 会清除显式高度。
 零尺寸在预检时拒绝，尺寸约束不启用未请求的文本缩小或省略。嵌入图的尺寸属于 Canvas。
 
-绝对出版画幅可在 Rust 使用
+渲染前可用 `get_size()` 读取当前请求。例如，调用 `height(800)` 后，
+Rust 返回 `Some(layout::SizeRequest::Height(800.0))`，Python 返回 `{"height": 800.0}`。
+用 `clear_size()` 恢复自然尺寸后，读取结果为 `None`。配方重绑数据时保留尺寸请求。
+
+纸幅单位与科学坐标轴的单位相互独立。绝对出版画幅可在 Rust 使用
 `size_with_unit(210., 297., SizeUnit::Millimeter)?`（导入 `layout::SizeUnit`），
 Python 使用 `size(210, 297, unit="mm")`。支持英寸、厘米、毫米及 CSS/PDF point；
 通过 `Output::physical_size()` 或 Python `output.physical_size` 读取原请求。

@@ -40,6 +40,7 @@ mod insets;
 mod marginal;
 mod matrix;
 mod matrix_numbers;
+mod matrix_units;
 mod measurements;
 pub(crate) mod mounted;
 mod opacity;
@@ -412,6 +413,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::custom("line_alpha_label_format", false, NumericFormat::schema),
     grammar::custom("fill_alpha_label_format", false, NumericFormat::schema),
     grammar::custom(matrix_numbers::FIELD, false, matrix_numbers::schema),
+    grammar::custom(matrix_units::FIELD, false, matrix_units::schema),
     grammar::optional::<Option<crate::scales::CategoricalColorScale>>("categorical_color_scale"),
     grammar::optional::<Option<crate::scales::ContinuousColorScale>>("continuous_color_scale"),
     grammar::optional::<crate::elements::SignificanceLayout>("significance_layout"),
@@ -432,6 +434,16 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
         overrides::element_overrides_schema(ctx, false)
     }),
     grammar::custom("scale_groups", false, overrides::scale_groups_schema),
+    grammar::custom("scale_targets", false, |ctx| {
+        grammar::array(grammar::object(
+            [
+                ("scale", ctx.reference::<crate::scales::ScaleRef>()),
+                ("target", crate::recipe::units::target_schema(ctx)),
+                ("equivalency", ctx.reference::<crate::units::Equivalency>()),
+            ],
+            &["scale", "target"],
+        ))
+    }),
     grammar::custom("added_layers", false, overrides::added_layers_schema),
     grammar::optional::<Vec<crate::elements::LayerSlot>>("layer_draw_order"),
     grammar::optional::<bool>("primary_present"),
@@ -714,6 +726,7 @@ impl Blueprint {
             read_format(fields, "line_alpha_label_format")?.map(std::sync::Arc::new),
             read_format(fields, "fill_alpha_label_format")?.map(std::sync::Arc::new),
         ];
+        let matrix_units = matrix_units::read(fields.get(matrix_units::FIELD))?;
         let matrix_tick_formats = matrix_numbers::read(fields.get(matrix_numbers::FIELD))?;
         let table = (kind == PlotKind::Table)
             .then(|| crate::recipe::table::read(fields, path, binding.as_deref(), requirements))
@@ -765,6 +778,9 @@ impl Blueprint {
                 description.interaction_connectors = interaction_connectors;
                 description.legend_composition = legend_composition;
                 matrix_numbers::install(description, matrix_tick_formats)?;
+                for (key, units) in matrix_units {
+                    description.edit_matrix_units(key, |u| *u = units)?;
+                }
                 let payload = description.payload_mut();
                 payload.caption = caption;
                 payload.series_key = series_key;
@@ -846,6 +862,7 @@ impl Blueprint {
                     .transpose()?;
                 for (side, key) in ["x", "y"].into_iter().enumerate() {
                     if description.payload.axes[side].units.is_some() {
+                        description.reduction_unit(side)?;
                         description
                             .edit_units(side, |_| {})
                             .map_err(|e| e.with_prefix(&format!("axes.{key}")))?;
@@ -862,6 +879,7 @@ impl Blueprint {
                     plan.install(description, Some(resolver))?;
                 }
                 additional(description, resolver)?;
+                description.capture_scale_bars()?;
                 description.payload_mut().panel_themes =
                     super::panel_themes::PanelThemes::restore(description, panel_themes)
                         .map_err(|e| e.with_prefix("panel_themes"))?;
@@ -1060,6 +1078,7 @@ const EXACT_TICK_FIELDS: &[grammar::Field] = &[
 
 const AXIS_FIELDS: &[grammar::Field] = &[
     grammar::custom("source_unit", false, crate::recipe::units::unit_schema),
+    grammar::custom("analysis_unit", false, crate::recipe::units::unit_schema),
     grammar::custom("target_unit", false, crate::recipe::units::target_schema),
     grammar::optional::<crate::units::Equivalency>("equivalency"),
     grammar::custom("references", false, measurements::schema),
@@ -1511,11 +1530,14 @@ fn read_axes(item: &Item) -> Result<[AuthoredAxisSpec; 2]> {
     clippy::too_many_lines,
     reason = "serializes numeric and temporal axis windows, ticks, scale, reversal, breaks, and minor ticks"
 )]
-fn encode_axes(axes: &[AuthoredAxisSpec; 2], mut writer: Writer<'_>) -> Result<Value> {
+fn encode_axes(plot: &PlotDescription, mut writer: Writer<'_>) -> Result<Value> {
     let mut fields = InlineTable::new();
-    for (axis, key) in axes.iter().zip(["x", "y"]) {
+    for (side, (axis, key)) in plot.payload.axes.iter().zip(["x", "y"]).enumerate() {
         let mut value = InlineTable::new();
         measurements::write(axis, &mut value)?;
+        if let Some(unit) = plot.reduction_unit(side)? {
+            value.insert("analysis_unit", crate::recipe::units::encode_unit(&unit)?);
+        }
         if let Some(window) = axis.window {
             value.insert("window", vec![window.lower, window.upper].encode());
         } else if let Some(window) = &axis.temporal_window {
@@ -1969,6 +1991,7 @@ impl PlotDescription {
                 );
             }
         }
+        matrix_units::capture(self, &mut fields)?;
         matrix_numbers::capture(self, &mut fields, false, writer.as_deref_mut())?;
         authored(
             &mut fields,
@@ -1994,7 +2017,7 @@ impl PlotDescription {
         matrix::capture(self, context, path, &mut fields)?;
         components::capture(self, &mut fields, path, Some(context))?;
         insets::capture(self, &mut fields, Some(context), path)?;
-        let axes = encode_axes(&payload.axes, writer)?;
+        let axes = encode_axes(self, writer)?;
         if axes
             .as_inline_table()
             .is_some_and(|fields| !fields.is_empty())

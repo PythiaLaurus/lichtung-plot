@@ -47,6 +47,14 @@ Open `response.svg` in a browser. The first export returns an `Output` that
 keeps the finished layout, so the PDF and preview use the same positions and
 lettering. Use `encode` for bytes or `write_to` for a writer.
 
+## From wavelength to frequency
+
+The [spectral density example](https://github.com/PythiaLaurus/lichtung-plot/blob/main/crates/lichtung-plot/examples/spectral_density.rs)
+in the 0.7 development sources plots a spectrum in W/nm and W/THz. Use
+`Equivalency::spectral()` for vacuum wavelengths. For a sample, use
+`convert_density` at its wavelength. For a finite bin, use `convert_bin_density`
+to keep the total power in that band.
+
 ## Which view tells the story?
 
 | How fast does the response change? | What does an average hide? |

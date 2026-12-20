@@ -824,23 +824,26 @@ impl<'a> RoleInventory<'a> {
             );
             return;
         }
-        let declaration = self.description.and_then(|plot| {
-            (0..2).find_map(|side| {
-                let original = plot.measurement(side)?;
-                if std::ptr::eq(original, values) {
-                    plot.source_unit(side)
-                } else {
-                    None
+        let original = if values.get_unit().is_some() {
+            values.clone()
+        } else if let Some(unit) = self
+            .description
+            .and_then(|plot| plot.original_measurement_unit(values))
+            .or_else(|| {
+                match role {
+                    Role::X | Role::X0 | Role::X1 => self.authored_sources[0],
+                    Role::Y | Role::Y0 | Role::Y1 | Role::Lower | Role::Upper => {
+                        self.authored_sources[1]
+                    }
+                    _ => None,
                 }
+                .cloned()
             })
-        });
-        let declaration = declaration.or(match role {
-            Role::X | Role::X0 | Role::X1 => self.authored_sources[0],
-            Role::Y | Role::Y0 | Role::Y1 | Role::Lower | Role::Upper => self.authored_sources[1],
-            _ => None,
-        });
-        let original =
-            declaration.map_or_else(|| values.clone(), |unit| values.with_default_unit(unit));
+        {
+            values.with_default_unit(&unit)
+        } else {
+            values.clone()
+        };
         let component = DataComponentInfo::numeric(vec![], &original);
         self.simple(
             role,
@@ -1104,6 +1107,8 @@ impl<'a> RoleInventory<'a> {
                 }
             }
             PlotInput::Matrix { variables } => {
+                let variables =
+                    variables.with_source_units(|variable| plot.matrix_source(variable));
                 let domain = self.domain(
                     DomainSlot::Observations,
                     self.length,
@@ -1124,7 +1129,7 @@ impl<'a> RoleInventory<'a> {
                 );
                 self.push(
                     Role::Variables,
-                    DataPayload::Variables(variables.clone()),
+                    DataPayload::Variables(variables),
                     None,
                     None,
                     vec![domain],

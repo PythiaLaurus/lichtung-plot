@@ -1,5 +1,6 @@
 //! Positive algebraic scales and independent physical and semantic powers.
-use super::{error, Result};
+mod factors;
+use super::{error, logarithmic::Base, Result};
 use num_bigint::BigInt;
 use num_rational::{BigRational as Q, Ratio};
 use num_traits::{One, Zero};
@@ -7,13 +8,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub(super) type Power = Ratio<i64>;
-// A binary64 spans 2098 binary places, from the least subnormal to the
-// high bit of MAX. The numerical kernel allows an expanded power to use
-// one complete span per significand bit, plus its rounding bit. This is a
-// per-power precision contract: neither input length nor previous operations
-// consume it. Multiplication and cancellation of represented operands are free.
+// Prefer the direct integer algorithm for ordinary scales. Above this
+// crossover, retain the factor exactly and evaluate it only after cancellation.
 pub(super) const SPAN: u64 = (f64::MAX_EXP - f64::MIN_EXP) as u64 + f64::MANTISSA_DIGITS as u64;
-pub(super) const POWER_BITS: u64 = SPAN * (f64::MANTISSA_DIGITS as u64 + 1);
+pub(super) const EAGER_BITS: u64 = SPAN * (f64::MANTISSA_DIGITS as u64 + 1);
 
 // Both components round-trip through the signed i32 public power syntax.
 // Symmetric range permits division to negate an exponent; two such fractions
@@ -152,14 +150,16 @@ impl DimensionSignature {
     }
 }
 
-// Value = radicand^(1/degree) * pi^pi times unevaluated factors. A single positive
+// Value = radicand^(1/degree) times powers of pi, ln(base) and symbolic factors. A positive
 // radicand permits exact cross-cancellation before any numerical evaluation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Scale {
     pub radicand: Q,
     pub degree: i64,
     pub pi: Power,
+    pub logarithms: Powers<Base>,
     pub symbols: Powers<String>,
+    pub deferred: BTreeMap<Q, Power>,
 }
 
 impl Default for Scale {
@@ -168,22 +168,14 @@ impl Default for Scale {
     }
 }
 
-fn bounded_pow(q: &Q, exponent: i64) -> Result<Q> {
-    if q.is_one() {
-        return Ok(Q::one());
-    }
-    if exponent.unsigned_abs() > 1
-        && q.numer()
+fn small_power(q: &Q, exponent: i64) -> bool {
+    exponent.unsigned_abs() <= 1
+        || q.is_one()
+        || q.numer()
             .bits()
             .max(q.denom().bits())
             .saturating_mul(exponent.unsigned_abs())
-            > POWER_BITS
-    {
-        return Err(error(
-            "unit scale power exceeds the integer arithmetic budget",
-        ));
-    }
-    Ok(q.pow(i32::try_from(exponent).map_err(|_| error("unit exponent exceeds range"))?))
+            <= EAGER_BITS
 }
 
 impl Scale {
@@ -192,33 +184,63 @@ impl Scale {
             radicand,
             degree: 1,
             pi: Power::zero(),
+            logarithms: Powers(BTreeMap::new()),
             symbols: Powers::default(),
+            deferred: BTreeMap::new(),
         }
     }
 
     pub fn as_rational(&self) -> Option<&Q> {
-        (self.degree == 1 && self.pi.is_zero() && self.symbols.0.is_empty())
-            .then_some(&self.radicand)
+        (self.degree == 1
+            && self.deferred.is_empty()
+            && self.pi.is_zero()
+            && self.logarithms.0.is_empty()
+            && self.symbols.0.is_empty())
+        .then_some(&self.radicand)
     }
 
     pub fn multiply(&mut self, other: &Self, power: Power) -> Result<()> {
         self.pi = checked(self.pi + checked(other.pi * power)?)?;
+        for (&base, &p) in &other.logarithms.0 {
+            self.logarithms.add(base, checked(p * power)?)?;
+        }
         for (identity, &p) in &other.symbols.0 {
             self.symbols.add(identity.clone(), checked(p * power)?)?;
         }
-        if other.radicand.is_one() || power.is_zero() {
+        for (base, &exponent) in &other.deferred {
+            crate::operation::check()?;
+            self.multiply_power(base, checked(exponent * power)?)?;
+        }
+        if !other.radicand.is_one() {
+            self.multiply_power(&other.radicand, checked(power / other.degree)?)?;
+        }
+        Ok(())
+    }
+
+    fn multiply_power(&mut self, base: &Q, exponent: Power) -> Result<()> {
+        let exponent = if let Some(previous) = self.deferred.remove(base) {
+            checked(previous + exponent)?
+        } else {
+            exponent
+        };
+        if exponent.is_zero() {
             return Ok(());
         }
-        let exponent = checked(power / other.degree)?;
         let ratio = Power::new(self.degree, *exponent.denom());
         let degree = self.degree * ratio.denom();
-        if degree > i64::from(i32::MAX) {
-            return Err(error(
-                "combined root degree exceeds signed 32-bit representation",
-            ));
+        let left = *ratio.denom();
+        let right = ratio.numer() * exponent.numer();
+        if degree > i64::from(i32::MAX)
+            || !small_power(&self.radicand, left)
+            || !small_power(base, right)
+        {
+            self.deferred.insert(base.clone(), exponent);
+            return Ok(());
         }
-        let mut q = bounded_pow(&self.radicand, *ratio.denom())?
-            * bounded_pow(&other.radicand, ratio.numer() * exponent.numer())?;
+        let mut q = self
+            .radicand
+            .pow(i32::try_from(left).expect("checked degree"))
+            * base.pow(i32::try_from(right).expect("small integer power"));
         let mut degree = if q.is_one() { 1 } else { degree };
         let mut prime = 2_i64;
         let mut remaining = degree;
@@ -254,6 +276,7 @@ impl Scale {
     pub fn quotient(&self, other: &Self) -> Result<Self> {
         let mut result = self.clone();
         result.multiply(other, -Power::one())?;
+        result.cancel_factors()?;
         Ok(result)
     }
 }

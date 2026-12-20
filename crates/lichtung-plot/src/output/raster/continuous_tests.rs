@@ -156,13 +156,54 @@ fn defaults_aliases_and_atomic_errors() -> Result<()> {
     let mut stream = Vec::new();
     for bad in [
         Format::jpeg().transparent(true),
-        Format::webp().matte(matte),
-        Format::tiff().matte(matte),
         WebpOptions::default().quality(0)?.lossless(true).into(),
         Format::webp().sizing(PngSizing::Width(16384)),
     ] {
         assert!(out.write_to(&mut stream, bad).is_err());
         assert!(stream.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn explicit_matte_reaches_stills_frames_and_pages() -> Result<()> {
+    use crate::{animation::Frames, output::WebpAnimationOptions};
+    use std::time::Duration;
+
+    let sheet = Drawing::new().size(4, 2);
+    let out = sheet.render()?;
+    let matte = OpaqueColor::rgb(12, 34, 56);
+    let webp = WebpOptions::default()
+        .lossless(true)
+        .transparent(true)
+        .sizing(PngSizing::Source);
+    let tiff = TiffOptions::default()
+        .transparent(true)
+        .sizing(PngSizing::Source)
+        .matte(matte);
+    let expected = [12, 34, 56, 255].repeat(8);
+    let bytes = out.encode(webp.clone().matte(matte))?;
+    assert_eq!(decode_raster_rgba8("webp", &bytes)?.2, expected);
+    let frames = Frames::from_figures([(&sheet, Duration::from_millis(20)); 2])?;
+    let bytes = frames.encode(WebpAnimationOptions::from(webp).matte(matte))?;
+    let mut reader = image_webp::WebPDecoder::new(Cursor::new(bytes)).unwrap();
+    let mut rgb = [0; 24];
+    for _ in 0..2 {
+        assert_eq!(reader.read_frame(&mut rgb).unwrap(), 20);
+        assert_eq!(rgb.as_slice(), [12, 34, 56].repeat(8));
+    }
+    let pages = Pages::new(&[&out, &out])?;
+    for (bytes, count) in [(out.encode(tiff.clone())?, 1), (pages.encode(tiff)?, 2)] {
+        let mut reader = Decoder::new(Cursor::new(bytes)).unwrap();
+        for i in 0..count {
+            if i > 0 {
+                reader.next_image().unwrap();
+            }
+            let DecodingResult::U8(data) = reader.read_image().unwrap() else {
+                panic!()
+            };
+            assert_eq!(data, expected);
+        }
     }
     Ok(())
 }
@@ -188,7 +229,7 @@ fn continuous_recipe_roundtrip_and_validation() -> Result<()> {
         "device='tiff'\ncompression='high'",
         "device='jpeg'\nlossless=false",
         "device='webp'\ncompression=false",
-        "device='webp'\nmatte=false",
+        "device='webp'\nmatte='#11223380'",
     ] {
         assert!(
             Format::decode(text.parse::<DocumentMut>().unwrap().as_item(), None).is_err(),

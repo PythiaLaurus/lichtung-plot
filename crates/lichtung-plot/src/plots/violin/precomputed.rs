@@ -17,6 +17,8 @@ use crate::theme::CategoryColors;
 
 #[derive(Debug)]
 pub(crate) struct PreparedRaincloud {
+    pub(super) geometry: Box<crate::plots::RaincloudGeometry>,
+    pub(super) density_slots: Option<Vec<usize>>,
     pub(crate) range: (f64, f64),
     groups: Vec<PreparedRaincloudGroup>,
 }
@@ -246,9 +248,8 @@ struct PreparedRaincloudGroup {
 pub(crate) fn prepare(
     chart: &crate::builder::PlotDescription,
 ) -> Result<(PreparedRaincloud, Vec<String>, Vec<String>), Error> {
-    let input = chart
-        .raincloud_geometry_input()
-        .ok_or_else(|| Error::Render("raincloud requires supplied geometry".into()))?;
+    let (geometry, density_slots) = super::measure::supplied_geometry(chart)?;
+    let input = &geometry;
     let membership = input.membership()?;
     let range = membership.range;
     let alpha = chart.prepare_alpha(AlphaTarget::Point, AlphaUnitKind::Observation, &[])?;
@@ -343,7 +344,16 @@ pub(crate) fn prepare(
                 })
             },
         ))?;
-    Ok((PreparedRaincloud { range, groups }, categories, hues))
+    Ok((
+        PreparedRaincloud {
+            geometry,
+            density_slots,
+            range,
+            groups,
+        },
+        categories,
+        hues,
+    ))
 }
 
 pub(super) fn measure_marks(

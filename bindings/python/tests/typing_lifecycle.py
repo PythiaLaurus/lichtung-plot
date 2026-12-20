@@ -13,7 +13,7 @@ from lichtung_plot.coordinates import (
     Axis, AxisOptions, AxisRef, AxisSide, AxisWindow2D, CategoryLabelSelection, DataCoordinate,
     DataPosition, GridLines, MinorTicks, TickGeneration, Ticks, TimeTicks,
 )
-from lichtung_plot.data import BooleanValues, CategoryValues, DataRole, DataRoleInfo, DataValue, Duration, EstimateStatusBinding, IntegerValues, LocalTimestamp, NativeDataValue, NumericValues, PanelData, RawKey, RawKeyValues, TextValues, TimeValues, Timestamp
+from lichtung_plot.data import BooleanValues, CategoryValues, DataRole, DataRoleInfo, DataValue, Date, Duration, EstimateStatusBinding, IntegerValues, LocalTimestamp, NativeDataValue, NumericValues, PanelData, RawKey, RawKeyValues, TextValues, TimeValues, Timestamp
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
 from lichtung_plot.elements import BracketSpec, ConnectorSpec, CurveShape, DrawnElement, ElementInfo, ElementProperties, ElementRef, Geometry2D, Hit, MultiPolygon, Path2D, PathText, PickFrame, PickedElement, PlotTextAnnotation, Polygon, SignificanceLayout
 from lichtung_plot.formatting import NumericExplanation, NumericOperand
@@ -675,7 +675,7 @@ def guide_panel_contract(guide: GuideHit) -> None:
     assert_type(guide.index, int)
     assert_type(guide.axis, AxisRef | None)
     assert_type(guide.is_minor, bool | None)
-    assert_type(guide.value, float | date | Timestamp | Duration | None)
+    assert_type(guide.value, float | date | Date | Timestamp | Duration | None)
     assert_type(guide.numeric_operand, NumericOperand | None)
     assert_type(guide.category_key, RawKey | None)
     guide.axis = AxisRef.x()  # type: ignore[misc]
@@ -1478,6 +1478,14 @@ def scientific_units_contract(plot: Line, info: DataRoleInfo) -> None:
     assert_type(Unit("V").div(Unit("Hz").pow((1, 2))).dimension, dict[str, tuple[int, int]])
     assert_type(Unit("nm").converter_to("Hz", equivalency=Equivalency.spectral()), Converter)
     assert_type(Quantity(3.6, "km/h").to("m/s").value, float)
+    pin = PlacePoint.project((Quantity(10, "mm"), Quantity(5, "mm")), panel=PanelPath.root())
+    assert_type(pin.projected_units, tuple[Unit | None, Unit | None])
+    assert_type(PlacePoint.project((Quantity(10, "mm"), "site")), PlacePoint)
+    assert_type(PlacePoint.project((1., Quantity(5, "mm"))), PlacePoint)
+    PlacePoint.project((Unit("mm"), 5.))  # type: ignore[arg-type]
+    group = Frames([(plot.copy().y_unit("mm").y_target_unit("cm"), 0.2)])
+    group.push(plot.copy().y_unit("cm"), 0.35)
+    assert_type(group.domains("shared").render(), tuple[TimedOutput, ...])
     assert_type(plot.x_unit("s").y_unit(scope.parse("lab_step")).y_target_unit("mm"), Line)
     assert_type(plot.x_limits(Quantity(0, "s"), Quantity(500, "ms")), Line)
     assert_type(plot.get_y_unit(), Unit | None)
@@ -1505,3 +1513,75 @@ def scientific_units_contract(plot: Line, info: DataRoleInfo) -> None:
     UnitTarget.automatic(domain="viewport")  # type: ignore[arg-type]
     Unit("m").pow(0.5)  # type: ignore[arg-type]
     Quantity(2, UnitTarget.fixed("s"))  # type: ignore[arg-type]
+
+
+def logarithmic_measurement_contract() -> None:
+    from lichtung_plot.units import LogKind, Measurement, Quantity, QuantityKind, Unit
+
+    pressure = Unit.log_level("SPL", Quantity(20, "µPa"), kind="rms_sound_pressure")
+    assert_type(pressure.log_kind, LogKind | None)
+    assert_type(pressure.reference, Quantity | None)
+    assert_type(Unit.log_ratio("dB", "amplitude"), Unit)
+    assert_type(Unit("strain").kind, QuantityKind)
+    assert_type(Unit("kBd").family, str | None)
+    assert_type(Unit("inHg_0C").contexts, dict[str, str])
+    assert_type(Unit("m_e").symbolic_factors, dict[str, tuple[int, int]])
+    record = Unit("m_e").measurements["CODATA-2022:m_e"]
+    assert_type(record, Measurement)
+    assert_type(record.exponent, tuple[int, int])
+    assert_type(record.nominal, str)
+    record.nominal = "0"  # type: ignore[misc]
+    converter = pressure.converter_to("Pa")
+    assert_type(converter.derivative(0.), float)
+    assert_type(converter.propagate_uncertainty(0., 0.1), float)
+    assert_type(converter.convert_density(0., 0.1), float)
+    assert_type(converter.convert_bin_density((-1., 1.), 0.1), float)
+    Unit.log_ratio("dB", "voltage")  # type: ignore[arg-type]
+    Unit.log_level("SPL", 20., "rms_sound_pressure")  # type: ignore[arg-type]
+
+
+def elapsed_time_contract(plot: Line, info: DataRoleInfo) -> None:
+    from lichtung_plot.data import AxisValueType, CfTimeReference
+    from lichtung_plot.units import Quantity, Unit
+
+    elapsed = Duration.from_unit(1, Unit("ms"))
+    assert_type(elapsed, Duration)
+    assert_type(Duration.from_ratio(1, 3, "s"), Duration)
+    assert_type(elapsed.whole_units("ns"), int)
+    assert_type(elapsed.to_quantity(Unit("s")), Quantity)
+    assert_type(Quantity(1, "ms").to_duration(), Duration)
+    ref = CfTimeReference("ns since 2000-01-01", calendar="gregorian")
+    assert_type(ref.unit, Unit)
+    assert_type(ref.epoch, Timestamp)
+    assert_type(ref.encode_integer(ref.decode_integer(2**63)), int)
+    assert_type(ref.encode(ref.decode_ratio(3, 2)), float)
+    times = TimeValues.from_cf("clock", [0, 1.5, None], ref)
+    assert_type(times.cf_reference, CfTimeReference | None)
+    assert_type(TimeValues.from_cf("t", [1], units=ref.units, time_scale="unix"), TimeValues)
+    assert_type(info.cf_reference, CfTimeReference | None)
+    assert_type(info.domains[0].components[0].cf_reference, CfTimeReference | None)
+    requirement = plot.get_recipe().bindings()[0].requirements[0]
+    assert_type(requirement.temporal_type, AxisValueType | None)
+    assert_type(requirement.cf_reference, CfTimeReference | None)
+    Duration.from_unit(0.5, "ms")  # type: ignore[arg-type]
+    Duration.from_ratio(1, 0.5, "ms")  # type: ignore[arg-type]
+    TimeValues.from_cf("clock", [1], ref, calendar="julian")  # type: ignore[call-overload]
+
+def secondary_measurements(plot: Scatter) -> None:
+    from lichtung_plot.coordinates import SecondaryAxis, UnitTransform
+    from lichtung_plot.units import Equivalency, Quantity, Unit, UnitTarget
+    eq = Equivalency.spectral()
+    opts = AxisOptions(unit=Unit("nm"), target_unit="Hz", equivalency=eq)
+    assert_type(opts.target_unit, UnitTarget | None)
+    plot.secondary_axis("right", independent=opts)
+    plot.secondary_axis("top", unit="Hz", equivalency=eq)
+    plot.secondary_axis("left", factor=1.8, offset=32., result_unit="°F")
+    plot.axis_in(AxisRef.secondary("right", 0), target_unit="nm")
+    sec = plot.get_secondary_axis(AxisRef.secondary("right", 0))
+    assert_type(sec, SecondaryAxis)
+    assert_type(sec.independent, AxisOptions | None)
+    assert_type(sec.transform, UnitTransform | None)
+    assert_type(sec.result_unit, Unit | None)
+    assert_type(sec.equivalency, Equivalency | None)
+    ruler = Axis.left(window=(Quantity(1., "mm"), Quantity(1., "cm")), target_unit="m")
+    assert_type(ruler.get_options().unit, Unit | None)

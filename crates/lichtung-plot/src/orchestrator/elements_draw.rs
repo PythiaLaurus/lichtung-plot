@@ -9,9 +9,11 @@
 
 pub(crate) mod empty_notes;
 mod guide;
+mod measurements;
 pub(crate) mod panel_annotation;
 mod path_text;
 mod placement;
+mod scale_bar;
 pub(crate) use placement::{
     validate_live_placement_axes, PanelCapture, StandaloneInput, StandaloneOutput,
 };
@@ -28,7 +30,7 @@ use std::sync::Arc;
 use super::scientific_overlay::{measure_scientific_layer, MeasuredScientificDraw};
 use crate::builder::PlotDescription;
 use crate::coordinates::space::{secondary::SecondaryProjection, FrameContext};
-use crate::coordinates::{Affine2D, AxisRef, DataClip, SecondaryAxisKind, Transform2D};
+use crate::coordinates::{Affine2D, AxisRef, DataClip, Transform2D};
 use crate::data::{AxisValues, RawKey};
 use crate::elements::drawn::{measure_op_bounds, OpBounds};
 use crate::elements::ops::{authored_declarations, authored_row_group_key, path_text as label_ops};
@@ -214,64 +216,63 @@ impl AuthoredElementsSnapshot {
                 })?;
             let sec =
                 source.effective_secondary_axis(base_sec, *index, facet_cell, &local_panel)?;
-            let binding = Rc::new(match sec.kind() {
-                SecondaryAxisKind::Converted(tf) => SecondaryProjection::Converted {
+            let binding = Rc::new(if let Some(tf) = sec.mapping()? {
+                SecondaryProjection::Converted {
                     transform: tf.clone(),
-                },
-                SecondaryAxisKind::Independent => {
-                    let opts = sec.get_options();
-                    let range = host_context
-                        .and_then(|ctx| ctx.registered.secondary_temporal.get(axis))
-                        .and_then(|t| t.display_extent().ok())
-                        .or_else(|| {
-                            shared_secondary
-                                .get(axis)
-                                .and_then(|entry| entry.independent)
-                        })
-                        .or(opts.window)
-                        .or_else(|| {
-                            host_context
-                                .and_then(|ctx| ctx.registered.secondary_auto_ranges.get(axis))
-                                .copied()
-                        })
-                        .map_or_else(
-                            || {
-                                let overlay_slice = host_context.map_or(&[][..], |ctx| {
-                                    ctx.registered.scientific_overlays.as_slice()
-                                });
-                                let slices = [overlay_slice];
-                                crate::elements::overlay::independent_secondary_auto_bounds(
-                                    source,
-                                    *side,
-                                    *index,
-                                    &opts.scale,
-                                    facet_cell,
-                                    Some(&local_panel),
-                                    &slices,
-                                )
-                            },
-                            |range| Ok(Some(range)),
-                        )?
-                        .unwrap_or_else(|| {
-                            if horiz {
-                                projection.x_range()
-                            } else {
-                                projection.y_range()
-                            }
-                        });
+                }
+            } else {
+                let opts = sec.get_options();
+                let range = host_context
+                    .and_then(|ctx| ctx.registered.secondary_temporal.get(axis))
+                    .and_then(|t| t.display_extent().ok())
+                    .or_else(|| {
+                        shared_secondary
+                            .get(axis)
+                            .and_then(|entry| entry.independent)
+                    })
+                    .or(opts.window)
+                    .or_else(|| {
+                        host_context
+                            .and_then(|ctx| ctx.registered.secondary_auto_ranges.get(axis))
+                            .copied()
+                    })
+                    .map_or_else(
+                        || {
+                            let overlay_slice = host_context.map_or(&[][..], |ctx| {
+                                ctx.registered.scientific_overlays.as_slice()
+                            });
+                            let slices = [overlay_slice];
+                            crate::elements::overlay::independent_secondary_auto_bounds(
+                                source,
+                                *side,
+                                *index,
+                                &opts.scale,
+                                facet_cell,
+                                Some(&local_panel),
+                                &slices,
+                            )
+                        },
+                        |range| Ok(Some(range)),
+                    )?
+                    .unwrap_or_else(|| {
+                        if horiz {
+                            projection.x_range()
+                        } else {
+                            projection.y_range()
+                        }
+                    });
 
-                    SecondaryProjection::Independent {
+                SecondaryProjection::Independent {
+                    range,
+                    frozen_scaled_range: None,
+                    scale: opts.scale.clone(),
+                    reversed: opts.reversed,
+                    breaks: opts.breaks.clone(),
+                    map: crate::coordinates::scale::PiecewiseBreakMap::build(
                         range,
-                        frozen_scaled_range: None,
-                        scale: opts.scale.clone(),
-                        reversed: opts.reversed,
-                        breaks: opts.breaks.clone(),
-                        map: crate::coordinates::scale::PiecewiseBreakMap::build(
-                            range,
-                            &opts.scale,
-                            &opts.breaks,
-                        )?,
-                    }
+                        &opts.scale,
+                        &opts.breaks,
+                    )?,
                 }
             });
             let mut cache = resolved.borrow_mut();
@@ -796,8 +797,9 @@ impl AuthoredElementsSnapshot {
                 );
             }
             let selected = captured.select_axes(axes.x.as_ref(), axes.y.as_ref())?;
+            let measured = measurements::authored(&layer, captured, &selected, [true; 2])?;
             return prepare_standalone_authored_projected_layer(
-                &layer,
+                &measured,
                 captured,
                 &captured.projection.0,
                 &selected,
@@ -2274,6 +2276,9 @@ fn collect_leaf_text_requirements(
     let row_allowed = |i: usize| row_mask.is_none_or(|m| m.get(i).copied().unwrap_or(false));
 
     match &el.kind {
+        ElementKind::Guide { guide } if guide.is_scale_bar() => {
+            census.push_element(&guide.scale_bar_label()?)?;
+        }
         ElementKind::Bracket { .. } => {
             bracket::visit_labels(
                 el,
@@ -2510,16 +2515,15 @@ struct StandaloneScientificPlan {
 fn standalone_scientific_layer(
     owned: &PlotDescription,
     projection: &Projection,
-) -> crate::builder::ScientificLayer {
+    captured: &crate::elements::drawn::CapturedPanelProjection,
+    selected: &crate::elements::projection::SelectedPanelAxes<'_>,
+) -> Result<crate::builder::ScientificLayer> {
     let mut sci = crate::builder::ScientificLayer::from_snapshot(owned.clone(), 0);
+    measurements::primary(&mut sci.source, captured, selected)?;
     let kinds = crate::elements::overlay::plot_axis_domain_kinds(&sci.source);
     let ranges = [projection.x_range(), projection.y_range()];
     for side in 0..2 {
-        let category_labels = sci.source.payload_mut().axes[side].category_labels.clone();
-        let mut spec = crate::layout::AuthoredAxisSpec {
-            category_labels,
-            ..crate::layout::AuthoredAxisSpec::default()
-        };
+        let spec = &mut sci.source.payload_mut().axes[side];
         let (lower, upper) = ranges[side];
         if matches!(
             kinds[side],
@@ -2530,9 +2534,8 @@ fn standalone_scientific_layer(
         {
             spec.window = Some(crate::layout::RawWindow::from_pair((lower, upper)));
         }
-        sci.source.payload_mut().axes[side] = spec;
     }
-    sci
+    Ok(sci)
 }
 
 pub(crate) fn validate_projected_axis_domains(
@@ -2585,7 +2588,7 @@ fn prepare_standalone_projected_layer(
         Some(theme) => theme.resolve()?,
         None => crate::Theme::publication().resolve()?,
     };
-    let mut sci = standalone_scientific_layer(owned, &local_projection);
+    let mut sci = standalone_scientific_layer(owned, &local_projection, captured, selected)?;
     sci.source_view = view.cloned();
     let Some(rows) =
         crate::orchestrator::scientific_overlay::build_row_selection(&sci, None, None)?
@@ -3732,6 +3735,7 @@ fn geometry_kind_for_element(el: &Element) -> Vec<crate::elements::GeometryKind>
     use crate::elements::GeometryKind as G;
     match &el.kind {
         ElementKind::Point { .. } | ElementKind::Markers { .. } => vec![G::Point],
+        ElementKind::Guide { guide } if guide.is_scale_bar() => vec![G::Segment, G::Text],
         ElementKind::Guide { guide } if guide.is_band() => vec![G::Polygon],
         ElementKind::Line { .. } | ElementKind::Guide { .. } => vec![G::Line],
         ElementKind::Bracket { .. } => vec![G::Path, G::Text],
@@ -5573,7 +5577,27 @@ fn emit_leaf_element(
                 &eff_tf,
                 layer_scales.map(|ctx| ctx.source),
             )?;
-            let snapshot = super::layers::GuideSnapshot::measure(guide, &projection, forest_log)?;
+            let effective = if let Some(panel) = frame.frozen_panel {
+                panel
+                    .metadata
+                    .measurement(&AxisRef::X)
+                    .map(|m| &m.effective)
+            } else {
+                layer_scales.and_then(|ctx| ctx.source.payload.axes[0].effective_unit())
+            };
+            let snapshot =
+                super::layers::GuideSnapshot::measure(guide, &projection, forest_log, effective)?;
+            if let Some(anchor) = snapshot.scale_label {
+                let label = scale_bar::label(el, guide, anchor, panel_clip, frame, request, scope)?;
+                if let Some(ctx) = layer_scales {
+                    ctx.guide_geometry
+                        .borrow_mut()
+                        .get_or_insert_with(GeometrySnapshot::new)
+                        .text(label.placement, &label.plan, Some(panel_clip))?;
+                }
+                let size = label.plan.style.font_size;
+                text::append(ops, member_recorder.as_deref_mut(), None, Some(label), size)?;
+            }
             if let Some(ctx) = layer_scales {
                 let mut ink = ctx.guide_geometry.borrow_mut();
                 snapshot.record(
@@ -8183,12 +8207,17 @@ fn guide_projection(
     ];
     let mut axes = [None; 2];
     for (side, default) in defaults.into_iter().enumerate() {
-        if guide.anchors(side == 0).is_none() {
+        if !guide.uses_axis(side == 0) {
             continue;
         }
         let axis = effective_transform_axis(transform, side, default)
             .ok_or_else(|| Error::Data("guide requires its original data axes".into()))?;
         let is_primary = matches!((side, axis), (0, AxisRef::X) | (1, AxisRef::Y));
+        if guide.is_scale_bar() && (!is_primary || *transform != guide.default_transform()) {
+            return Err(Error::Data(
+                "scale_bar requires the unmodified primary x projection".into(),
+            ));
+        }
         // Frozen placements have already checked their selected axis metadata.
         if frame.frozen_panel.is_none() {
             let numeric = if is_primary {
@@ -8479,7 +8508,7 @@ fn element_has_numeric_axis_value(
     use ElementKind;
 
     match &element.kind {
-        ElementKind::Guide { guide } => Ok(guide.anchors(horizontal).is_some()),
+        ElementKind::Guide { guide } => Ok(guide.uses_axis(horizontal)),
         ElementKind::Point { x, y } | ElementKind::Line { x, y } => {
             let column = if horizontal { x } else { y };
             optional_finite_values_have_kept_row(column.as_ref(), row_mask)

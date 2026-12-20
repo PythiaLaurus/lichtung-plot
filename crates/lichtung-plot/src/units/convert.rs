@@ -1,4 +1,6 @@
 //! Compilation of checked physical relations, separate from axis geometry.
+mod model;
+
 use super::{
     algebra::{integer, Scale},
     calculus, error, math, QuantityKind, Result, Unit,
@@ -221,7 +223,7 @@ impl Converter {
             }
             if value == 0.
                 && (self.source().0.log.is_none()
-                    || self.target().log_kind().is_some()
+                    || self.target().0.log.is_some()
                         && self.0.scale.as_rational().is_some_and(One::is_one))
             {
                 return Ok(value);

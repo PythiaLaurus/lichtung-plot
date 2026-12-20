@@ -945,6 +945,11 @@ them from `get_panel`. Reentrant Python conversions during numeric or path
 iteration preserve inner plot edits, propagate the original exception, and do
 not commit the rejected outer edit.
 
+See [distribution units](#distribution-units) to declare the unit of samples or bin
+edges with `x_unit` and read `stat_result()` in the target unit. You can pass
+existing `NumericValues` as `samples`, `value` or numeric columns of supplied
+geometry. They retain their units.
+
 For supplied histograms use `histogram(data, bin_lower=..., bin_upper=...,
 bin_height=..., bin_stat="density")`. Optional KDE and rug columns have their
 own `kde_data` and `rug_data` source arguments; without a source they take

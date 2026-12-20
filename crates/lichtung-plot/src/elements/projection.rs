@@ -312,11 +312,20 @@ impl CapturedPanelProjection {
     }
 }
 
+/// A frozen axis retains its effective representation and the source
+/// declaration available to bare layers. Column metadata types only that column.
+#[derive(Debug)]
+pub(crate) struct FrozenMeasurement {
+    pub(crate) effective: crate::units::Unit,
+    pub(crate) default: Option<crate::units::Unit>,
+    /// Only the relation explicitly enabled on this frozen axis applies.
+    pub(crate) equivalency: Option<crate::units::Equivalency>,
+}
+
 /// Captured per-axis scientific projection metadata for one frozen panel.
 #[derive(Debug, Default)]
 pub(crate) struct PanelProjectionMetadata {
-    units: [Option<crate::units::Unit>; 2],
-    relations: [Option<crate::units::Equivalency>; 2],
+    pub(crate) measurements: Vec<(AxisRef, FrozenMeasurement)>,
     pub(crate) forest_log: bool,
     pub(crate) temporal: [Option<PreparedTemporalAxis>; 2],
     pub(crate) categories: [Option<CategoryProjectionMetadata>; 2],
@@ -435,6 +444,13 @@ fn capture_frozen_primary_axis(
 }
 
 impl PanelProjectionMetadata {
+    pub(crate) fn measurement(&self, axis: &AxisRef) -> Option<&FrozenMeasurement> {
+        self.measurements
+            .iter()
+            .find(|(key, _)| key == axis)
+            .map(|(_, unit)| unit)
+    }
+
     /// Shared metadata for panels without temporal or categorical primary axes.
     pub(crate) fn empty() -> Arc<Self> {
         static EMPTY: OnceLock<Arc<PanelProjectionMetadata>> = OnceLock::new();
@@ -452,19 +468,44 @@ impl PanelProjectionMetadata {
     ) -> Result<Arc<Self>> {
         crate::operation::checkpoint()?;
         let mut metadata = Self {
-            relations: [0, 1].map(|i| registered.source.axis_equivalency(i)),
-            units: registered
-                .source
-                .payload
-                .axes
-                .each_ref()
-                .map(|a| a.effective_unit().cloned()),
             forest_log: registered.source.forest_log(),
             secondary: secondary.unwrap_or_default(),
             ..Self::default()
         };
+        for (axis, spec) in [AxisRef::X, AxisRef::Y]
+            .into_iter()
+            .zip(&registered.source.payload.axes)
+        {
+            if let Some(unit) = spec.effective_unit() {
+                metadata.measurements.push((
+                    axis,
+                    FrozenMeasurement {
+                        effective: unit.clone(),
+                        default: spec.units.as_ref().and_then(|u| u.source.clone()),
+                        equivalency: spec.units.as_ref().and_then(|u| u.equivalency),
+                    },
+                ));
+            }
+        }
+        for entry in metadata.secondary.iter() {
+            if let Some(axis) = registered.source.get_secondary_axis_spec(&entry.axis) {
+                if let Some(unit) = axis.display_unit() {
+                    metadata.measurements.push((
+                        entry.axis.clone(),
+                        FrozenMeasurement {
+                            effective: unit.clone(),
+                            default: axis
+                                .get_independent()
+                                .and_then(|opts| opts.get_unit())
+                                .cloned(),
+                            equivalency: axis.get_equivalency(),
+                        },
+                    ));
+                }
+            }
+        }
         let Some(axes_owner) = registered.axes.coordinate() else {
-            return if metadata.secondary.is_empty() {
+            return if metadata.secondary.is_empty() && metadata.measurements.is_empty() {
                 Ok(Self::empty())
             } else {
                 source_arc(metadata)
@@ -489,7 +530,7 @@ impl PanelProjectionMetadata {
             .iter()
             .all(|source| source.temporal.is_none() && source.categories.is_none())
             && metadata.secondary.is_empty()
-            && metadata.units.iter().all(Option::is_none)
+            && metadata.measurements.is_empty()
             && metadata.primary.iter().all(Option::is_none)
         {
             crate::operation::checkpoint()?;
@@ -569,6 +610,20 @@ impl PanelProjectionMetadata {
             })
     }
 
+    pub(crate) fn resolve_number(
+        &self,
+        axis: &AxisRef,
+        value: &crate::text::position::Number,
+        axis_name: &str,
+    ) -> Result<f64> {
+        let unit = self.measurement(axis);
+        value.resolve(
+            unit.map(|u| &u.effective),
+            unit.and_then(|u| u.equivalency),
+            axis_name,
+        )
+    }
+
     /// Resolve one typed data coordinate to the display coordinate projected by the panel.
     pub(crate) fn resolve_side(
         &self,
@@ -602,7 +657,7 @@ impl PanelProjectionMetadata {
             };
         }
         match &coordinate.0 {
-            DataValue::Numeric(value) => value.resolve(self.units[side].as_ref(),self.relations[side],axis_name).map(Some),
+            DataValue::Numeric(value) => self.resolve_number(&[AxisRef::X,AxisRef::Y][side], value, axis_name).map(Some),
             _ => Err(Error::Data(
                 format!(
                     "project {axis_name}: expected finite numeric coordinate matching the actual axis"

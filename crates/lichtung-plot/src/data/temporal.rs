@@ -289,15 +289,22 @@ impl TimeZone {
                 )
             },
         )?;
+        let local_time = |offset| {
+            utc.naive_utc().checked_add_offset(offset).ok_or_else(|| {
+                Error::Data(
+                    format!("local timestamp in {self} exceeds chrono calendar range").into(),
+                )
+            })
+        };
         match self.resolve_zone()? {
             ResolvedZone::Fixed(offset) => {
-                let local_dt = utc.with_timezone(&offset).naive_local();
+                let local_dt = local_time(offset)?;
                 let local = LocalTimestamp::from_naive(local_dt)?;
                 Ok((local, offset.local_minus_utc(), None))
             }
             ResolvedZone::Iana(tz) => {
                 let zoned = utc.with_timezone(&tz);
-                let local_dt = zoned.naive_local();
+                let local_dt = local_time(zoned.offset().fix())?;
                 let offset_secs = zoned.offset().fix().local_minus_utc();
                 let fold = match tz.from_local_datetime(&local_dt) {
                     LocalResult::Ambiguous(_, latest) => {
@@ -479,6 +486,8 @@ impl Timestamp {
     /// Return this same UTC instant with validated display/source timezone metadata.
     pub fn with_zone(self, zone: Option<TimeZone>) -> Result<Self> {
         let (offset_seconds, fold) = match &zone {
+            // A fixed offset needs no local calendar conversion or DST lookup.
+            Some(TimeZone::FixedOffset(offset)) => (Some(*offset), Some(0)),
             Some(zone) => {
                 let (_, offset, fold) = zone.to_local(&self)?;
                 (Some(offset), Some(fold.unwrap_or(0)))
@@ -646,7 +655,7 @@ impl Duration {
 }
 
 macro_rules! temporal_column {
-    ($name:ident, $element:ty, $read:ty, $read_value:expr, $doc:literal $(, $extra:ident: $extra_type:ty)*) => {
+    ($name:ident, $element:ty, $read:ty, $read_value:expr, $doc:literal $(, $extra:ident: $extra_type:ty)* $(; $metadata:ident: $metadata_type:ty)?) => {
         #[doc = $doc]
         #[derive(Debug, Clone)]
         pub struct $name {
@@ -655,6 +664,7 @@ macro_rules! temporal_column {
             source: super::binding::VectorSource,
             field: Option<std::sync::Arc<super::RawKey>>,
             $($extra: $extra_type,)*
+            $(pub(super) $metadata: Option<$metadata_type>,)?
         }
 
         impl $name {
@@ -674,15 +684,24 @@ macro_rules! temporal_column {
                 values: impl IntoIterator<Item = Option<$element>>,
             ) -> Result<Self> {
                 let values = super::source::collect_source(values.into_iter().map(Ok))?;
-                Ok(Self {
-                    name: std::sync::Arc::from(name.into()),
+                Ok(Self::from_collected(name.into(), $($extra,)* values))
+            }
+
+            pub(super) fn from_collected(
+                name: String,
+                $($extra: $extra_type,)*
+                values: Vec<Option<$element>>,
+            ) -> Self {
+                Self {
+                    name: std::sync::Arc::from(name),
                     source: super::binding::VectorSource::direct_nullable(
                         values.len(), values.iter().any(Option::is_none),
                     ),
                     field: None,
                     values: values.into(),
                     $($extra,)*
-                })
+                    $($metadata: None,)?
+                }
             }
 
             /// Original captured source.
@@ -787,7 +806,7 @@ macro_rules! temporal_column {
         }
         impl PartialEq for $name {
             fn eq(&self, other: &Self) -> bool {
-                self.name == other.name && self.values == other.values $(&& self.$extra == other.$extra)*
+                self.name == other.name && self.values == other.values $(&& self.$extra == other.$extra)* $(&& self.$metadata == other.$metadata)?
             }
         }
         impl Eq for $name {}
@@ -806,7 +825,7 @@ temporal_column!(
     Timestamp,
     &Timestamp,
     Option::as_ref,
-    "An immutable nullable column of exact instants and timezone metadata."
+    "An immutable nullable column of exact instants and timezone metadata."; cf_reference: super::CfTimeReference
 );
 temporal_column!(DurationValues, Duration, Duration, |value: &Option<Duration>| *value, "An immutable nullable column of exact elapsed durations.", unit: DurationUnit);
 

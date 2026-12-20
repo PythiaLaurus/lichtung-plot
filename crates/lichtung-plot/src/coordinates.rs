@@ -25,8 +25,8 @@ pub use secondary::{
 };
 pub use space::{Affine2D, CoordSpace, DataClip, Transform2D};
 pub use time::{
-    AxisBound, AxisTickPolicy, AxisValue, AxisWindow, CalendarUnit, TimeFormat, TimeGranularity,
-    TimeTickContext, TimeTickPositions, TimeTicks,
+    AxisBound, AxisTickPolicy, AxisValue, AxisWindow, CalendarAmbiguous, CalendarNonexistent,
+    CalendarUnit, TimeFormat, TimeGranularity, TimeTickContext, TimeTickPositions, TimeTicks,
 };
 pub use transform::{
     CoordinateFrame, CoordinateGrid, Coordinates, CustomProjection, Domain2D, FloatingAxis,

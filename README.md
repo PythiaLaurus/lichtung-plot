@@ -114,6 +114,19 @@ Publish the same frozen result at another size, write it to a binary stream, or
 place fixed SVG/PNG content using its actual layout. No statistical preparation,
 font discovery or layout is repeated when reusing an Output.
 
+## Change the units of a spectrum
+
+A detector records power per nanometre. To compare it with a spectrum in
+terahertz, convert both axes: frequency runs in the opposite direction,
+and each watt now spans a different interval. A band from 475 to 525 nm
+averaging 0.7 W/nm still carries 35 W after conversion.
+
+The [Rust](crates/lichtung-plot/examples/spectral_density.rs) and
+[Python](bindings/python/examples/scientific_units.py) examples on this
+development branch show how to convert individual samples and whole bands.
+The [units guide](docs/en/src/sections/axes.md#measurements) also covers
+automatic prefixes, physical limits and sound pressure references.
+
 ## Reuse a declaration
 
 Extract an editable TOML recipe without keeping the observations in the file:

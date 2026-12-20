@@ -2,7 +2,7 @@
 
 pub use crate::layers::{
     BarPointLayer, GuideGeometry, GuideRangeEffect, GuideSpec, GuideStyle, InfiniteLineSpec,
-    LineSpace, PointLayer,
+    LineSpace, PointLayer, ScaleBarOptions,
 };
 pub use crate::significance::{
     significance_attached, significance_pairwise, Attached, Pairwise, Significance,

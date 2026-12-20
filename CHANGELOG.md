@@ -1,5 +1,64 @@
 # Changelog
 
+## 0.7.0 — Unreleased
+
+### Migration from 0.6
+
+- Set `recipe_version = "0.7.0"`, use the [0.7 schema](specs/recipe-0.7.0.schema.json)
+  and run `lichtung-plot check figure.toml`. Review any units previously
+  attached as text to a color channel or secondary axis. Use a scientific
+  unit for a measurement and `NumericUnit` for literal formatting.
+- In Rust, `ColorChannel::unit` and `result_unit` on `AxisOptions` and
+  `SecondaryAxis` now return `Result`. Use `?` to handle invalid declarations.
+  Unit queries return `Unit` references; use `expression()` for the author’s
+  spelling. Read secondary-axis settings with `get_transform()` and
+  `get_result_unit()`. In Python use `.expression` on a returned `Unit`.
+- For constant responses, R² is undefined. Rust `ols`, `ols_with_operation`
+  and `FitDiagnostics::r_squared()` now use `Option<f64>` for this value;
+  Python returns `None`. The coefficients and predictions remain available.
+- Code that enumerates bar input modes should handle `estimates_with_intervals`.
+  Use this mode for an interval that can exclude the estimate. The original
+  error-bar mode still requires the interval to contain it.
+- A Python date query can return `lichtung_plot.data.Date` outside years
+  1–9999. Dates within that range still come back as `datetime.date`.
+
+### Added
+
+- Keep measurements in their original units and choose how to display them.
+  Set a fixed target, choose a prefix from the data or visible window, or
+  supply a `Quantity` for a limit. Reuse measurements across secondary
+  axes, scales, tables, panels, recipes and finite frame sequences.
+- Convert ratios and levels with explicit references, distinguish temperature
+  points from differences, and select physical relations such as vacuum
+  wavelength to frequency. Propagate uncertainties and densities. The
+  [spectrum example](crates/lichtung-plot/examples/spectral_density.rs)
+  shows why a finite band and a point sample use different conversions.
+- Inspect units on computed fields, preserve the reference for a fitted
+  kernel bandwidth and keep the original calculation when rebinding sample
+  recipes. For example, 10 mm bins still span 1 cm after switching to a
+  column measured in centimetres.
+- Use measured `ndarray` views, Polars columns and typed SI values from
+  `uom` with the `lichtung-plot-ndarray` feature `uom`.
+- Select the weekday and starting week for calendar ticks. Choose how
+  repeated or missing local times are treated. Interpret supported CF
+  elapsed times relative to their recorded epoch.
+- Embed text from variable TrueType and CFF2 fonts in PDF. The renderer
+  retains source text for shaped clusters and assembled math symbols.
+  Text selection and extraction can vary by reader. Outlines remain
+  the default.
+
+### Fixed
+
+- Kernel density estimation now preserves the scale of small nonconstant
+  samples. Automatic bar ranges include the estimate even when both
+  interval endpoints lie on the same side of it.
+- Calendar ticks handle repeated hours and skipped dates. Symmetric log
+  scales reject bases at or below one; ordinary logarithmic color scales
+  also support positive bases below one.
+- Natural page sizing accounts for wrapped axis titles. WebP and TIFF
+  honor an explicit background matte, and JPEG 2000 records resolution
+  in both capture and display metadata.
+
 ## 0.6.0 — 2026-12-20
 
 ### Breaking changes

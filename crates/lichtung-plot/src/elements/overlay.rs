@@ -640,7 +640,7 @@ pub(crate) fn plan_secondary_axis_for_overlay(
             if let Some(found) = matching.get(*index) {
                 match found.kind() {
                     SecondaryAxisKind::Independent => Ok(None),
-                    SecondaryAxisKind::Converted(_) => Err(Error::Data(
+                    SecondaryAxisKind::Converted(_) | SecondaryAxisKind::ConvertedUnit(_) => Err(Error::Data(
                         format!(
                             "cannot attach an overlay layer to converted secondary axis {side:?}[{index}]; declare an independent secondary axis or choose a free index"
                         )
@@ -972,6 +972,14 @@ fn extract_marginal_source(
     p.primary_present = true;
     p.primary_visible = other.primary_visible_override();
     if !matches!(part, MarginalRegion::Joint) {
+        if matches!(part, MarginalRegion::Right) {
+            p.axes[0].units = p.axes[1].units.take();
+        }
+        p.axes[1].units = None;
+        if let Some(units) = &mut p.axes[0].units {
+            units.window = [None, None];
+            units.ticks = None;
+        }
         p.axes[0].window = None;
         p.axes[1].window = None;
         p.axes[0].exact_ticks = None;
@@ -1035,6 +1043,7 @@ pub(crate) fn extract_composite_source_view(
             p.axes[1].window = None;
             p.axes[0].exact_ticks = None;
             p.axes[1].exact_ticks = None;
+            extracted.extract_matrix_units([x_key, y_key]);
             Ok(extracted)
         }
         _ => Err(Error::Data(

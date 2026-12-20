@@ -1,5 +1,6 @@
 //! Actual probability density and separate display widths of each prepared group.
 
+use crate::plots::distribution_units::measured;
 use std::sync::Arc;
 
 use crate::{
@@ -124,6 +125,7 @@ impl DensityProfiles {
         &self.0.normalized_width
     }
     /// Actual kernel bandwidth at each node of its group.
+    /// Nonlinear display conversions retain the original kernel unit.
     pub fn bandwidth(&self) -> &NumericValues {
         &self.0.bandwidth
     }
@@ -161,6 +163,30 @@ impl DensityProfiles {
     }
 }
 
+fn profile_components(
+    groups: &GroupKeys,
+    columns: [&NumericValues; 5],
+) -> Result<Vec<DataComponentInfo>> {
+    let mut components = groups.components()?;
+    crate::data::source::reserve_source(&mut components, columns.len())?;
+    for (name, values) in [
+        "coordinate",
+        "density",
+        "normalized_width",
+        "bandwidth",
+        "display_maximum",
+    ]
+    .into_iter()
+    .zip(columns)
+    {
+        components.push(DataComponentInfo::scientific(
+            name,
+            &DataPayload::Numeric(values.clone()),
+        )?);
+    }
+    Ok(components)
+}
+
 impl super::PreparedViolin {
     fn summaries(
         &self,
@@ -186,7 +212,13 @@ impl super::PreparedViolin {
             )),
         };
         // Violin computes whiskers but does not select a separate outlier population.
-        BoxSummary::from_result(owner, groups, fields, members, None)
+        BoxSummary::from_result(
+            owner,
+            groups,
+            fields.measured(self.measure.as_ref().map(|m| m.position.target()))?,
+            members,
+            None,
+        )
     }
 
     pub(crate) fn scientific_result(
@@ -249,27 +281,36 @@ impl super::PreparedViolin {
                 .iter()
                 .flat_map(|d| std::iter::repeat_n(d.maximum, n)),
         )?;
+        let units = self.measure.as_deref();
+        let point = units.map(|m| m.position.target());
+        let height = units.map(|m| m.height.target());
+        let coordinate = measured(coordinate, point)?;
+        let density = measured(density, height)?;
+        let display_maximum = measured(display_maximum, height)?;
+        let bandwidth = measured(bandwidth, units.map(|m| m.bandwidth.target()))?;
+        let normalized_width = if units.is_some() {
+            normalized_width.unit("1")?
+        } else {
+            normalized_width
+        };
         let observations = observations(
             chart,
             owner,
             &input,
+            point,
             sample.groups.iter().flat_map(|group| &group.observations),
         )?;
 
-        let mut components = groups.components()?;
-        crate::data::source::reserve_source(&mut components, 5)?;
-        for (name, values) in [
-            ("coordinate", &coordinate),
-            ("density", &density),
-            ("normalized_width", &normalized_width),
-            ("bandwidth", &bandwidth),
-            ("display_maximum", &display_maximum),
-        ] {
-            components.push(DataComponentInfo::scientific(
-                name,
-                &DataPayload::Numeric(values.clone()),
-            )?);
-        }
+        let components = profile_components(
+            &groups,
+            [
+                &coordinate,
+                &density,
+                &normalized_width,
+                &bandwidth,
+                &display_maximum,
+            ],
+        )?;
         // Every node of one estimated curve depends on the same admitted group.
         let node_members = crate::data::source::collect_source(
             members

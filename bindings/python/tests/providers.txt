@@ -1,0 +1,18 @@
+# Wheel acceptance only. Import and exercise the package before installing
+# these producers. Keep both interpreter profiles on the same Arrow ABI.
+numpy==2.2.6
+polars==1.41.2
+polars-runtime-32==1.41.2
+pyarrow==22.0.0
+
+# CPython 3.10 and compatible older producers.
+pandas==2.3.3 ; python_version < "3.12"
+pint==0.24.4 ; python_version < "3.12"
+pint-pandas==0.7.1 ; python_version < "3.12"
+astropy==6.1.7 ; python_version < "3.12"
+
+# The newer acceptance interpreter can use the reviewed Pint release.
+pandas==3.1.1 ; python_version >= "3.12"
+pint==0.26.2 ; python_version >= "3.12"
+pint-pandas==0.8.0 ; python_version >= "3.12"
+astropy==8.0.3 ; python_version >= "3.12"

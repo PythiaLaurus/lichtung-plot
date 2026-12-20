@@ -451,7 +451,7 @@ fn share_secondary(
             frame,
             unit.include(opts.format.as_deref(), &panel.scope, label),
         )?;
-        if let Some(name) = &opts.result_unit {
+        if let Some(name) = sec.display_unit() {
             if result_unit.as_ref().is_some_and(|other| other != name) {
                 return at_frame(
                     frame,

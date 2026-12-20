@@ -155,3 +155,29 @@ fn wide_exact_tick_reserves_the_automatic_y_band_before_width_selection() -> Res
     assert!(error.to_string().contains("layout fit"), "{error}");
     Ok(())
 }
+
+#[test]
+fn natural_columns_reserve_the_wrapped_vertical_title_before_width_selection() -> Result<()> {
+    use lichtung_plot::{plots::BarInput, CategoryValues};
+    let plot = Plot::bar(
+        CategoryValues::new("group", ["a", "a"])?,
+        BarInput::samples(NumericValues::new("reading", [0., 20.])),
+    );
+    for (chart, name) in [
+        (plot.clone().y_label("reading (mW)"), "reading"),
+        (plot.clone().y_unit("mW")?, "Reading"),
+        (plot.y_unit("dBm")?.y_target_unit("mW")?, "Reading"),
+    ] {
+        let out = chart.render()?;
+        let label = svg(&out)?;
+        let doc = roxmltree::Document::parse(&label).unwrap();
+        let text = doc
+            .descendants()
+            .filter(|node| node.has_tag_name("text"))
+            .filter_map(|node| node.text())
+            .collect::<String>();
+        assert!(text.contains(name) && text.contains("mW"), "{text}");
+        assert!(chart.width(15).render().is_err());
+    }
+    Ok(())
+}
