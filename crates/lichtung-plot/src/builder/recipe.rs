@@ -39,6 +39,7 @@ mod insets;
 mod marginal;
 mod matrix;
 mod matrix_numbers;
+mod matrix_units;
 mod measurements;
 pub(crate) mod mounted;
 mod opacity;
@@ -411,6 +412,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::custom("line_alpha_label_format", false, NumericFormat::schema),
     grammar::custom("fill_alpha_label_format", false, NumericFormat::schema),
     grammar::custom(matrix_numbers::FIELD, false, matrix_numbers::schema),
+    grammar::custom(matrix_units::FIELD, false, matrix_units::schema),
     grammar::optional::<Option<crate::scales::CategoricalColorScale>>("categorical_color_scale"),
     grammar::optional::<Option<crate::scales::ContinuousColorScale>>("continuous_color_scale"),
     grammar::optional::<crate::elements::SignificanceLayout>("significance_layout"),
@@ -713,6 +715,7 @@ impl Blueprint {
             read_format(fields, "line_alpha_label_format")?.map(std::sync::Arc::new),
             read_format(fields, "fill_alpha_label_format")?.map(std::sync::Arc::new),
         ];
+        let matrix_units = matrix_units::read(fields.get(matrix_units::FIELD))?;
         let matrix_tick_formats = matrix_numbers::read(fields.get(matrix_numbers::FIELD))?;
         let table = (kind == PlotKind::Table)
             .then(|| crate::recipe::table::read(fields, path, binding.as_deref(), requirements))
@@ -764,6 +767,9 @@ impl Blueprint {
                 description.interaction_connectors = interaction_connectors;
                 description.legend_composition = legend_composition;
                 matrix_numbers::install(description, matrix_tick_formats)?;
+                for (key, units) in matrix_units {
+                    description.edit_matrix_units(key, |u| *u = units)?;
+                }
                 let payload = description.payload_mut();
                 payload.caption = caption;
                 payload.series_key = series_key;
@@ -1968,6 +1974,7 @@ impl PlotDescription {
                 );
             }
         }
+        matrix_units::capture(self, &mut fields)?;
         matrix_numbers::capture(self, &mut fields, false, writer.as_deref_mut())?;
         authored(
             &mut fields,

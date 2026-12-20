@@ -154,13 +154,19 @@ impl Rules {
 
 fn inputs(chart: &PlotDescription, x: usize, y: usize, single: bool) -> Result<PanelInputs> {
     let vars = chart.matrix_variables().expect("Matrix").variables();
+    let input = |i: usize| {
+        let v = &vars[i];
+        chart
+            .matrix_source(v)
+            .map_or_else(|| v.values.clone(), |u| v.values.with_default_unit(u))
+    };
     let mut base = PanelInputs::new();
     if single {
-        base = base.numeric(DataRole::Value, vars[x].values.clone())?;
+        base = base.numeric(DataRole::Value, input(x))?;
     } else {
         base = base
-            .numeric(DataRole::X, vars[x].values.clone())?
-            .numeric(DataRole::Y, vars[y].values.clone())?;
+            .numeric(DataRole::X, input(x))?
+            .numeric(DataRole::Y, input(y))?;
     }
     for (role, column) in [
         (DataRole::Hue, &chart.payload.hue),

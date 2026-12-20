@@ -105,8 +105,16 @@ impl DensityResult {
     ) -> Result<Self> {
         let keys = crate::data::group_key::CollectiveKeys::new(chart, identity)?;
         let group = keys.key();
-        let x = numeric_column(values.name, values.grid.iter().copied())?;
-        let density = numeric_column("density", values.densities.iter().copied())?;
+        let mut x = numeric_column(values.name, values.grid.iter().copied())?;
+        let mut density = numeric_column("density", values.densities.iter().copied())?;
+        if let Some(display) = values.display {
+            if let Some(unit) = display.position_unit {
+                x = x.unit(unit)?;
+            }
+            if let Some(unit) = display.density_unit {
+                density = density.unit(unit)?;
+            }
+        }
         let mut columns = vec![
             (DensityField::X.into(), DataPayload::Numeric(x)),
             (DensityField::Density.into(), DataPayload::Numeric(density)),
@@ -133,7 +141,10 @@ impl DensityResult {
         let display = values
             .display
             .map(|display| {
-                let values = numeric_column("display_density", display.values.iter().copied())?;
+                let mut values = numeric_column("display_density", display.values.iter().copied())?;
+                if let Some(unit) = display.density_unit {
+                    values = values.unit(unit)?;
+                }
                 let domain =
                     fields.domains()[0]
                         .clone()
@@ -212,6 +223,8 @@ pub(crate) struct DensityValues<'a> {
 
 #[derive(Clone, Copy)]
 pub(crate) struct DensityDisplay<'a> {
+    pub(crate) position_unit: Option<&'a crate::units::Unit>,
+    pub(crate) density_unit: Option<&'a crate::units::Unit>,
     pub(crate) values: &'a [f64],
     pub(crate) divisor: Option<f64>,
     pub(crate) weight: Option<f64>,
