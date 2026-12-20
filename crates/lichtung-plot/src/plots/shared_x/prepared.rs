@@ -877,7 +877,11 @@ pub(crate) fn prepare_registered(
     let source = panels[0].source;
     let source_rows = source.configured_source_rows()?;
     for panel in panels.iter_mut() {
-        panel.source = source.scale_view(&panel.scope.local_panel_path());
+        if !source.payload.facet_scale_views.is_empty() {
+            panel.source = source.scale_view(&panel.scope.local_panel_path());
+            panel.row_source =
+                crate::data::source::RowSourceContext::new(panel.source, &panel.scope, resources);
+        }
         panel.install_scales(resources, scales, occurrence);
         crate::scales::resolve::install_facet_channels(panel.source, &mut panel.scope)?;
         crate::orchestrator::scientific_overlay::prepare_panel_scientific_overlays(
