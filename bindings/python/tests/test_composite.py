@@ -620,6 +620,8 @@ def test_projected_quantities_retain_units_and_replay_on_another_target(tmp_path
     assert pin.projected_units == (pitch, Unit("mm"))
     position, owner = pin.projected_target
     assert (position.x.value, position.y.value, owner) == (20., 5., panel)
+    assert (position.x.unit, position.y.unit) == pin.projected_units
+    assert PlacePoint.project(position, panel=owner).offset(9., -6.) == pin
     assert PlacePoint.project((1., Quantity(5., "mm"))).projected_units == (None, Unit("mm"))
     assert PlacePoint.project((Quantity(10., "mm"), 5.)).projected_units == (Unit("mm"), None)
     assert PlacePoint.xy(1., 2.).projected_units == (None, None)

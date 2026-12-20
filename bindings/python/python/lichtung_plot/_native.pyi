@@ -1565,7 +1565,7 @@ class PlacePoint:
     def axes(x: RectAxisPosition | float, y: RectAxisPosition | float) -> PlacePoint: ...
     @staticmethod
     def project(
-        point: DataPosition | TextPosition | tuple[_ProjectedCoordinate | Quantity, _ProjectedCoordinate | Quantity],
+        point: DataPosition | TextPosition | tuple[_ProjectedCoordinate, _ProjectedCoordinate],
         *,
         panel: PanelPath | None = None,
         x_axis: Literal["x", "y"] | AxisRef | None = None,

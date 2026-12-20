@@ -111,6 +111,12 @@ theme and have no separate legend or alpha option.
 
 For reference lines, `guide_horizontal`, `guide_vertical` and `guide_segment`
 accept color, width and pattern overrides. They leave data limits intact.
+Pass a `Quantity` for a position in a different unit. For example,
+`plot.guide_horizontal(Quantity(12, "mm"))` marks 1.2 on a cm axis.
+`DataCoordinate.numeric(Quantity(12, "mm"))` exposes `value == 12` and
+`unit == Unit("mm")`. A bare `copy_with(value=15)` keeps that unit;
+`copy_with(value=Quantity(1.5, "cm"))` sets both fields. Use
+`DataCoordinate.numeric(15)` for a new, unqualified coordinate.
 
 ### Label individual points
 

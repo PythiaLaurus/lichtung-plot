@@ -562,9 +562,22 @@ pub(crate) fn coordinate(value: &Bound<'_, PyAny>) -> PyResult<NumericCoordinate
 pub(crate) fn coordinate_pair(
     value: &Bound<'_, PyAny>,
 ) -> PyResult<(NumericCoordinate, NumericCoordinate)> {
+    let [x, y] = coordinate_items(value, "point")?;
+    Ok((coordinate(&x)?, coordinate(&y)?))
+}
+
+/// A third item decides arity. Stop there, propagating any iterator error.
+pub(super) fn coordinate_items<'py>(
+    value: &Bound<'py, PyAny>,
+    label: &str,
+) -> PyResult<[Bound<'py, PyAny>; 2]> {
+    let wrong_length =
+        || PyValueError::new_err(format!("{label} requires exactly two coordinates"));
     let mut it = value.try_iter()?;
-    let (Some(x), Some(y), None) = (it.next(), it.next(), it.next()) else {
-        return Err(PyValueError::new_err("expected exactly two coordinates"));
-    };
-    Ok((coordinate(&x?)?, coordinate(&y?)?))
+    let x = it.next().transpose()?.ok_or_else(wrong_length)?;
+    let y = it.next().transpose()?.ok_or_else(wrong_length)?;
+    if it.next().transpose()?.is_some() {
+        return Err(wrong_length());
+    }
+    Ok([x, y])
 }

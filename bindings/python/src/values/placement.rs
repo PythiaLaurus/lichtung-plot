@@ -12,7 +12,7 @@ use pyo3::{
 
 use super::layout_report::{PyRect, PyRectRef};
 use super::numeric::coords::{extract_axis_ref, PyAxisRef};
-use super::units::{PyQuantity, PyUnit};
+use super::units::PyUnit;
 
 #[pyclass(
     frozen,
@@ -71,8 +71,10 @@ fn axis_position(value: &Bound<'_, PyAny>) -> PyResult<RectAxisPosition> {
 }
 
 fn capture_projected_coordinate(value: &Bound<'_, PyAny>) -> PyResult<DataCoordinate> {
-    if let Ok(coord) = value.extract::<PyRef<'_, super::text::PyDataCoordinate>>() {
-        return Ok(coord.native.clone());
+    if value.is_instance_of::<super::text::PyDataCoordinate>()
+        || value.is_instance_of::<super::units::PyQuantity>()
+    {
+        return super::text::PyDataCoordinate::capture(value);
     }
     if value.is_instance_of::<PyString>() {
         return Ok(DataCoordinate::category(value.extract::<String>()?));
@@ -179,19 +181,10 @@ impl PyPlacePoint {
                 return Err(PyTypeError::new_err("projected point requires x and y"));
             }
             let (x, y) = (pair.get_item(0)?, pair.get_item(1)?);
-            match (x.cast::<PyQuantity>(), y.cast::<PyQuantity>()) {
-                (Ok(a), Ok(b)) => PlacePoint::project((a.borrow().0.clone(), b.borrow().0.clone())),
-                (Ok(a), Err(_)) => {
-                    PlacePoint::project((a.borrow().0.clone(), capture_projected_coordinate(&y)?))
-                }
-                (Err(_), Ok(b)) => {
-                    PlacePoint::project((capture_projected_coordinate(&x)?, b.borrow().0.clone()))
-                }
-                (Err(_), Err(_)) => PlacePoint::project((
-                    capture_projected_coordinate(&x)?,
-                    capture_projected_coordinate(&y)?,
-                )),
-            }
+            PlacePoint::project((
+                capture_projected_coordinate(&x)?,
+                capture_projected_coordinate(&y)?,
+            ))
         } else {
             return Err(PyTypeError::new_err(
                 "projected point requires DataPosition, TextPosition or a (x, y) tuple",

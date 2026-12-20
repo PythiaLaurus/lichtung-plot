@@ -53,16 +53,7 @@ fn cleared_element() -> PyErr {
 }
 
 fn extract_pair(value: &Bound<'_, PyAny>, label: &str) -> PyResult<(f64, f64)> {
-    let items: Vec<Bound<'_, PyAny>> = value
-        .try_iter()
-        .map_err(|_| PyTypeError::new_err(format!("{label} must be a 2-element coordinate pair")))?
-        .collect::<PyResult<_>>()?;
-    if items.len() != 2 {
-        return Err(PyValueError::new_err(format!(
-            "{label} requires exactly two coordinates; got {}",
-            items.len()
-        )));
-    }
+    let items = super::units::coordinate_items(value, label)?;
     Ok((numeric_argument(&items[0])?, numeric_argument(&items[1])?))
 }
 
@@ -290,20 +281,7 @@ fn extract_data_position(value: &Bound<'_, PyAny>, label: &str) -> PyResult<Data
             "{label} must be a DataPosition or (x, y) coordinate pair"
         )));
     }
-    let items = value
-        .try_iter()
-        .map_err(|_| {
-            PyTypeError::new_err(format!(
-                "{label} must be a DataPosition or (x, y) coordinate pair"
-            ))
-        })?
-        .collect::<PyResult<Vec<_>>>()?;
-    if items.len() != 2 {
-        return Err(PyValueError::new_err(format!(
-            "{label} requires exactly two coordinates; got {}",
-            items.len()
-        )));
-    }
+    let items = super::units::coordinate_items(value, label)?;
     Ok(DataPosition::new(
         extract_data_coordinate(&items[0])?,
         extract_data_coordinate(&items[1])?,

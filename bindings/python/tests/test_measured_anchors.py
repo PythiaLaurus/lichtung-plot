@@ -20,6 +20,8 @@ def test_measured_elements_guides_and_frozen_projection(tmp_path):
     assert DataPosition(x=wave, y=height) == DataPosition(x=x, y=y)
     assert x.unit == Unit("nm") and x.value == 500.
     assert x.copy_with(value=height) == y
+    assert x.copy_with(value=470.) == DataCoordinate.numeric(Quantity(470., "nm"))
+    assert x.copy_with(value=x.value) == x
     assert PlacePoint.project((wave, height)) == PlacePoint.project(DataPosition(x=x, y=y))
     plot.guide_vertical(wave).guide_horizontal(height)
     plot.guide_segment(wave, 1., Quantity(0.55, "µm"), height)

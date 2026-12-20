@@ -185,6 +185,18 @@ impl PyDataCoordinate {
             return Ok(self.clone());
         }
         if self.native.get_numeric_value().is_some() {
+            if let Some(unit) = self
+                .native
+                .get_unit()
+                .filter(|_| !value.is_instance_of::<crate::values::units::PyQuantity>())
+            {
+                let magnitude = crate::input::numeric_argument::<f64>(value)?;
+                let quantity = core::units::Quantity::new(magnitude, unit).map_err(native_error)?;
+                return Ok(Self {
+                    native: core::coordinates::DataCoordinate::numeric(quantity)
+                        .map_err(native_error)?,
+                });
+            }
             Self::numeric(value)
         } else if self.native.get_date_value().is_some() {
             Self::date(value)
