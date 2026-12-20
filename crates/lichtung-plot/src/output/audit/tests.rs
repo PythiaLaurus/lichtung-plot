@@ -4,7 +4,7 @@ use crate::coordinates::{DataClip, Transform2D};
 use crate::elements::Path2D;
 use crate::layout::{Rect, SizeUnit};
 use crate::scales::SizeScale;
-use crate::style::{FillRule, Stroke};
+use crate::style::FillRule;
 use crate::text::{FontFamily, FontStack, GenericFontFamily, TextWeight};
 use crate::theme::TextTheme;
 use crate::{Color, Element, NumericValues, Plot, Result, Text};
@@ -24,15 +24,6 @@ fn png_asset(width: u32, height: u32) -> Result<ImageAsset> {
     let uri = crate::render::pixel_field::encode_rgba8_png_data_uri(width, height, &pixels)?;
     let (_, bytes) = crate::composition::read_data_uri(&uri)?;
     ImageAsset::from_png_bytes(&bytes)
-}
-
-fn stroke_line(y: f64, width_pt: f64) -> Result<Element> {
-    Ok(
-        Element::path(Path2D::from_points([(20.0, y), (140.0, y)], false)?)
-            .transform(Transform2D::figure_px())
-            .no_fill()
-            .stroke(Stroke::new(Color::rgb(0, 0, 0), width_pt * (4.0 / 3.0))?),
-    )
 }
 
 fn assert_close(actual: f64, expected: f64, tol: f64) {
@@ -198,11 +189,6 @@ fn nested_transforms_scale_measurements_and_flag_anisotropy() -> Result<()> {
         SizeScale::radius(4.0, 4.0)?,
     )
     .point_size_legend(false)
-    .add(
-        Element::text(Text::new("label").style(text_style(12.0, TextWeight::Normal)?))
-            .at((200.0, 100.0), Transform2D::figure_px())?,
-    )?
-    .add(stroke_line(140.0, 1.0)?)?
     .render()?;
     let png = png_asset(200, 200)?;
     let child_with_img = child
@@ -256,103 +242,62 @@ fn nested_transforms_scale_measurements_and_flag_anisotropy() -> Result<()> {
 }
 
 #[test]
-fn math_hollow_paths_clipping_and_external_svg_surface_limitations() -> Result<()> {
+fn preflight_distinguishes_visible_ink_from_unsupported_or_clipped_content() -> Result<()> {
     let spec = PublicationSpec::nature(1)?;
-
-    // Math runs: descriptive measurements + MathText limitation, not hard-classified as ordinary prose.
-    let math_out = Plot::drawing()
-        .size_with_unit(spec.width_mm(), 60.0, SizeUnit::Millimeter)?
-        .add(
-            Element::text(Text::math(r"x_i^2").style(text_style(6.0, TextWeight::Normal)?))
-                .at((120.0, 100.0), Transform2D::figure_px())?,
-        )?
-        .render()?;
-    let math_report = math_out.publication_report(spec)?;
-    assert!(math_report.math_run_count() > 0);
-    assert!(math_report.min_text_pt().is_some());
-    assert_eq!(math_report.ordinary_text_min_pt(), None);
-    assert!(math_report
-        .findings()
-        .iter()
-        .any(|f| f.severity() == PublicationSeverity::Limitation
-            && f.check() == PublicationCheck::MathText));
-
-    // Hollow compound EvenOdd ring: PathClassification limitation, no invented stroke or marker.
-    let ring = Path2D::rect(20.0, 20.0, 60.0, 60.0)?
-        .extend_path(&Path2D::rect(30.0, 30.0, 40.0, 40.0)?)
+    let clip =
+        DataClip::path(Path2D::rect(10., 10., 40., 40.)?)?.transform(Transform2D::figure_px())?;
+    let clipped = |value: &str, pt, x| -> Result<Element> {
+        let text = Text::new(value).style(text_style(pt, TextWeight::Normal)?);
+        Ok(
+            Element::group([Element::text(text).at((x, 30.), Transform2D::figure_px())?])
+                .clip(clip.clone()),
+        )
+    };
+    // A filled hollow shape must not invent a stroke measurement.
+    let ring = Path2D::rect(80., 20., 60., 60.)?
+        .extend_path(&Path2D::rect(90., 30., 40., 40.)?)
         .fill_rule(FillRule::EvenOdd);
-    let hollow_out = Plot::drawing()
-        .size_with_unit(spec.width_mm(), 60.0, SizeUnit::Millimeter)?
+    let svg = ImageAsset::from_svg_bytes(
+        br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="black"/></svg>"#,
+    )?;
+    let page = Plot::drawing()
+        .size_with_unit(spec.width_mm(), 60., SizeUnit::Millimeter)?
+        .add(clipped("invisible", 2., 200.)?)?
+        .add(clipped("crosses clip edge", 6., 45.)?)?
+        .add(
+            Element::text(Text::math(r"x_i^2").style(text_style(10., TextWeight::Normal)?))
+                .at((120., 100.), Transform2D::figure_px())?,
+        )?
         .add(
             Element::path(ring)
                 .transform(Transform2D::figure_px())
                 .fill_paint(Color::rgb(0, 0, 0))
                 .no_stroke(),
         )?
-        .render()?;
-    let hollow_report = hollow_out.publication_report(spec)?;
-    assert_eq!(hollow_report.stroke_count(), 0);
-    assert_eq!(hollow_report.marker_count(), 0);
-    assert!(hollow_report
-        .findings()
-        .iter()
-        .any(|f| f.severity() == PublicationSeverity::Limitation
-            && f.check() == PublicationCheck::PathClassification));
-
-    // Clipping: completely clipped-out text is ignored; partially clipped text emits Clipping limitation.
-    let clip_box = DataClip::path(Path2D::rect(10.0, 10.0, 40.0, 40.0)?)?
-        .transform(Transform2D::figure_px())?;
-    let clipped_out = Plot::drawing()
-        .size_with_unit(spec.width_mm(), 60.0, SizeUnit::Millimeter)?
-        .add(
-            Element::group([Element::text(
-                Text::new("invisible").style(text_style(2.0, TextWeight::Normal)?),
-            )
-            .at((200.0, 150.0), Transform2D::figure_px())?])
-            .clip(clip_box.clone()),
-        )?
-        .render()?;
-    let clipped_out_report = clipped_out.publication_report(spec)?;
-    assert_eq!(clipped_out_report.text_run_count(), 0);
-    assert_eq!(clipped_out_report.min_text_pt(), None);
-
-    let partially_clipped = Plot::drawing()
-        .size_with_unit(spec.width_mm(), 60.0, SizeUnit::Millimeter)?
-        .add(
-            Element::group([Element::text(
-                Text::new("Long label crossing clip edge")
-                    .style(text_style(6.0, TextWeight::Normal)?),
-            )
-            .at((45.0, 30.0), Transform2D::figure_px())?])
-            .clip(clip_box),
-        )?
-        .render()?;
-    let partial_report = partially_clipped.publication_report(spec)?;
-    assert!(partial_report.text_run_count() > 0);
-    assert!(partial_report
-        .findings()
-        .iter()
-        .any(|f| f.severity() == PublicationSeverity::Limitation
-            && f.check() == PublicationCheck::Clipping));
-
-    // External SVG asset: ExternalSvg limitation.
-    let svg = ImageAsset::from_svg_bytes(
-        br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="black"/></svg>"#,
-    )?;
-    let with_svg = Plot::drawing()
-        .size_with_unit(spec.width_mm(), 60.0, SizeUnit::Millimeter)?
         .render()?
-        .compose([Placement::at(&svg, (20.0, 20.0))?])?
-        .output()
-        .clone();
-    let svg_report = with_svg.publication_report(spec)?;
-    assert_eq!(svg_report.external_svg_count(), 1);
-    assert_eq!(svg_report.raster_image_count(), 0);
-    assert!(svg_report
-        .findings()
-        .iter()
-        .any(|f| f.severity() == PublicationSeverity::Limitation
-            && f.check() == PublicationCheck::ExternalSvg));
+        .compose([Placement::at(&svg, (200., 20.))?])?;
+    let report = page.output().publication_report(spec)?;
+    assert!(report.math_run_count() > 0);
+    assert_close(report.ordinary_text_min_pt().unwrap(), 6., 0.01);
+    assert_close(report.ordinary_text_max_pt().unwrap(), 6., 0.01);
+    assert_eq!(report.stroke_count(), 0);
+    assert_eq!(report.marker_count(), 0);
+    assert_eq!(report.external_svg_count(), 1);
+    assert_eq!(report.raster_image_count(), 0);
+    for check in [
+        PublicationCheck::MathText,
+        PublicationCheck::PathClassification,
+        PublicationCheck::Clipping,
+        PublicationCheck::ExternalSvg,
+    ] {
+        assert!(
+            report
+                .findings()
+                .iter()
+                .any(|f| f.severity() == PublicationSeverity::Limitation && f.check() == check),
+            "{check:?}"
+        );
+    }
     Ok(())
 }
 
