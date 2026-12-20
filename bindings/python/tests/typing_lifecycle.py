@@ -1513,3 +1513,28 @@ def scientific_units_contract(plot: Line, info: DataRoleInfo) -> None:
     UnitTarget.automatic(domain="viewport")  # type: ignore[arg-type]
     Unit("m").pow(0.5)  # type: ignore[arg-type]
     Quantity(2, UnitTarget.fixed("s"))  # type: ignore[arg-type]
+
+
+def logarithmic_measurement_contract() -> None:
+    from lichtung_plot.units import LogKind, Measurement, Quantity, QuantityKind, Unit
+
+    pressure = Unit.log_level("SPL", Quantity(20, "µPa"), kind="rms_sound_pressure")
+    assert_type(pressure.log_kind, LogKind | None)
+    assert_type(pressure.reference, Quantity | None)
+    assert_type(Unit.log_ratio("dB", "amplitude"), Unit)
+    assert_type(Unit("strain").kind, QuantityKind)
+    assert_type(Unit("kBd").family, str | None)
+    assert_type(Unit("inHg_0C").contexts, dict[str, str])
+    assert_type(Unit("m_e").symbolic_factors, dict[str, tuple[int, int]])
+    record = Unit("m_e").measurements["CODATA-2022:m_e"]
+    assert_type(record, Measurement)
+    assert_type(record.exponent, tuple[int, int])
+    assert_type(record.nominal, str)
+    record.nominal = "0"  # type: ignore[misc]
+    converter = pressure.converter_to("Pa")
+    assert_type(converter.derivative(0.), float)
+    assert_type(converter.propagate_uncertainty(0., 0.1), float)
+    assert_type(converter.convert_density(0., 0.1), float)
+    assert_type(converter.convert_bin_density((-1., 1.), 0.1), float)
+    Unit.log_ratio("dB", "voltage")  # type: ignore[arg-type]
+    Unit.log_level("SPL", 20., "rms_sound_pressure")  # type: ignore[arg-type]

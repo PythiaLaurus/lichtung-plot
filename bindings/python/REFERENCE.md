@@ -455,6 +455,49 @@ For different units in the same table, pass a `Quantity` for each position.
 Bare numbers without a reference use the panel's current coordinates.
 `column_position_unit()` only checks the literal unit on major tick labels.
 
+### Logarithmic levels and densities
+
+```python
+from lichtung_plot.units import Quantity, Unit
+
+air = Unit("dB_SPL_20uPa")
+water = Unit("dB_SPL_1uPa")
+custom = Unit.log_level("SPL", Quantity(5, "µPa"), kind="rms_sound_pressure")
+reading = Quantity(20, "µPa")
+assert reading.to(air).value == 0
+assert round(reading.to(water).value, 4) == 26.0206
+assert air.reference == Quantity(20, "µPa")
+assert air.format("unicode") == "dB re 20 µPa"
+assert Quantity(50, "µPa").to(custom).value == 20
+assert air.delta().log_kind == "amplitude"
+```
+
+A level captures a positive linear reference with physical dimensions.
+Use `Unit.log_ratio("dB", kind="power")` for a power ratio or
+`kind="amplitude"` for an amplitude ratio. Named levels such as `dBm`
+carry their own reference. Bare `SPL` needs a reference pressure. Bare
+`dBu` is ambiguous. Use `dBu_audio` for voltage relative to 775 mV RMS,
+`dBu_field` for field strength relative to 1 µV/m, or `dBµW` for power
+relative to 1 µW. Read the original spelling with `expression` and use
+`format("unicode")` for a canonical label. Automatic axis titles retain the
+input spelling. Use `plot.y_label(air.format("unicode"))` to display
+`dB re 20 µPa` when the target was supplied as `dB_SPL_20uPa`.
+
+Inspect `Unit.family`, `kind`, `dimension` and `symbolic_factors` to identify
+the measurement and its remaining dependencies. `contexts` maps conditional
+identities to descriptions. `measurements` maps versioned CODATA identities
+to immutable `Measurement` records with a source definition name (`unit`),
+decimal strings (`nominal`, `standard_uncertainty`) and a rational `exponent`.
+A nominal value alone cannot authorize conversion. These factors must cancel.
+
+`Converter.derivative(at)` returns the signed local slope.
+`propagate_uncertainty(at, uncertainty)` uses its magnitude for first-order
+propagation. Use `convert_density(at, density)` for a continuous density and
+`convert_bin_density((lower, upper), density)` for the mean density of a
+finite bin. Both take values in the source coordinate. See
+`examples/scientific_units.py` for sound pressure plots and a vacuum
+spectrum converted from W/nm to W/THz.
+
 ### Numeric and temporal rulers
 
 Pass `values=` for automatic limits, `window=` for an

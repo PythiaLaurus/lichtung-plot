@@ -1,8 +1,8 @@
 //! Owned measurement snapshots. Only the core resolves names and converts values.
 use crate::native_error;
 use lichtung_plot::units::{
-    Converter, Equivalency, Quantity, QuantityKind, Unit, UnitFormat, UnitRegistry, UnitSyntax,
-    UnitTarget, UnitTargetDomain,
+    Converter, Equivalency, LogKind, Measurement, Quantity, QuantityKind, Unit, UnitFormat,
+    UnitRegistry, UnitSyntax, UnitTarget, UnitTargetDomain,
 };
 use pyo3::{
     exceptions::{PyTypeError, PyValueError},
@@ -32,6 +32,31 @@ pub(crate) struct PyEquivalency(pub(crate) Equivalency);
 
 #[pyclass(name = "Converter", module = "lichtung_plot.units", frozen)]
 pub(crate) struct PyConverter(pub(crate) Converter);
+
+/// Published CODATA coefficient and its exact power in a resolved unit.
+#[pyclass(name = "Measurement", module = "lichtung_plot.units", frozen, eq)]
+#[derive(PartialEq)]
+struct PyMeasurement {
+    record: Measurement,
+    #[pyo3(get)]
+    exponent: (i64, i64),
+}
+
+#[pymethods]
+impl PyMeasurement {
+    #[getter]
+    fn unit(&self) -> &str {
+        self.record.unit()
+    }
+    #[getter]
+    fn nominal(&self) -> &str {
+        self.record.nominal()
+    }
+    #[getter]
+    fn standard_uncertainty(&self) -> &str {
+        self.record.standard_uncertainty()
+    }
+}
 
 impl From<&Unit> for PyUnit {
     fn from(value: &Unit) -> Self {
@@ -83,7 +108,44 @@ const KINDS: &[(QuantityKind, &str)] = &[
     (QuantityKind::EquivalentDose, "equivalent_dose"),
     (QuantityKind::Power, "power"),
     (QuantityKind::ApparentPower, "apparent_power"),
+    (QuantityKind::Action, "action"),
+    (QuantityKind::CatalyticActivity, "catalytic_activity"),
+    (QuantityKind::Entropy, "entropy"),
+    (QuantityKind::Exposure, "exposure"),
+    (QuantityKind::HeartRate, "heart_rate"),
+    (QuantityKind::LinearMassDensity, "linear_mass_density"),
+    (QuantityKind::Luminance, "luminance"),
+    (QuantityKind::MagneticMoment, "magnetic_moment"),
+    (QuantityKind::MagnetomotiveForce, "magnetomotive_force"),
+    (QuantityKind::MembraneFlux, "membrane_flux"),
+    (QuantityKind::MolarEntropy, "molar_entropy"),
+    (QuantityKind::Permeability, "permeability"),
+    (QuantityKind::RadiantExposure, "radiant_exposure"),
+    (QuantityKind::ReducedElectricField, "reduced_electric_field"),
+    (
+        QuantityKind::SedimentationCoefficient,
+        "sedimentation_coefficient",
+    ),
+    (QuantityKind::SpecificLength, "specific_length"),
+    (QuantityKind::Strain, "strain"),
+    (QuantityKind::VolumeFlowRate, "volume_flow_rate"),
+    (QuantityKind::Wavenumber, "wavenumber"),
 ];
+
+fn parse_log_kind(kind: &str) -> PyResult<LogKind> {
+    match kind {
+        "power" => Ok(LogKind::Power),
+        "amplitude" => Ok(LogKind::Amplitude),
+        "ratio" => Ok(LogKind::Ratio),
+        "frequency_ratio" => Ok(LogKind::FrequencyRatio),
+        "rms_sound_pressure" => Ok(LogKind::RmsSoundPressure),
+        "rms_voltage" => Ok(LogKind::RmsVoltage),
+        "electric_field_strength" => Ok(LogKind::ElectricFieldStrength),
+        _ => Err(PyValueError::new_err(format!(
+            "unknown logarithmic convention: {kind}"
+        ))),
+    }
+}
 
 #[pymethods]
 impl PyUnit {
@@ -94,6 +156,73 @@ impl PyUnit {
             .map(Self)
             .map_err(native_error)
     }
+    /// Select the physical convention of a logarithmic ratio.
+    #[staticmethod]
+    fn log_ratio(expression: &str, kind: &str) -> PyResult<Self> {
+        Unit::log_ratio(expression, parse_log_kind(kind)?)
+            .map(Self)
+            .map_err(native_error)
+    }
+
+    /// Capture a positive, dimensioned linear reference for a decibel level.
+    #[staticmethod]
+    fn log_level(expression: &str, reference: &PyQuantity, kind: &str) -> PyResult<Self> {
+        Unit::log_level(expression, reference.0.clone(), parse_log_kind(kind)?)
+            .map(Self)
+            .map_err(native_error)
+    }
+
+    #[getter]
+    fn log_kind(&self) -> Option<&'static str> {
+        self.0.log_kind().map(|kind| match kind {
+            LogKind::Power => "power",
+            LogKind::Amplitude => "amplitude",
+            LogKind::Ratio => "ratio",
+            LogKind::FrequencyRatio => "frequency_ratio",
+            LogKind::RmsSoundPressure => "rms_sound_pressure",
+            LogKind::RmsVoltage => "rms_voltage",
+            LogKind::ElectricFieldStrength => "electric_field_strength",
+        })
+    }
+
+    #[getter]
+    fn reference(&self) -> Option<PyQuantity> {
+        self.0.reference().map(PyQuantity)
+    }
+
+    #[getter]
+    fn family(&self) -> Option<&str> {
+        self.0.family()
+    }
+
+    /// Uncancelled identities with their rational powers.
+    #[getter]
+    fn symbolic_factors(&self) -> BTreeMap<&str, (i64, i64)> {
+        self.0.symbolic_factors().collect()
+    }
+
+    #[getter]
+    fn contexts(&self) -> BTreeMap<&str, &str> {
+        self.0.contexts().collect()
+    }
+
+    /// Remaining measured coefficients keyed by versioned CODATA identity.
+    #[getter]
+    fn measurements(&self) -> BTreeMap<&str, PyMeasurement> {
+        self.0
+            .measurements()
+            .map(|(id, record, exponent)| {
+                (
+                    id,
+                    PyMeasurement {
+                        record: record.clone(),
+                        exponent,
+                    },
+                )
+            })
+            .collect()
+    }
+
     #[getter]
     fn expression(&self) -> &str {
         self.0.expression()
@@ -362,12 +491,37 @@ impl PyConverter {
         }
         .map_err(native_error)
     }
+    /// Signed derivative at a source position.
+    fn derivative(&self, at: f64) -> PyResult<f64> {
+        self.0.derivative(at).map_err(native_error)
+    }
+
+    /// Propagate standard uncertainty to first order at a source position.
+    fn propagate_uncertainty(&self, at: f64, uncertainty: f64) -> PyResult<f64> {
+        self.0
+            .propagate_uncertainty(at, uncertainty)
+            .map_err(native_error)
+    }
+
+    /// Transform a continuous density per source unit to one per target unit.
+    fn convert_density(&self, at: f64, density: f64) -> PyResult<f64> {
+        self.0.convert_density(at, density).map_err(native_error)
+    }
+
+    /// Preserve bin mass using the transformed width of a finite source interval.
+    fn convert_bin_density(&self, interval: (f64, f64), density: f64) -> PyResult<f64> {
+        self.0
+            .convert_bin_density(interval, density)
+            .map_err(native_error)
+    }
+
     fn convert_interval(&self, interval: (f64, f64)) -> PyResult<(f64, f64)> {
         self.0.convert_interval(interval).map_err(native_error)
     }
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<PyMeasurement>()?;
     module.add_class::<PyUnit>()?;
     module.add_class::<PyQuantity>()?;
     module.add_class::<PyUnitRegistry>()?;
