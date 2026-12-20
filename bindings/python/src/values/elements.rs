@@ -38,6 +38,7 @@ use super::placement::{parse_anchor, PyPlacePoint};
 use super::policy::PyContinuousColorScale;
 use super::text::{PyDataCoordinate, PyDataPosition};
 use super::theme::{PyColor, PyOpaqueColor};
+use super::units::{coordinate, coordinate_pair, PyQuantity};
 use super::{PyText, PyTextPosition};
 use crate::callbacks::{self, CallbackRoots};
 use crate::input::numeric_argument;
@@ -269,7 +270,7 @@ fn extract_data_coordinate(value: &Bound<'_, PyAny>) -> PyResult<DataCoordinate>
     if let Ok(coord) = value.extract::<PyRef<'_, PyDataCoordinate>>() {
         return Ok(coord.native.clone());
     }
-    if let Ok(numeric) = numeric_argument::<f64>(value) {
+    if let Ok(numeric) = coordinate(value) {
         return DataCoordinate::numeric(numeric).map_err(native_error);
     }
     Ok(match super::data::capture_key(value)? {
@@ -2795,11 +2796,13 @@ impl PyElement {
         match (x, y) {
             (None, None) => Ok(Self::plain(Element::point())),
             (Some(xv), Some(yv)) => {
-                if (xv.is_instance_of::<PyInt>() || xv.is_instance_of::<PyFloat>())
+                if (xv.is_instance_of::<PyInt>()
+                    || xv.is_instance_of::<PyFloat>()
+                    || xv.is_instance_of::<PyQuantity>())
                     && !xv.is_instance_of::<PyBool>()
                 {
-                    let fx: f64 = numeric_argument(xv)?;
-                    let fy: f64 = numeric_argument(yv)?;
+                    let fx = coordinate(xv)?;
+                    let fy = coordinate(yv)?;
                     Element::point_at(fx, fy)
                         .map(Self::plain)
                         .map_err(native_error)
@@ -2847,8 +2850,8 @@ impl PyElement {
                     "pass either (start, end) or (x0, y0, x1, y1), not both",
                 ));
             }
-            let (ax, ay) = extract_pair(s, "start")?;
-            let (bx, by) = extract_pair(e, "end")?;
+            let (ax, ay) = coordinate_pair(s)?;
+            let (bx, by) = coordinate_pair(e)?;
             return Element::segment(ax, ay, bx, by)
                 .map(Self::plain)
                 .map_err(native_error);
@@ -2861,14 +2864,14 @@ impl PyElement {
         match (x0, y0, x1, y1) {
             (None, None, None, None) => Ok(Self::plain(Element::segment_template())),
             (Some(a), Some(b), Some(c), Some(d)) => {
-                if (a.is_instance_of::<PyInt>() || a.is_instance_of::<PyFloat>())
+                if (a.is_instance_of::<PyInt>() || a.is_instance_of::<PyFloat>() || a.is_instance_of::<PyQuantity>())
                     && !a.is_instance_of::<PyBool>()
                 {
                     Element::segment(
-                        numeric_argument(a)?,
-                        numeric_argument(b)?,
-                        numeric_argument(c)?,
-                        numeric_argument(d)?,
+                        coordinate(a)?,
+                        coordinate(b)?,
+                        coordinate(c)?,
+                        coordinate(d)?,
                     )
                     .map(Self::plain)
                     .map_err(native_error)
@@ -2952,13 +2955,9 @@ impl PyElement {
                 .space(parse_line_space(space)?),
         };
         if let (Some(s), Some(e)) = (start, end) {
-            return Element::curve(
-                extract_pair(s, "start")?,
-                extract_pair(e, "end")?,
-                curve_shape,
-            )
-            .map(Self::plain)
-            .map_err(native_error);
+            return Element::curve(coordinate_pair(s)?, coordinate_pair(e)?, curve_shape)
+                .map(Self::plain)
+                .map_err(native_error);
         }
         if start.is_some() || end.is_some() {
             return Err(PyValueError::new_err(
@@ -3018,14 +3017,19 @@ impl PyElement {
 
     #[staticmethod]
     fn rect(
-        #[pyo3(from_py_with = numeric_argument)] x: f64,
-        #[pyo3(from_py_with = numeric_argument)] y: f64,
-        #[pyo3(from_py_with = numeric_argument)] width: f64,
-        #[pyo3(from_py_with = numeric_argument)] height: f64,
+        x: &Bound<'_, PyAny>,
+        y: &Bound<'_, PyAny>,
+        width: &Bound<'_, PyAny>,
+        height: &Bound<'_, PyAny>,
     ) -> PyResult<Self> {
-        Element::rect(x, y, width, height)
-            .map(Self::plain)
-            .map_err(native_error)
+        Element::rect(
+            coordinate(x)?,
+            coordinate(y)?,
+            coordinate(width)?,
+            coordinate(height)?,
+        )
+        .map(Self::plain)
+        .map_err(native_error)
     }
 
     #[staticmethod]
@@ -3266,7 +3270,7 @@ impl PyElement {
         transform: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let (native, roots, layout_root) = self.snapshot_owned(py)?;
-        let pt = extract_pair(point, "point")?;
+        let pt = coordinate_pair(point)?;
         let tf = match transform {
             Some(t) => extract_transform(t)?,
             None => native

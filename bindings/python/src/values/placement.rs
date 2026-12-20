@@ -112,7 +112,7 @@ fn capture_projected_coordinate(value: &Bound<'_, PyAny>) -> PyResult<DataCoordi
             )),
         };
     }
-    DataCoordinate::numeric(crate::input::numeric_argument(value)?).map_err(crate::native_error)
+    DataCoordinate::numeric(super::units::coordinate(value)?).map_err(crate::native_error)
 }
 
 #[pyclass(

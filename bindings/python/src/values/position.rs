@@ -22,12 +22,10 @@ pub(crate) struct PyTextCoordinate {
 #[pymethods]
 impl PyTextCoordinate {
     #[staticmethod]
-    fn data(value: PyRef<'_, PyDataCoordinate>) -> Self {
-        let native = value.native.clone();
-        drop(value);
-        Self {
-            native: core::text::TextCoordinate::data(native),
-        }
+    fn data(value: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: core::text::TextCoordinate::data(PyDataCoordinate::capture(value)?),
+        })
     }
 
     #[staticmethod]

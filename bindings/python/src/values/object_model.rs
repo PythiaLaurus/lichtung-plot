@@ -2846,7 +2846,7 @@ fn capture_pick_coordinate(
     }
     match kind {
         core::elements::PickAxisKind::Numeric => {
-            let num = crate::input::numeric_argument(value)?;
+            let num = super::units::coordinate(value)?;
             core::coordinates::DataCoordinate::numeric(num).map_err(native_error)
         }
         core::elements::PickAxisKind::Date => match crate::values::data::capture_axis_value(value)?

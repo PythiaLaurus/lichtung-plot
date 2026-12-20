@@ -2036,7 +2036,7 @@ class _Guides:
     __slots__ = ()
 
     def guide_horizontal(
-        self: _GuideSelf, y: float, *, color: Color | None = None, width: float | None = None,
+        self: _GuideSelf, y: float | Quantity, *, color: Color | None = None, width: float | None = None,
         pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
@@ -2047,7 +2047,7 @@ class _Guides:
         return self
 
     def guide_vertical(
-        self: _GuideSelf, x: float, *, color: Color | None = None, width: float | None = None,
+        self: _GuideSelf, x: float | Quantity, *, color: Color | None = None, width: float | None = None,
         pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
@@ -2058,7 +2058,7 @@ class _Guides:
         return self
 
     def guide_segment(
-        self: _GuideSelf, x_start: float, y_start: float, x_end: float, y_end: float,
+        self: _GuideSelf, x_start: float | Quantity, y_start: float | Quantity, x_end: float | Quantity, y_end: float | Quantity,
         *, color: Color | None = None, width: float | None = None,
         pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
         alpha: float | None = None,
@@ -2073,11 +2073,11 @@ class _Guides:
 
     def guide_line(
         self: _GuideSelf,
-        anchor: tuple[float, float],
-        second: tuple[float, float] | None = None,
+        anchor: tuple[float | Quantity, float | Quantity],
+        second: tuple[float | Quantity, float | Quantity] | None = None,
         *,
         slope: float | None = None,
-        direction: tuple[float, float] | None = None,
+        direction: tuple[float | Quantity, float | Quantity] | None = None,
         space: Literal["data", "projected"] | None = None,
         color: Color | None = None,
         width: float | None = None,
@@ -2095,8 +2095,8 @@ class _Guides:
 
     def guide_x_band(
         self: _GuideSelf,
-        lower: float,
-        upper: float,
+        lower: float | Quantity,
+        upper: float | Quantity,
         *,
         fill: Color | None = None,
         color: Color | None = None,
@@ -2114,8 +2114,8 @@ class _Guides:
 
     def guide_y_band(
         self: _GuideSelf,
-        lower: float,
-        upper: float,
+        lower: float | Quantity,
+        upper: float | Quantity,
         *,
         fill: Color | None = None,
         color: Color | None = None,
