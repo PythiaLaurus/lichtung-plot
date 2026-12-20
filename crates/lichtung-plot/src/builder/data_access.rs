@@ -534,10 +534,17 @@ pub(crate) fn authored_layer_data(
     host: Option<&PlotDescription>,
 ) -> Vec<DataValue> {
     let mut roles = RoleInventory::added(owner, layer.row_count().unwrap_or(0));
-    if let Some(host) = host {
-        roles.authored_sources = layer.primary_sources(host);
-    }
     let marker_fallback = layer.single_markers();
+    let sources = host.map_or([None; 2], |host| layer.primary_sources(host));
+    roles.authored_sources = sources;
+    if let (Some(host), Some((x, y, _))) = (host, marker_fallback) {
+        let markers = layer.marker_sources(host, [x, y]);
+        for (i, column) in [&layer.x, &layer.y].into_iter().enumerate() {
+            if column.is_none() {
+                roles.authored_sources[i] = markers[i];
+            }
+        }
+    }
     roles.explicit_rows = layer
         .source_rows
         .clone()
@@ -557,17 +564,16 @@ pub(crate) fn authored_layer_data(
     {
         roles.axis(Role::Y, y);
     }
-    if let Some(x0) = &layer.x0 {
-        roles.axis(Role::X0, x0);
-    }
-    if let Some(y0) = &layer.y0 {
-        roles.axis(Role::Y0, y0);
-    }
-    if let Some(x1) = &layer.x1 {
-        roles.axis(Role::X1, x1);
-    }
-    if let Some(y1) = &layer.y1 {
-        roles.axis(Role::Y1, y1);
+    roles.authored_sources = sources;
+    for (role, column) in [
+        (Role::X0, &layer.x0),
+        (Role::Y0, &layer.y0),
+        (Role::X1, &layer.x1),
+        (Role::Y1, &layer.y1),
+    ] {
+        if let Some(values) = column {
+            roles.axis(role, values);
+        }
     }
     if let Some(h) = &layer.hue {
         roles.category(Role::Hue, h);

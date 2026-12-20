@@ -2,25 +2,48 @@
 //! receiving axis policy. A missing key means a pending bare coordinate.
 use crate::{
     elements::{
-        measurements::{Coordinates, Pair, References},
+        measurements::{Coordinates, LayerReferences, Pair, References},
         GuideSpec,
     },
     recipe::{
-        codec::{invalid, table},
+        codec::{invalid, table, Codec, Encode},
         schema::{self, Schema},
         units::{decode_unit, encode_unit, unit_schema},
     },
+    units::Equivalency,
     Result,
 };
 use toml_edit::{InlineTable, Item, Value};
 
-const KEYS: [&str; 8] = [
-    "x", "y", "end_x", "end_y", "at_x", "at_y", "clip_x", "clip_y",
+const RELATIONS: [&str; 2] = ["x_equivalency", "y_equivalency"];
+const KEYS: [&str; 10] = [
+    "x",
+    "y",
+    "end_x",
+    "end_y",
+    "at_x",
+    "at_y",
+    "clip_x",
+    "clip_y",
+    RELATIONS[0],
+    RELATIONS[1],
 ];
 
 pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
     ctx.named("ElementCoordinateUnits", |ctx| {
-        schema::object(KEYS.map(|key| (key, unit_schema(ctx))), &[])
+        schema::object(
+            KEYS.map(|key| {
+                (
+                    key,
+                    if RELATIONS.contains(&key) {
+                        Equivalency::schema(ctx)
+                    } else {
+                        unit_schema(ctx)
+                    },
+                )
+            }),
+            &[],
+        )
     })
 }
 
@@ -37,6 +60,11 @@ pub(super) fn write(
     {
         if let Some(unit) = unit {
             table.insert(key, encode_unit(unit)?);
+        }
+    }
+    for (key, relation) in RELATIONS.into_iter().zip(units.relations) {
+        if let Some(relation) = relation {
+            table.insert(key, relation.encode());
         }
     }
     if !table.is_empty() {
@@ -57,8 +85,15 @@ pub(super) fn read(item: &Item) -> Result<References> {
             .transpose()
             .map_err(|e| e.with_prefix(key))
     };
+    let relation = |key: &str| {
+        fields
+            .get(key)
+            .map(|v| Equivalency::decode(v, None))
+            .transpose()
+    };
     Ok(References {
         geometry: Coordinates {
+            relations: [relation(RELATIONS[0])?, relation(RELATIONS[1])?],
             start: [get("x")?, get("y")?],
             end: [get("end_x")?, get("end_y")?],
         },
@@ -81,7 +116,7 @@ pub(super) fn guide(item: Option<&Item>) -> Result<Coordinates> {
 pub(super) fn restore(guide: &mut GuideSpec, units: Coordinates) -> Result<()> {
     for i in 0..2 {
         let used = guide.anchors(i == 0).is_some();
-        if (!used && units.start[i].is_some())
+        if (!used && (units.start[i].is_some() || units.relations[i].is_some()))
             || ((!used || !guide.uses_end()) && units.end[i].is_some())
         {
             return Err(invalid("unit for an absent guide coordinate"));
@@ -91,13 +126,19 @@ pub(super) fn restore(guide: &mut GuideSpec, units: Coordinates) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn layer_clip(item: Option<&Item>) -> Result<Pair> {
+pub(super) fn layer_clip(item: Option<&Item>) -> Result<LayerReferences> {
     let Some(item) = item else {
-        return Ok([None, None]);
+        return Ok(LayerReferences::default());
     };
     let refs = read(item)?;
-    if refs.at != [None, None] || refs.geometry != Coordinates::default() {
+    if refs.at != [None, None]
+        || refs.geometry.start != [None, None]
+        || refs.geometry.end != [None, None]
+    {
         return Err(invalid("only clip units can be attached to a layer"));
     }
-    Ok(refs.clip)
+    Ok(LayerReferences {
+        clip: refs.clip,
+        relations: refs.geometry.relations,
+    })
 }

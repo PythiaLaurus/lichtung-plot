@@ -31,7 +31,12 @@ pub(crate) struct Number {
 }
 
 impl Number {
-    pub(crate) fn resolve(&self, target: Option<&Unit>, axis: &str) -> Result<f64> {
+    pub(crate) fn resolve(
+        &self,
+        target: Option<&Unit>,
+        relation: Option<crate::units::Equivalency>,
+        axis: &str,
+    ) -> Result<f64> {
         let Some(unit) = &self.unit else {
             return Ok(self.get());
         };
@@ -41,7 +46,7 @@ impl Number {
         if unit.same_representation(target) {
             return Ok(self.get());
         }
-        unit.converter_to(target)?.convert(self.get())
+        unit.converter_in(target, relation)?.convert(self.get())
     }
 
     pub(crate) const fn get(&self) -> f64 {

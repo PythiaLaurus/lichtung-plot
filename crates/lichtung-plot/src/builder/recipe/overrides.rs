@@ -4994,7 +4994,7 @@ struct PendingAuthoredLayer {
     point_size: Option<(BindingRequirement, SizeScale)>,
     line_width: Option<(BindingRequirement, WidthScale)>,
     clip: paths::Input<DataClip>,
-    clip_units: crate::elements::measurements::Pair,
+    coordinate_refs: crate::elements::measurements::LayerReferences,
     x_axis: Option<AxisRef>,
     y_axis: Option<AxisRef>,
     transform: Option<Transform2D>,
@@ -5044,7 +5044,7 @@ impl PendingAddedLayer {
                     categorical_color_scale,
                     point_size,
                     line_width,
-                    clip_units,
+                    coordinate_refs,
                     clip,
                     x_axis,
                     y_axis,
@@ -5091,10 +5091,12 @@ impl PendingAddedLayer {
                         .map(|(req, sc)| Ok::<_, Error>((req.numeric(res)?, sc)))
                         .transpose()?;
                     layer.clip = clip.build(res)?;
-                    if clip_units != [None, None] && !matches!(layer.clip, DataClip::Path { .. }) {
+                    if coordinate_refs.clip != [None, None]
+                        && !matches!(layer.clip, DataClip::Path { .. })
+                    {
                         return Err(invalid("clip units require a layer clip path"));
                     }
-                    layer.clip_units = clip_units;
+                    layer.coordinate_refs = coordinate_refs;
                     layer.x_axis = x_axis;
                     layer.y_axis = y_axis;
                     layer.transform = transform;
@@ -5431,9 +5433,12 @@ fn encode_added_layer(
     })?;
     super::anchor_units::write(
         &mut t,
-        &crate::elements::measurements::Coordinates::default(),
+        &crate::elements::measurements::Coordinates {
+            relations: l.coordinate_refs.relations,
+            ..Default::default()
+        },
         &[None, None],
-        &l.clip_units,
+        &l.coordinate_refs.clip,
     )?;
     if l.clip != DataClip::Panel {
         t.insert("clip", encode_clip(&l.clip));
@@ -5806,7 +5811,7 @@ fn decode_added_layer(
     let from_read_element = field(t, "from_read_element", Some(false))?;
     Ok(PendingAddedLayer::Authored(Box::new(
         PendingAuthoredLayer {
-            clip_units: super::anchor_units::layer_clip(t.get("coordinate_units"))?,
+            coordinate_refs: super::anchor_units::layer_clip(t.get("coordinate_units"))?,
             source_filters: source_filters::read(
                 item,
                 path,

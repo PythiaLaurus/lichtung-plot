@@ -29,19 +29,27 @@ impl Plan<'_> {
         }
         let delta = self.mapping(axes, refs, true)?;
         let (sx, sy) = super::convert::pair(&delta, (1., 1.))?;
-        let (ox, oy) = super::convert::pair(&points, (0., 0.))?;
+        // Physical equivalencies with a positive-only domain are linear
+        // through zero when affine, even though zero is not an observation.
+        let offset = |i: usize| -> Result<f64> {
+            match &points[i] {
+                Some(c) if c.source().is_compatible(c.target()) => c.convert(0.),
+                _ => Ok(0.),
+            }
+        };
+        let (ox, oy) = (offset(0)?, offset(1)?);
         transform.map_before(&|matrix| {
             let [a, b, c, d, tx, ty] = matrix.coeffs();
             let b = if b == 0. { 0. } else { b * (sy / sx) };
             let c = if c == 0. { 0. } else { c * (sx / sy) };
-            let (x, y) = super::convert::pair(&delta, (tx, ty))?;
+            let (dx, dy) = super::convert::displacement(&delta, (tx, ty))?;
             Affine2D::matrix(
                 a,
                 b,
                 c,
                 d,
-                x + (1. - a) * ox - c * oy,
-                y + (1. - d) * oy - b * ox,
+                dx + (1. - a) * ox - c * oy,
+                dy + (1. - d) * oy - b * ox,
             )
         })
     }

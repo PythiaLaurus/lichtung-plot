@@ -337,8 +337,33 @@ impl GuideSpec {
         anchor: (impl Into<NumericCoordinate>, impl Into<NumericCoordinate>),
         definition: impl Into<InfiniteLineSpec>,
     ) -> Result<Self, Error> {
-        let NumericCoordinate(x, xu) = anchor.0.into();
-        let NumericCoordinate(y, yu) = anchor.1.into();
+        Self::line_with_units(
+            (anchor.0.into(), anchor.1.into()),
+            definition.into(),
+            [None, None],
+        )
+    }
+
+    /// Construct a reference line through two independently measured positions.
+    pub fn line_through(
+        anchor: (impl Into<NumericCoordinate>, impl Into<NumericCoordinate>),
+        other: (impl Into<NumericCoordinate>, impl Into<NumericCoordinate>),
+    ) -> Result<Self, Error> {
+        let (NumericCoordinate(x, xu), NumericCoordinate(y, yu)) = (other.0.into(), other.1.into());
+        Self::line_with_units(
+            (anchor.0.into(), anchor.1.into()),
+            InfiniteLineSpec::Through((x, y)),
+            [xu, yu],
+        )
+    }
+
+    fn line_with_units(
+        anchor: (NumericCoordinate, NumericCoordinate),
+        definition: InfiniteLineSpec,
+        end: crate::elements::measurements::Pair,
+    ) -> Result<Self, Error> {
+        let NumericCoordinate(x, xu) = anchor.0;
+        let NumericCoordinate(y, yu) = anchor.1;
         let anchor = (x, y);
         if !anchor.0.is_finite() || !anchor.1.is_finite() {
             return Err(Error::Data(
@@ -349,7 +374,6 @@ impl GuideSpec {
                 .into(),
             ));
         }
-        let definition = definition.into();
         match definition {
             InfiniteLineSpec::Through(other) => {
                 if !other.0.is_finite() || !other.1.is_finite() {
@@ -361,7 +385,7 @@ impl GuideSpec {
                         .into(),
                     ));
                 }
-                if xu.is_none() && yu.is_none() && other == anchor {
+                if xu.is_none() && yu.is_none() && end == [None, None] && other == anchor {
                     return Err(Error::Data("guide line endpoints must be distinct".into()));
                 }
             }
@@ -391,6 +415,7 @@ impl GuideSpec {
             space: None,
         });
         spec.references.start = [xu, yu];
+        spec.references.end = end;
         Ok(spec)
     }
 

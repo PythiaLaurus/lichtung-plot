@@ -174,6 +174,7 @@ pub(crate) fn data(
             }
             let value = value.resolve(
                 registered.source.payload.axes[side].effective_unit(),
+                registered.source.axis_equivalency(side),
                 ["x", "y"][side],
             )?;
             if side == 0 && axes.logarithmic() {

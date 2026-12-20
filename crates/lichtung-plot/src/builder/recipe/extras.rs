@@ -816,7 +816,14 @@ impl Codec for GuideSpec {
                 };
                 let mut spec = match *def_name {
                     "through" => {
-                        Self::line(anchor, point_pair(line.get("through").expect("present"))?)?
+                        let (x, y) = point_pair(line.get("through").expect("present"))?;
+                        Self::line_through(
+                            anchor,
+                            (
+                                crate::coordinates::NumericCoordinate(x, units.end[0].clone()),
+                                crate::coordinates::NumericCoordinate(y, units.end[1].clone()),
+                            ),
+                        )?
                     }
                     "slope" => Self::line(anchor, field::<f64>(line, "slope", None)?)?,
                     "direction" => Self::line_direction(

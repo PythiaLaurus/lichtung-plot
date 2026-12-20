@@ -376,7 +376,7 @@ fn only_live_bare_sources_follow_host_redeclarations() -> Result<()> {
         .guide(GuideSpec::vertical(10.));
     let root = p.element_ref("series")?;
     let snapshot = p.read_element(&root)?;
-    let p = p.x_unit("cm")?.x_target_unit("m")?;
+    let p = p.clear_x_unit()?.x_unit("cm")?.x_target_unit("m")?;
     let current = p.read_element(&root)?;
     assert_eq!(
         snapshot
@@ -428,5 +428,257 @@ fn transform_operands_use_the_frame_on_each_side_of_projection() -> Result<()> {
     let t = el(&copy, 0).get_transform().unwrap();
     assert_eq!(t.before_affines(), [Affine2D::translate(1., 3.6)?]);
     assert_eq!(t.after_affines(), [shift]);
+    Ok(())
+}
+
+#[test]
+fn reciprocal_extents_ribbons_and_columns_keep_endpoint_semantics() -> Result<()> {
+    use crate::units::Equivalency;
+    let r = Equivalency::period_frequency();
+    let layer = Layer::new([Element::ribbon_template()])
+        .x(NumericValues::new("x", [2., 4.]).unit("s")?)?
+        .lower(NumericValues::new("lo", [1000., 2000.]).unit("ms")?)?
+        .upper(NumericValues::new("hi", [4., 8.]).unit("s")?)?;
+    let p = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])?
+        .x_unit("s")?
+        .y_unit("s")?
+        .guide_x_band(2., 4.)?
+        .add(Element::rect(2., 2., Quantity::new(2000., "ms")?, 6.)?)?
+        .add(Element::ribbon([1., 2.], [1., 2.], [4., 8.])?)?
+        .add(layer)?
+        .x_target_unit_with("Hz", r)?
+        .y_target_unit_with("Hz", r)?;
+    let copy = p.description.measured_copy()?.unwrap();
+    assert_eq!(
+        guide(&copy, 0),
+        GuideGeometry::XBand {
+            lower: 0.25,
+            upper: 0.5
+        }
+    );
+    let ElementKind::Rect {
+        x,
+        y,
+        width,
+        height,
+    } = el(&copy, 1).kind()
+    else {
+        panic!("rect")
+    };
+    assert_eq!((*x, *y, *width, *height), (0.25, 0.125, 0.25, 0.375));
+    let ElementKind::Ribbon {
+        lower: Some(lo),
+        upper: Some(hi),
+        ..
+    } = el(&copy, 2).kind()
+    else {
+        panic!("ribbon")
+    };
+    assert_eq!(lo, &[0.25, 0.125]);
+    assert_eq!(hi, &[1., 0.5]);
+    let bound = copy.added_layers_spec()[3].as_authored().unwrap();
+    assert_eq!(bound.lower.as_ref().unwrap().get(0), Some(Some(0.25)));
+    assert_eq!(bound.upper.as_ref().unwrap().get(0), Some(Some(1.)));
+    assert_eq!(
+        bound.x.as_ref().unwrap().as_numeric().unwrap().get(0),
+        Some(Some(0.5))
+    );
+    Ok(())
+}
+
+#[test]
+fn spectral_equivalency_is_local_and_frozen() -> Result<()> {
+    use crate::units::Equivalency;
+    let plot = Plot::scatter(
+        NumericValues::new("x", [400., 600.]),
+        NumericValues::new("y", [0., 1.]),
+    )
+    .x_unit("nm")?
+    .x_target_unit_with("Hz", Equivalency::spectral())?
+    .guide(GuideSpec::vertical(Quantity::new(500., "nm")?))
+    .guide(GuideSpec::vertical(5e14));
+    let copy = plot.description.measured_copy()?.unwrap();
+    assert_eq!(
+        guide(&copy, 0),
+        GuideGeometry::Vertical {
+            x: 599_584_916_000_000.
+        }
+    );
+    assert_eq!(guide(&copy, 1), GuideGeometry::Vertical { x: 5e14 });
+    let panel = plot.render_for_picking()?;
+    let point = panel.project((Quantity::new(500., "nm")?, 0.5))?;
+    assert!(point.is_some());
+    assert_eq!(point, panel.project((599_584_916_000_000., 0.5))?);
+    assert!(panel.project((5e14, Quantity::new(500., "nm")?)).is_err());
+    Ok(())
+}
+
+#[test]
+fn nonlinear_conversion_cannot_rescale_a_constant_direction_or_curved_path() -> Result<()> {
+    use crate::{elements::Path2D, units::Equivalency};
+    let base = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])?
+        .x_unit("s")?;
+    for p in [
+        base.clone()
+            .guide(GuideSpec::line_direction((1., 1.), (1., 1.))?),
+        base.add(Element::path(Path2D::rect(1., 1., 2., 2.)?))?,
+    ] {
+        let p = p.x_target_unit_with("Hz", Equivalency::period_frequency())?;
+        assert!(p.description.measured_copy().is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn cleared_display_keeps_local_relations_in_recipes() -> Result<()> {
+    use crate::units::Equivalency;
+    let p = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])?
+        .x_unit("s")?
+        .x_target_unit_with("Hz", Equivalency::period_frequency())?
+        .guide_x_band(0.25, 0.5)?
+        .guide(GuideSpec::line_through(
+            (0.25, 1.),
+            (Quantity::new(0.25, "s")?, 1.),
+        )?)
+        .add(Element::point_at(0.25, 1.)?)?
+        .clear_x_target_unit()?;
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("retarget.toml");
+    p.get_recipe()?.write(&file)?;
+    let RecipeFigure::Drawing(rebuilt) = Recipe::read(&file)?.build()? else {
+        panic!("drawing")
+    };
+    for p in [p, rebuilt] {
+        let copy = p.description.measured_copy()?.unwrap();
+        assert_eq!(
+            guide(&copy, 0),
+            GuideGeometry::XBand {
+                lower: 2.,
+                upper: 4.
+            }
+        );
+        let ElementKind::Point { x: Some(xs), .. } = el(&copy, 2).kind() else {
+            panic!("point")
+        };
+        assert_eq!(xs, &[4.]);
+        assert!(p
+            .guide(GuideSpec::vertical(Quantity::new(1., "Hz")?))
+            .description
+            .measured_copy()
+            .is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn authored_training_uses_selected_slots_and_each_fields_unit() -> Result<()> {
+    use crate::{data::DataSourceInfo, units::UnitTarget};
+    let fields = NumericValues::new("distance", [1., 2., 1e9, 2e9])
+        .with_source(DataSourceInfo::direct_fields(vec![2, 2], None))?
+        .with_column_units(vec![Some(Unit::parse("mm")?), Some(Unit::parse("cm")?)])?
+        .select(&[1, 0, 1])?;
+    let layer = Layer::new([Element::line()])
+        .x(fields)?
+        .y(NumericValues::new("y", [0., 1., 2.]))?;
+    let p = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])?
+        .add(layer)?
+        .x_target_unit(UnitTarget::automatic())?;
+    let copy = p.description.measured_copy()?.unwrap();
+    let x = copy.added_layers_spec()[0]
+        .as_authored()
+        .unwrap()
+        .x
+        .as_ref()
+        .unwrap()
+        .as_numeric()
+        .unwrap();
+    assert_eq!(x.get_unit().unwrap().expression(), "mm");
+    assert_eq!(
+        x.iter().collect::<Vec<_>>(),
+        [Some(20.), Some(1.), Some(20.)]
+    );
+    Ok(())
+}
+#[test]
+fn directed_arcs_convert_center_radius_and_angles_in_their_own_units() -> Result<()> {
+    use crate::elements::AngleUnit;
+    let arc = Layer::new([Element::arc()]).arc_sweep(
+        NumericValues::new("x", [20.]).unit("mm")?,
+        NumericValues::new("y", [0.03]).unit("m")?,
+        NumericValues::new("r", [5.]).unit("mm")?,
+        NumericValues::new("start", [0.5]).unit("turn")?,
+        NumericValues::new("sweep", [-0.25]).unit("turn")?,
+        AngleUnit::Degree,
+    )?;
+    let p = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])?
+        .add(arc)?
+        .x_target_unit("cm")?
+        .y_target_unit("cm")?;
+    let copy = p.description.measured_copy()?.unwrap();
+    let arc = copy.added_layers_spec()[0].as_authored().unwrap();
+    assert_eq!(arc.arc_radius.as_ref().unwrap().get(0), Some(Some(0.5)));
+    assert_eq!(arc.arc_start.as_ref().unwrap().get(0), Some(Some(180.)));
+    assert_eq!(arc.arc_end.as_ref().unwrap().get(0), Some(Some(-90.)));
+    assert!(p.y_target_unit("mm")?.description.measured_copy().is_err());
+    Ok(())
+}
+#[test]
+fn marker_readback_and_conversion_follow_each_transform_component() -> Result<()> {
+    use crate::data::DataRole;
+    let symbol = Element::rect(-1., -1., 2., 2.)?;
+    let marker = Element::markers(
+        NumericValues::new("x", [10.]),
+        NumericValues::new("y", [0.5]),
+        symbol,
+    )?
+    .transform(Transform2D::blend(
+        Transform2D::data(),
+        Transform2D::panel(),
+    )?);
+    let p = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])?
+        .x_unit("mm")?
+        .y_unit("s")?
+        .add_named(marker, "marks")?
+        .x_target_unit("cm")?
+        .y_target_unit("ms")?;
+    let snapshot = p.read_element(&p.element_ref("marks")?)?;
+    assert_eq!(
+        snapshot.numeric(DataRole::X)?.get_unit(),
+        Some(&Unit::parse("mm")?)
+    );
+    assert!(snapshot.numeric(DataRole::Y)?.get_unit().is_none());
+    let copy = p.description.measured_copy()?.unwrap();
+    let ElementKind::Markers { x, y, .. } = el(&copy, 0).kind() else {
+        panic!("marker")
+    };
+    assert_eq!(x.as_numeric().unwrap().get(0), Some(Some(1.)));
+    assert_eq!(y.as_numeric().unwrap().get(0), Some(Some(0.5)));
+    Ok(())
+}
+
+#[test]
+fn affine_equivalency_differences_allow_negative_and_zero_components() -> Result<()> {
+    use crate::{elements::InfiniteLineSpec, units::Equivalency};
+    let p = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])?
+        .x_unit("Hz")?
+        .y_unit("Hz")?
+        .guide(GuideSpec::line_direction((2., 3.), (-1., 0.))?)
+        .x_target_unit_with("J", Equivalency::spectral())?
+        .y_target_unit_with("J", Equivalency::spectral())?;
+    let copy = p.description.measured_copy()?.unwrap();
+    let GuideGeometry::Infinite { definition, .. } = guide(&copy, 0) else {
+        panic!("line")
+    };
+    assert_eq!(
+        definition,
+        InfiniteLineSpec::Direction((-6.626_070_15e-34, 0.))
+    );
     Ok(())
 }

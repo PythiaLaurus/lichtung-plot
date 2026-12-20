@@ -39,6 +39,7 @@ impl PlotDescription {
         let mut targets = [None; 2];
         targets[side] = Some(target);
         let plan = Plan {
+            relations: [0, 1].map(|i| self.axis_equivalency(i)),
             sources: [0, 1].map(|i| self.source_unit(i)),
             targets,
             training: Some(side),
@@ -51,7 +52,7 @@ impl PlotDescription {
                 // Reuse the declared range policy, row mask, element extents
                 // and guide inclusion rules in a common physical space.
                 let mut layer = layer.try_snapshot()?;
-                layer.capture_coordinates(refs);
+                layer.capture_coordinates(refs, [None; 2]);
                 plan.apply(&mut layer)?;
                 layer.axis_numeric_bounds_for_axis(
                     side == 0,
@@ -98,7 +99,10 @@ impl PlotDescription {
     }
 
     pub(in crate::builder) fn capture_layer_coordinates(&self, layer: &mut AuthoredLayer) {
-        layer.capture_coordinates([0, 1].map(|i| self.anchor_reference(i)));
+        layer.capture_coordinates(
+            [0, 1].map(|i| self.anchor_reference(i)),
+            [0, 1].map(|i| self.axis_equivalency(i)),
+        );
     }
 
     pub(in crate::builder) fn capture_new_sources(&mut self) {
@@ -117,7 +121,7 @@ impl PlotDescription {
         reference[side] = Some(&unit);
         for entry in &mut self.payload_mut().added_layers {
             if let AddedLayerContent::Authored(layer) = &mut entry.content {
-                layer.capture_coordinates(reference);
+                layer.capture_coordinates(reference, [None; 2]);
             }
         }
     }
@@ -133,13 +137,14 @@ impl PlotDescription {
         let source = [0, 1].map(|i| self.source_unit(i).or(inherited[i]).cloned());
         let reference = [0, 1].map(|i| self.anchor_reference(i).or(inherited[i]).cloned());
         let plan = Plan {
+            relations: [0, 1].map(|i| self.axis_equivalency(i)),
             sources: source.each_ref().map(Option::as_ref),
             targets,
             training: None,
         };
         for entry in &mut self.payload_mut().added_layers {
             if let AddedLayerContent::Authored(layer) = &mut entry.content {
-                layer.capture_coordinates(reference.each_ref().map(Option::as_ref));
+                layer.capture_coordinates(reference.each_ref().map(Option::as_ref), [None; 2]);
                 plan.apply(layer)
                     .map_err(|e| e.with_prefix(&format!("added layer {}", entry.slot)))?;
             }

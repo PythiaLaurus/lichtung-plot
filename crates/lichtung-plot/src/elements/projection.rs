@@ -316,6 +316,7 @@ impl CapturedPanelProjection {
 #[derive(Debug, Default)]
 pub(crate) struct PanelProjectionMetadata {
     units: [Option<crate::units::Unit>; 2],
+    relations: [Option<crate::units::Equivalency>; 2],
     pub(crate) forest_log: bool,
     pub(crate) temporal: [Option<PreparedTemporalAxis>; 2],
     pub(crate) categories: [Option<CategoryProjectionMetadata>; 2],
@@ -451,6 +452,7 @@ impl PanelProjectionMetadata {
     ) -> Result<Arc<Self>> {
         crate::operation::checkpoint()?;
         let mut metadata = Self {
+            relations: [0, 1].map(|i| registered.source.axis_equivalency(i)),
             units: registered
                 .source
                 .payload
@@ -600,7 +602,7 @@ impl PanelProjectionMetadata {
             };
         }
         match &coordinate.0 {
-            DataValue::Numeric(value) => value.resolve(self.units[side].as_ref(),axis_name).map(Some),
+            DataValue::Numeric(value) => value.resolve(self.units[side].as_ref(),self.relations[side],axis_name).map(Some),
             _ => Err(Error::Data(
                 format!(
                     "project {axis_name}: expected finite numeric coordinate matching the actual axis"

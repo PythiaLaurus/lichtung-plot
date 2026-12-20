@@ -11,15 +11,17 @@ use crate::{
     Error,
 };
 
+#[derive(Clone, Copy)]
 pub(crate) struct Plan<'a> {
+    pub(crate) relations: [Option<crate::units::Equivalency>; 2],
     pub(crate) training: Option<usize>,
     pub(crate) sources: [Option<&'a Unit>; 2],
     pub(crate) targets: [Option<&'a Unit>; 2],
 }
 
-type Mapping = [Option<Converter>; 2];
+pub(super) type Mapping = [Option<Converter>; 2];
 
-fn map(convert: Option<&Converter>, value: f64) -> Result<f64> {
+pub(super) fn map(convert: Option<&Converter>, value: f64) -> Result<f64> {
     match convert {
         Some(c) if value.is_finite() => c.convert(value),
         _ => Ok(value),
@@ -31,6 +33,19 @@ pub(super) fn pair(mapping: &Mapping, point: (f64, f64)) -> Result<(f64, f64)> {
         map(mapping[0].as_ref(), point.0)?,
         map(mapping[1].as_ref(), point.1)?,
     ))
+}
+
+/// A directed difference can be zero or negative even when the
+/// corresponding observation has a strictly positive physical domain.
+/// These converters have already been compiled between difference units.
+pub(super) fn displacement(mapping: &Mapping, (x, y): (f64, f64)) -> Result<(f64, f64)> {
+    let component = |i: usize, v: f64| -> Result<f64> {
+        if v == 0. {
+            return Ok(v);
+        }
+        Ok(map(mapping[i].as_ref(), v.abs())?.copysign(v))
+    };
+    Ok((component(0, x)?, component(1, y)?))
 }
 
 fn vector(convert: Option<&Converter>, values: &mut Option<Vec<f64>>) -> Result<()> {
@@ -68,6 +83,11 @@ fn pixels(mapping: &Mapping, image: &mut PixelData) -> Result<()> {
     if mapping.iter().all(Option::is_none) {
         return Ok(());
     }
+    if mapping.iter().flatten().any(|c| !c.is_affine()) {
+        return Err(Error::Data(
+            "a regular pixel grid requires affine coordinate conversion".into(),
+        ));
+    }
     let (x0, x1, y0, y1) = image.resolved_extent();
     let (x0, y0) = pair(mapping, (x0, y0))?;
     let (x1, y1) = pair(mapping, (x1, y1))?;
@@ -85,7 +105,16 @@ fn pixels(mapping: &Mapping, image: &mut PixelData) -> Result<()> {
 }
 
 impl Plan<'_> {
-    fn converter(
+    // Captured relations are local to configuration. Bound observations
+    // always use the active relation of the receiving axis.
+    fn configured(&self, captured: super::Relations) -> Self {
+        Self {
+            relations: [0, 1].map(|i| captured[i].or(self.relations[i])),
+            ..*self
+        }
+    }
+
+    pub(super) fn converter(
         &self,
         i: usize,
         space: Space,
@@ -121,14 +150,19 @@ impl Plan<'_> {
         if from.same_representation(to) {
             return Ok(None);
         }
+        let relation = self.relations[i];
         let convert = if difference {
-            from.difference()?.converter_to(&to.difference()?)
+            from.difference()?.converter_in(&to.difference()?, relation)
         } else {
-            from.converter_to(to)
-        };
-        convert
-            .map(Some)
-            .map_err(|e| e.with_prefix(&format!("authored {axis} coordinate")))
+            from.converter_in(to, relation)
+        }
+        .map_err(|e| e.with_prefix(&format!("authored {axis} coordinate")))?;
+        if difference && !convert.is_affine() {
+            return Err(Error::Data(
+                format!("a constant {axis} difference requires an affine conversion").into(),
+            ));
+        }
+        Ok(Some(convert))
     }
 
     pub(super) fn mapping(&self, tf: Frame, units: &Pair, delta: bool) -> Result<Mapping> {
@@ -157,8 +191,18 @@ impl Plan<'_> {
                 if self.training.is_some_and(|side| side != i) {
                     return Ok(());
                 }
+                let to = end()?;
+                let decreasing = at[i].as_ref().is_some_and(Converter::is_decreasing);
+                if decreasing != to[i].as_ref().is_some_and(Converter::is_decreasing) {
+                    return Err(Error::Data(
+                        "guide band endpoints have different physical orientations".into(),
+                    ));
+                }
                 *lower = map(at[i].as_ref(), *lower)?;
-                *upper = map(end()?[i].as_ref(), *upper)?;
+                *upper = map(to[i].as_ref(), *upper)?;
+                if decreasing {
+                    std::mem::swap(lower, upper);
+                }
                 if *lower >= *upper {
                     return Err(Error::Data(
                         "physical guide band requires lower < upper".into(),
@@ -195,13 +239,14 @@ impl Plan<'_> {
                         }
                     }
                     InfiniteLineSpec::Direction(d) => {
-                        *d = pair(&self.mapping(tf, &refs.end, true)?, *d)?;
+                        *d = displacement(&self.mapping(tf, &refs.end, true)?, *d)?;
                     }
                     InfiniteLineSpec::Slope(slope) => {
                         // Keep both components, avoiding a possibly overflowing ratio.
                         let diff = self.mapping(tf, &refs.end, true)?;
                         if diff.iter().any(Option::is_some) {
-                            *definition = InfiniteLineSpec::Direction(pair(&diff, (1., *slope))?);
+                            *definition =
+                                InfiniteLineSpec::Direction(displacement(&diff, (1., *slope))?);
                         }
                     }
                 }
@@ -212,6 +257,11 @@ impl Plan<'_> {
 
     fn inline(&self, tf: Frame, refs: &Coordinates, kind: &mut Kind) -> Result<()> {
         let at = self.mapping(tf, &refs.start, false)?;
+        if let Kind::Curve { shape, .. } = kind {
+            if shape.get_space() == LineSpace::Data && self.training.is_none() {
+                super::interval::check_curve([&at, &self.mapping(tf, &refs.end, false)?])?;
+            }
+        }
         match kind {
             Kind::Point { x, y } | Kind::Line { x, y } => {
                 vector(at[0].as_ref(), x)?;
@@ -230,13 +280,17 @@ impl Plan<'_> {
                 width,
                 height,
             } => {
-                (*x, *y) = pair(&at, (*x, *y))?;
-                (*width, *height) = pair(&self.mapping(tf, &refs.end, true)?, (*width, *height))?;
+                for (i, (origin, span)) in [(x, width), (y, height)].into_iter().enumerate() {
+                    self.extent(i, tf[i], at[i].as_ref(), refs.end[i].as_ref(), origin, span)?;
+                }
             }
             Kind::Ribbon { x, lower, upper } => {
                 vector(at[0].as_ref(), x)?;
                 vector(at[1].as_ref(), lower)?;
                 vector(at[1].as_ref(), upper)?;
+                if at[1].as_ref().is_some_and(Converter::is_decreasing) {
+                    std::mem::swap(lower, upper);
+                }
             }
             Kind::Arc { cx, cy, radius, .. } => {
                 vector(at[0].as_ref(), cx)?;
@@ -270,32 +324,33 @@ impl Plan<'_> {
                 .or(self.sources[i])
                 .or_else(|| v.variable_units().map(|_| target))
                 .ok_or_else(|| Error::Data(format!("{} has no source unit", v.name()).into()))?;
-            *v = v.convert_measurements(source, target)?;
+            *v = v.convert_in(source, target, self.relations[i])?;
         }
         Ok(())
     }
 
     fn element(&self, el: &mut Element, tf: Frame, base: Frame) -> Result<()> {
         crate::operation::check()?;
-        if let Some(t) = &mut el.transform {
-            self.transform(t, tf)?;
-        }
         let empty = References::default();
         let refs = el.references.as_deref().unwrap_or(&empty);
+        let config = self.configured(refs.geometry.relations);
+        if let Some(t) = &mut el.transform {
+            config.transform(t, tf)?;
+        }
         if let Some((pt, transform)) = &mut el.at {
             let axes = frame(transform, base);
-            self.transform(transform, axes)?;
-            *pt = pair(&self.mapping(axes, &refs.at, false)?, *pt)?;
+            config.transform(transform, axes)?;
+            *pt = pair(&config.mapping(axes, &refs.at, false)?, *pt)?;
         }
         if let Some(DataClip::Path { shape, transform }) = &mut el.clip {
             let axes = transform.as_ref().map_or(tf, |t| frame(t, base));
             if let Some(t) = transform {
-                self.transform(t, axes)?;
+                config.transform(t, axes)?;
             }
-            geometry(&self.mapping(axes, &refs.clip, false)?, shape)?;
+            geometry(&config.mapping(axes, &refs.clip, false)?, shape)?;
         }
         typed(&mut el.kind, |i, n| {
-            let c = self.converter(i, base[i], n.unit.as_ref(), false)?;
+            let c = config.converter(i, base[i], n.unit.as_ref(), false)?;
             if let Some(c) = c {
                 n.value = Finite::new(c.convert(n.get())?)?;
                 n.unit = Some(c.target().clone());
@@ -303,7 +358,9 @@ impl Plan<'_> {
             Ok::<_, Error>(())
         })?;
         match &mut el.kind {
-            Kind::Guide { guide } => self.guide(tf, guide)?,
+            Kind::Guide { guide } => self
+                .configured(guide.references.relations)
+                .guide(tf, guide)?,
             Kind::Markers { x, y, .. } => {
                 for (i, col) in [x, y].into_iter().enumerate() {
                     if let AxisValues::Numeric(v) = col {
@@ -311,25 +368,31 @@ impl Plan<'_> {
                     }
                 }
             }
-            kind if inline(kind).0 => self.inline(tf, &refs.geometry, kind)?,
+            kind if inline(kind).0 => config.inline(tf, &refs.geometry, kind)?,
             _ => {}
         }
         Ok(())
     }
 
     pub(crate) fn apply(&self, layer: &mut AuthoredLayer) -> Result<()> {
+        let config = self.configured(layer.coordinate_refs.relations);
         let tf = layer.space();
         let base = layer.base();
         if let Some(t) = &mut layer.transform {
-            self.transform(t, tf)?;
+            config.transform(t, tf)?;
         }
         if let DataClip::Path { shape, transform } = &mut layer.clip {
             let axes = transform.as_ref().map_or(tf, |t| frame(t, base));
             if let Some(t) = transform {
-                self.transform(t, axes)?;
+                config.transform(t, axes)?;
             }
-            geometry(&self.mapping(axes, &layer.clip_units, false)?, shape)?;
+            geometry(
+                &config.mapping(axes, &layer.coordinate_refs.clip, false)?,
+                shape,
+            )?;
         }
+        self.check_bound_curves(layer, tf)?;
+        self.arc_columns(layer, tf)?;
         for (i, cols) in [
             [&mut layer.x, &mut layer.x0, &mut layer.x1],
             [&mut layer.y, &mut layer.y0, &mut layer.y1],
@@ -343,18 +406,12 @@ impl Plan<'_> {
                 }
             }
         }
+        let reversed = self.ribbon_reversed(layer, tf[1])?;
         for v in [&mut layer.lower, &mut layer.upper].into_iter().flatten() {
             self.column(tf[1], 1, v)?;
         }
-        if let Some(radius) = &mut layer.arc_radius {
-            let units = [0, 1].map(|i| radius.get_unit().or(self.sources[i]).cloned());
-            let diff = self.mapping(tf, &units, true)?;
-            if self.training.is_none() {
-                ensure_radius(&diff)?;
-            }
-            if let Some(c) = &diff[self.training.unwrap_or(0)] {
-                *radius = radius.convert_measurements(c.source(), c.target())?;
-            }
+        if reversed {
+            std::mem::swap(&mut layer.lower, &mut layer.upper);
         }
         super::walk(&mut layer.elements, tf, base, |el, tf, base| {
             self.element(el, tf, base)
@@ -362,7 +419,7 @@ impl Plan<'_> {
     }
 }
 
-fn ensure_radius(diff: &Mapping) -> Result<()> {
+pub(super) fn ensure_radius(diff: &Mapping) -> Result<()> {
     if map(diff[0].as_ref(), 1.)?.to_bits() != map(diff[1].as_ref(), 1.)?.to_bits() {
         return Err(Error::Data(
             "a circular arc needs equal x and y radius scaling".into(),

@@ -1092,7 +1092,7 @@ impl Layer {
     pub fn clip(mut self, clip: crate::coordinates::DataClip) -> Result<Self> {
         let layer = self.authored_mut()?;
         layer.clip = clip;
-        layer.clip_units = [None, None];
+        layer.coordinate_refs.clip = [None, None];
         Ok(self)
     }
 
