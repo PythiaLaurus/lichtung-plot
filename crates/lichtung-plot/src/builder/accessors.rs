@@ -95,7 +95,7 @@ fn compose_color_title(
 ) -> Result<Option<String>, Error> {
     let source = match source.filter(|source| !source.is_empty()) {
         Some(raw) => {
-            let resolved = labels.resolve(raw)?;
+            let resolved = labels.resolve_color_source(raw)?;
             (!resolved.is_empty()).then_some(resolved)
         }
         None => None,
@@ -2141,7 +2141,7 @@ impl PlotDescription {
         if self.kind() == PlotKind::Heatmap
             && self.payload.input.grid_primary()?.is_some()
             && values.name() == "Value"
-            && labels.resolve(values.raw_name())? == "Value"
+            && labels.resolve_color_source(values.raw_name())? == "Value"
         {
             source = None;
         }

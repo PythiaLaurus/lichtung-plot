@@ -456,7 +456,7 @@ fn categorical_channel_and_series_key_keep_distinct_owners() -> Result<()> {
         series.lines()[0].page_baseline()
     );
     let display = svg(&out)?;
-    assert!(display.contains(">Site</text>"));
+    assert!(display.contains(">site</text>"));
     let doc = roxmltree::Document::parse(&display).unwrap();
     let positions: Vec<_> = doc
         .descendants()

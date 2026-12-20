@@ -1214,9 +1214,8 @@ and measurement. Physical line alignment defaults to Start within the existing
 left-positioned block.
 
 Omitted color titles derive text from the meaningful resolved source name through
-Labels (aliases take precedence, then the selected humanized or raw policy),
-appending ` (unit)` when a unit is present; without a meaningful source a unit
-alone is used. Adapter-generated defaults such as a Heatmap grid's `Value` are
+Labels, preserving authored spelling unless an alias applies, appending ` (unit)`
+when a unit is present; without a meaningful source a unit alone is used. Adapter-generated defaults such as a Heatmap grid's `Value` are
 suppressed unless an authored Labels alias changes their display; authored names,
 aliases, component labels and units are retained. An unset color_label remains
 automatic. An explicit empty hidden-layout Text suppresses the heading and releases

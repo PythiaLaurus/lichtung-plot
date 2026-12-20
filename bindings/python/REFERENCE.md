@@ -1074,10 +1074,9 @@ To hide only a particular color title, supply the same layout to
 use `TextLayout(alignment="start")`, `"center"` (default) or `"end"`.
 The title role also applies to categorical and multi-component color keys.
 
-Automatic color titles use the meaningful resolved source name through `Labels`
-(aliases take precedence, then the selected humanized or raw policy) and unit
-when present; generated placeholders such as a Heatmap grid's default `Value`
-are suppressed. `color_label(None)` explicitly removes the title and releases its
+Automatic color titles use the meaningful resolved source name (retaining its
+authored spelling unless an alias applies) and unit when present; generated
+placeholders such as a Heatmap grid's default `Value` are suppressed. `color_label(None)` explicitly removes the title and releases its
 row, while `color_label("")` keeps a blank line; a string or `Text` replaces
 the automatic title on every color key kind, including each component heading.
 Authorship and the complete title request survive Shared guides, overlays and

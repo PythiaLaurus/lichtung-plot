@@ -433,6 +433,17 @@ impl Labels {
         Ok(display)
     }
 
+    /// Resolve an authored color-title source: explicit and captured aliases
+    /// apply, while the raw name keeps its authored spelling.
+    pub(crate) fn resolve_color_source(&self, raw: &str) -> Result<String, Error> {
+        let display = match self.alias_display(raw) {
+            Some(alias) => copy_label(alias),
+            None => copy_label(raw),
+        }?;
+        crate::text::validate_for(&display, "label")?;
+        Ok(display)
+    }
+
     pub(crate) fn source_explicit_display(
         &self,
         raw: &str,

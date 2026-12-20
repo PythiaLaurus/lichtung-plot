@@ -439,9 +439,9 @@ formatter: writing a formula alone does not rescale values.
 
 Use `color_label`, `point_size_label` or `line_width_label` for the
 corresponding scale title. Automatic color titles on numeric, categorical and
-multi-component guides resolve the meaningful source name through `Labels`
-(aliases take precedence, then the selected humanized or raw policy) and append
-` (unit)` when present; a meaningful unit alone remains visible, while
+multi-component guides resolve the meaningful source name through `Labels`,
+keeping authored spelling unless an alias applies, and append ` (unit)` when
+present; a meaningful unit alone remains visible, while
 generated placeholders such as a Heatmap grid's default `Value` are suppressed
 unless an alias changes their display. Authored names, component labels and
 units are retained. An unset `color_label` stays automatic. Python

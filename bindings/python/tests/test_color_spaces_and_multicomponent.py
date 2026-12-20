@@ -124,29 +124,26 @@ def test_22a_bivariate_lut_circle_combine_alpha_and_2d_guide() -> None:
         "east": [0.0, 1.0], "north": [2.0, 3.0], "site": ["A", "B"],
     })
     cases = [
-        (lp.scatter(x=[0.0, 1.0], y=[2.0, 3.0]), ["A", "B"], "K", "K"),
-        (lp.scatter(x=[0.0, 1.0], y=[2.0, 3.0]), np.array(["A", "B"]), "K", "K"),
+        (lp.scatter(x=[0.0, 1.0], y=[2.0, 3.0]), ["A", "B"], "K"),
+        (lp.scatter(x=[0.0, 1.0], y=[2.0, 3.0]), np.array(["A", "B"]), "K"),
         (
             lp.scatter(x=[0.0, 1.0], y=[2.0, 3.0]),
             pd.Series(["A", "B"]),
-            "K",
             "K",
         ),
         (
             lp.scatter(x=[0.0, 1.0], y=[2.0, 3.0]),
             pd.Series(["A", "B"], name="Cohort"),
             "Cohort",
-            "Cohort",
         ),
         (
             lp.scatter(x=[0.0, 1.0], y=[2.0, 3.0]),
             CategoryValues("Material", ["A", "B"]),
             "Material",
-            "Material",
         ),
-        (lp.scatter(frame, x="east", y="north"), "site", "site", "Site"),
+        (lp.scatter(frame, x="east", y="north"), "site", "site"),
     ]
-    for chart, categories, expected, title in cases:
+    for chart, categories, expected in cases:
         chart.point_color(categories=categories, name="K")
         props = chart.element_properties(chart.element_ref()).point_color
         assert props.kind == "categorical"
@@ -157,7 +154,7 @@ def test_22a_bivariate_lut_circle_combine_alpha_and_2d_guide() -> None:
                 chart.encode("svg", preserve_text=True)
             ).iter("{http://www.w3.org/2000/svg}text")
         ]
-        assert title in texts, (title, texts)
+        assert expected in texts, (expected, texts)
 
     rebuilt = lp.scatter(x=[0.0, 1.0], y=[2.0, 3.0]).point_color(
         categories=["A", "B"], name="K"
