@@ -76,6 +76,13 @@ CategoricalColorScale 选择完整色板或映射。Heatmap、Beeswarm 与数值
 色标节点严格有序且端点精确为 0／1，发散色标还需 0.5 中性节点。
 内置顺序梯度使用 `#F7FBFF → #08306B`。
 
+正值色标可用 Rust 的 `Normalization::log(0.5)?` 或 Python 的
+`Normalization.log(0.5)`，声明的底数会保留。色域从 0.25 到 4 时，底数取 0.5
+或 2 都把 1 映到中点。要交换两端的颜色，可反转梯度。含正负值时可用
+`symlog`，底数须有限且大于 1，`linthresh` 和 `linscale` 均须为有限正数。
+中心线性段在 ±`linthresh` 处达到 ±`linscale`。若底数取 0.5，外侧对数段
+会折返，因此拒绝该设置。
+
 静态命名色必须带显式命名空间（`OpaqueColor::named`／`Color::named`），涵盖
 `css:`（148 项 CSS Color 4）、`xkcd:`（949 项 CC0）与 `crayon:`（120 项 Seaborn
 BSD-3-Clause），绝不跨目录回退。工作空间转换、预乘 alpha 的 RGBA `mix`、

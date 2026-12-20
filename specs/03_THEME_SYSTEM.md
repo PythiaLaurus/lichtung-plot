@@ -744,6 +744,20 @@ physical position), `cyclic`, and `binned` kinds, explicit `Normalization`
 are domain errors and never map to `under`. Non-portable `Normalization::Function`
 callbacks are rejected when exporting full or style recipes.
 
+For color normalization, `Log` accepts any finite base `b > 0, b != 1`.
+Keep the declared base in the scalar transform `g(x) = log_b(x)` and inverse.
+Even when `0 < b < 1`, the fraction
+`(g(x) - g(lo)) / (g(hi) - g(lo))` increases from 0 to 1 on a positive
+nonconstant domain. Under and over still compare raw data values.
+
+Color `SymLog` requires finite `b > 1`, finite `h = linthresh > 0` and
+finite `s = linscale > 0`. Use `s * (x/h)` for `abs(x) <= h` and
+`sign(x) * (s + log_b(abs(x)/h))` elsewhere. Both branches meet at
+`±s` and increase strictly. Invert the interpolated scalar `u` as
+`h * (u/s)` inside `[-s,s]` and `sign(u) * h * b^(abs(u)-s)` outside.
+A base below one would turn the outer branches back toward the center;
+reject it explicitly, including for directly constructed enum variants.
+
 `ComponentColorScale` (`crates/lichtung-plot/src/scales/components.rs`) maps
 ordered multi-component numeric tuples via either a 2D row-major `[ny, nx]`
 `ColorLut` (`table`, first component selecting column `i`, second selecting row

@@ -1521,6 +1521,7 @@ impl ContinuousColorScale {
     }
     /// Replace the scalar normalization (`22`).
     pub fn normalization(mut self, norm: Normalization) -> Result<Self> {
+        norm.validate_log_parameters()?;
         self.normalization = norm;
         self.validate()?;
         Ok(self)

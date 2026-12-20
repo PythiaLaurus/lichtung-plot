@@ -26000,8 +26000,19 @@
     },
     "Normalization": {
       "additionalProperties": false,
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "symlog"
+          }
+        }
+      },
       "properties": {
         "base": {
+          "exclusiveMinimum": 0.0,
+          "not": {
+            "const": 1.0
+          },
           "type": "number"
         },
         "boundaries": {
@@ -26031,9 +26042,11 @@
           "type": "number"
         },
         "linscale": {
+          "exclusiveMinimum": 0.0,
           "type": "number"
         },
         "linthresh": {
+          "exclusiveMinimum": 0.0,
           "type": "number"
         },
         "period": {
@@ -26064,6 +26077,16 @@
       "required": [
         "kind"
       ],
+      "then": {
+        "properties": {
+          "base": {
+            "exclusiveMinimum": 1.0
+          }
+        },
+        "required": [
+          "linthresh"
+        ]
+      },
       "type": "object"
     },
     "NullRowStyles": {
