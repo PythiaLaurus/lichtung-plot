@@ -11734,7 +11734,11 @@ class _PlotOwner:
         clear_minor_format: bool = False,
         title: str | Text | None = None,
         visible: bool | None = None,
-        result_unit: str | None = None,
+        unit: Unit | str | None = None,
+        target_unit: UnitTarget | Unit | str | None = None,
+        equivalency: Equivalency | None = None,
+        clear_units: tuple[bool, bool] = ...,
+        result_unit: Unit | str | None = None,
         clear_result_unit: bool = False,
     ) -> None: ...
     def set_point_shape(self, shape: PointShape | Literal["circle", "triangle_up"] | None) -> None: ...
@@ -12047,7 +12051,7 @@ class _PlotOwner:
         self,
         axis: Literal["x", "y"] | AxisRef,
         panel: PanelPath | None = None,
-    ) -> SecondaryAxis | None: ...
+    ) -> SecondaryAxis: ...
     def coordinates(self, coords: Coordinates) -> None: ...
     def get_coordinates(self) -> Coordinates: ...
     def component(
@@ -12679,7 +12683,11 @@ class _FacetedOwner:
         clear_minor_format: bool = False,
         title: str | Text | None = None,
         visible: bool | None = None,
-        result_unit: str | None = None,
+        unit: Unit | str | None = None,
+        target_unit: UnitTarget | Unit | str | None = None,
+        equivalency: Equivalency | None = None,
+        clear_units: tuple[bool, bool] = ...,
+        result_unit: Unit | str | None = None,
         clear_result_unit: bool = False,
     ) -> None: ...
     def facet_scales(self, scales: Literal["fixed", "free_x", "free_y", "free"]) -> None: ...
@@ -12760,7 +12768,11 @@ class _CanvasOwner:
         clear_minor_format: bool = False,
         title: str | Text | None = None,
         visible: bool | None = None,
-        result_unit: str | None = None,
+        unit: Unit | str | None = None,
+        target_unit: UnitTarget | Unit | str | None = None,
+        equivalency: Equivalency | None = None,
+        clear_units: tuple[bool, bool] = ...,
+        result_unit: Unit | str | None = None,
         clear_result_unit: bool = False,
     ) -> None: ...
     @staticmethod
@@ -13067,7 +13079,29 @@ class CategoryLabelSelection:
 
 @final
 class AxisOptions(Generic[_AxisDomain, _AxisPosition, _AxisPolicy]):
-    def __new__(cls, _unavailable: NoReturn, /) -> AxisOptions: ...
+    def __new__(
+        cls, *, window: tuple[float | Quantity, float | Quantity] | _TimeWindow | Literal["auto"] | None = None,
+        scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
+        reversed: bool | None = None,
+        major: TickGeneration | TimeTicks | Sequence[tuple[object, str]] | Literal["auto"] | None = None,
+        ticks: Sequence[tuple[object, str]] | Literal["auto"] | None = None,
+        minor: MinorTicks | None = None, minor_ticks: MinorTicks | None = None,
+        breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
+        format: NumericFormat | None = None, minor_format: NumericFormat | None = None,
+        title: str | Text | None = None, visible: bool | None = None,
+        unit: Unit | str | None = None, target_unit: UnitTarget | Unit | str | None = None,
+        equivalency: Equivalency | None = None, result_unit: Unit | str | None = None,
+    ) -> AxisOptions: ...
+    @property
+    def unit(self) -> Unit | None: ...
+    @property
+    def unit_declaration(self) -> str | None: ...
+    @property
+    def target_unit(self) -> UnitTarget | None: ...
+    @property
+    def equivalency(self) -> Equivalency | None: ...
+    @property
+    def physical_limits(self) -> tuple[tuple[float, Unit | None], tuple[float, Unit | None]] | None: ...
     @property
     def window(self) -> _AxisDomain: ...
     @property
@@ -13089,14 +13123,14 @@ class AxisOptions(Generic[_AxisDomain, _AxisPosition, _AxisPolicy]):
     @property
     def visible(self) -> bool: ...
     @property
-    def result_unit(self) -> str | None: ...
+    def result_unit(self) -> Unit | None: ...
 
 # The four native factories have the same keyword-only call signature.
 # Contextualize mixed literals first, then accept invariant lists of narrower pairs.
 class _AxisFactory(Protocol):
     @overload
     def __call__(
-        self, *, window: tuple[float, float], values: _DirectNumericColumn | None = None,
+        self, *, window: tuple[float | Quantity, float | Quantity], values: _DirectNumericColumn | None = None,
         scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
         reversed: bool | None = None,
         major: TickGeneration | _AxisTicks | None = None,
@@ -13104,11 +13138,13 @@ class _AxisFactory(Protocol):
         minor: MinorTicks | None = None, minor_ticks: MinorTicks | None = None,
         breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
         format: NumericFormat | None = None, minor_format: NumericFormat | None = ...,
-        title: str | Text | None = None, visible: bool | None = None, result_unit: str | None = None,
+        title: str | Text | None = None, visible: bool | None = None,
+        unit: Unit | str | None = None, target_unit: UnitTarget | Unit | str | None = None,
+        equivalency: Equivalency | None = None,
     ) -> Axis[tuple[float, float], float, TickGeneration]: ...
     @overload
     def __call__(
-        self, *, window: tuple[float, float], values: _DirectNumericColumn | None = None,
+        self, *, window: tuple[float | Quantity, float | Quantity], values: _DirectNumericColumn | None = None,
         scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
         reversed: bool | None = None,
         major: TickGeneration | list[_AxisTick] | None = None,
@@ -13116,7 +13152,9 @@ class _AxisFactory(Protocol):
         minor: MinorTicks | None = None, minor_ticks: MinorTicks | None = None,
         breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
         format: NumericFormat | None = None, minor_format: NumericFormat | None = ...,
-        title: str | Text | None = None, visible: bool | None = None, result_unit: str | None = None,
+        title: str | Text | None = None, visible: bool | None = None,
+        unit: Unit | str | None = None, target_unit: UnitTarget | Unit | str | None = None,
+        equivalency: Equivalency | None = None,
     ) -> Axis[tuple[float, float], float, TickGeneration]: ...
     @overload
     def __call__(
@@ -13148,7 +13186,9 @@ class _AxisFactory(Protocol):
         minor: MinorTicks | None = None, minor_ticks: MinorTicks | None = None,
         breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
         format: NumericFormat | None = None, minor_format: NumericFormat | None = ...,
-        title: str | Text | None = None, visible: bool | None = None, result_unit: str | None = None,
+        title: str | Text | None = None, visible: bool | None = None,
+        unit: Unit | str | None = None, target_unit: UnitTarget | Unit | str | None = None,
+        equivalency: Equivalency | None = None,
     ) -> Axis[None, float, TickGeneration]: ...
     @overload
     def __call__(
@@ -13160,7 +13200,9 @@ class _AxisFactory(Protocol):
         minor: MinorTicks | None = None, minor_ticks: MinorTicks | None = None,
         breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
         format: NumericFormat | None = None, minor_format: NumericFormat | None = ...,
-        title: str | Text | None = None, visible: bool | None = None, result_unit: str | None = None,
+        title: str | Text | None = None, visible: bool | None = None,
+        unit: Unit | str | None = None, target_unit: UnitTarget | Unit | str | None = None,
+        equivalency: Equivalency | None = None,
     ) -> Axis[None, float, TickGeneration]: ...
     @overload
     def __call__(
@@ -13411,6 +13453,8 @@ class AxisRef:
 
 @final
 class UnitTransform:
+    def forward(self, value: float) -> float: ...
+    def inverse(self, value: float) -> float: ...
     def __new__(cls, _unavailable: NoReturn, /) -> UnitTransform: ...
     @staticmethod
     def affine(scale: float, offset: float = 0.0) -> UnitTransform: ...
@@ -13421,29 +13465,45 @@ class UnitTransform:
         forward: Callable[[float], float], inverse: Callable[[float], float],
     ) -> UnitTransform: ...
 
+class _IndependentAxis:
+    @overload
+    def __get__(self, instance: None, owner: type[SecondaryAxis]) -> _IndependentAxis: ...
+    @overload
+    def __get__(self, instance: SecondaryAxis, owner: type[SecondaryAxis]) -> AxisOptions | None: ...
+    def __set__(self, instance: SecondaryAxis, value: NoReturn) -> None: ...
+    def __call__(
+        self, side: Literal["bottom", "left", "top", "right"], options: AxisOptions | None = None, *,
+        limits: tuple[float | Quantity, float | Quantity] | _TimeWindow | None = None,
+        scale: Literal["linear", "log10", "logit"] | AxisScale | None = None,
+        reversed: bool | None = None, label: str | Text | None = None, visible: bool | None = None,
+        unit: Unit | str | None = None, target_unit: UnitTarget | Unit | str | None = None,
+        equivalency: Equivalency | None = None,
+    ) -> SecondaryAxis: ...
+
 @final
 class SecondaryAxis:
     def __new__(cls, _unavailable: NoReturn, /) -> SecondaryAxis: ...
+    independent: _IndependentAxis
     @staticmethod
     def converted(
-        side: Literal["bottom", "left", "top", "right"],
-        transform: UnitTransform,
-        *,
-        label: str | Text | None = None,
-        result_unit: str | None = None,
+        side: Literal["bottom", "left", "top", "right"], transform: UnitTransform, *,
+        label: str | Text | None = None, result_unit: Unit | str | None = None,
         visible: bool = True,
     ) -> SecondaryAxis: ...
     @staticmethod
-    def independent(
-        side: Literal["bottom", "left", "top", "right"],
-        *,
-        limits: tuple[float, float] | _TimeWindow | None = None,
-        scale: Literal["linear", "log10", "logit"] | AxisScale | None = None,
-        reversed: bool = False,
-        label: str | Text | None = None,
-        result_unit: str | None = None,
+    def converted_unit(
+        side: Literal["bottom", "left", "top", "right"], unit: Unit | str, *,
+        equivalency: Equivalency | None = None, label: str | Text | None = None,
         visible: bool = True,
     ) -> SecondaryAxis: ...
+    @property
+    def unit(self) -> Unit | None: ...
+    @property
+    def input_unit(self) -> Unit | None: ...
+    @property
+    def equivalency(self) -> Equivalency | None: ...
+    @property
+    def transform(self) -> UnitTransform | None: ...
     def format(self, format: NumericFormat | None) -> SecondaryAxis: ...
     def minor_ticks(self, minor: MinorTicks) -> SecondaryAxis: ...
     def breaks(self, breaks: Sequence[AxisInterval | tuple[float, float]]) -> SecondaryAxis: ...
@@ -13463,7 +13523,7 @@ class SecondaryAxis:
     @property
     def kind(self) -> Literal["converted", "independent"]: ...
     @property
-    def result_unit(self) -> str | None: ...
+    def result_unit(self) -> Unit | None: ...
     @property
     def visible(self) -> bool: ...
 

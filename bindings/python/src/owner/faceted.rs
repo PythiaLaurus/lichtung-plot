@@ -1711,6 +1711,8 @@ impl PyFacetedOwner {
         clear_minor_format=false,
         title=None,
         visible=None,
+        unit=None, target_unit=None, equivalency=None,
+        clear_units=(false, false),
         result_unit=None,
         clear_result_unit=false,
     ))]
@@ -1737,7 +1739,11 @@ impl PyFacetedOwner {
         clear_minor_format: bool,
         title: Option<&Bound<'_, PyAny>>,
         visible: Option<bool>,
-        result_unit: Option<String>,
+        unit: Option<&Bound<'_, PyAny>>,
+        target_unit: Option<&Bound<'_, PyAny>>,
+        equivalency: Option<&crate::values::units::PyEquivalency>,
+        clear_units: (bool, bool),
+        result_unit: Option<&Bound<'_, PyAny>>,
         clear_result_unit: bool,
     ) -> PyResult<()> {
         let expected = {
@@ -1772,6 +1778,10 @@ impl PyFacetedOwner {
             clear_minor_format,
             title,
             visible,
+            unit,
+            target_unit,
+            equivalency,
+            clear_units,
             result_unit,
             clear_result_unit,
         )?;

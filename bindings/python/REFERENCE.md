@@ -443,8 +443,39 @@ second = out.text_metrics(TextTarget.tick_label(AxisRef.x(), 1), panel=anchor)
 original positions and `Text` labels; it is `None` when using `generation`.
 Omit `major` for automatic ticks. For numbers, pass a `TickGeneration` and use the
 `axis_in` keywords for `scale`, `reversed`, `breaks`, `format`, `minor`,
-`minor_format`, `title`, `visible` and `result_unit`. The effective minor
+`minor_format`, `title`, `visible`, `unit` and `target_unit`. The effective minor
 formatter is available through `options.minor_ticks.get_format()`.
+
+### Secondary measurements
+
+```python
+from lichtung_plot import scatter
+from lichtung_plot.coordinates import AxisOptions, AxisRef
+from lichtung_plot.layout import PanelPath
+from lichtung_plot.units import Quantity, Unit
+
+plot = scatter(x=[1., 2.], y=[15., 25.]).y_unit("°C")
+plot.secondary_axis("right", unit="°F")
+rain = AxisOptions(unit="mm", target_unit="cm", window=(Quantity(0, "mm"), Quantity(3, "cm")))
+plot.secondary_axis("right", independent=rain)
+rain_axis = AxisRef.secondary("right", 1)
+plot.overlay(scatter(x=[1., 2.], y=[10., 20.]), y_axis=rain_axis)
+plot.axis_in(rain_axis, target_unit="m")
+assert plot.get_secondary_axis(rain_axis, panel=PanelPath.root()).independent.unit == Unit("mm")
+```
+
+`unit=` on a standard secondary axis names its fixed display unit. Use
+`equivalency=Equivalency.spectral()` explicitly to show wavelength as frequency.
+`factor=` with optional `offset=`, or `transform=UnitTransform...`, installs
+a manual relationship. Its `input_unit` retains the primary reference used
+when it was installed; `result_unit` describes its output. The three forms
+are mutually exclusive. Missing secondary indices raise `DataError`.
+
+`axis_in` accepts `unit`, `target_unit`, `equivalency` and `result_unit`
+where applicable. Pass `None` to clear a source, independent target, or manual
+result. An independent facet can have its own display target while all rows
+keep their source unit. `AxisOptions.physical_limits` records both endpoint
+references. `get_secondary_axis` without `panel` reads the original declaration.
 
 Use `datetime.date` for dates, an aware `datetime` or `Timestamp` for
 instants, and `timedelta` or `Duration` for elapsed time. The `window` and
