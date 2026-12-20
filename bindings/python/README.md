@@ -50,6 +50,14 @@ Open `response.svg` in a browser. `figure` keeps the layout and lettering you
 just saw, so you can export it again without recalculating the plot. `preview`
 holds PNG bytes ready for a report or attachment.
 
+## Choose a physical reference
+
+A pressure of 20 µPa corresponds to 0 dB relative to 20 µPa, or about
+26.02 dB relative to 1 µPa. The [scientific units example](https://github.com/PythiaLaurus/lichtung-plot/blob/main/bindings/python/examples/scientific_units.py)
+in the 0.7 development sources plots the same readings against three
+references. It also shows how to convert spectral power densities and
+keep the total power in a wavelength band.
+
 ## Leave room for notes
 
 Give the chart and the empty space names when you arrange the page. Later,
