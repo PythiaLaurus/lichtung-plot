@@ -402,6 +402,77 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         Ok(self)
     }
 
+    /// Train and label a numeric channel in the selected unit. The selector
+    /// and its original column metadata stay attached to the adapter.
+    pub fn scale_target_unit(
+        mut self,
+        scale: impl Into<crate::scales::ScaleRef>,
+        target: impl crate::units::IntoUnitTarget,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.scale_target_unit(scale, target)?;
+        Ok(self)
+    }
+
+    /// Apply one physical relation to this channel only.
+    pub fn scale_target_unit_with(
+        mut self,
+        scale: impl Into<crate::scales::ScaleRef>,
+        target: impl crate::units::IntoUnit,
+        relation: crate::units::Equivalency,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.scale_target_unit_with(scale, target, relation)?;
+        Ok(self)
+    }
+
+    /// Restore the channel's original representation.
+    pub fn clear_scale_target_unit(
+        mut self,
+        scale: impl Into<crate::scales::ScaleRef>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.clear_scale_target_unit(scale)?;
+        Ok(self)
+    }
+
+    /// Original column measurement.
+    pub fn get_scale_unit(
+        &self,
+        scale: impl Into<crate::scales::ScaleRef>,
+    ) -> crate::Result<Option<&crate::units::Unit>> {
+        self.plot.get_scale_unit(scale)
+    }
+
+    /// Unresolved display policy, including automatic selection.
+    pub fn get_scale_target_unit(
+        &self,
+        scale: impl Into<crate::scales::ScaleRef>,
+    ) -> crate::Result<Option<&crate::units::UnitTarget>> {
+        self.plot.get_scale_target_unit(scale)
+    }
+
+    /// Explicit relation used for a fixed scale target.
+    pub fn get_scale_equivalency(
+        &self,
+        scale: impl Into<crate::scales::ScaleRef>,
+    ) -> crate::Result<Option<crate::units::Equivalency>> {
+        self.plot.get_scale_equivalency(scale)
+    }
+
+    /// Effective unit after automatic selection and sharing.
+    pub fn get_effective_scale_unit(
+        &self,
+        scale: impl Into<crate::scales::ScaleRef>,
+    ) -> crate::Result<Option<crate::units::Unit>> {
+        self.plot.get_effective_scale_unit(scale)
+    }
+
+    /// Exact physical bounds with the unit captured at configuration time.
+    pub fn get_scale_physical_domain(
+        &self,
+        scale: impl Into<crate::scales::ScaleRef>,
+    ) -> crate::Result<Option<((f64, f64), Option<&crate::units::Unit>)>> {
+        self.plot.get_scale_physical_domain(scale)
+    }
+
     /// Forward native `scale_group_with` configuration.
     pub fn scale_group_with(
         mut self,

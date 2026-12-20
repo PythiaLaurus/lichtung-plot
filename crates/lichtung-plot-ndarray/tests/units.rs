@@ -336,3 +336,56 @@ fn spectral_windows_and_observed_units_survive_rebinding() -> Result<(), Box<dyn
     assert_eq!(reset.get_y_equivalency(), None);
     Ok(())
 }
+
+#[test]
+fn measured_scales_retain_selectors_across_handoff() -> Result<(), Box<dyn std::error::Error>> {
+    use lichtung_plot_ndarray::{
+        scales::{ScaleChannel as C, SizeScale},
+        Scatter,
+    };
+    let eq = Equivalency::spectral();
+    let input = array![
+        [1., 2., 400., 1000.],
+        [2., 3., 500., 2500.],
+        [3., 2., 800., 3000.]
+    ];
+    let plot = Scatter::from_data(input.view(), 0usize, 1usize)?
+        .point_color_numeric(with_unit(2usize, "nm")?)?
+        .point_size(
+            with_unit(3usize, "g")?,
+            SizeScale::radius(2., 8.)?.domain(1000., 3000.)?,
+        )?
+        .scale_target_unit_with(C::PointColor, "THz", eq)?
+        .scale_target_unit(C::Size, "kg")?;
+    let (native, metadata) = plot.into_parts();
+    let plot = Scatter::from_parts(native, metadata);
+    assert_eq!(plot.get_scale_equivalency(C::Color)?, Some(eq));
+    assert_eq!(plot.get_scale_unit(C::Color)?.unwrap().expression(), "nm");
+    assert_eq!(
+        plot.get_scale(&C::Color.into()),
+        Some((374.7405725, 749.481145))
+    );
+    assert_eq!(plot.get_scale(&C::Size.into()), Some((1., 3.)));
+    let (domain, unit) = plot.get_scale_physical_domain(C::Size)?.unwrap();
+    assert_eq!(domain, (1000., 3000.));
+    assert_eq!(unit.unwrap().expression(), "g");
+    assert_eq!(
+        plot.get_effective_scale_unit(C::Size)?
+            .unwrap()
+            .expression(),
+        "kg"
+    );
+    assert_eq!(
+        plot.get_scale_target_unit(C::Size)?
+            .unwrap()
+            .fixed_unit()
+            .unwrap()
+            .expression(),
+        "kg"
+    );
+    plot.render()?;
+    let reset = plot.clear_scale_target_unit(C::Color)?;
+    assert_eq!(reset.get_scale(&C::Color.into()), Some((400., 800.)));
+    assert_eq!(reset.get_scale_equivalency(C::Color)?, None);
+    Ok(())
+}
