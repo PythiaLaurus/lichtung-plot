@@ -270,7 +270,7 @@ fn push_plot_source_guide_census(
     let root = PanelPath::root();
     if let Some((vals, _)) = desc.point_size_spec() {
         if desc.point_size_legend_spec() {
-            let title = numeric_title(desc.point_size_label_spec(), vals, None)?;
+            let title = numeric_title(desc.point_size_label_spec(), vals)?;
             push(
                 ChannelText::Title(&title, slot, Kind::Size, None),
                 GUIDE_NUMERIC_ALPHABET,
@@ -280,7 +280,7 @@ fn push_plot_source_guide_census(
     }
     if let Some((vals, _)) = desc.line_width_spec() {
         if desc.line_width_legend_spec() {
-            let title = numeric_title(desc.line_width_label_spec(), vals, None)?;
+            let title = numeric_title(desc.line_width_label_spec(), vals)?;
             push(
                 ChannelText::Title(&title, slot, Kind::Width, None),
                 GUIDE_NUMERIC_ALPHABET,
@@ -3750,7 +3750,7 @@ fn emit_plot_source_channel_guides(
                 .or_else(|| size_scale.get_domain())
                 .or_else(|| finite_numeric_domain(values))
                 .unwrap_or((0.0, 1.0));
-            let title = numeric_title(source.point_size_label_spec(), values, None)?;
+            let title = numeric_title(source.point_size_label_spec(), values)?;
             let fmt = source
                 .point_size_label_format_spec()
                 .map(|f| f.try_copy().map(std::sync::Arc::new))
@@ -3787,7 +3787,7 @@ fn emit_plot_source_channel_guides(
                 .or_else(|| width_scale.get_domain())
                 .or_else(|| finite_numeric_domain(values))
                 .unwrap_or((0.0, 1.0));
-            let title = numeric_title(source.line_width_label_spec(), values, None)?;
+            let title = numeric_title(source.line_width_label_spec(), values)?;
             let fmt = source
                 .line_width_label_format_spec()
                 .map(|f| f.try_copy().map(std::sync::Arc::new))

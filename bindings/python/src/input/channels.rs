@@ -811,10 +811,11 @@ fn prepare_numeric_batch<'py>(
     let mut source: Option<binding::Source<'py>> = None;
     let mut out = Vec::with_capacity(items.len());
     for &(item, label) in items {
+        let context = if label.is_empty() { role } else { label };
         if item.is_none() {
-            return Err(PyTypeError::new_err(format!("{label} cannot be None")));
+            return Err(PyTypeError::new_err(format!("{context} cannot be None")));
         }
-        reject_dataframe(item, label)?;
+        reject_dataframe(item, context)?;
         let scalar = if binding::direct_container(item)? {
             Scalar::prepare(None, item, Role::Numeric, label, staged, aliases)?
         } else {
@@ -976,14 +977,7 @@ pub(crate) fn point_color_components(
     let row_scoped = config.has_cell_domain();
     let polars = matches!(&config.origin, Origin::Polars(_));
     let mut aliases = Vec::new();
-    let labels: Vec<String> = (0..items.len())
-        .map(|idx| format!("component_{idx}"))
-        .collect();
-    let pairs: Vec<(&Bound<'_, PyAny>, &str)> = items
-        .iter()
-        .zip(labels.iter())
-        .map(|(item, label)| (item, label.as_str()))
-        .collect();
+    let pairs: Vec<_> = items.iter().map(|item| (item, "")).collect();
     let cols = prepare_numeric_batch(
         py,
         &mut staged,

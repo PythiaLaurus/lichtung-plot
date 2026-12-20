@@ -886,8 +886,8 @@ resolved source names and units, suppressing generated placeholders. Explicit em
 hidden-layout Text omits the heading and its row; explicit empty visible Text keeps
 blank-line metrics. Shared contributors require
 equal complete Text requests before fonts, even when different requests could
-produce identical text or geometry. Guide titles default to Start inside the
-left-positioned block; selected title size owns its title gap.
+produce identical text or geometry. Guide titles default to Center over their
+own section; selected title size owns its title gap.
 
 ## Significance
 

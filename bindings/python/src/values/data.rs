@@ -108,7 +108,7 @@ column_value!(
     |_, value| Ok(value),
     /// Capture a measured input vector for reuse across numeric channels.
     #[staticmethod]
-    #[pyo3(signature=(values,unit,*,name="Value"))]
+    #[pyo3(signature=(values,unit,*,name=""))]
     fn measured(values: &Bound<'_, PyAny>, unit: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
         let unit = super::units::extract_unit(unit)?;
         let native = crate::input::direct_numeric(values, name, "measured input")?

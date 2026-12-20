@@ -101,6 +101,7 @@ fn continuous_titles_use_the_consuming_guide_and_reject_incompatible_shared_text
         CategoryValues::new("b", ["C", "C"])?,
         NumericValues::nullable("Dose", [Some(1.), Some(2.)]).unit("Gy")?,
     )
+    .continuous_color_scale(ContinuousColorScale::sequential(None, None)?.tick_count(2)?)
     .size(640, 420);
     let auto_out = auto.clone().render()?;
     assert!(svg(&auto_out)?.contains(">Dose (Gy)</text>"));
@@ -116,14 +117,18 @@ fn continuous_titles_use_the_consuming_guide_and_reject_incompatible_shared_text
     let blank = auto.color_label("").render()?;
     let blank_title = blank.text_metrics(TextTarget::guide_title(0))?;
     assert!(!blank_title.is_hidden() && blank_title.line_count() == 1);
-    let first_number_top = |out: &Output| -> Result<f64> {
-        Ok(out
-            .text_metrics(TextTarget::guide_number(0, 0))?
-            .page_logical_bounds()
-            .unwrap()
-            .top())
+    // The low tick stays anchored at the bottom as the matrix grows upward.
+    let span = |out: &Output| -> Result<f64> {
+        let position = |i| -> Result<f64> {
+            Ok(out
+                .text_metrics(TextTarget::guide_number(0, i))?
+                .page_logical_bounds()
+                .unwrap()
+                .top())
+        };
+        Ok(position(0)? - position(1)?)
     };
-    assert!(first_number_top(&omitted)? < first_number_top(&blank)?);
+    assert!(span(&omitted)? > span(&blank)?);
     Ok(())
 }
 

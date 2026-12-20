@@ -233,6 +233,9 @@ the original adapter's alignment and identity rules. For direct channel inputs,
 `point_color(categories=..., name="K")` and direct numeric color vectors use
 the supplied name only for unnamed sequences or arrays; named `CategoryValues`,
 `NumericValues`, Series and selected table fields retain their original names.
+Unnamed Python color channels and `NumericValues.measured` default to an empty
+name. No placeholder like `Color` or `component_0` is synthesized from the role.
+A supplied name, including `Color` or `Value`, remains meaningful.
 The selector's target key remains separate from its actual supplying field name
 and capture. Captured numeric and categorical alpha sources retain their real
 field names, including empty or untrimmed names; explicit authoring of an

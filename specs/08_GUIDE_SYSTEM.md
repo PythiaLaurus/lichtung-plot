@@ -1210,19 +1210,23 @@ layout presence. Color titles cover numeric, categorical and multi-component
 point_color, Heatmap and Beeswarm. Authored Text replaces the automatic title for
 every consuming color heading; components share that complete request. Resolve
 exact appearance over the consuming Plot/Canvas guide-title role before the census
-and measurement. Physical line alignment defaults to Start within the existing
-left-positioned block.
+and measurement. Headings default to Center over the section. A wider heading
+aligns the narrower entries under it according to the same alignment.
 
 Omitted color titles derive text from the meaningful resolved source name through
 Labels, preserving authored spelling unless an alias applies, appending ` (unit)`
-when a unit is present; without a meaningful source a unit alone is used. Adapter-generated defaults such as a Heatmap grid's `Value` are
+when a unit is present; without a meaningful source a unit alone is used.
+Adapter-generated defaults such as a Heatmap grid's `Value` are
 suppressed unless an authored Labels alias changes their display; authored names,
 aliases, component labels and units are retained. An unset color_label remains
 automatic. An explicit empty hidden-layout Text suppresses the heading and releases
 its row; an explicit empty non-hidden Text retains empty-line metrics. Rust
 `color_label("...")` keeps ordinary Text replacement, and explicit omission uses
 `Text::new("").layout(TextLayout::default().visibility(TextVisibility::hidden()))`.
-The complete resolved Text participates in Shared compatibility and overlays, and
+A later source replacement on an explicitly omitted title drops only its
+hidden visibility instruction. A nonempty hidden title retains its layout on
+content replacement. The complete resolved Text participates in Shared
+compatibility and overlays, and
 recipes retain authored declarations while re-deriving automatic titles from
 rebound sources.
 

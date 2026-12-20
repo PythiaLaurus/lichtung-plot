@@ -456,14 +456,15 @@ pub(crate) fn beeswarm(
     } else {
         numeric_color
             .map(|input| {
-                bind_role!(
+                Scalar::prepare(
                     source.as_ref(),
                     input,
+                    super::array::Role::Numeric,
+                    "",
                     &mut roots,
                     &mut aliases,
-                    color,
-                    numeric
-                )
+                )?
+                .numeric("color")
                 .map(ColorSource::Numeric)
             })
             .transpose()?

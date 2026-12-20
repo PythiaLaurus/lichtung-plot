@@ -4963,7 +4963,7 @@ owner_api! {
         clippy::too_many_arguments,
         reason = "supports fixed, numeric, categories, literal colors, or multi-component ColorChannel"
     )]
-    #[pyo3(signature = (fixed=None, numeric=None, categories=None, colors=None, components=None, scale=None, unit=None, units=None, name="Color"))]
+    #[pyo3(signature = (fixed=None, numeric=None, categories=None, colors=None, components=None, scale=None, unit=None, units=None, name=""))]
     fn point_color(
         slf: &Bound<'_, Self>,
         fixed: Option<PyRef<'_, PyColor>>,

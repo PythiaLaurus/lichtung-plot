@@ -295,18 +295,35 @@ impl<K: crate::kind::Marker> Plot<K> {
         self
     }
 
-    /// Set the title shown beside a continuous color scale.
-    /// Content-only replacement preserves earlier Text instructions. Shared guides
+    /// Set the title for a numeric, categorical or component color key.
+    /// Replacing an omitted (empty, hidden) title restores visibility.
+    /// Other content-only replacements preserve earlier Text instructions. Shared guides
     /// require equal complete title requests, including exact style and layout presence.
     #[must_use]
     pub fn color_label(mut self, label: impl Into<crate::Text>) -> Self
     where
         K: crate::kind::ContinuousColor,
     {
-        self.description
-            .payload_mut()
-            .color_label
-            .replace_from(label.into())
+        let previous = &mut self.description.payload_mut().color_label;
+        let next = label.into();
+        if let Some(layout) = previous.get_layout().filter(|layout| {
+            layout.hidden()
+                && next.get_layout().is_none()
+                && previous.as_str().is_empty()
+                && !previous.needs_prose()
+        }) {
+            let mut restored = layout.clone();
+            restored.edit_instructions().visibility = None;
+            if restored.get_alignment().is_none()
+                && restored.instructions() == &crate::text::TextInstructions::default()
+            {
+                previous.edit_clear_layout();
+            } else {
+                previous.edit_layout(restored);
+            }
+        }
+        previous
+            .replace_from(next)
             .expect("public Text always has a source");
         self
     }

@@ -2586,7 +2586,7 @@ First baseline is sequence baseline; retain last for ink checks.
 Nonfill width is maximum selected line ink span. Given line edges left/right,
 span=right-left and block W, line origin is -left for Start,
 `round_even((W-span)/2)-left` for Center, W-span-left for End. TextPanel and guide
-titles/labels start; headers/axes/ticks/guide numbers center; annotations follow
+entry labels start; headers, axes, ticks, guide titles and numbers center; annotations follow
 their typed edge anchor. Root prose has its resolved independent alignment.
 
 Preserve-text SVG retains selected display content, chosen line boundaries/anchors,

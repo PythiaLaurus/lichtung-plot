@@ -79,6 +79,11 @@ def test_measured_snapshots_size_width_and_opacity():
     assert path.scale_target_unit(C.WIDTH, "kg").get_scale(C.LINE_WIDTH) == (1., 2.)
     assert list(mass) == [1000., 1500., 2000.]
     assert mass.unit == Unit("g")
+    unnamed = NumericValues.measured(list(mass), "g")
+    for chart, role in [(points().point_size(unnamed, size), C.SIZE),
+                        (path.line_width(unnamed, width), C.WIDTH)]:
+        svg = chart.scale_target_unit(role, "kg").encode("svg", preserve_text=True)
+        assert b">kg</text>" in svg
     with pytest.raises(TypeError):
         points().point_color(categories=["a", "b", "c"], unit="m")
 
@@ -151,4 +156,6 @@ def test_mixed_color_components_rebind_each_column_by_origin(tmp_path):
     assert rebuilt.get_scale(second) == (.01, .02)
     assert rebuilt.get_scale_unit(first) == Unit("cm")
     assert rebuilt.get_scale_unit(second) == Unit("g")
-    rebuilt.render()
+    svg = rebuilt.encode("svg", preserve_text=True)
+    assert b">cm</text>" in svg and b">kg</text>" in svg
+    assert b"component_" not in svg and b"Value (" not in svg

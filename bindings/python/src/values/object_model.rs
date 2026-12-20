@@ -399,7 +399,7 @@ impl PyColorChannel {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (values, *, unit=None, name="color"))]
+    #[pyo3(signature = (values, *, unit=None, name=""))]
     fn numeric(
         values: &Bound<'_, PyAny>,
         unit: Option<&Bound<'_, PyAny>>,
@@ -416,7 +416,7 @@ impl PyColorChannel {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (values, *, name="color"))]
+    #[pyo3(signature = (values, *, name=""))]
     fn categorical(values: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
         let cv = if let Ok(v) = values.extract::<PyRef<'_, PyCategoryValues>>() {
             v.native.clone()
@@ -458,7 +458,7 @@ impl PyColorChannel {
                 .as_ref()
                 .and_then(|v| v.get(idx))
                 .cloned()
-                .unwrap_or_else(|| format!("component_{idx}"));
+                .unwrap_or_default();
             cols.push(crate::input::direct_numeric(
                 &item,
                 &col_name,

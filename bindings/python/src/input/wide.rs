@@ -559,7 +559,7 @@ pub(crate) fn heatmap(
             source.as_ref(),
             args.fill,
             Role::Numeric,
-            "fill",
+            "",
             &mut roots,
             &mut aliases,
         )?

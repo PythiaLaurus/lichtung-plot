@@ -370,6 +370,9 @@ def test_rectangular_heatmap_recipe_preserves_grid_axes_and_cell_domains():
 
     hidden_metrics = omitted.render().text_metrics(TextTarget.guide_title(0))
     assert hidden_metrics.is_hidden and hidden_metrics.visible_bounds is None
+    omitted.color_label("Power")
+    assert omitted.get_color_label() == lp.Text("Power")
+    assert "Power" in _svg_texts(omitted.encode("svg", preserve_text=True))
 
 
 def test_rebuilt_collection_supports_generated_and_row_scoped_edits():

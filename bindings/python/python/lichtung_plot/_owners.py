@@ -2260,9 +2260,12 @@ class _ContinuousColor(_Handle):
         if text is None:
             from .text import TextLayout as _RuntimeTextLayout, TextVisibility
 
-            hidden = _RuntimeTextLayout(visibility=TextVisibility.hidden())
-            if layout is not _UNSET and layout is not None:
-                hidden = layout.copy_with(visibility=TextVisibility.hidden())
+            if layout is _UNSET:
+                current = self._owner.get_color_label()
+                layout = current.layout if current is not None else None
+            hidden = (layout if layout is not None else _RuntimeTextLayout()).copy_with(
+                visibility=TextVisibility.hidden()
+            )
             self._owner.color_label(Text(""), style, hidden, _UNSET)
         else:
             self._owner.color_label(text, style, layout, _UNSET)
@@ -2910,7 +2913,7 @@ class Scatter(
         scale: _native.ComponentColorScale | None = None,
         unit: Unit | str | None = None,
         units: Sequence[Unit | str | None] | None = None,
-        name: str = "Color",
+        name: str = "",
     ) -> Scatter:
         self._owner.point_color(
             fixed=fixed,

@@ -104,8 +104,8 @@ preparation and guide union; automatic compositions resolve meaningful Labels na
 and units, suppress generated placeholders, and participate in Shared equality with
 explicit hidden empty titles. A local complete style overrides the actual consuming guide-title role;
 Shared Canvas uses its role for omissions and requires exact equality of authored
-requests before fonts. Line alignment defaults to Start inside the left-positioned
-block. Title gap uses the section's selected size, independently of label/key/frame
+requests before fonts. Guide titles default to Center over the section
+contents. Title gap uses the section's selected size, independently of label/key/frame
 metrics. The independent section_gap separates all sections; title_gap only
 separates a section's title from its body.
 
