@@ -177,6 +177,16 @@ conflicting declaration is an error. An explicit target never supplies a
 missing source. Keep per-field measurements with the original keys, slots
 and validity through selection, duplication, mapping and rebinding.
 
+A reduction across measured fields uses a single observation coordinate.
+For a common prefix family, use the unprefixed family unit (kg for mass)
+before computing means, bins, kernels or fits. A homogeneous input keeps
+its original unit. Interpret estimator parameters such as histogram bin
+widths in that observation coordinate. A display target does not select
+a statistical model. When fields lack a common family, convert samples
+explicitly before constructing the plot: averaging dBm readings and
+averaging their powers answer different questions. Preserve original
+field slots, masks and fit observations for readback.
+
 Capture a bare configuration coordinate in the fixed target in force at
 the edit, otherwise in the unique established source reference. If neither
 exists yet, bind it at the first unambiguous declaration. An explicit

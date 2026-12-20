@@ -10,6 +10,7 @@ use crate::{
 
 mod estimates;
 mod prepare;
+mod reductions;
 mod regional;
 
 /// A coordinate set while a physical relation is active retains the
@@ -36,6 +37,8 @@ pub(crate) struct AxisUnits {
     pub(crate) generation: Option<Unit>,
     /// Exists only on the operation's working copy.
     pub(crate) effective: Option<Unit>,
+    /// Keep original field values for fit diagnostics on a normalized working copy.
+    pub(crate) original_samples: Option<std::sync::Arc<NumericValues>>,
 }
 
 impl AuthoredAxisSpec {

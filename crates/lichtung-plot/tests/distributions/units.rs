@@ -516,3 +516,61 @@ fn constant_groups_and_singletons_keep_their_display_bandwidth() -> Result<()> {
 }
 
 mod nonlinear;
+
+#[test]
+fn mixed_samples_use_one_analysis_coordinate_before_nonlinear_display() -> Result<()> {
+    use lichtung_plot::{
+        data::DataSourceInfo,
+        layout::{MarginalRegion, PanelPath},
+        units::Equivalency,
+    };
+    let x = NumericValues::new("period", [1000., 1.1, 1200., 1.3])
+        .with_source(DataSourceInfo::direct_fields(vec![2, 2], None))?
+        .with_column_units(vec![Some(Unit::parse("ms")?), Some(Unit::parse("s")?)])?;
+    let relation = Equivalency::period_frequency();
+    let homogeneous = x.converted("s")?;
+    let expected = Plot::density(homogeneous.clone())
+        .x_target_unit_with("Hz", relation)?
+        .stat_result()?;
+    let plot = Plot::density(x.clone()).x_target_unit_with("Hz", relation)?;
+    let actual = plot.stat_result()?;
+    assert_eq!(actual.bandwidth_reference(), Some(&Unit::parse("s")?));
+    assert_eq!(actual.bandwidth(), expected.bandwidth());
+    for field in [DensityField::X, DensityField::Density] {
+        assert_eq!(
+            numeric(actual.fields(), field),
+            numeric(expected.fields(), field)
+        );
+    }
+    let bins = |v| Plot::histogram(HistogramInput::samples(v)).bins(HistogramBins::Count(2));
+    assert_eq!(
+        bins(x.clone())
+            .x_target_unit("ms")?
+            .stat_result()?
+            .geometry(),
+        bins(homogeneous.clone())
+            .x_target_unit("ms")?
+            .stat_result()?
+            .geometry()
+    );
+    let top = PanelPath::root().marginal(MarginalRegion::Top);
+    let marginal = |v| {
+        Plot::marginal(v, NumericValues::new("response", [1., 3., 2., 4.]))
+            .x_target_unit_with("Hz", relation)
+    };
+    let joint = marginal(x)?;
+    let observed = joint.stat_result_in(&top)?;
+    let reference = marginal(homogeneous)?.stat_result_in(&top)?;
+    assert_eq!(observed.bandwidth_reference(), Some(&Unit::parse("s")?));
+    assert_eq!(observed.support(), reference.support());
+    joint.render()?;
+    let levels = NumericValues::new("power", [1., 0., 100., 20.])
+        .with_source(DataSourceInfo::direct_fields(vec![2, 2], None))?
+        .with_column_units(vec![Some(Unit::parse("mW")?), Some(Unit::parse("dBm")?)])?;
+    assert!(Plot::density(levels.clone())
+        .x_target_unit("mW")?
+        .stat_result()
+        .is_err());
+    Plot::density(levels.converted("mW")?).stat_result()?;
+    Ok(())
+}

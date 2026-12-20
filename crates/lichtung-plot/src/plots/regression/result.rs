@@ -347,8 +347,8 @@ impl super::PreparedRegression {
             .residual(nullable_column("residual", residual_values.into_iter())?)?;
         let leverage = nullable_column("leverage", leverage_values.into_iter())?;
         // Own the same original values, including present NaN and null.
-        let original_x = raw_x.select(&original_slots)?;
-        let original_y = raw_y.select(&original_slots)?;
+        let original_x = source.original_samples(0, &raw_x).select(&original_slots)?;
+        let original_y = source.original_samples(1, &raw_y).select(&original_slots)?;
         for slot in &mut original_slots {
             *slot = source.observation_slot(*slot);
         }

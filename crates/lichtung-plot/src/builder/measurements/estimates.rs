@@ -35,21 +35,12 @@ impl PlotInput {
                 "this estimator requires an affine unit conversion".into(),
             ));
         }
-        Self::retain_samples(values, source)
+        Self::retain_samples(values, source);
+        Ok(())
     }
 
-    pub(super) fn retain_samples(values: &mut NumericValues, source: &Unit) -> Result<()> {
-        if values.variable_units().is_some() {
-            return Err(Error::Data(
-                format!(
-                    "{}: a reduction over mixed columns requires a common observation unit",
-                    values.name()
-                )
-                .into(),
-            ));
-        }
+    pub(super) fn retain_samples(values: &mut NumericValues, source: &Unit) {
         *values = values.with_default_unit(source);
-        Ok(())
     }
 }
 
@@ -63,17 +54,8 @@ impl PlotDescription {
         rows: Option<&[usize]>,
     ) -> Result<(f64, f64)> {
         let mut extent = (f64::INFINITY, f64::NEG_INFINITY);
-        let paired = match self.input_ref() {
-            PlotInput::Marginal { x, y } | PlotInput::Regression { x, y } => {
-                if std::ptr::eq(column, x) {
-                    Some(y)
-                } else if std::ptr::eq(column, y) {
-                    Some(x)
-                } else {
-                    None
-                }
-            }
-            PlotInput::Waterfall { base, deltas, .. } if std::ptr::eq(column, deltas) => {
+        if let PlotInput::Waterfall { base, deltas, .. } = self.input_ref() {
+            if std::ptr::eq(column, deltas) {
                 let difference = source.difference()?;
                 let convert = deltas
                     .get_unit()
@@ -101,15 +83,14 @@ impl PlotDescription {
                 }
                 return Ok(extent);
             }
-            _ => None,
-        };
+        }
         for slot in super::prepare::observation_slots(column, rows) {
             let value = column.get(slot).flatten();
             crate::operation::check()?;
             let Some(value) = value.filter(|v| v.is_finite()) else {
                 continue;
             };
-            if paired.is_some_and(|other| !other.get(slot).flatten().is_some_and(f64::is_finite)) {
+            if !self.paired_observation(column, slot) {
                 continue;
             }
             extent.0 = extent.0.min(value);

@@ -549,6 +549,9 @@ impl PlotDescription {
                             let value = column.get(i).flatten();
                             crate::operation::check()?;
                             if let Some(value) = value.filter(|v| v.is_finite()) {
+                                if !owner.paired_observation(column, i) {
+                                    continue;
+                                }
                                 let index = column.vector_source().slot(i) % ranges.len();
                                 ranges[index].1 = ranges[index].1.min(value);
                                 ranges[index].2 = ranges[index].2.max(value);
@@ -719,7 +722,7 @@ impl PlotDescription {
         Ok(copy)
     }
 
-    fn apply_targets(
+    pub(super) fn apply_targets(
         &mut self,
         inherited: [Option<&Unit>; 2],
         targets: [Option<&Unit>; 2],
@@ -750,14 +753,7 @@ impl PlotDescription {
                     | PlotInput::Raincloud { .. }
                     | PlotInput::Violin { .. }
             );
-            if distribution
-                && self
-                    .measurement(side)
-                    .and_then(NumericValues::variable_units)
-                    .is_some()
-            {
-                return Err(Error::Data("a distribution requires a common source unit before combining mixed measurement columns".into()));
-            }
+            let source = self.normalize_samples(side, source, distribution)?;
             // A fully typed mixed collection has no common source. Each
             // column supplies its own converter; the fallback is unused.
             let source = source.or_else(|| {
@@ -965,7 +961,7 @@ impl PlotInput {
             }
             Self::Qq { values } => {
                 if side == 1 {
-                    Self::retain_samples(values, source)?;
+                    Self::retain_samples(values, source);
                 } else if !source.same_representation(&Unit::parse("1")?)
                     || !source.same_representation(target)
                 {
@@ -981,7 +977,7 @@ impl PlotInput {
             Self::Bar { input, .. } | Self::HorizontalBar { input, .. } => {
                 match &mut input.source {
                     BarSource::Samples { values, .. } => {
-                        Self::retain_samples(values, source)?;
+                        Self::retain_samples(values, source);
                     }
                     BarSource::Estimates { values, bounds } => {
                         convert(values, source, target, relation)?;

@@ -507,3 +507,39 @@ fn nonlinear_displays_keep_authored_bar_reductions_and_ordered_probability_pairs
     points.render()?;
     Ok(())
 }
+
+#[test]
+fn mixed_fit_keeps_recorded_slots_and_trains_only_on_paired_measurements() -> Result<()> {
+    use lichtung_plot::{
+        data::{AxisValues, DataSourceInfo},
+        units::UnitTarget,
+    };
+    let x = NumericValues::new("distance", [1., 0.2, 3., 500_000.])
+        .with_source(DataSourceInfo::direct_fields(vec![2, 2], None))?
+        .with_column_units(vec![Some(Unit::parse("mm")?), Some(Unit::parse("cm")?)])?
+        .select(&[2, 1, 0, 3, 2])?;
+    let plot = Plot::regression(
+        x.clone(),
+        NumericValues::new("response", [7., 5., 3., f64::NAN, 7.]),
+    )
+    .x_target_unit(UnitTarget::automatic())?;
+    let result = plot.stat_result()?;
+    let run = plot.render_with_results()?;
+    let ScientificResult::Fit(frozen) = run.results()[0].value() else {
+        panic!("missing fit")
+    };
+    for fit in [&result, frozen] {
+        measured(column(fit.stat_fields(), FitField::X), "mm");
+        let g = &fit.groups()[0];
+        let AxisValues::Numeric(raw) = g.observations().original_x() else {
+            panic!("numeric")
+        };
+        assert_eq!(raw, &x);
+        assert_eq!(raw.source_slot(4), Some(2));
+        assert_eq!(raw.converted("mm")?.get(3), Some(Some(5_000_000.)));
+        let values = g.parameters().get_coefficients().unwrap().values();
+        assert!((values.get(1).flatten().unwrap() - 2.).abs() < 1e-12);
+        assert!((values.get(0).flatten().unwrap() - 1.).abs() < 1e-12);
+    }
+    Ok(())
+}
