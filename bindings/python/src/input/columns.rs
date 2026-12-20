@@ -160,33 +160,13 @@ impl Scalar {
             Data::NdColumns(_) => unreachable!("scalar direct input has rank one"),
         };
 
-        let values = Self::imported(values, &name, &origin, role)?;
         Ok(Self {
-            values,
+            values: ScalarValues::Imported(values),
             name,
             named,
             field,
             source: origin,
         })
-    }
-
-    fn imported(
-        values: Scratch,
-        name: &str,
-        origin: &DataSourceInfo,
-        role: Role,
-    ) -> PyResult<ScalarValues> {
-        if role != Role::Numeric || values.unit().is_none() {
-            return Ok(ScalarValues::Imported(values));
-        }
-        let mut values = values
-            .measurement(name)?
-            .with_source(origin.clone())
-            .map_err(crate::native_error)?;
-        if let Some((key, name)) = origin.field(0) {
-            values = values.with_field_key(key, name);
-        }
-        Ok(ScalarValues::Numeric(values))
     }
 
     pub(super) fn selected(
@@ -206,21 +186,20 @@ impl Scalar {
         if role == Role::Numeric && matches!(source, Source::External(_)) {
             values.ensure_precision()?;
         }
-        Self::selected_values(source, selected, values, role, roots, aliases)
+        Self::selected_values(source, selected, values, roots, aliases)
     }
 
     fn selected_values(
         source: &Source<'_>,
         selected: &Selected,
         values: Scratch,
-        role: Role,
         roots: &mut InputRoots,
         aliases: &mut Vec<(String, String)>,
     ) -> PyResult<Self> {
         let (mut names, origin) = source.capture_selection(selected, roots, aliases)?;
         let field = origin.field(0).map(Arc::new);
         Ok(Self {
-            values: Self::imported(values, &names[0], &origin, role)?,
+            values: ScalarValues::Imported(values),
             name: names.remove(0),
             named: true,
             field,
@@ -266,7 +245,11 @@ impl Scalar {
     pub(super) fn admit_numeric(&mut self) -> PyResult<()> {
         match &self.values {
             ScalarValues::Imported(values) => {
-                self.values = ScalarValues::Imported(Scratch::F64(values.numeric()?));
+                if values.unit().is_some() {
+                    values.ensure_precision()?;
+                } else {
+                    self.values = ScalarValues::Imported(Scratch::F64(values.numeric()?));
+                }
             }
             ScalarValues::Numeric(_) => {}
             ScalarValues::Category(_) => {
@@ -349,8 +332,18 @@ impl Scalar {
         &self,
         values: NumericValues,
         copies: usize,
-    ) -> lichtung_plot::Result<NumericValues> {
-        let values = values.with_repeated_source(self.source.clone(), copies)?;
+    ) -> PyResult<NumericValues> {
+        // External columns are row-scoped inputs. Preserve that distinction
+        // from an owned vector of already expanded slots until after binding.
+        let mut values = values
+            .with_repeated_source(self.source.clone(), copies)
+            .map_err(crate::native_error)?;
+        if let ScalarValues::Imported(raw) = &self.values {
+            if let Some(unit) = raw.unit() {
+                raw.ensure_precision()?;
+                values = values.unit(unit.clone()).map_err(crate::native_error)?;
+            }
+        }
         Ok(if let Some((key, name)) = self.field.as_deref() {
             values.with_field_key(key.clone(), name.clone())
         } else {
@@ -397,7 +390,6 @@ impl Scalar {
             )
             .map_err(super::pl_error)?;
             self.retain_numeric(values, copies)
-                .map_err(crate::native_error)
         } else {
             self.numeric_repeated(role, copies)
         }
@@ -494,7 +486,6 @@ impl Scalar {
             .map_err(super::nd_error)
         })?;
         self.retain_numeric(values, copies)
-            .map_err(crate::native_error)
     }
 }
 
@@ -1289,7 +1280,6 @@ fn bind_axis(
                 source,
                 selected,
                 array::from_polars(&column, Role::Category)?,
-                Role::Category,
                 roots,
                 aliases,
             )?;
@@ -1403,11 +1393,7 @@ fn axis_values(values: &Scalar, untyped_object: bool) -> PyResult<AxisValues> {
         nd::binding::AxisInput::bind_axis(0usize, Some(&projection), "x").map_err(super::nd_error)
     })?;
     Ok(match axis {
-        AxisValues::Numeric(column) => AxisValues::Numeric(
-            values
-                .retain_numeric(column, 1)
-                .map_err(crate::native_error)?,
-        ),
+        AxisValues::Numeric(column) => AxisValues::Numeric(values.retain_numeric(column, 1)?),
         AxisValues::Category(column) => AxisValues::Category(
             values
                 .retain_category(column, 1)

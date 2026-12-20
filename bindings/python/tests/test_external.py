@@ -281,6 +281,14 @@ def test_arrow_cf_reference_and_closed_units_follow_selected_field_on_replay(tmp
     assert rebound.table_field(0).cf_reference.units == epoch
     assert rebound.table_field(1).measurement_unit == step
     original = lp.scatter(loaded, x="time", y="gauge").source_rows("id")
+    measured = loaded.append_column(
+        pa.field("copy", pa.float64(), metadata={"org.lichtung.plot.unit": "v1:mm"}),
+        loaded.column("gauge"),
+    )
+    wide = lp.scatter(measured, x="gauge", y=lp.cols["copy", "gauge"])
+    x = wide.data(DataRole.X).numeric()
+    assert x.unit == step and list(x) == [2., 2., None, None, 6., 6.]
+    assert [x.source_slot(i) for i in range(6)] == [0, 0, 1, 1, 2, 2]
     assert original.data(DataRole.X).info.cf_reference.units == epoch
     assert original.data(DataRole.X).info.cf_reference.time_scale == "leap_seconds: none"
     assert original.data(DataRole.X).source_rows == (1, 2**53 + 1, 3)
