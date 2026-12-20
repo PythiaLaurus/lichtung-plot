@@ -166,7 +166,7 @@ impl FitPredictionRows {
 pub struct FitDiagnostics {
     rank: usize,
     df: ExactInteger,
-    r_squared: f64,
+    r_squared: Option<f64>,
     rss: Option<f64>,
     rss_unit: Option<crate::units::Unit>,
     leverage: NumericValues,
@@ -181,8 +181,9 @@ impl FitDiagnostics {
     pub fn df(&self) -> Option<&ExactInteger> {
         Some(&self.df)
     }
-    /// Actual coefficient of determination.
-    pub fn r_squared(&self) -> f64 {
+    /// Coefficient of determination, or `None` when all participating
+    /// responses are equal and the total sum of squares is zero.
+    pub fn r_squared(&self) -> Option<f64> {
         self.r_squared
     }
     /// Squared response difference unit of the residual sum of squares.

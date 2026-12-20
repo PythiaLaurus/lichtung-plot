@@ -175,6 +175,23 @@ Use the separate `lower=` and `upper=` keywords for error bars that must
 enclose the estimate. Both forms preserve the supplied values and member
 rows in `stat_result()` and omit sample counts.
 
+### Read R² for a constant response
+
+`FitDiagnostics.r_squared` is `float | None`. Equal responses have zero
+total variation, so R² is undefined even when every prediction is exact.
+The fitted coefficients and residuals remain available. If a downstream
+score must be finite, choose a policy explicitly. This example assigns 1.0
+to an exact constant fit and preserves a defined score of 0.0:
+
+```python
+from lichtung_plot import regression
+
+fit = regression(x=[0., 1., 2.], y=[5., 5., 5.]).stat_result()
+r2 = fit.groups()[0].diagnostics.r_squared
+assert r2 is None
+score = 1.0 if r2 is None else r2
+```
+
 ## Map opacity to data
 
 Use finite coefficients from 0 to 1. Missing values and Booleans are invalid.

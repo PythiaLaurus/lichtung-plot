@@ -944,7 +944,7 @@ impl PyFitDiagnostics {
             .transpose()
     }
     #[getter]
-    fn r_squared(&self) -> f64 {
+    fn r_squared(&self) -> Option<f64> {
         self.native.r_squared()
     }
     #[getter]

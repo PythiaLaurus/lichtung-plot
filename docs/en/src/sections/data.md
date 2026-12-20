@@ -98,3 +98,30 @@ records carrying `source_index()`, `placement()`, `is_hidden()`, `level()`,
 with `None` geometry. Full and Style recipes carry `significance_layout`;
 applying a Style recipe changes presentation policy without replacing supplied
 results.
+
+### Read R² when the response is constant
+
+With a constant response, the total sum of squares is zero and R² is
+undefined. `stats::regression::ols` and `ols_with_operation` return
+`(intercept, slope, Option<f64>)`. `FitDiagnostics::r_squared()` also
+returns `None` in this case. The fitted line and residuals remain available.
+A constant predictor still makes the slope undefined and fails the fit.
+
+If an application assigns a finite score of 1 to an exact constant fit,
+apply that convention explicitly:
+
+```rust
+use lichtung_plot::stats::regression::ols;
+let (_, _, r2) = ols(&[0., 1., 2.], &[5., 5., 5.])?;
+assert_eq!(r2, None);
+let score = r2.unwrap_or(1.0);
+# Ok::<(), lichtung_plot::Error>(())
+```
+
+```python
+from lichtung_plot import regression
+
+fit = regression(x=[0., 1., 2.], y=[5., 5., 5.]).stat_result()
+r2 = fit.groups()[0].diagnostics.r_squared
+score = 1.0 if r2 is None else r2
+```
