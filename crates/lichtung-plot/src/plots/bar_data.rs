@@ -1363,6 +1363,31 @@ fn apply_attached_significance<'a>(
     Ok(())
 }
 
+/// Both preflight and prepared cells compare finite positions in one unit.
+fn validate_endpoints(
+    input: &BarInput,
+    row: usize,
+    value: f64,
+    lower: f64,
+    upper: f64,
+) -> crate::Result<()> {
+    if input.has_independent_intervals() {
+        if lower > upper {
+            return Err(Error::Data(
+                format!(
+                    "bar interval row {row} requires finite lower <= upper; got {lower} > {upper}"
+                )
+                .into(),
+            ));
+        }
+    } else if lower > value || value > upper {
+        return Err(Error::Data(format!(
+            "bar estimate bounds row {row} requires finite lower <= value <= upper; got {lower} <= {value} <= {upper}"
+        ).into()));
+    }
+    Ok(())
+}
+
 fn apply_precomputed_bounds(
     chart: &crate::builder::PlotDescription,
     data: crate::data::PlotData<'_, '_>,
@@ -1374,6 +1399,7 @@ fn apply_precomputed_bounds(
     let category_column = chart
         .x_col()
         .ok_or_else(|| Error::Data("bar: x column not set".into()))?;
+    let input = chart.bar_input().expect("bounds require ordinary bars");
     let categories = crate::data::strict_strings(data, category_column, "bar estimate bounds")?;
     let groups = chart
         .group_col()
@@ -1413,12 +1439,7 @@ fn apply_precomputed_bounds(
             .ok_or_else(|| {
                 Error::Data("bar estimate bounds cell disappeared during preparation".into())
             })?;
-        if lower[row] > bar.end || bar.end > upper[row] {
-            return Err(Error::Data(format!(
-                "bar estimate bounds row {row} requires finite lower <= value <= upper; got {} <= {} <= {}",
-                lower[row], bar.end, upper[row]
-            ).into()));
-        }
+        validate_endpoints(input, row, bar.end, lower[row], upper[row])?;
         bar.interval = Some((lower[row], upper[row]));
     }
 
@@ -1634,12 +1655,7 @@ pub(crate) fn validate_cells(chart: &crate::builder::PlotDescription) -> Result<
         let lower = numbers(lower_column, "bar estimate bounds")?;
         let upper = numbers(upper_column, "bar estimate bounds")?;
         for row in 0..values.len() {
-            if lower[row] > values[row] || values[row] > upper[row] {
-                return Err(Error::Data(format!(
-                    "bar estimate bounds row {row} requires finite lower <= value <= upper; got {} <= {} <= {}",
-                    lower[row], values[row], upper[row]
-                ).into()));
-            }
+            validate_endpoints(input, row, values[row], lower[row], upper[row])?;
         }
     }
     for (key, rows) in cells {
@@ -2200,7 +2216,7 @@ fn summarize(
             .map_err(contextualize)?;
             Ok((mean, interval))
         }
-        BarSource::Estimates { .. } => match values {
+        BarSource::Estimates { .. } | BarSource::Intervals { .. } => match values {
             [value] if value.is_finite() => Ok((*value, None)),
             _ => Err(Error::Data(
                 format!(

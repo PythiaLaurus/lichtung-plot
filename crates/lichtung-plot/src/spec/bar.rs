@@ -23,6 +23,10 @@ pub(crate) enum BarSource {
         values: NumericValues,
         bounds: Option<Bounds>,
     },
+    Intervals {
+        values: NumericValues,
+        bounds: Bounds,
+    },
 }
 
 impl BarInput {
@@ -49,7 +53,8 @@ impl BarInput {
         }
     }
 
-    /// Use one precomputed estimate and explicit drawable bounds per cell.
+    /// Use one precomputed estimate and error bars per cell.
+    /// The finite endpoints must bracket the estimate, inclusively.
     #[must_use]
     pub fn estimates_with_error_bars(values: NumericValues, bounds: Bounds) -> Self {
         Self {
@@ -60,9 +65,35 @@ impl BarInput {
         }
     }
 
+    /// Supply an estimate and an independently located interval per cell.
+    ///
+    /// All three positions must be finite, with `lower <= upper`. For example,
+    /// the central 50% of observations can exclude their arithmetic mean.
+    /// Endpoints inherit the estimate's unit unless they declare their own.
+    /// No interval, confidence level or sample count is inferred.
+    #[must_use]
+    pub fn estimates_with_intervals(
+        values: NumericValues,
+        lower: NumericValues,
+        upper: NumericValues,
+    ) -> Self {
+        Self {
+            source: BarSource::Intervals {
+                values,
+                bounds: Bounds::new(lower, upper),
+            },
+        }
+    }
+
+    pub(crate) const fn has_independent_intervals(&self) -> bool {
+        matches!(self.source, BarSource::Intervals { .. })
+    }
+
     pub(crate) const fn values(&self) -> &NumericValues {
         match &self.source {
-            BarSource::Samples { values, .. } | BarSource::Estimates { values, .. } => values,
+            BarSource::Samples { values, .. }
+            | BarSource::Estimates { values, .. }
+            | BarSource::Intervals { values, .. } => values,
         }
     }
 
@@ -72,14 +103,15 @@ impl BarInput {
             BarSource::Estimates {
                 bounds: Some(bounds),
                 ..
-            } => Some(bounds),
+            }
+            | BarSource::Intervals { bounds, .. } => Some(bounds),
         }
     }
 
     pub(crate) const fn error_bar(&self) -> Option<&ErrorBar> {
         match &self.source {
             BarSource::Samples { error_bar, .. } => Some(error_bar),
-            BarSource::Estimates { .. } => None,
+            BarSource::Estimates { .. } | BarSource::Intervals { .. } => None,
         }
     }
 

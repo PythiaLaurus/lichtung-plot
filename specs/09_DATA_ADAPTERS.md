@@ -144,7 +144,13 @@ from lengths or a similar upstream plotting signature.
 Bar/HorizontalBar `with_error_bar(category, samples, policy)` takes native
 `impl Into<ErrorBar>`. `estimates(category, estimate)` uses supplied values without
 generating intervals; `estimates_with_error_bars(category, estimate, lower, upper)`
-uses supplied endpoints. There is no post-construction input/error-bar replay
+requires endpoints that enclose the estimate. For independent supplied positions
+use `estimates_with_intervals(category, estimate, lower, upper)` or
+`estimates_with_intervals_from_data(source, category, estimate, lower, upper)`.
+The endpoints must be ordered and can both lie on the same side of the estimate.
+Python selects this mode with `estimate=..., interval=(lower, upper)`. The
+`lower=..., upper=...` pair selects enclosing error bars and cannot be mixed with
+`interval`. There is no post-construction input/error-bar replay
 setter. Histogram/Raincloud geometry constructors preserve native geometry order
 and preflight restrictions, including unsupported faceting and supplied Raincloud
 series/significance combinations.

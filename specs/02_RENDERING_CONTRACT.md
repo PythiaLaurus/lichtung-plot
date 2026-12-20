@@ -116,8 +116,19 @@ selector keeps `group()`. Each edit validates the complete style.
 
 ### Summaries And Closed Sources
 
-Ordinary bars consume one BarInput: samples, one estimate per cell, or estimates
-with drawable Bounds. Samples render arithmetic cell means; the default error
+Ordinary bars consume one BarInput: samples, one estimate per cell, estimates
+with enclosing error bars, or estimates with independent supplied intervals.
+`BarInput::estimates_with_error_bars` keeps the Bounds containment rule.
+`BarInput::estimates_with_intervals(value, lower, upper)` requires one aligned
+finite triplet per cell and `lower <= upper` in a common physical unit. A
+percentile interval can exclude the mean. Both endpoints are positions and
+inherit the estimate unit unless individually declared. Automatic ranges include
+the baseline, estimate and both endpoints. Recipe `input.estimates_with_intervals`
+requires `category`, `value`, `lower` and `upper`; `input.estimates` with endpoints
+continues to require containment. Supplied results retain their members and
+actual endpoints without estimating a level, sample count or new interval.
+
+Samples render arithmetic cell means; the default error
 bar is deterministic two-sided 95% percentile bootstrap with 1,000 resamples and
 seed zero. Sampling units select multilevel resampling within category/group/facet
 cells. The deterministic cell stream uses original complete facet field and
@@ -127,7 +138,7 @@ independent captures of the same portable key do not change the scientific
 resampling. A singleton observation/unit renders its mean without error bar.
 Stacked bars retain separate sum semantics.
 
-Bounds is the sole caller lower/upper representation; it carries no inferred
+Bounds represents enclosing error bars and drawable bounds; it carries no inferred
 classification, level, scale or statistical provenance. PointInterval and
 Interaction require bounds atomically, Interaction also its graphical group.
 Forest requires bounds and scientific reference. CoefficientInput selects

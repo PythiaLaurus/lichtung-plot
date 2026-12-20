@@ -20,8 +20,12 @@ alias 覆盖展示标签。它们都不改变科学身份，完整类别域仍�
 - `BarInput::samples` 展示单元均值，默认使用确定性的 95% 百分位 bootstrap 区间。
   `ErrorBar::confidence_interval().level(...)?` 可指定水平，并选择 Student-t，
   或显式配置 `Bootstrap` 的种子和重采样次数。
-- `BarInput::estimates`、`estimates_with_error_bars` 接收调用者给定的估计及边界，
-  不自行赋予置信区间或可信区间含义。
+- `BarInput::estimates` 接收每个单元的一个估计。`estimates_with_error_bars`
+  的 `Bounds` 必须包含该估计。
+- 独立区间使用 `BarInput::estimates_with_intervals(mean, lower, upper)`。
+  例如 `[0, 1, 2, 3, 94]` 的均值是 20，中央 50% 区间为 `[1, 3]`。Python 写作
+  `bar(category=["A"], estimate=[20.], interval=([1.], [3.]))`。图中同时显示估计和区间，
+  读回保留三个给定值。两端点默认继承估计单位，也可各自声明相容的单位。
 - `HistogramInput`、`RaincloudInput` 在构造时选择样本或给定几何，之后不能混用。
   `HistogramGeometry::bins(lower,upper,height,stat)` 保留给定箱高；可选的
   `.kde(...)`、`.rug(...)` 各自拥有独立对齐的列，省略组件不补算。

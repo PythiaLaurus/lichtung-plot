@@ -165,6 +165,16 @@ supplied `ns` marks while preserving the records. `step_px` and
 to reset. Each layout node's `significance` records retain the original
 `source_index`, level, line and tips. See [supplied_results.py](examples/supplied_results.py).
 
+### Supplied bar intervals
+
+`bar` and `horizontal_bar` accept `estimate` with `interval=(lower, upper)`.
+For example, `bar(category=["A"], estimate=[20.], interval=([1.], [3.]))`
+shows a mean outside its central percentile interval. Each endpoint is a
+column or a data selector. All positions must be finite and `lower <= upper`.
+Use the separate `lower=` and `upper=` keywords for error bars that must
+enclose the estimate. Both forms preserve the supplied values and member
+rows in `stat_result()` and omit sample counts.
+
 ## Map opacity to data
 
 Use finite coefficients from 0 to 1. Missing values and Booleans are invalid.

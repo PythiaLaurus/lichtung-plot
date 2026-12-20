@@ -292,12 +292,23 @@ pub(crate) fn read(
                 })
             }))
         }
-        (PlotKind::Bar | PlotKind::HorizontalBar, "samples" | "estimates") => {
+        (
+            PlotKind::Bar | PlotKind::HorizontalBar,
+            "samples" | "estimates" | "estimates_with_intervals",
+        ) => {
             let samples = mode == "samples";
+            let independent = mode == "estimates_with_intervals";
             let mut group = group!()?;
             let category = group.required("category", Category)?;
             let value = group.required("value", Numeric)?;
-            let bounds = optional_bounds(&mut group)?;
+            let bounds = if independent {
+                Some((
+                    group.required("lower", Numeric)?,
+                    group.required("upper", Numeric)?,
+                ))
+            } else {
+                optional_bounds(&mut group)?
+            };
             let error_bar = if samples {
                 Some(field(group.fields, "error_bar", Some(ErrorBar::default()))?)
             } else {
@@ -322,10 +333,18 @@ pub(crate) fn read(
                     }
                     BarInput::samples(values).error_bar(error_bar).into()
                 } else if let Some((lower, upper)) = bounds {
-                    BarInput::estimates_with_error_bars(
-                        values,
-                        numeric_bounds(&lower, &upper, resolver)?,
-                    )
+                    if independent {
+                        BarInput::estimates_with_intervals(
+                            values,
+                            lower.numeric(resolver)?,
+                            upper.numeric(resolver)?,
+                        )
+                    } else {
+                        BarInput::estimates_with_error_bars(
+                            values,
+                            numeric_bounds(&lower, &upper, resolver)?,
+                        )
+                    }
                 } else {
                     BarInput::estimates(values)
                 };
@@ -924,6 +943,8 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
         PlotInput::Bar { category, input } | PlotInput::HorizontalBar { category, input } => {
             let mode = if input.is_samples() {
                 "samples"
+            } else if input.has_independent_intervals() {
+                "estimates_with_intervals"
             } else {
                 "estimates"
             };

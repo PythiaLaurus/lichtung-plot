@@ -25,8 +25,13 @@ The complete domain is checked for ambiguous displayed names.
 - `BarInput::samples` displays cell means and defaults to deterministic 95%
   percentile-bootstrap intervals. `ErrorBar::confidence_interval().level(...)?`
   can select a level and Student-t or explicit `Bootstrap` seed/resample count.
-- `BarInput::estimates` and `estimates_with_error_bars` accept caller-owned
-  estimates/bounds without inventing confidence or credible semantics.
+- `BarInput::estimates` accepts one estimate per cell. With
+  `estimates_with_error_bars`, the supplied `Bounds` must enclose it.
+- For an independent interval use `BarInput::estimates_with_intervals(mean, lower, upper)`.
+  For `[0, 1, 2, 3, 94]` the mean is 20 and the central 50% interval is `[1, 3]`.
+  In Python use `bar(category=["A"], estimate=[20.], interval=([1.], [3.]))`.
+  The plot shows both positions and preserves all three supplied values. Endpoints
+  inherit the estimate unit unless they specify their own compatible units.
 - `HistogramInput` and `RaincloudInput` select samples or supplied geometry
   at construction. `HistogramGeometry::bins(lower,upper,height,stat)` retains the
   supplied heights; optional `.kde(...)` and `.rug(...)` own their own columns,

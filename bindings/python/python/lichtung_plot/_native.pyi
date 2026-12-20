@@ -11699,13 +11699,13 @@ class _PlotOwner:
     @staticmethod
     def bar(
         data: object = None, *, category: object, samples: object, estimate: object,
-        lower: object, upper: object, error_bar: object, series: object = None,
+        lower: object, upper: object, interval: object, error_bar: object, series: object = None,
         unset: object,
     ) -> _PlotOwner: ...
     @staticmethod
     def horizontal_bar(
         data: object = None, *, category: object, samples: object, estimate: object,
-        lower: object, upper: object, error_bar: object, series: object = None,
+        lower: object, upper: object, interval: object, error_bar: object, series: object = None,
         unset: object,
     ) -> _PlotOwner: ...
     @staticmethod

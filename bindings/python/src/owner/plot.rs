@@ -1486,25 +1486,25 @@ owner_api! {
             grid: &Bound<'_, PyAny>, x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>,
             fill: &Bound<'_, PyAny>, unset: &Bound<'_, PyAny>,
         ) => Heatmap, HeatmapArgs { grid, x, y, fill, unset };
-        #[pyo3(signature = (data=None, *, category, samples, estimate, lower, upper,
+        #[pyo3(signature = (data=None, *, category, samples, estimate, lower, upper, interval,
             error_bar, series=None, unset))]
         #[allow(clippy::too_many_arguments, reason = "complete sample/estimate Bar alternatives")]
         fn bar(
             category: &Bound<'_, PyAny>, samples: &Bound<'_, PyAny>,
             estimate: &Bound<'_, PyAny>, lower: &Bound<'_, PyAny>,
-            upper: &Bound<'_, PyAny>, error_bar: &Bound<'_, PyAny>,
+            upper: &Bound<'_, PyAny>, interval: &Bound<'_, PyAny>, error_bar: &Bound<'_, PyAny>,
             series: Option<&Bound<'_, PyAny>>, unset: &Bound<'_, PyAny>,
-        ) => Bar, BarArgs { category, samples, estimate, lower, upper, error_bar, series, unset };
-        #[pyo3(signature = (data=None, *, category, samples, estimate, lower, upper,
+        ) => Bar, BarArgs { category, samples, estimate, lower, upper, interval, error_bar, series, unset };
+        #[pyo3(signature = (data=None, *, category, samples, estimate, lower, upper, interval,
             error_bar, series=None, unset))]
         #[allow(clippy::too_many_arguments, reason = "complete sample/estimate HorizontalBar alternatives")]
         fn horizontal_bar(
             category: &Bound<'_, PyAny>, samples: &Bound<'_, PyAny>,
             estimate: &Bound<'_, PyAny>, lower: &Bound<'_, PyAny>,
-            upper: &Bound<'_, PyAny>, error_bar: &Bound<'_, PyAny>,
+            upper: &Bound<'_, PyAny>, interval: &Bound<'_, PyAny>, error_bar: &Bound<'_, PyAny>,
             series: Option<&Bound<'_, PyAny>>, unset: &Bound<'_, PyAny>,
         ) => HorizontalBar, HorizontalBarArgs {
-            category, samples, estimate, lower, upper, error_bar, series, unset
+            category, samples, estimate, lower, upper, interval, error_bar, series, unset
         };
         #[pyo3(signature = (data=None, *, category, value, series))]
         fn stacked_bar(

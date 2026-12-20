@@ -607,11 +607,17 @@ impl PlotInput {
                     BarSource::Samples { values, .. } => {
                         Self::retain_observations(values, source, target)?;
                     }
-                    BarSource::Estimates { values, bounds } => {
+                    BarSource::Estimates {
+                        values,
+                        bounds: None,
+                    } => convert(values, source, target)?,
+                    BarSource::Estimates {
+                        values,
+                        bounds: Some(bounds),
+                    }
+                    | BarSource::Intervals { values, bounds } => {
                         convert(values, source, target)?;
-                        if let Some(bounds) = bounds {
-                            convert_bounds(bounds, source, target)?;
-                        }
+                        convert_bounds(bounds, source, target)?;
                     }
                 }
             }

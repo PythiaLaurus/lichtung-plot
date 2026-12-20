@@ -243,6 +243,24 @@ input.cells={binding="data",x="x",y="y",fill="z"}
 axes.x.window=[0,1]
 ''', False, False, False),
         ("unsupported-family-field", NAMED + LINE + 'histogram_bins={count=3}\n', False, False, False),
+        ("bar-independent-interval", '''
+[bindings.data]
+[plot]
+kind="bar"
+input.estimates_with_intervals={binding="data",category="site",value="mean",lower="q1",upper="q3"}
+''', True, True, False),
+        ("horizontal-bar-missing-interval", '''
+[bindings.data]
+[plot]
+kind="horizontal_bar"
+input.estimates_with_intervals={binding="data",category="site",value="mean"}
+''', False, False, False),
+        ("bar-interval-with-reducer", '''
+[bindings.data]
+[plot]
+kind="bar"
+input.estimates_with_intervals={binding="data",category="site",value="mean",lower="q1",upper="q3",error_bar={kind="hidden"}}
+''', False, False, False),
         ("reducer-bootstrap-default", '''
 [bindings.data]
 path="measurements.csv"
