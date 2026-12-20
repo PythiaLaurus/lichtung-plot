@@ -257,7 +257,7 @@ fn measured_scales_retain_selectors_across_handoff() -> Result<(), Box<dyn std::
     assert_eq!(plot.get_scale_unit(C::Color)?.unwrap().expression(), "nm");
     assert_eq!(
         plot.get_scale(&C::Color.into()),
-        Some((374.7405725, 749.481145))
+        Some((374.740_572_5, 749.481_145))
     );
     assert_eq!(plot.get_scale(&C::Size.into()), Some((1., 3.)));
     let (domain, unit) = plot.get_scale_physical_domain(C::Size)?.unwrap();

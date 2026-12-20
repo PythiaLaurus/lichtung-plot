@@ -1070,7 +1070,7 @@ fn authored_frequency_domains_keep_their_relation_after_clearing_the_target() ->
         .clone()
         .scale_target_unit_with(Channel::Color, "THz", relation)?
         .scale_target_unit_with(Channel::Size, "THz", relation)?;
-    let (lo, hi) = (374.7405725, 749.481145);
+    let (lo, hi) = (374.740_572_5, 749.481_145);
     let plot = shown
         .clone()
         .continuous_color_scale(ContinuousColorScale::sequential(
