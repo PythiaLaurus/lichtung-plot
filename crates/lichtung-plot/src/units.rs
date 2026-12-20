@@ -221,8 +221,8 @@ impl Unit {
     pub fn is_compatible(&self, other: &Self) -> bool {
         self.dimension() == other.dimension()
             && self.0.form.kinds == other.0.form.kinds
-            && match (self.log_kind(), other.log_kind()) {
-                (Some(a), Some(b)) => a == b,
+            && match (&self.0.log, &other.0.log) {
+                (Some(a), Some(b)) => a.kind == b.kind,
                 _ => true,
             }
     }
@@ -264,14 +264,21 @@ impl Unit {
         }
     }
     /// Unit of a difference between readings. Offset temperature points
-    /// lose their offset; linear measurements retain their unit.
+    /// lose their offset; linear measurements retain their unit. For a
+    /// logarithmic level or ratio this returns a linear coordinate interval
+    /// with the original base, factor and ratio convention, without an origin.
+    ///
+    /// ```
+    /// use lichtung_plot::units::Unit;
+    /// let width = Unit::parse("dBm")?.difference()?;
+    /// let density = width.pow(-1)?;
+    /// assert!(density.same_representation(&Unit::parse("1/ΔdB[power]")?));
+    /// assert!(width.converter_to(&Unit::parse("1")?).is_err());
+    /// # Ok::<(), lichtung_plot::Error>(())
+    /// ```
     pub fn difference(&self) -> Result<Self> {
         if let Some(log) = &self.0.log {
-            return if log.reference.is_some() {
-                Self::log_ratio("dB", log.kind.ratio())
-            } else {
-                Ok(self.clone())
-            };
+            return Self::parse(catalog::log_difference(log)?);
         }
         if self.kind() != QuantityKind::Temperature {
             return Ok(self.clone());
@@ -325,11 +332,11 @@ impl Unit {
     /// Raise the unit to a checked integral or rational power, e.g. `(1, 2)`.
     pub fn pow(&self, power: impl Into<UnitPower>) -> Result<Self> {
         let power = power.into().ratio()?;
-        if power.is_one() {
-            return Ok(self.clone());
-        }
         if self.0.log.is_some() {
             return Err(error("logarithmic units cannot be exponentiated"));
+        }
+        if power.is_one() {
+            return Ok(self.clone());
         }
         if self.restricted() {
             return Err(error(

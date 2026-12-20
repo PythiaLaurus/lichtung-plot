@@ -101,7 +101,7 @@ impl Base {
         }
     }
 
-    fn ln(self, bits: usize) -> Result<Bounds> {
+    pub(super) fn ln(self, bits: usize) -> Result<Bounds> {
         if self == Self::Natural {
             return Ok(exact(Q::one()));
         }

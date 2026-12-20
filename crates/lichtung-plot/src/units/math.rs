@@ -1,4 +1,4 @@
-//! Directed bounds for positive algebraic factors and pi. Each endpoint
+//! Directed bounds for positive algebraic factors, pi and logarithms. Each endpoint
 //! remains rational until the existing binary64 nearest-even conversion.
 use super::{
     algebra::{Power, Scale, POWER_BITS, SPAN},
@@ -118,6 +118,11 @@ impl Scale {
         let (mut low, mut high) = root(&self.radicand, self.degree, bits)?;
         if !self.pi.is_zero() {
             let (a, b) = power(pi(bits), self.pi, bits)?;
+            low *= a;
+            high *= b;
+        }
+        for (&base, &exponent) in &self.logarithms.0 {
+            let (a, b) = power(base.ln(bits)?, exponent, bits)?;
             low *= a;
             high *= b;
         }
