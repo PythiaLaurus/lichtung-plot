@@ -319,6 +319,13 @@ fn automatic_marginal_units_exclude_unpaired_outliers() -> Result<()> {
             .expression(),
         "mm"
     );
+    let incomplete = plot.clone().y_target_unit("kg")?;
+    let selected = incomplete.stat_result_in(&top)?;
+    assert_eq!(
+        field(&selected, DensityField::X).get_unit(),
+        field(&result, DensityField::X).get_unit()
+    );
+    assert!(incomplete.render().is_err());
     let output = plot.render()?;
     assert_eq!(
         panel(output.layout_report()?.nodes(), &top)
