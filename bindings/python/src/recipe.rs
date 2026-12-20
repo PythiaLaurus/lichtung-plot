@@ -13,7 +13,7 @@ use lichtung_plot::{
 use pyo3::{
     exceptions::PyTypeError,
     prelude::*,
-    types::{PyDict, PyList, PySlice, PyString, PyTuple},
+    types::{PyDict, PyInt, PyList, PySlice, PyString, PyTuple},
 };
 
 use crate::{
@@ -1538,6 +1538,18 @@ fn selection(
     Ok(BindingSelector::Whole)
 }
 
+fn text_column(key: &Bound<'_, PyAny>) -> PyResult<BindingSelector> {
+    if key.is_exact_instance_of::<PyString>() {
+        return Ok(BindingSelector::key(key.extract::<String>()?));
+    }
+    if key.is_exact_instance_of::<PyInt>() {
+        return Ok(BindingSelector::index(key.extract()?));
+    }
+    Err(PyTypeError::new_err(
+        "schema and null_values keys must be plain str headers or int positions",
+    ))
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "complete local source options are shared by both declaration edits"
@@ -1596,7 +1608,7 @@ fn source(
     if let Some(values) = schema {
         let entries = values
             .iter()
-            .map(|(key, value)| Ok((key.extract::<String>()?, value.extract::<String>()?)))
+            .map(|(key, value)| Ok((text_column(&key)?, value.extract::<String>()?)))
             .collect::<PyResult<Vec<_>>>()?;
         source = source.schema(entries);
     }
@@ -1604,7 +1616,7 @@ fn source(
         if let Ok(values) = values.cast::<PyDict>() {
             let entries = values
                 .iter()
-                .map(|(key, value)| Ok((key.extract::<String>()?, value.extract::<Vec<String>>()?)))
+                .map(|(key, value)| Ok((text_column(&key)?, value.extract::<Vec<String>>()?)))
                 .collect::<PyResult<Vec<_>>>()?;
             source = source.field_null_values(entries);
         } else {
