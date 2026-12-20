@@ -876,6 +876,7 @@ impl Blueprint {
                     plan.install(description, Some(resolver))?;
                 }
                 additional(description, resolver)?;
+                description.capture_scale_bars()?;
                 description.payload_mut().panel_themes =
                     super::panel_themes::PanelThemes::restore(description, panel_themes)
                         .map_err(|e| e.with_prefix("panel_themes"))?;

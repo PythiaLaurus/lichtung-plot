@@ -351,10 +351,7 @@ fn validate_guide_domain(source: &PlotDescription, side: usize) -> Result<()> {
             if el.get_visible() == Some(false) {
                 return Ok(None);
             }
-            if el
-                .get_guide()
-                .is_some_and(|g| g.anchors(side == 0).is_some())
-            {
+            if el.get_guide().is_some_and(|g| g.uses_axis(side == 0)) {
                 let explicit = el.get_transform().and_then(|tf| {
                     if side == 0 {
                         tf.get_x_axis()

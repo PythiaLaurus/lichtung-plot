@@ -1,5 +1,6 @@
 //! Validation and rendering for supplemental numeric geometry, infinite reference lines and shaded bands.
 
+mod scale_bar;
 use crate::builder::PlotDescription;
 use crate::coordinates::scale::{split_segment_by_breaks, PiecewiseBreakMap, SegmentPiece};
 use crate::coordinates::AxisScale;
@@ -80,6 +81,7 @@ impl PlotDescription {
 #[derive(Default)]
 pub(crate) struct GuideSnapshot {
     pub(crate) pieces: Vec<GuidePiece>,
+    pub(crate) scale_label: Option<(Point2D, bool)>,
 }
 
 impl GuideSnapshot {
@@ -111,7 +113,11 @@ impl GuideSnapshot {
         guide: &GuideSpec,
         projection: &Projection,
         forest_log: bool,
+        effective: Option<&crate::units::Unit>,
     ) -> Result<Self, Error> {
+        if guide.is_scale_bar() {
+            return scale_bar::measure(guide, projection, forest_log, effective);
+        }
         validate_guide_source(guide, projection, forest_log)?;
         let mut snapshot = Self::default();
         project_guide(forest_log, guide, projection, &mut snapshot.pieces)?;
@@ -369,6 +375,7 @@ fn project_guide(
     let nonlinear = x_scale.is_nonlinear() || y_scale.is_nonlinear();
 
     match *guide.geometry() {
+        GuideGeometry::ScaleBar { .. } => unreachable!("measured at its panel anchor"),
         GuideGeometry::Horizontal { y } => {
             if y < y_range.0
                 || y > y_range.1

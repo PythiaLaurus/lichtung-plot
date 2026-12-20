@@ -11,6 +11,7 @@ use crate::{
 mod estimates;
 mod prepare;
 mod regional;
+mod scale_bar;
 
 /// A coordinate set while a physical relation is active retains the
 /// relation needed to get back to the observed quantity after retargeting.
@@ -199,6 +200,9 @@ impl PlotDescription {
                 format!("{axis} unit requires a numeric axis").into(),
             ));
         }
+        if side == 0 {
+            self.capture_scale_bars()?;
+        }
         let before = self.configuration_unit(side).cloned();
         if self.distribution_height_side() == Some(1 - side) {
             self.capture_axis_config(1 - side);
@@ -253,6 +257,9 @@ impl PlotDescription {
             }
         }
         self.capture_axis_config(side);
+        if side == 0 {
+            self.capture_scale_bars()?;
+        }
         if self.distribution_height_side() == Some(1 - side) {
             self.capture_axis_config(1 - side);
         }

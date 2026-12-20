@@ -495,7 +495,7 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
             F::Transform,
             F::Clip,
         ],
-        R::ReferenceLine | R::Rug => vec![
+        R::ReferenceLine | R::ScaleBar | R::Rug => vec![
             F::Stroke,
             F::LineColor,
             F::LineWidth,
@@ -776,6 +776,7 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
         R::Polygon | R::ViolinBody | R::Band | R::DensityFill => vec![G::Polygon],
         R::Text | R::PanelTag | R::PathText | R::DataLabel | R::StatusLabel => vec![G::Text],
         R::MissingRow => vec![G::Polygon, G::Text],
+        R::ScaleBar => vec![G::Segment, G::Text],
         R::Bracket | R::Significance => vec![G::Path, G::Text],
         R::Image => vec![G::Image],
         R::Group | R::Layer | R::Custom | R::Frozen => Vec::new(),
@@ -2251,7 +2252,11 @@ pub(crate) fn authored_fields(el: &Element) -> Vec<ElementEditField> {
         fields.push(ElementEditField::Arrow);
     }
     if let Some(guide) = el.get_guide() {
-        fields.push(ElementEditField::PlacementOffset);
+        if guide.is_scale_bar() {
+            fields.retain(|f| *f != ElementEditField::Transform);
+        } else {
+            fields.push(ElementEditField::PlacementOffset);
+        }
         if !guide.is_band() {
             fields.push(ElementEditField::LineAlpha);
         }
