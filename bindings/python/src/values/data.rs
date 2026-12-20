@@ -462,6 +462,83 @@ impl PyTimeZone {
     }
 }
 
+/// A proleptic Gregorian date with a signed 32-bit year and no time or zone.
+#[pyclass(
+    name = "Date",
+    module = "lichtung_plot.data",
+    frozen,
+    skip_from_py_object
+)]
+#[derive(Clone)]
+pub(crate) struct PyCalendarDate {
+    native: Date,
+}
+
+#[pymethods]
+impl PyCalendarDate {
+    #[new]
+    fn new(year: i32, month: u8, day: u8) -> PyResult<Self> {
+        Ok(Self {
+            native: Date::new(year, month, day).map_err(crate::native_error)?,
+        })
+    }
+
+    #[staticmethod]
+    fn fromisoformat(text: &str) -> PyResult<Self> {
+        let invalid = || pyo3::exceptions::PyValueError::new_err("expected ISO date YYYY-MM-DD");
+        let (ym, day) = text.rsplit_once('-').ok_or_else(invalid)?;
+        let (year, month) = ym.rsplit_once('-').ok_or_else(invalid)?;
+        let date = Self::new(
+            year.parse().map_err(|_| invalid())?,
+            month.parse().map_err(|_| invalid())?,
+            day.parse().map_err(|_| invalid())?,
+        )?;
+        if text.strip_prefix('+').unwrap_or(text) != date.isoformat() {
+            return Err(invalid());
+        }
+        Ok(date)
+    }
+
+    #[getter]
+    fn year(&self) -> i32 {
+        self.native.year()
+    }
+    #[getter]
+    fn month(&self) -> u8 {
+        self.native.month()
+    }
+    #[getter]
+    fn day(&self) -> u8 {
+        self.native.day()
+    }
+    fn isoformat(&self) -> String {
+        self.native.to_string()
+    }
+    fn __str__(&self) -> String {
+        self.isoformat()
+    }
+    fn __repr__(&self) -> String {
+        format!("Date({}, {}, {})", self.year(), self.month(), self.day())
+    }
+    fn __eq__(&self, other: &Bound<'_, PyAny>) -> PyResult<bool> {
+        if let Ok(date) = other.cast::<Self>() {
+            return Ok(self.native == date.get().native);
+        }
+        let date = PyModule::import(other.py(), "datetime")?.getattr("date")?;
+        Ok(other.get_type().is(&date) && self.native == date_fields(other)?)
+    }
+    fn __hash__(&self, py: Python<'_>) -> PyResult<isize> {
+        if python_date_range(self.native) {
+            return date_object(py, self.native)?.bind(py).hash();
+        }
+        self.native.days_since_epoch().into_pyobject(py)?.hash()
+    }
+}
+
+fn python_date_range(date: Date) -> bool {
+    (1..=9999).contains(&date.year())
+}
+
 #[pyclass(
     name = "Timestamp",
     module = "lichtung_plot.data",
@@ -680,6 +757,9 @@ pub(crate) fn integer_object(py: Python<'_>, integer: &ExactInteger) -> PyResult
 }
 
 pub(crate) fn date_object(py: Python<'_>, date: Date) -> PyResult<Py<PyAny>> {
+    if !python_date_range(date) {
+        return Ok(Py::new(py, PyCalendarDate { native: date })?.into_any());
+    }
     Ok(PyModule::import(py, "datetime")?
         .getattr("date")?
         .call1((date.year(), date.month(), date.day()))?
@@ -764,10 +844,8 @@ fn native_key_display(py: Python<'_>, key: &RawKey) -> PyResult<String> {
         RawKey::LocalTimestamp(value) => {
             let date = value.date();
             format!(
-                "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:09}",
-                date.year(),
-                date.month(),
-                date.day(),
+                "{} {:02}:{:02}:{:02}.{:09}",
+                date,
                 value.hour(),
                 value.minute(),
                 value.second(),
@@ -953,6 +1031,9 @@ pub(crate) fn capture_key(value: &Bound<'_, PyAny>) -> PyResult<RawKey> {
     if let Ok(key) = value.extract::<PyRef<'_, PyUnavailableKey>>() {
         return Ok(RawKey::Unavailable(key.native.clone()));
     }
+    if let Ok(date) = value.cast::<PyCalendarDate>() {
+        return Ok(RawKey::Date(date.get().native));
+    }
     if let Ok(key) = value.extract::<PyRef<'_, PyTimestamp>>() {
         return Ok(RawKey::Instant(key.native.clone()));
     }
@@ -1116,7 +1197,8 @@ pub(crate) fn capture_axis_window(window: &Bound<'_, PyTuple>) -> PyResult<(Axis
 }
 
 pub(crate) fn is_temporal_like(value: &Bound<'_, PyAny>) -> PyResult<bool> {
-    Ok(value.is_instance_of::<PyTimestamp>()
+    Ok(value.is_instance_of::<PyCalendarDate>()
+        || value.is_instance_of::<PyTimestamp>()
         || value.is_instance_of::<PyDuration>()
         || crate::input::instance(value, "datetime", "date")?
         || crate::input::instance(value, "datetime", "timedelta")?
@@ -1149,7 +1231,7 @@ pub(crate) fn capture_axis_value(value: &Bound<'_, PyAny>) -> PyResult<AxisValue
     }
     if crate::input::instance(value, "numpy", "datetime64")? {
         return Err(PyTypeError::new_err(
-            "expected a finite number, datetime.date, timezone-aware datetime/Timestamp, or timedelta/Duration",
+            "expected a finite number, datetime.date/Date, timezone-aware datetime/Timestamp, or timedelta/Duration",
         ));
     }
     if is_temporal_like(value)? {
@@ -1161,7 +1243,7 @@ pub(crate) fn capture_axis_value(value: &Bound<'_, PyAny>) -> PyResult<AxisValue
                 "naive datetime without timezone is not a valid instant coordinate; attach a timezone or use Timestamp",
             )),
             _ => Err(PyTypeError::new_err(
-                "expected a finite number, datetime.date, timezone-aware datetime/Timestamp, or timedelta/Duration",
+                "expected a finite number, datetime.date/Date, timezone-aware datetime/Timestamp, or timedelta/Duration",
             )),
         };
     }
@@ -1872,6 +1954,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyKeyColumns>()?;
     module.add_class::<PyDuration>()?;
     module.add_class::<PyTimeZone>()?;
+    module.add_class::<PyCalendarDate>()?;
     module.add_class::<PyTimestamp>()?;
     module.add_class::<PyLocalTimestamp>()?;
     module.add_class::<PyIntervalKey>()?;

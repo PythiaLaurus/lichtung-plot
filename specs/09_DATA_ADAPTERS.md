@@ -1419,6 +1419,10 @@ Recipe `date` keys and the date part of `local_timestamp` keys use the
 proleptic Gregorian calendar, including year zero and the full signed 32-bit
 year range. Write year, month and day in that order, with at least four year
 digits and a leading minus for negative years. A date has no timezone.
+Python reads years 1 through 9999 as `datetime.date` and other years as
+immutable `data.Date`. Both representations round-trip as the same Gregorian
+date type in keys, table cells, columns and axis coordinates. In the shared
+year range they compare and hash equally.
 
 `key_map` is an optional property of an adopted file source. It resolves
 logical keys against actual file keys or positions simultaneously, preserving

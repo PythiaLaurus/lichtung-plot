@@ -40,6 +40,7 @@ from ._native import (
     DataSourceInfo,
     DataSourceRef,
     RawKeyValues,
+    Date,
     DateValues,
     TimeValues,
     DurationValues,
@@ -383,7 +384,7 @@ class DurationUnit(_Enum):
     WEEK = "week"
 
 
-RawKey: _TypeAlias = str | int | bool | float | tuple["RawKey", ...] | _date | Timestamp | LocalTimestamp | Duration | IntervalKey | UnavailableKey
+RawKey: _TypeAlias = str | int | bool | float | tuple["RawKey", ...] | _date | Date | Timestamp | LocalTimestamp | Duration | IntervalKey | UnavailableKey
 EstimateStatus: _TypeAlias = _Literal["estimated", "not_estimable"]
 KeyValues: _TypeAlias = CategoryValues | RawKeyValues
 
@@ -395,7 +396,7 @@ if _TYPE_CHECKING:
     from .plots import HistogramGeometry, HistogramKde, RaincloudGeometry
     from ._native import Color, Text
 
-DataScalar: _TypeAlias = _Union[float, int, bool, str, _date, Timestamp, Duration, RawKey, "Color", "Text", EstimateStatus]
+DataScalar: _TypeAlias = _Union[float, int, bool, str, _date, Date, Timestamp, Duration, RawKey, "Color", "Text", EstimateStatus]
 NativeDataValue: _TypeAlias = _Union[
     NumericValues, CategoryValues, TextValues, RawKeyValues, BooleanValues, IntegerValues,
     DateValues, TimeValues, DurationValues, AxisValues, NdArray[DataScalar],
@@ -525,6 +526,7 @@ __all__ = [
     "DataSourceRef",
     "EstimateStatus",
     "RawKeyValues",
+    "Date",
     "DateValues",
     "TimeValues",
     "DurationValues",

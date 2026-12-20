@@ -227,7 +227,11 @@ if TYPE_CHECKING:
     _NativeTemporalColumn: TypeAlias = (
         list[_date]
         | list[_date | None]
-        | tuple[_date | None, ...]
+        | list[_native.Date]
+        | list[_native.Date | None]
+        | list[_date | _native.Date]
+        | list[_date | _native.Date | None]
+        | tuple[_date | _native.Date | None, ...]
         | list[_datetime]
         | list[_datetime | None]
         | tuple[_datetime | None, ...]
@@ -289,7 +293,7 @@ if TYPE_CHECKING:
     _M = TypeVar("_M", bound=tuple[str, _ResultMark])
     _ResultMapping: TypeAlias = Mapping[str, _ResultMark] | list[_M] | tuple[_M, ...]
     _ScalarValue: TypeAlias = (
-        bool | int | float | str | _Decimal | _date | _time | _datetime | _timedelta
+        bool | int | float | str | _Decimal | _date | _native.Date | _time | _datetime | _timedelta
         | _native.Timestamp | _native.LocalTimestamp | _native.Duration | None
     )
     _CellValue: TypeAlias = _ScalarValue | _native.Cell
@@ -298,7 +302,7 @@ if TYPE_CHECKING:
         ColumnsSelector | _SingleColumn | Sequence[str | int | _np.integer[Any]]
     )
 
-AxisValueInput: TypeAlias = float | _date | _datetime | _native.Timestamp | _timedelta | _native.Duration
+AxisValueInput: TypeAlias = float | _date | _native.Date | _datetime | _native.Timestamp | _timedelta | _native.Duration
 PathInput: TypeAlias = str | bytes | PathLike[str] | PathLike[bytes]
 TextInput: TypeAlias = str | Text
 _LayerKey: TypeAlias = Literal[False] | TextInput | None

@@ -24,7 +24,7 @@ from lichtung_plot.layout import Insets, Length, PanelPath, TrackSize
 from lichtung_plot.plots import Bar, Beeswarm, Cell, CellSide, CellStyle, Heatmap, LinePath, Matrix, Scatter, Table, TableField
 from lichtung_plot.style import Paint, Stroke
 from lichtung_plot.theme import TextTheme
-from lichtung_plot.data import DateValues, Duration, RawKey, Timestamp, TimeValues, Wide
+from lichtung_plot.data import Date, DateValues, Duration, RawKey, Timestamp, TimeValues, Wide
 from lichtung_plot.recipe import BindingRequirement
 from lichtung_plot.scales import Alpha, AlphaValues, ColorChannel, ComponentColorScale
 
@@ -89,7 +89,7 @@ def table_contract() -> None:
         assert_type(alignment[1], AxisRef)
         assert_type(
             alignment[2],
-            tuple[float | date | datetime | Timestamp | timedelta | Duration, ...],
+            tuple[float | date | Date | datetime | Timestamp | timedelta | Duration, ...],
         )
     fmt = NumericFormat()
     assert_type(t.table_value_format(1, fmt), Table)
@@ -179,7 +179,7 @@ def exact_tick_boundaries(times: TimeValues, t: Timestamp, labels: list[tuple[fl
     plot.y_ticks([[1., "one"]])  # type: ignore[list-item]
     sec = SecondaryAxis.independent("top", limits=(t, t), label=label).ticks([(t, label)])
     assert_type(sec.label, Text | None)
-    assert_type(sec.window, tuple[float, float] | tuple[date, date] | tuple[Timestamp, Timestamp] | tuple[Duration, Duration] | None)
+    assert_type(sec.window, tuple[float, float] | tuple[date | Date, date | Date] | tuple[Timestamp, Timestamp] | tuple[Duration, Duration] | None)
     assert_type(SecondaryAxis.independent("right", limits=(date(2024, 1, 1), date(2024, 1, 2))).ticks(labels), SecondaryAxis)
     converted = SecondaryAxis.converted("right", UnitTransform.affine(2., 0.), label=label)
     assert_type(converted.label, Text | None)
@@ -191,6 +191,11 @@ def exact_tick_boundaries(times: TimeValues, t: Timestamp, labels: list[tuple[fl
 
 
 def temporal_tick_boundaries(days: DateValues, times: TimeValues, unit: CalendarUnit) -> None:
+    extended = Date.fromisoformat("10000-01-01")
+    assert_type(extended, Date)
+    assert_type(DateValues("date", [extended, date.max])[0], date | Date | None)
+    assert_type(extended.isoformat(), str)
+    scatter(x=[Date(0, 1, 1), extended], y=[1., 2.]).x_limits(date.max, extended)
     patterns: dict[TimeGranularity, str] = {"day": "%d", "subsecond": "%S.%f"}
     fmt = TimeFormat.concise(
         locale="fr", formats=patterns, zero_formats={"day": "%d %b"},
