@@ -411,6 +411,46 @@ already set in Hz retain the relation needed to recover their wavelengths,
 including after a full recipe round trip. To convert a column independently,
 pass `equivalency=spectral` to `NumericValues.converted("Hz", ...)`.
 
+### Fixed durations and CF time coordinates
+
+```python
+from lichtung_plot.data import CfTimeReference, Duration, TimeValues
+from lichtung_plot.units import Quantity, Unit
+
+step = Duration.from_ratio(1, 1000, "s")
+assert step == Duration.from_unit(1, Unit("ms")) == Quantity(1, "ms").to_duration()
+assert step.whole_units("ns") == 1_000_000
+assert step.to_quantity("s").value == 0.001
+
+ref = CfTimeReference("ns since 2000-01-01 00:00:00.000000001Z")
+times = TimeValues.from_cf("clock", [0, None, 1], ref)
+assert times.cf_reference == ref
+assert ref.encode_integer(ref.decode_integer(2**63 + 1)) == 2**63 + 1
+```
+
+Use integer counts or `from_ratio` for exact input. `whole_units` requires a
+whole count. Use fixed linear units such as `yr` (365.25 days). Calendar
+`month`, ambiguous `year` and logarithmic levels are rejected. Convert
+a level to a linear quantity before taking its duration.
+`Quantity` holds a binary64 value. Converting to nanoseconds
+rounds once, with ties to even; a nonzero duration that rounds to zero fails.
+
+`TimeValues.from_cf("clock", offsets, units="hours since 2000-01-01",
+calendar="gregorian", time_scale="unix")` also accepts the declaration
+directly. Integer offsets stay exact. For fractional offsets `decode` and
+`decode_ratio` round the final instant to even nanoseconds. An offset that
+would disappear at the epoch raises `DataError`. `encode` returns a float
+after exact subtraction; `encode_integer` requires a whole offset.
+
+Read `cf_reference` on a time column, its role or component info, or a recipe
+binding requirement. A full recipe expects another decoded CF time column.
+It keeps the replacement column's own epoch and reference.
+
+The [shared time contract](../../specs/09_DATA_ADAPTERS.md) defines the
+fixed-day Gregorian subset. Missing scale uses Unix civil time. UTC/TAI
+conversion needs an authoritative offset history and leap-second policy.
+Keep other calendar coordinates with their source offsets and metadata.
+
 ### Numeric and temporal rulers
 
 Pass `values=` for automatic limits, `window=` for an
