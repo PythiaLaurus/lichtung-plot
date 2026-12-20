@@ -188,6 +188,25 @@ forward!(y_window(window: lichtung_plot::coordinates::AxisWindow)=>NumericY);
 forward!(x_tick_generation(generation: impl Into<lichtung_plot::coordinates::AxisTickPolicy>)=>NumericX);
 forward!(y_tick_generation(generation: impl Into<lichtung_plot::coordinates::AxisTickPolicy>)=>NumericY);
 impl<K: kind::NumericX> PlotAdapter<'_, K> {
+    /// Add an x difference in the current fixed target or unique source unit.
+    pub fn scale_bar(
+        mut self,
+        length: impl Into<lichtung_plot::coordinates::AxisBound>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.scale_bar(length)?;
+        Ok(self)
+    }
+
+    /// Add a measured x difference with a corner, explicit unit or facet target.
+    pub fn scale_bar_with(
+        mut self,
+        length: impl Into<lichtung_plot::coordinates::AxisBound>,
+        options: crate::elements::ScaleBarOptions,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.scale_bar_with(length, options)?;
+        Ok(self)
+    }
+
     /// Read the authored primary x-axis generation policy.
     #[must_use]
     pub fn get_x_tick_generation(&self) -> lichtung_plot::coordinates::AxisTickPolicy {
@@ -825,6 +844,11 @@ impl<K: kind::NumericY> PlotAdapter<'_, K> {
     }
 }
 impl<K: kind::Guides> PlotAdapter<'_, K> {
+    /// Inspect single-element guides, including captured scale bar units.
+    pub fn get_guides(&self) -> impl Iterator<Item = &GuideSpec> {
+        self.plot.get_guides()
+    }
+
     /// Forward native `guide_line` configuration.
     pub fn guide_line(
         mut self,

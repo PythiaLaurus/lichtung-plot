@@ -8,6 +8,34 @@ use lichtung_plot_ndarray::{
 use ndarray::{array, s};
 
 #[test]
+fn scale_bar_retains_measured_x_across_handoff() -> Result<(), Box<dyn std::error::Error>> {
+    use lichtung_plot_ndarray::{coordinates::DataAreaCorner, elements::ScaleBarOptions};
+    let x = array![0., 5., 10.];
+    let y = array![1., 3., 2.];
+    let plot = Line::new(with_unit(x.view(), "km")?, y.view())?
+        .scale_bar(5.)?
+        .x_target_unit("m")?
+        .scale_bar_with(
+            500.,
+            ScaleBarOptions::default()
+                .unit("m")?
+                .anchor(DataAreaCorner::TopRight),
+        )?
+        .scale_bar(Quantity::new(1., "km")?)?;
+    let (native, metadata) = plot.into_parts();
+    let units = native
+        .get_guides()
+        .map(|bar| bar.get_scale_bar_unit().unwrap().expression())
+        .collect::<Vec<_>>();
+    assert_eq!(units, ["km", "m", "km"]);
+    let restored = Line::from_parts(native, metadata);
+    assert_eq!(restored.get_guides().count(), 3);
+    restored.render()?;
+    assert!(restored.scale_bar(Quantity::new(2., "s")?).is_err());
+    Ok(())
+}
+
+#[test]
 fn axis_declarations_and_captured_limits_survive_handoff() -> Result<(), Box<dyn std::error::Error>>
 {
     let t = array![0., 1.];
