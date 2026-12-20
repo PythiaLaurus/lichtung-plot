@@ -436,8 +436,10 @@ impl GuidePlacement {
 pub(crate) struct LegendMetrics {
     /// Effective font size (px).
     pub font_size: f64,
-    /// Handle (marker) width (px).
+    /// Handle (marker/fill/image) width (px).
     pub handle_w: f64,
+    /// Line-segment handle width (px), twice the general key width.
+    pub line_handle_w: f64,
     /// Handle-to-text gap (px).
     pub handle_text: f64,
     pub outside_gap: f64,
@@ -488,7 +490,8 @@ impl LegendMetrics {
         let s = |value: &ExactLength| value.pixels_rounded(NearestEven);
         let font_size = label_size;
         let handle_w = s(&exact.key_width)?;
-        if handle_w <= 0.0 {
+        let line_handle_w = s(&exact.key_width.times(2))?;
+        if handle_w <= 0.0 || line_handle_w <= 0.0 {
             return Err(Error::Render(
                 "guide key width collapses in CSS quanta".into(),
             ));
@@ -526,6 +529,7 @@ impl LegendMetrics {
         Ok(Self {
             font_size,
             handle_w,
+            line_handle_w,
             handle_text,
             outside_gap: s(&exact.outside_gap)?,
             shared_gap: s(&exact.shared_gap)?,
@@ -556,7 +560,8 @@ impl LegendMetrics {
         exact.key_label_gap = ExactLength::pixels(0.0)?;
         exact.radius = None;
         let handle_w = exact.key_width.pixels_rounded(NearestEven)?;
-        if handle_w <= 0.0 {
+        let line_handle_w = exact.key_width.times(2).pixels_rounded(NearestEven)?;
+        if handle_w <= 0.0 || line_handle_w <= 0.0 {
             return Err(Error::Render(
                 "guide key width collapses in CSS quanta".into(),
             ));
@@ -564,6 +569,7 @@ impl LegendMetrics {
         Ok(Self {
             font_size: label_size,
             handle_w,
+            line_handle_w,
             handle_text: 0.0,
             outside_gap: 0.0,
             shared_gap: 0.0,
@@ -977,6 +983,7 @@ impl Legend {
         for metric in [
             self.metrics.font_size,
             self.metrics.handle_w,
+            self.metrics.line_handle_w,
             self.metrics.handle_text,
             self.metrics.outside_gap,
             self.metrics.shared_gap,

@@ -380,11 +380,17 @@ impl Glyph {
                 ];
                 LegendCall::Fill(points, style, address)
             }
-            Self::Line(style) => LegendCall::Line(
-                [Point2D::new(left, center.y), Point2D::new(right, center.y)],
-                style,
-                address,
-            ),
+            Self::Line(style) => {
+                let half_width = metrics.line_handle_w / 2.;
+                LegendCall::Line(
+                    [
+                        Point2D::new(center.x - half_width, center.y),
+                        Point2D::new(center.x + half_width, center.y),
+                    ],
+                    style,
+                    address,
+                )
+            }
             Self::Point(style) => LegendCall::Point([center], style, address),
             Self::Image(image) => LegendCall::Image(image.content(metrics, center)?, address),
             Self::Build(build) => LegendCall::Build(build.call(metrics, center)?, address),
