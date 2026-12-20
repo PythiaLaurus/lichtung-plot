@@ -96,7 +96,12 @@ independently of display labels.
 For rectangular heatmaps, `y_labels` accepts literal labels or a bound
 categorical column. `highlight_cells` accepts a flat cell-aligned Boolean
 variable or a matching rectangle; true adds a highlight outline and keeps the
-underlying value visible.
+underlying value visible. The highlight outline is painted inward from the
+unchanged cell boundary: its full width runs into the cell and clamps to the
+cell when it reaches half the shorter side, so it adds no outward extent and
+remains visible on missing cells. The style comes from
+`theme.annotations.cells.highlight_outline`; ordinary cell and merged-row
+outlines remain centered.
 
 `annotations(False)` on a heatmap hides cell values while retaining their
 format and the color guide. See [scientific_composition.py](examples/scientific_composition.py).
@@ -488,6 +493,37 @@ updated = chart.get_recipe().build({"values": second})
 assert list(updated.stat_result().bins.values(BinField.WIDTH)) == [1., 1.]
 ```
 
+Add local distance guides with `scale_bar`. A bare length captures the current
+fixed target or unique source unit; with x in km, `scale_bar(5)` still measures
+5 km after `x_target_unit("m")`. Pass a `Quantity` or `unit=` (not both) for a
+length independent of the target:
+
+```python
+from lichtung_plot import line
+
+profile = line(x=[0., 5., 10.], y=[80., 65., 50.]).x_unit("km").y_unit("m")
+profile.scale_bar(5).x_target_unit("m")
+profile.scale_bar(500, unit="m", anchor="top_right")
+```
+
+`anchor` is `"bottom_left"` (default), `"bottom_right"`, `"top_left"` or
+`"top_right"`; only the primary x axis is supported. A scale bar converts
+interval magnitudes as differences (a 10 °C interval spans 18 °F), labels the
+declared magnitude and unit, and measures one local interval at its corner,
+not across a break. It requires a measured numeric x axis and rejects gaps at
+the anchor, spans over a break, collapsed endpoints, non-positive lengths,
+insufficient room and mappings without a verifiable horizontal inverse rather
+than trimming the distance. The segment and full label stay clear of the
+visible panel frame: the default 12 CSS px corner inset applies unless a visible
+frame stroke reserves its inward half-width plus 2 CSS px (and the segment
+includes its own stroke half-width), which moves the anchor inward and
+re-projects the length instead of shortening it. Labels shift inward just enough
+to fit or the bar fails rather than clipping. `facet` or `target` broadcasts to
+selected panels, using each panel's own unit for a bare length and requiring a
+`Quantity` to be compatible with every selected panel. Read a bar back from its
+element with `get_scale_bar()` (`length`, `Unit | None`, `anchor`); recipes,
+frozen replay, remounting and style transfer retain the length.
+
 ### Matrix variables and marginal densities
 
 Use original column keys to set the measurement on both axes of a matrix
@@ -773,6 +809,16 @@ Omit `major` for automatic ticks. For numbers, pass a `TickGeneration` and use t
 `minor_format`, `title`, `visible`, `unit` and `target_unit`. The effective minor
 formatter is available through `options.minor_ticks.get_format()`.
 
+Automatic and target tick locators on an unanchored continuous numeric axis
+keep ticks clear of visible frame corners when the perpendicular frame side and
+tick stroke are visible, including with explicit limits or an explicit maximum
+tick count. For outward ticks, the tick center stays at least one tick length
+plus half the frame and tick stroke widths from that side; the display domain,
+explicit window and mark positions stay unchanged. Fixed tick lists are the
+exception: explicit positions keep their authored endpoints. Exact-count,
+fixed-requirement/interval, callback, calendar/time, anchored-baseline and
+categorical ticks also retain their original endpoint membership.
+
 ### Secondary measurements
 
 ```python
@@ -995,7 +1041,9 @@ center = out.text_metrics(TextTarget.guide_number(0, 1), panel=anchor)
 complete tick set for each placement, with `context.owner.canvas_cell`
 identifying its anchor. Query an optional explanation with
 `TextTarget.guide_explanation(0)`. Frozen output queries do not call the
-formatter again.
+formatter again. Vertical colorbar numbers center on each tick's first-line
+visual center; horizontal colorbar labels share a common top-aligned first line
+below the bar.
 
 ### Swatches
 
@@ -1090,13 +1138,27 @@ anchor = PanelPath.root().panel("key")
 treatment = out.text_metrics(TextTarget.guide_entry(0, 1), panel=anchor)
 ```
 
-Omit the first color or pass `None` to use the Canvas theme. A point
-inherits its marker outline; `fill()` inherits the bar outline, while
-`fill(color)` alone is a plain swatch. Set `outline=None` to disable a
+Omit the first color or pass `None` to use the Canvas theme. Built-in point
+shapes are `circle`, `square`, `diamond`, `triangle_up` and `triangle_down`,
+accepted as strings or via `PointShape.circle()`, `PointShape.square()`,
+`PointShape.diamond()`, `PointShape.triangle_up()` and
+`PointShape.triangle_down()`; `PointShape.path(...)` supplies a custom
+marker. A square has half-side `r`, while diamonds and equilateral triangles
+center on the marker with radius `r`. The same names work for
+`plot.point_shape(...)`, `Element.point_shape(...)`, `LegendSymbol.point(...)`
+and `InteractionStyle`. A point inherits its marker outline; ordinary point
+keys use opaque paint rather than the theme's mark alpha, while an explicit
+`Color` alpha or fixed alpha is preserved and mapped alpha appears in alpha
+guide sections instead of the symbol key. `fill()` uses the theme bar body,
+while `fill(color)` alone is a plain swatch. Set `outline=None` to disable a
 stroke, or supply `lichtung_plot.theme.PointOutlineTheme` for a point and
 `lichtung_plot.theme.OutlineTheme` for a fill. Point radius is a positive
 integer in CSS pixels. Lines accept `LinePattern` values or the built-in
-pattern names; gap paint is not supported.
+pattern names; gap paint is not supported. Line handles span twice the key
+width (2em by default), while point, fill, swatch, continuous-guide, image and
+callback-built keys use the key width. Key centers follow the first line's
+visual center, keeping multi-line labels aligned to the first line and row
+baselines consistent.
 
 For a custom drawing, `LegendSymbol.build(callback)` calls a no-argument
 function returning an `Element`. A single `LegendEntry` or bare `LegendSymbol`
@@ -1107,7 +1169,10 @@ can also occupy a panel directly.
 Use `Legend.groups([...])` to stack independent `LegendGroup` sections in
 one panel in declaration order. Each section keeps its own orientation,
 title, labels and callbacks; shared callback objects and equal colorbar
-domains are still evaluated separately for each section.
+domains are still evaluated separately for each section. Sections are
+separated by `theme.legend.spacing.section_gap` (default 1.5 legend-label em),
+independently of `title_gap`, which remains the gap between a section title and
+its body; adjust it with `copy_with(section_gap=RelativeSpacing(...))`.
 
 ```python
 from lichtung_plot import Canvas, Color, Text
@@ -1196,6 +1261,18 @@ with matching getters; either can be cleared using `None`. A child without an
 explicit theme inherits its parent's effective theme before considering its
 own default. Copying and publishing use the already captured configuration.
 
+`Theme.publication()`, `Theme.nature()`, `Theme.science()` and `Theme.chi()`
+return complete appearance presets; a preset selects appearance, not page
+width. `theme.for_reading(context)` returns a new theme with absolute sizes for
+text roles, pen widths, point radii and tick lengths in the `"paper"`,
+`"screen"`, `"presentation"` or `"poster"` reading contexts; other names
+raise `ValueError`. It keeps palette, typefaces, weights, patterns, visible frame
+sides and optional mark visibility unchanged. Contexts assign absolute sizes,
+so reapplying or switching never compounds them; later role edits take
+precedence, font-relative spacing follows its resized role while fixed pixel
+spacing stays fixed, and recipes store the resulting typed values without a
+reading-context field.
+
 Theme values are immutable. Derive a leaf with `copy_with` and replace it
 in each parent. Omitted fields keep their values; `None` clears an optional
 field. For example, to add a legend frame and heatmap cell outlines:
@@ -1218,6 +1295,40 @@ theme = base.copy_with(
     marks=base.marks.copy_with(cells=cells),
 )
 ```
+
+Ordinary, grouped and stacked bars in both orientations, and their automatic
+swatches, use no outline by default; add one on
+`theme.marks.fills.bodies.bar_body` with
+`DataOutlineTheme.fixed(OutlineTheme(color=..., width=...))` from
+`lichtung_plot.theme`. Histogram bins, waterfall bars and uncertainty marks
+keep their own strokes.
+
+`typography.annotations.panel_tag` is a separate text role from `panel_text`.
+Explicit `plot.panel_tag(text, corner=...)` identifiers and automatic
+`Canvas.auto_panel_tags(PanelTagSequence.lower_alpha(...))` tags use
+`panel_tag`, so restyling ordinary corner notes does not restyle panel
+identifiers. Built-in presets use bold panel tags; `None` clears automatic tag
+rules.
+
+`TickTheme` owns tick `stroke`, positive integer `length`, and four independent
+directions: `x_major_direction`, `x_minor_direction`, `y_major_direction` and
+`y_minor_direction`. Each accepts `"outward"` (default), `"inward"` or
+`"both"`: outward extends away from the data area toward the labels, inward
+extends into the data area, and both splits the total tick length evenly across
+the spine centerline. Directions apply to standard primary and secondary x and
+y axes, including top/right and axis panels; labels stay outside the plot and
+ticks are not clipped to the data area. Floating axes keep their independent
+`tick_side` control. Fixed/exact tick positions stay unchanged (and keep their
+authored endpoints). Change one direction with
+`ticks.copy_with(x_major_direction="inward")`.
+
+`title_alignment(alignment)` and `subtitle_alignment(alignment)` choose
+`"start"`, `"center"` or `"end"`. A title or subtitle whose alignment is
+`"center"` (the built-in default) on an ordinary single plot or embedded Canvas
+child plot centers on the actual scientific plot area and clamps to stay
+complete within its post-inset span; long headings wrap. `"start"`/`"end"`,
+explicit text anchors or offsets, Canvas root headings, captions and complex
+compositions remain relative to the content span.
 
 ### Edit a formula or locate a run
 
@@ -1391,6 +1502,57 @@ Set `page = output.publication_page()` to inspect the drawing operations.
 `page.accessibility()` reads the same report. For each `index, item` in
 `enumerate(page.items)`, `page.item_node(index)` returns the matching node
 index or `None` when an operation has no corresponding accessibility node.
+
+`output.publication_report(spec)` checks a frozen output at a target width
+without re-laying it out, repeating callbacks or reserializing it. A
+`PublicationSpec` is independent of theme and reading context:
+`PublicationSpec.nature(1)` and `nature(2)` select 89 mm and 183 mm widths with
+a 170 mm maximum height; `science(1/2/3)` selects 57, 121 or 184 mm; `chi(1/2)`
+selects ACM CHI `sigconf` widths 3.42 in (86.868 mm) and 7 in (177.8 mm);
+`custom(width_mm)` accepts a finite positive, representable width. Read `venue`,
+`columns` (`None` for custom), `width_mm`, `width_in` and `max_height_mm`; use
+`spec.width_mm` with `.size(width, height, unit="mm")` to lay out directly at
+final size. Invalid column counts or widths raise `DataError`. `PublicationSpec`,
+`PublicationReport` and `PublicationFinding` are exported from
+`lichtung_plot.output`.
+
+```python
+from lichtung_plot.output import PublicationSpec
+
+spec = PublicationSpec.science(2)
+report = output.publication_report(spec)
+print(report.final_width_mm, report.final_height_mm, report.scale)
+print(report.ordinary_text_min_pt, report.min_marker_pt, report.min_raster_dpi)
+for finding in report.findings:
+    print(finding.severity, finding.check, finding.message)
+```
+
+The report evaluates the frozen page scaled proportionally to the target width
+without changing it. It exposes `spec`, `source_width_mm`, `source_height_mm`,
+`final_width_mm`, `final_height_mm`, `scale`, text bounds (`min_text_pt`,
+`max_text_pt`,
+`ordinary_text_min_pt`, `ordinary_text_max_pt`, `panel_tag_min_pt`,
+`panel_tag_max_pt`) with counts (`text_run_count`, `panel_tag_count`,
+`math_run_count`), stroke bounds (`min_stroke_pt`, `max_stroke_pt`) and
+`stroke_count`, marker bounds (`min_marker_pt`, `max_marker_pt`) and
+`marker_count`, `min_raster_dpi`, `max_raster_dpi`, `raster_image_count`,
+`deferred_pixel_field_count`, `external_svg_count`, and font counts
+(`font_count`, `embeddable_font_count`, `subsettable_font_count`,
+`non_embeddable_font_count`). Nested transforms and clipping are respected;
+uncertain geometry such as non-uniform transforms, partial clipping, math,
+unclassified paths, pattern tiles, unknown text roles or external SVGs surface
+as advisories or limitations rather than hard verdicts. Findings have
+`severity` (`"warning"`, `"advisory"` or `"limitation"`), `check` (covering
+height, text size, panel tags, math, strokes, markers, raster resolution, font
+embedding, transforms, clipping, path classification, unknown roles and
+external SVGs), optional `measured` and `unit` (mm, pt or dpi), and `message`;
+`has_warnings` and `has_limitations` summarize them. Nature and
+Science apply venue heuristics (Nature: 170 mm height, 5–7 pt ordinary text,
+8 pt bold lowercase tags, 0.25–1 pt strokes; Science: 5 pt minimum text, 10 pt
+bold uppercase tags, 0.5 pt minimum stroke, 6 pt markers and 300 dpi rasters);
+CHI and custom impose no mandatory figure thresholds. `None` measurements and
+zero counts mean no evidence, not passing; findings assist human review and do
+not certify publisher, typographic or font-licence compliance.
 
 To carry that description into a publication, use the same frozen output:
 
