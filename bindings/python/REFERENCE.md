@@ -581,6 +581,33 @@ finite bin. Both take values in the source coordinate. See
 `examples/scientific_units.py` for sound pressure plots and a vacuum
 spectrum converted from W/nm to W/THz.
 
+### Recording a unit on an Arrow field
+
+Use the field key `org.lichtung.plot.unit`. The short value `v1:mm` names a
+standard scientific unit. The full value also carries custom definitions,
+the quantity kind and any logarithmic reference:
+
+```python
+from lichtung_plot.units import Quantity, Unit, UnitRegistry
+
+registry = UnitRegistry.standard().define("gauge_step", Quantity(0.5, "mm"))
+step = registry.parse("gauge_step")
+metadata = {b"org.lichtung.plot.unit": step.to_arrow_metadata().encode("utf-8")}
+assert Unit.from_arrow_metadata(metadata[b"org.lichtung.plot.unit"].decode()) == step
+```
+
+Pass `metadata=metadata` when constructing the PyArrow field. Keep the
+field on a table or record batch and preserve the Arrow schema when writing
+Parquet. Extracting just the array discards its field declaration. The
+[native reader contract](../../specs/09_DATA_ADAPTERS.md) lists the supported
+CF spellings. An unrelated `units` key alone does not declare a unit.
+
+CF temperatures without a known point or difference role have
+`unit.kind == "temperature_unspecified"`. Confirm the role with the data
+provider before assigning `temperature` or `temperature_difference` via
+`unit.with_kind(...)`. For example, 20 °C as a reading is 293.15 K,
+while a difference of 20 °C is a difference of 20 K.
+
 ### Fixed durations and CF time coordinates
 
 ```python

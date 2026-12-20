@@ -66,9 +66,17 @@ impl ArrowMeasurement {
             .transpose()?;
         // CF §2.6.1 allows the Conventions attribute to name other
         // conventions as well. Keep unrelated metadata opaque.
+        let conventions = conventions.unwrap_or_default();
+        let comma_separated = conventions.contains(&b',');
         let mut versions = conventions
-            .unwrap_or_default()
-            .split(|c| c.is_ascii_whitespace() || *c == b',')
+            .split(|c| {
+                if comma_separated {
+                    *c == b','
+                } else {
+                    c.is_ascii_whitespace()
+                }
+            })
+            .map(<[u8]>::trim_ascii)
             .filter(|v| v.starts_with(b"CF-"));
         let Some(version) = versions.next() else {
             return Ok(native.map_or(Self::Plain, Self::Measurement));

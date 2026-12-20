@@ -1496,6 +1496,38 @@ fold from the exact instant in its declared zone, as for Polars. A timestamp
 without a zone retains its local wall-clock fields. Local sources are resolved when used, with explicit format taking
 precedence over suffix selection. The renderer has no network reader.
 
+A selected numeric Arrow field can declare `org.lichtung.plot.unit` as
+UTF-8 `v1:` followed by a standard scientific expression, e.g. `v1:mm`.
+`Unit::to_arrow_metadata` writes the complete JSON declaration after the
+same prefix. `Unit::from_arrow_metadata` validates either form. Use the
+complete declaration for custom definitions, explicit kinds, alternative
+syntaxes and logarithmic references. An unsupported version, conflicting
+declarations or an unsupported Arrow extension on an adopted field fails.
+Plain third-party `units` metadata has no implied grammar. A standalone
+array has no parent field. Parquet must retain the Arrow schema for field
+metadata to survive. Original integer keys stay exact; reject an integer
+magnitude that cannot be represented exactly in a measured binary64 vector.
+
+For schema `Conventions` naming CF-1.10, CF-1.11 or CF-1.12, read the
+field's `units` in a reviewed subset of the CF grammar. Multiple conventions
+follow CF §2.6.1: split on commas if any are present, otherwise on blanks.
+Conflicting CF versions fail. Accepted physical spellings are `m`, `km`,
+`mm`, `cm`, `s`, `ms`, `h`, `kg`, `g`, `Pa`, `hPa`, `K`, `mol`, `1`,
+`Hz`, `W`, `J`, `A`, `V`, `N`, `%`, `rad`, `degree_Celsius`,
+`degrees_Celsius`, `degC`, `m s-1`, `m/s`, `kg m-2`, `kg m-2 s-1` and
+`W m-2`. For `units` with `since`, use the CF time contract above,
+including `calendar` and `time_scale`. Explicit `units_metadata` for time
+must be `leap_seconds: none`. A physical declaration cannot override an
+epoch. The reader does not infer a leap policy from the dates.
+
+Temperature `units_metadata` distinguishes `temperature: on_scale` from
+`temperature: difference`. A missing attribute or `temperature: unknown`
+retains `temperature_unspecified` (CF §3.1.2). Preserve the original scale
+until the producer or caller specifies the role. For example, a Celsius
+column can be declared as `°C` or `Δ°C` before conversion. A Kelvin point
+would reinterpret the stored numbers using another origin and is rejected.
+Neither declaration can change an already known role.
+
 Recipe `date` keys and the date part of `local_timestamp` keys use the
 proleptic Gregorian calendar, including year zero and the full signed 32-bit
 year range. Write year, month and day in that order, with at least four year
