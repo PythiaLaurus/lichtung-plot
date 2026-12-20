@@ -57,29 +57,29 @@ See [output and fonts](#output) for font fallback and failure rules, and
 
 ![Synthetic enzyme responses across substrate concentrations](gallery/first-plot/quick_start.svg)
 
-Start with aligned substrate concentrations, reaction rates and enzyme
-identities. The two curves in this example follow illustrative saturation
-equations with fixed positive multiplicative variation; they are synthetic
-demonstrations, not experimental measurements or fitted kinetics. The complete
-example builds the values in memory without downloading a dataset:
+Each point represents one substrate concentration and the corresponding
+reaction rate. Compare the two colors at the same concentration: both groups
+rise quickly at first, but the wild type reaches higher rates. The example
+generates 72 points per enzyme from a saturation equation with a small,
+reproducible variation. These synthetic data illustrate the trend; the
+example does not fit a kinetic model.
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/01_quick_start.rs:scatter-values}}
 ```
 
-Wrap each numeric series in a named `NumericValues` and pass them to
-`Plot::scatter`. The `hue` channel keeps enzyme identity separate from the
-coordinates. `base_path` joins the working directory with `quick_start`;
-`.svg` appends the SVG suffix and returns the frozen `Output` that later
-publications can reuse:
+Pass the concentrations and rates to `Plot::scatter` as named `NumericValues`.
+The names become axis labels. `hue` assigns a color to each enzyme and adds
+a legend. With `base_path` set to `directory.join("quick_start")`, the
+last line writes `quick_start.svg`:
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/01_quick_start.rs:scatter-publication}}
 ```
 
-The example requests 840 × 560 CSS pixels so its labels stay readable in the
-gallery. That is a choice of this example, not a renderer default. The reusable
-theme is ordinary public configuration:
+The figure is 840 × 560 CSS pixels. Use `.size(...)` to change those
+dimensions. To reuse its colors and text sizes in a series of plots, give
+each plot the same theme:
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/support/gallery.rs:gallery-theme}}
@@ -96,13 +96,12 @@ cargo run --locked --offline -p lichtung-plot --example 01_quick_start
 Examples run without arguments and write their outputs to the working
 directory. Append `-- <directory>` to redirect output; the optional directory
 is created when missing, and relative paths are resolved from the working
-directory. This example writes `quick_start.svg` and prints its frozen
-dimensions.
+directory. This example writes `quick_start.svg` and prints its dimensions.
 
-`.svg` publishes outlined text. The render operation returns an opaque
-`Output` that can publish other formats, sizes or regions without rendering
-again. See [data and tables](#data) for the data types accepted by plot
-constructors and [output](#output) for publication options.
+SVG uses text outlines by default. The `Output` returned by `.svg(...)`
+keeps the layout, so you can also export a PDF, a PNG at a different resolution
+or just part of the figure. See [data and tables](#data) for input types and
+[output](#output) for export options.
 
 [Complete source](examples/lichtung-plot/01_quick_start.rs) ·
 [Shared output helper](examples/lichtung-plot/support/output.rs) ·

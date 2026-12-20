@@ -93,6 +93,9 @@ the results in another directory.
   rebuild it with fresh observations in memory or from CSV, TSV, JSON, NPY, NPZ
   or Parquet files. The [command-line tool](https://crates.io/crates/lichtung-plot-cli)
   runs the same recipe.
+- **Print size:** the [reading sizes example](https://github.com/PythiaLaurus/lichtung-plot/blob/main/crates/lichtung-plot/examples/reading_sizes.rs)
+  compares a fresh single-column layout with a reduced double-column figure.
+  Use `Output::publication_report` to check lettering and strokes at the target width.
 - **Labels and fonts:** install fonts that cover your text on the rendering
   machine. The renderer never downloads fonts or data. Default SVG outlines text;
   `svg_preserve_text` keeps selectable labels when readers have the fonts.

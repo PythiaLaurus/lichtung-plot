@@ -84,6 +84,10 @@ outlined = base.copy_with(marks=base.marks.copy_with(fills=fills))
 bar(category=["A", "B"], estimate=[3.0, 5.0]).theme(outlined).svg("bars.svg")
 ```
 
+Titles and subtitles center on the plotting area of a single plot or panel,
+even with a legend to one side. Long headings shift to stay within the
+available width. An overall Canvas title centers on the full content area.
+
 Each text role has its own font list, size, weight, line spacing and color.
 For example, `typography.annotations.panel_tag` controls bold panel letters
 independently of `panel_text` for corner notes. Choose the lettering explicitly
@@ -97,7 +101,10 @@ figure uses that text. For a gap of half a local font size, use
 `annotations.label_leader` sets the default line connecting a displaced
 label to its point. You can override the line for one label. Legends have
 no frame by default. Heatmap cells, including merged rows for missing values,
-also omit their usual outlines. To add a frame and thin cell borders:
+also omit their usual outlines. `highlight_cells` draws the border inside each
+selected cell so that adjacent colors stay intact. A thick border can cover a
+very narrow cell. Enlarge the figure or reduce the line width in that case.
+To add a frame and thin cell borders:
 
 ```rust
 use lichtung_plot::{

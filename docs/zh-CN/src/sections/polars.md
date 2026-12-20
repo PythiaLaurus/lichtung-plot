@@ -12,6 +12,11 @@
 使用 `polars-core` 0.55.2；版本匹配的 `polars` 主包与之共享类型。核心渲染器不
 依赖 Polars。
 
+准备印刷版时，可用 `Theme::nature().for_reading(theme::ReadingContext::Paper)?`
+设置字号和线宽，用 `size_with_unit` 指定图幅。`render()?` 返回的 `Output` 支持
+`publication_report(output::PublicationSpec::nature(1)?)?`，可按 89 mm 单栏宽度
+[检查成品](#output)。
+
 ### 绘制可空观测数据
 
 这个合成示例把两段响应数据拼成一个 12 行的数据框：其中 Baseline 和 Stimulated

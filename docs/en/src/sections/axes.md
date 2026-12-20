@@ -234,7 +234,9 @@ Python. Rust also accepts
 `ScaleBarOptions` from `lichtung_plot::elements`. Both Rust adapters follow
 the same rules. On a log axis the segment measures the interval at its own
 corner; choose another corner or a shorter distance if it crosses a break or
-does not fit. A scale bar appears only when requested.
+does not fit. A bar starts a little way inside the selected corner, which can
+be far from the zero tick. A long label may shift inward to clear the frame;
+the segment still measures the requested distance.
 
 #### Reading a sound pressure level
 
@@ -301,17 +303,23 @@ periods.save_with("frequency-qq.svg", "svg")
 
 #### Tick positions and formatting choices
 
-Exact `x_ticks`/`y_ticks` are indivisible and authoritative in either setter
-order, including empty labels that keep ticks without text. Ordinary unanchored
-automatic continuous axes leave space around the data before choosing ticks.
-Their default locator keeps tick centers clear of visible perpendicular frame
-sides by one tick length plus the two half stroke widths, using projected
-geometry. Tick labels and grid lines share the same eligible positions and the
-display domain stays unchanged. A real bar baseline, explicit
-`x_limits`/`y_limits` and explicitly selected tick sources keep their
-semantics, including legal endpoint ticks. Adjacent representable domain
-endpoints with no interior value keep their endpoint fallback. Generated caps
-never truncate exact ticks.
+Use `x_limits` and `y_limits` to set the view. On continuous numeric axes,
+automatic ticks leave a gap at each visible frame corner, even when you set
+the limits, a target count or a maximum count. The gap between the tick and
+the perpendicular frame edge is at least one tick length. Grid lines follow
+the ticks. Neither setting changes the limits.
+
+To include a particular endpoint, specify `x_ticks` or `y_ticks`. An empty
+label keeps the mark without printing text. These lists take precedence
+regardless of call order. Fixed intervals, exact counts, position callbacks,
+calendar ticks and a bar's zero baseline keep their own endpoint rules.
+If two limits are adjacent floating-point values, there is no intermediate
+position; the endpoints remain available.
+
+With automatic number formatting, a regular decimal grid uses the precision
+needed for the entire set. For example, a step of 0.25 gives `1`, `1.25`,
+`1.5`, `1.75`, `2`. Use `NumericFormat` to choose your own rounding,
+precision or locale.
 
 Actual categorical axes reject numeric instructions; Matrix and special Heatmap
 axes do not acquire a global numeric X/Y setter. Matrix accepts

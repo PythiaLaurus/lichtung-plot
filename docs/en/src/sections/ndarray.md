@@ -13,6 +13,11 @@ bindings. The adapter re-exports the native `Plot`, `Canvas`, policies,
 `kind`, `stats`, `Error` and `Result`; the core renderer does not depend on
 ndarray.
 
+For print, set `Theme::nature().for_reading(theme::ReadingContext::Paper)?`
+and choose dimensions with `size_with_unit`. On the `Output` returned by
+`render()?`, call `publication_report(output::PublicationSpec::nature(1)?)?`
+to [check the figure](#output) at a single-column width of 89 mm.
+
 ### Plot a strided matrix with missing values
 
 This synthetic assay stores a quality-control column after each response column.

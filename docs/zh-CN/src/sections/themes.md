@@ -60,6 +60,9 @@ Rust 从 `lichtung_plot::theme` 导入 `ReadingContext`，
 要让一批新图使用同一套默认主题，Rust 用 `paper.with_context(|| ...)`，
 Python 用 `with Theme.context(paper): ...`。已有图及其副本保留原来的设置。
 
+单图和子图的标题、副标题默认相对坐标框居中。侧边有图例时，标题仍对准数据区域。
+长标题会在可用范围内调整位置，整张 Canvas 的总标题则相对整体内容居中。
+
 局部修改时，Rust 用 `customize()` 与 `build()`，Python 用 `copy_with`。
 例如，普通柱、分组柱、堆叠柱及其图例色块默认省略描边。下面为柱体加一道深色边，
 误差棒、直方图和瀑布图的样式保持不变：
@@ -87,7 +90,9 @@ bar(category=["A", "B"], estimate=[3.0, 5.0]).theme(outlined).svg("bars.svg")
 `annotations.text_frame` 控制文字背景框的内距、填充与描边。
 `annotations.label_leader` 设置避让标签后连接标签与数据点的默认引线，
 也可以单独为某个标签指定线条。图例默认无外框，热图单元格和合并的缺失行
-默认无描边。下面给图例加框，并用细线分隔热图单元格：
+默认无描边。用 `highlight_cells` 选中的格子沿内侧画框，保持邻格的颜色和边界。
+格子很窄时，框线可能盖住整个格子，可放大图幅或减小线宽。
+下面给图例加框，并用细线分隔热图单元格：
 
 ```rust
 use lichtung_plot::{

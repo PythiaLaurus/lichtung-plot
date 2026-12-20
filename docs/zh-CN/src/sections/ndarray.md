@@ -11,6 +11,11 @@
 `from_data(view, ...)`。适配器原样重导出原生 `Plot`、`Canvas`、策略、
 `kind`、`stats`、`Error` 与 `Result`；核心渲染器不依赖 ndarray。
 
+准备印刷版时，可用 `Theme::nature().for_reading(theme::ReadingContext::Paper)?`
+设置字号和线宽，用 `size_with_unit` 指定图幅。`render()?` 返回的 `Output` 支持
+`publication_report(output::PublicationSpec::nature(1)?)?`，可按 89 mm 单栏宽度
+[检查成品](#output)。
+
 ### 绘制带缺失值的非连续矩阵
 
 这个合成实验在每列响应之后插入一列质量控制值。非连续视图只选择响应列，不需要先复制

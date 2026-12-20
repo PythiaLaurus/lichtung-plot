@@ -48,30 +48,32 @@ sans-serif。字体回退与失败规则见[输出与字体](#output)，配方�
 
 ![不同底物浓度下的合成酶反应数据](gallery/first-plot/quick_start.svg)
 
-先准备逐行对齐的底物浓度、反应速率和酶身份。示例中的两条曲线由示意饱和方程与
-固定的正乘性扰动生成，仅作合成演示，不是实验测量或拟合动力学。完整示例在内存里
-构造这些数值，不下载数据集：
+每个点表示某一底物浓度下的反应速率。沿横轴比较两种颜色的点：低浓度时，两组的
+速率都随浓度迅速上升；浓度升高后，野生型酶的反应速率更高。示例用饱和方程为
+每种酶生成 72 个点，并加入少量可复现的波动。这些合成数据用来展示变化趋势，
+示例没有拟合动力学模型。
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/01_quick_start.rs:scatter-values}}
 ```
 
-把两个数值系列包装成具名 `NumericValues`，传给 `Plot::scatter`。`hue` 通道单独
-保留酶身份，不参与坐标。`base_path` 将当前工作目录与 `quick_start` 组合；
-`.svg` 补上 SVG 后缀，返回冻结的 `Output`，后续发布可以复用它：
+把底物浓度和反应速率分别写成带名称的 `NumericValues`，传给 `Plot::scatter`。
+这两个名称会显示在横轴和纵轴上。`hue` 为每种酶分配一种颜色，并生成图例。
+示例把 `base_path` 设为 `directory.join("quick_start")`，最后一行写出
+`quick_start.svg`：
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/01_quick_start.rs:scatter-publication}}
 ```
 
-示例请求 840 × 560 CSS 像素，使标签在图库中仍可读。这是示例自己的选择，不是绘图器
-默认值。可复用主题通过普通公开接口配置：
+这张图的尺寸是 840 × 560 CSS 像素，可以用 `.size(...)` 调整。若要让一组图沿用
+相同的配色和字号，可以给每张图设置同一个主题：
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/support/gallery.rs:gallery-theme}}
 ```
 
-首次运行时先缓存工作区依赖，再从仓库根运行完整源码：
+首次运行时先下载项目依赖，再从仓库根运行完整源码：
 
 ```sh
 cargo fetch --locked
@@ -80,11 +82,11 @@ cargo run --locked --offline -p lichtung-plot --example 01_quick_start
 
 示例无须参数，默认把产物写入当前工作目录。追加 `-- <directory>` 可重定向输出；
 该可选目录不存在时会自动创建，相对路径以当前工作目录为基准。本例写出
-`quick_start.svg` 并报告冻结后的尺寸。
+`quick_start.svg` 并打印图片尺寸。
 
-`.svg` 发布轮廓文字。渲染操作返回不透明的 `Output`，后续可在不重新渲染的情况下
-发布其他格式、尺寸或区域。图构造函数接受的数据类型见[数据与表格](#data)，
-发布选项见[输出](#output)。
+默认 SVG 将文字保存为轮廓。`.svg(...)` 返回的 `Output` 记录了这张图的布局，
+还可以用它导出 PDF、不同分辨率的 PNG 或局部图。输入类型见[数据与表格](#data)，
+导出选项见[输出](#output)。
 
 [完整源码](examples/lichtung-plot/01_quick_start.rs) ·
 [共享输出辅助代码](examples/lichtung-plot/support/output.rs) ·

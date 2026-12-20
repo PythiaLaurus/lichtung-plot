@@ -110,6 +110,11 @@ pressure references.
 
 ## Explore more examples
 
+Compare the same measurements in a journal column, on a slide and on a poster
+with [reading_sizes.py](https://github.com/PythiaLaurus/lichtung-plot/blob/main/bindings/python/examples/reading_sizes.py).
+It writes SVG and PDF files and shows how to check the smallest lettering
+at the intended print width with `output.publication_report(spec)`.
+
 Run any complete example with the interpreter where you installed the package,
 for example:
 

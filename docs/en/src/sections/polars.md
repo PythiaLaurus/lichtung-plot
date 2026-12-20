@@ -13,6 +13,11 @@ an exact-family `PlotAdapter` and re-export the native renderer items. The
 adapter uses `polars-core` 0.55.2; a matching `polars` facade shares the same
 types. The core renderer does not depend on Polars.
 
+For print, set `Theme::nature().for_reading(theme::ReadingContext::Paper)?`
+and choose dimensions with `size_with_unit`. On the `Output` returned by
+`render()?`, call `publication_report(output::PublicationSpec::nature(1)?)?`
+to [check the figure](#output) at a single-column width of 89 mm.
+
 ### Plot nullable observations
 
 This synthetic example appends two response chunks into a 12-row frame: six
