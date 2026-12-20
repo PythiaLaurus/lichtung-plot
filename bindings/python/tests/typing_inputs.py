@@ -24,6 +24,7 @@ from lichtung_plot.layout import Insets, Length, PanelPath, TrackSize
 from lichtung_plot.plots import Bar, Beeswarm, Cell, CellSide, CellStyle, Heatmap, LinePath, Matrix, Scatter, Table, TableField
 from lichtung_plot.style import Paint, Stroke
 from lichtung_plot.theme import TextTheme
+from lichtung_plot.units import Quantity, Unit
 from lichtung_plot.data import DateValues, Duration, RawKey, Timestamp, TimeValues, Wide
 from lichtung_plot.recipe import BindingRequirement
 from lichtung_plot.scales import Alpha, AlphaValues, ColorChannel, ComponentColorScale
@@ -81,6 +82,10 @@ def table_contract() -> None:
     assert_type(t.row_track(0, TrackSize.weight(1)), Table)
     assert_type(t.get_row_track(0), TrackSize | None)
     assert_type(t.align_columns("curve", axis="x", positions=[0.0, 2.0]), Table)
+    assert_type(t.column_position_reference("s"), Table)
+    assert_type(t.column_position_reference(Unit("s")), Table)
+    assert_type(t.get_column_position_references(), tuple[Unit, ...] | None)
+    assert_type(t.align_columns("curve", positions=[Quantity(0, "s"), Quantity(10, "ms")]), Table)
     assert_type(t.column_position_unit("s"), Table)
     assert_type(t.get_column_position_unit(), str | None)
     alignment = t.get_column_alignment()

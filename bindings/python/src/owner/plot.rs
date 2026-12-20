@@ -5764,7 +5764,7 @@ owner_api! {
             let entries = input::entries(positions, "table column positions")?;
             let positions = entries
                 .iter()
-                .map(|value| values::data::capture_axis_value(value))
+                .map(values::data::capture_axis_bound)
                 .collect::<PyResult<Vec<_>>>()?;
             match native {
                 NativePlot::Table(mut config) => {
@@ -5820,6 +5820,39 @@ owner_api! {
             ],
         )?;
         Ok(Some(result.into_any().unbind()))
+    }
+
+    fn column_position_reference(slf: &Bound<'_, Self>, unit: &Bound<'_, PyAny>) -> PyResult<()> {
+        let unit = extract_unit(unit)?;
+        Self::update(slf, move |native| match native {
+            NativePlot::Table(mut config) => {
+                config.native = config
+                    .native
+                    .column_position_reference(unit)
+                    .map_err(crate::native_error)?;
+                Ok(NativePlot::Table(config))
+            }
+            _ => Err(PyTypeError::new_err(
+                "this exact plot family does not support table operations",
+            )),
+        })
+    }
+
+    fn get_column_position_references<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        match native.as_ref() {
+            NativePlot::Table(config) => config
+                .native
+                .get_column_position_references()
+                .map(|units| PyTuple::new(py, units.iter().map(PyUnit::from)))
+                .transpose(),
+            _ => Err(PyTypeError::new_err(
+                "this exact plot family does not support table operations",
+            )),
+        }
     }
 
     fn column_position_unit(slf: &Bound<'_, Self>, unit: &str) -> PyResult<()> {

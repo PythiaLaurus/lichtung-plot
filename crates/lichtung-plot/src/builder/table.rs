@@ -2,7 +2,7 @@
 
 use super::Plot;
 use crate::{
-    coordinates::{AxisRef, AxisValue},
+    coordinates::{AxisBound, AxisRef, AxisValue},
     data::{RawKey, SourceRows},
     input::PlotInput,
     kind::Table,
@@ -11,6 +11,7 @@ use crate::{
         table::{Cells, ColumnAlignment, TableData},
         Cell, CellStyle, CellValue, TableColumn, TableField,
     },
+    units::{IntoUnit, Unit},
     Error, Result,
 };
 use std::sync::Arc;
@@ -89,6 +90,7 @@ impl ColumnAlignment {
         axis: AxisRef,
         positions: Vec<AxisValue>,
         unit: Option<String>,
+        references: Option<Vec<Unit>>,
     ) -> Result<Self> {
         if axis != AxisRef::X {
             return Err(Error::Data(format!("table column alignment requires the primary horizontal scientific axis X, got {axis:?}").into()));
@@ -98,6 +100,14 @@ impl ColumnAlignment {
                 "table alignment requires at least one position".into(),
             ));
         }
+        if references.as_ref().is_some_and(|units| {
+            units.len() != positions.len() || positions[0].as_numeric().is_none()
+        }) {
+            return Err(Error::Data(
+                "table alignment needs one physical reference for every numeric position".into(),
+            ));
+        }
+        let mut previous = None;
         for (i, position) in positions.iter().enumerate() {
             if position.value_type() != positions[0].value_type()
                 || position.as_numeric().is_some_and(|n| !n.is_finite())
@@ -110,23 +120,36 @@ impl ColumnAlignment {
                     .into(),
                 ));
             }
-            if i > 0 {
-                let prior = &positions[i - 1];
-                let increasing = match position.as_numeric() {
-                    Some(n) => prior.as_numeric().is_some_and(|v| v < n),
-                    None => prior.exact_temporal() < position.exact_temporal(),
+            let increasing = if let Some(n) = position.as_numeric() {
+                // Compare in a common reference without altering the authored magnitudes.
+                let comparable = if let Some(units) = &references {
+                    let first = &units[0];
+                    if units[i].same_representation(first) {
+                        n
+                    } else {
+                        units[i]
+                            .converter_to(first)
+                            .and_then(|c| c.convert(n))
+                            .map_err(|e| e.with_prefix(&format!("table column {i} position")))?
+                    }
+                } else {
+                    n
                 };
-                if !increasing {
-                    return Err(Error::Data(
-                        format!("table positions must be strictly increasing at column {i}").into(),
-                    ));
-                }
+                previous.replace(comparable).is_none_or(|v| v < comparable)
+            } else {
+                i == 0 || positions[i - 1].exact_temporal() < position.exact_temporal()
+            };
+            if !increasing {
+                return Err(Error::Data(
+                    format!("table positions must be strictly increasing at column {i}").into(),
+                ));
             }
         }
         let mut alignment = Self {
             panel,
             axis,
             positions,
+            references,
             unit: None,
         };
         if let Some(unit) = unit {
@@ -188,16 +211,27 @@ impl Plot<Table> {
     /// Anchor body columns to strictly increasing positions on the primary
     /// horizontal axis of a plot in the same Canvas grid column(s), or use
     /// `PanelPath::root()` for the host of a top or bottom Plot component.
-    /// Use exact date, timestamp or duration values on temporal axes.
+    /// Use exact date, timestamp or duration values on temporal axes. Supply
+    /// a `Quantity` for every physical position, or declare a common reference
+    /// with [`Self::column_position_reference`] after supplying bare numbers.
+    /// Bare numbers alone use the supplier's numeric coordinates.
     pub fn align_columns(
         mut self,
         panel: impl Into<PanelPath>,
         axis: AxisRef,
-        positions: impl IntoIterator<Item = impl Into<AxisValue>>,
+        positions: impl IntoIterator<Item = impl Into<AxisBound>>,
     ) -> Result<Self> {
+        let mut references = Vec::new();
         let positions =
-            crate::data::source::collect_source(positions.into_iter().map(|p| Ok(p.into())))?;
-        let alignment = ColumnAlignment::new(panel.into(), axis, positions, None)?;
+            crate::data::source::collect_source(positions.into_iter().map(|position| {
+                let AxisBound(value, unit) = position.into();
+                if let Some(unit) = unit {
+                    references.push(unit);
+                }
+                Ok(value)
+            }))?;
+        let references = (!references.is_empty()).then_some(references);
+        let alignment = ColumnAlignment::new(panel.into(), axis, positions, None, references)?;
         self.table_mut().align_columns(alignment)?;
         Ok(self)
     }
@@ -210,7 +244,39 @@ impl Plot<Table> {
             .map(|a| (&a.panel, &a.axis, a.positions.as_slice()))
     }
 
-    /// Declare the literal unit of numeric alignment positions (not cell values).
+    /// Interpret all bare numeric column positions in this physical unit.
+    /// The table keeps these measurements when a supplier changes target.
+    /// Existing quantities cannot be relabelled; use `align_columns` to replace them.
+    pub fn column_position_reference(mut self, unit: impl IntoUnit) -> Result<Self> {
+        let unit = unit.into_unit()?;
+        let alignment = self.table_mut().alignment.as_mut().ok_or_else(|| {
+            Error::Data("column_position_reference requires align_columns".into())
+        })?;
+        if alignment.positions[0].as_numeric().is_none() {
+            return Err(Error::Data(
+                "a physical reference requires numeric table positions".into(),
+            ));
+        }
+        if let Some(units) = &alignment.references {
+            if units.iter().any(|u| !u.same_representation(&unit)) {
+                return Err(Error::Data(
+                    "cannot relabel physical table positions; replace them with align_columns"
+                        .into(),
+                ));
+            }
+        } else {
+            Arc::make_mut(alignment).references = Some(vec![unit; alignment.positions.len()]);
+        }
+        Ok(self)
+    }
+
+    /// Original physical units, one per body column in authored order.
+    /// Bare positions and temporal coordinates have no physical references.
+    pub fn get_column_position_references(&self) -> Option<&[Unit]> {
+        self.table_data().alignment.as_ref()?.references.as_deref()
+    }
+
+    /// Declare a literal tick-unit constraint. This string never converts positions.
     pub fn column_position_unit(mut self, unit: impl Into<String>) -> Result<Self> {
         let alignment = self
             .table_mut()

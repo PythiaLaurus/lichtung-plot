@@ -3584,14 +3584,20 @@ class Table(Plot):
 
     def get_column_style(self, column: SupportsIndex) -> _native.CellStyle | None:
         return self._owner.get_column_style(column)
+
     def align_columns(
         self,
         path: PanelPath | str | tuple[int, int],
         *,
         axis: AxisRef | Literal["x"] = "x",
-        positions: Sequence[AxisValueInput],
+        positions: Sequence[AxisValueInput | Quantity],
     ) -> Table:
-        """Anchor body columns to the primary horizontal scientific axis."""
+        """Anchor columns to a panel's primary X axis.
+
+        Use a Quantity for every physical position, or supply bare numbers
+        and set column_position_reference. Without a physical reference,
+        numbers use the panel's current coordinates.
+        """
         self._owner.align_columns(path, axis, positions)
         return self
 
@@ -3600,6 +3606,15 @@ class Table(Plot):
     ) -> tuple[PanelPath, AxisRef, tuple[AxisValueInput, ...]] | None:
         """Return the authored panel path, axis and exact column positions."""
         return self._owner.get_column_alignment()
+
+    def column_position_reference(self, unit: Unit | str) -> Table:
+        """Interpret bare numeric positions in this unit across target changes."""
+        self._owner.column_position_reference(unit)
+        return self
+
+    def get_column_position_references(self) -> tuple[Unit, ...] | None:
+        """Return each original physical unit in body column order, if declared."""
+        return self._owner.get_column_position_references()
 
     def column_position_unit(self, unit: str) -> Table:
         """Declare the literal unit of numeric column alignment positions."""

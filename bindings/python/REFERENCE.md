@@ -435,6 +435,25 @@ measured quantity. The spectral relation applies only to the display.
 For a group of columns, `observed_column_units` pairs each original
 selector with its measurement unit.
 
+### Align table columns to a physical X axis
+
+```python
+from lichtung_plot import line, table
+from lichtung_plot.layout import PanelPath
+
+clock = line(x=[0, 10000], y=[0, 1]).x_unit("ms").x_limits(0, 10000)
+labels = table(rows=[["start", "sample", "end"]])
+labels.align_columns(PanelPath.root(), positions=[0, 2, 10]).column_position_reference("s")
+clock.component(labels, side="bottom")
+clock.x_target_unit("s")  # "sample" stays at 2 s, previously 2000 ms
+```
+
+For different units in the same table, pass a `Quantity` for each position.
+`get_column_alignment()` returns the original magnitudes and
+`get_column_position_references()` returns the units in column order.
+Bare numbers without a reference use the panel's current coordinates.
+`column_position_unit()` only checks the literal unit on major tick labels.
+
 ### Numeric and temporal rulers
 
 Pass `values=` for automatic limits, `window=` for an
