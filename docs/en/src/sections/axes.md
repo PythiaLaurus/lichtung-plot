@@ -128,6 +128,34 @@ fn main() -> lichtung_plot::Result<()> {
 }
 ```
 
+#### Choosing when to convert observations
+
+The mean of **0 and 20 dBm** is 10 dBm. Display that mean in milliwatts
+and the bar ends at **10 mW**. To find the arithmetic mean power, convert
+the observations first: 1 and 100 mW average **50.5 mW**. A bar also needs
+a valid baseline. The baseline 0 dBm maps to 1 mW; 0 mW has no finite
+value in dBm.
+
+A Q–Q plot can show periods as frequencies. Hiding the reference line
+lets the points follow the reciprocal relation. To fit a straight line
+in frequency coordinates, convert the samples before making the plot.
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.stats import SummaryField
+from lichtung_plot.units import Equivalency
+
+levels = lp.bar(category=["A", "A"], samples=[0., 20.]).y_unit("dBm")
+levels.y_target_unit("mW")
+assert levels.stat_result().values(SummaryField.ESTIMATE)[0] == 10.
+
+periods = lp.qq(value=[1., 4., 2., 4.]).y_unit("s")
+periods.reference_line("hidden")
+periods.y_target_unit("Hz", equivalency=Equivalency.period_frequency())
+assert list(periods.stat_result().observed) == [0.25, 0.25, 0.5, 1.]
+periods.save_with("frequency-qq.svg", "svg")
+```
+
 <a id="axis-reference"></a>
 ### Position and formatting choices
 

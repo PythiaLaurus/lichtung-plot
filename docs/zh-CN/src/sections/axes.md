@@ -116,6 +116,32 @@ fn main() -> lichtung_plot::Result<()> {
 }
 ```
 
+#### 什么时候转换观测值
+
+**0 和 20 dBm** 的平均电平为 10 dBm。把这个均值显示为毫瓦，柱端是 **10 mW**。
+如果要算平均功率，先将两项观测换成 1 和 100 mW，再求算术平均，结果是 **50.5 mW**。
+柱形图的基线也必须能换算：0 dBm 对应 1 mW，0 mW 则没有有限的 dBm 值。
+
+在 Q–Q 图里，可以把周期换成频率显示。两者互为倒数，原来的参考直线一般会变成曲线。
+下例隐藏参考线，按频率从小到大排列观测点。若需要在频率空间拟合直线，
+请先换算样本再作图。
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.stats import SummaryField
+from lichtung_plot.units import Equivalency
+
+levels = lp.bar(category=["A", "A"], samples=[0., 20.]).y_unit("dBm")
+levels.y_target_unit("mW")
+assert levels.stat_result().values(SummaryField.ESTIMATE)[0] == 10.
+
+periods = lp.qq(value=[1., 4., 2., 4.]).y_unit("s")
+periods.reference_line("hidden")
+periods.y_target_unit("Hz", equivalency=Equivalency.period_frequency())
+assert list(periods.stat_result().observed) == [0.25, 0.25, 0.5, 1.]
+periods.save_with("frequency-qq.svg", "svg")
+```
+
 <a id="axis-reference"></a>
 ### 位置与格式选项
 
