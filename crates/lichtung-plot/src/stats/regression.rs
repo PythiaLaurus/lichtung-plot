@@ -1,6 +1,17 @@
 //! Stable display-only simple OLS and mean-response interval geometry.
 
-use crate::Error;
+use crate::{
+    numeric::binary::{signed_ratio, units},
+    Error,
+};
+use num_bigint::{BigInt, BigUint};
+
+use moments::Moments;
+
+mod moments;
+mod observations;
+#[cfg(test)]
+mod precision_tests;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct MeanResponseInterval {
@@ -12,13 +23,8 @@ pub(crate) struct MeanResponseInterval {
 #[derive(Debug, Clone)]
 pub(crate) struct OlsFit {
     n: usize,
-    x_scale: f64,
-    y_scale: f64,
-    x_mean_scaled: f64,
-    y_mean_scaled: f64,
-    slope_scaled: f64,
-    sxx_scaled: f64,
-    residual_sum_squares_scaled: f64,
+    moments: Moments,
+    determinant: BigUint,
     intercept: f64,
     slope: f64,
     r_squared: Option<f64>,
@@ -37,15 +43,30 @@ thread_local! {
     static OLS_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+fn check_row(index: usize) -> crate::Result<()> {
+    if index.is_multiple_of(1024) {
+        crate::operation::checkpoint()?;
+    }
+    crate::operation::check()
+}
+
+fn coefficient(numerator: &BigInt, denominator: BigUint) -> crate::Result<f64> {
+    let value = signed_ratio(numerator.clone(), denominator).map_err(|_| {
+        Error::Data("ols: fitted coefficients are not numerically representable".into())
+    })?;
+    if value == 0. && numerator != &BigInt::ZERO {
+        return Err(Error::Data(
+            "ols: nonzero fitted coefficient underflows binary64".into(),
+        ));
+    }
+    Ok(value)
+}
+
 impl OlsFit {
     pub(crate) fn new(x: &[f64], y: &[f64]) -> Result<Self, Error> {
         Self::with_observations(x, y, false)
     }
 
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "an in-memory sample cannot approach the first usize not exactly representable as f64"
-    )]
     pub(crate) fn with_observations(x: &[f64], y: &[f64], capture: bool) -> Result<Self, Error> {
         #[cfg(test)]
         OLS_CALLS.with(|count| count.set(count.get() + 1));
@@ -54,103 +75,79 @@ impl OlsFit {
                 format!("ols: x.len() ({}) != y.len() ({})", x.len(), y.len()).into(),
             ));
         }
-        if x.len() < 2 {
-            return Err(Error::Data(
-                format!("ols: need at least 2 points, got {}", x.len()).into(),
-            ));
-        }
-        if x.iter().chain(y).any(|value| !value.is_finite()) {
-            return Err(Error::Data(
-                "ols: x and y must contain only finite values".into(),
-            ));
-        }
-
-        let x_scale = nonzero_scale(x);
-        let y_scale = nonzero_scale(y);
         let n = x.len();
-        let n_f = n as f64;
-        let x_mean_scaled = compensated_sum(x.iter().map(|value| value / x_scale))? / n_f;
-        let y_mean_scaled = compensated_sum(y.iter().map(|value| value / y_scale))? / n_f;
-        let mut predictor_variation = CompensatedSum::default();
-        let mut cross_product = CompensatedSum::default();
-        let mut response_variation = CompensatedSum::default();
-        let mut constant_response = true;
-        for (index, (&x_value, &y_value)) in x.iter().zip(y).enumerate() {
-            if index.is_multiple_of(1024) {
-                crate::operation::checkpoint()?;
-            }
-            crate::operation::check()?;
-            let dx = x_value / x_scale - x_mean_scaled;
-            // Decide constancy on the finite observations themselves. Squaring
-            // unscaled deviations can underflow even for distinct responses.
-            constant_response &= y_value.partial_cmp(&y[0]) == Some(std::cmp::Ordering::Equal);
-            let dy = y_value / y_scale - y_mean_scaled;
-            predictor_variation.add(dx * dx)?;
-            cross_product.add(dx * dy)?;
-            response_variation.add(dy * dy)?;
-        }
-        let denominator = predictor_variation.finish()?;
-        if denominator == 0.0 {
+        if n < 2 {
             return Err(Error::Data(
-                "ols: x has zero variance; slope is undefined".into(),
+                format!("ols: need at least 2 points, got {n}").into(),
             ));
         }
-        let covariance_numerator = cross_product.finish()?;
-        let total_variation = response_variation.finish()?;
-        let slope_scaled = covariance_numerator / denominator;
-        let normalized_intercept = y_mean_scaled - slope_scaled * x_mean_scaled;
-        let intercept = normalized_intercept * y_scale;
-        let slope = (slope_scaled * y_scale) / x_scale;
-        if !intercept.is_finite() || !slope.is_finite() {
-            return Err(Error::Data(
-                "ols: fitted coefficients are not numerically representable".into(),
-            ));
-        }
-        let r_squared = (!constant_response).then(|| {
-            // Normalize before forming the sums of squares. At least one
-            // response has magnitude one, so distinct values have positive
-            // variation even when their unscaled squares round to zero.
-            let correlation = (covariance_numerator / denominator.sqrt()) / total_variation.sqrt();
-            correlation.mul_add(correlation, 0.0).clamp(0.0, 1.0)
-        });
 
-        let mut residual_sum_squares_scaled = CompensatedSum::default();
-        let mut observations = capture.then(Vec::new);
-        if let Some(values) = &mut observations {
-            crate::data::source::reserve_source(values, n)?;
-        }
-        for (index, (&x_value, &y_value)) in x.iter().zip(y).enumerate() {
-            if index.is_multiple_of(1024) {
-                crate::operation::checkpoint()?;
-            }
-            crate::operation::check()?;
-            let estimate_scaled =
-                y_mean_scaled + slope_scaled * (x_value / x_scale - x_mean_scaled);
-            let residual_scaled = y_value / y_scale - estimate_scaled;
-            residual_sum_squares_scaled.add(residual_scaled * residual_scaled)?;
-            if let Some(values) = &mut observations {
-                values.push(OlsObservation {
-                    fitted: estimate_scaled * y_scale,
-                    residual: residual_scaled * y_scale,
-                    leverage: 1.0 / n_f + (x_value / x_scale - x_mean_scaled).powi(2) / denominator,
-                });
-            }
-        }
-
-        Ok(Self {
+        let moments = Moments::collect(x, y)?;
+        let intercept = coefficient(
+            &moments.intercept_numerator,
+            moments.xx.magnitude() << 1074_usize,
+        )?;
+        let slope = coefficient(&moments.xy, moments.xx.magnitude().clone())?;
+        let product = &moments.xx * &moments.yy;
+        let square = &moments.xy * &moments.xy;
+        // The exact centered sum is zero iff all original responses are equal.
+        let r_squared = if moments.yy == BigInt::ZERO {
+            None
+        } else {
+            Some(signed_ratio(square.clone(), product.magnitude().clone())?)
+        };
+        let determinant = (product - square).into_parts().1;
+        let mut fit = Self {
             n,
-            x_scale,
-            y_scale,
-            x_mean_scaled,
-            y_mean_scaled,
-            slope_scaled,
-            sxx_scaled: denominator,
-            residual_sum_squares_scaled: residual_sum_squares_scaled.finish()?,
+            moments,
+            determinant,
             intercept,
             slope,
             r_squared,
-            observations,
-        })
+            observations: None,
+        };
+        if capture {
+            fit.observations = Some(fit.capture(x, y)?);
+        }
+        Ok(fit)
+    }
+
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "sample count used only for leverage"
+    )]
+    fn capture(&self, x: &[f64], y: &[f64]) -> crate::Result<Vec<OlsObservation>> {
+        let mut rows = Vec::new();
+        crate::data::source::reserve_source(&mut rows, self.n)?;
+        let m = &self.moments;
+        // Shift before scaling so the normalized spread stays of order one,
+        // including for adjacent predictors or opposite finite extremes.
+        let (min, max) = m.x_range;
+        let origin = min.midpoint(max);
+        let scale = (max - origin).max(origin - min);
+        let radius = units(scale)?.into_parts().1;
+        let mean = signed_ratio(&m.sum_x - units(origin)? * self.n, &radius * self.n)?;
+        let sxx = signed_ratio(m.xx.clone(), &radius * &radius * self.n)?;
+        let tails = observations::Tails::new(self)?;
+        for (index, (&a, &b)) in x.iter().zip(y).enumerate() {
+            check_row(index)?;
+            let (fitted, residual) = if self.determinant == BigUint::ZERO {
+                (b, 0.)
+            } else if let Some(pair) = tails.evaluate(self, a, b) {
+                pair
+            } else {
+                let predicted = self.numerator(a)?;
+                let difference = units(b)? * &m.xx - &predicted;
+                (self.position(predicted)?, self.position(difference)?)
+            };
+            let dx = (a - origin) / scale - mean;
+            rows.push(OlsObservation {
+                fitted,
+                residual,
+                leverage: 1. / self.n as f64 + dx * dx / sxx,
+            });
+        }
+        Ok(rows)
     }
 
     pub(crate) fn observations(&self) -> Option<&[OlsObservation]> {
@@ -158,34 +155,35 @@ impl OlsFit {
     }
 
     pub(crate) fn residual_sum_squares(&self) -> Option<f64> {
-        let value = (self.residual_sum_squares_scaled.sqrt() * self.y_scale).powi(2);
-        value.is_finite().then_some(value)
+        // RSS = (xx*yy - xy²)/(n*xx), still in squared subnormal units.
+        let denominator = (self.moments.xx.magnitude() * self.n) << 2148_usize;
+        let value = signed_ratio(self.determinant.clone().into(), denominator).ok()?;
+        (value != 0. || self.determinant == BigUint::ZERO).then_some(value)
     }
 
     pub(crate) const fn coefficients(&self) -> (f64, f64, Option<f64>) {
         (self.intercept, self.slope, self.r_squared)
     }
 
-    pub(crate) fn predict(&self, x: f64) -> Result<f64, Error> {
+    fn numerator(&self, x: f64) -> crate::Result<BigInt> {
         if !x.is_finite() {
             return Err(Error::Data(
                 "ols: prediction coordinate must be finite".into(),
             ));
         }
-        let estimate = self.prediction_scaled(x) * self.y_scale;
-        if estimate.is_finite() {
-            Ok(estimate)
-        } else {
-            Err(Error::Data(
-                "ols: fitted value is not numerically representable".into(),
-            ))
-        }
+        Ok(&self.moments.intercept_numerator + &self.moments.xy * units(x)?)
     }
 
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "an in-memory sample cannot approach the first usize not exactly representable as f64"
-    )]
+    fn position(&self, numerator: BigInt) -> crate::Result<f64> {
+        signed_ratio(numerator, self.moments.xx.magnitude() << 1074_usize).map_err(|_| {
+            Error::Data("ols: fitted value or residual is not numerically representable".into())
+        })
+    }
+
+    pub(crate) fn predict(&self, x: f64) -> Result<f64, Error> {
+        self.position(self.numerator(x)?)
+    }
+
     pub(crate) fn pointwise_mean_response_95(&self, x: f64) -> Result<MeanResponseInterval, Error> {
         if self.n < 3 {
             return Err(Error::Data(format!(
@@ -193,42 +191,52 @@ impl OlsFit {
                 self.n
             ).into()));
         }
-        if !x.is_finite() {
-            return Err(Error::Data(
-                "regression: band coordinate must be finite".into(),
-            ));
+        let center = self.numerator(x)?;
+        let estimate = self.position(center.clone())?;
+        if self.determinant == BigUint::ZERO {
+            return Ok(MeanResponseInterval {
+                estimate,
+                lower: estimate,
+                upper: estimate,
+            });
         }
-        let residual_df = self.n - 2;
-        let critical = super::student_t_critical_975(residual_df)
+        let df = self.n - 2;
+        let critical = super::student_t_critical_975(df)
             .map_err(|reason| Error::Data(format!("regression: {reason}").into()))?;
-        let x_scaled = x / self.x_scale;
-        let leverage =
-            1.0 / self.n as f64 + (x_scaled - self.x_mean_scaled).powi(2) / self.sxx_scaled;
-        let mse_scaled = self.residual_sum_squares_scaled / residual_df as f64;
-        let half_width_scaled = critical * (mse_scaled * leverage).sqrt();
-        let estimate_scaled = self.prediction_scaled(x);
-        let interval = MeanResponseInterval {
-            estimate: estimate_scaled * self.y_scale,
-            lower: (estimate_scaled - half_width_scaled) * self.y_scale,
-            upper: (estimate_scaled + half_width_scaled) * self.y_scale,
+        // Leverage is (xx + (n*x - sum_x)²) / (n*xx). Combine it with
+        // RSS/df before taking the root: even unrepresentable RSS can give
+        // finite endpoints. Keep the same denominator as the prediction.
+        let dx = (units(x)? * self.n - &self.moments.sum_x).into_parts().1;
+        let xx = self.moments.xx.magnitude();
+        let t = units(critical)?.into_parts().1;
+        let square = &self.determinant * (xx + &dx * &dx) * &t * t;
+        let divisor = (BigUint::from(self.n) * self.n * df) << 2148_usize;
+        let width = rounded_width(square, &divisor);
+        let endpoint = |value| {
+            signed_ratio(value, xx << 1076_usize).map_err(|_| {
+                Error::Data(
+                    "regression: confidence-band geometry is not numerically representable".into(),
+                )
+            })
         };
-        if [interval.estimate, interval.lower, interval.upper]
-            .into_iter()
-            .all(f64::is_finite)
-            && interval.lower <= interval.estimate
-            && interval.estimate <= interval.upper
-        {
-            Ok(interval)
-        } else {
-            Err(Error::Data(
-                "regression: confidence-band geometry is not numerically representable".into(),
-            ))
-        }
+        let center = center << 2_usize;
+        Ok(MeanResponseInterval {
+            estimate,
+            lower: endpoint(&center - &width)?,
+            upper: endpoint(center + width)?,
+        })
     }
+}
 
-    fn prediction_scaled(&self, x: f64) -> f64 {
-        self.y_mean_scaled + self.slope_scaled * (x / self.x_scale - self.x_mean_scaled)
-    }
+// In units of the smallest subnormal, all binary64 rounding boundaries
+// are multiples of 1/2. After multiplying by the integer line denominator
+// this remains true. Keep exact half steps and distinguish a strict interior
+// point with one extra bit, so adding/subtracting the width preserves ties.
+fn rounded_width(square: BigUint, divisor: &BigUint) -> BigInt {
+    let four_square = square << 2_usize;
+    let twice = (&four_square / divisor).sqrt();
+    let between = &twice * &twice * divisor != four_square;
+    BigInt::from((twice << 1_usize) + u8::from(between))
 }
 
 /// Fit simple OLS and return `(intercept, slope, r_squared)`.
@@ -267,67 +275,6 @@ pub fn ols_with_operation(
         crate::operation::checkpoint()?;
         Ok(coefficients)
     })
-}
-
-fn nonzero_scale(values: &[f64]) -> f64 {
-    let scale = values.iter().map(|value| value.abs()).fold(0.0, f64::max);
-    if scale == 0.0 {
-        1.0
-    } else {
-        scale
-    }
-}
-
-fn compensated_sum(values: impl IntoIterator<Item = f64>) -> Result<f64, Error> {
-    let mut sum = CompensatedSum::default();
-    for (index, value) in values.into_iter().enumerate() {
-        if index.is_multiple_of(1024) {
-            crate::operation::checkpoint()?;
-        }
-        crate::operation::check()?;
-        sum.add(value)?;
-    }
-    sum.finish()
-}
-
-#[derive(Debug, Default)]
-struct CompensatedSum {
-    sum: f64,
-    correction: f64,
-}
-
-impl CompensatedSum {
-    fn add(&mut self, value: f64) -> Result<(), Error> {
-        let next = self.sum + value;
-        if !next.is_finite() {
-            return Err(Error::Data(
-                "ols: centered/scaled accumulation is not numerically representable".into(),
-            ));
-        }
-        self.correction += if self.sum.abs() >= value.abs() {
-            (self.sum - next) + value
-        } else {
-            (value - next) + self.sum
-        };
-        if !self.correction.is_finite() {
-            return Err(Error::Data(
-                "ols: centered/scaled accumulation is not numerically representable".into(),
-            ));
-        }
-        self.sum = next;
-        Ok(())
-    }
-
-    fn finish(self) -> Result<f64, Error> {
-        let value = self.sum + self.correction;
-        if value.is_finite() {
-            Ok(value)
-        } else {
-            Err(Error::Data(
-                "ols: centered/scaled accumulation is not numerically representable".into(),
-            ))
-        }
-    }
 }
 
 #[cfg(test)]
