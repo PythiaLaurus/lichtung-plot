@@ -16,7 +16,7 @@ its runnable Rust example. The examples use synthetic data.
 With Rust 1.96 or later, add the renderer to your project:
 
 ```sh
-cargo add lichtung-plot@0.6.0
+cargo add lichtung-plot@0.7.0
 ```
 
 Source builds require Rust 1.96+, C11 and C++17 compilers, CMake 3.24+,
@@ -50,7 +50,7 @@ lettering. Use `encode` for bytes or `write_to` for a writer.
 ## From wavelength to frequency
 
 The [spectral density example](https://github.com/PythiaLaurus/lichtung-plot/blob/main/crates/lichtung-plot/examples/spectral_density.rs)
-in the 0.7 development sources plots a spectrum in W/nm and W/THz. Use
+plots a spectrum in W/nm and W/THz. Use
 `Equivalency::spectral()` for vacuum wavelengths. For a sample, use
 `convert_density` at its wavelength. For a finite bin, use `convert_bin_density`
 to keep the total power in that band.

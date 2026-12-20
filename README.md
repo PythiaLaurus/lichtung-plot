@@ -7,9 +7,9 @@ and publish the same rendering as SVG, PNG or PDF. Combine figures in a
 bookmarked report or prepare them for a LaTeX paper. See the
 [Python examples](bindings/python/REFERENCE.md) for export settings and file formats.
 
-Version 0.6.0 combines 25 scientific plot families with drawing
-and table panels. Arrange them in nested layouts, add labels with native math,
-and reuse the same plotting recipe with new observations.
+Choose from 25 scientific plot families, drawing panels and tables. Keep
+measurements in the units you recorded and choose the units to show on
+each axis. Add mathematical labels and reuse the recipe with new observations.
 
 ## Gallery
 
@@ -34,15 +34,15 @@ full gallery with its code walkthroughs.
 
 ## Install
 
-These instructions target [0.6.0](https://github.com/PythiaLaurus/lichtung-plot/releases/tag/v0.6.0).
-Install the matching version from [crates.io](https://crates.io/crates/lichtung-plot/0.6.0)
-or [PyPI](https://pypi.org/project/lichtung-plot/0.6.0/).
+These instructions target [0.7.0](https://github.com/PythiaLaurus/lichtung-plot/releases/tag/v0.7.0).
+Install the matching version from [crates.io](https://crates.io/crates/lichtung-plot/0.7.0)
+or [PyPI](https://pypi.org/project/lichtung-plot/0.7.0/).
 The renderer and two adapters are separate Rust packages; a core-only
 dependency needs neither adapter nor the command package.
 
 ```sh
-cargo add lichtung-plot@0.6.0
-python -m pip install lichtung-plot==0.6.0
+cargo add lichtung-plot@0.7.0
+python -m pip install lichtung-plot==0.7.0
 ```
 
 The pip install already includes the `lichtung-plot` command. Alternatively,
@@ -50,12 +50,12 @@ choose one route below. Use `uv tool install` for the command alone or
 `uv add` to import the package and run the command in your project.
 
 ```sh
-uv tool install lichtung-plot==0.6.0
+uv tool install lichtung-plot==0.7.0
 # Inside a uv project:
-uv add lichtung-plot==0.6.0
+uv add lichtung-plot==0.7.0
 uv run lichtung-plot --help
 # Native Rust installation:
-cargo install lichtung-plot-cli --version 0.6.0 --locked
+cargo install lichtung-plot-cli --version 0.7.0 --locked
 ```
 
 See [releases](https://github.com/PythiaLaurus/lichtung-plot/releases) for exact
@@ -122,8 +122,8 @@ and each watt now spans a different interval. A band from 475 to 525 nm
 averaging 0.7 W/nm still carries 35 W after conversion.
 
 The [Rust](crates/lichtung-plot/examples/spectral_density.rs) and
-[Python](bindings/python/examples/scientific_units.py) examples on this
-development branch show how to convert individual samples and whole bands.
+[Python](bindings/python/examples/scientific_units.py) examples
+show how to convert individual samples and whole bands.
 The [units guide](docs/en/src/sections/axes.md#measurements) also covers
 automatic prefixes, physical limits and sound pressure references.
 

@@ -16,7 +16,7 @@ late responses.
 Use Rust 1.96+ and the renderer’s [native build tools](https://github.com/PythiaLaurus/lichtung-plot/blob/main/docs/codec-distribution.md#building-from-source).
 
 ```sh
-cargo add lichtung-plot-ndarray@0.6.0 ndarray@0.17
+cargo add lichtung-plot-ndarray@0.7.0 ndarray@0.17
 ```
 
 ```rust
@@ -57,7 +57,7 @@ for later column selections. Convert the result with `.into()` to keep the
 owned plot and release the borrow. You can use the same `Canvas`, `Theme` and
 output methods as in [lichtung-plot](https://docs.rs/lichtung-plot).
 
-## Physical units (0.7 development API)
+## Show a displacement in centimetres
 
 The sensor reports millimetres. Show the same displacement in centimetres
 by giving the distance column a unit and selecting a display target. Here

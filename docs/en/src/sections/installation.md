@@ -3,10 +3,10 @@
 
 [简体中文](../zh-CN/index.html#installation)
 
-This guide covers the Rust and Python APIs in development for 0.7.0. Rust uses 1.96.0.
+This guide covers the Rust and Python APIs for 0.7.0. Rust builds require 1.96 or newer.
 The renderer, [ndarray](#ndarray) adapter, [Polars](#polars) adapter and
-`lichtung-plot-cli` command are separate Rust packages. Install the latest release
-with `cargo add lichtung-plot@0.6.0` or `python -m pip install lichtung-plot==0.6.0`.
+`lichtung-plot-cli` command are separate Rust packages. Install the renderer
+with `cargo add lichtung-plot@0.7.0` or `python -m pip install lichtung-plot==0.7.0`.
 For a local checkout, a neighboring Rust project can use the member path:
 
 ```toml
@@ -14,18 +14,9 @@ For a local checkout, a neighboring Rust project can use the member path:
 lichtung-plot = { path = "../lichtung-plot/crates/lichtung-plot" }
 ```
 
-For Python, use ordinary CPython 3.10 or newer and an already-built wheel matching
-your operating system and architecture. The extension uses `abi3-py310`; that is not
-a claim of support for PyPy or free-threaded Python. For example, replace this path
-with the compatible wheel you have built or received:
-
-```sh
-python -m pip install --no-index --no-deps /absolute/path/to/lichtung_plot-0.7.0-cp310-abi3-linux_x86_64.whl
-```
-
-The filename above illustrates a local Linux build, not a portable manylinux
-release or a promise of platform support. A compatible wheel needs no Rust
-compiler. If no wheel matches, pip may try a source build. Rust packages and
+Use standard CPython 3.10 or newer with the GIL enabled. The extension uses
+`abi3-py310`. A compatible wheel needs no Rust compiler.
+If no wheel matches, pip may try a source build. Rust packages and
 Python source distributions need Rust 1.96+, C11 and C++17 compilers,
 CMake 3.24+, a build tool such as Make or Ninja, and Perl 5. Video encoding
 needs no external FFmpeg executable.
@@ -36,9 +27,9 @@ separately in that environment when using them. The Polars bridge requires
 `bindings/python/REFERENCE.md` for selecting columns and handling missing values.
 
 A pip install includes the `lichtung-plot` command. For the command alone,
-`uv tool install lichtung-plot==0.6.0` installs it in isolation. For imports and
-the command in a uv project, use `uv add lichtung-plot==0.6.0` and `uv run lichtung-plot --help`.
-The Rust package installs it with `cargo install lichtung-plot-cli --version 0.6.0 --locked`.
+`uv tool install lichtung-plot==0.7.0` installs it in isolation. For imports and
+the command in a uv project, use `uv add lichtung-plot==0.7.0` and `uv run lichtung-plot --help`.
+The Rust package installs it with `cargo install lichtung-plot-cli --version 0.7.0 --locked`.
 For this checkout use `cargo install --locked --path crates/lichtung-plot-cli`.
 The [release page](https://github.com/PythiaLaurus/lichtung-plot/releases)
 lists actual matching packages and independent executables, platform

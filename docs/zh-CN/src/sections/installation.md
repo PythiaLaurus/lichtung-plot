@@ -3,11 +3,11 @@
 
 [English](../en/index.html#installation)
 
-本指南介绍 0.7.0 开发版的 Rust 和 Python API。Rust 使用 1.96.0。
+本指南介绍 0.7.0 的 Rust 和 Python API。编译 Rust 包需要 Rust 1.96 或更新版本。
 绘图核心、[ndarray 适配器](#ndarray)、[Polars 适配器](#polars)
 与 `lichtung-plot-cli` 命令分别打包。安装正式版可用
-`cargo add lichtung-plot@0.6.0`
-或 `python -m pip install lichtung-plot==0.6.0`。
+`cargo add lichtung-plot@0.7.0`
+或 `python -m pip install lichtung-plot==0.7.0`。
 使用本地源码时，相邻 Rust 项目可直接引用成员路径：
 
 ```toml
@@ -15,16 +15,8 @@
 lichtung-plot = { path = "../lichtung-plot/crates/lichtung-plot" }
 ```
 
-Python 使用普通 CPython 3.10 或更新版本，并安装与操作系统、架构匹配的已构建 wheel。
-扩展采用 `abi3-py310`，这不代表支持 PyPy 或自由线程 Python。例如，将下面的路径替换为
-自己构建或取得的兼容 wheel：
-
-```sh
-python -m pip install --no-index --no-deps /absolute/path/to/lichtung_plot-0.7.0-cp310-abi3-linux_x86_64.whl
-```
-
-上面的文件名仅示意本地 Linux 构建，不代表便携 manylinux 发行物或平台支持承诺。
-兼容 wheel 无需编译。若 pip 找不到匹配的 wheel，可能会尝试从源码构建。
+Python 使用启用 GIL 的标准 CPython 3.10 或更新版本。扩展采用 `abi3-py310`。
+安装兼容的 wheel 无需 Rust 编译器。若 pip 找不到匹配的 wheel，可能会尝试从源码构建。
 Rust 包和 Python 源码包都需要 Rust 1.96 或更新版本、C11 和 C++17 编译器、
 CMake 3.24+、Make 或 Ninja 等构建工具及 Perl 5。视频编码无需另装 FFmpeg。
 
@@ -35,9 +27,9 @@ CMake 3.24+、Make 或 Ninja 等构建工具及 Perl 5。视频编码无需另�
 `bindings/python/REFERENCE.md`。
 
 pip 安装已包含 `lichtung-plot` 命令。只需命令时，用
-`uv tool install lichtung-plot==0.6.0` 隔离安装；需要在项目中导入包时，用
-`uv add lichtung-plot==0.6.0` 添加依赖，再用 `uv run lichtung-plot --help` 查看帮助。
-Rust 包通过 `cargo install lichtung-plot-cli --version 0.6.0 --locked` 安装同一命令。
+`uv tool install lichtung-plot==0.7.0` 隔离安装；需要在项目中导入包时，用
+`uv add lichtung-plot==0.7.0` 添加依赖，再用 `uv run lichtung-plot --help` 查看帮助。
+Rust 包通过 `cargo install lichtung-plot-cli --version 0.7.0 --locked` 安装同一命令。
 本地开发仓库使用 `cargo install --locked --path crates/lichtung-plot-cli`。
 [发行页](https://github.com/PythiaLaurus/lichtung-plot/releases)列出实际匹配的包、
 独立可执行程序、平台验收结果及制品校验值。

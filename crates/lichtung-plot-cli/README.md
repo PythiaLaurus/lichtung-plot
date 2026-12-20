@@ -17,10 +17,10 @@ Pick one route:
 - Download a [standalone archive](https://github.com/PythiaLaurus/lichtung-plot/releases)
   for your platform, extract it and run `lichtung-plot`. On x86-64 Linux,
   use glibc 2.28 or newer with the system `libstdc++.so.6` runtime.
-- Build with Rust: `cargo install lichtung-plot-cli --version 0.6.0 --locked`.
-- Install an isolated command with `uv tool install lichtung-plot==0.6.0`. For the
-  Python API and command together, use `python -m pip install lichtung-plot==0.6.0`
-  or `uv add lichtung-plot==0.6.0`. In a uv project, use `uv run lichtung-plot --help`.
+- Build with Rust: `cargo install lichtung-plot-cli --version 0.7.0 --locked`.
+- Install an isolated command with `uv tool install lichtung-plot==0.7.0`. For the
+  Python API and command together, use `python -m pip install lichtung-plot==0.7.0`
+  or `uv add lichtung-plot==0.7.0`. In a uv project, use `uv run lichtung-plot --help`.
 
 Source builds require Rust 1.96+, C11 and C++17 compilers, CMake 3.24+,
 a build tool such as Make or Ninja, and Perl 5. Video encoding needs no
@@ -32,9 +32,8 @@ and [Cisco's FAQ](https://www.openh264.org/faq.html).
 ## Recreate the figure
 
 Save these two files in the same directory. The column names in the recipe
-match the CSV header, including the units. The example below runs with the
-0.6.0 release. For a build from this development branch, use the checked-in
-`examples/response/response.toml` with its matching recipe version.
+match the CSV header. Here `(h)` and `(%)` are part of the names; to
+convert measurements, declare their source units separately in `column_units`.
 
 **`response.csv`**
 
@@ -55,7 +54,7 @@ Time (h),Response (%)
 **`response.toml`**
 
 ```toml
-recipe_version = "0.6.0"
+recipe_version = "0.7.0"
 
 [bindings.data]
 path = "response.csv"

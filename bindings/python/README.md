@@ -17,12 +17,12 @@ Use standard CPython 3.10 or newer with the GIL enabled. Lists and tuples
 work with the base installation.
 
 ```sh
-python -m pip install lichtung-plot==0.6.0
+python -m pip install lichtung-plot==0.7.0
 ```
 
-In a uv project, use `uv add lichtung-plot==0.6.0`. Both installations include the
+In a uv project, use `uv add lichtung-plot==0.7.0`. Both installations include the
 `lichtung-plot` command. Run `uv run lichtung-plot --help` in the project.
-For the command alone, use `uv tool install lichtung-plot==0.6.0` in isolation.
+For the command alone, use `uv tool install lichtung-plot==0.7.0` in isolation.
 If no compatible wheel is available, pip may try a source build.
 
 Source builds require Rust 1.96+, C11 and C++17 compilers, CMake 3.24+,
@@ -54,7 +54,7 @@ holds PNG bytes ready for a report or attachment.
 
 A pressure of 20 µPa corresponds to 0 dB relative to 20 µPa, or about
 26.02 dB relative to 1 µPa. The [scientific units example](https://github.com/PythiaLaurus/lichtung-plot/blob/main/bindings/python/examples/scientific_units.py)
-in the 0.7 development sources plots the same readings against three
+plots the same readings against three
 references. It also shows how to convert spectral power densities and
 keep the total power in a wavelength band.
 

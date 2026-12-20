@@ -1,6 +1,6 @@
 # Python reference
 
-This reference covers the development version of `lichtung-plot` (0.7.0). Use a matching wheel for your
+This reference covers `lichtung-plot` 0.7.0. Use a matching wheel for your
 platform and standard CPython 3.10 or later. Install it in the environment
 that runs your Python code. Start with [your first figure](README.md) or
 browse the [complete examples](examples/).
@@ -10,6 +10,7 @@ browse the [complete examples](examples/).
 - [Map opacity to data](#map-opacity-to-data)
 - [Arrange and align panels](#arrange-and-align-panels)
 - [Attach components to a plot](#attach-components-to-a-plot)
+- [Scientific units](#scientific-units-on-plot-axes), [measured tables](#recording-a-unit-on-an-arrow-field) and [CF time](#fixed-durations-and-cf-time-coordinates)
 - [Independent axes](#independent-axes)
 - [Format numbers and dates](#format-numbers-and-dates)
 - [Move a legend into the grid](#move-a-legend-into-the-grid)
