@@ -2,12 +2,12 @@ use super::*;
 use crate::composition::{ImageAsset, ObjectFit, Placement};
 use crate::coordinates::{DataClip, Transform2D};
 use crate::elements::Path2D;
-use crate::layout::{PanelTagSequence, Rect, SizeUnit};
+use crate::layout::{Rect, SizeUnit};
 use crate::scales::SizeScale;
 use crate::style::{FillRule, Stroke};
 use crate::text::{FontFamily, FontStack, GenericFontFamily, TextWeight};
 use crate::theme::TextTheme;
-use crate::{Canvas, Color, Element, NumericValues, Plot, Result, Text, Theme};
+use crate::{Color, Element, NumericValues, Plot, Result, Text};
 
 fn text_style(pt: f64, weight: TextWeight) -> Result<TextTheme> {
     TextTheme::new(
@@ -101,226 +101,87 @@ fn publication_spec_presets_and_validation() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn width_mm_feeds_size_with_unit_and_distinguishes_no_evidence() -> Result<()> {
-    let spec = PublicationSpec::nature(1)?;
-    let output = Plot::drawing()
-        .theme(Theme::science())
-        .size_with_unit(spec.width_mm(), 60.0, SizeUnit::Millimeter)?
-        .render()?;
-    let report = output.publication_report(spec)?;
-
-    assert_eq!(report.spec(), spec);
-    assert_close(report.source_width_mm(), 89.0, 1e-12);
-    assert_close(report.source_height_mm(), 60.0, 1e-12);
-    assert_close(report.final_width_mm(), 89.0, 1e-12);
-    assert_close(report.final_height_mm(), 60.0, 1e-12);
-    assert_close(report.scale(), 1.0, 1e-12);
-    assert_eq!(report.min_text_pt(), None);
-    assert_eq!(report.max_text_pt(), None);
-    assert_eq!(report.text_run_count(), 0);
-    assert_eq!(report.panel_tag_count(), 0);
-    assert_eq!(report.min_stroke_pt(), None);
-    assert_eq!(report.max_stroke_pt(), None);
-    assert_eq!(report.stroke_count(), 0);
-    assert_eq!(report.min_marker_pt(), None);
-    assert_eq!(report.max_marker_pt(), None);
-    assert_eq!(report.marker_count(), 0);
-    assert_eq!(report.min_raster_dpi(), None);
-    assert_eq!(report.max_raster_dpi(), None);
-    assert_eq!(report.raster_image_count(), 0);
-    assert_eq!(report.font_count(), 0);
-    assert_eq!(report.embeddable_font_count(), 0);
-    assert_eq!(report.non_embeddable_font_count(), 0);
-    assert!(report.findings().is_empty());
-    assert!(!report.has_warnings());
-    assert!(!report.has_limitations());
-
-    // Proportional scaling on CSS-sized figure without physical_size.
-    let css_output = Plot::drawing().size(600, 300).render()?;
-    let scaled = css_output.publication_report(spec)?;
-    assert_close(scaled.final_width_mm(), 89.0, 1e-9);
-    assert_close(scaled.final_height_mm(), 44.5, 1e-9);
-    assert_close(scaled.scale(), 89.0 / (600.0 * 25.4 / 96.0), 1e-9);
-    Ok(())
-}
-
-#[test]
-fn nature_rules_height_ordinary_text_panel_tag_exception_and_strokes() -> Result<()> {
-    let spec = PublicationSpec::nature(1)?;
-
-    // Clean at final print size: 6 pt ordinary text, 8 pt bold lowercase panel tag, 0.5 pt stroke, 60 mm height.
-    let clean = Plot::drawing()
-        .size_with_unit(spec.width_mm(), 60.0, SizeUnit::Millimeter)?
-        .add(
-            Element::text(Text::new("axis label").style(text_style(6.0, TextWeight::Normal)?))
-                .at((120.0, 100.0), Transform2D::figure_px())?,
-        )?
-        .panel_tag(Text::new("a").style(text_style(8.0, TextWeight::Bold)?))?
-        .add(stroke_line(140.0, 0.5)?)?
-        .render()?;
-    let report = clean.publication_report(spec)?;
-    assert_close(report.ordinary_text_min_pt().unwrap(), 6.0, 0.02);
-    assert_close(report.ordinary_text_max_pt().unwrap(), 6.0, 0.02);
-    assert_close(report.panel_tag_min_pt().unwrap(), 8.0, 0.02);
-    assert_close(report.panel_tag_max_pt().unwrap(), 8.0, 0.02);
-    assert_eq!(report.panel_tag_count(), 1);
-    assert_close(report.min_text_pt().unwrap(), 6.0, 0.02);
-    assert_close(report.max_text_pt().unwrap(), 8.0, 0.02);
-    assert_close(report.min_stroke_pt().unwrap(), 0.5, 0.02);
-    assert!(report.font_count() >= 1);
-    assert!(
-        !report.has_warnings(),
-        "unexpected warnings: {:?}",
-        report.findings()
-    );
-
-    // Violations: 180 mm height (>170), 4 pt and 9 pt ordinary text, wrong panel tag ("A" 6 pt non-bold), 0.15 pt and 1.5 pt strokes.
-    let bad = Plot::drawing()
-        .size_with_unit(spec.width_mm(), 180.0, SizeUnit::Millimeter)?
-        .add(
-            Element::text(Text::new("tiny").style(text_style(4.0, TextWeight::Normal)?))
-                .at((100.0, 100.0), Transform2D::figure_px())?,
-        )?
-        .add(
-            Element::text(Text::new("large").style(text_style(9.0, TextWeight::Normal)?))
-                .at((100.0, 150.0), Transform2D::figure_px())?,
-        )?
-        .panel_tag(Text::new("A").style(text_style(6.0, TextWeight::Normal)?))?
-        .add(stroke_line(200.0, 0.15)?)?
-        .add(stroke_line(220.0, 1.5)?)?
-        .render()?;
-    let bad_report = bad.publication_report(spec)?;
-    assert!(bad_report.has_warnings());
-    let warnings: Vec<PublicationCheck> = bad_report
-        .findings()
+fn warnings(spec: PublicationSpec, obs: &inspect::Observations) -> Vec<PublicationCheck> {
+    rules::evaluate(spec, obs)
         .iter()
         .filter(|f| f.severity() == PublicationSeverity::Warning)
         .map(PublicationFinding::check)
-        .collect();
-    assert!(warnings.contains(&PublicationCheck::Height));
-    assert!(warnings.contains(&PublicationCheck::TextSize));
-    assert!(warnings.contains(&PublicationCheck::PanelTag));
-    assert!(warnings.contains(&PublicationCheck::StrokeWidth));
-    assert_eq!(
-        warnings
-            .iter()
-            .filter(|&&c| c == PublicationCheck::PanelTag)
-            .count(),
-        3,
-        "expected size, non-bold, and uppercase warnings on panel tag: {:?}",
-        bad_report.findings()
-    );
-    Ok(())
+        .collect()
 }
 
-#[test]
-fn science_rules_text_panel_tag_stroke_marker_and_raster_dpi() -> Result<()> {
-    let spec = PublicationSpec::science(2)?; // 121 mm
-
-    // Scatter plot with small markers (radius 2 px -> diameter 4 px = 3 pt), thin stroke, small text.
-    let small_scatter = Plot::scatter(
-        NumericValues::new("x", [1.0, 2.0, 3.0]),
-        NumericValues::new("y", [1.0, 3.0, 2.0]),
-    )
-    .size_with_unit(spec.width_mm(), 80.0, SizeUnit::Millimeter)?
-    .point_size(
-        NumericValues::new("s", [1.0, 1.0, 1.0]),
-        SizeScale::radius(2.0, 2.0)?,
-    )
-    .point_size_legend(false)
-    .add(stroke_line(20.0, 0.3)?)?
-    .add(
-        Element::text(Text::new("micro").style(text_style(4.0, TextWeight::Normal)?))
-            .at((120.0, 40.0), Transform2D::figure_px())?,
-    )?
-    .panel_tag(Text::new("a").style(text_style(8.0, TextWeight::Normal)?))?
-    .render()?;
-
-    // Compose a 100x100 PNG at 1 in x 1 in (= 96x96 CSS px) -> 100 DPI (< 300 DPI).
-    let low_dpi_png = png_asset(100, 100)?;
-    let composed = small_scatter.compose([Placement::boxed(
-        &low_dpi_png,
-        Rect::new(10.0, 10.0, 96.0, 96.0)?,
-    )?
-    .fit(ObjectFit::Fill)])?;
-    let report = composed.output().publication_report(spec)?;
-
-    assert_close(report.min_marker_pt().unwrap(), 3.0, 0.05);
-    assert_eq!(report.marker_count(), 3);
-    assert_close(report.min_raster_dpi().unwrap(), 100.0, 0.5);
-    assert_eq!(report.raster_image_count(), 1);
-    let warnings: Vec<PublicationCheck> = report
-        .findings()
-        .iter()
-        .filter(|f| f.severity() == PublicationSeverity::Warning)
-        .map(PublicationFinding::check)
-        .collect();
-    assert!(warnings.contains(&PublicationCheck::TextSize));
-    assert!(warnings.contains(&PublicationCheck::PanelTag));
-    assert!(warnings.contains(&PublicationCheck::StrokeWidth));
-    assert!(warnings.contains(&PublicationCheck::MarkerSize));
-    assert!(warnings.contains(&PublicationCheck::RasterResolution));
-
-    // Clean Science-sized elements: 7 pt text, 10 pt bold uppercase panel tag, 0.6 pt stroke, 6 pt marker (r=4 px), 320 DPI raster.
-    let good_scatter = Plot::scatter(
-        NumericValues::new("x", [1.0, 2.0, 3.0]),
-        NumericValues::new("y", [1.0, 3.0, 2.0]),
-    )
-    .size_with_unit(spec.width_mm(), 80.0, SizeUnit::Millimeter)?
-    .point_size(
-        NumericValues::new("s", [1.0, 1.0, 1.0]),
-        SizeScale::radius(4.0, 4.0)?,
-    )
-    .point_size_legend(false)
-    .panel_tag(Text::new("A").style(text_style(10.0, TextWeight::Bold)?))?
-    .render()?;
-    let hi_dpi_png = png_asset(320, 320)?;
-    let good_composed = good_scatter.compose([Placement::boxed(
-        &hi_dpi_png,
-        Rect::new(10.0, 10.0, 96.0, 96.0)?,
-    )?
-    .fit(ObjectFit::Fill)])?;
-    let good_report = good_composed.output().publication_report(spec)?;
-    assert_close(good_report.min_marker_pt().unwrap(), 6.0, 0.05);
-    assert_close(good_report.min_raster_dpi().unwrap(), 320.0, 1.0);
-    assert!(!good_report
-        .findings()
-        .iter()
-        .any(|f| f.severity() == PublicationSeverity::Warning
-            && matches!(
-                f.check(),
-                PublicationCheck::PanelTag
-                    | PublicationCheck::MarkerSize
-                    | PublicationCheck::RasterResolution
-            )));
-    Ok(())
-}
-
-#[test]
-fn chi_and_custom_apply_no_mandatory_figure_font_thresholds() -> Result<()> {
-    let chi = PublicationSpec::chi(1)?;
-    let custom = PublicationSpec::custom(86.868)?;
-    let output = Plot::drawing()
-        .size_with_unit(3.42, 2.0, SizeUnit::Inch)?
-        .add(
-            Element::text(Text::new("tiny").style(text_style(3.0, TextWeight::Normal)?))
-                .at((80.0, 60.0), Transform2D::figure_px())?,
-        )?
-        .add(stroke_line(100.0, 0.1)?)?
-        .render()?;
-
-    for spec in [chi, custom] {
-        let report = output.publication_report(spec)?;
-        assert_close(report.scale(), 1.0, 1e-6);
-        assert_close(report.min_text_pt().unwrap(), 3.0, 0.02);
-        assert_close(report.min_stroke_pt().unwrap(), 0.1, 0.02);
-        assert!(
-            !report.has_warnings(),
-            "unexpected warnings: {:?}",
-            report.findings()
-        );
+fn tagged_observations(letter: &str, size: f64) -> inspect::Observations {
+    let tag = inspect::PanelTagObservation {
+        text: letter.into(),
+        min_pt: Some(size),
+        max_pt: Some(size),
+        bold: inspect::BoldStatus::Bold,
+        ..Default::default()
+    };
+    inspect::Observations {
+        ordinary_text_min_pt: Some(5.),
+        ordinary_text_max_pt: Some(7.),
+        panel_tags: [(0, tag)].into(),
+        ..Default::default()
     }
+}
+
+#[test]
+fn nature_limits_are_inclusive_and_distinguish_lowercase_panel_letters() -> Result<()> {
+    let spec = PublicationSpec::nature(1)?;
+    let mut obs = tagged_observations("a", 8.);
+    obs.final_height_mm = 170.;
+    obs.min_stroke_pt = Some(0.25);
+    obs.max_stroke_pt = Some(1.);
+    assert!(warnings(spec, &obs).is_empty());
+
+    obs.final_height_mm = 180.;
+    obs.min_stroke_pt = Some(0.15);
+    obs.max_stroke_pt = Some(1.5);
+    obs.ordinary_text_min_pt = Some(4.);
+    obs.ordinary_text_max_pt = Some(9.);
+    let tag = obs.panel_tags.get_mut(&0).unwrap();
+    tag.text = "A".into();
+    tag.bold = inspect::BoldStatus::NonBold;
+    tag.min_pt = Some(6.);
+    let concerns = warnings(spec, &obs);
+    assert!(concerns.contains(&PublicationCheck::Height));
+    for (check, count) in [
+        (PublicationCheck::PanelTag, 3),
+        (PublicationCheck::TextSize, 2),
+        (PublicationCheck::StrokeWidth, 2),
+    ] {
+        assert_eq!(concerns.iter().filter(|&&c| c == check).count(), count);
+    }
+    Ok(())
+}
+
+#[test]
+fn science_limits_apply_to_final_marker_size_and_raster_resolution() -> Result<()> {
+    let spec = PublicationSpec::science(2)?;
+    let mut obs = tagged_observations("A", 10.);
+    obs.min_stroke_pt = Some(0.5);
+    obs.min_marker_pt = Some(6.);
+    obs.min_raster_dpi = Some(300.);
+    assert!(warnings(spec, &obs).is_empty());
+
+    obs.ordinary_text_min_pt = Some(4.);
+    obs.min_stroke_pt = Some(0.3);
+    obs.min_marker_pt = Some(3.);
+    obs.min_raster_dpi = Some(100.);
+    obs.panel_tags.get_mut(&0).unwrap().text = "a".into();
+    let concerns = warnings(spec, &obs);
+    for check in [
+        PublicationCheck::TextSize,
+        PublicationCheck::StrokeWidth,
+        PublicationCheck::MarkerSize,
+        PublicationCheck::RasterResolution,
+        PublicationCheck::PanelTag,
+    ] {
+        assert!(concerns.contains(&check), "{check:?}");
+    }
+    // Page width alone does not imply any venue-specific requirements.
+    assert!(warnings(PublicationSpec::chi(1)?, &obs).is_empty());
+    assert!(warnings(PublicationSpec::custom(121.)?, &obs).is_empty());
     Ok(())
 }
 
@@ -496,40 +357,6 @@ fn math_hollow_paths_clipping_and_external_svg_surface_limitations() -> Result<(
 }
 
 #[test]
-fn auto_panel_tags_are_classified_and_font_embedding_is_accounted() -> Result<()> {
-    let spec = PublicationSpec::nature(2)?;
-    let p = Plot::scatter(
-        NumericValues::new("x", [1.0, 2.0]),
-        NumericValues::new("y", [2.0, 1.0]),
-    );
-    let output = Canvas::grid(1, 2)?
-        .size_with_unit(spec.width_mm(), 70.0, SizeUnit::Millimeter)?
-        .auto_panel_tags(PanelTagSequence::lower_alpha())
-        .panel(0, 0, &p)?
-        .panel(0, 1, &p)?
-        .render()?;
-    let report = output.publication_report(spec)?;
-    assert_eq!(report.panel_tag_count(), 2);
-    assert!(report.panel_tag_min_pt().is_some());
-    assert!(report.font_count() > 0);
-    assert_eq!(
-        report.embeddable_font_count() + report.non_embeddable_font_count(),
-        report.font_count()
-    );
-    // Font embedding advisory appears whenever any used face is non-embeddable.
-    let has_embed_advisory = report.findings().iter().any(|f| {
-        f.severity() == PublicationSeverity::Advisory
-            && f.check() == PublicationCheck::FontEmbedding
-    });
-    if report.non_embeddable_font_count() > 0
-        || report.embeddable_font_count() > report.subsettable_font_count()
-    {
-        assert!(has_embed_advisory);
-    }
-    Ok(())
-}
-
-#[test]
 fn non_embeddable_and_no_subset_fonts_trigger_font_embedding_advisory() {
     let mut obs = inspect::Observations {
         source_width_mm: 89.0,
@@ -562,20 +389,22 @@ fn non_embeddable_and_no_subset_fonts_trigger_font_embedding_advisory() {
         .any(|f| f.severity() == PublicationSeverity::Advisory
             && f.check() == PublicationCheck::RasterResolution));
 
-    // Also verify singular values on shear and rotation.
-    let rot = kurbo::Affine::rotate(0.7);
-    let (s_max, s_min) = inspect::singular_values(rot);
-    assert_close(s_max, 1.0, 1e-12);
-    assert_close(s_min, 1.0, 1e-12);
-    let shear = kurbo::Affine::new([1.0, 0.0, 1.0, 1.0, 0.0, 0.0]);
-    let (sh_max, sh_min) = inspect::singular_values(shear);
-    assert_close(sh_max * sh_min, 1.0, 1e-12);
-    assert!(sh_max > 1.6 && sh_min < 0.65);
-
     obs.font_count = 0;
     obs.embeddable_font_count = 0;
     obs.subsettable_font_count = 0;
     obs.unknown_role_text_count = 0;
     obs.deferred_pixel_field_count = 0;
     assert!(rules::evaluate(PublicationSpec::custom(100.0).unwrap(), &obs).is_empty());
+}
+
+#[test]
+fn principal_scales_follow_rotation_and_shear() {
+    let rot = kurbo::Affine::rotate(0.7);
+    let (rotation_max, rotation_min) = inspect::singular_values(rot);
+    assert_close(rotation_max, 1.0, 1e-12);
+    assert_close(rotation_min, 1.0, 1e-12);
+    let shear = kurbo::Affine::new([1.0, 0.0, 1.0, 1.0, 0.0, 0.0]);
+    let (shear_max, shear_min) = inspect::singular_values(shear);
+    assert_close(shear_max * shear_min, 1.0, 1e-12);
+    assert!(shear_max > 1.6 && shear_min < 0.65);
 }

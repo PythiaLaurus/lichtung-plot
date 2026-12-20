@@ -6,7 +6,6 @@ import pytest
 import lichtung_plot as lp
 from lichtung_plot.composition import ImageAsset, Placement
 from lichtung_plot.elements import Path2D
-from lichtung_plot.errors import DataError
 from lichtung_plot.layout import Rect
 from lichtung_plot.output import (
     PublicationFinding,
@@ -48,16 +47,16 @@ def test_publication_spec_presets_and_validation() -> None:
     assert (custom.venue, custom.columns, custom.width_mm, custom.max_height_mm) == ("custom", None, 105.0, None)
 
     for bad in (0, -1, 3, 300):
-        with pytest.raises(DataError):
+        with pytest.raises(lp.DataError):
             PublicationSpec.nature(bad)
     for bad in (0, -1, 4):
-        with pytest.raises(DataError):
+        with pytest.raises(lp.DataError):
             PublicationSpec.science(bad)
     for bad in (0, -1, 3):
-        with pytest.raises(DataError):
+        with pytest.raises(lp.DataError):
             PublicationSpec.chi(bad)
     for bad_w in (0.0, -5.0, math.nan, math.inf, -math.inf):
-        with pytest.raises(DataError):
+        with pytest.raises(lp.DataError):
             PublicationSpec.custom(bad_w)
     for bad_type in (True, 1.5, "1"):
         with pytest.raises(TypeError):
@@ -123,7 +122,7 @@ def test_frozen_publication_report_nature_science_chi_and_no_evidence() -> None:
     )
     png_bytes = lp.Drawing().size(100, 100).encode("png", scale=1.0)
     raster = ImageAsset.from_png_bytes(png_bytes)
-    composed = scatter.compose([Placement(raster, box=Rect(10.0, 10.0, 96.0, 96.0), fit="fill")]).output()
+    composed = scatter.compose([Placement(raster, box=Rect(10.0, 10.0, 96.0, 96.0), fit="fill")]).output
     sci_rep = composed.publication_report(science)
     assert sci_rep.min_marker_pt == pytest.approx(3.0, abs=0.05)
     assert sci_rep.min_raster_dpi == pytest.approx(100.0, abs=1.0)
@@ -142,7 +141,7 @@ def test_frozen_publication_report_nature_science_chi_and_no_evidence() -> None:
     parent = lp.Drawing().size(science.width_mm, 80.0, unit="mm").render()
     nested = parent.compose([
         Placement(composed, box=Rect(5.0, 5.0, composed.width * 0.5, composed.height * 0.5), fit="fill")
-    ]).output()
+    ]).output
     nested_rep = nested.publication_report(science)
     assert nested_rep.min_marker_pt == pytest.approx(1.5, abs=0.05)
     assert nested_rep.min_raster_dpi == pytest.approx(200.0, abs=2.0)

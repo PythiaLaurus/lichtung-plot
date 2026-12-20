@@ -207,6 +207,11 @@ fn tags_follow_nested_reading_order_and_count_an_explicit_identifier() -> Result
         .theme(base.customize().typography(typography).build()?)
         .auto_panel_tags(seq.clone())
         .render()?;
+    let report = flat.publication_report(lichtung_plot::output::PublicationSpec::custom(
+        flat.width() * 25.4 / 96.,
+    )?)?;
+    assert_eq!(report.panel_tag_count(), 4);
+    assert!((report.panel_tag_min_pt().unwrap() - 19.5 * 0.75).abs() < 0.01);
     let svg = flat.encode(lichtung_plot::output::Format::svg().preserve_text(true))?;
     let xml = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
     for label in ["(z)", "custom"] {
