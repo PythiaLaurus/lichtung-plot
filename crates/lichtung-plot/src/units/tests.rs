@@ -324,6 +324,14 @@ fn unit_algebra_round_trips_signed_powers_and_preserves_exact_cancellation() {
     // when the corresponding number of watts cannot fit in binary64.
     assert_eq!(convert(1., "W*(Qm/m)^4096", "dBW"), 1_228_800.);
     assert_eq!(convert(1_228_800., "dBW", "W*(Qm/m)^4096"), 1.);
+    // 3600 = 60². This must cancel exactly, even at a zero level
+    // where two independent logarithm intervals cannot prove equality.
+    let ratio = "(h/s)^1000000/(min/s)^2000000";
+    assert!(unit(ratio).same_representation(&unit("m/m")));
+    assert_eq!(convert(1., &format!("W*{ratio}"), "dBW"), 0.);
+    let minute = unit("(h/s)^1000000/(min/s)^1999999");
+    assert!(minute.same_representation(&unit("min/s")));
+    assert_eq!(convert(1., "(h/s)^1000000", "(min/s)^2000000"), 1.);
     let close = UnitRegistry::standard()
         .define(
             "custom_step",

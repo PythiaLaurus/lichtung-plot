@@ -1,4 +1,5 @@
 //! Positive algebraic scales and independent physical and semantic powers.
+mod factors;
 use super::{error, Result};
 use num_bigint::BigInt;
 use num_rational::{BigRational as Q, Ratio};
@@ -269,6 +270,7 @@ impl Scale {
     pub fn quotient(&self, other: &Self) -> Result<Self> {
         let mut result = self.clone();
         result.multiply(other, -Power::one())?;
+        result.cancel_factors()?;
         Ok(result)
     }
 }
