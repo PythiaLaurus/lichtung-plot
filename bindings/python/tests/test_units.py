@@ -309,6 +309,8 @@ def test_matrix_measurements_follow_original_keys_and_frozen_curves(tmp_path):
     restored = Recipe.read(path).build({"data": frame})
     assert restored.get_matrix_equivalency(7) == relation
     restored.off_diagonal(lp.scatter)
+    restored.recipe(path)
+    restored = Recipe.read(path).build({"data": frame})
     frozen = next(r.value for r in restored.render_with_results().results if r.panel == wave)
     restored.matrix_target_unit(7, None).matrix_unit(7, None)
     assert restored.get_matrix_unit(7) is None and restored.get_matrix_equivalency(7) is None

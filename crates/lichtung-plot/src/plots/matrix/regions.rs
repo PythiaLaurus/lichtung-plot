@@ -152,14 +152,15 @@ impl Rules {
     }
 }
 
-fn inputs(chart: &PlotDescription, x: usize, y: usize, single: bool) -> Result<PanelInputs> {
+fn inputs(
+    chart: &PlotDescription,
+    x: usize,
+    y: usize,
+    single: bool,
+    field: impl Fn(&crate::data::NamedNumericValues) -> crate::NumericValues,
+) -> Result<PanelInputs> {
     let vars = chart.matrix_variables().expect("Matrix").variables();
-    let input = |i: usize| {
-        let v = &vars[i];
-        chart
-            .matrix_source(v)
-            .map_or_else(|| v.values.clone(), |u| v.values.with_default_unit(u))
-    };
+    let input = |i: usize| field(&vars[i]);
     let mut base = PanelInputs::new();
     if single {
         base = base.numeric(DataRole::Value, input(x))?;
@@ -188,9 +189,13 @@ impl MatrixRegion {
     pub(crate) fn inputs(&self, chart: &PlotDescription) -> Result<PanelInputs> {
         let grid = chart.matrix_variables().expect("Matrix");
         grid.validate()?;
+        // A rule is captured once and replayed against each actual cell.
+        // The exemplar's units must not become observed_unit constraints.
+        let template =
+            |x, y, single| inputs(chart, x, y, single, |v| v.values.matrix_role_template());
         if let Self::Pair([a, b]) = self {
             let (x, y) = grid.cell(a, b)?;
-            return inputs(chart, x, y, x == y);
+            return template(x, y, x == y);
         }
         if matches!(self, Self::Diagonal) {
             let i = grid
@@ -199,7 +204,7 @@ impl MatrixRegion {
                 .copied()
                 .find(|&i| grid.diagonal(i))
                 .unwrap_or(0);
-            return inputs(chart, i, i, true);
+            return template(i, i, true);
         }
         let (x, y) = grid
             .rows()
@@ -219,7 +224,7 @@ impl MatrixRegion {
                 (start..end).find(|&x| x != y).map(|x| (x, y))
             })
             .unwrap_or((0, grid.rows()[0]));
-        inputs(chart, x, y, false)
+        template(x, y, false)
     }
 }
 
@@ -232,7 +237,11 @@ fn project(
     y: usize,
 ) -> Result<PanelData> {
     let vars = chart.matrix_variables().expect("Matrix").variables();
-    let base = inputs(chart, x, y, input == Input::Value)?;
+    let base = inputs(chart, x, y, input == Input::Value, |v| {
+        chart
+            .matrix_source(v)
+            .map_or_else(|| v.values.clone(), |u| v.values.with_default_unit(u))
+    })?;
     let fields = draw.bind_inputs(&base)?;
     let slots = crate::data::source::collect_source((0..vars[x].values.len()).map(Ok))?;
     // A single projected column may carry IDs that the complete parent

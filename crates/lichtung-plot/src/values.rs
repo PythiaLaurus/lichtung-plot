@@ -240,6 +240,15 @@ impl NumericValues {
         }
     }
 
+    /// A Matrix constructor is shared by cells with distinct physical roles.
+    /// Its exemplar supplies the shape, keys and alignment, never a unit.
+    pub(crate) fn matrix_role_template(&self) -> Self {
+        Self {
+            unit: None,
+            ..self.clone()
+        }
+    }
+
     pub(crate) fn with_default_unit(&self, unit: &crate::units::Unit) -> Self {
         let mut copy = self.clone();
         copy.unit
