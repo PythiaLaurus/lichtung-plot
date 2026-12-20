@@ -54,6 +54,11 @@ repeat by source row. `_cells` methods explicitly bind expanded slots, and
 select the generated dimension. Scope is never guessed from matching lengths.
 Many-y Line bounds require matching collections/matrices; one pair is not reused.
 
+Use `binding::with_unit` to declare a unit on a view, for example
+`Histogram::new(with_unit(periods.view(), "s")?)?`. You can also wrap supplied bin edges,
+heights and independent curve columns individually. See [distribution units](#distribution-units)
+for target selection, bin widths and density readback.
+
 Histogram `geometry(lower, upper, height, stat)` accepts supplied bins alone.
 Use `geometry_from_data(source, lower, upper, height, stat)` for source columns.
 Add optional `kde(x, density)` and `rug(x, baseline, top)` with direct variables,

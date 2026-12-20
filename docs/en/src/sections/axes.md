@@ -95,6 +95,75 @@ specify a common target or request automatic selection. A bare column
 needs a source declaration. A title such as “Distance (cm)” supplies no
 measurement information.
 
+<a id="distribution-units"></a>
+#### Reading a distribution after changing units
+
+A period histogram has two bins, 1–2 s and 2–4 s, with probability masses
+0.25 and 0.75. Converting to frequency reverses their order. The second
+bin now spans 0.25–0.5 Hz, so its height is 0.75 / 0.25 = **3 per Hz**.
+The area still gives the probability.
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.stats import BinField
+from lichtung_plot.units import Equivalency
+
+plot = lp.histogram(
+    bin_lower=[1., 2.], bin_upper=[2., 4.],
+    bin_height=[0.25, 0.375], bin_stat="density",
+).x_unit("s").y_unit("1/s")
+plot.x_target_unit("Hz", equivalency=Equivalency.period_frequency())
+result = plot.stat_result()
+units = {info.field: info.get_unit() for info in result.bins.fields()}
+assert units[BinField.DENSITY].same_representation("1/Hz")
+print(list(result.bins.values(BinField.WIDTH)))    # [0.25, 0.5]
+print(list(result.bins.values(BinField.DENSITY)))  # [3.0, 0.5]
+```
+
+With samples, choose the bin width in the input unit. Here each bin spans
+one second before conversion. Counts and their source rows travel with
+each bin. Read `width` in the target difference unit, `frequency` in
+counts per unit and `density` in probability per unit. `get_unit()` also
+reports `count` for exact integer counts in a measured histogram. It
+returns `None` for fields without a unit, such as a group key.
+
+```rust
+use lichtung_plot::{
+    plots::HistogramInput, stats::HistogramBins, units::Equivalency, NumericValues, Plot,
+};
+
+fn main() -> lichtung_plot::Result<()> {
+    let periods = NumericValues::new("period", [1., 1.5, 2., 4.]).unit("s")?;
+    let plot = Plot::histogram(HistogramInput::samples(periods))
+        .bins(HistogramBins::Width(1.))
+        .x_target_unit_with("Hz", Equivalency::period_frequency())?;
+    let result = plot.stat_result()?;
+    for field in result.bins().fields() {
+        let unit = field.get_unit().map(|u| u.expression());
+        println!("{}: {unit:?}", field.name());
+    }
+    Ok(())
+}
+```
+
+For a continuous density, each evaluated height is divided by the absolute
+derivative of the coordinate conversion at that node. The kernel is fitted
+in the original measurement space. Converting millimetres to centimetres
+scales the bandwidth by 0.1. For period to frequency or wavelength to frequency there
+is no single converted bandwidth: `DensityResult.bandwidth_unit` and
+`HistogramResult.kde_bandwidth_unit` in Python give the original difference
+unit. In Rust call `bandwidth_unit()` or `kde_bandwidth_unit()`. The entire
+evaluated support must be valid, including nodes outside the visible window.
+
+For box plots, violins and rainclouds, set the value axis with `y_unit`
+and `y_target_unit`. A decreasing conversion exchanges the lower and upper
+quartiles. Violin and sample raincloud profiles expose the units on
+`coordinate`, `density` and `bandwidth`; normalized widths and strip
+positions are dimensionless. Supplied bins, KDE nodes and raincloud
+geometry are reused without fitting a kernel. A supplied curve has no
+inferred bandwidth. Compare `plot.get_geometry()` with the converted
+histogram's `result.geometry` or the raincloud's `plot.stat_result()`.
+
 #### Reading a sound pressure level
 
 For a pressure level, the reference is part of the measurement.

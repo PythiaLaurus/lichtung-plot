@@ -52,6 +52,10 @@ Plot 以释放该上下文，再于发布前释放数据框，复用冻结的输
 `.split(field)` 或 `.split_grid(row, column)` 从点层自己的源或直接值分配原始键，
 以及 `get_target()`／`get_split()` 读回，在本地检查长度并保留字段与来源身份。
 
+用 `binding::with_unit` 给所选列声明单位，例如
+`Histogram::from_data(&frame, with_unit("period", "s")?)?`。也可以分别标记给定箱界、箱高和独立曲线的列。
+[分布单位示例](#distribution-units)展示如何设置目标单位、读取箱宽和密度。
+
 Histogram 的 `geometry(lower, upper, height, stat)` 只要求给定箱。
 使用 `geometry_from_data(source, lower, upper, height, stat)` 绑定箱表；
 需要时再用直接变量 `kde(x, density)`、`rug(x, baseline, top)`，

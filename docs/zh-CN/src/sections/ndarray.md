@@ -47,6 +47,10 @@
 `hue_columns`、`group_columns`、`series_columns` 和列维度分面方法选择生成维度。
 绝不按长度猜作用域。多 y 的 Line 上下界必须是匹配的列集合／矩阵，不能复用一对界限。
 
+用 `binding::with_unit` 给数组视图声明单位，例如
+`Histogram::new(with_unit(periods.view(), "s")?)?`。也可以分别标记给定箱界、箱高和独立曲线的列。
+[分布单位示例](#distribution-units)展示如何设置目标单位、读取箱宽和密度。
+
 Histogram 的 `geometry(lower, upper, height, stat)` 只要求给定箱。
 使用 `geometry_from_data(source, lower, upper, height, stat)` 绑定箱表；
 需要时再用直接变量 `kde(x, density)`、`rug(x, baseline, top)`，
