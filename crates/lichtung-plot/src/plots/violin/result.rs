@@ -125,6 +125,7 @@ impl DensityProfiles {
         &self.0.normalized_width
     }
     /// Actual kernel bandwidth at each node of its group.
+    /// Nonlinear display conversions retain the original kernel unit.
     pub fn bandwidth(&self) -> &NumericValues {
         &self.0.bandwidth
     }
@@ -286,7 +287,7 @@ impl super::PreparedViolin {
         let coordinate = measured(coordinate, point)?;
         let density = measured(density, height)?;
         let display_maximum = measured(display_maximum, height)?;
-        let bandwidth = measured(bandwidth, units.map(|m| m.width.target()))?;
+        let bandwidth = measured(bandwidth, units.map(|m| m.bandwidth.target()))?;
         let normalized_width = if units.is_some() {
             normalized_width.unit("1")?
         } else {

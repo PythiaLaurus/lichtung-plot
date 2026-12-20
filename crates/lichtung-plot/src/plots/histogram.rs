@@ -186,7 +186,7 @@ impl HistogramSemantics {
             .prepare_alpha(AlphaTarget::Line, AlphaUnitKind::Single, &[])?
             .single()?;
         let mut contributions = None;
-        let mut bin_rows = None;
+        let mut bin_rows: Option<BinRows> = None;
         let mut kde_bandwidth = None;
         let measure = Measure::new(source, 0)?;
         let (mut range, mut bins, mut curve, mut rugs) = if let Some(input) =
@@ -305,17 +305,17 @@ impl HistogramSemantics {
             &[],
             data.facet_selector()?,
         )?;
-        let bin_alphas = crate::data::source::collect_source(
+        let mut bin_alphas = crate::data::source::collect_source(
             bins.iter().map(|bin| alpha.bin((bin.lower, bin.upper))),
         )?;
         let mut measured_widths = None;
         if let Some(units) = measure.as_deref() {
-            if data.source_resources().captures_results() {
+            if data.source_resources().captures_results() && units.position.is_affine() {
                 measured_widths = Some(crate::data::source::collect_source(bins.iter().map(
                     |bin| {
                         let width = bin.upper - bin.lower;
                         if width.is_finite() {
-                            units.width.convert(width)
+                            units.bandwidth.convert(width)
                         } else {
                             Ok(width)
                         }
@@ -328,6 +328,16 @@ impl HistogramSemantics {
                 &mut rugs,
                 &mut kde_bandwidth,
             )?;
+            if units.position.is_decreasing() {
+                bin_alphas.reverse();
+                if let Some(rows) = &mut bin_rows {
+                    std::sync::Arc::make_mut(rows).reverse();
+                }
+                if let Some(parts) = &mut contributions {
+                    parts.counts.reverse();
+                    parts.members.reverse();
+                }
+            }
             range = (bins[0].lower, bins[bins.len() - 1].upper);
         }
         let maximum = bins

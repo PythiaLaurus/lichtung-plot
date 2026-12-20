@@ -47,6 +47,7 @@ impl DensityResult {
         self.0.bandwidth
     }
     /// Physical difference unit of the bandwidth used by the estimator.
+    /// Nonlinear display conversions retain the original kernel unit.
     pub fn bandwidth_unit(&self) -> Option<&crate::units::Unit> {
         self.0.bandwidth_unit.as_ref()
     }
@@ -166,7 +167,7 @@ impl DensityResult {
             fields,
             display,
             bandwidth: Some(values.bandwidth),
-            bandwidth_unit: values.measure.map(|m| m.width.target().clone()),
+            bandwidth_unit: values.measure.map(|m| m.bandwidth.target().clone()),
             denominator: Some(values.denominator.into()),
             support: (
                 *values.grid.first().expect("actual evaluated nodes"),

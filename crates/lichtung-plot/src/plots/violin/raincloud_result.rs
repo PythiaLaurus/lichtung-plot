@@ -121,15 +121,19 @@ pub(crate) fn supplied_result(
             "raincloud geometry has no three independent input domains".into(),
         ));
     };
-    let relation = |domain: &crate::data::DataDomainInfo| {
-        crate::data::source::collect_source(
-            (0..domain.shape()[0])
-                .map(|slot| Ok(Some(SourceMembers::from_domains(&[domain], [slot])?))),
-        )
+    let relation = |domain: &crate::data::DataDomainInfo, slots: Option<&[usize]>| {
+        crate::data::source::collect_source((0..domain.shape()[0]).map(|slot| {
+            let source = slots.map_or(slot, |order| order[slot]);
+            Ok(Some(SourceMembers::from_domains(&[domain], [source])?))
+        }))
     };
     geometry.clone().with_result_domains(
         owner,
-        [relation(summary)?, relation(density)?, relation(points)?],
+        [
+            relation(summary, None)?,
+            relation(density, prepared.density_slots.as_deref())?,
+            relation(points, None)?,
+        ],
         points.source_rows(),
         geometry.get_profiles().cloned(),
     )

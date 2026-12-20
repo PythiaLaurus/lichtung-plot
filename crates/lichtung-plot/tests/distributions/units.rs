@@ -514,3 +514,5 @@ fn constant_groups_and_singletons_keep_their_display_bandwidth() -> Result<()> {
         .is_err());
     Ok(())
 }
+
+mod nonlinear;

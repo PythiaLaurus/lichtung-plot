@@ -111,15 +111,25 @@ impl PlotDescription {
 
     fn resolve_unit(&self, side: usize) -> Result<Option<Unit>> {
         if let Some(child) = self.distribution_strip(side) {
-            if child.source_unit(side).is_none() && self.source_unit(side).is_some() {
+            if self.axis_equivalency(side).is_some()
+                || (child.source_unit(side).is_none() && self.source_unit(side).is_some())
+            {
                 let mut inherited = child.clone();
-                inherited.payload_mut().axes[side].units_mut().source =
-                    self.source_unit(side).cloned();
+                self.inherit_strip_axis(&mut inherited, side);
                 return Self::shared_axis_target(&[self, &inherited], side);
             }
             return Self::shared_axis_target(&[self, child], side);
         }
         Self::shared_axis_target(&[self], side)
+    }
+
+    fn inherit_strip_axis(&self, child: &mut Self, side: usize) {
+        if child.source_unit(side).is_none() {
+            child.payload_mut().axes[side].units_mut().source = self.source_unit(side).cloned();
+        }
+        if let Some(relation) = self.axis_equivalency(side) {
+            child.payload_mut().axes[side].units_mut().equivalency = Some(relation);
+        }
     }
 
     fn prepare_distribution_strips(
@@ -135,9 +145,7 @@ impl PlotDescription {
                 .as_mut()
                 .expect("mounted strip")
                 .child;
-            if child.source_unit(side).is_none() {
-                child.payload_mut().axes[side].units_mut().source = self.source_unit(side).cloned();
-            }
+            self.inherit_strip_axis(child, side);
             let mut shared = [None; 2];
             shared[side] = target;
             if let Some(measured) = child.measured_copy_with(shared)? {

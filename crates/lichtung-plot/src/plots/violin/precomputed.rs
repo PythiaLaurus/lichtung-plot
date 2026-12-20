@@ -18,6 +18,7 @@ use crate::theme::CategoryColors;
 #[derive(Debug)]
 pub(crate) struct PreparedRaincloud {
     pub(super) geometry: Box<crate::plots::RaincloudGeometry>,
+    pub(super) density_slots: Option<Vec<usize>>,
     pub(crate) range: (f64, f64),
     groups: Vec<PreparedRaincloudGroup>,
 }
@@ -244,64 +245,10 @@ struct PreparedRaincloudGroup {
     fill_alpha: Option<ResolvedAlpha>,
 }
 
-fn supplied_geometry(
-    chart: &crate::builder::PlotDescription,
-) -> crate::Result<crate::plots::RaincloudGeometry> {
-    let mut geometry = chart
-        .raincloud_geometry_input()
-        .ok_or_else(|| Error::Render("raincloud requires supplied geometry".into()))?
-        .clone();
-    let position = chart.distribution_position(1)?;
-    let Some(position) = position else {
-        if [
-            geometry.q1(),
-            geometry.median(),
-            geometry.q3(),
-            geometry.point_y(),
-        ]
-        .iter()
-        .any(|v| v.get_unit().is_some())
-        {
-            return Err(Error::Data(
-                "raincloud support requires a measurement unit".into(),
-            ));
-        }
-        if geometry.normalized_width().get_unit().is_some()
-            || geometry.normalized_strip().get_unit().is_some()
-        {
-            normalize_fractions(std::sync::Arc::make_mut(&mut geometry.data))?;
-        }
-        return Ok(geometry);
-    };
-    let data = std::sync::Arc::make_mut(&mut geometry.data);
-    for column in [
-        &mut data.q1,
-        &mut data.median,
-        &mut data.q3,
-        &mut data.density_y,
-        &mut data.point_y,
-    ] {
-        *column = column.convert_measurements(
-            column.get_unit().unwrap_or(position.source()),
-            position.target(),
-        )?;
-    }
-    normalize_fractions(data)?;
-    Ok(geometry)
-}
-
-fn normalize_fractions(data: &mut crate::geometry::RaincloudData) -> crate::Result<()> {
-    let fraction = crate::units::Unit::parse("1")?;
-    for column in [&mut data.normalized_width, &mut data.normalized_strip] {
-        *column = column.convert_measurements(column.get_unit().unwrap_or(&fraction), &fraction)?;
-    }
-    Ok(())
-}
-
 pub(crate) fn prepare(
     chart: &crate::builder::PlotDescription,
 ) -> Result<(PreparedRaincloud, Vec<String>, Vec<String>), Error> {
-    let geometry = Box::new(supplied_geometry(chart)?);
+    let (geometry, density_slots) = super::measure::supplied_geometry(chart)?;
     let input = &geometry;
     let membership = input.membership()?;
     let range = membership.range;
@@ -400,6 +347,7 @@ pub(crate) fn prepare(
     Ok((
         PreparedRaincloud {
             geometry,
+            density_slots,
             range,
             groups,
         },
