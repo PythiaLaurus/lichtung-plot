@@ -513,11 +513,14 @@ fn append_standalone_grid_lines<'s, 'a>(
     standalone_cache: &mut HashMap<&'s InstanceId, CachedStandaloneGrid>,
     lines: &mut Vec<[Point2D; 2]>,
 ) -> std::result::Result<(), PlanError> {
-    let axis = grid.get_axis();
+    let identity = grid.get_axis().identity();
+    let axis = match input {
+        Some(GridInput::Measured(axis)) => axis.as_ref(),
+        _ => grid.get_axis(),
+    };
     let options = axis.get_options();
     let horizontal = axis.side().is_horizontal();
     let dest_axis_side = axis.orientation();
-    let identity = axis.identity();
     if !standalone_cache.contains_key(identity) {
         let entry = if let Some(GridInput::NonNumeric(source)) = input {
             non_numeric_grid(source, target_panel, theme, binding)?
@@ -526,7 +529,7 @@ fn append_standalone_grid_lines<'s, 'a>(
             let breaks = if let Some(GridInput::Breaks(breaks)) = input {
                 crate::data::source::collect_source(breaks.iter().copied().map(Ok))?
             } else {
-                Vec::new()
+                options.breaks.clone()
             };
             let projection = super::independent::single_channel_projection(
                 horizontal,
@@ -731,11 +734,7 @@ fn validate_borrowed_secondary_axis(
         effective.kind(),
         crate::coordinates::SecondaryAxisKind::Independent
     ) && registered.secondary_temporal.contains_key(&reference);
-    if matches!(
-        effective.kind(),
-        crate::coordinates::SecondaryAxisKind::Converted(_)
-    ) && primary_categorical
-    {
+    if effective.is_converted() && primary_categorical {
         return Err(fail(
             "converted secondary axes require a continuous primary axis",
         ));

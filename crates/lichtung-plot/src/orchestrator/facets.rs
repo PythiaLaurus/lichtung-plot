@@ -320,6 +320,10 @@ pub(crate) fn prepare_facet_scopes<'src>(
     )?;
     let mut themes = source.payload.panel_themes.facets()?;
     for (slot, (grid_slot, cell, rows)) in panels.into_iter().enumerate() {
+        let source = rows
+            .original_cell(source)
+            .and_then(|key| source.payload.measured_facets.get(&key))
+            .unwrap_or(source);
         let render_name = data::render_scope(source, &rows)?;
         let scope = super::registration::Scope::new(
             source,

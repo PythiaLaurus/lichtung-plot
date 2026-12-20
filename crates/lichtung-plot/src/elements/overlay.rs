@@ -640,7 +640,7 @@ pub(crate) fn plan_secondary_axis_for_overlay(
             if let Some(found) = matching.get(*index) {
                 match found.kind() {
                     SecondaryAxisKind::Independent => Ok(None),
-                    SecondaryAxisKind::Converted(_) => Err(Error::Data(
+                    SecondaryAxisKind::Converted(_) | SecondaryAxisKind::ConvertedUnit(_) => Err(Error::Data(
                         format!(
                             "cannot attach an overlay layer to converted secondary axis {side:?}[{index}]; declare an independent secondary axis or choose a free index"
                         )

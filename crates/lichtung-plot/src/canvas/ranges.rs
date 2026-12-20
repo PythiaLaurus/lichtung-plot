@@ -539,8 +539,18 @@ pub(super) fn declare_group<'src>(
             }
             AxisRef::Secondary { index, .. } => {
                 let sec = effective_secondary(panel, &axis, *index)?;
+                let unit = sec.display_unit();
+                if member_index == 0 {
+                    reference = unit.cloned();
+                }
+                measurements::validate(unit, reference.as_ref(), share, false).map_err(|e| {
+                    e.with_prefix(&format!("{axis:?} panel {:?}", panel.scope.panel_path()))
+                })?;
                 if let Some(raw) = sec.get_options().window {
-                    window.configure(raw, "secondary")?;
+                    window.configure(
+                        measurements::translate(raw, unit, reference.as_ref())?,
+                        "secondary",
+                    )?;
                 }
                 secondary.push(sec);
             }
@@ -548,11 +558,16 @@ pub(super) fn declare_group<'src>(
         }
     }
     if let Some(range) = window.explicit {
-        for id in &members {
+        for (index, id) in members.iter().enumerate() {
             crate::operation::check()?;
             let panel = &mut panels[id.slot];
             if matches!(axis, AxisRef::Secondary { .. }) {
-                install_secondary(panel, &axis, Some(range), (level, ordinal))?;
+                let local = measurements::translate(
+                    range,
+                    reference.as_ref(),
+                    secondary[index].display_unit(),
+                )?;
+                install_secondary(panel, &axis, Some(local), (level, ordinal))?;
             } else {
                 let side = usize::from(axis == AxisRef::Y);
                 panel.canvas_axes[side]
@@ -1258,7 +1273,12 @@ fn converted_primary_range(
         crate::operation::check()?;
         let other = converted_primary(&panels[id.slot], side, context)?;
         let common_group = first.group.is_some() && first.group == other.group;
-        if first.range != other.range || !(common_group || first.fixed && other.fixed) {
+        let other_range = measurements::translate(
+            other.range,
+            other.spec.effective_unit(),
+            first.spec.effective_unit(),
+        )?;
+        if first.range != other_range || !(common_group || first.fixed && other.fixed) {
             return Err(Error::Data(format!(
                 "{context}: converted axes require the same primary {label} window; share the primary {label} axis first or set identical explicit windows"
             ).into()));
@@ -1315,10 +1335,17 @@ fn reconcile_secondary(
             share == RangeShare::Ticks,
         )?;
         if !sec.is_converted() {
-            window.include_independent(&panels[id.slot], axis, primary, sec, &context)?;
+            window.include_independent(
+                &panels[id.slot],
+                axis,
+                primary,
+                sec,
+                first.display_unit(),
+                &context,
+            )?;
         }
     }
-    let range = if let Some(transform) = first.transform() {
+    let range = if let Some(transform) = first.mapping()? {
         let base = converted_primary_range(panels, &members, primary, share, &context)?;
         transform.validate_domain(base, &[])?;
         // Only for initial exact-tick validation. Never install this as an
@@ -1330,30 +1357,20 @@ fn reconcile_secondary(
             .or(window.automatic)
             .expect("nonempty independent group")
     };
-    validate_secondary_range(range, &declarations, &context)?;
+    validate_secondary_range(range, &context)?;
     let policy = if share == RangeShare::Ticks {
         let policy = SharedTickPolicy::resolve_secondary(
             &context,
             declarations.iter().map(|sec| sec.get_options()),
         )?;
-        let zone = |id: &PlotOccurrenceId| {
-            panels[id.slot]
-                .secondary_temporal
-                .get(axis)
-                .and_then(|temp| temp.effective_zone(policy.secondary().time_generation.as_ref()))
-        };
-        let reference = zone(&members[0]);
-        if members.iter().skip(1).any(|id| zone(id) != reference) {
-            return Err(Error::Data(
-                format!("{context}: shared ticks require matching temporal display zones").into(),
-            ));
-        }
+        validate_secondary_zones(panels, &members, axis, &policy, &context)?;
         Some(policy)
     } else {
         None
     };
     for (id, sec) in members.iter().zip(&declarations) {
         crate::operation::check()?;
+        let range = measurements::translate(range, first.display_unit(), sec.display_unit())?;
         let opts = sec.get_options();
         if let Some(temporal) = panels[id.slot].secondary_temporal.get(axis) {
             if let Some(exact) = &opts.temporal_exact_ticks {
@@ -1365,9 +1382,7 @@ fn reconcile_secondary(
             }
             sec.validate_numeric_ticks(range, &context)?;
         }
-    }
-    if explicit.is_none() {
-        for id in &members {
+        if explicit.is_none() {
             install_secondary(
                 &mut panels[id.slot],
                 axis,
@@ -1389,20 +1404,29 @@ fn reconcile_secondary(
     Ok(())
 }
 
-fn validate_secondary_range(
-    range: (f64, f64),
-    declarations: &[Cow<'_, crate::coordinates::SecondaryAxis>],
+fn validate_secondary_zones(
+    panels: &[PlotRegistrationBuild<'_>],
+    members: &[PlotOccurrenceId],
+    axis: &AxisRef,
+    policy: &SharedTickPolicy,
     context: &str,
 ) -> Result<()> {
-    // An untyped first member cannot bridge two incompatible units.
-    let mut units = declarations
-        .iter()
-        .filter_map(|sec| sec.get_options().result_unit.as_deref());
-    if let Some(first) = units.next() {
-        if units.any(|other| other != first) {
-            return Err(Error::Data(format!("{context}: conflicting units").into()));
-        }
+    let zone = |id: &PlotOccurrenceId| {
+        panels[id.slot]
+            .secondary_temporal
+            .get(axis)
+            .and_then(|temp| temp.effective_zone(policy.secondary().time_generation.as_ref()))
+    };
+    let reference = zone(&members[0]);
+    if members.iter().skip(1).any(|id| zone(id) != reference) {
+        return Err(Error::Data(
+            format!("{context}: shared ticks require matching temporal display zones").into(),
+        ));
     }
+    Ok(())
+}
+
+fn validate_secondary_range(range: (f64, f64), context: &str) -> Result<()> {
     if !range.0.is_finite() || !range.1.is_finite() || range.0 >= range.1 {
         return Err(Error::Data(
             format!("{context}: domain must be finite and strictly ascending").into(),
@@ -1418,6 +1442,7 @@ impl NumericWindow {
         axis: &AxisRef,
         primary: usize,
         sec: &crate::coordinates::SecondaryAxis,
+        reference: Option<&crate::units::Unit>,
         context: &str,
     ) -> Result<()> {
         let opts = sec.get_options();
@@ -1436,13 +1461,16 @@ impl NumericWindow {
             }
             self.include(temporal.display_extent()?);
         } else if self.explicit.is_none() {
-            self.include(
-                panel
-                    .secondary_auto_ranges
-                    .get(axis)
-                    .copied()
-                    .unwrap_or(fallback),
-            );
+            let local = panel
+                .secondary_auto_ranges
+                .get(axis)
+                .copied()
+                .unwrap_or(fallback);
+            self.include(measurements::translate(
+                local,
+                sec.display_unit(),
+                reference,
+            )?);
         }
         Ok(())
     }

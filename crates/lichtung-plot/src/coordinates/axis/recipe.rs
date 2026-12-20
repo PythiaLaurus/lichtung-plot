@@ -2,7 +2,8 @@
 use toml_edit::{Array, InlineTable, Item, TableLike, Value};
 
 use super::{
-    parts::Parts, Axis, AxisInput, AxisOptions, AxisRef, AxisSide, AxisSource, PanelPath, Ticks,
+    parts::Parts, Axis, AxisInput, AxisOptions, AxisOrigin, AxisRef, AxisSide, AxisSource,
+    PanelPath, Ticks,
 };
 use crate::{
     builder::recipe::{encode_labels, non_grid_labels_schema, overrides, read_labels},
@@ -489,11 +490,13 @@ impl Blueprint {
         self.formulas.resolve(resolver)?;
         let mut axis = match self.origin {
             Origin::Panel(path, axis) => Axis::from_panel(path, axis),
-            Origin::Window(side) => self
-                .options
-                .get_axis_limits()
-                .expect("window declaration")
-                .into_axis(side)?,
+            Origin::Window(side) => Axis {
+                side,
+                parts: self.parts,
+                options: crate::data::source::source_arc(AxisOptions::new())?,
+                origin: AxisOrigin::Window,
+                identity: crate::data::InstanceId::new(),
+            },
             Origin::Data(side, role, kind, unit) => {
                 let values = if kind == "keys" {
                     match role.key_category(resolver)?.key_values() {

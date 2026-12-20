@@ -1775,8 +1775,14 @@ pub(crate) fn validate_secondary_axes_compatible(
             }
             Ok(())
         }
-        (SecondaryAxisKind::Converted(ta), SecondaryAxisKind::Converted(tb)) => {
-            if ta != tb {
+        (SecondaryAxisKind::Converted(_), SecondaryAxisKind::Converted(_))
+        | (SecondaryAxisKind::ConvertedUnit(_), SecondaryAxisKind::ConvertedUnit(_)) => {
+            if a.get_transform() != b.get_transform()
+                || a.get_input_unit() != b.get_input_unit()
+                || a.get_equivalency() != b.get_equivalency()
+                || (a.get_transform().is_some() && a.get_result_unit() != b.get_result_unit())
+                || (share_ticks && a.mapping()? != b.mapping()?)
+            {
                 return Err(Error::Data(
                     "canvas secondary range group cannot merge converted axes with different transforms"
                         .into(),
@@ -1807,7 +1813,7 @@ fn validate_secondary_options_ticks(a: &AxisOptions, b: &AxisOptions) -> Result<
             "canvas secondary range group with mode='ticks' requires identical direction".into(),
         ));
     }
-    if a.result_unit != b.result_unit {
+    if a.get_result_unit() != b.get_result_unit() {
         return Err(Error::Data(
             "canvas secondary range group with mode='ticks' requires identical result_unit labels"
                 .into(),

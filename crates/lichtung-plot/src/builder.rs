@@ -26,6 +26,7 @@ pub(crate) mod mount;
 mod panel_selection;
 mod panel_themes;
 mod scale_units;
+mod secondary_units;
 mod table;
 mod text_clear;
 mod text_layout;
@@ -1276,7 +1277,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         mut self,
         target: crate::elements::ViewTarget,
         axis: crate::coordinates::AxisRef,
-        edit: crate::coordinates::AxisOptions,
+        mut edit: crate::coordinates::AxisOptions,
     ) -> crate::Result<Self> {
         if self
             .description
@@ -1285,9 +1286,20 @@ impl<K: crate::kind::Marker> Plot<K> {
             return Ok(self);
         }
         validate_axis_in_entry(&self.description, &target, &axis, &edit)?;
+        self.description
+            .capture_local_units(&target, &axis, &mut edit)?;
         let overrides = &mut self.description.payload_mut().local_axis_overrides;
+        let independent_source = match axis {
+            crate::coordinates::AxisRef::Secondary { side, .. } if edit.get_unit().is_some() => {
+                Some(usize::from(!side.is_horizontal()))
+            }
+            _ => None,
+        };
         overrides.push((target, axis, edit));
         local_axis::retire_callbacks(overrides);
+        if let Some(side) = independent_source {
+            self.description.capture_layer_sources(side);
+        }
         Ok(self)
     }
 
@@ -1298,12 +1310,11 @@ impl<K: crate::kind::Marker> Plot<K> {
         panel: &crate::layout::PanelPath,
         axis: &crate::coordinates::AxisRef,
     ) -> crate::Result<crate::coordinates::SecondaryAxis> {
+        self.description
+            .validate_axis_target(&crate::elements::ViewTarget::Members(vec![panel.clone()]))?;
         let base = self
             .get_secondary_axis(axis)
-            .ok_or_else(|| {
-                crate::Error::Data(format!("undeclared secondary axis {axis:?}").into())
-            })?
-            .clone();
+            .map_err(|e| e.with_prefix(&format!("panel {panel:?}")))?;
         let orig_facet = panel.steps().iter().rev().find_map(|step| match step {
             crate::layout::PanelStep::Facet(cell) => Some(cell),
             _ => None,
@@ -1314,7 +1325,7 @@ impl<K: crate::kind::Marker> Plot<K> {
                 merge_axis_options(&mut opts, edit);
             }
         }
-        base.options(opts)
+        base.with_effective_options(opts)
     }
 
     /// Override the primary marker shape (including custom [`crate::style::PointShape::path`], `03`).
@@ -1383,7 +1394,15 @@ pub(crate) fn validate_axis_in_entry(
     edit: &crate::coordinates::AxisOptions,
 ) -> crate::Result<()> {
     description.validate_axis_target(target)?;
-    if let Some((lo, hi)) = edit.window {
+    edit.validate_units()?;
+    if !matches!(axis, crate::coordinates::AxisRef::Secondary { .. })
+        && (edit.get_result_unit().is_some() || edit.patch.result_unit_clear)
+    {
+        return Err(crate::Error::Data(
+            format!("{target:?} {axis:?}: result_unit requires a manual secondary axis").into(),
+        ));
+    }
+    if let Some((lo, hi)) = edit.window.filter(|_| !edit.has_physical_window()) {
         if !lo.is_finite() || !hi.is_finite() || lo >= hi {
             return Err(crate::Error::Data(
                 format!("axis_in window requires finite lo < hi; got ({lo}, {hi})").into(),
@@ -1397,7 +1416,7 @@ pub(crate) fn validate_axis_in_entry(
     if !edit.breaks.is_empty() {
         let _ = crate::coordinates::scale::normalize_breaks(&edit.breaks, "axis_in")?;
     }
-    if let Some(win) = edit.window {
+    if let Some(win) = edit.window.filter(|_| !edit.has_physical_window()) {
         // Function scales need the actual panel and its resolved window.
         if !edit.scale.is_function() && (edit.patch.scale || edit.scale.is_nonlinear()) {
             let _ = edit.scale.validate_range(win, "axis_in")?;
@@ -1427,7 +1446,7 @@ pub(crate) fn validate_axis_in_entry(
                     ));
                 }
             }
-            if let Some((lo, hi)) = edit.window {
+            if let Some((lo, hi)) = edit.window.filter(|_| !edit.has_physical_window()) {
                 let tol = 1e-12 * (hi - lo).abs().max(1.0);
                 if t.position < lo - tol || t.position > hi + tol {
                     return Err(crate::Error::Data(
@@ -1541,7 +1560,15 @@ pub(crate) fn validate_axis_in_entry(
                             .into(),
                     )
                 })?;
+            found
+                .check_unit_edit(edit)
+                .map_err(|err| err.with_prefix(&format!("{target:?} {axis:?}")))?;
             let sec_temporal_kind = description.secondary_axis_temporal_kind(*side, *index);
+            if sec_temporal_kind.is_some() && edit.edits_units() {
+                return Err(crate::Error::Data(
+                    format!("{target:?} {axis:?}: units require a numeric axis").into(),
+                ));
+            }
             if edit.has_temporal_fields() {
                 let Some(temp_kind) = sec_temporal_kind else {
                     return Err(crate::Error::Data(
@@ -1677,6 +1704,11 @@ pub(crate) fn validate_axis_in_entry(
             }
         }
         crate::coordinates::AxisRef::Floating(name) => {
+            if edit.edits_units() {
+                return Err(crate::Error::Data(
+                    format!("{target:?} {axis:?}: a floating axis has no independent unit").into(),
+                ));
+            }
             if edit.has_temporal_fields() {
                 return Err(crate::Error::Data(
                     format!(
@@ -1790,13 +1822,7 @@ pub(crate) fn merge_axis_options(
         dst.visible = src.visible;
         dst.patch.visible = true;
     }
-    if src.patch.result_unit_clear {
-        dst.result_unit = None;
-        dst.patch.result_unit_clear = true;
-    } else if src.result_unit.is_some() {
-        dst.result_unit.clone_from(&src.result_unit);
-        dst.patch.result_unit_clear = false;
-    }
+    src.merge_unit_edit(dst);
 }
 
 impl PlotDescription {
@@ -1821,10 +1847,7 @@ impl PlotDescription {
             options.x_axis,
             Some(crate::coordinates::AxisRef::Secondary { .. })
         ) {
-            Some(crate::coordinates::AxisOptions::from_authored_spec(
-                other_desc.x_axis_spec(),
-                other_desc.x_label_text_provided().cloned(),
-            )?)
+            Some(other_desc.inherited_options(0)?)
         } else {
             None
         };
@@ -1832,10 +1855,7 @@ impl PlotDescription {
             options.y_axis,
             Some(crate::coordinates::AxisRef::Secondary { .. })
         ) {
-            Some(crate::coordinates::AxisOptions::from_authored_spec(
-                other_desc.y_axis_spec(),
-                other_desc.y_label_text_provided().cloned(),
-            )?)
+            Some(other_desc.inherited_options(1)?)
         } else {
             None
         };

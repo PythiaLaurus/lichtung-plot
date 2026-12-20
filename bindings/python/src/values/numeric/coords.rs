@@ -6,10 +6,11 @@ use pyo3::prelude::*;
 use pyo3::types::{PyString, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
-use super::scale::extract_axis_scale;
+use super::axis::{AxisRoots, PyAxisOptions};
 use super::{cleared, PyMinorTicks, PyNumericFormat, PyTickGeneration, PyTimeTicks};
 use crate::callbacks::{self, CallbackRoots};
 use crate::native_error;
+use crate::values::units::{extract_unit, PyEquivalency, PyUnit};
 use crate::values::{text_value, PyColor, PyText};
 
 /// Reference to a primary, secondary, or named floating coordinate axis.
@@ -159,6 +160,14 @@ impl PyUnitTransform {
 
 #[pymethods]
 impl PyUnitTransform {
+    fn forward(&self, py: Python<'_>, value: f64) -> PyResult<f64> {
+        self.snapshot(py)?.0.forward(value).map_err(native_error)
+    }
+
+    fn inverse(&self, py: Python<'_>, value: f64) -> PyResult<f64> {
+        self.snapshot(py)?.0.inverse(value).map_err(native_error)
+    }
+
     #[staticmethod]
     #[pyo3(signature = (scale, offset=0.0))]
     fn affine(
@@ -213,6 +222,109 @@ impl PyUnitTransform {
     }
 }
 
+/// Class access constructs a declaration; instance access reads its independent options.
+#[pyclass(module = "lichtung_plot.coordinates", frozen)]
+struct IndependentAxis;
+
+#[pymethods]
+impl IndependentAxis {
+    fn __get__(
+        slf: &Bound<'_, Self>,
+        instance: Option<PyRef<'_, PySecondaryAxis>>,
+        _owner: Option<&Bound<'_, pyo3::types::PyType>>,
+    ) -> PyResult<Py<PyAny>> {
+        let Some(instance) = instance else {
+            return Ok(slf.clone().into_any().unbind());
+        };
+        let py = slf.py();
+        let (axis, roots) = instance.snapshot(py)?;
+        let Some(options) = axis.get_independent() else {
+            return Ok(py.None());
+        };
+        let roots = AxisRoots {
+            scale: callbacks::clone_roots(py, &roots)?,
+            generation: callbacks::clone_roots(py, &roots)?,
+            format: callbacks::clone_roots(py, &roots)?,
+            minor: roots,
+        };
+        Ok(Py::new(
+            py,
+            PyAxisOptions {
+                options: options.clone(),
+                roots,
+            },
+        )?
+        .into_any())
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "axis options or individual independent-axis keywords"
+    )]
+    #[pyo3(signature = (side, options=None, *, limits=None, scale=None, reversed=None, label=None, visible=None,
+        unit=None, target_unit=None, equivalency=None))]
+    fn __call__(
+        slf: &Bound<'_, Self>,
+        side: &str,
+        options: Option<&PyAxisOptions>,
+        limits: Option<&Bound<'_, PyTuple>>,
+        scale: Option<&Bound<'_, PyAny>>,
+        reversed: Option<bool>,
+        label: Option<&Bound<'_, PyAny>>,
+        visible: Option<bool>,
+        unit: Option<&Bound<'_, PyAny>>,
+        target_unit: Option<&Bound<'_, PyAny>>,
+        equivalency: Option<&PyEquivalency>,
+    ) -> PyResult<PySecondaryAxis> {
+        let py = slf.py();
+        let side = core::coordinates::AxisSide::parse(side).map_err(native_error)?;
+        let (options, roots) = if let Some(options) = options {
+            if limits.is_some()
+                || scale.is_some()
+                || reversed.is_some()
+                || label.is_some()
+                || visible.is_some()
+                || unit.is_some()
+                || target_unit.is_some()
+                || equivalency.is_some()
+            {
+                return Err(PyTypeError::new_err(
+                    "pass AxisOptions or individual independent axis keywords",
+                ));
+            }
+            (options.options.clone(), options.roots.pinned_roots(py)?)
+        } else {
+            let (options, roots) = crate::values::object_model::extract_axis_options(
+                limits.map(Bound::as_any),
+                scale,
+                reversed,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                false,
+                None,
+                false,
+                label,
+                visible,
+                unit,
+                target_unit,
+                equivalency,
+                (false, false),
+                None,
+                false,
+            )?;
+            (options, roots.pinned_roots(py)?)
+        };
+        let axis = core::coordinates::SecondaryAxis::independent(side)
+            .options(options)
+            .map_err(native_error)?;
+        Ok(PySecondaryAxis::from_parts(axis, roots))
+    }
+}
+
 /// Secondary axis declaration (`converted` or `independent`).
 #[pyclass(name = "SecondaryAxis", module = "lichtung_plot.coordinates", weakref)]
 pub(crate) struct PySecondaryAxis {
@@ -250,7 +362,7 @@ impl PySecondaryAxis {
         side: &str,
         transform: &PyUnitTransform,
         label: Option<&Bound<'_, PyAny>>,
-        result_unit: Option<String>,
+        result_unit: Option<&Bound<'_, PyAny>>,
         visible: bool,
     ) -> PyResult<Self> {
         let side = core::coordinates::AxisSide::parse(side).map_err(native_error)?;
@@ -261,56 +373,63 @@ impl PySecondaryAxis {
             axis = axis.label(text_value(lbl)?);
         }
         if let Some(unit) = result_unit {
-            axis = axis.result_unit(unit);
+            axis = axis
+                .result_unit(extract_unit(unit)?)
+                .map_err(native_error)?;
         }
         axis = axis.visible(visible);
         Ok(Self::from_parts(axis, roots))
     }
 
     #[staticmethod]
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "complete independent secondary axis options"
-    )]
-    #[pyo3(signature = (side, *, limits=None, scale=None, reversed=false, label=None, result_unit=None, visible=true))]
-    fn independent(
-        py: Python<'_>,
+    #[pyo3(signature = (side, unit, *, equivalency=None, label=None, visible=true))]
+    fn converted_unit(
         side: &str,
-        limits: Option<&Bound<'_, PyTuple>>,
-        scale: Option<&Bound<'_, PyAny>>,
-        reversed: bool,
+        unit: &Bound<'_, PyAny>,
+        equivalency: Option<&PyEquivalency>,
         label: Option<&Bound<'_, PyAny>>,
-        result_unit: Option<String>,
         visible: bool,
     ) -> PyResult<Self> {
         let side = core::coordinates::AxisSide::parse(side).map_err(native_error)?;
-        let mut axis = core::coordinates::SecondaryAxis::independent(side);
-        let mut roots = Vec::new();
-        if let Some(scale_obj) = scale {
-            let (sc, sc_roots) = extract_axis_scale(py, scale_obj)?;
-            axis = axis.scale(sc).map_err(native_error)?;
-            roots.extend(sc_roots);
+        let unit = extract_unit(unit)?;
+        let mut axis = match equivalency {
+            Some(eq) => core::coordinates::SecondaryAxis::converted_unit_with(side, unit, eq.0),
+            None => core::coordinates::SecondaryAxis::converted_unit(side, unit),
         }
-        if let Some(limits_tuple) = limits {
-            let (lo, hi) = crate::values::data::capture_axis_window(limits_tuple)?;
-            let opts = axis
-                .get_options()
-                .clone()
-                .axis_limits(lo, hi)
-                .map_err(native_error)?;
-            axis = axis.options(opts).map_err(native_error)?;
+        .map_err(native_error)?;
+        if let Some(label) = label {
+            axis = axis.label(text_value(label)?);
         }
-        if reversed {
-            axis = axis.reversed(true).map_err(native_error)?;
-        }
-        if let Some(lbl) = label {
-            axis = axis.label(text_value(lbl)?);
-        }
-        if let Some(unit) = result_unit {
-            axis = axis.result_unit(unit);
-        }
-        axis = axis.visible(visible);
-        Ok(Self::from_parts(axis, roots))
+        Ok(Self::from_parts(axis.visible(visible), Vec::new()))
+    }
+
+    #[classattr]
+    fn independent() -> IndependentAxis {
+        IndependentAxis
+    }
+
+    #[getter]
+    fn unit(&self, py: Python<'_>) -> PyResult<Option<PyUnit>> {
+        Ok(self.snapshot(py)?.0.get_unit().map(Into::into))
+    }
+
+    #[getter]
+    fn input_unit(&self, py: Python<'_>) -> PyResult<Option<PyUnit>> {
+        Ok(self.snapshot(py)?.0.get_input_unit().map(Into::into))
+    }
+
+    #[getter]
+    fn equivalency(&self, py: Python<'_>) -> PyResult<Option<PyEquivalency>> {
+        Ok(self.snapshot(py)?.0.get_equivalency().map(PyEquivalency))
+    }
+
+    #[getter]
+    fn transform(&self, py: Python<'_>) -> PyResult<Option<PyUnitTransform>> {
+        let (axis, roots) = self.snapshot(py)?;
+        Ok(axis.get_transform().map(|transform| PyUnitTransform {
+            native: Some(transform.clone()),
+            roots,
+        }))
     }
 
     fn format(&self, py: Python<'_>, format: Option<&PyNumericFormat>) -> PyResult<Self> {
@@ -430,9 +549,8 @@ impl PySecondaryAxis {
     }
 
     #[getter]
-    fn result_unit(&self, py: Python<'_>) -> PyResult<Option<String>> {
-        let (native, _) = self.snapshot(py)?;
-        Ok(native.get_options().result_unit.clone())
+    fn result_unit(&self, py: Python<'_>) -> PyResult<Option<PyUnit>> {
+        Ok(self.snapshot(py)?.0.get_result_unit().map(Into::into))
     }
 
     #[getter]

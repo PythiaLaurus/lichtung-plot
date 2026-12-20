@@ -384,8 +384,7 @@ impl Placements {
         crate::builder::validate_axis_in_entry(plot, &ViewTarget::Each, &axis, &edit)
             .map_err(|err| err.with_prefix(&self.owner_label(index)))?;
         let (plot, edits) = self.facet_edit(index);
-        edits.root.axis(plot, axis, edit);
-        Ok(())
+        edits.root.axis(plot, axis, edit)
     }
 }
 
@@ -644,8 +643,7 @@ impl Faceted {
         let mut target = target.into();
         if self.edit_regions(&mut target, |plot, controls| {
             crate::builder::validate_axis_in_entry(plot, &ViewTarget::Each, &axis, &edit)?;
-            controls.axis(plot, axis.clone(), edit.clone());
-            Ok(())
+            controls.axis(plot, axis.clone(), edit.clone())
         })? {
             return Ok(self);
         }

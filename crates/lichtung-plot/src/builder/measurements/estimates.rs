@@ -60,6 +60,7 @@ impl PlotDescription {
         &self,
         column: &NumericValues,
         source: &Unit,
+        rows: Option<&[usize]>,
     ) -> Result<(f64, f64)> {
         let mut extent = (f64::INFINITY, f64::NEG_INFINITY);
         let paired = match self.input_ref() {
@@ -80,7 +81,8 @@ impl PlotDescription {
                     .converter_to(&difference)?;
                 let mut position = *base;
                 extent = (position, position);
-                for (row, value) in deltas.iter().enumerate() {
+                for row in super::prepare::observation_slots(deltas, rows) {
+                    let value = deltas.get(row).flatten();
                     crate::operation::check()?;
                     let Some(value) = value.filter(|v| v.is_finite()) else {
                         return Err(Error::Data(
@@ -101,7 +103,8 @@ impl PlotDescription {
             }
             _ => None,
         };
-        for (slot, value) in column.iter().enumerate() {
+        for slot in super::prepare::observation_slots(column, rows) {
+            let value = column.get(slot).flatten();
             crate::operation::check()?;
             let Some(value) = value.filter(|v| v.is_finite()) else {
                 continue;

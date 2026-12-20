@@ -136,7 +136,7 @@ impl PlotDescription {
                     visible = Some(visible.unwrap_or_default().max(low.abs()).max(high.abs()));
                     continue;
                 }
-                child.visit_measurements(side, |unit, column| {
+                child.visit_measurements(side, None, child.source_unit(side), |unit, column| {
                     let convert = unit.unwrap_or(source).converter_to(source)?;
                     for value in column.iter().flatten().filter(|v| v.is_finite()) {
                         crate::operation::check()?;

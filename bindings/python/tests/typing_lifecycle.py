@@ -1566,3 +1566,22 @@ def elapsed_time_contract(plot: Line, info: DataRoleInfo) -> None:
     Duration.from_unit(0.5, "ms")  # type: ignore[arg-type]
     Duration.from_ratio(1, 0.5, "ms")  # type: ignore[arg-type]
     TimeValues.from_cf("clock", [1], ref, calendar="julian")  # type: ignore[call-overload]
+
+def secondary_measurements(plot: Scatter) -> None:
+    from lichtung_plot.coordinates import SecondaryAxis, UnitTransform
+    from lichtung_plot.units import Equivalency, Quantity, Unit, UnitTarget
+    eq = Equivalency.spectral()
+    opts = AxisOptions(unit=Unit("nm"), target_unit="Hz", equivalency=eq)
+    assert_type(opts.target_unit, UnitTarget | None)
+    plot.secondary_axis("right", independent=opts)
+    plot.secondary_axis("top", unit="Hz", equivalency=eq)
+    plot.secondary_axis("left", factor=1.8, offset=32., result_unit="°F")
+    plot.axis_in(AxisRef.secondary("right", 0), target_unit="nm")
+    sec = plot.get_secondary_axis(AxisRef.secondary("right", 0))
+    assert_type(sec, SecondaryAxis)
+    assert_type(sec.independent, AxisOptions | None)
+    assert_type(sec.transform, UnitTransform | None)
+    assert_type(sec.result_unit, Unit | None)
+    assert_type(sec.equivalency, Equivalency | None)
+    ruler = Axis.left(window=(Quantity(1., "mm"), Quantity(1., "cm")), target_unit="m")
+    assert_type(ruler.get_options().unit, Unit | None)

@@ -275,11 +275,10 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     }
 
     /// Forward native `get_secondary_axis` lookup.
-    #[must_use]
     pub fn get_secondary_axis(
         &self,
         reference: &lichtung_plot::coordinates::AxisRef,
-    ) -> Option<&lichtung_plot::coordinates::SecondaryAxis> {
+    ) -> lichtung_plot::Result<&lichtung_plot::coordinates::SecondaryAxis> {
         self.plot.get_secondary_axis(reference)
     }
 

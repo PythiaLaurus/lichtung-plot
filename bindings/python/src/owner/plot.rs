@@ -2659,6 +2659,8 @@ owner_api! {
         clear_minor_format=false,
         title=None,
         visible=None,
+        unit=None, target_unit=None, equivalency=None,
+        clear_units=(false, false),
         result_unit=None,
         clear_result_unit=false,
     ))]
@@ -2685,7 +2687,11 @@ owner_api! {
         clear_minor_format: bool,
         title: Option<&Bound<'_, PyAny>>,
         visible: Option<bool>,
-        result_unit: Option<String>,
+        unit: Option<&Bound<'_, PyAny>>,
+        target_unit: Option<&Bound<'_, PyAny>>,
+        equivalency: Option<&crate::values::units::PyEquivalency>,
+        clear_units: (bool, bool),
+        result_unit: Option<&Bound<'_, PyAny>>,
         clear_result_unit: bool,
     ) -> PyResult<()> {
         // Target iteration and numeric conversions may edit this same plot.
@@ -2729,6 +2735,7 @@ owner_api! {
             clear_minor_format,
             title,
             visible,
+            unit, target_unit, equivalency, clear_units,
             result_unit,
             clear_result_unit,
         )?;
@@ -4392,33 +4399,19 @@ owner_api! {
         py: Python<'_>,
         axis: &Bound<'_, PyAny>,
         panel: Option<&crate::values::data::access::PyPanelPath>,
-    ) -> PyResult<Option<crate::values::numeric::coords::PySecondaryAxis>> {
+    ) -> PyResult<crate::values::numeric::coords::PySecondaryAxis> {
         let axis_ref = crate::values::numeric::coords::extract_axis_ref(axis)?;
         let native = native_snapshot(self.native.as_ref())?;
-        let found = if let Some(p) = panel {
-            let exists = all_families!(call_configs, native.as_ref(), config =>
-                config.native.get_secondary_axis(&axis_ref).is_some());
-            if exists {
-                Some(
-                    all_families!(call_configs, native.as_ref(), config =>
-                        config.native.get_secondary_axis_in(&p.native, &axis_ref))
-                    .map_err(crate::native_error)?,
-                )
-            } else {
-                None
-            }
+        let sec = if let Some(p) = panel {
+            all_families!(call_configs, native.as_ref(), config =>
+                config.native.get_secondary_axis_in(&p.native, &axis_ref))
         } else {
             all_families!(call_configs, native.as_ref(), config =>
                 config.native.get_secondary_axis(&axis_ref).cloned())
-        };
-        found
-            .map(|sec| {
-                Ok(crate::values::numeric::coords::PySecondaryAxis::from_parts(
-                    sec,
-                    callbacks::clone_roots(py, self.roots.for_slot(&CallbackSlot::AppendProjection))?,
-                ))
-            })
-            .transpose()
+        }.map_err(crate::native_error)?;
+        Ok(crate::values::numeric::coords::PySecondaryAxis::from_parts(
+            sec, callbacks::clone_roots(py, self.roots.for_slot(&CallbackSlot::AppendProjection))?,
+        ))
     }
 
     fn coordinates(

@@ -26,7 +26,7 @@ from . import _native
 from .composition import (ImageAsset, ImageRendering, ObjectFit, PositionInput,
                           Composite, Placement, compose as _compose,
                           _Slot, _Box, _Point, _AnchorInput)
-from .coordinates import Axis, AxisSide, AxisWindow2D, DataClip, Ticks, Transform2D
+from .coordinates import Axis, AxisOptions, UnitTransform, AxisSide, AxisWindow2D, DataClip, Ticks, Transform2D
 from .data import DataRole, DataSelector, GroupKey, PanelData, PanelDraw, RawKey, Wide, _UNSET
 from .elements import (
     DomainUseValue,
@@ -401,7 +401,10 @@ class _LocalAxes:
         minor_format: NumericFormat | None | object = _UNSET,
         title: TextInput | None = None,
         visible: bool | None = None,
-        result_unit: str | None | object = _UNSET,
+        unit: Unit | str | None | object = _UNSET,
+        target_unit: UnitTarget | Unit | str | None | object = _UNSET,
+        equivalency: Equivalency | None = None,
+        result_unit: Unit | str | None | object = _UNSET,
     ) -> _AxisOwner:
         """Apply local axis overrides to selected panel(s)."""
         clear_format = format is None
@@ -413,7 +416,7 @@ class _LocalAxes:
             else cast(NumericFormat, minor_format)
         )
         clear_result_unit = result_unit is None
-        ru_val = None if (result_unit is _UNSET or result_unit is None) else cast(str, result_unit)
+        ru_val = None if (result_unit is _UNSET or result_unit is None) else cast(Unit | str, result_unit)
         self._owner.axis_in(
             axis,
             facet=facet,
@@ -432,6 +435,10 @@ class _LocalAxes:
             clear_minor_format=clear_minor_format,
             title=title,
             visible=visible,
+            unit=None if unit is _UNSET else cast(Unit | str | None, unit),
+            target_unit=None if target_unit is _UNSET else cast(UnitTarget | Unit | str | None, target_unit),
+            equivalency=equivalency,
+            clear_units=(unit is None, target_unit is None),
             result_unit=ru_val,
             clear_result_unit=clear_result_unit,
         )
@@ -954,7 +961,39 @@ class Plot(_Handle):
         """Return the declared position-training policy, or None for family defaults."""
         return self._owner.get_facet_shrink()
 
-    def secondary_axis(self: _P, axis: SecondaryAxis) -> _P:
+    def secondary_axis(
+        self: _P, axis: SecondaryAxis | AxisSide, *, unit: Unit | str | None = None,
+        equivalency: Equivalency | None = None, independent: AxisOptions | None = None,
+        factor: float | None = None, offset: float | None = None,
+        transform: UnitTransform | None = None, result_unit: Unit | str | None = None,
+        label: TextInput | None = None, visible: bool | None = None,
+    ) -> _P:
+        """Install a standard conversion, an explicit transform, or an independent axis."""
+        if isinstance(axis, SecondaryAxis):
+            if any(v is not None for v in (unit, equivalency, independent, factor, offset,
+                                            transform, result_unit, label, visible)):
+                raise TypeError("a complete SecondaryAxis takes no extra options")
+        else:
+            if sum(v is not None for v in (unit, independent, factor, transform)) != 1:
+                raise TypeError("specify exactly one of unit, independent, factor or transform")
+            if equivalency is not None and unit is None:
+                raise TypeError("equivalency requires a standard unit conversion")
+            if offset is not None and factor is None:
+                raise TypeError("offset requires factor")
+            if result_unit is not None and factor is None and transform is None:
+                raise TypeError("result_unit requires a manual transform")
+            show = True if visible is None else visible
+            if independent is not None:
+                if label is not None or visible is not None:
+                    raise TypeError("set title and visible on the independent AxisOptions")
+                axis = SecondaryAxis.independent(axis, independent)
+            elif unit is not None:
+                axis = SecondaryAxis.converted_unit(axis, unit, equivalency=equivalency, label=label, visible=show)
+            else:
+                if factor is not None:
+                    transform = UnitTransform.affine(factor, 0.0 if offset is None else offset)
+                assert transform is not None
+                axis = SecondaryAxis.converted(axis, transform, result_unit=result_unit, label=label, visible=show)
         self._owner.secondary_axis(axis)
         return self
 
@@ -963,7 +1002,7 @@ class Plot(_Handle):
         axis: AxisRef,
         *,
         panel: PanelPath | None = None,
-    ) -> SecondaryAxis | None:
+    ) -> SecondaryAxis:
         return self._owner.get_secondary_axis(axis, panel)
 
     def secondary_tick_format(self: _P, axis: AxisRef, format: NumericFormat | None) -> _P:
@@ -4416,7 +4455,10 @@ class Canvas(_Elements):
         minor_format: NumericFormat | None | object = _UNSET,
         title: TextInput | None = None,
         visible: bool | None = None,
-        result_unit: str | None | object = _UNSET,
+        unit: Unit | str | None | object = _UNSET,
+        target_unit: UnitTarget | Unit | str | None | object = _UNSET,
+        equivalency: Equivalency | None = None,
+        result_unit: Unit | str | None | object = _UNSET,
     ) -> Canvas:
         """Edit a mounted plot. Setting a window ends inheritance on this axis."""
         clear_format = format is None
@@ -4428,7 +4470,7 @@ class Canvas(_Elements):
             else cast(NumericFormat, minor_format)
         )
         clear_result_unit = result_unit is None
-        ru_val = None if (result_unit is _UNSET or result_unit is None) else cast(str, result_unit)
+        ru_val = None if (result_unit is _UNSET or result_unit is None) else cast(Unit | str, result_unit)
         self._owner.axis_in(
             panel, axis,
             window=window,
@@ -4445,6 +4487,10 @@ class Canvas(_Elements):
             clear_minor_format=clear_minor_format,
             title=title,
             visible=visible,
+            unit=None if unit is _UNSET else cast(Unit | str | None, unit),
+            target_unit=None if target_unit is _UNSET else cast(UnitTarget | Unit | str | None, target_unit),
+            equivalency=equivalency,
+            clear_units=(unit is None, target_unit is None),
             result_unit=ru_val,
             clear_result_unit=clear_result_unit,
         )

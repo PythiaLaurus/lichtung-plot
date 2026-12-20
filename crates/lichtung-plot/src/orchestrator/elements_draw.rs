@@ -29,7 +29,7 @@ use std::sync::Arc;
 use super::scientific_overlay::{measure_scientific_layer, MeasuredScientificDraw};
 use crate::builder::PlotDescription;
 use crate::coordinates::space::{secondary::SecondaryProjection, FrameContext};
-use crate::coordinates::{Affine2D, AxisRef, DataClip, SecondaryAxisKind, Transform2D};
+use crate::coordinates::{Affine2D, AxisRef, DataClip, Transform2D};
 use crate::data::{AxisValues, RawKey};
 use crate::elements::drawn::{measure_op_bounds, OpBounds};
 use crate::elements::ops::{authored_declarations, authored_row_group_key, path_text as label_ops};
@@ -215,64 +215,63 @@ impl AuthoredElementsSnapshot {
                 })?;
             let sec =
                 source.effective_secondary_axis(base_sec, *index, facet_cell, &local_panel)?;
-            let binding = Rc::new(match sec.kind() {
-                SecondaryAxisKind::Converted(tf) => SecondaryProjection::Converted {
+            let binding = Rc::new(if let Some(tf) = sec.mapping()? {
+                SecondaryProjection::Converted {
                     transform: tf.clone(),
-                },
-                SecondaryAxisKind::Independent => {
-                    let opts = sec.get_options();
-                    let range = host_context
-                        .and_then(|ctx| ctx.registered.secondary_temporal.get(axis))
-                        .and_then(|t| t.display_extent().ok())
-                        .or_else(|| {
-                            shared_secondary
-                                .get(axis)
-                                .and_then(|entry| entry.independent)
-                        })
-                        .or(opts.window)
-                        .or_else(|| {
-                            host_context
-                                .and_then(|ctx| ctx.registered.secondary_auto_ranges.get(axis))
-                                .copied()
-                        })
-                        .map_or_else(
-                            || {
-                                let overlay_slice = host_context.map_or(&[][..], |ctx| {
-                                    ctx.registered.scientific_overlays.as_slice()
-                                });
-                                let slices = [overlay_slice];
-                                crate::elements::overlay::independent_secondary_auto_bounds(
-                                    source,
-                                    *side,
-                                    *index,
-                                    &opts.scale,
-                                    facet_cell,
-                                    Some(&local_panel),
-                                    &slices,
-                                )
-                            },
-                            |range| Ok(Some(range)),
-                        )?
-                        .unwrap_or_else(|| {
-                            if horiz {
-                                projection.x_range()
-                            } else {
-                                projection.y_range()
-                            }
-                        });
+                }
+            } else {
+                let opts = sec.get_options();
+                let range = host_context
+                    .and_then(|ctx| ctx.registered.secondary_temporal.get(axis))
+                    .and_then(|t| t.display_extent().ok())
+                    .or_else(|| {
+                        shared_secondary
+                            .get(axis)
+                            .and_then(|entry| entry.independent)
+                    })
+                    .or(opts.window)
+                    .or_else(|| {
+                        host_context
+                            .and_then(|ctx| ctx.registered.secondary_auto_ranges.get(axis))
+                            .copied()
+                    })
+                    .map_or_else(
+                        || {
+                            let overlay_slice = host_context.map_or(&[][..], |ctx| {
+                                ctx.registered.scientific_overlays.as_slice()
+                            });
+                            let slices = [overlay_slice];
+                            crate::elements::overlay::independent_secondary_auto_bounds(
+                                source,
+                                *side,
+                                *index,
+                                &opts.scale,
+                                facet_cell,
+                                Some(&local_panel),
+                                &slices,
+                            )
+                        },
+                        |range| Ok(Some(range)),
+                    )?
+                    .unwrap_or_else(|| {
+                        if horiz {
+                            projection.x_range()
+                        } else {
+                            projection.y_range()
+                        }
+                    });
 
-                    SecondaryProjection::Independent {
+                SecondaryProjection::Independent {
+                    range,
+                    frozen_scaled_range: None,
+                    scale: opts.scale.clone(),
+                    reversed: opts.reversed,
+                    breaks: opts.breaks.clone(),
+                    map: crate::coordinates::scale::PiecewiseBreakMap::build(
                         range,
-                        frozen_scaled_range: None,
-                        scale: opts.scale.clone(),
-                        reversed: opts.reversed,
-                        breaks: opts.breaks.clone(),
-                        map: crate::coordinates::scale::PiecewiseBreakMap::build(
-                            range,
-                            &opts.scale,
-                            &opts.breaks,
-                        )?,
-                    }
+                        &opts.scale,
+                        &opts.breaks,
+                    )?,
                 }
             });
             let mut cache = resolved.borrow_mut();
