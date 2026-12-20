@@ -172,7 +172,7 @@ fn highlighted_cells_keep_inward_rings_with_hatch_and_effects() -> lichtung_plot
             .find(|element| {
                 element.role() == ElementRole::Cell && element.member_key() == Some(key)
             })
-            .and_then(|element| element.ink_bounds())
+            .and_then(lichtung_plot::elements::PickedElement::ink_bounds)
             .unwrap()
     };
     let left_key = MemberKey::cell("r2", "A")?;
