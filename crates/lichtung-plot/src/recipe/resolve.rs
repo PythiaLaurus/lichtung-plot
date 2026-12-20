@@ -902,7 +902,11 @@ impl<'a> Resolver<'a> {
             info,
             &mut self.projection,
             self.inputs.panel.is_some(),
-            |_, name, _| selection.value.numeric_values(name),
+            |_, name, _| {
+                selection
+                    .value
+                    .numeric_values(name, reference.measurements.is_some())
+            },
         )?;
         if let Some(policy) = &reference.measurements {
             policy.check(values.get_unit(), None)?;

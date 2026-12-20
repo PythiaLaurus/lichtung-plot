@@ -625,8 +625,11 @@ The optional bridges use these producer versions:
   `ChunkedArray` and `Table` export C streams. Numeric, Boolean, UTF-8 and
   dictionary columns preserve logical order, offsets and validity. Timezone-aware
   timestamps and durations retain integer precision. Native table cells and
-  row IDs preserve large integers. Measured vectors reject integers that would
-  lose precision in a binary64 slot.
+  row IDs preserve large integers.
+
+When plotting Arrow or Astropy integer columns, the numeric values must
+fit exactly in binary64, including when you rebind a recipe. For example,
+`2**53 + 1` can be a row ID or a table cell, but cannot be a plotted coordinate.
 
 ### Recording a unit on an Arrow field
 

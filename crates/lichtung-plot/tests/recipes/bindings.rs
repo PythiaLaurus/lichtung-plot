@@ -672,6 +672,7 @@ fn write_measured_parquet(
             field("gauge", DataType::Float64, native, encoded),
             field("unknown", DataType::Float64, native, "v2:mm"),
             field("id", DataType::UInt64, native, "v1:1"),
+            Field::new("plain", DataType::UInt64, true),
         ],
         HashMap::from([("Conventions".to_owned(), "CF-1.12".to_owned())]),
     ));
@@ -681,6 +682,7 @@ fn write_measured_parquet(
             Arc::new(Float64Array::from(vec![0., 0.5, 2.])),
             Arc::new(Float64Array::from(vec![Some(10.), None, Some(12.)])),
             Arc::new(Float64Array::from(vec![0.; 3])),
+            Arc::new(UInt64Array::from(vec![1, (1_u64 << 53) + 1, 3])),
             Arc::new(UInt64Array::from(vec![1, (1_u64 << 53) + 1, 3])),
         ],
     )
@@ -736,7 +738,13 @@ fn parquet_measurements_follow_selected_fields_and_retain_cf_offsets() -> lichtu
         .build()
         .is_err());
     assert!(plot_source("unknown", "").build().is_err());
-    assert!(plot_source("id", "").build().is_err());
+    for name in ["id", "plain"] {
+        let error = plot_source(name, "")
+            .build()
+            .err()
+            .expect("inexact integer");
+        assert!(error.to_string().contains("binary64"));
+    }
 
     let table_source = |options: &str| -> lichtung_plot::Result<RecipeFigure> {
         std::fs::write(

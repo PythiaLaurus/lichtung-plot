@@ -541,6 +541,9 @@ impl Direct {
             (Data::Nd(data), rank, names)
         } else if super::quantity::is_vector(value)? {
             let data = super::quantity::vector(value)?;
+            if role == Role::Numeric {
+                data.ensure_precision()?;
+            }
             (Data::Nd(data), 1, vec![name.to_owned()])
         } else if arrow::is_vector(value)? {
             let values = arrow::vector(value)?;

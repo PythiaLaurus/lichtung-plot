@@ -151,11 +151,11 @@ impl BindingObject<'_> {
         }
     }
 
-    pub(in crate::recipe) fn numeric_values(&self, name: &str) -> Result<NumericValues> {
-        self.project_numeric(name, false)
-    }
-
-    fn project_numeric(&self, name: &str, measured: bool) -> Result<NumericValues> {
+    pub(in crate::recipe) fn numeric_values(
+        &self,
+        name: &str,
+        measured: bool,
+    ) -> Result<NumericValues> {
         match self.loaded_object()? {
             Object::Measured {
                 input,
@@ -165,7 +165,7 @@ impl BindingObject<'_> {
             } => {
                 let read = || {
                     let unit = unit.resolve(resolved)?;
-                    let values = input.project_numeric(name, true)?;
+                    let values = input.numeric_values(name, true)?;
                     if values
                         .get_unit()
                         .is_some_and(|u| u.same_representation(unit))
@@ -181,7 +181,7 @@ impl BindingObject<'_> {
             | Object::TableColumn {
                 vector: Some(vector),
                 ..
-            } => vector.project_numeric(name, measured),
+            } => vector.numeric_values(name, measured),
             _ => self.column()?.numeric_values(name, measured),
         }
     }

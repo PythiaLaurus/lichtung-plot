@@ -176,7 +176,9 @@ impl Rectangle {
             } else {
                 field.name().to_owned()
             };
-            let values = field.object().numeric_values(&token)?;
+            let values = field
+                .object()
+                .numeric_values(&token, self.measurements.is_some())?;
             let values = if panel_only {
                 // A panel table is a directory of projected vectors, not a
                 // new dense cell domain. Each vector already owns its slots.
@@ -277,7 +279,9 @@ impl Rectangle {
         name: &str,
         wide: bool,
     ) -> Result<NumericValues> {
-        let columns = self.columns(object, BindingObject::numeric_values)?;
+        let columns = self.columns(object, |field, name| {
+            field.numeric_values(name, self.measurements.is_some())
+        })?;
         self.check_units(&columns)?;
         let values = self.flatten(&columns, |column, row| {
             column.get(row).expect("validated rectangular row")

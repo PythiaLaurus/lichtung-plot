@@ -54,7 +54,7 @@ pub(super) fn read<'a>(path: &Path) -> Result<BindingObject<'a>> {
                 | DataType::Float64
         );
         let dtype = match field.data_type() {
-            _ if numeric => super::super::bindings::BindingColumnType::Numeric,
+            _ if numeric => super::super::bindings::BindingColumnType::ExactNumeric,
             DataType::Boolean => super::super::bindings::BindingColumnType::Boolean,
             DataType::Utf8
             | DataType::LargeUtf8

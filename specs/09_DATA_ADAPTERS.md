@@ -474,7 +474,10 @@ Snapshot selected PyArrow fields through C Data or C Stream. The imported
 schema must agree with the projection including metadata. The producer
 library owns release callbacks. Retain no borrowed data after capture.
 Selected quantities participate in row expansion before their values become
-native output slots. A field used on both Matrix axes keeps one payload and
+native output slots. Arrow and Astropy integer columns retain exact keys and
+table cells. For a numeric plot role, direct capture, inferred axes and recipe
+rebinding all reject integer magnitudes that binary64 cannot represent exactly.
+A field used on both Matrix axes keeps one payload and
 a separate selection rule for each axis. Rebinding uses the same unit
 and CF declarations as the native Parquet reader.
 
@@ -1525,8 +1528,10 @@ syntaxes and logarithmic references. An unsupported version, conflicting
 declarations or an unsupported Arrow extension on an adopted field fails.
 Plain third-party `units` metadata has no implied grammar. A standalone
 array has no parent field. Parquet must retain the Arrow schema for field
-metadata to survive. Original integer keys stay exact; reject an integer
-magnitude that cannot be represented exactly in a measured binary64 vector.
+metadata to survive. Preserve original integer keys and table cells. When
+projecting an Arrow or Parquet column into numeric plot values, reject an
+integer that binary64 cannot represent exactly, including on fields without
+unit metadata.
 
 For schema `Conventions` naming CF-1.10, CF-1.11 or CF-1.12, read the
 field's `units` in a reviewed subset of the CF grammar. Multiple conventions

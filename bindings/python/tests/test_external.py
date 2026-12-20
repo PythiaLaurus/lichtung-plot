@@ -47,6 +47,10 @@ def test_arrow_table_original_identity_and_exact_time(batch):
     assert plot.data(DataRole.Y).source_rows == (2**53 + 1, 2**53 + 3)
     assert [v.unix_ns for v in plot.data(DataRole.X)] == [epoch, epoch + 1]
     assert lp.table(source, columns=["t"]).cell(1, 0).value.unix_ns == epoch + 1
+    with pytest.raises(lp.DataError, match="binary64"):
+        lp.trajectory(source, x="id", y="distance (km)", group=["one", "one"])
+    with pytest.raises(lp.DataError, match="binary64"):
+        lp.line(x=[0, 1], y=[1, 2]).get_recipe().build({"x": source["id"], "y": [1, 2]})
     table = lp.table(source, columns=["id", "distance (km)"])
     assert table.cell(0, 0).value == 2**53 + 1
     assert table.table_field(0).source.selected_keys == ("id", "distance (km)")
@@ -135,6 +139,12 @@ def test_pint_definition_closure_and_redefined_standard_parent():
 def test_external_identity_versions_and_producer_errors(monkeypatch):
     pint = pytest.importorskip("pint")
     u = pytest.importorskip("astropy.units")
+
+    column = pytest.importorskip("astropy.table").Column([2**53 + 1, 2])
+    with pytest.raises(lp.DataError, match="binary64"):
+        lp.scatter(x=column, y=[1, 2])
+    points = lp.scatter(x=[1, 2], y=[1, 2]).source_rows(column)
+    assert points.data(DataRole.X).source_rows == (2**53 + 1, 2)
 
     class Impostor:
         @property

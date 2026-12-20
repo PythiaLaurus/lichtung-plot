@@ -266,13 +266,13 @@ fn vector<'a>(value: &Bound<'_, PyAny>, rows: usize, failures: &Failures) -> Bin
 
 fn plot_vector<'a>(value: &Bound<'_, PyAny>) -> PyResult<BindingObject<'a>> {
     if super::quantity::is_vector(value)? {
-        return super::quantity::vector(value)?.recipe_vector("value");
+        return super::quantity::vector(value)?.recipe_vector("value", true);
     }
     if super::arrow::is_vector(value)? {
         if let Some(axis) = super::arrow::temporal_vector(value, "value")? {
             return axis_binding_object(value.py(), axis);
         }
-        return super::arrow::vector(value)?.recipe_vector("value");
+        return super::arrow::vector(value)?.recipe_vector("value", true);
     }
     if super::instance(value, "numpy", "ndarray")? {
         let kind = value
@@ -294,7 +294,7 @@ fn plot_vector<'a>(value: &Bound<'_, PyAny>) -> PyResult<BindingObject<'a>> {
             }
         }
         let (scratch, _) = array::numpy(value)?;
-        return scratch.recipe_vector("value");
+        return scratch.recipe_vector("value", false);
     }
     if super::instance(value, "pandas", "Series")? {
         let name = value.getattr("name")?;
@@ -305,7 +305,7 @@ fn plot_vector<'a>(value: &Bound<'_, PyAny>) -> PyResult<BindingObject<'a>> {
         };
         let dtype = pandas::logical_dtype(&value.getattr("dtype")?)?;
         if dtype.is_some_and(Dtype::numeric) || dtype == Some(Dtype::Bool) {
-            return pandas::series_values(value, Role::Numeric)?.recipe_vector(&name);
+            return pandas::series_values(value, Role::Numeric)?.recipe_vector(&name, false);
         }
         return raw_vector(&name, pandas::series_keys(value)?);
     }
@@ -665,7 +665,7 @@ impl Field {
                 if let Some(axis) = table.temporal(index)? {
                     return axis_binding_object(table.object.py(), axis);
                 }
-                table.column(index)?.recipe_vector(&self.name)
+                table.column(index)?.recipe_vector(&self.name, true)
             }
             Source::Numpy { object, .. } => {
                 if let Some(axis) = super::columns::numpy_date_column(object, index, &self.name)? {
@@ -673,7 +673,7 @@ impl Field {
                 }
                 source
                     .numpy_column(index, Role::Numeric)?
-                    .recipe_vector(&self.name)
+                    .recipe_vector(&self.name, false)
             }
             Source::Polars { object, .. } => {
                 let series = object.call_method1("to_series", (index,))?;
@@ -688,7 +688,7 @@ impl Field {
             }
             Source::Pandas(table) if self.numeric => table
                 .import(index, Role::Numeric)?
-                .recipe_vector(&self.name),
+                .recipe_vector(&self.name, false),
             Source::Pandas(table) => raw_vector(&self.name, table.raw_key_column(index)?),
         }
     }

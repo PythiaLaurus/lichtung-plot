@@ -240,6 +240,8 @@ enum Object<'a> {
 pub enum BindingColumnType {
     /// An actual primitive numeric column.
     Numeric,
+    /// Numeric storage whose integer observations must survive binary64 projection.
+    ExactNumeric,
     /// String or dictionary category identity.
     Category,
     /// An actual Boolean column.
@@ -1724,7 +1726,10 @@ impl Column {
     pub(super) fn is_numeric(&self) -> bool {
         match self {
             Self::Numeric(_) | Self::Rows(_) => true,
-            Self::Keys { dtype, .. } => *dtype == BindingColumnType::Numeric,
+            Self::Keys { dtype, .. } => matches!(
+                dtype,
+                BindingColumnType::Numeric | BindingColumnType::ExactNumeric
+            ),
             Self::Text { numeric, .. } => *numeric,
             _ => false,
         }
@@ -1747,15 +1752,23 @@ impl Column {
             Self::Keys {
                 values,
                 dtype:
-                    BindingColumnType::Numeric | BindingColumnType::Keys | BindingColumnType::Null,
+                    dtype @ (BindingColumnType::Numeric
+                    | BindingColumnType::ExactNumeric
+                    | BindingColumnType::Keys
+                    | BindingColumnType::Null),
                 numeric_projections,
                 ..
             } => collect_source(values.iter().enumerate().map(|(row, key)| {
                 if let Some(&value) = numeric_projections.get(&row) {
                     return Ok(Some(value));
                 }
-                key.map(|key| number(key, measured.then_some(row)))
-                    .transpose()
+                key.map(|key| {
+                    number(
+                        key,
+                        (measured || *dtype == BindingColumnType::ExactNumeric).then_some(row),
+                    )
+                })
+                .transpose()
             }))?,
             Self::Text { values, dtype, .. } => collect_source(values.iter().map(|value| {
                 value
@@ -2097,11 +2110,11 @@ impl Column {
     }
 }
 
-fn number(key: &RawKey, measured_row: Option<usize>) -> Result<f64> {
+fn number(key: &RawKey, exact_row: Option<usize>) -> Result<f64> {
     match key {
         RawKey::Integer(value) => {
             let integer = value.to_bigint();
-            if let Some(row) = measured_row {
+            if let Some(row) = exact_row {
                 if integer.bits() - integer.trailing_zeros().unwrap_or(0)
                     > u64::from(f64::MANTISSA_DIGITS)
                 {

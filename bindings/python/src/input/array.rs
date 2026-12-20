@@ -30,14 +30,16 @@ macro_rules! scratch {
                 match self { Self::Measured(values,_)=>values.view(), $(Self::$variant(values) => Box::new(values.view())),+ }
             }
 
-            pub(super) fn recipe_vector<'a>(&self,name:&str)->PyResult<lichtung_plot::recipe::BindingObject<'a>> {
+            pub(super) fn recipe_vector<'a>(&self,name:&str,exact:bool)->PyResult<lichtung_plot::recipe::BindingObject<'a>> {
                 use lichtung_plot::recipe::{BindingColumnType,BindingObject};
                 use nd::binding::ArrayElement;
                 match self {
-                    Self::Measured(values,unit)=>Ok(values.recipe_vector(name)?.measured_field(name,unit.clone())),
+                    Self::Measured(values,unit)=>Ok(values.recipe_vector(name,true)?.measured_field(name,unit.clone())),
                     $(Self::$variant(values)=>{
                         if values.ncols()!=1 {return Err(crate::data_error("recipe vector requires one logical column"));}
-                        let dtype=if <$ty as ArrayElement>::NUMERIC {BindingColumnType::Numeric}
+                        let dtype=if <$ty as ArrayElement>::NUMERIC {
+                            if exact {BindingColumnType::ExactNumeric} else {BindingColumnType::Numeric}
+                        }
                             else if <$ty as ArrayElement>::CATEGORY{BindingColumnType::Category}
                             else {BindingColumnType::Boolean};
                         let keys=lichtung_plot::data::RawKeyValues::nullable(name,values.iter().map(ArrayElement::recipe_key))

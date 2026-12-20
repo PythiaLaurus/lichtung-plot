@@ -242,6 +242,15 @@ impl Scalar {
         Ok(values.columns(std::slice::from_ref(&self.name)).remove(0))
     }
 
+    // An inferred axis first accepts categories. Preserve integer identities
+    // in key roles, but enforce numeric precision once an axis is requested.
+    fn check_axis_precision(&self) -> PyResult<()> {
+        if let ScalarValues::Imported(data) = &self.values {
+            data.ensure_precision()?;
+        }
+        Ok(())
+    }
+
     pub(super) fn admit_numeric(&mut self) -> PyResult<()> {
         match &self.values {
             ScalarValues::Imported(values) => {
@@ -1298,6 +1307,9 @@ fn bind_axis(
                 "pandas x dtype changed during axis admission",
             ));
         }
+        if matches!(source, Some(Source::External(_))) {
+            values.check_axis_precision()?;
+        }
         return axis_values(&values, object);
     } else if super::native_sequence(value) {
         let entries = super::entries(value, role)?;
@@ -1347,6 +1359,9 @@ fn bind_axis(
         return Err(crate::data_error(
             "pandas x dtype changed during axis admission",
         ));
+    }
+    if super::arrow::is_vector(value)? || super::quantity::is_vector(value)? {
+        values.check_axis_precision()?;
     }
     axis_values(&values, object)
 }
