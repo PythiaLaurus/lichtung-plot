@@ -13,6 +13,10 @@
   Unit queries return `Unit` references; use `expression()` for the author’s
   spelling. Read secondary-axis settings with `get_transform()` and
   `get_result_unit()`. In Python use `.expression` on a returned `Unit`.
+- Arrow, Parquet and Astropy integer columns now report a data error if a
+  plotted value would lose precision in binary64. For example, `2**53 + 1`
+  remains valid as a row ID or table cell. To plot small changes in a large
+  counter, subtract an integer origin before converting to floating point.
 - For constant responses, R² is undefined. Rust `ols`, `ols_with_operation`
   and `FitDiagnostics::r_squared()` now use `Option<f64>` for this value;
   Python returns `None`. The coefficients and predictions remain available.
