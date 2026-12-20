@@ -250,6 +250,26 @@ and affixes throughout the complete set, removes those repeated selected affixes
 and retains one required explanation. Literal outer prefix/suffix and automatic
 rate/currency presentation remain independent.
 
+For a measured axis, append the effective unit's canonical Unicode text
+to an inferred title, including a level's required reference. Preserve
+authored titles verbatim. Omit the automatic unit when every visible
+major tick owner declares a nonempty PerLabel or Shared unit. Exact tick
+text bypasses that policy. Hidden labels, hidden explanations and
+factor-only units cannot supply a missing unit. Decide this from the
+effective tick policies without evaluating numeric functions.
+
+Keep automatically inferred unit text separate from display factors.
+For 1000 m², SI and compact labels can read `1.0k` and `1.0K` under
+`Area (m²)`. An empty Shared SI unit can explain the same factor as
+`×10³`. Only a scientific target conversion can turn 10⁶ m² into 1 km².
+Explicit NumericUnit text still follows the literal composition rules above.
+
+For a fraction of 0.125, `.1%` displays `12.5%` at coordinate 0.125.
+A physical target of `%` instead places the observation at 12.5 and
+the default formatter displays `12.5` under a title such as `Share (%)`.
+An explicitly selected `.1%` still applies its factor of 100 to that
+effective operand and displays `1250.0%`.
+
 A common decimal power uses deterministic superscript exponent text (`×10⁶`,
 `×10⁻⁶`), retaining its arbitrary-size mathematical exponent in metadata. Shared
 SI with a supplied unit uses the combined prefixed unit, e.g. `km`; other factors

@@ -359,11 +359,41 @@ impl super::PlotRegistration<'_> {
 }
 
 pub(crate) fn prepare_axis_labels(
-    registered: &super::PlotRegistration<'_>,
+    plot: &crate::builder::PlotDescription,
+    plots: &[super::PlotRegistration<'_>],
 ) -> Result<[Option<Text>; 2], Error> {
-    registered
-        .source
-        .prepare_axis_labels(Some(&registered.policy.labels))
+    let policy = plots.first().map(|registered| &registered.policy.labels);
+    plot.prepare_axis_labels(policy, |side| {
+        if plot.text_layouts().ticks[side]
+            .as_ref()
+            .is_some_and(crate::text::TextLayout::hidden)
+        {
+            return false;
+        }
+        // Exact text bypasses the numeric formatter. A shared facet title
+        // can omit its unit only if every visible tick owner supplies one.
+        let supplies_unit = |spec: &AuthoredAxisSpec| {
+            !spec.has_exact()
+                && spec
+                    .format
+                    .as_deref()
+                    .is_some_and(crate::NumericFormat::presents_unit)
+        };
+        if plots.is_empty() {
+            return supplies_unit([plot.x_axis_spec(), plot.y_axis_spec()][side]);
+        }
+        let mut any_visible = false;
+        for registered in plots {
+            let (spec, visible) = registered.effective_ticks(side);
+            if visible {
+                if !supplies_unit(&spec) {
+                    return false;
+                }
+                any_visible = true;
+            }
+        }
+        any_visible
+    })
 }
 
 #[derive(Debug, Clone)]

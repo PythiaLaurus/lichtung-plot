@@ -1935,8 +1935,8 @@ impl PlotDescription {
 
     pub(crate) fn prepare_axis_labels(
         &self,
-
         policy: Option<&crate::formatting::Labels>,
+        ticks_present_unit: impl Fn(usize) -> bool,
     ) -> Result<[Option<crate::Text>; 2], Error> {
         let mut labels = [None, None];
         for (side, ((target, source), authored)) in labels
@@ -1967,9 +1967,12 @@ impl PlotDescription {
                     .transpose()?
             };
             if authored.is_none() {
-                if let Some(unit) = self.payload.axes[side].effective_unit() {
+                if let Some(unit) = self.payload.axes[side]
+                    .effective_unit()
+                    .filter(|_| !ticks_present_unit(side))
+                {
                     let name = target.as_ref().map_or("", crate::Text::as_str);
-                    let symbol = unit.expression();
+                    let symbol = unit.canonical_expression();
                     *target = Some(crate::Text::from(if name.is_empty() {
                         symbol.to_owned()
                     } else {
