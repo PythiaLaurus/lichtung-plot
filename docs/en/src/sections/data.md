@@ -20,6 +20,36 @@ category. `Labels::humanized()` changes presentation, `Labels::raw()` preserves
 spelling, and aliases override display text. None changes scientific identity.
 The complete domain is checked for ambiguous displayed names.
 
+### Read measurements from a table
+
+A gauge records millimetres and the report uses centimetres. With PyArrow
+22.0.0, put the unit on the field and select it from the table. The second
+run has a missing reading, so the third run stays at its original position.
+
+```python
+import pyarrow as pa
+import lichtung_plot as lp
+from lichtung_plot.data import DataRole
+
+field = pa.field("rise", pa.float64(), metadata={"org.lichtung.plot.unit": "v1:mm"})
+schema = pa.schema([pa.field("run", pa.int32()), field])
+readings = pa.Table.from_arrays([[1, 2, 3], [10., None, 25.]], schema=schema)
+plot = lp.scatter(readings, x="run", y="rise").y_target_unit("cm")
+y = plot.data(DataRole.Y).numeric()
+assert y.unit.expression == "mm"
+assert list(y.converted("cm")) == [1., None, 2.5]
+plot.save_with("rise.svg", "svg")
+```
+
+Keep the Arrow schema when saving Parquet. Passing just `readings["rise"]`
+loses the field metadata. For a custom unit, store the UTF-8 bytes of
+`unit.to_arrow_metadata()` in the same field key to include its definitions.
+
+You can also supply a Pint or Astropy quantity as `y`, or select a Pint-Pandas
+column. For FITS, ECSV or VOTable files, read the file with Astropy first
+and pass the resulting `Table` or `QTable`. Check the supported producer
+versions in `bindings/python/REFERENCE.md`.
+
 ### CSV and TSV columns in recipes
 
 For a headerless file with time in the first column and depth in the last,

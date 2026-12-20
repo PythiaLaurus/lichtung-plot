@@ -26,9 +26,10 @@ out.pdf("trend.pdf")
 
 ### 选择变量
 
-四条输入路线是原生 Python list／tuple、NumPy 数组（含 MaskedArray）、
-pandas DataFrame／Series 和 eager Polars DataFrame／Series。提供库为可选依赖，
-Polars 路线不要求 PyArrow。在构造函数及独立来源加变量的调用中，`data` 是唯一位置参数，
+可以使用 Python 原生 list／tuple、NumPy 数组（含 MaskedArray）、
+pandas DataFrame／Series 和 eager Polars DataFrame／Series。Pint、Astropy、
+Pint-Pandas 及 PyArrow 用法见[从表格读取测量值](#data)。这些库均为可选依赖。
+使用 Polars 无需安装 PyArrow。在构造函数及独立来源加变量的调用中，`data` 是唯一位置参数，
 科学字段使用关键字；直接变量与来源选择器可以混用。
 
 `col[key]` 选择一个变量；`cols[...]` 选择非空有序集合，即使集合只有一列也仍是集合。

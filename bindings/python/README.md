@@ -81,6 +81,8 @@ earlier, use `page.name_panel(0, 0, "trend")`.
 - **Arrays and tables.** See [the same assay plotted four ways](https://github.com/PythiaLaurus/lichtung-plot/blob/main/bindings/python/examples/four_inputs.py)
   using lists, NumPy, pandas and eager Polars. Install only the providers you
   use. For Polars, use `polars==1.41.2` with `polars-runtime-32==1.41.2`.
+- **Measured data.** Pass Pint or Astropy quantities, select Pint-Pandas columns
+  or preserve unit metadata on Arrow fields. See [supported versions and examples](https://github.com/PythiaLaurus/lichtung-plot/blob/main/bindings/python/REFERENCE.md#bind-measurements-and-arrow-columns).
 - **Uncertainty and comparisons.** [Show supplied results](https://github.com/PythiaLaurus/lichtung-plot/blob/main/bindings/python/examples/supplied_results.py)
   alongside the observations that motivated them. You choose the analysis and
   supply its estimates and intervals.

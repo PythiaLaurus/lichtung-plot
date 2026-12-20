@@ -262,7 +262,8 @@ Table `source_rows` aligns unique IDs to body rows, excluding headers.
 zero-based integer keys. Replacing headers does not affect either axis.
 
 Python `table(data, columns=...)` selects logical columns from a NumPy
-matrix, pandas DataFrame or eager Polars DataFrame. Omitting `columns`
+matrix, pandas or eager Polars DataFrame, Astropy Table or QTable, or
+PyArrow Table or RecordBatch. Omitting `columns`
 selects all original fields. The separate `table(rows=...)` accepts a
 rectangular sequence of rows. `TableField` and `Cell.source_field` expose
 the actual input metadata. Python recipe bindings use the same exact
@@ -457,6 +458,25 @@ roles without re-expansion. Foreign status/result/selector metadata is resolved
 from foreign variables; native typed statuses/annotations/encodings have their
 unchanged direct attachment operations. No composite compatibility-only method
 replaces the native closed-input API.
+
+### Python quantities and measured fields
+
+Recognize supported producer classes before NumPy storage coercion. Pint
+and Astropy quantities bind as one-dimensional variables. Check Astropy
+unit identity, or Pint converter, scale, offset and the actual definition
+dependencies. Custom positive scale definitions may share a parent; reject
+cycles and redefinitions of verified units. A name or a formatted unit
+string cannot establish equivalence. Use Pint-Pandas logical validity with
+the underlying numeric storage. Preserve a masked slot independently from
+a present NaN when the producer distinguishes them.
+
+Snapshot selected PyArrow fields through C Data or C Stream. The imported
+schema must agree with the projection including metadata. The producer
+library owns release callbacks. Retain no borrowed data after capture.
+Selected quantities participate in row expansion before their values become
+native output slots. A field used on both Matrix axes keeps one payload and
+a separate slot mapping for each selection. Rebinding uses the same unit
+and CF declarations as the native Parquet reader.
 
 ### Bound-Only Column Projections
 

@@ -15,6 +15,34 @@
 类别有无歧义的值。`Labels::humanized()` 修改展示文字，`Labels::raw()` 保留原始拼写，
 alias 覆盖展示标签。它们都不改变科学身份，完整类别域仍会接受展示名称歧义检查。
 
+### 从表格读取测量值
+
+仪器以毫米记录高度变化，报告要求用厘米。使用 PyArrow 22.0.0 时，把单位写在
+字段上，再从表中选列。第二次实验缺失读数，第三次实验仍在原来的位置。
+
+```python
+import pyarrow as pa
+import lichtung_plot as lp
+from lichtung_plot.data import DataRole
+
+field = pa.field("rise", pa.float64(), metadata={"org.lichtung.plot.unit": "v1:mm"})
+schema = pa.schema([pa.field("run", pa.int32()), field])
+readings = pa.Table.from_arrays([[1, 2, 3], [10., None, 25.]], schema=schema)
+plot = lp.scatter(readings, x="run", y="rise").y_target_unit("cm")
+y = plot.data(DataRole.Y).numeric()
+assert y.unit.expression == "mm"
+assert list(y.converted("cm")) == [1., None, 2.5]
+plot.save_with("rise.svg", "svg")
+```
+
+保存 Parquet 时要保留 Arrow schema。单独传入 `readings["rise"]` 会丢失字段元数据。
+对于自定义单位，把 `unit.to_arrow_metadata()` 返回的字符串编码为 UTF-8，写入
+同一个字段键，就能同时保存单位定义。
+
+也可以直接把 Pint 或 Astropy 的量传给 `y`，或选取 Pint-Pandas 列。对于 FITS、
+ECSV 和 VOTable 文件，先用 Astropy 读取，再传入返回的 `Table` 或 `QTable`。
+支持的版本见 `bindings/python/REFERENCE.md`。
+
 ### 配方中的 CSV 和 TSV 列
 
 无表头文件的首列为时间、末列为水深时，可保留第一行数据，读入后再为列命名：

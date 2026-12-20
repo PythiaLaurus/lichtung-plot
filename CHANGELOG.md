@@ -48,6 +48,11 @@
   `scale_bar`. A frozen projection uses the receiving panel's units and
   physical conversion rules. Linked panels can share a physical range
   while retaining different local units and ticks.
+- Bind Pint or Astropy quantities, Pint-Pandas columns and PyArrow arrays
+  and tables. The [Python reference](bindings/python/REFERENCE.md#bind-measurements-and-arrow-columns)
+  lists the supported versions and explains how to preserve masks and units.
+- Select CSV and TSV column types and null tokens by header or position,
+  including negative indices in a file without a header.
 - Read a versioned `org.lichtung.plot.unit` field from Parquet. Use
   `Unit::to_arrow_metadata()` to preserve local definitions and logarithmic
   references. CF temperatures retain an unspecified role if the producer

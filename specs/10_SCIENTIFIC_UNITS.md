@@ -105,7 +105,9 @@ For an affine display relation, transform the coefficients of the original
 fit. With `x' = a x + b` and `y' = c y + d`, a line of slope `m` and
 intercept `q` has slope `c m/a` and intercept `c q + d - b c m/a`.
 Round the two results independently. Residuals scale by `c`, their sum
-of squares by `c²`. The positive domain of a spectral observation does
+of squares by `c²`. Use the original moments for fitted values, residuals
+and mean-response intervals; round only after mapping each result to the
+requested coordinate. The positive domain of a spectral observation does
 not restrict the sign of a residual. A reciprocal mapping cannot retain
 the straight-line model. A Q–Q reference line follows the same rule.
 

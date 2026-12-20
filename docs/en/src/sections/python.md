@@ -29,9 +29,10 @@ returned by the SVG export. See [output](#output) for more formats and animation
 
 ### Select variables
 
-The four routes are native Python lists/tuples, NumPy arrays (including
-MaskedArray), pandas DataFrame/Series and eager Polars DataFrame/Series. Providers
-are optional; the Polars route does not require PyArrow. In constructors and
+Use native Python lists or tuples, NumPy arrays (including MaskedArray),
+pandas or eager Polars DataFrames and Series. For Pint, Astropy, Pint-Pandas
+and PyArrow, see [measurements from tables](#data). Each provider is optional.
+Polars works without PyArrow. In constructors and
 independent source-plus-variable calls, `data` is the only positional argument;
 scientific fields are keywords. Direct variables and source selectors may be mixed.
 
