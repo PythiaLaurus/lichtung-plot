@@ -63,32 +63,37 @@ categories use their string labels. The adapter preserves input order.
 Convert the plot with `.into()` to release the frame borrow and arrange it
 on a [Canvas](https://docs.rs/lichtung-plot/latest/lichtung_plot/struct.Canvas.html).
 
-[Polars guide](https://github.com/PythiaLaurus/lichtung-plot/blob/main/docs/en/src/sections/polars.md) ·
-[中文指南](https://github.com/PythiaLaurus/lichtung-plot/blob/main/docs/zh-CN/src/sections/polars.md) ·
-[API reference](https://docs.rs/lichtung-plot-polars) ·
-[More figures](https://github.com/PythiaLaurus/lichtung-plot/blob/main/README.md#gallery)
-
-Licensed under MIT OR Apache-2.0.
-
 ## Physical units (0.7 development API)
 
-Declare the source on bare axes, or use `binding::with_unit` on a numeric
-input to carry the measurement into any numeric role. A target controls
-conversion. With a fixed cm target, the following bare limits mean 0–2 cm.
-Setting limits before the target would capture the source unit instead.
+The sensor reports millimetres. Show the same displacement in centimetres
+by giving the distance column a unit and selecting a display target. Here
+the limits are set after the target, so they span 0–2 cm.
 
 ```rust
 use lichtung_plot_polars::{binding::with_unit, Line};
 use polars_core::prelude::df;
 
-let observations = df!("time" => [0., 1.], "distance" => [10., 20.])?;
-let plot = Line::from_data(&observations, "time", with_unit("distance", "mm")?)?
-    .x_unit("s")?
-    .y_target_unit("cm")?
-    .y_limits(0., 2.);
-assert_eq!(plot.get_y_unit_declaration(), Some("mm"));
-# Ok::<(), Box<dyn std::error::Error>>(())
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let observations = df!("time" => [0., 1.], "distance" => [10., 20.])?;
+    let plot = Line::from_data(&observations, "time", with_unit("distance", "mm")?)?
+        .x_unit("s")?
+        .y_target_unit("cm")?
+        .y_limits(0., 2.);
+    assert_eq!(plot.get_y_unit_declaration(), Some("mm"));
+    plot.svg("displacement.svg")?;
+    Ok(())
+}
 ```
+
+Set `.y_limits(0., 20.)` before `.y_target_unit("cm")?` for the same
+window in the original millimetres. For bare numbers, `.y_unit("mm")?`
+declares the source directly on the axis.
+
+The [river stations example](https://github.com/PythiaLaurus/lichtung-plot/blob/main/crates/lichtung-plot-polars/examples/river_stations.rs)
+colors points by water temperature in °C and scales their areas by sediment
+mass in kilograms. The frame retains the readings in °F and grams.
+
+### Several columns on one axis
 
 For a wide selection, use exact field names, e.g.
 `projection.with_units([("A", "mm"), ("B", "cm")])?`, then pass `&projection`
@@ -109,3 +114,10 @@ requirement. Supply actual replacement units with
 `Bindings::new().bind("data", next)?.column_units("data", [("A", "cm"), ("B", "mm")])?`
 and pass the bindings to `recipe.build_with(&bindings)?`. Use the binding names
 from `recipe.bindings()` and declare units on the new source before key mapping.
+
+[Polars guide](https://github.com/PythiaLaurus/lichtung-plot/blob/main/docs/en/src/sections/polars.md) ·
+[中文指南](https://github.com/PythiaLaurus/lichtung-plot/blob/main/docs/zh-CN/src/sections/polars.md) ·
+[API reference](https://docs.rs/lichtung-plot-polars) ·
+[More figures](https://github.com/PythiaLaurus/lichtung-plot/blob/main/README.md#gallery)
+
+Licensed under MIT OR Apache-2.0.

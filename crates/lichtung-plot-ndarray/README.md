@@ -57,33 +57,37 @@ for later column selections. Convert the result with `.into()` to keep the
 owned plot and release the borrow. You can use the same `Canvas`, `Theme` and
 output methods as in [lichtung-plot](https://docs.rs/lichtung-plot).
 
-[Array guide](https://github.com/PythiaLaurus/lichtung-plot/blob/main/docs/en/src/sections/ndarray.md) ·
-[中文指南](https://github.com/PythiaLaurus/lichtung-plot/blob/main/docs/zh-CN/src/sections/ndarray.md) ·
-[API reference](https://docs.rs/lichtung-plot-ndarray) ·
-[More figures](https://github.com/PythiaLaurus/lichtung-plot/blob/main/README.md#gallery)
-
-Licensed under MIT OR Apache-2.0.
-
 ## Physical units (0.7 development API)
 
-Declare the source on bare axes, or use `binding::with_unit` on a numeric
-input to carry the measurement into any numeric role. A target controls
-conversion. With a fixed cm target, the following bare limits mean 0–2 cm.
-Setting limits before the target would capture the source unit instead.
+The sensor reports millimetres. Show the same displacement in centimetres
+by giving the distance column a unit and selecting a display target. Here
+the limits are set after the target, so they span 0–2 cm.
 
 ```rust
 use lichtung_plot_ndarray::{binding::with_unit, Line};
 use ndarray::array;
 
-let time = array![0., 1.];
-let distance = array![10., 20.];
-let plot = Line::new(time.view(), with_unit(distance.view(), "mm")?)?
-    .x_unit("s")?
-    .y_target_unit("cm")?
-    .y_limits(0., 2.);
-assert_eq!(plot.get_y_unit_declaration(), Some("mm"));
-# Ok::<(), Box<dyn std::error::Error>>(())
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let time = array![0., 1.];
+    let distance = array![10., 20.];
+    let plot = Line::new(time.view(), with_unit(distance.view(), "mm")?)?
+        .x_unit("s")?
+        .y_target_unit("cm")?
+        .y_limits(0., 2.);
+    assert_eq!(plot.get_y_unit_declaration(), Some("mm"));
+    plot.svg("displacement.svg")?;
+    Ok(())
+}
 ```
+
+Set `.y_limits(0., 20.)` before `.y_target_unit("cm")?` for the same
+window in the original millimetres. For bare numbers, `.y_unit("mm")?`
+declares the source directly on the axis.
+
+For measurements encoded by color, the [receiver survey](https://github.com/PythiaLaurus/lichtung-plot/blob/main/crates/lichtung-plot-ndarray/examples/receiver_power.rs)
+uses a strided column of milliwatts and draws thresholds in dBm.
+
+### Several columns on one axis
 
 For a wide selection, declare units by original logical column index on the source, e.g.
 `projection.with_units([(3, "mm"), (2, "cm")])?`, then select `[3, 2]`
@@ -146,3 +150,10 @@ fn main() -> Result<()> {
     Ok(())
 }
 ```
+
+[Array guide](https://github.com/PythiaLaurus/lichtung-plot/blob/main/docs/en/src/sections/ndarray.md) ·
+[中文指南](https://github.com/PythiaLaurus/lichtung-plot/blob/main/docs/zh-CN/src/sections/ndarray.md) ·
+[API reference](https://docs.rs/lichtung-plot-ndarray) ·
+[More figures](https://github.com/PythiaLaurus/lichtung-plot/blob/main/README.md#gallery)
+
+Licensed under MIT OR Apache-2.0.
