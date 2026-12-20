@@ -86,6 +86,69 @@ plot.save_with("automatic.svg", "svg")
 把不同单位的列画在同一条轴上时，应选定共同目标或启用自动选择。没有单位的列需要
 声明来源单位。即使轴标题写着“位移（cm）”，程序也不会用它解释数据。
 
+<a id="distribution-units"></a>
+#### 换单位后怎样读分布
+
+周期直方图有两个箱：1–2 s 和 2–4 s，概率分别为 0.25 和 0.75。
+换成频率后，两个箱的次序颠倒。原来的第二个箱现在覆盖 0.25–0.5 Hz，
+箱高为 0.75 / 0.25 = **3 Hz⁻¹**。箱面积仍等于该箱的概率。
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.stats import BinField
+from lichtung_plot.units import Equivalency
+
+plot = lp.histogram(
+    bin_lower=[1., 2.], bin_upper=[2., 4.],
+    bin_height=[0.25, 0.375], bin_stat="density",
+).x_unit("s").y_unit("1/s")
+plot.x_target_unit("Hz", equivalency=Equivalency.period_frequency())
+result = plot.stat_result()
+units = {info.field: info.get_unit() for info in result.bins.fields()}
+assert units[BinField.DENSITY].same_representation("1/Hz")
+print(list(result.bins.values(BinField.WIDTH)))    # [0.25, 0.5]
+print(list(result.bins.values(BinField.DENSITY)))  # [3.0, 0.5]
+```
+
+从样本分箱时，按输入单位指定箱宽。下面每个箱在换算前宽 1 秒。
+换算时，计数和对应的原始行随箱移动。`width` 用目标单位的差量表示，
+`frequency` 是每单位的计数，`density` 是每单位的概率。带单位的直方图
+保留精确整数计数，`get_unit()` 可读出其单位 `count`。组键等没有单位的
+字段返回 `None`。
+
+```rust
+use lichtung_plot::{
+    plots::HistogramInput, stats::HistogramBins, units::Equivalency, NumericValues, Plot,
+};
+
+fn main() -> lichtung_plot::Result<()> {
+    let periods = NumericValues::new("period", [1., 1.5, 2., 4.]).unit("s")?;
+    let plot = Plot::histogram(HistogramInput::samples(periods))
+        .bins(HistogramBins::Width(1.))
+        .x_target_unit_with("Hz", Equivalency::period_frequency())?;
+    let result = plot.stat_result()?;
+    for field in result.bins().fields() {
+        let unit = field.get_unit().map(|u| u.expression());
+        println!("{}: {unit:?}", field.name());
+    }
+    Ok(())
+}
+```
+
+连续密度的换算逐点进行：每个节点的密度除以该点坐标变换导数的绝对值。
+核密度估计始终使用原始测量值。毫米换成厘米，带宽乘 0.1；周期或波长
+换成频率时，全域没有统一的换算带宽。此时 Python 的
+`DensityResult.bandwidth_unit` 和 `HistogramResult.kde_bandwidth_unit`
+返回原估计空间的差量单位；Rust 调用 `bandwidth_unit()` 或
+`kde_bandwidth_unit()`。整个求值区间都要满足转换的定义域，包括视窗外的节点。
+
+箱线图、小提琴图和雨云图用 `y_unit`、`y_target_unit` 设置数值轴。
+递减变换会交换上下四分位数。小提琴图和样本雨云图可从剖面的 `coordinate`、
+`density` 和 `bandwidth` 列读出单位；归一化宽度和散点横向位置均无量纲。
+给定箱、核密度曲线节点或雨云几何后会直接复用，不再估计核密度，也不为
+给定曲线推断带宽。用 `plot.get_geometry()` 读取原几何，直方图用
+`result.geometry`、雨云图用 `plot.stat_result()` 读取换算后的几何。
+
 #### 怎样读声压级
 
 参考声压是测量定义的一部分。空气测量常用 `dB re 20 µPa`，水下测量常用

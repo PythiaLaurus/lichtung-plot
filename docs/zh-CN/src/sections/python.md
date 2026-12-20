@@ -729,6 +729,10 @@ Bar／HorizontalBar 则要求 category／value，可选完整 Color、正半径�
 校验，父级标注在 `replace_panel` 后保留，且不出现在 `get_panel` 中。数值或路径
 迭代中的 Python 转换若重入，内部改动保留，原始异常原样传播，被拒的外层编辑不会提交。
 
+[分布单位示例](#distribution-units)演示怎样用 `x_unit` 声明样本或箱界的单位，
+再按目标单位读取 `stat_result()`。已有的 `NumericValues` 可直接作为 `samples`、
+`value` 或给定几何的数值列传入，列上的单位会随数据保留。
+
 给定直方图使用 `histogram(data, bin_lower=..., bin_upper=..., bin_height=...,
 bin_stat="density")`。可选的 KDE／rug 列分别用自己的 `kde_data`／`rug_data`
 绑定，省略辅助源时只接直接值。`get_geometry()` 读取原箱高、统计口径、科学维名

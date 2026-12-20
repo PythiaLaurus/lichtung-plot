@@ -22,6 +22,7 @@ use super::{
         },
         enum_member, enum_value, integer_object,
     },
+    units::PyUnit,
     PyHistogramGeometry, PyRaincloudGeometry,
 };
 use crate::{native_error, output::PyOutput};
@@ -395,6 +396,11 @@ impl PyScientificResultEntry {
 
 #[pymethods]
 impl PyStatFieldInfo {
+    /// Physical unit of the actual result field, including exact counts when measured.
+    fn get_unit(&self) -> Option<PyUnit> {
+        self.native.get_unit().map(Into::into)
+    }
+
     #[getter]
     fn field(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         field_object(py, self.native.field())
@@ -496,6 +502,12 @@ impl PyHistogramResult {
     #[getter]
     fn kde_bandwidth(&self) -> Option<f64> {
         self.native.kde_bandwidth()
+    }
+
+    /// Difference unit of the fitted kernel. Nonlinear targets retain the analysis unit.
+    #[getter]
+    fn kde_bandwidth_unit(&self) -> Option<PyUnit> {
+        self.native.kde_bandwidth_unit().map(Into::into)
     }
 
     fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
@@ -622,13 +634,14 @@ impl PyDensityResult {
         self.native.bandwidth()
     }
 
+    /// Difference unit of the fitted kernel. Nonlinear targets retain the analysis unit.
     #[getter]
-    fn bandwidth_unit(&self) -> Option<super::units::PyUnit> {
+    fn bandwidth_unit(&self) -> Option<PyUnit> {
         self.native.bandwidth_unit().map(Into::into)
     }
 
     #[getter]
-    fn bandwidth_reference(&self) -> Option<super::units::PyUnit> {
+    fn bandwidth_reference(&self) -> Option<PyUnit> {
         self.native.bandwidth_reference().map(Into::into)
     }
 

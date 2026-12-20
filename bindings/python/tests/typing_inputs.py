@@ -200,6 +200,24 @@ def exact_tick_boundaries(times: TimeValues, t: Timestamp, labels: list[tuple[fl
     SecondaryAxis.independent("top").ticks([(1., 42)])  # type: ignore[list-item]
 
 
+def distribution_measurements() -> None:
+    from lichtung_plot import density, histogram, raincloud
+    from lichtung_plot.units import Equivalency
+
+    sample = histogram(samples=[10., 11., 12.]).x_unit("s")
+    hist = sample.x_target_unit("Hz", equivalency=Equivalency.period_frequency()).stat_result()
+    assert_type(hist.kde_bandwidth_unit, Unit | None)
+    assert_type(hist.bins.fields()[0].get_unit(), Unit | None)
+    bins = hist.geometry.get_bins()
+    histogram(bin_lower=bins.bin_lower, bin_upper=bins.bin_upper, bin_height=bins.bin_height,
+              bin_stat=hist.bin_stat)
+    result = density(value=bins.bin_lower).stat_result()
+    assert_type(result.bandwidth_unit, Unit | None)
+    assert_type(result.fields.fields()[0].get_unit(), Unit | None)
+    cloud = raincloud(category=["a"] * 3, value=[10., 11., 12.]).y_unit("s").stat_result()
+    assert_type(raincloud(geometry=cloud).stat_result().point_y.unit, Unit | None)
+
+
 def temporal_tick_boundaries(days: DateValues, times: TimeValues, unit: CalendarUnit) -> None:
     extended = Date.fromisoformat("10000-01-01")
     assert_type(extended, Date)
