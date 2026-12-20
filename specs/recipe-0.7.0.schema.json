@@ -19198,6 +19198,9 @@
         "padding": {
           "$ref": "#/$defs/Insets"
         },
+        "section_gap": {
+          "$ref": "#/$defs/RelativeSpacing"
+        },
         "shared_gap": {
           "$ref": "#/$defs/RelativeSpacing"
         },
@@ -19678,6 +19681,18 @@
         },
         "stroke": {
           "$ref": "#/$defs/Inherited_StrokeTheme"
+        },
+        "x_major_direction": {
+          "$ref": "#/$defs/TickDirection"
+        },
+        "x_minor_direction": {
+          "$ref": "#/$defs/TickDirection"
+        },
+        "y_major_direction": {
+          "$ref": "#/$defs/TickDirection"
+        },
+        "y_minor_direction": {
+          "$ref": "#/$defs/TickDirection"
         }
       },
       "required": [],
@@ -71928,7 +71943,10 @@
         {
           "enum": [
             "circle",
-            "triangle_up"
+            "square",
+            "diamond",
+            "triangle_up",
+            "triangle_down"
           ]
         },
         {
@@ -71950,7 +71968,10 @@
         {
           "enum": [
             "circle",
-            "triangle_up"
+            "square",
+            "diamond",
+            "triangle_up",
+            "triangle_down"
           ]
         },
         {
@@ -77313,6 +77334,13 @@
         "axis"
       ],
       "type": "object"
+    },
+    "TickDirection": {
+      "enum": [
+        "outward",
+        "inward",
+        "both"
+      ]
     },
     "TickGeneration": {
       "oneOf": [
