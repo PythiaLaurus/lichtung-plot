@@ -411,6 +411,43 @@ already set in Hz retain the relation needed to recover their wavelengths,
 including after a full recipe round trip. To convert a column independently,
 pass `equivalency=spectral` to `NumericValues.converted("Hz", ...)`.
 
+### Logarithmic levels and densities
+
+```python
+from lichtung_plot.units import Quantity, Unit
+
+air = Unit.log_level("SPL", Quantity(20, "µPa"), kind="rms_sound_pressure")
+water = Unit.log_level("SPL", Quantity(1, "µPa"), kind="rms_sound_pressure")
+reading = Quantity(20, "µPa")
+assert reading.to(air).value == 0
+assert round(reading.to(water).value, 4) == 26.0206
+assert air.reference == Quantity(20, "µPa")
+assert air.delta().log_kind == "amplitude"
+```
+
+A level captures a positive linear reference with physical dimensions.
+Use `Unit.log_ratio("dB", kind="power")` for a power ratio or
+`kind="amplitude"` for an amplitude ratio. Named levels such as `dBm`
+carry their own reference. Bare `dBu` is ambiguous. For a voltage level
+use `Unit.log_level("dB", Quantity(775, "mV"), "rms_voltage")`; for field
+strength use `Unit.log_level("dB", Quantity(1, "µV/m"), "electric_field_strength")`.
+For power relative to 1 µW use `Unit("dBµW")`.
+
+Inspect `Unit.family`, `kind`, `dimension` and `symbolic_factors` to identify
+the measurement and its remaining dependencies. `contexts` maps conditional
+identities to descriptions. `measurements` maps versioned CODATA identities
+to immutable `Measurement` records with a source definition name (`unit`),
+decimal strings (`nominal`, `standard_uncertainty`) and a rational `exponent`.
+A nominal value alone cannot authorize conversion. These factors must cancel.
+
+`Converter.derivative(at)` returns the signed local slope.
+`propagate_uncertainty(at, uncertainty)` uses its magnitude for first-order
+propagation. Use `convert_density(at, density)` for a continuous density and
+`convert_bin_density((lower, upper), density)` for the mean density of a
+finite bin. Both take values in the source coordinate. See
+`examples/scientific_units.py` for sound pressure plots and a vacuum
+spectrum converted from W/nm to W/THz.
+
 ### Numeric and temporal rulers
 
 Pass `values=` for automatic limits, `window=` for an
