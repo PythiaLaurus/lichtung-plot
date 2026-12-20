@@ -1240,30 +1240,19 @@ fn push_deferred_plot_requirements(
             }
             collect_channel_guide_census_texts(registered, |value, alphabet| {
                 let text = match value {
-                    channel_titles::ChannelText::Title(title, slot, kind) => {
+                    channel_titles::ChannelText::Title(title, slot, kind, component) => {
                         channel_titles::append_requirements(
                             registered,
                             title,
                             slot,
                             kind,
+                            component,
                             requirements,
                             prepared_stage.as_deref_mut(),
                         )?;
                         // The numbers still use the tick stack, even when the
                         // author has replaced every font in the title.
                         ""
-                    }
-                    channel_titles::ChannelText::GeneratedTitle(text) => {
-                        if registered
-                            .appearance
-                            .guide_text_appearance(crate::guides::GuideTextRole::Title)
-                            .hidden()
-                        {
-                            // Keep the numeric alphabet even when its heading is hidden.
-                            ""
-                        } else {
-                            text
-                        }
                     }
                     channel_titles::ChannelText::Literal(text) => text,
                 };

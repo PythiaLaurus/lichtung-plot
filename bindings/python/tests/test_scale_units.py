@@ -49,6 +49,19 @@ def test_explicit_color_unit_accepts_bare_replacement_and_preserves_domain(tmp_p
     assert plot.get_effective_scale_unit(C.COLOR) == Unit("°F")
     rebuilt.render()
 
+    named = points().point_color(numeric=[0., 10., 20.], unit=Unit("°C"), name="Temp")
+    display = named.encode("svg", preserve_text=True).decode("utf-8")
+    assert ">Temp (°C)</text>" in display
+    named.color_label("Dose (Gy)")
+    display = named.encode("svg", preserve_text=True).decode("utf-8")
+    assert ">Dose (Gy)</text>" in display and "Temp (°C)" not in display
+
+    heat = lp.heatmap(
+        x=["A", "B"], y=["r", "r"],
+        fill=NumericValues.measured([1., 2.], "Gy", name="Dose"),
+    )
+    assert ">Dose (Gy)</text>" in heat.encode("svg", preserve_text=True).decode("utf-8")
+
 
 def test_measured_snapshots_size_width_and_opacity():
     mass = NumericValues.measured([1000., 1500., 2000.], "g", name="Sample mass")

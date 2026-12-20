@@ -3113,10 +3113,10 @@ added_layers = [
 ```
 
 Use structured text appearance for `color_label`, `raincloud_hue_label`,
-`point_size_label` and `line_width_label`. Require the corresponding numeric
-color, supplied Raincloud hue, mapped Scatter size or mapped Line width on
-the receiver. A block request can style its automatic title. Only an authored
-tree can satisfy a fragment request.
+`point_size_label` and `line_width_label`. Require the corresponding mapped
+color channel (including Heatmap and Beeswarm color), supplied Raincloud hue,
+mapped Scatter size or mapped Line width on the receiver. A block request can
+style its automatic title. Only an authored tree can satisfy a fragment request.
 
 Scatter and ordinary Line `series_key`, attachment `layer_key` and ordinary
 Line `point_layers[].legend_label` use the same appearance grammar. Require

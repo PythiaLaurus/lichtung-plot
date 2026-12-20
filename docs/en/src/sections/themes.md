@@ -345,7 +345,9 @@ Headings center over their own sections by default. To left-align them, use
 `plot.guide_text_layout(GuideTextRole::Title, TextLayout::default().alignment(TextAlignment::Start))`
 in Rust. This also aligns category headings and the individual headings on
 multi-component color keys. When a heading is wider than its entries, the
-entries align under the heading.
+entries align under the heading. Python `color_label(None)` explicitly omits a
+color title and its row; an unset title derives meaningful source names and
+units, and an authored string or `Text` replaces the title on every color key.
 
 `LegendSpacing.section_gap`
 separates sections by 1.5 label em, including adjacent size and color scales

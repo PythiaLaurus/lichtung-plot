@@ -936,8 +936,18 @@ impl PlotDescription {
                 self.point_color_spec(),
                 Some(crate::scales::ColorChannel::Numeric { .. })
             );
-        if (self.color_label_spec().is_provided() || self.color_label_format_spec().is_some())
-            && !has_numeric_color
+        let has_numeric_color_labels = has_numeric_color
+            || matches!(
+                self.point_color_spec(),
+                Some(crate::scales::ColorChannel::Components { .. })
+            );
+        let has_color_titles = has_numeric_color_labels
+            || matches!(
+                self.point_color_spec(),
+                Some(crate::scales::ColorChannel::Categorical(_))
+            );
+        if (self.color_label_spec().is_provided() && !has_color_titles)
+            || (self.color_label_format_spec().is_some() && !has_numeric_color_labels)
         {
             return Err(Error::Data(
                 format!(

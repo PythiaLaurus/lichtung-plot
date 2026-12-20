@@ -2253,11 +2253,19 @@ class _ContinuousColor(_Handle):
         return self._owner.get_color_label()
 
     def color_label(
-        self: _H, text: TextInput, *,
+        self: _H, text: TextInput | None, *,
         style: TextTheme | None = cast(TextTheme | None, _UNSET),
         layout: TextLayout | None = cast(TextLayout | None, _UNSET),
     ) -> _H:
-        self._owner.color_label(text, style, layout, _UNSET)
+        if text is None:
+            from .text import TextLayout as _RuntimeTextLayout, TextVisibility
+
+            hidden = _RuntimeTextLayout(visibility=TextVisibility.hidden())
+            if layout is not _UNSET and layout is not None:
+                hidden = layout.copy_with(visibility=TextVisibility.hidden())
+            self._owner.color_label(Text(""), style, hidden, _UNSET)
+        else:
+            self._owner.color_label(text, style, layout, _UNSET)
         return self
 
     def clear_color_label_style(self: _H) -> _H:

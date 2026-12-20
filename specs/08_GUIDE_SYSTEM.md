@@ -1206,10 +1206,26 @@ mandatory-break validator, preserving aliases verbatim. Strict text fit remains.
 Labels aliases are global raw-string mappings, not field-scoped entries.
 
 Section titles retain shared Text values, including complete optional style and
-layout presence. Color titles accept authored Text; automatic titles use the same
-representation without local instructions. Resolve exact appearance over the
-consuming Plot/Canvas guide-title role before the census and measurement. Physical
-line alignment defaults to Start within the existing left-positioned block.
+layout presence. Color titles cover numeric, categorical and multi-component
+point_color, Heatmap and Beeswarm. Authored Text replaces the automatic title for
+every consuming color heading; components share that complete request. Resolve
+exact appearance over the consuming Plot/Canvas guide-title role before the census
+and measurement. Physical line alignment defaults to Start within the existing
+left-positioned block.
+
+Omitted color titles derive text from the meaningful resolved source name through
+Labels (aliases take precedence, then the selected humanized or raw policy),
+appending ` (unit)` when a unit is present; without a meaningful source a unit
+alone is used. Adapter-generated defaults such as a Heatmap grid's `Value` are
+suppressed unless an authored Labels alias changes their display; authored names,
+aliases, component labels and units are retained. An unset color_label remains
+automatic. An explicit empty hidden-layout Text suppresses the heading and releases
+its row; an explicit empty non-hidden Text retains empty-line metrics. Rust
+`color_label("...")` keeps ordinary Text replacement, and explicit omission uses
+`Text::new("").layout(TextLayout::default().visibility(TextVisibility::hidden()))`.
+The complete resolved Text participates in Shared compatibility and overlays, and
+recipes retain authored declarations while re-deriving automatic titles from
+rebound sources.
 
 Supplemental identity is exact supplied layer label, never append index or hue
 value. Source Categorical context resolves its label through Labels; LiteralSeries

@@ -295,7 +295,7 @@ Log10 还要求两端都为正数，且取对数后仍能区分。即使全部�
 `plot.guide_text_layout("title", TextLayout(alignment="start"))`，Rust 可用
 `plot.guide_text_layout(GuideTextRole::Title, TextLayout::default().alignment(TextAlignment::Start))`。
 分类色键的标题和多分量色键中各分量的标题也遵循这项设置。标题比条目更宽时，
-下方条目按指定方式与标题对齐。
+下方条目按指定方式与标题对齐。Python 的 `color_label(None)` 显式省略颜色标题及其行；未设置标题时从有意义的源名称和单位推导，传入字符串或 `Text` 则会替换所有颜色色键的标题。
 
 `LegendSpacing.section_gap` 默认为条目字号的 1.5 倍，
 也适用于同列的大小和颜色图例。`title_gap` 控制标题与本区条目之间的距离。

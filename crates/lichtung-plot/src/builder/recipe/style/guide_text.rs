@@ -77,7 +77,14 @@ impl Title {
         let exists = match self {
             Self::Color => {
                 plot.color_col().is_some()
-                    || matches!(plot.point_color_spec(), Some(ColorChannel::Numeric { .. }))
+                    || matches!(
+                        plot.point_color_spec(),
+                        Some(
+                            ColorChannel::Numeric { .. }
+                                | ColorChannel::Categorical(_)
+                                | ColorChannel::Components { .. }
+                        )
+                    )
             }
             Self::Hue => plot.raincloud_hue_title().is_some(),
             Self::Size => plot.point_size_spec().is_some(),

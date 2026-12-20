@@ -880,7 +880,11 @@ complete final paints and mapping provenance feed one PreparedGuide. Native
 Heatmap/Beeswarm right tracks and Matrix trailing track place their guides once;
 transport for census/Shared identity must not create an outer duplicate.
 `color_label(impl Into<Text>)` retains complete local style and line alignment over
-the consuming Plot or Shared Canvas guide-title role. Shared contributors require
+the consuming Plot or Shared Canvas guide-title role for numeric, categorical and
+multi-component color guides. Omitted slots derive automatic titles from meaningful
+resolved source names and units, suppressing generated placeholders. Explicit empty
+hidden-layout Text omits the heading and its row; explicit empty visible Text keeps
+blank-line metrics. Shared contributors require
 equal complete Text requests before fonts, even when different requests could
 produce identical text or geometry. Guide titles default to Start inside the
 left-positioned block; selected title size owns its title gap.

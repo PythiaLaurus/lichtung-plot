@@ -323,6 +323,7 @@ def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap,
     assert_type(sc.point_size_label(text).get_point_size_label(), Text | None)
     assert_type(line.line_width_label(text).get_line_width_label(), Text | None)
     assert_type(heat.color_label(text).get_color_label(), Text | None)
+    assert_type(heat.color_label(None).get_color_label(), Text | None)
     assert_type(rain.hue_label(text).get_hue_label(), Text | None)
     assert_type(NumericExplanation.text(text).get_text(), Text | None)
     panel = TextPanel("heading", text)

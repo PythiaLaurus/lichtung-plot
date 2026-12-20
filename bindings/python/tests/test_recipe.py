@@ -355,6 +355,21 @@ def test_rectangular_heatmap_recipe_preserves_grid_axes_and_cell_domains():
     texts = _svg_texts(edited.encode("svg", preserve_text=True))
     assert {"C1", "C2", "C3", "R1", "R2"} <= texts
     assert {"X1", "X2", "X3", "Y1", "Y2"}.isdisjoint(texts)
+    assert "Value" not in texts
+
+    custom = plot.copy().color_label("Dose (Gy)").get_recipe().build(supplied)
+    assert custom.get_color_label() == lp.Text("Dose (Gy)")
+    assert "Dose (Gy)" in _svg_texts(custom.encode("svg", preserve_text=True))
+
+    omitted = plot.copy().color_label(None).get_recipe().build(supplied)
+    assert "Value" not in _svg_texts(omitted.encode("svg", preserve_text=True))
+    explicit = omitted.get_color_label()
+    assert explicit is not None
+    assert explicit.layout is not None and explicit.layout.visibility.kind == "hidden"
+    from lichtung_plot.text import TextTarget
+
+    hidden_metrics = omitted.render().text_metrics(TextTarget.guide_title(0))
+    assert hidden_metrics.is_hidden and hidden_metrics.visible_bounds is None
 
 
 def test_rebuilt_collection_supports_generated_and_row_scoped_edits():

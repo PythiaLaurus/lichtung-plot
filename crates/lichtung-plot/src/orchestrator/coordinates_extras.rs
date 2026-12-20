@@ -260,10 +260,6 @@ fn push_guide_format_census(
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "registers static guide titles, labels, and format affixes for one plot source"
-)]
 fn push_plot_source_guide_census(
     host: &PlotDescription,
     desc: &PlotDescription,
@@ -276,7 +272,7 @@ fn push_plot_source_guide_census(
         if desc.point_size_legend_spec() {
             let title = numeric_title(desc.point_size_label_spec(), vals, None)?;
             push(
-                ChannelText::Title(&title, slot, Kind::Size),
+                ChannelText::Title(&title, slot, Kind::Size, None),
                 GUIDE_NUMERIC_ALPHABET,
             )?;
             push_guide_format_census(push, desc.point_size_label_format_spec())?;
@@ -286,7 +282,7 @@ fn push_plot_source_guide_census(
         if desc.line_width_legend_spec() {
             let title = numeric_title(desc.line_width_label_spec(), vals, None)?;
             push(
-                ChannelText::Title(&title, slot, Kind::Width),
+                ChannelText::Title(&title, slot, Kind::Width, None),
                 GUIDE_NUMERIC_ALPHABET,
             )?;
             push_guide_format_census(push, desc.line_width_label_format_spec())?;
@@ -295,13 +291,9 @@ fn push_plot_source_guide_census(
     if let Some(ch) = desc.point_color_spec() {
         match ch {
             ColorChannel::Numeric { values, unit } => {
-                let title = numeric_title(
-                    desc.color_label_spec(),
-                    values,
-                    unit.as_ref().map(crate::units::Unit::expression),
-                )?;
+                let title = desc.prepare_numeric_color_label(None, values, unit.as_ref())?;
                 push(
-                    ChannelText::Title(&title, slot, Kind::Color),
+                    ChannelText::Title(&title, slot, Kind::Color, None),
                     GUIDE_NUMERIC_ALPHABET,
                 )?;
                 push_guide_format_census(
@@ -311,10 +303,8 @@ fn push_plot_source_guide_census(
                 )?;
             }
             ColorChannel::Categorical(cats) => {
-                let title = cats.original_name();
-                if !title.is_empty() {
-                    push(ChannelText::GeneratedTitle(title), &[])?;
-                }
+                let title = desc.prepare_categorical_color_label(None, cats)?;
+                push(ChannelText::Title(&title, slot, Kind::Color, None), &[])?;
                 for raw in cats.levels() {
                     let key = desc.resolve_level_key(Some(cats), raw);
                     let text = desc
@@ -330,18 +320,12 @@ fn push_plot_source_guide_census(
                 }
             }
             ColorChannel::Components { values, scale, .. } => {
-                for (idx, val_col) in values.iter().enumerate().take(scale.arity()) {
-                    let base = scale
-                        .get_labels()
-                        .get(idx)
-                        .and_then(|o| o.as_deref())
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or_else(|| val_col.name());
-                    let title = match values[idx].get_unit().map(crate::units::Unit::expression) {
-                        Some(u) if !u.is_empty() => format!("{base} ({u})"),
-                        _ => base.to_owned(),
-                    };
-                    push(ChannelText::GeneratedTitle(&title), GUIDE_NUMERIC_ALPHABET)?;
+                let titles = desc.prepare_component_color_labels(None, values, scale)?;
+                for (idx, title) in titles.iter().enumerate() {
+                    push(
+                        ChannelText::Title(title, slot, Kind::Color, Some(idx)),
+                        GUIDE_NUMERIC_ALPHABET,
+                    )?;
                     push_guide_format_census(
                         push,
                         host.effective_color_format_for(
@@ -366,7 +350,7 @@ fn push_plot_source_guide_census(
             if let Some(crate::data::DataColumn::Numeric(_)) = desc.data_column(col) {
                 let title = desc.prepare_color_label(None)?;
                 push(
-                    ChannelText::Title(&title, slot, Kind::Color),
+                    ChannelText::Title(&title, slot, Kind::Color, None),
                     GUIDE_NUMERIC_ALPHABET,
                 )?;
                 let concrete = if desc.kind() == crate::spec::PlotKind::Heatmap {
@@ -445,11 +429,19 @@ pub(crate) fn collect_channel_guide_census_texts(
                 if let Some(ch) = layer.point_color.as_ref() {
                     match ch {
                         ColorChannel::Numeric { values, unit } => {
-                            let title = match unit.as_ref().or_else(|| values.get_unit()) {
-                                Some(u) => format!("{} ({})", values.name(), u.expression()),
-                                None => values.name().to_owned(),
-                            };
-                            push(ChannelText::Literal(&title), GUIDE_NUMERIC_ALPHABET)?;
+                            let unit = unit
+                                .as_ref()
+                                .or_else(|| values.get_unit())
+                                .map(crate::units::Unit::expression);
+                            let title = PlotDescription::automatic_color_title(
+                                source.get_labels(),
+                                Some(values.raw_name()),
+                                unit,
+                            )?;
+                            push(
+                                ChannelText::Title(&title, slot, Kind::Color, None),
+                                GUIDE_NUMERIC_ALPHABET,
+                            )?;
                             push_guide_format_census(
                                 &mut push,
                                 source.effective_color_format_for(
@@ -461,9 +453,12 @@ pub(crate) fn collect_channel_guide_census_texts(
                             )?;
                         }
                         ColorChannel::Categorical(cats) => {
-                            if !cats.original_name().is_empty() {
-                                push(ChannelText::GeneratedTitle(cats.original_name()), &[])?;
-                            }
+                            let title = PlotDescription::automatic_color_title(
+                                source.get_labels(),
+                                Some(cats.name()),
+                                None,
+                            )?;
+                            push(ChannelText::Title(&title, slot, Kind::Color, None), &[])?;
                             for raw in cats.levels() {
                                 let key = source.resolve_level_key(Some(cats), raw);
                                 let text = source
@@ -479,21 +474,16 @@ pub(crate) fn collect_channel_guide_census_texts(
                             }
                         }
                         ColorChannel::Components { values, scale, .. } => {
-                            for (idx, val_col) in values.iter().enumerate().take(scale.arity()) {
-                                let base = scale
-                                    .get_labels()
-                                    .get(idx)
-                                    .and_then(|o| o.as_deref())
-                                    .filter(|s| !s.is_empty())
-                                    .unwrap_or_else(|| val_col.name());
-                                let title = match values[idx]
-                                    .get_unit()
-                                    .map(crate::units::Unit::expression)
-                                {
-                                    Some(u) if !u.is_empty() => format!("{base} ({u})"),
-                                    _ => base.to_owned(),
-                                };
-                                push(ChannelText::GeneratedTitle(&title), GUIDE_NUMERIC_ALPHABET)?;
+                            let titles = PlotDescription::automatic_component_color_titles(
+                                source.get_labels(),
+                                values,
+                                scale,
+                            )?;
+                            for (idx, title) in titles.iter().enumerate() {
+                                push(
+                                    ChannelText::Title(title, slot, Kind::Color, Some(idx)),
+                                    GUIDE_NUMERIC_ALPHABET,
+                                )?;
                                 push_guide_format_census(
                                     &mut push,
                                     source.effective_color_format_for(
@@ -3836,11 +3826,7 @@ fn emit_plot_source_channel_guides(
             values,
             &selection,
         )?;
-        let title = numeric_title(
-            source.color_label_spec(),
-            values,
-            unit.as_ref().map(crate::units::Unit::expression),
-        )?;
+        let title = source.prepare_numeric_color_label(None, values, unit.as_ref())?;
         let fmt_arc = scales
             .color_format(primary, ScaleChannel::PointColor, None)
             .cloned()
@@ -3921,7 +3907,7 @@ fn emit_plot_source_channel_guides(
     }
 
     if let Some(ColorChannel::Categorical(cats)) = source.point_color_spec() {
-        let title_text = cats.original_name();
+        let title = source.prepare_categorical_color_label(None, cats)?;
         let shared_order = scales.categorical_order(primary, ScaleChannel::PointColor, None);
         let explicit_cat = scales
             .categorical_scale(primary, ScaleChannel::PointColor, None)
@@ -3932,14 +3918,14 @@ fn emit_plot_source_channel_guides(
             "color_cat",
             format!("{explicit_cat:?}|{shared_order:?}"),
             Vec::new(),
-            vec![crate::Text::new(title_text)],
+            vec![title.try_copy()?],
             Vec::new(),
         ) {
             emit_categorical_color_block(
                 binding.owner.layer_slot,
                 source,
                 cats,
-                title_text,
+                &title,
                 explicit_cat,
                 shared_order,
                 layout_cursor,
@@ -3968,20 +3954,7 @@ fn emit_plot_source_channel_guides(
                 *dom = shared;
             }
         }
-        let titles: Vec<String> = (0..scale.arity())
-            .map(|idx| {
-                let base = scale
-                    .get_labels()
-                    .get(idx)
-                    .and_then(|o| o.as_deref())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| values[idx].name());
-                match values[idx].get_unit().map(crate::units::Unit::expression) {
-                    Some(u) if !u.is_empty() => format!("{base} ({u})"),
-                    _ => base.to_owned(),
-                }
-            })
-            .collect();
+        let titles = source.prepare_component_color_labels(None, values, scale)?;
         let formats: Vec<Option<std::sync::Arc<crate::numeric::format::NumericFormat>>> = (0
             ..scale.arity())
             .map(|idx| {
@@ -4002,7 +3975,7 @@ fn emit_plot_source_channel_guides(
             "color_comp",
             format!("{scale:?}"),
             domains.clone(),
-            titles.iter().map(crate::Text::from).collect(),
+            titles.clone(),
             formats.clone(),
         ) {
             emit_component_color_block(
@@ -4120,10 +4093,15 @@ fn emit_authored_layer_channel_guides(
                     values,
                     &selection,
                 )?;
-                let title = crate::Text::new(match unit.as_ref().or_else(|| values.get_unit()) {
-                    Some(u) => format!("{} ({})", values.name(), u.expression()),
-                    None => values.name().to_owned(),
-                });
+                let unit = unit
+                    .as_ref()
+                    .or_else(|| values.get_unit())
+                    .map(crate::units::Unit::expression);
+                let title = PlotDescription::automatic_color_title(
+                    host.get_labels(),
+                    Some(values.raw_name()),
+                    unit,
+                )?;
                 let fmt_arc = host_scales
                     .color_format(slot, ScaleChannel::PointColor, None)
                     .cloned();
@@ -4151,7 +4129,11 @@ fn emit_authored_layer_channel_guides(
                 }
             }
             ColorChannel::Categorical(cats) => {
-                let title = cats.original_name();
+                let title = PlotDescription::automatic_color_title(
+                    host.get_labels(),
+                    Some(cats.name()),
+                    None,
+                )?;
                 let explicit_cat = host_scales
                     .categorical_scale(slot, ScaleChannel::PointColor, None)
                     .or(layer.categorical_color_scale.as_ref())
@@ -4164,14 +4146,14 @@ fn emit_authored_layer_channel_guides(
                     "color_cat",
                     format!("{explicit_cat:?}|{shared_order:?}"),
                     Vec::new(),
-                    vec![crate::Text::new(title)],
+                    vec![title.try_copy()?],
                     Vec::new(),
                 ) {
                     emit_categorical_color_block(
                         slot,
                         host,
                         cats,
-                        title,
+                        &title,
                         explicit_cat,
                         shared_order,
                         layout_cursor,
@@ -4196,20 +4178,11 @@ fn emit_authored_layer_channel_guides(
                         *dom = shared;
                     }
                 }
-                let titles: Vec<String> = (0..scale.arity())
-                    .map(|idx| {
-                        let base = scale
-                            .get_labels()
-                            .get(idx)
-                            .and_then(|o| o.as_deref())
-                            .filter(|s| !s.is_empty())
-                            .unwrap_or_else(|| values[idx].name());
-                        match values[idx].get_unit().map(crate::units::Unit::expression) {
-                            Some(u) if !u.is_empty() => format!("{base} ({u})"),
-                            _ => base.to_owned(),
-                        }
-                    })
-                    .collect();
+                let titles = PlotDescription::automatic_component_color_titles(
+                    host.get_labels(),
+                    values,
+                    scale,
+                )?;
                 let formats: Vec<Option<std::sync::Arc<crate::numeric::format::NumericFormat>>> =
                     (0..scale.arity())
                         .map(|idx| {
@@ -4224,7 +4197,7 @@ fn emit_authored_layer_channel_guides(
                     "color_comp",
                     format!("{scale:?}"),
                     domains.clone(),
-                    titles.iter().map(crate::Text::from).collect(),
+                    titles.clone(),
                     formats.clone(),
                 ) {
                     emit_component_color_block(
@@ -4485,7 +4458,7 @@ fn emit_categorical_color_block(
     layer: crate::elements::LayerSlot,
     source: &PlotDescription,
     cats: &crate::CategoryValues,
-    title_text: &str,
+    title: &crate::Text,
     explicit_cat: Option<&crate::theme::CategoricalColorScale>,
     shared_order: Option<&[crate::data::RawKey]>,
     layout_cursor: &mut GuideColumnCursor,
@@ -4547,9 +4520,9 @@ fn emit_categorical_color_block(
     let em = label_style(theme, 0.8)?.get_font_size();
     let swatch = 0.7 * em;
     let gap = 0.3 * em;
-    let title = channel_titles::generated_title(title_text, 0.85, guide, request, scope, snap)?;
-    let title_height = channel_titles::label_height(title.as_ref())?;
-    let mut height = if title.is_some() {
+    let heading = channel_titles::generated_title(title, 0.85, guide, request, scope, snap)?;
+    let title_height = channel_titles::label_height(heading.as_ref())?;
+    let mut height = if heading.is_some() {
         title_height + gap
     } else {
         0.
@@ -4575,7 +4548,7 @@ fn emit_categorical_color_block(
     let mut base_x = layout_cursor.reserve(height, snap, scope)?;
     let cursor_y = layout_cursor.cursor_y;
     let label_x = swatch + 0.4 * em;
-    if let Some(placed) = title {
+    if let Some(placed) = heading {
         let body = channel_titles::row_width(&rows, label_x)?;
         let (title_dx, body_dx) = channel_titles::heading_offsets(&placed, body);
         snap.push_guide_text(
@@ -4643,7 +4616,7 @@ fn component_anchor(fraction: f64) -> TextAnchor {
 fn emit_component_color_block(
     scale: &crate::scales::ComponentColorScale,
     domains: &[(f64, f64)],
-    titles: &[String],
+    titles: &[crate::Text],
     formats: &[Option<std::sync::Arc<crate::numeric::format::NumericFormat>>],
     root_height: f64,
     layout_cursor: &mut GuideColumnCursor,

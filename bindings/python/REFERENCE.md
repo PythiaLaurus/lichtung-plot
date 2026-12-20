@@ -1070,6 +1070,16 @@ To hide only a particular color title, supply the same layout to
 use `TextLayout(alignment="start")`, `"center"` (default) or `"end"`.
 The title role also applies to categorical and multi-component color keys.
 
+Automatic color titles use the meaningful resolved source name through `Labels`
+(aliases take precedence, then the selected humanized or raw policy) and unit
+when present; generated placeholders such as a Heatmap grid's default `Value`
+are suppressed. `color_label(None)` explicitly removes the title and releases its
+row, while `color_label("")` keeps a blank line; a string or `Text` replaces
+the automatic title on every color key kind, including each component heading.
+Authorship and the complete title request survive Shared guides, overlays and
+recipes. Use `clear_color_label_layout()` to return an explicitly hidden slot
+to automatic layout behavior before a later source replacement.
+
 A single vertical heatmap bar matches the cell array by default. Use
 `heatmap_fraction` in `(0, 1]` to center a shorter bar, or `None` for the
 compact `minimum` and `preferred` lengths in label em. Required labels

@@ -13,6 +13,7 @@ import lichtung_plot as lp
 from lichtung_plot import DataError, NumericFormat
 from lichtung_plot.layout import PanelPath
 from lichtung_plot.scales import ComponentColorScale, ScaleChannel, ScaleRef
+from lichtung_plot.text import TextTarget
 
 
 def test_22a_bivariate_lut_circle_combine_alpha_and_2d_guide() -> None:
@@ -96,3 +97,21 @@ def test_22a_bivariate_lut_circle_combine_alpha_and_2d_guide() -> None:
             intervals.add((min(xs), max(xs)))
         widths = [b - a for a, b in sorted(intervals)]
         assert [w / sum(widths) for w in widths] == pytest.approx([0.25, 0.03, 0.72], abs=0.0001)
+
+    # An authored color title reaches each component heading; None hides all
+    # headings and releases their rows, while an empty string keeps a blank line.
+    titled = p.copy().color_label("Configured")
+    assert titled.encode("svg", preserve_text=True).decode("utf-8").count(
+        ">Configured</text>"
+    ) == 2
+    omitted = p.copy().color_label(None)
+    omitted_svg = omitted.encode("svg", preserve_text=True).decode("utf-8")
+    assert ">Configured</text>" not in omitted_svg
+    assert ">temperature</text>" not in omitted_svg and ">humidity</text>" not in omitted_svg
+    assert omitted.get_color_label() is not None
+    hidden_metrics = omitted.render().text_metrics(TextTarget.scale_title(ref.component(0)))
+    assert hidden_metrics.is_hidden and hidden_metrics.visible_bounds is None
+    blank_metrics = p.copy().color_label("").render().text_metrics(
+        TextTarget.scale_title(ref.component(0))
+    )
+    assert not blank_metrics.is_hidden and blank_metrics.line_count == 1

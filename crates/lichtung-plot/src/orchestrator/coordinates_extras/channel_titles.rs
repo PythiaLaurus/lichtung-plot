@@ -16,8 +16,7 @@ use crate::theme::{ResolvedTheme, TextTheme};
 use crate::{Error, NumericValues, Result, Text};
 
 pub(crate) enum ChannelText<'a> {
-    Title(&'a Text, LayerSlot, Kind),
-    GeneratedTitle(&'a str),
+    Title(&'a Text, LayerSlot, Kind, Option<usize>),
     Literal(&'a str),
 }
 
@@ -87,6 +86,7 @@ pub(crate) fn append_requirements(
     title: &Text,
     slot: LayerSlot,
     kind: Kind,
+    component: Option<usize>,
     requirements: &mut Vec<PreparedTextRequirement>,
     stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
 ) -> Result<()> {
@@ -97,6 +97,14 @@ pub(crate) fn append_requirements(
         .address
         .child(AddressRole::MarkLayer, index)?
         .child(AddressRole::GuideTitle, kind as u32)?;
+    let address = match component {
+        Some(component) => address.child(
+            AddressRole::GuideTitle,
+            u32::try_from(component)
+                .map_err(|_| Error::Render("guide component index overflow".into()))?,
+        )?,
+        None => address,
+    };
     PreparedTextRequirement::push_authored(
         requirements,
         address,
@@ -188,31 +196,33 @@ pub(super) fn heading_offsets(title: &PlacedText, body: f64) -> (f64, f64) {
     }
 }
 
-/// Categorical and component names use the existing tick-derived face.
+/// Categorical and component headings use the tick-derived face for default
+/// literals and the complete guide-title role for authored blocks.
 /// Measure once with the title role, then align the same plan over the key.
 pub(super) fn generated_title(
-    name: &str,
+    text: &Text,
     factor: f64,
     guide: ScaleGuide,
     request: &TextRequestContext<'_, '_>,
     scope: &fit::FitScope,
     snap: &mut CoordinateExtrasSnapshot,
 ) -> std::result::Result<Option<PlacedText>, fit::PlanError> {
-    if name.is_empty() {
-        return Ok(None);
-    }
-    let style = super::label_style(request, factor)?;
-    let appearance = role(request, &style);
+    let style = if super::titles::default_literal(Some(text)) {
+        super::label_style(request, factor)?
+    } else {
+        style(request, text)?
+    };
+    let appearance = text.appearance(role(request, &style));
     if appearance.hidden() {
-        snap.hide_text(guide.title(), style.get_font_size())?;
+        snap.hide_text(guide.title(), appearance.theme.get_font_size())?;
         return Ok(None);
     }
-    let plan = fit::measured(fit::single_text(
+    let plan = fit::measured(fit::single_authored(
         request,
-        name,
+        text,
         appearance,
         240.,
-        TextAlignment::Center.into(),
+        text.resolved_alignment(TextAlignment::Center).into(),
         "channel guide title",
         scope,
     ))?;

@@ -99,8 +99,10 @@ title gaps and edge padding. Physical line alignment defaults to Center inside
 the centered block before the title transform; shared facet titles retain the same
 requests and selected metrics. Matrix variable names remain automatic axis titles.
 
-Continuous color titles retain authored Text through source preparation and guide
-union. A local complete style overrides the actual consuming guide-title role;
+Continuous color titles retain authored or automatic complete Text through source
+preparation and guide union; automatic compositions resolve meaningful Labels names
+and units, suppress generated placeholders, and participate in Shared equality with
+explicit hidden empty titles. A local complete style overrides the actual consuming guide-title role;
 Shared Canvas uses its role for omissions and requires exact equality of authored
 requests before fonts. Line alignment defaults to Start inside the left-positioned
 block. Title gap uses the section's selected size, independently of label/key/frame

@@ -77,6 +77,74 @@ impl PlotInput {
     }
 }
 
+fn compose_color_text(source: Option<String>, unit: Option<&str>) -> Option<String> {
+    let source = source.filter(|source| !source.is_empty());
+    let unit = unit.filter(|unit| !unit.is_empty());
+    match (source, unit) {
+        (Some(source), Some(unit)) => Some(format!("{source} ({unit})")),
+        (Some(source), None) => Some(source),
+        (None, Some(unit)) => Some(unit.to_owned()),
+        (None, None) => None,
+    }
+}
+
+fn compose_color_title(
+    labels: &crate::formatting::Labels,
+    source: Option<&str>,
+    unit: Option<&str>,
+) -> Result<Option<String>, Error> {
+    let source = match source.filter(|source| !source.is_empty()) {
+        Some(raw) => {
+            let resolved = labels.resolve(raw)?;
+            (!resolved.is_empty()).then_some(resolved)
+        }
+        None => None,
+    };
+    Ok(compose_color_text(source, unit))
+}
+
+fn omitted_color_title(configured: &crate::Text) -> Result<crate::Text, Error> {
+    let text = configured.try_copy_with_source(String::new())?;
+    let layout = text
+        .get_layout()
+        .cloned()
+        .unwrap_or_else(crate::text::TextLayout::default)
+        .visibility(crate::text::TextVisibility::hidden());
+    Ok(text.layout(layout))
+}
+
+fn component_color_titles(
+    configured: &crate::Text,
+    labels: &crate::formatting::Labels,
+    values: &[crate::NumericValues],
+    scale: &crate::scales::ComponentColorScale,
+) -> Result<Vec<crate::Text>, Error> {
+    let mut titles = Vec::new();
+    titles.try_reserve_exact(scale.arity()).map_err(|error| {
+        Error::Render(format!("component color titles allocation: {error}").into())
+    })?;
+    for index in 0..scale.arity() {
+        let value = values.get(index).ok_or_else(|| {
+            Error::Render("component color title is missing a scale component".into())
+        })?;
+        let unit = value.get_unit().map(crate::units::Unit::expression);
+        let base = scale
+            .get_labels()
+            .get(index)
+            .and_then(Option::as_deref)
+            .filter(|label| !label.is_empty());
+        let automatic = match base {
+            Some(base) => compose_color_text(Some(base.to_owned()), unit),
+            None => compose_color_title(labels, Some(value.raw_name()), unit)?,
+        };
+        titles.push(match automatic {
+            Some(text) => configured.resolve_source(text)?,
+            None => omitted_color_title(configured)?,
+        });
+    }
+    Ok(titles)
+}
+
 impl PlotDescription {
     pub(crate) fn text_layouts(&self) -> &crate::text::roles::TextRoles {
         &self.payload.text_layouts
@@ -2040,26 +2108,105 @@ impl PlotDescription {
         self.payload.axis_order.pair([x, y])
     }
 
+    fn prepare_color_title(
+        &self,
+        policy: Option<&crate::formatting::Labels>,
+        source: Option<&str>,
+        unit: Option<&str>,
+    ) -> Result<crate::Text, Error> {
+        if let Some(label) = self.payload.color_label.provided() {
+            label.validate_content("color guide title")?;
+            return label.try_copy();
+        }
+        let labels = policy.unwrap_or(&self.payload.labels);
+        match compose_color_title(labels, source, unit)? {
+            Some(text) => self.payload.color_label.resolve_source(text),
+            None => omitted_color_title(&self.payload.color_label),
+        }
+    }
+
     pub(crate) fn prepare_color_label(
         &self,
-
         policy: Option<&crate::formatting::Labels>,
     ) -> Result<crate::Text, Error> {
         if let Some(label) = self.payload.color_label.provided() {
             label.validate_content("color guide title")?;
-            label.try_copy()
-        } else if let Some(values) = self.color_values() {
-            let source = policy
-                .unwrap_or(&self.payload.labels)
-                .resolve(values.raw_name())?;
-            let source = match values.get_unit() {
-                Some(unit) => format!("{source} ({})", unit.expression()),
-                None => source,
-            };
-            self.payload.color_label.resolve_source(source)
-        } else {
-            Ok(crate::Text::new(String::new()))
+            return label.try_copy();
         }
+        let Some(values) = self.color_values() else {
+            return omitted_color_title(&self.payload.color_label);
+        };
+        let labels = policy.unwrap_or(&self.payload.labels);
+        let mut source = Some(values.raw_name());
+        if self.kind() == PlotKind::Heatmap
+            && self.payload.input.grid_primary()?.is_some()
+            && values.name() == "Value"
+            && labels.resolve(values.raw_name())? == "Value"
+        {
+            source = None;
+        }
+        let unit = values.get_unit().map(crate::units::Unit::expression);
+        self.prepare_color_title(policy, source, unit)
+    }
+
+    pub(crate) fn prepare_numeric_color_label(
+        &self,
+        policy: Option<&crate::formatting::Labels>,
+        values: &crate::NumericValues,
+        unit: Option<&crate::units::Unit>,
+    ) -> Result<crate::Text, Error> {
+        let unit = unit
+            .map(crate::units::Unit::expression)
+            .or_else(|| values.get_unit().map(crate::units::Unit::expression));
+        self.prepare_color_title(policy, Some(values.raw_name()), unit)
+    }
+
+    pub(crate) fn prepare_categorical_color_label(
+        &self,
+        policy: Option<&crate::formatting::Labels>,
+        values: &crate::CategoryValues,
+    ) -> Result<crate::Text, Error> {
+        self.prepare_color_title(policy, Some(values.name()), None)
+    }
+
+    pub(crate) fn prepare_component_color_labels(
+        &self,
+        policy: Option<&crate::formatting::Labels>,
+        values: &[crate::NumericValues],
+        scale: &crate::scales::ComponentColorScale,
+    ) -> Result<Vec<crate::Text>, Error> {
+        if let Some(label) = self.payload.color_label.provided() {
+            label.validate_content("color guide title")?;
+            let mut titles = Vec::new();
+            titles.try_reserve_exact(scale.arity()).map_err(|error| {
+                Error::Render(format!("component color titles allocation: {error}").into())
+            })?;
+            for _ in 0..scale.arity() {
+                titles.push(label.try_copy()?);
+            }
+            return Ok(titles);
+        }
+        let labels = policy.unwrap_or(&self.payload.labels);
+        component_color_titles(&self.payload.color_label, labels, values, scale)
+    }
+
+    pub(crate) fn automatic_color_title(
+        labels: &crate::formatting::Labels,
+        source: Option<&str>,
+        unit: Option<&str>,
+    ) -> Result<crate::Text, Error> {
+        match compose_color_title(labels, source, unit)? {
+            Some(text) => Ok(crate::Text::new(text)),
+            None => omitted_color_title(&crate::Text::UNSET),
+        }
+    }
+
+    pub(crate) fn automatic_component_color_titles(
+        labels: &crate::formatting::Labels,
+        values: &[crate::NumericValues],
+        scale: &crate::scales::ComponentColorScale,
+    ) -> Result<Vec<crate::Text>, Error> {
+        component_color_titles(&crate::Text::UNSET, labels, values, scale)
     }
 
     pub(crate) fn color_dimension_key(&self) -> Option<&str> {

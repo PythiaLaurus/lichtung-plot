@@ -93,6 +93,37 @@ fn continuous_titles_use_the_consuming_guide_and_reject_incompatible_shared_text
         .legend_policy(CanvasLegendPolicy::Shared)
         .preflight()
         .is_err());
+
+    // Automatic titles retain meaningful names and units; authored strings
+    // remain compatible, while hidden empty Text omits the title and its row.
+    let auto = Plot::heatmap(
+        CategoryValues::new("a", ["A", "B"])?,
+        CategoryValues::new("b", ["C", "C"])?,
+        NumericValues::nullable("Dose", [Some(1.), Some(2.)]).unit("Gy")?,
+    )
+    .size(640, 420);
+    let auto_out = auto.clone().render()?;
+    assert!(svg(&auto_out)?.contains(">Dose (Gy)</text>"));
+    let custom_out = auto.clone().color_label("Custom title").render()?;
+    assert!(svg(&custom_out)?.contains(">Custom title</text>"));
+    let hidden_layout = TextLayout::default().visibility(TextVisibility::hidden());
+    let omitted = auto
+        .clone()
+        .color_label(Text::new("").layout(hidden_layout.clone()))
+        .render()?;
+    let hidden_title = omitted.text_metrics(TextTarget::guide_title(0))?;
+    assert!(hidden_title.is_hidden() && hidden_title.visible_bounds().is_none());
+    let blank = auto.color_label("").render()?;
+    let blank_title = blank.text_metrics(TextTarget::guide_title(0))?;
+    assert!(!blank_title.is_hidden() && blank_title.line_count() == 1);
+    let first_number_top = |out: &Output| -> Result<f64> {
+        Ok(out
+            .text_metrics(TextTarget::guide_number(0, 0))?
+            .page_logical_bounds()
+            .unwrap()
+            .top())
+    };
+    assert!(first_number_top(&omitted)? < first_number_top(&blank)?);
     Ok(())
 }
 
@@ -282,6 +313,34 @@ fn check_generated_color_headings() -> Result<()> {
             assert!(hidden.text_metrics(title)?.visible_bounds().is_none());
         }
     }
+    let scale = ComponentColorScale::combine(
+        vec![ContinuousColorScale::sequential(None, None)?; 2],
+        ColorCombination::SrgbAdd,
+    )?;
+    let values = vec![
+        NumericValues::new("Temperature", [1., 3., 2., 4.]).unit("°C")?,
+        NumericValues::new("Mass", [2., 1., 4., 3.]).unit("g")?,
+    ];
+    let plot = scatter()
+        .point_color(ColorChannel::components(values, scale)?)
+        .size(1000, 750);
+    let auto = plot.clone().render()?;
+    let display = svg(&auto)?;
+    assert!(
+        display.contains(">Temperature (°C)</text>") && display.contains(">Mass (g)</text>"),
+        "{display}"
+    );
+    let custom = plot.clone().color_label("Configured").render()?;
+    assert_eq!(svg(&custom)?.matches(">Configured</text>").count(), 2);
+    let hidden_layout = TextLayout::default().visibility(TextVisibility::hidden());
+    let hidden = plot
+        .color_label(Text::new("").layout(hidden_layout))
+        .render()?;
+    for index in 0..2 {
+        let metrics =
+            hidden.text_metrics(TextTarget::scale_title(color.clone().component(index)))?;
+        assert!(metrics.is_hidden() && metrics.visible_bounds().is_none());
+    }
     Ok(())
 }
 
@@ -397,6 +456,7 @@ fn categorical_channel_and_series_key_keep_distinct_owners() -> Result<()> {
         series.lines()[0].page_baseline()
     );
     let display = svg(&out)?;
+    assert!(display.contains(">Site</text>"));
     let doc = roxmltree::Document::parse(&display).unwrap();
     let positions: Vec<_> = doc
         .descendants()
@@ -451,6 +511,31 @@ fn full_scale_dedup_uses_all_title_semantics() -> Result<()> {
             );
         }
     }
+    let no_title = || {
+        scatter()
+            .point_color(ColorChannel::numeric(channel()))
+            .color_label(
+                Text::new("").layout(TextLayout::default().visibility(TextVisibility::hidden())),
+            )
+    };
+    let combined = no_title()
+        .size(900, 600)
+        .overlay(no_title())?
+        .scale_group_with(
+            ScaleShare::Full,
+            [LayerSlot::Primary, LayerSlot::Added(0)]
+                .map(|slot| ScaleRef::at(PanelPath::root(), slot, ScaleChannel::PointColor)),
+        )?;
+    let out = combined.render()?;
+    let title = |layer| {
+        out.text_metrics(TextTarget::scale_title(ScaleRef::at(
+            PanelPath::root(),
+            layer,
+            ScaleChannel::PointColor,
+        )))
+    };
+    assert!(title(LayerSlot::Primary)?.is_hidden());
+    assert!(title(LayerSlot::Added(0)).is_err());
     Ok(())
 }
 

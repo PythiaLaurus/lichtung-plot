@@ -438,9 +438,22 @@ literal. A set formatter can replace the common block by returning
 formatter: writing a formula alone does not rescale values.
 
 Use `color_label`, `point_size_label` or `line_width_label` for the
-corresponding scale title. A point layer's `legend_label` sets the text beside
-its symbol. To share a color scale, reuse the same `Text`, including its
-description; matching visible words alone do not establish compatibility.
+corresponding scale title. Automatic color titles on numeric, categorical and
+multi-component guides resolve the meaningful source name through `Labels`
+(aliases take precedence, then the selected humanized or raw policy) and append
+` (unit)` when present; a meaningful unit alone remains visible, while
+generated placeholders such as a Heatmap grid's default `Value` are suppressed
+unless an alias changes their display. Authored names, component labels and
+units are retained. An unset `color_label` stays automatic. Python
+`.color_label(None)` explicitly omits the title and releases its row (the same
+as an empty hidden-layout `Text`), whereas `.color_label("")` keeps a blank
+line; `.color_label("Dose (Gy)")` or a styled `Text` replaces it. In Rust, use
+`Text::new("").layout(TextLayout::default().visibility(TextVisibility::hidden()))`
+for the same explicit omission. These semantics also apply to categorical and
+multi-component color keys, Shared guides, overlays and recipes. A point
+layer's `legend_label` sets the text beside its symbol. To share a color scale,
+reuse the same `Text`, including its description; matching visible words alone
+do not establish compatibility.
 
 Render once. A preserve-text SVG keeps numerator and denominator as separately
 positioned text and the bar as a shape. If a tall delimiter needs several joined
