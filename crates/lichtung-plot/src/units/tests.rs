@@ -300,7 +300,44 @@ fn unit_algebra_round_trips_signed_powers_and_preserves_exact_cancellation() {
         .unwrap()
         .same_representation(&unit("m²")));
     assert!(unit("m").pow((i32::MIN, 0)).is_err());
-    assert!(unit("Qm").pow(4096).is_err());
+    let huge = unit("Qm").pow(4096).unwrap();
+    assert!(huge
+        .converter_to(&unit("m^4096"))
+        .unwrap()
+        .convert(1.)
+        .is_err());
+    assert_eq!(convert(1., "Qm^4096/Qm^4095", "m"), 1e30);
+    assert_eq!(convert(1., "Qm^1000000/Qm^1000000", "m/m"), 1.);
+    assert_eq!(
+        convert(1., "cm^(1/2147483647)", "m^(1/2147483647)"),
+        0.999_999_997_855_550_5
+    );
+    assert_eq!(
+        convert(1., "(turn/rad)^(1024/1025)", "m/m"),
+        6.271_929_331_044_19
+    );
+    assert_eq!(
+        convert(1., "(deg/rad)^(1/2147483647)", "m/m"),
+        0.999_999_998_114_897_4
+    );
+    // A large positive power can be represented as a finite level even
+    // when the corresponding number of watts cannot fit in binary64.
+    assert_eq!(convert(1., "W*(Qm/m)^4096", "dBW"), 1_228_800.);
+    assert_eq!(convert(1_228_800., "dBW", "W*(Qm/m)^4096"), 1.);
+    let close = UnitRegistry::standard()
+        .define(
+            "custom_step",
+            Quantity::new(1. + f64::EPSILON, "m").unwrap(),
+        )
+        .unwrap();
+    let huge = close.parse("custom_step^2147483647").unwrap();
+    assert_eq!(
+        huge.converter_to(&unit("m^2147483647"))
+            .unwrap()
+            .convert(1.)
+            .unwrap(),
+        1.000_000_476_837_271_7
+    );
     for text in ["µm/s²", "Δ°F/s", "V/√MHz", "Ω·m", "kg*m/(s^2)"] {
         let u = unit(text);
         for format in [UnitFormat::Ascii, UnitFormat::Unicode] {

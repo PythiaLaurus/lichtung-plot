@@ -1,7 +1,7 @@
 //! Interval evaluation of levels and Jacobians. Positive exponential series
 //! use outward fixed-point rounding; exact powers are handled before refinement.
 use super::{
-    algebra::{integer, Scale, SPAN},
+    algebra::{integer, Power, Scale, SPAN},
     error,
     logarithmic::{Base, Log},
     math::{self, Bounds},
@@ -193,6 +193,72 @@ fn log_slope(from: &Log, to: &Log, bits: usize) -> Result<Bounds> {
     ))
 }
 
+impl Scale {
+    /// Combine the logarithms of all factors before exponentiating. Even a
+    /// nonrepresentable intermediate power can contribute a finite result.
+    pub(super) fn power_bounds(
+        &self,
+        from: Option<&Log>,
+        to: Option<&Log>,
+        x: &Q,
+        bits: usize,
+    ) -> Result<Bounds> {
+        if !self.symbols.0.is_empty() {
+            return Err(error("uncancelled symbolic unit factors"));
+        }
+        let base = to.map_or(Base::Ten, |dest| dest.base);
+        let term = |bounds, exponent: Power| -> Result<Bounds> {
+            let power = Q::new((*exponent.numer()).into(), (*exponent.denom()).into());
+            Ok(times(base.log(bounds, bits)?, &power))
+        };
+        let (mut lo, mut hi) = term(exact(self.radicand.clone()), Power::new(1, self.degree))?;
+        for (factor, &exponent) in &self.deferred {
+            crate::operation::check()?;
+            let (a, b) = term(exact(factor.clone()), exponent)?;
+            lo += a;
+            hi += b;
+        }
+        if !self.pi.is_zero() {
+            let (a, b) = term(math::pi(bits), self.pi)?;
+            lo += a;
+            hi += b;
+        }
+        if let Some(source) = from {
+            let slope = if source.base == base {
+                exact(Q::one())
+            } else {
+                positive_product(source.base.decimal(bits)?, inverse(base.decimal(bits)?))
+            };
+            let (a, b) = times(slope, &(x / &source.factor));
+            lo += a;
+            hi += b;
+        } else if to.is_some() {
+            let (a, b) = base.log(exact(x.clone()), bits)?;
+            lo += a;
+            hi += b;
+        }
+        if let Some(dest) = to {
+            return Ok(times((lo, hi), &dest.factor));
+        }
+        let multiplicand = if from.is_none() { x.clone() } else { Q::one() };
+        if multiplicand.is_zero() {
+            return Ok(exact(multiplicand));
+        }
+        let scale = exact(multiplicand.abs());
+        let (lower, upper) = base.exponential(&lo, scale.clone(), bits)?;
+        let upper = if lo == hi {
+            upper
+        } else {
+            base.exponential(&hi, scale, bits)?.1
+        };
+        Ok(if multiplicand.is_negative() {
+            (-upper, -lower)
+        } else {
+            (lower, upper)
+        })
+    }
+}
+
 pub(super) fn evaluate(
     from: Option<&Log>,
     to: Option<&Log>,
@@ -200,6 +266,9 @@ pub(super) fn evaluate(
     x: &Q,
     bits: usize,
 ) -> Result<Bounds> {
+    if scale.needs_log_bounds(bits) {
+        return scale.power_bounds(from, to, x, bits);
+    }
     let factor = scale.bounds(bits)?;
     match (from, to) {
         (None, None) => Ok(times(factor, x)),

@@ -78,7 +78,11 @@ their provenance and uncertainty. Conditional factors without an admitted
 evaluation can cancel with the same factor; otherwise report the missing
 condition. A rounded decimal approximation cannot prove equality. Use
 directed bounds and refine them until both endpoints establish the same
-rounded result for non-rational relations.
+rounded result for non-rational relations. Keep powers that would require
+a large integer expansion as exact bases and exponents. Cancel them before
+evaluation; use directed logarithms and exponentials for the remaining
+factors. A power that overflows as an intermediate linear coordinate can
+still give a finite ratio or level.
 
 Preserve nulls and the producer's existing nonfinite policy. Reject invalid
 domains, finite overflow, a nonzero value rounding to zero, and an interval
