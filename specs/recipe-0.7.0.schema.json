@@ -11838,14 +11838,46 @@
         "at_x": {
           "$ref": "#/$defs/ScientificUnit"
         },
+        "at_x_equivalency": {
+          "enum": [
+            "spectral",
+            "period_frequency",
+            "frequency_angular_frequency",
+            "mass_energy"
+          ]
+        },
         "at_y": {
           "$ref": "#/$defs/ScientificUnit"
+        },
+        "at_y_equivalency": {
+          "enum": [
+            "spectral",
+            "period_frequency",
+            "frequency_angular_frequency",
+            "mass_energy"
+          ]
         },
         "clip_x": {
           "$ref": "#/$defs/ScientificUnit"
         },
+        "clip_x_equivalency": {
+          "enum": [
+            "spectral",
+            "period_frequency",
+            "frequency_angular_frequency",
+            "mass_energy"
+          ]
+        },
         "clip_y": {
           "$ref": "#/$defs/ScientificUnit"
+        },
+        "clip_y_equivalency": {
+          "enum": [
+            "spectral",
+            "period_frequency",
+            "frequency_angular_frequency",
+            "mass_energy"
+          ]
         },
         "end_x": {
           "$ref": "#/$defs/ScientificUnit"
