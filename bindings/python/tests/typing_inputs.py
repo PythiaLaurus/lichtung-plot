@@ -322,6 +322,7 @@ def role_boundaries(
     plot.point_alpha(fixed=0.5, single=[0.5])  # type: ignore[call-overload]
     plot.point_alpha(frame)  # type: ignore[call-overload]
     result_plot = bar(frame, category="category", estimate="mean")
+    assert_type(bar(frame, category="category", estimate="mean", interval=("lo", "hi")), Bar)
     layout = SignificanceLayout(
         placement="outside", order="span_ascending", hide_ns=True,
         step_px=14, tick_height_px=4,

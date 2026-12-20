@@ -4094,18 +4094,27 @@ def bar(
 ) -> Bar: ...
 
 
+@overload
+def bar(
+    data: _DataSource | None = None, *, category: _CategoryInput,
+    estimate: _NumericInput, interval: tuple[_NumericInput, _NumericInput],
+    series: _CategoryInput | None = None,
+) -> Bar: ...
+
+
 def bar(
     data: _DataSource | None = None, *, category: _CategoryInput,
     samples: _NumericInput = cast("_NumericInput", _UNSET),
     estimate: _NumericInput = cast("_NumericInput", _UNSET),
     lower: _NumericInput = cast("_NumericInput", _UNSET),
     upper: _NumericInput = cast("_NumericInput", _UNSET),
+    interval: tuple[_NumericInput, _NumericInput] = cast("tuple[_NumericInput, _NumericInput]", _UNSET),
     error_bar: _ErrorBar = cast(_ErrorBar, _UNSET),
     series: _CategoryInput | None = None,
 ) -> Bar:
     return Bar._from_owner(_native._PlotOwner.bar(
         data, category=category, samples=samples, estimate=estimate, lower=lower,
-        upper=upper, error_bar=error_bar, series=series, unset=_UNSET,
+        upper=upper, interval=interval, error_bar=error_bar, series=series, unset=_UNSET,
     ))
 
 
@@ -4132,18 +4141,27 @@ def horizontal_bar(
 ) -> HorizontalBar: ...
 
 
+@overload
+def horizontal_bar(
+    data: _DataSource | None = None, *, category: _CategoryInput,
+    estimate: _NumericInput, interval: tuple[_NumericInput, _NumericInput],
+    series: _CategoryInput | None = None,
+) -> HorizontalBar: ...
+
+
 def horizontal_bar(
     data: _DataSource | None = None, *, category: _CategoryInput,
     samples: _NumericInput = cast("_NumericInput", _UNSET),
     estimate: _NumericInput = cast("_NumericInput", _UNSET),
     lower: _NumericInput = cast("_NumericInput", _UNSET),
     upper: _NumericInput = cast("_NumericInput", _UNSET),
+    interval: tuple[_NumericInput, _NumericInput] = cast("tuple[_NumericInput, _NumericInput]", _UNSET),
     error_bar: _ErrorBar = cast(_ErrorBar, _UNSET),
     series: _CategoryInput | None = None,
 ) -> HorizontalBar:
     return HorizontalBar._from_owner(_native._PlotOwner.horizontal_bar(
         data, category=category, samples=samples, estimate=estimate, lower=lower,
-        upper=upper, error_bar=error_bar, series=series, unset=_UNSET,
+        upper=upper, interval=interval, error_bar=error_bar, series=series, unset=_UNSET,
     ))
 
 

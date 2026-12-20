@@ -206,6 +206,12 @@ const BAR_SAMPLES: &[Field] = &[
     )),
     category("units", false),
 ];
+const BAR_INTERVALS: &[Field] = &[
+    category("category", true),
+    numeric("value", true),
+    numeric("lower", true),
+    numeric("upper", true),
+];
 const BAR_ESTIMATES: &[Field] = &[
     category("category", true),
     numeric("value", true),
@@ -367,6 +373,7 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
         K::Bar | K::HorizontalBar => vec![
             group("samples", BAR_SAMPLES),
             group("estimates", BAR_ESTIMATES),
+            group("estimates_with_intervals", BAR_INTERVALS),
         ],
         K::Raincloud => vec![
             group("samples", RAINCLOUD_SAMPLES),

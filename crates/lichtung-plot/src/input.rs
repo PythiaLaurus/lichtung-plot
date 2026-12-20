@@ -449,7 +449,7 @@ impl PlotInput {
             Self::Bar { input, .. } | Self::HorizontalBar { input, .. } => {
                 match &mut input.source {
                     BarSource::Samples { values, .. } => Some(values),
-                    BarSource::Estimates { .. } => None,
+                    BarSource::Estimates { .. } | BarSource::Intervals { .. } => None,
                 }
             }
             _ => None,

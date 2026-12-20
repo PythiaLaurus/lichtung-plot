@@ -979,11 +979,17 @@ impl PlotInput {
                     BarSource::Samples { values, .. } => {
                         Self::retain_samples(values, source);
                     }
-                    BarSource::Estimates { values, bounds } => {
+                    BarSource::Estimates {
+                        values,
+                        bounds: None,
+                    } => convert(values, source, target, relation)?,
+                    BarSource::Estimates {
+                        values,
+                        bounds: Some(bounds),
+                    }
+                    | BarSource::Intervals { values, bounds } => {
                         convert(values, source, target, relation)?;
-                        if let Some(bounds) = bounds {
-                            convert_bounds(bounds, source, target, relation, rows)?;
-                        }
+                        convert_bounds(bounds, source, target, relation, rows)?;
                     }
                 }
             }

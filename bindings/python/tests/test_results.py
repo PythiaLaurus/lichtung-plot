@@ -328,3 +328,37 @@ def test_pairwise_layout_boundary_readback_report_and_copy_with_clear():
             assert abs((tip_y - left_y) - 4.0) < 1e-3
     heights = [record.line[0][1] for record in visible]
     assert max(heights) - min(heights) < 1e-3
+
+
+@pytest.mark.parametrize("factory", [lp.bar, lp.horizontal_bar])
+def test_supplied_bar_intervals_are_independent_of_the_estimate(factory):
+    from lichtung_plot.stats import SummaryField as F
+
+    fields = (F.ESTIMATE, F.LOWER, F.UPPER)
+    plot = factory(category=["a"], estimate=[20.], interval=([1.], [3.]))
+    result = plot.stat_result()
+    assert [result.values(f)[0] for f in fields] == [20., 1., 3.]
+    assert F.N not in [info.field for info in result.fields()]
+    assert all(result.members(f)[0].entries for f in fields)
+    restored = factory(category=result.values(F.X), estimate=result.values(F.ESTIMATE),
+                       interval=(result.values(F.LOWER), result.values(F.UPPER)))
+    assert [restored.stat_result().values(f)[0] for f in fields] == [20., 1., 3.]
+    with pytest.raises(ValueError, match="lower <= value <= upper"):
+        factory(category=["a"], estimate=[20.], lower=[1.], upper=[3.]).stat_result()
+    with pytest.raises(ValueError, match="lower <= upper"):
+        factory(category=["a"], estimate=[20.], interval=([3.], [1.])).stat_result()
+    with pytest.raises(TypeError):
+        factory(category=["a"], estimate=[20.], lower=[1.], upper=[3.], interval=([1.], [3.]))
+    with pytest.raises(TypeError):
+        factory(category=["a"], samples=[20.], interval=([1.], [3.]))
+    with pytest.raises(TypeError):
+        factory(category=["a"], estimate=[20.], interval=([1.],))
+
+
+def test_supplied_bar_intervals_polars_columns():
+    from lichtung_plot.stats import SummaryField as F
+
+    pl = pytest.importorskip("polars")
+    frame = pl.DataFrame({"category": ["a"], "mean": [20.], "lo": [1.], "hi": [3.]})
+    result = lp.bar(frame, category="category", estimate="mean", interval=("lo", "hi")).stat_result()
+    assert [result.values(f)[0] for f in (F.ESTIMATE, F.LOWER, F.UPPER)] == [20., 1., 3.]
