@@ -4,7 +4,9 @@ use crate::elements::Path2D;
 use crate::layout::{InkExtent, Rect};
 use crate::render::backend::POLYGON_MITER_LIMIT;
 use crate::render::coordinates::CanonicalPoint;
-use crate::render::primitives::{CanonicalGradientFill, CanonicalMarkers, CanonicalScatter};
+use crate::render::primitives::{
+    CanonicalFillStyle, CanonicalGradientFill, CanonicalMarkers, CanonicalScatter,
+};
 use crate::render::vector::{gap_cycle, CanonicalSvgPaint, CanonicalVectorPath};
 use crate::style::{ColorStop, FillRule, LineCap, LineJoin, SpreadMode};
 use crate::{Color, Result};
@@ -335,6 +337,47 @@ impl Builder {
                 path,
                 PublicationPaint::Solid(stroke),
                 PublicationStroke::solid(width),
+            ))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn polygon(
+        &mut self,
+        points: &[CanonicalPoint],
+        style: &CanonicalFillStyle,
+    ) -> Result<()> {
+        let path = poly(points, true)?;
+        if !style.stroke_inside {
+            return self.shape(
+                path,
+                style.color,
+                style.crisp_edges,
+                Some((style.stroke, style.stroke_width.value())),
+            );
+        }
+        self.push(Op::Fill(
+            path,
+            PublicationPaint::Solid(style.color),
+            FillRule::NonZero,
+            style.crisp_edges,
+        ))?;
+        if style.stroke.get_alpha() <= 0.0 || style.stroke_width.units() == 0 {
+            return Ok(());
+        }
+        if let Some(geometry) =
+            crate::render::primitives::inner_stroke_geometry(points, style.stroke_width)?
+        {
+            let rule = if geometry.inner.is_some() {
+                FillRule::EvenOdd
+            } else {
+                FillRule::NonZero
+            };
+            self.push(Op::Fill(
+                PublicationPath(std::sync::Arc::new(geometry.path()?)),
+                PublicationPaint::Solid(style.stroke),
+                rule,
+                style.crisp_edges,
             ))?;
         }
         Ok(())

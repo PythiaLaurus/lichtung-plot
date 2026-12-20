@@ -378,44 +378,7 @@ impl Builder {
                         },
                     ))?;
                 }
-                Command::Polygon(points, style) => {
-                    if style.stroke_inside {
-                        let fill = poly(points, true)?;
-                        self.push(Op::Fill(
-                            fill,
-                            PublicationPaint::Solid(style.color),
-                            FillRule::NonZero,
-                            style.crisp_edges,
-                        ))?;
-                        if style.stroke.get_alpha() > 0.0 && style.stroke_width.units() > 0 {
-                            if let Some(geometry) =
-                                crate::render::primitives::inner_stroke_geometry(
-                                    points,
-                                    style.stroke_width,
-                                )?
-                            {
-                                let rule = if geometry.inner.is_some() {
-                                    FillRule::EvenOdd
-                                } else {
-                                    FillRule::NonZero
-                                };
-                                self.push(Op::Fill(
-                                    PublicationPath(Arc::new(geometry.path()?)),
-                                    PublicationPaint::Solid(style.stroke),
-                                    rule,
-                                    style.crisp_edges,
-                                ))?;
-                            }
-                        }
-                    } else {
-                        self.shape(
-                            poly(points, true)?,
-                            style.color,
-                            style.crisp_edges,
-                            Some((style.stroke, style.stroke_width.value())),
-                        )?;
-                    }
-                }
+                Command::Polygon(points, style) => self.polygon(points, style)?,
                 Command::Rounded(rounded) => self.rounded(rounded)?,
                 Command::Bracket(points, color, width) => {
                     let [a, b, c, d] = **points;
