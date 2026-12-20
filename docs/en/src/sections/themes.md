@@ -168,7 +168,9 @@ with optional matching gradient, exact `ColorDomain`, scalar `Normalization`
 `control_points`, `cyclic`, `binned` or non-portable `function`) and
 `ColorExtremes` (`under`, `over`, `missing`). Non-positive values under
 `log` fail explicitly rather than mapping to `under`. A missing gradient uses
-the theme; a missing domain uses prepared values. Constant domains are valid.
+the theme; a missing domain uses prepared values. Setting sequential or diverging
+on `ColorScales` (or passing that field to Python `copy_with`) marks that role
+explicit; omitted fields preserve their prior role setting. Constant domains are valid.
 Diverging domains include their center inclusively and place the neutral stop at
 its exact normalized physical position. Stops are strictly ordered with exact
 endpoints 0 and 1, and diverging scales also need a 0.5 neutral stop. Built-in
@@ -179,14 +181,23 @@ When a scale omits its gradient, small numeric point marks (Scatter, Beeswarm an
 numeric point layers) resolve built-in defaults with stronger contrast against
 white: sequential `#58749F → #08306B` (the built-in ramp truncated to 0.65–1 in
 OKLab) and diverging `#0C3C78 → #707070 → #A61E1E` with an achromatic neutral
-center. All colors in these point defaults keep at least 4.7:1 contrast against
-white and remain distinguishable under simulated color vision deficiency and
-grayscale. Heatmap cells, pixel grids and standalone colorbars retain the
+center. The built-in point ramps keep at least 4.7:1 contrast against white.
+Perceptual separation is a finite-sample statement: the two sequential endpoints
+and the three diverging stops at offsets 0, 0.5 and 1 are distinct under
+simulated protan, deutan and tritan at severity 1 and under grayscale; arbitrary
+close continuous values are not guaranteed to remain distinct after output
+quantization. Heatmap cells, pixel grids and standalone colorbars retain the
 unmodified area ranges `#F7FBFF → #08306B` and `#3182BD → #F7F7F7 → #DE2D26`.
 Marks and their attached guides use the same resolved scale. Explicit gradients
-on a scale or customized theme ColorScales are used unchanged, and normalization,
-domain, units, extremes and alpha ranges are unaffected. A shared guide mixing
-point and area marks therefore needs one explicit matching gradient.
+on a scale, or explicit `ColorScales` role settings (including values equal to a
+built-in default), are used unchanged; normalization, domain, units, extremes
+and alpha ranges are unaffected. A shared guide mixing default point and area
+marks resolves both marks and its guide to the point-contrast mapping; differing
+explicit mappings are rejected.
+
+Continuous color gradients apply to these numeric point/fill channels. Line
+strokes do not expose a continuous color channel; their numeric channels are
+stroke width (`line_width` with `WidthScale`) and stroke alpha (`line_alpha`).
 
 For positive values, `Normalization::log(0.5)?` in Rust or
 `Normalization.log(0.5)` in Python keeps the declared base. Both 0.5 and 2 place
