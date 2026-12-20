@@ -3185,8 +3185,14 @@
         "breaks": {
           "$ref": "#/$defs/ScientificUnit"
         },
+        "breaks_equivalency": {
+          "$ref": "#/$defs/Equivalency"
+        },
         "generation": {
           "$ref": "#/$defs/ScientificUnit"
+        },
+        "generation_equivalency": {
+          "$ref": "#/$defs/Equivalency"
         },
         "lower": {
           "$ref": "#/$defs/ScientificUnit"
@@ -3194,8 +3200,14 @@
         "ticks": {
           "$ref": "#/$defs/ScientificUnit"
         },
+        "ticks_equivalency": {
+          "$ref": "#/$defs/Equivalency"
+        },
         "upper": {
           "$ref": "#/$defs/ScientificUnit"
+        },
+        "window_equivalency": {
+          "$ref": "#/$defs/Equivalency"
         }
       },
       "required": [],
@@ -3950,6 +3962,9 @@
         {
           "additionalProperties": false,
           "properties": {
+            "column_units": {
+              "$ref": "#/$defs/ColumnUnits"
+            },
             "delimiter": {
               "$ref": "#/$defs/Option_String"
             },
@@ -7610,6 +7625,40 @@
                   }
                 }
               ]
+            },
+            {
+              "anyOf": [
+                {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "observed_unit"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "observed_column_units"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "observed_unit"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "observed_column_units"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
             }
           ],
           "properties": {
@@ -7649,6 +7698,12 @@
             },
             "numeric_only": {
               "const": true
+            },
+            "observed_column_units": {
+              "$ref": "#/$defs/ColumnUnits"
+            },
+            "observed_unit": {
+              "$ref": "#/$defs/ScientificUnit"
             },
             "scope": {
               "const": false
@@ -7889,6 +7944,68 @@
             "required": [
               "index",
               "key"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      ]
+    },
+    "ColumnUnits": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/ScientificUnit"
+          },
+          "type": "object"
+        },
+        {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "source": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/String"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "allOf": [
+                      {
+                        "oneOf": [
+                          {
+                            "required": [
+                              "key"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "index"
+                            ]
+                          }
+                        ]
+                      }
+                    ],
+                    "properties": {
+                      "index": {
+                        "$ref": "#/$defs/isize"
+                      },
+                      "key": {
+                        "$ref": "#/$defs/RawKey"
+                      }
+                    },
+                    "required": [],
+                    "type": "object"
+                  }
+                ]
+              },
+              "unit": {
+                "$ref": "#/$defs/ScientificUnit"
+              }
+            },
+            "required": [
+              "source",
+              "unit"
             ],
             "type": "object"
           },
@@ -8689,6 +8806,40 @@
                   }
                 }
               ]
+            },
+            {
+              "anyOf": [
+                {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "observed_unit"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "observed_column_units"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "observed_unit"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "observed_column_units"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
             }
           ],
           "properties": {
@@ -8728,6 +8879,12 @@
             },
             "numeric_only": {
               "const": true
+            },
+            "observed_column_units": {
+              "$ref": "#/$defs/ColumnUnits"
+            },
+            "observed_unit": {
+              "$ref": "#/$defs/ScientificUnit"
             },
             "scope": {
               "$ref": "#/$defs/Option_ValueScope"
@@ -11685,6 +11842,14 @@
         "symbol"
       ],
       "type": "object"
+    },
+    "Equivalency": {
+      "enum": [
+        "spectral",
+        "period_frequency",
+        "frequency_angular_frequency",
+        "mass_energy"
+      ]
     },
     "ErrorBar": {
       "oneOf": [
@@ -30593,6 +30758,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -31022,6 +31190,9 @@
                             "type": "array"
                           },
                           "type": "array"
+                        },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
                         },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
@@ -31727,6 +31898,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -32156,6 +32330,9 @@
                             "type": "array"
                           },
                           "type": "array"
+                        },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
                         },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
@@ -32830,6 +33007,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -33259,6 +33439,9 @@
                             "type": "array"
                           },
                           "type": "array"
+                        },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
                         },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
@@ -33843,6 +34026,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -34272,6 +34458,9 @@
                             "type": "array"
                           },
                           "type": "array"
+                        },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
                         },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
@@ -34853,6 +35042,9 @@
                             "type": "array"
                           },
                           "type": "array"
+                        },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
                         },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
@@ -35457,6 +35649,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -35886,6 +36081,9 @@
                             "type": "array"
                           },
                           "type": "array"
+                        },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
                         },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
@@ -36595,6 +36793,9 @@
                         "category_labels": {
                           "$ref": "#/$defs/CategoryLabelSelection"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -37024,6 +37225,9 @@
                             "type": "array"
                           },
                           "type": "array"
+                        },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
                         },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
@@ -37654,6 +37858,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -38083,6 +38290,9 @@
                             "type": "array"
                           },
                           "type": "array"
+                        },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
                         },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
@@ -38720,6 +38930,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -39325,6 +39538,9 @@
                             "type": "array"
                           },
                           "type": "array"
+                        },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
                         },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
@@ -39964,6 +40180,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -40578,6 +40797,9 @@
                             "type": "array"
                           },
                           "type": "array"
+                        },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
                         },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
@@ -41407,6 +41629,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -42035,6 +42260,9 @@
                             "type": "array"
                           },
                           "type": "array"
+                        },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
                         },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
@@ -42692,6 +42920,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -43278,6 +43509,9 @@
                             "type": "array"
                           },
                           "type": "array"
+                        },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
                         },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
@@ -43880,6 +44114,9 @@
                             "type": "array"
                           },
                           "type": "array"
+                        },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
                         },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
@@ -44527,6 +44764,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -45172,6 +45412,9 @@
                             "type": "array"
                           },
                           "type": "array"
+                        },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
                         },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
@@ -45994,6 +46237,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -46423,6 +46669,9 @@
                             "type": "array"
                           },
                           "type": "array"
+                        },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
                         },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
@@ -47011,6 +47260,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -47440,6 +47692,9 @@
                             "type": "array"
                           },
                           "type": "array"
+                        },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
                         },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
@@ -48237,6 +48492,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -48859,6 +49117,9 @@
                           },
                           "type": "array"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -49449,6 +49710,9 @@
                         "category_labels": {
                           "$ref": "#/$defs/CategoryLabelSelection"
                         },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
                         },
@@ -49881,6 +50145,9 @@
                         },
                         "category_labels": {
                           "$ref": "#/$defs/CategoryLabelSelection"
+                        },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
                         },
                         "format": {
                           "$ref": "#/$defs/NumericFormat"
@@ -51333,6 +51600,9 @@
                 "category_labels": {
                   "$ref": "#/$defs/CategoryLabelSelection"
                 },
+                "equivalency": {
+                  "$ref": "#/$defs/Equivalency"
+                },
                 "format": {
                   "$ref": "#/$defs/NumericFormat"
                 },
@@ -51765,6 +52035,9 @@
                 },
                 "category_labels": {
                   "$ref": "#/$defs/CategoryLabelSelection"
+                },
+                "equivalency": {
+                  "$ref": "#/$defs/Equivalency"
                 },
                 "format": {
                   "$ref": "#/$defs/NumericFormat"
@@ -72356,6 +72629,40 @@
                   }
                 }
               ]
+            },
+            {
+              "anyOf": [
+                {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "observed_unit"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "observed_column_units"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "observed_unit"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "observed_column_units"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
             }
           ],
           "properties": {
@@ -72367,6 +72674,10 @@
             },
             "key": {
               "$ref": "#/$defs/RawKey"
+            },
+            "observed_column_units": false,
+            "observed_unit": {
+              "$ref": "#/$defs/ScientificUnit"
             },
             "scope": {
               "const": false
@@ -73135,6 +73446,9 @@
             {
               "additionalProperties": false,
               "properties": {
+                "column_units": {
+                  "$ref": "#/$defs/ColumnUnits"
+                },
                 "delimiter": {
                   "$ref": "#/$defs/Option_String"
                 },

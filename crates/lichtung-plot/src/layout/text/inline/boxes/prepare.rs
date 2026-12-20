@@ -1080,7 +1080,7 @@ fn verify_math_glyphs(
     style: &Style,
 ) -> Result<()> {
     env.inspect_face(shaped.identity, |face| {
-        if style.native_alphabet.is_some() && !face.is_bold() && face.weight().to_number() < 700 {
+        if style.native_alphabet.is_some() && !shaped.identity.is_bold(face) {
             return Err(Error::Render(
                 format!(
                     "mathematical bold {value:?} requires a real bold glyph in {:?}",

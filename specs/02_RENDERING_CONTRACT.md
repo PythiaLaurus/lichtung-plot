@@ -1609,14 +1609,47 @@ borrowed current page does not accept a book, including a one-page book.
 `PdfText::Outline` draws each glyph as a path. `PdfText::Embedded` emits
 visible text operators at the frozen glyph positions, with an embedded
 font program and a Unicode map. No auxiliary text layer is added.
-The same face can share a subset across pages. Font permissions apply to
-the exact face, including the selected index in a collection. If subsetting
-is forbidden, a permitted standalone TrueType face can be embedded whole.
-Unsupported faces (including variable fonts and CFF2), ambiguous cluster
-mappings, mixed-direction runs that cannot be put back in logical order,
-and assembled symbol parts fail before delivery. The diagnostic identifies
-the page and affected text. No font substitution or fallback to outlines
-is implicit.
+A subset is shared only for the same file digest, collection index and
+frozen variation coordinates. Family, style and weight ranking still
+select the physical face. On a face with a `wght` axis, freeze the
+requested weight (400, 600 or 700) clamped to its range. Other axes use
+their defaults in that file. `PublicationFont::weight_axis()` reports
+the selected coordinate. Shaping, metrics, outlines and PDF use this
+same instance. Publication never discovers a replacement or reshapes
+the text.
+
+Variable TrueType and variable CFF2 faces with complete instance data
+produce static TrueType subsets, including at the default location.
+The retained `fvar` axes must be readable. Variable TrueType needs
+`gvar` for its outlines. CFF2 needs `HVAR` for horizontal advances.
+Font permissions apply to the retained file and selected face before
+conversion. Only a permitted standalone static TrueType face can be
+embedded whole when subsetting is forbidden.
+
+Use the actual UTF-8 shaping buffer, byte span, monotone clusters and
+resolved level of each selected run. Within one line and compatible
+paint scope, publish runs in logical order at their frozen positions.
+Readers apply bidi to visually ordered RTL letters, including those in
+a ligature. Keep signs, numbers, units and scripts in source order. Use
+`ReversedChars` for visual RTL segments and `ActualText` for a continuous
+mixed-direction sequence or a multi-glyph cluster. Keep a simple RTL
+label and its signed value in separate selectable spans. A horizontal
+word can use `TJ` adjustments derived from the frozen origins and the
+font widths. A substitution need not have a one-to-one character map.
+A cluster without independently mapped components owns its text once.
+A complete OpenType MATH assembly retains every visible part and maps
+once to its original scalar, including when the selected display glyph
+was mirrored. Neither accessibility descriptions nor source markup
+supply extra selectable characters.
+
+Invalid or incomplete source spans, broken assemblies, reordering across
+incompatible paint scopes, missing or inconsistent variation data,
+unsupported outlines and prohibited embedding fail before delivery.
+The diagnostic identifies the page and affected text. No font substitution
+or fallback to outlines is implicit. A tagged document retains semantic
+labels as structure titles where replacing embedded text would repeat a
+label for each marked span. Reader support for marked content, bidi and
+geometry-based word or line breaks varies.
 
 A `Pages` bookmark has a zero-based page index and an authored `Text`.
 The index selects an occurrence even if the same frozen figure appears

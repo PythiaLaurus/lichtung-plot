@@ -4,15 +4,20 @@ use crate::{
     builder::measurements::AxisUnits,
     layout::AuthoredAxisSpec,
     recipe::{
-        codec::invalid,
+        codec::{invalid, Codec, Encode},
         schema::{self as grammar, Schema},
         units::{decode_target, decode_unit, encode_target, encode_unit, unit_schema},
     },
+    units::Equivalency,
     Result,
 };
 use toml_edit::{InlineTable, Item, TableLike, Value};
 
 const REFERENCES: &[grammar::Field] = &[
+    grammar::optional::<Equivalency>("window_equivalency"),
+    grammar::optional::<Equivalency>("ticks_equivalency"),
+    grammar::optional::<Equivalency>("breaks_equivalency"),
+    grammar::optional::<Equivalency>("generation_equivalency"),
     grammar::custom("lower", false, unit_schema),
     grammar::custom("upper", false, unit_schema),
     grammar::custom("ticks", false, unit_schema),
@@ -36,6 +41,11 @@ pub(super) fn read(fields: &dyn TableLike, spec: &mut AuthoredAxisSpec) -> Resul
     };
     let mut units = AxisUnits {
         source: read(fields, "source_unit")?,
+        equivalency: fields
+            .get("equivalency")
+            .map(|value| crate::units::Equivalency::decode(value, None))
+            .transpose()
+            .map_err(|e| e.with_prefix("equivalency"))?,
         target: fields
             .get("target_unit")
             .map(decode_target)
@@ -57,14 +67,19 @@ pub(super) fn read(fields: &dyn TableLike, spec: &mut AuthoredAxisSpec) -> Resul
             "a temporal axis cannot carry a numeric measurement declaration",
         ));
     }
-    if let (Some(from), Some(to)) = (
-        &units.source,
-        units
-            .target
-            .as_ref()
-            .and_then(crate::units::UnitTarget::fixed_unit),
-    ) {
-        from.converter_to(to)?;
+    let target = units
+        .target
+        .as_ref()
+        .and_then(crate::units::UnitTarget::fixed_unit);
+    if units.equivalency.is_some() && target.is_none() {
+        return Err(invalid("equivalency requires a fixed target_unit"));
+    }
+    if let (Some(from), Some(to)) = (&units.source, target) {
+        if let Some(relation) = units.equivalency {
+            from.converter_to_with(to, relation)?;
+        } else {
+            from.converter_to(to)?;
+        }
     }
     spec.units = Some(Box::new(units));
     Ok(())
@@ -90,6 +105,26 @@ fn read_references(item: &Item, spec: &AuthoredAxisSpec, units: &mut AxisUnits) 
     units.ticks = read("ticks", spec.exact_ticks.is_some())?;
     units.breaks = read("breaks", !spec.breaks.is_empty())?;
     units.generation = read("generation", spec.generation.has_data_positions())?;
+    let transport = |key: &str, exists: bool| {
+        let Some(item) = refs.get(key) else {
+            return Ok(None);
+        };
+        if !exists {
+            return Err(invalid(format!(
+                "{key} requires a matching coordinate reference"
+            )));
+        }
+        Equivalency::decode(item, None)
+            .map(Some)
+            .map_err(|e| e.with_prefix(key))
+    };
+    units.captured.window = transport(
+        "window_equivalency",
+        units.window.iter().all(Option::is_some),
+    )?;
+    units.captured.ticks = transport("ticks_equivalency", units.ticks.is_some())?;
+    units.captured.breaks = transport("breaks_equivalency", units.breaks.is_some())?;
+    units.captured.generation = transport("generation_equivalency", units.generation.is_some())?;
     Ok(())
 }
 
@@ -103,6 +138,9 @@ pub(super) fn write(spec: &AuthoredAxisSpec, table: &mut InlineTable) -> Result<
     if let Some(policy) = &units.target {
         table.insert("target_unit", encode_target(policy)?);
     }
+    if let Some(relation) = units.equivalency {
+        table.insert("equivalency", relation.encode());
+    }
     let mut references = InlineTable::new();
     for (key, unit) in [
         ("lower", &units.window[0]),
@@ -113,6 +151,16 @@ pub(super) fn write(spec: &AuthoredAxisSpec, table: &mut InlineTable) -> Result<
     ] {
         if let Some(unit) = unit {
             references.insert(key, encode_unit(unit)?);
+        }
+    }
+    for (key, relation) in [
+        ("window_equivalency", units.captured.window),
+        ("ticks_equivalency", units.captured.ticks),
+        ("breaks_equivalency", units.captured.breaks),
+        ("generation_equivalency", units.captured.generation),
+    ] {
+        if let Some(relation) = relation {
+            references.insert(key, relation.encode());
         }
     }
     if !references.is_empty() {

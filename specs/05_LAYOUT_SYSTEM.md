@@ -3645,7 +3645,9 @@ groups address anchors or complete `PanelPath` occurrences.
 occurrences on primary X/Y and compatible secondary axes.
 Applicable gutter alignment stays local to each set of sibling tracks.
 Fully automatic members union their
-automatic expansions in raw scientific units. Nonempty literal numeric
+automatic expansions in a common [physical reference](10_SCIENTIFIC_UNITS.md).
+Map the shared extent back into each member’s effective unit before its own
+transform. Shared ticks require one effective unit. Nonempty literal numeric
 units on the primary axes must agree, as for fixed facets. Separators,
 placement and label text do not establish or convert units.
 Consistent explicit numeric or
@@ -4675,9 +4677,10 @@ them. Automatic inference requires the same continuous axis family and equal bui
 temporal windows through the parent temporal origin; categorical axes, differing parent/child
 scales or axis families, custom function scales and custom 2D transforms report the missing
 explicit parent region and direct the caller to provide `source_window` or disable connectors.
-No physical-unit compatibility is inferred yet: mutable display titles and data-column names are
-never treated as scientific units, so only the actual prepared axis types, scales and temporal
-frames decide automatic correspondence. Source geometry is computed once from the same prepared
+For measured numeric axes, convert the child window into the parent’s effective
+[scientific units](10_SCIENTIFIC_UNITS.md). Automatic correspondence requires
+compatible measurements on both sides. Titles and column names do not establish
+compatibility. Source geometry is computed once from the same prepared
 parent and child final projections without re-running child preparation or user callbacks and
 without substituting sample extrema for actual auto windows.
 

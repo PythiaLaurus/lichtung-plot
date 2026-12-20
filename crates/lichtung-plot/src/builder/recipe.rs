@@ -51,6 +51,10 @@ mod point_labels;
 mod significance;
 pub(crate) mod style;
 
+choice!(crate::units::Equivalency {
+    Spectral=>"spectral", PeriodFrequency=>"period_frequency",
+    FrequencyAngularFrequency=>"frequency_angular_frequency", MassEnergy=>"mass_energy"
+});
 choice!(AxisOrder {Direct=>"direct",Transposed=>"transposed"});
 choice!(BarSpacing {Comfort=>"comfort",Compact=>"compact"});
 choice!(RegressionBand {PointwiseMean95=>"pointwise_mean95",Hidden=>"hidden"});
@@ -522,7 +526,25 @@ impl Blueprint {
         let mode = plot_input::collection_mode(root, kind);
         let rectangular = mode.is_some();
         let domain = format!("{path}.{}", if rectangular { "cells" } else { "rows" });
-        let input = plot_input::read(root, kind, path, binding.as_deref(), requirements)?;
+        let coordinates = fields
+            .get("coordinates")
+            .map(crate::coordinates::Coordinates::from_recipe_item)
+            .transpose()?
+            .unwrap_or_else(crate::coordinates::Coordinates::cartesian);
+        let axis_order = admission::read_axis_order(fields, kind, path, &coordinates)?;
+        let axes = fields
+            .get("axes")
+            .map(read_axes)
+            .transpose()?
+            .unwrap_or_default();
+        let input = plot_input::read(
+            root,
+            kind,
+            path,
+            binding.as_deref(),
+            requirements,
+            axis_order.pair(axes.each_ref()),
+        )?;
         let panel_rows = admission::read_row_slots(fields, kind, path)?;
         let group = Group::new(
             item,
@@ -638,12 +660,6 @@ impl Blueprint {
             .transpose()?
             .unwrap_or_default();
         let secondary_axes = read_secondary_axes(fields.get("secondary_axes"))?;
-        let coordinates = fields
-            .get("coordinates")
-            .map(crate::coordinates::Coordinates::from_recipe_item)
-            .transpose()?
-            .unwrap_or_else(crate::coordinates::Coordinates::cartesian);
-        let axis_order = admission::read_axis_order(fields, kind, path, &coordinates)?;
         let (labels, grid_rows) = if let Some(item) = fields.get("labels") {
             read_labels(
                 item,
@@ -655,11 +671,6 @@ impl Blueprint {
         } else {
             Default::default()
         };
-        let axes = fields
-            .get("axes")
-            .map(read_axes)
-            .transpose()?
-            .unwrap_or_default();
         let band = if let Some(band) = fields.get("band") {
             let group = Group::new(
                 band,
@@ -1050,6 +1061,7 @@ const EXACT_TICK_FIELDS: &[grammar::Field] = &[
 const AXIS_FIELDS: &[grammar::Field] = &[
     grammar::custom("source_unit", false, crate::recipe::units::unit_schema),
     grammar::custom("target_unit", false, crate::recipe::units::target_schema),
+    grammar::optional::<crate::units::Equivalency>("equivalency"),
     grammar::custom("references", false, measurements::schema),
     grammar::custom("window", false, |ctx| grammar::pair(axis_bound_schema(ctx))),
     grammar::custom("ticks", false, |ctx| {

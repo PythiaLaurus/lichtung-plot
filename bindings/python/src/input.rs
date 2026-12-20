@@ -2,7 +2,9 @@
 
 pub(crate) mod alpha;
 mod array;
+mod arrow;
 mod binding;
+mod external;
 pub(crate) use binding::defaults;
 mod channels;
 mod columns;
@@ -373,7 +375,8 @@ impl InputRoots {
 }
 
 fn is_table_source(src_bound: &Bound<'_, PyAny>) -> PyResult<bool> {
-    Ok(instance(src_bound, "pandas", "DataFrame")?
+    Ok(arrow::is_table(src_bound)?
+        || instance(src_bound, "pandas", "DataFrame")?
         || instance(src_bound, "polars", "DataFrame")?
         || (instance(src_bound, "numpy", "ndarray")?
             && src_bound

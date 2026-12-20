@@ -48,6 +48,7 @@ fn coaxes_use_the_same_positions_and_keep_the_original_measurements() -> Result<
     assert_eq!(shared.get_y_unit_declaration(), Some("mm"));
     assert!(a.clone().overlay(b).and_then(|p| p.render()).is_err());
     assert!(a.clone().y_target_unit("s").is_err());
+    assert!(a.clone().y_unit("cm").is_err());
     assert!(distance([1., 2.]).y_target_unit("cm")?.render().is_err());
     let bare = distance([10., 20.]).x_unit("s")?;
     assert!(a.overlay(bare)?.render().is_ok());
@@ -262,6 +263,28 @@ fn canvas_domain_is_shared_in_physical_coordinates_and_ticks_use_one_target() ->
     )?
     .render()
     .is_err());
+    // Only the member that requested an automatic target receives it.
+    // Both train on the same range, with the fixed cm member defining
+    // the visible window despite the large data beyond it.
+    let fixed = distance([1., 400_000.])
+        .y_unit("cm")?
+        .y_target_unit("cm")?
+        .y_limits(0., 4.);
+    let automatic = distance([0.01, 3_000.]).y_unit("m")?;
+    position(
+        fixed.clone(),
+        automatic.clone().y_target_unit(UnitTarget::automatic())?,
+        2.,
+        0.00002,
+    )?;
+    position(
+        fixed,
+        automatic.y_target_unit(
+            UnitTarget::automatic().domain(lichtung_plot::units::UnitTargetDomain::Visible),
+        )?,
+        2.,
+        20.,
+    )?;
     assert!(page(a.clone(), b, RangeShare::Ticks)?.render().is_err());
     let shared = page(
         a.y_target_unit(UnitTarget::automatic())?,
@@ -275,5 +298,132 @@ fn canvas_domain_is_shared_in_physical_coordinates_and_ticks_use_one_target() ->
         measured_panel(&shared)?.y_unit().unwrap().expression(),
         "km"
     );
+    Ok(())
+}
+
+#[test]
+fn spectral_axis_reorders_endpoints_and_keeps_the_selected_relation_local() -> Result<()> {
+    use lichtung_plot::{
+        recipe::{Recipe, RecipeFigure},
+        units::Equivalency,
+    };
+    let relation = Equivalency::spectral();
+    let x = NumericValues::new("time", [0., 1.]);
+    let y = NumericValues::new("wavelength", [500., 600.]);
+    let observed = Plot::line(x.clone(), y.clone()).y_unit("nm")?;
+    assert!(observed.clone().y_target_unit("Hz").is_err());
+    let display = observed
+        .clone()
+        .y_limits(400., 800.)
+        .y_ticks(vec![
+            (500., lichtung_plot::Text::from("green")),
+            (600., lichtung_plot::Text::from("orange")),
+        ])
+        .y_target_unit_with("Hz", relation)?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("spectral.toml");
+    display.get_recipe()?.write(&path)?;
+    let RecipeFigure::Line(rebuilt) = Recipe::read(&path)?.build_with([("x", &x), ("y", &y)])?
+    else {
+        panic!("expected line")
+    };
+    assert_eq!(rebuilt.get_y_equivalency(), Some(relation));
+    let output = rebuilt.render()?;
+    let expected = Some((374_740_572_500_000., 749_481_145_000_000.));
+    assert_eq!(measured_panel(&output)?.y_physical_limits(), expected);
+    let frequency_window = rebuilt
+        .clone()
+        .y_limits(374_740_572_500_000., 749_481_145_000_000.)
+        .clear_y_target_unit()?;
+    frequency_window.get_recipe()?.write(&path)?;
+    let RecipeFigure::Line(reloaded) = Recipe::read(&path)?.build_with([("x", &x), ("y", &y)])?
+    else {
+        panic!("expected line")
+    };
+    assert_eq!(reloaded.get_y_equivalency(), None);
+    assert_eq!(
+        measured_panel(&reloaded.render()?)?.y_physical_limits(),
+        Some((400., 800.))
+    );
+    let restored = rebuilt.clear_y_target_unit()?;
+    assert_eq!(restored.get_y_equivalency(), None);
+    assert_eq!(
+        measured_panel(&restored.render()?)?.y_physical_limits(),
+        Some((400., 800.))
+    );
+    let snapshot = y.unit("nm")?.converted_with("Hz", relation)?;
+    assert_eq!(snapshot.get(0), Some(Some(599_584_916_000_000.)));
+    assert!(distance([0., 500.])
+        .y_unit("nm")?
+        .y_target_unit_with("Hz", relation)?
+        .render()
+        .is_err());
+    assert!(observed.y_target_unit_with("s", relation).is_err());
+    Ok(())
+}
+
+#[test]
+fn automatic_display_uses_the_current_selection_and_visible_physical_range() -> Result<()> {
+    use lichtung_plot::{
+        data::DataSourceInfo,
+        units::{Unit, UnitTarget, UnitTargetDomain},
+    };
+    let fields = NumericValues::new("length", [1., 2., 1e9, 2e9])
+        .with_source(DataSourceInfo::direct_fields(vec![2, 2], None))?
+        .with_column_units(vec![Some(Unit::parse("mm")?), Some(Unit::parse("cm")?)])?;
+    let selected = Plot::line(
+        NumericValues::new("step", [0., 1.]),
+        fields.select(&[0, 1])?,
+    )
+    .y_target_unit(UnitTarget::automatic())?
+    .render()?;
+    assert_eq!(
+        measured_panel(&selected)?.y_unit().unwrap().expression(),
+        "mm"
+    );
+    let base = distance([0.001, 2500.]).y_unit("m")?.y_limits(0.001, 0.003);
+    let full = base
+        .clone()
+        .y_target_unit(UnitTarget::automatic())?
+        .render()?;
+    let visible = base
+        .y_target_unit(UnitTarget::automatic().domain(UnitTargetDomain::Visible))?
+        .render()?;
+    assert_eq!(measured_panel(&full)?.y_unit().unwrap().expression(), "km");
+    assert_eq!(
+        measured_panel(&visible)?.y_unit().unwrap().expression(),
+        "mm"
+    );
+    Ok(())
+}
+
+#[test]
+fn automatic_zero_domain_uses_the_family_reference_in_either_field_order() -> Result<()> {
+    use lichtung_plot::{
+        data::DataSourceInfo,
+        units::{Unit, UnitTarget},
+    };
+    let zeros = |a: &str, b: &str| -> Result<Output> {
+        let fields = NumericValues::new("length", [0., -0.])
+            .with_source(DataSourceInfo::direct_fields(vec![1, 2], None))?
+            .with_column_units(vec![Some(Unit::parse(a)?), Some(Unit::parse(b)?)])?;
+        Plot::line(NumericValues::new("step", [0., 1.]), fields)
+            .y_target_unit(UnitTarget::automatic())?
+            .render()
+    };
+    for (a, b, expected) in [
+        ("mm", "cm", "m"),
+        ("cm", "mm", "m"),
+        ("mm", "mm", "mm"),
+        ("mg", "g", "kg"),
+    ] {
+        assert_eq!(
+            measured_panel(&zeros(a, b)?)?
+                .y_unit()
+                .unwrap()
+                .expression(),
+            expected
+        );
+    }
     Ok(())
 }

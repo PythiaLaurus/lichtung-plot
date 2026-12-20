@@ -272,7 +272,7 @@ impl Recipe {
                     new.clone_into(&mut reference.binding);
                     let address = Address::parse(&requirement.role)?;
                     if address.enclosing_use(self.document.as_item())?.is_none() {
-                        address.set_reference(document.as_item_mut(), reference.encode())?;
+                        address.set_reference(document.as_item_mut(), reference.encode()?)?;
                     }
                 }
             }
@@ -304,7 +304,7 @@ impl Recipe {
             let detached = owner.item(expanded.as_item())?.clone();
             *owner.item_mut(document.as_item_mut())? = detached;
         }
-        address.set_reference(document.as_item_mut(), reference.encode())?;
+        address.set_reference(document.as_item_mut(), reference.encode()?)?;
         self.install(document)
     }
 
@@ -318,7 +318,7 @@ impl Recipe {
                 let address = Address::parse(&requirement.role)?;
                 if address.enclosing_use(self.document.as_item())?.is_none() {
                     address
-                        .set_reference(document.as_item_mut(), requirement.reference.encode())?;
+                        .set_reference(document.as_item_mut(), requirement.reference.encode()?)?;
                 }
             }
         }
@@ -503,7 +503,7 @@ impl Recipe {
                         let mut reference = requirement.reference.clone();
                         name.clone_into(&mut reference.binding);
                         Address::parse(&requirement.role)?
-                            .set_reference(document.as_item_mut(), reference.encode())?;
+                            .set_reference(document.as_item_mut(), reference.encode()?)?;
                     }
                 }
             }
@@ -663,7 +663,10 @@ fn rebase_graphic_assets(item: &mut Item, base: &Path, in_runs: bool) -> Result<
             }
         }
         for (key, child) in fields.iter_mut() {
-            // Both maps contain arbitrary user keys, including "kind" and "asset".
+            // File field names are arbitrary, including "kind" and "asset".
+            if key.get() == "column_units" {
+                continue;
+            }
             if matches!(key.get(), "binding_map" | "key_map")
                 && child
                     .as_table_like()

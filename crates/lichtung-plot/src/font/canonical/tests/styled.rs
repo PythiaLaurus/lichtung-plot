@@ -4,6 +4,7 @@ fn identity_of(bytes: &[u8]) -> FaceIdentity {
     FaceIdentity {
         sha256: Sha256::digest(bytes).into(),
         face_index: 0,
+        weight_bits: None,
     }
 }
 

@@ -396,10 +396,12 @@ fn family_aliases_preserve_variant_matching_and_coverage_fallback() {
     let regular_id = FaceIdentity {
         sha256: Sha256::digest(&regular).into(),
         face_index: 0,
+        weight_bits: None,
     };
     let heavy_id = FaceIdentity {
         sha256: Sha256::digest(&heavy).into(),
         face_index: 0,
+        weight_bits: None,
     };
     let environment = PreparedFontEnvironment::for_core(core(vec![heavy, regular])).unwrap();
 

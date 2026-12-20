@@ -91,6 +91,14 @@ copyable labels, use embedded text as above. If a font forbids embedding or a
 glyph sequence cannot be mapped back to Unicode, export fails with the page
 and text identified. Use `a.pdf("spring.pdf")` for a single outlined figure.
 
+Embedded PDF keeps a ligature's letters together and records a tall
+mathematical bracket once, even when the font draws it in pieces. If
+your font varies by weight, the file contains a static subset for each
+weight used in the figure. The same rule applies to variable TrueType
+and CFF2 fonts. Before distributing a multilingual report, try searching
+for a signed number and copying the surrounding label in your reader.
+Readers can differ in how they select mixed Arabic and Latin text.
+
 For a printer, `a.eps("spring.eps")` produces one figure. PostScript keeps
 each sheet's size. PS and independent images cannot carry bookmarks, so
 create a separate collection to keep the PDF navigation intact.
