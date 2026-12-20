@@ -682,3 +682,250 @@ fn affine_equivalency_differences_allow_negative_and_zero_components() -> Result
     );
     Ok(())
 }
+
+fn right(index: usize) -> AxisRef {
+    AxisRef::secondary(crate::coordinates::AxisSide::Right, index)
+}
+
+#[test]
+fn secondary_observations_and_positions_share_only_the_display() -> Result<()> {
+    use crate::{
+        coordinates::{AxisOptions, AxisSide, SecondaryAxis},
+        data::DataRole,
+        elements::Overlay,
+    };
+    let layer = Layer::new([Element::line()])
+        .x(NumericValues::new("t", [1., 2.]))?
+        .y(NumericValues::new("distance", [10., 20.]))?
+        .y_axis(right(0))?;
+    let plot = Plot::scatter(
+        NumericValues::new("t", [1., 2.]),
+        NumericValues::new("temperature", [10., 20.]),
+    )
+    .y_unit("degC")?
+    .secondary_axis(
+        SecondaryAxis::independent(AxisSide::Right)
+            .options(AxisOptions::new().unit("mm")?.target_unit("cm")?)?,
+    )?
+    .secondary_axis(SecondaryAxis::converted_unit(AxisSide::Right, "degF")?)?
+    .add_named(layer, "observations")?
+    .add_with(
+        Element::guide(GuideSpec::horizontal(1.5)),
+        Overlay::default().y_axis(right(0)),
+    )?
+    .add_with(
+        Element::guide(GuideSpec::horizontal(68.)),
+        Overlay::default().y_axis(right(1)),
+    )?
+    .axis_in(
+        ViewTarget::Each,
+        right(0),
+        AxisOptions::new().target_unit("m")?,
+    )?
+    .axis_in(
+        ViewTarget::Each,
+        right(1),
+        AxisOptions::new().target_unit("degC")?,
+    )?;
+    let snapshot = plot.read_element(&plot.element_ref("observations")?)?;
+    assert_eq!(
+        snapshot.numeric(DataRole::Y)?.get_unit(),
+        Some(&Unit::parse("mm")?)
+    );
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("axes.toml");
+    plot.recipe(&path)?;
+    let recipe = Recipe::read(path)?;
+    let inputs = recipe
+        .bindings()
+        .iter()
+        .map(|binding| (binding.name(), NumericValues::new("sample", [10., 20.])));
+    let RecipeFigure::Scatter(rebuilt) = recipe.build_with(inputs)? else {
+        panic!()
+    };
+    for p in [&plot, &rebuilt] {
+        let copy = p.description.measured_copy()?.unwrap();
+        let values = copy.added_layers_spec()[0]
+            .as_authored()
+            .unwrap()
+            .y
+            .as_ref()
+            .unwrap()
+            .as_numeric()
+            .unwrap();
+        assert_eq!(values.get(0), Some(Some(0.01)));
+        assert_eq!(values.get_unit(), Some(&Unit::parse("m")?));
+        assert_eq!(guide(&copy, 1), GuideGeometry::Horizontal { y: 0.015 });
+        assert_eq!(guide(&copy, 2), GuideGeometry::Horizontal { y: 20. });
+        p.render()?;
+    }
+    let invalid = Layer::new([Element::line()])
+        .x(NumericValues::new("x", [1., 2.]))?
+        .y(NumericValues::new("y", [10., 20.]).unit("degC")?)?
+        .y_axis(right(1))?;
+    assert!(plot.clone().add(invalid).and_then(|p| p.render()).is_err());
+    assert!(plot
+        .add(
+            Element::point_at(1., Quantity::new(10., "s")?)?
+                .transform(Transform2D::data().y_axis(right(0)))
+        )
+        .and_then(|p| p.render())
+        .is_err());
+    Ok(())
+}
+
+#[test]
+fn blend_children_select_the_axis_for_columns_markers_and_training() -> Result<()> {
+    use crate::{
+        coordinates::{AxisOptions, AxisSide, SecondaryAxis},
+        data::DataRole,
+        units::UnitTarget,
+    };
+    let tf = Transform2D::blend(Transform2D::panel(), Transform2D::data().y_axis(right(0)))?;
+    let series = Layer::new([Element::line().transform(tf.clone())])
+        .x(NumericValues::new("fraction", [0.2, 0.8]))?
+        .y(NumericValues::new("distance", [0.002, 0.003]).unit("m")?)?;
+    let plot = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])?
+        .x_unit("s")?
+        .y_unit("K")?
+        .secondary_axis(
+            SecondaryAxis::independent(AxisSide::Right).options(
+                AxisOptions::new()
+                    .unit("m")?
+                    .target_unit(UnitTarget::automatic())?,
+            )?,
+        )?
+        .add(series)?
+        .add_named(
+            Element::markers(
+                NumericValues::new("fraction", [0.4]),
+                NumericValues::new("distance", [0.004]),
+                Element::rect(0., 0., 1., 1.)?,
+            )?
+            .transform(tf.clone()),
+            "marks",
+        )?
+        .add(Element::guide(GuideSpec::horizontal(10000.)).transform(tf))?;
+    let copy = plot.description.measured_copy()?.unwrap();
+    assert_eq!(
+        copy.get_secondary_axis_spec(&right(0))
+            .unwrap()
+            .display_unit(),
+        Some(&Unit::parse("mm")?)
+    );
+    let values = copy.added_layers_spec()[0]
+        .as_authored()
+        .unwrap()
+        .y
+        .as_ref()
+        .unwrap()
+        .as_numeric()
+        .unwrap();
+    assert_eq!(values.get(0), Some(Some(2.)));
+    assert_eq!(guide(&copy, 2), GuideGeometry::Horizontal { y: 1e7 });
+    let snapshot = plot.read_element(&plot.element_ref("marks")?)?;
+    assert!(snapshot.numeric(DataRole::X)?.get_unit().is_none());
+    assert_eq!(
+        snapshot.numeric(DataRole::Y)?.get_unit(),
+        Some(&Unit::parse("m")?)
+    );
+    let ElementKind::Markers { y, .. } = el(&copy, 1).kind() else {
+        panic!()
+    };
+    assert_eq!(y.as_numeric().unwrap().get(0), Some(Some(4.)));
+    Ok(())
+}
+
+#[test]
+fn independent_relation_is_captured_and_reverses_intervals() -> Result<()> {
+    use crate::{
+        coordinates::{AxisOptions, AxisSide, SecondaryAxis},
+        units::Equivalency,
+    };
+    let axis =
+        SecondaryAxis::independent(AxisSide::Right).options(AxisOptions::new().unit("s")?)?;
+    let layer = Layer::new([Element::rect(1., 2., 3., 2.)?]).y_axis(right(0))?;
+    let plot = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])?
+        .y_unit("m")?
+        .secondary_axis(axis)?
+        .add(layer)?
+        .axis_in(
+            ViewTarget::Each,
+            right(0),
+            AxisOptions::new().target_unit_with("Hz", Equivalency::period_frequency())?,
+        )?
+        .add(
+            Element::guide(GuideSpec::y_band(0.25, 0.5)?)
+                .transform(Transform2D::data().y_axis(right(0))),
+        )?;
+    let copy = plot.description.measured_copy()?.unwrap();
+    let ElementKind::Rect { y, height, .. } = el(&copy, 0).kind() else {
+        panic!()
+    };
+    assert_eq!((*y, *height), (0.25, 0.25));
+    let cleared = plot.axis_in(
+        ViewTarget::Each,
+        right(0),
+        AxisOptions::new().clear_target_unit(),
+    )?;
+    let copy = cleared.description.measured_copy()?.unwrap();
+    assert_eq!(
+        guide(&copy, 1),
+        GuideGeometry::YBand {
+            lower: 2.,
+            upper: 4.
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn pending_secondary_guides_take_the_first_observation_reference() -> Result<()> {
+    use crate::{
+        coordinates::{AxisOptions, AxisSide, SecondaryAxis},
+        elements::Overlay,
+    };
+    let data = || {
+        Plot::scatter(
+            NumericValues::new("t", [1., 2.]),
+            NumericValues::new("v", [10., 20.]),
+        )
+    };
+    let assignment = Overlay::default().y_axis(right(0));
+    let plot = data()
+        .y_unit("K")?
+        .secondary_axis(SecondaryAxis::independent(AxisSide::Right))?
+        .add_with(
+            Element::guide(GuideSpec::horizontal(15.)),
+            assignment.clone(),
+        )?
+        .add_with(
+            Layer::new([Element::line()])
+                .x(NumericValues::new("t", [1., 2.]))?
+                .y(NumericValues::new("depth", [10., 20.]).unit("mm")?)?,
+            assignment.clone(),
+        )?
+        .axis_in(
+            ViewTarget::Each,
+            right(0),
+            AxisOptions::new().target_unit("cm")?,
+        )?
+        .overlay_with(data().y_unit("mm")?, assignment.clone())?;
+    let prepared = plot.description.measured_copy()?.unwrap();
+    assert_eq!(guide(&prepared, 0), GuideGeometry::Horizontal { y: 1.5 });
+    let AddedLayerContent::Scientific(layer) = &prepared.added_layers_spec()[2].content else {
+        panic!()
+    };
+    assert_eq!(layer.source.measurement(1).unwrap().get(0), Some(Some(1.)));
+    let bare = Layer::new([Element::point()])
+        .x(NumericValues::new("t", [1.]))?
+        .y(NumericValues::new("depth", [1.]))?;
+    assert!(plot
+        .add_with(bare, assignment)?
+        .description
+        .measured_copy()
+        .is_err());
+    Ok(())
+}

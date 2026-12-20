@@ -4724,7 +4724,7 @@ pub(crate) fn read_element(
             layer.freeze_element_sources(&mut el, desc);
             let bindings = || {
                 let mut closed = layer.closed_bindings();
-                closed.freeze_sources(desc);
+                closed.freeze_columns(layer.binding_sources(desc));
                 if layer.panel_annotation().is_some() {
                     closed.facet_target.clone_from(&layer.facet_target);
                 }
@@ -6009,10 +6009,18 @@ fn apply_element_field(
         }
         (F::Clip, V::Clear) => {
             el.clip = None;
+            if let Some(refs) = &mut el.references {
+                refs.clip = [None, None];
+                refs.clip_relations = [None; 2];
+            }
             r.clip = None;
         }
         (F::Clip, V::Clip(c)) => {
             el.clip = Some(c.clone());
+            if let Some(refs) = &mut el.references {
+                refs.clip = [None, None];
+                refs.clip_relations = [None; 2];
+            }
             r.clip = None;
         }
         (F::Text, V::Clear) if is_text => {
@@ -6110,10 +6118,14 @@ pub(crate) fn apply_authored_root_edit(
         }
         (F::Clip, V::Clip(c)) => {
             layer_mut.clip = c.clone();
+            layer_mut.coordinate_refs.clip = [None, None];
+            layer_mut.coordinate_refs.clip_relations = [None; 2];
             clear_decl_override(&mut p.element_overrides, &layer_id, |r| r.clip = None);
         }
         (F::Clip, V::Clear) => {
             layer_mut.clip = crate::coordinates::DataClip::Panel;
+            layer_mut.coordinate_refs.clip = [None, None];
+            layer_mut.coordinate_refs.clip_relations = [None; 2];
             clear_decl_override(&mut p.element_overrides, &layer_id, |r| r.clip = None);
         }
         _ => {
@@ -6701,6 +6713,24 @@ fn install_edits(
         }
     }
 
+    // A replacement clip or pre-projection transform acquires the reference
+    // in force at this edit. Validate against the unpublished owner.
+    if edits.iter().any(|e| {
+        matches!(
+            e.field,
+            ElementEditField::Transform | ElementEditField::Clip | ElementEditField::TextLayout
+        )
+    }) && resolved.iter().any(|(target, _, _)| {
+        matches!(
+            target,
+            ResolvedTarget::AuthoredRoot { .. } | ResolvedTarget::AuthoredElement { .. }
+        )
+    }) {
+        staged.capture_edited_coordinates();
+        if !staged.secondary_axes_spec().is_empty() {
+            staged.measured_copy()?;
+        }
+    }
     // Validate full final local state and intra-plot scale groups atomically before commit.
     for (target, _, r) in &resolved {
         validate_final_structural_state(&staged, placement, target, r, edits)?;

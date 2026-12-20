@@ -593,6 +593,7 @@ pub(crate) fn plan_secondary_axis_for_overlay(
     bare_side: bool,
     horizontal: bool,
     inherited_options: Option<&crate::coordinates::AxisOptions>,
+    positions_only: bool,
 ) -> Result<Option<SecondaryAxis>> {
     let Some(ax) = axis else {
         return Ok(None);
@@ -640,6 +641,7 @@ pub(crate) fn plan_secondary_axis_for_overlay(
             if let Some(found) = matching.get(*index) {
                 match found.kind() {
                     SecondaryAxisKind::Independent => Ok(None),
+                    _ if positions_only => Ok(None),
                     SecondaryAxisKind::Converted(_) | SecondaryAxisKind::ConvertedUnit(_) => Err(Error::Data(
                         format!(
                             "cannot attach an overlay layer to converted secondary axis {side:?}[{index}]; declare an independent secondary axis or choose a free index"

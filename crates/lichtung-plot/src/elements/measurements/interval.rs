@@ -22,7 +22,7 @@ impl Plan<'_> {
                 cols[i]
                     .as_numeric()
                     .and_then(crate::NumericValues::get_unit)
-                    .or(self.sources[i])
+                    .or(self.source(i, tf[i]))
                     .cloned()
             });
             self.mapping(tf, &from, false)
@@ -35,7 +35,7 @@ impl Plan<'_> {
         let Some(radius) = &mut layer.arc_radius else {
             return Ok(());
         };
-        let units = [0, 1].map(|i| radius.get_unit().or(self.sources[i]).cloned());
+        let units = [0, 1].map(|i| radius.get_unit().or(self.source(i, tf[i])).cloned());
         let diff = self.mapping(tf, &units, true)?;
         if self.training.is_none() {
             super::convert::ensure_radius(&diff)?;
@@ -57,7 +57,7 @@ impl Plan<'_> {
         }
         let side = self.training.unwrap_or(0);
         if let Some(c) = &diff[side] {
-            *radius = radius.convert_in(c.source(), c.target(), self.relations[side])?;
+            *radius = radius.convert_in(c.source(), c.target(), self.relation(side, tf[side]))?;
         }
         Ok(())
     }
@@ -71,8 +71,8 @@ impl Plan<'_> {
         origin: &mut f64,
         width: &mut f64,
     ) -> Result<()> {
-        if let (Space::Data, Some(from), Some(to)) = (space, unit, self.targets[side]) {
-            let relation = self.relations[side];
+        if let (Some(from), Some(to)) = (unit, self.target(side, space)) {
+            let relation = self.relation(side, space);
             // A temperature interval may have an explicit delta unit, which
             // is not a point unit. Only the affine branch needs that case.
             if from.is_compatible(to) || !from.difference()?.is_compatible(&to.difference()?) {
@@ -107,17 +107,17 @@ impl Plan<'_> {
     }
 
     pub(super) fn ribbon_reversed(&self, layer: &AuthoredLayer, space: Space) -> Result<bool> {
-        let Some(target) = self.targets[1].filter(|_| space == Space::Data) else {
+        let Some(target) = self.target(1, space) else {
             return Ok(false);
         };
         let mut direction = None;
         for values in [&layer.lower, &layer.upper].into_iter().flatten() {
             let mut check = |from: Option<&Unit>| -> Result<()> {
-                let Some(from) = from.or(self.sources[1]) else {
+                let Some(from) = from.or(self.source(1, space)) else {
                     return Err(Error::Data("ribbon has no source unit".into()));
                 };
                 let reversed = from
-                    .converter_in(target, self.relations[1])?
+                    .converter_in(target, self.relation(1, space))?
                     .is_decreasing();
                 if direction
                     .replace(reversed)

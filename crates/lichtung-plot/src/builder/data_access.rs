@@ -535,7 +535,7 @@ pub(crate) fn authored_layer_data(
 ) -> Vec<DataValue> {
     let mut roles = RoleInventory::added(owner, layer.row_count().unwrap_or(0));
     let marker_fallback = layer.single_markers();
-    let sources = host.map_or([None; 2], |host| layer.primary_sources(host));
+    let sources = host.map_or([None; 2], |host| layer.binding_sources(host));
     roles.authored_sources = sources;
     if let (Some(host), Some((x, y, _))) = (host, marker_fallback) {
         let markers = layer.marker_sources(host, [x, y]);

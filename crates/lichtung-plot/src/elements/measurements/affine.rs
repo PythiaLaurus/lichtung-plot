@@ -1,14 +1,14 @@
 //! A `before` matrix acts in the author's frame. When positions change by
 //! C(p) = S p + o, express the same action in the new frame as C A C⁻¹.
 //! The post-projection `after` chain is already in CSS pixels.
-use super::{convert::Plan, Frame, Pair, Space, Transform2D, Unit};
+use super::{convert::Plan, Frame, Pair, Transform2D, Unit};
 use crate::{coordinates::Affine2D, Error, Result};
 
-pub(super) fn capture(transform: &mut Transform2D, axes: Frame, reference: [Option<&Unit>; 2]) {
+pub(super) fn capture(transform: &mut Transform2D, reference: [Option<&Unit>; 2]) {
     if transform.has_before() {
-        for i in 0..2 {
-            if axes[i] == Space::Data && transform.before_units[i].is_none() {
-                transform.before_units[i] = reference[i].cloned();
+        for (i, unit) in reference.into_iter().enumerate() {
+            if transform.before_units[i].is_none() {
+                transform.before_units[i] = unit.cloned();
             }
         }
     }

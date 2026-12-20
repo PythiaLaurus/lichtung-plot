@@ -2919,3 +2919,75 @@ fn projected_spectral_coordinates_use_only_the_frozen_axis_equivalency() -> lich
     assert!(unqualified.compose([placed]).is_err());
     Ok(())
 }
+
+#[test]
+fn projected_marks_resolve_default_layer_and_component_axes_separately() -> lichtung_plot::Result<()>
+{
+    use lichtung_plot::{
+        coordinates::{AxisOptions, AxisRef, AxisSide, SecondaryAxis, Transform2D},
+        scales::ColorChannel,
+        units::Quantity,
+        Color, Element, Layer,
+    };
+    let panel = PanelPath::root();
+    let right = AxisRef::secondary(AxisSide::Right, 0);
+    let converted = AxisRef::secondary(AxisSide::Right, 1);
+    let base = Plot::scatter(
+        NumericValues::new("x", [0., 10.]),
+        NumericValues::new("temperature", [0., 40.]),
+    )
+    .x_limits(0., 10.)
+    .y_unit("degC")?
+    .y_limits(0., 40.)
+    .secondary_axis(
+        SecondaryAxis::independent(AxisSide::Right).options(
+            AxisOptions::new()
+                .unit("mm")?
+                .limits(0., 10.)?
+                .target_unit("cm")?,
+        )?,
+    )?
+    .secondary_axis(SecondaryAxis::converted_unit(AxisSide::Right, "degF")?)?
+    .size(740, 480)
+    .render()?;
+    let area = base.layout_report()?.rect(&RectRef::plot_area(&panel))?;
+    let ink = [231, 17, 99, 255];
+    let paint = ColorChannel::fixed(Color::rgb(231, 17, 99));
+    let layer = Layer::new([
+        Element::point_at(2., Quantity::new(25., "mm")?)?,
+        Element::point_at(4., Quantity::new(68., "degF")?)?
+            .transform(Transform2D::data().y_axis(AxisRef::Y)),
+        Element::point_at(6., Quantity::new(30., "degC")?)?
+            .transform(Transform2D::data().y_axis(converted)),
+    ])
+    .point_color(paint.clone())?;
+    let placement = Placement::boxed(layer, area)?
+        .projection_from(panel.clone())
+        .y_axis(right.clone())?;
+    let pixels = base.compose([placement])?.pixels()?;
+    for (x, y) in [(0.2, 0.25), (0.4, 0.5), (0.6, 0.75)] {
+        let point = (
+            area.left() + area.width() * x,
+            area.top() + area.height() * (1. - y),
+        );
+        assert!(color_near(&pixels, point, ink), "missing mark at {x}, {y}");
+    }
+
+    // Live observation columns inherit the supplier's source default (mm).
+    // A bare inline mark uses its display unit (cm) instead.
+    let observations = Layer::new([Element::point(), Element::point_at(8., 5.)?])
+        .x(NumericValues::new("x", [2.]))?
+        .y(NumericValues::new("length", [50.]))?
+        .y_axis(right)?
+        .point_color(paint)?;
+    let place = Placement::boxed(observations, area)?.projection_from(panel);
+    let pixels = base.compose([place])?.pixels()?;
+    for x in [0.2, 0.8] {
+        let point = (
+            area.left() + area.width() * x,
+            area.top() + area.height() * 0.5,
+        );
+        assert!(color_near(&pixels, point, ink));
+    }
+    Ok(())
+}

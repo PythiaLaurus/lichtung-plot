@@ -177,6 +177,7 @@ fn transpose_layer(layer: &mut crate::elements::AuthoredLayer) -> Result<()> {
     use std::mem::swap;
     check_clip(Some(&layer.clip))?;
     layer.coordinate_refs.clip.swap(0, 1);
+    layer.coordinate_refs.clip_relations.swap(0, 1);
     layer.coordinate_refs.relations.swap(0, 1);
     check_transform(layer.transform.as_ref())?;
     for (x, y) in [(R::X, R::Y), (R::X0, R::Y0), (R::X1, R::Y1)] {

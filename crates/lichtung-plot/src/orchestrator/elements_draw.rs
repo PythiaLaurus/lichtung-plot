@@ -815,13 +815,8 @@ impl AuthoredElementsSnapshot {
         }
         // Local viewports have CSS coordinates, with no physical data axes.
         if layer.has_measurements() {
-            crate::elements::measurements::Plan {
-                relations: [None; 2],
-                training: None,
-                sources: [None; 2],
-                targets: [None; 2],
-            }
-            .apply(layer.to_mut())?;
+            crate::elements::measurements::Plan::new([None; 2], [None; 2], [None; 2])
+                .apply(layer.to_mut())?;
         }
         let (frame_w, frame_h) = explicit_viewport.map_or((1024.0, 1024.0), |vp| {
             (vp.width().max(1.0), vp.height().max(1.0))

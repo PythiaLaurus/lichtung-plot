@@ -2,9 +2,12 @@
 //! metadata and geometry and owns no observations accessible to the layer.
 use crate::{
     builder::PlotDescription,
+    coordinates::AxisRef,
     elements::{
-        drawn::CapturedPanelProjection, measurements::Plan, projection::SelectedPanelAxes,
-        AuthoredLayer, ElementKind,
+        drawn::CapturedPanelProjection,
+        measurements::{AxisMeasurement, Plan},
+        projection::SelectedPanelAxes,
+        AuthoredLayer,
     },
     layout::AuthoredAxisSpec,
     units::{Unit, UnitTarget},
@@ -77,35 +80,42 @@ pub(super) fn authored<'a>(
     if !layer.visible || (captured.metadata.measurements.is_empty() && !layer.has_measurements()) {
         return Ok(Cow::Borrowed(layer));
     }
-    let axes = selected
-        .axes
-        .each_ref()
-        .map(|a| captured.metadata.measurement(&a.axis));
-    let mut plan = Plan {
-        relations: axes.map(|m| m.and_then(|m| m.equivalency)),
-        training: None,
-        sources: axes.map(|m| m.and_then(|m| m.default.as_ref())),
-        targets: axes.map(|m| m.map(|m| &m.effective)),
-    };
+    // Placement defaults are fallbacks. An explicit child transform can
+    // select the primary axis again, even inside a blended transform.
+    let metadata = &captured.metadata;
+    let mut axes = [AxisRef::X, AxisRef::Y].map(|axis| metadata.measurement(&axis));
+    let mut targets = axes.map(|m| m.map(|m| &m.effective));
     if let Some((side, unit)) = local {
-        plan.targets[side] = unit;
-        plan.relations[side] = None;
-        plan.sources[side] = None;
+        targets[side] = unit;
+        axes[side] = None;
     }
+    let secondary: Vec<_> = metadata
+        .measurements
+        .iter()
+        .filter(|(key, _)| matches!(key, AxisRef::Secondary { .. }))
+        .map(|(key, m)| {
+            (
+                key.clone(),
+                AxisMeasurement {
+                    source: m.default.clone(),
+                    target: Some(m.effective.clone()),
+                    relation: m.equivalency,
+                    // A placement projects onto a fixed window. It cannot add
+                    // observations to the supplier's training domain.
+                    converted: false,
+                },
+            )
+        })
+        .collect();
+    let plan = Plan::new(
+        axes.map(|m| m.and_then(|m| m.default.as_ref())),
+        targets,
+        axes.map(|m| m.and_then(|m| m.equivalency)),
+    )
+    .with_secondary(&secondary)
+    .on_frozen_panel(selected.frame_default_axes());
     let mut copy = layer.try_snapshot()?;
-    // A donor's captured relations authorize changes on its own panel.
-    // They cannot enable an equivalency on an unrelated destination.
-    copy.coordinate_refs.relations = [None; 2];
-    crate::elements::ops::visit_authored_mut(&mut copy.elements, |element| {
-        if let Some(r) = &mut element.references {
-            r.geometry.relations = [None; 2];
-        }
-        if let ElementKind::Guide { guide } = &mut element.kind {
-            guide.references.relations = [None; 2];
-        }
-        Ok(())
-    })?;
-    copy.capture_coordinates(plan.targets, [None; 2]);
+    copy.capture_coordinates(&plan);
     plan.apply(&mut copy)
         .map_err(|e| e.at_panel("projection_from", &captured.panel))?;
     Ok(Cow::Owned(copy))
