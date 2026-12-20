@@ -677,6 +677,18 @@ impl AuthoredAxisSpec {
         self.units_mut().effective = Some(target.clone());
         let units = self.units.as_ref().expect("effective axis");
         let relation = units.equivalency;
+        if self
+            .exact_ticks
+            .as_ref()
+            .is_some_and(|ticks| !ticks.is_empty())
+            && units.ticks.is_none()
+            || !self.breaks.is_empty() && units.breaks.is_none()
+            || self.generation.has_data_positions() && units.generation.is_none()
+        {
+            return Err(Error::Data(
+                "ambiguous physical tick or break positions; set a fixed target before specifying them".into(),
+            ));
+        }
         if let Some(window) = self.window {
             let mut values = [window.lower, window.upper];
             let mut decreasing = None;

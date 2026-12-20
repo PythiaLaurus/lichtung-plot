@@ -198,6 +198,34 @@ fn mixed_fields_convert_by_source_slot_after_selection() -> Result<()> {
     assert_eq!(reordered.source_slot(4), Some(3));
     assert_eq!(columns.get(0), Some(Some(10.)));
     assert!(columns.clone().unit("cm").is_err());
+    use lichtung_plot::coordinates::{AxisInterval, TickGeneration, TickRequirement, TickSpace};
+    let plot = Plot::line(
+        NumericValues::new("sample", [0., 1., 3.]),
+        columns.select(&[0, 1, 3])?,
+    )
+    .y_target_unit(lichtung_plot::units::UnitTarget::automatic())?;
+    let ticks = vec![(10., lichtung_plot::Text::from("ten"))];
+    for ambiguous in [
+        plot.clone().y_ticks(ticks.clone()),
+        plot.clone().y_breaks([AxisInterval::open(12., 15.)?])?,
+        plot.clone().y_tick_generation(TickGeneration::interval(
+            5.,
+            0.,
+            TickSpace::Data,
+            TickRequirement::Preferred,
+        )?),
+    ] {
+        let error = ambiguous
+            .render()
+            .err()
+            .expect("missing physical reference");
+        assert!(error.to_string().contains("ambiguous physical"), "{error}");
+    }
+    let concrete = plot
+        .y_target_unit("mm")?
+        .y_ticks(ticks)
+        .y_target_unit("cm")?;
+    concrete.render()?;
     let missing = NumericValues::new("partial", [1., 2.])
         .with_source(DataSourceInfo::direct_fields(vec![1, 2], None))?
         .with_column_units(vec![Some(Unit::parse("mm")?), None])?;
@@ -424,6 +452,156 @@ fn automatic_zero_domain_uses_the_family_reference_in_either_field_order() -> Re
                 .expression(),
             expected
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn semantic_units_round_trip_without_granting_a_physical_calibration() -> Result<()> {
+    use lichtung_plot::{
+        recipe::{Recipe, RecipeFigure},
+        units::{Unit, UnitTarget},
+    };
+    let x = NumericValues::new("position", [0., 1.]);
+    let y = NumericValues::new("rate", [1000., 3000.]);
+    let measured = Plot::line(x.clone(), y.clone())
+        .x_unit("px")?
+        .y_unit("baud")?
+        .y_target_unit("kBd")?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("signals.toml");
+    measured.get_recipe()?.write(&path)?;
+    let RecipeFigure::Line(rebuilt) = Recipe::read(&path)?.build_with([("x", &x), ("y", &y)])?
+    else {
+        panic!("expected line")
+    };
+    let frame = rebuilt.render()?;
+    let panel = measured_panel(&frame)?;
+    assert_eq!(panel.x_unit().unwrap().expression(), "px");
+    assert_eq!(panel.y_unit().unwrap().expression(), "kBd");
+    assert_eq!(rebuilt.get_y_unit_declaration(), Some("baud"));
+    assert!(rebuilt.clone().y_target_unit("bit/s").is_err());
+    assert!(rebuilt.x_target_unit("CSS_px").is_err());
+    for (name, other) in [
+        ("px", "m"),
+        ("dpi", "ppi"),
+        ("bpp", "bit"),
+        ("slpm", "L/min"),
+        ("month", "s"),
+        ("RIU", "absorbance_unit"),
+        ("statC", "C"),
+        ("bohr", "m"),
+        ("inHg_60F", "inHg_0C"),
+    ] {
+        let unit = Unit::parse(name)?;
+        let target = UnitTarget::automatic().resolve(&unit, (1., 2.))?;
+        assert!(unit.converter_to(&target).is_ok(), "{name}");
+        assert!(
+            unit.converter_to(&Unit::parse(other)?).is_err(),
+            "{name} to {other}"
+        );
+    }
+    for (value, from, to, expected) in [
+        (1., "US_therm", "J", 105_480_400.),
+        (1., "EC_therm", "J", 105_506_000.),
+        (1., "FDA_cup", "mL", 240.),
+        (1., "US_cup", "mL", 236.588_236_5),
+        (1., "imperial_cup", "mL", 284.130_625),
+        (254., "ppi", "ppcm", 100.),
+        (1., "ftHg_32F", "inHg_0C", 12.),
+        (1., "D", "C*m", 3.335_640_951_981_521e-30),
+        (1., "a0", "bohr", 1.),
+        (1., "Bd", "symbol/s", 1.),
+        (1., "planck_length/planck_time", "m/s", 299_792_458.),
+    ] {
+        assert_eq!(
+            Quantity::new(value, from)?.to(to)?.value().to_bits(),
+            f64::to_bits(expected),
+            "{from} to {to}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_sound_level_replays_its_own_reference_and_the_window_reference() -> Result<()> {
+    use lichtung_plot::{
+        recipe::{Recipe, RecipeFigure},
+        units::{LogKind, Unit, UnitRegistry},
+    };
+    let x = NumericValues::new("time", [0., 1.]);
+    let y = NumericValues::new("pressure", [20., 200.]);
+    let registry = UnitRegistry::standard().define("probe_step", Quantity::new(0.5, "µPa")?)?;
+    let reference = Quantity::new(10., registry.parse("probe_step")?)?;
+    let target = Unit::log_level("SPL", reference, LogKind::RmsSoundPressure)?;
+    let measured = Plot::line(x.clone(), y.clone())
+        .y_unit("µPa")?
+        .y_target_unit("dB_SPL_20uPa")?
+        .y_limits(0., 20.)
+        .y_target_unit(target.clone())?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("acoustics.toml");
+    measured.get_recipe()?.write(&path)?;
+    let RecipeFigure::Line(rebuilt) = Recipe::read(&path)?.build_with([("x", &x), ("y", &y)])?
+    else {
+        panic!("expected line")
+    };
+    let frozen = rebuilt.render()?;
+    let panel = measured_panel(&frozen)?;
+    assert_eq!(panel.y_unit(), Some(&target));
+    let (low, high) = panel.y_physical_limits().unwrap();
+    assert!((low - 12.041_199_826_559_248).abs() < 1e-13);
+    assert!((high - 32.041_199_826_559_25).abs() < 1e-13);
+    let water = rebuilt.y_target_unit("dB_SPL_1uPa")?.render()?;
+    let (low, high) = measured_panel(&water)?.y_physical_limits().unwrap();
+    assert!((low - 26.020_599_913_279_625).abs() < 1e-13);
+    assert!((high - 46.020_599_913_279_625).abs() < 1e-13);
+    assert_eq!(panel.y_unit(), Some(&target));
+    let text = std::fs::read_to_string(&path)?;
+    for invalid in [
+        text.replace("4024000000000000", "0000000000000000"),
+        text.replace("rms_sound_pressure", "rms_voltage"),
+        text.replace("bits =", "factor = 10, bits ="),
+    ] {
+        assert_ne!(invalid, text);
+        std::fs::write(&path, invalid)?;
+        assert!(Recipe::read(&path)
+            .and_then(|r| r.build_with([("x", &x), ("y", &y)]))
+            .is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn named_levels_preserve_their_signal_and_reference_in_recipes() -> Result<()> {
+    use lichtung_plot::recipe::{Recipe, RecipeFigure};
+    for (signal, target, reference, wrong) in [
+        ("mV", "dBu_audio", 775., "dBu_field"),
+        ("µV/m", "dBu_field", 1., "dBµV"),
+        ("µV", "dBµV", 1., "dBµW"),
+        ("µW", "dBµW", 1., "dBu_audio"),
+    ] {
+        let x = NumericValues::new("time", [0., 1.]);
+        let y = NumericValues::new("signal", [reference, reference * 10.]);
+        let measured = Plot::line(x.clone(), y.clone())
+            .y_unit(signal)?
+            .y_limits(reference, reference * 10.)
+            .y_target_unit(target)?;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("signal.toml");
+        measured.get_recipe()?.write(&path)?;
+        let RecipeFigure::Line(rebuilt) =
+            Recipe::read(&path)?.build_with([("x", &x), ("y", &y)])?
+        else {
+            panic!("expected line")
+        };
+        let output = rebuilt.render()?;
+        let panel = measured_panel(&output)?;
+        assert_eq!(panel.y_unit().unwrap().expression(), target);
+        let upper = if signal == "µW" { 10. } else { 20. };
+        assert_eq!(panel.y_physical_limits(), Some((0., upper)));
+        assert!(rebuilt.clone().y_target_unit("dBu").is_err());
+        assert!(rebuilt.y_target_unit(wrong).is_err());
     }
     Ok(())
 }
