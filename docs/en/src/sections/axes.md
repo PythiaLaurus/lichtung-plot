@@ -23,18 +23,19 @@ coordinates:
 {{#include ../../../../crates/lichtung-plot/examples/05_numeric_formats.rs:numeric-formatters}}
 ```
 
-The upper-left scatter keeps tick positions automatic. Its value callback calls
-the built-in formatter and adds `start:` to one reached label. This edits a
-label, not a locator or the data:
+The scatter plot at the top left uses automatic tick positions. The callback
+adds `start:` to the first y-axis label after formatting it as a percentage.
+The point at 0.125 still lies at 12.5% of one unit:
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/05_numeric_formats.rs:numeric-axis}}
 ```
 
-The other panels apply policies to Heatmap cells and guides independently,
-available Coefficient labels, Waterfall totals, certified Forest Log10 powers
-and SI or shared factors. Each consumer owns its complete semantic set. Canvas
-places the six plots; the second SVG publication reuses the first `Output`:
+Compare the heatmap cells with the color scale: the cells show fractions,
+while the scale shows percentages. The remaining panels show how to label
+close estimates, format waterfall totals in pounds, display powers of ten
+on a forest plot, and share a scale factor. Both SVG files come from a
+single rendered `Output`:
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/05_numeric_formats.rs:numeric-composition}}
@@ -335,11 +336,9 @@ default. Display labels and column order do not change the original target.
 | `multiplicative(anchor, ratio, requirement)` | Anchored geometric lattice in either direction |
 | `function(callback)` | Fallible positions from the final actual view |
 
-Counts use `usize`; there is no universal 10,000-position ceiling.
-Target and Maximum must be positive. `maximum_count(Some(n))` adds one positive
-caller cap without replacing the source; `None` clears it, and a cap cannot be
-smaller than ExactCount. Counts and parameters have read-only inspection without
-exposing implementation variants.
+Use positive counts for Target and Maximum. To add a limit to an existing
+selection, call `maximum_count(Some(n))`; use `None` to remove the limit.
+With ExactCount, the limit must allow at least the requested number of ticks.
 
 ExactCount(1) defaults to Lower; `.singleton(...)` selects Lower, Midpoint,
 Upper or Position. For n ≥ 2 endpoints remain fixed. On [0, 10], count 4
@@ -371,14 +370,15 @@ midpoint.
 
 #### Actual-view callbacks and categorical labels
 
-`TickContext` exposes the axis, final domain and provenance, raw owner and
-actual CSS span. Intrinsic preferences do not invoke the locator. Return Data or
-explicitly typed Log10Exponents; raw limits exist only when genuinely retained.
-Normal view handling retains unsorted or repeated in-window occurrences in
-source order, with original indices. Equal coincident labels may share cells;
-incompatible painted text is a layout nonfit, not a new uniqueness restriction.
-Empty output retains marks, frame and title. There is no repair, fallback locator
-or implicit smaller-count retry.
+A custom locator receives a `TickContext` with the axis, panel, final range,
+how the range was chosen and its length in CSS pixels. It runs when the view
+is known. Return data coordinates or specify `Log10Exponents` for exponents.
+Original limits are available when the plot retains them.
+
+Positions inside the window keep their input order and indices, including
+duplicates. At the same position, identical labels can appear once; conflicting
+labels cause a layout error. An empty list leaves the data, frame and title
+visible. The renderer uses the positions you return without thinning them.
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/10_tick_functions.rs:example}}
@@ -556,48 +556,57 @@ f/e/g/r/s/%/p/d/b/o/x/X/n or omitted. Examples include `.3s`, `,.2f`, `.1%`,
 digits; explicit types default to 6, except integer precision zero. Invalid
 combinations fail.
 
-SI formatters support PerValue, WholeSet and Fixed selection with rounding carry
-promotion, saturating at quecto and quetta. Decimal compact notation and custom
-exact thresholds or divisors are separate choices. KeepThreshold uses unrounded
-magnitude; PromoteOnRounding freezes an order-independent whole-set choice; Fixed
-requires KeepThreshold. Factors may be finite exact divisors, arbitrary-size
-powers of ten or AutomaticDecimal. PerLabel or Shared units and one measured
-explanation slot avoid redundant factors; required explanations cannot disappear.
+For SI prefixes, decide whether each value gets its own prefix (`PerValue`),
+the whole axis uses one prefix (`WholeSet`), or you supply one (`Fixed`).
+The range runs from quecto to quetta. `KeepThreshold` selects a prefix before
+rounding. `PromoteOnRounding` can switch to the next prefix if a value rounds
+up across a boundary. With `WholeSet` the order of the values has no effect.
+`Fixed` requires `KeepThreshold`. You can also use compact decimal notation,
+custom thresholds and divisors, powers of ten, or `AutomaticDecimal`. Choose
+`Shared` to print a common unit or factor once, or `PerLabel` to repeat it.
 
-`value_function` replaces labels individually, while `set_function` returns
-`NumericLabels` for the complete ordered semantic set and its common
-explanation. Lazy built-in helpers preserve adaptive precision, locale and factors
-without recursive callback invocation. Returned final text is not rounded or
-localized again. Contexts distinguish intrinsic probes from actual sets, raw
-identities, owners and domains. Clones share callback identity; independently
-constructed callbacks are not Shared-compatible merely because their output text
-matches. `builtin()` removes callbacks without resetting other options.
+#### Customize formatted labels
 
-Callbacks run serially once per reached context per terminal render,
-independently of optional layout reuse. Candidates may create distinct sets.
-Exact ticks and empty owners suppress callbacks; exceptions and cardinality
-failures propagate. Frozen `Output` publications never invoke callbacks again.
+Use `value_function` to change an individual label and `set_function` to
+return a `NumericLabels` collection with a common explanation. Supply one
+label per input, in the same order. To keep the selected precision, locale
+and scale factor, start from `context.format_builtin()` as in the
+[scatter example](#numeric-policies). Your callback has the last word on the
+displayed text. `builtin()` removes the callback and keeps the other options.
 
-Consumers include generated numeric axes, Heatmap and Beeswarm color guides,
-finite active Heatmap cells, available point-only Coefficient labels, in-window
-Waterfall totals, numeric point/line/fill-alpha guides, Matrix per-variable ticks
-(`matrix_tick(key)`), secondary and floating axis major and minor ticks,
-point-size and line-width guides, and individual axes of multi-component color
-keys (`owner=scale_ref.component(i)`). For example,
-`point_alpha_label_format(f)` or
-`numeric_format(f, target="point_alpha_label")` in Python changes displayed
-original values and threshold boundaries. Rust uses
-`point_alpha_label_format(f)` or
-`numeric_format(&f, NumericTarget::POINT_ALPHA_LABEL)?`. Clear the override
-with None, or hide the guide to keep the policy for later use.
+A formatter can see different sets of values as the renderer measures text
+and tries different tick spacings. Its context identifies the plot, the
+original values, the range and whether this is a measurement. During one
+render, the formatter runs once per distinct context, in order. It skips
+handwritten tick labels and empty sets. Errors and incorrect label counts
+stop the render. Saving the same `Output` again never reruns a callback.
+To share a legend, reuse the same formatter or a clone of it. Independently
+created functions can produce different results on the combined range.
 
-Continuous axes support nonlinear `AxisScale` variants (`linear`, `log`,
-`symlog`, `asinh`, `logit` and non-portable `function`), visual reversal,
-open-interval `AxisInterval` breaks with spine slash indicators, `MinorTicks`,
-`Aspect` constraints, infinite reference lines and bands
-(`GuideSpec::line`, `x_band`, `y_band` in `data` or `projected` space),
-converted and independent `SecondaryAxis` tracks, custom 2D `Coordinates`,
-overlay `CoordinateGrid` lines and `FloatingAxis` guides.
+You can format numeric tick labels (including major and minor ticks on
+secondary and floating axes), individual matrix variables (`matrix_tick(key)`),
+heatmap and beeswarm color scales, point sizes, line widths, and each axis of
+a multi-component color key (`owner=scale_ref.component(i)`). You can also
+format finite heatmap values, point estimates in coefficient plots without
+intervals, visible waterfall totals and opacity legends for points, lines
+or fills.
+
+For example, to format readings and thresholds in a point-opacity legend, use
+`point_alpha_label_format(f)` or `numeric_format(f, target="point_alpha_label")`
+in Python. Rust accepts `point_alpha_label_format(f)` or
+`numeric_format(&f, NumericTarget::POINT_ALPHA_LABEL)?`. Pass `None` to remove
+the format. Hiding the legend keeps its format for later use.
+
+#### Change the coordinate system
+
+Choose `AxisScale` for a linear, logarithmic, symmetric log, asinh or logit
+axis. A custom `function` scale runs in your program and cannot be saved in a
+recipe. Use `AxisInterval` to omit an open interval and mark the break with
+slashes, `MinorTicks` to add subdivisions and `Aspect` to set the aspect ratio.
+For reference lines and bands, specify `data` or `projected` coordinates with
+`GuideSpec::line`, `x_band` or `y_band`. A `SecondaryAxis` can show a conversion
+or an independent scale. For custom two-dimensional plots, use `Coordinates`,
+`CoordinateGrid` and `FloatingAxis`.
 
 For `log` and `symlog` axes choose a finite base greater than 1. To display
 powers of two in descending order, use
@@ -606,13 +615,15 @@ powers of two in descending order, use
 values in ascending order. On a `symlog` axis, the linear part reaches
 `linscale / (1 - 1/base)` at `linthresh`.
 
-Adaptive precision is uniform over the complete semantic set, not chosen per
-label to fit. Generated axes may try a different full source on text collision;
-fixed value labels may repeat. Forest Log10 formats certified mathematical powers,
-not rounded physical f64 powers. Shared guides require equal complete policies and
-format their merged domain; domain-only range groups (`mode="domain"` /
-`RangeShare::Domain`) do not force identical ticks, while `mode="ticks"` /
-`RangeShare::Ticks` also shares tick positions and formatting.
+Adaptive precision applies to a whole set of labels. When labels overlap,
+automatic tick placement can try a different spacing. Explicitly formatted
+values may repeat. A log-scale forest plot labels exact powers of ten even
+when the corresponding values would overflow a floating-point number.
+
+For a shared legend, use the same format in every panel. It applies to the
+combined range. With `mode="domain"` (`RangeShare::Domain`, the default),
+panels share a range and can use different units and ticks. Choose
+`mode="ticks"` (`RangeShare::Ticks`) to share units, tick positions and labels.
 
 See the [numeric walkthrough](#numeric-policies) and
 [NumericFormat API](https://docs.rs/lichtung-plot/latest/lichtung_plot/struct.NumericFormat.html).

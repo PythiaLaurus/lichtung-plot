@@ -4,31 +4,31 @@
 [English](../en/index.html#axes)
 
 坐标轴涉及三项彼此独立的决定：科学坐标范围与单位、刻度位置（`TickGeneration`）和
-数字拼写（`NumericFormat`）。设置单位或范围不会选择格式，添加后缀也不会改变数据。
+数字格式（`NumericFormat`）。设置单位或范围不会选择格式，添加后缀也不会改变数据。
 本节先给出完整数值案例，再说明测量单位、刻度定位和日期格式。
 
 <a id="numeric-policies"></a>
-### 代码讲解：同一组合中的六种数值上下文
+### 代码讲解：一张图中的六种数字格式
 
-![同一 Canvas 的六个面板使用数值格式策略](gallery/numeric-policies/numeric_formats.svg)
+![同一画布中的六种数字格式](gallery/numeric-policies/numeric_formats.svg)
 
-同一套格式系统可以服务不同科学上下文。先构造百分比、有界自适应和科学计数策略。
-百分比因子是显式的；修改显示数字不会改变坐标：
+先设置百分比、可变小数位数和科学计数法。百分比格式会把显示的数值乘以 100，
+数据点的位置保持不变：
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/05_numeric_formats.rs:numeric-formatters}}
 ```
 
-左上散点图保留自动刻度位置。数值回调先调用内置格式化，再给一个实际到达的标签加上
-`start:`。这里只修改标签，不是定位器或数据变换：
+左上角散点图的刻度位置由程序自动选择。回调先把数值写成百分比，再给第一个
+纵轴标签加上 `start:`。例如，原始读数 0.125 对应 12.5%：
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/05_numeric_formats.rs:numeric-axis}}
 ```
 
-其他面板分别把策略应用到 Heatmap 的单元与色标、Coefficient 可用标签、Waterfall
-合计、认证的 Forest Log10 幂，以及 SI 或共享因子。每个消费者拥有完整的语义集合。
-Canvas 排布六幅图，第二次 SVG 发布复用第一次返回的 `Output`：
+对照热图中的数字和色标：格内保留小数，色标显示百分比。其余面板分别展示
+如何标出相近的估计值、以英镑显示瀑布图合计、在森林图上标出十的幂，以及
+为多组数值共用缩放因子。两份 SVG 均由同一个 `Output` 导出：
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/05_numeric_formats.rs:numeric-composition}}
@@ -300,9 +300,9 @@ periods.save_with("frequency-qq.svg", "svg")
 | `multiplicative(anchor, ratio, requirement)` | 双向皆可的锚定几何格点 |
 | `function(callback)` | 根据最终实际视图产生可能失败的位置 |
 
-数量使用 `usize`，没有统一的 10,000 位置上限。Target 与 Maximum 必须为正。
-`maximum_count(Some(n))` 添加调用者明确指定的正上限而不替换来源；`None` 清除
-上限，且上限不能小于 ExactCount。数量与参数提供只读查看，不暴露实现枚举。
+Target 与 Maximum 的数量必须为正。要给现有刻度设置添加数量上限，
+调用 `maximum_count(Some(n))`；传 `None` 可清除上限。
+若已选 ExactCount，上限至少要能容纳所要求的刻度数量。
 
 ExactCount(1) 默认取 Lower；`.singleton(...)` 可选 Lower、Midpoint、Upper 或
 Position。n ≥ 2 时端点保持固定。[0, 10] 上的 count 4 请求
@@ -328,11 +328,13 @@ Preferred 可尝试完整的更稀来源及其约定的最终候选。每个 ori
 
 #### 实际视图回调与分类标签
 
-`TickContext` 提供轴、最终域及来源、原始拥有者和实际 CSS 跨度。固有尺寸偏好不会
-调用定位函数。返回 Data 或显式类型化的 Log10Exponents；只有真正保留了原始范围时才
-暴露它。普通视图处理按来源顺序保留窗口内无序或重复的位置，并保留原下标。重合且
-相等的标签可共享可绘制单元；不兼容的绘制文本属于布局不适配，而不是新增唯一性规则。
-空输出保留图元、边框与标题。没有自动修复、回退定位器或隐式减量重试。
+自定义刻度函数会在视图确定后收到 `TickContext`。可从中查看坐标轴、所在面板、
+最终范围、范围的确定方式和轴长（以 CSS 像素计）。若图中保留了原始范围，也可
+读取原始范围。返回数据坐标，或用 `Log10Exponents` 明确指定以 10 为底的指数。
+
+落在窗口内的位置按输入顺序保留，重复位置也保留原下标。同一位置的相同标签
+可只画一次；文字冲突时会报布局错误。返回空列表时，数据、边框和标题仍然可见。
+程序按函数返回的位置绘制，不会自动减少刻度。
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/10_tick_functions.rs:example}}
@@ -487,49 +489,66 @@ f/e/g/r/s/%/p/d/b/o/x/X/n 或省略。示例有 `.3s`、`,.2f`、`.1%`、`#08X`
 和 Unicode 填充。省略类型使用去尾零 General／12 位有效数字；显式类型默认精度 6，
 整数精度为零。不合法组合会失败。
 
-SI 格式化支持 PerValue、WholeSet 与 Fixed 选择及舍入进位提升，并在 quecto／quetta
-饱和。十进制紧凑记法和自定义精确阈值／除数是独立选择。KeepThreshold 使用未舍入
-量级；PromoteOnRounding 冻结与顺序无关的全集合选择；Fixed 要求 KeepThreshold。
-因子可为有限精确除数、任意大小十次幂或 AutomaticDecimal。PerLabel／Shared 单位和
-唯一的实测说明槽避免重复因子；必要说明不能消失。
+选择 SI 前缀时，可以让各数值分别选择前缀（`PerValue`），让整条轴共用一个
+（`WholeSet`），或自己指定（`Fixed`）。可选范围从 quecto 到 quetta。
+`KeepThreshold` 按舍入前的量级选择。若舍入后刚好跨过边界，`PromoteOnRounding`
+允许进到下一级前缀。整组共用的前缀与数值排列顺序无关。`Fixed` 需要配合
+`KeepThreshold`。也可以用十进制简写、自定义阈值和除数、十的幂或
+`AutomaticDecimal`。用 `Shared` 可把共同的单位或因子单独写一次，
+用 `PerLabel` 则在每个标签上注明。
 
-`value_function` 单独替换标签，`set_function` 为完整有序语义集合及其公共说明返回
-`NumericLabels`。惰性内置助手保留自适应精度、locale 和因子，不递归调用回调。
-返回的最终文字不再舍入或本地化。上下文区分固有尺寸探测与实际集合、原始身份、拥有者
-和域。clone 共享回调身份；独立构造的回调即使返回相同文字，也不自动具有 Shared
-兼容性。`builtin()` 只移除回调，不重置其他选项。
+#### 自定义标签
 
-回调在每次终端渲染中按顺序对每个实际到达的上下文执行一次，不依赖可选布局复用。
-不同候选可产生不同集合。精确刻度和空拥有者抑制回调；异常与基数错误向外传播。冻结
-`Output` 的后续发布不会再次执行回调。
+若只需改动单个标签，使用 `value_function`。若要为一组数字加上共同说明，
+用 `set_function` 返回 `NumericLabels`，按输入顺序为每个数给出一个标签。
+要沿用原先的精度、地区格式和缩放因子，可像[散点图示例](#numeric-policies)
+那样先调用 `context.format_builtin()`，再修改文字。图中会原样显示回调返回的文字。
+用 `builtin()` 可移除回调并保留其余设置。
 
-消费者包括生成的数值轴、Heatmap 与 Beeswarm 色标、有限的 Heatmap 活动单元、
-Coefficient 可用的仅点估计标签、窗口内的 Waterfall 合计、点／线／填充透明度数值
-图例、Matrix 按原变量键配置的刻度（`matrix_tick(key)`）、次轴与浮动轴主次刻度、
-点大小与线宽图例，以及多分量色键的各独立分量轴（`owner=scale_ref.component(i)`）。
-例如，Python 的 `point_alpha_label_format(f)` 或
-`numeric_format(f, target="point_alpha_label")` 改变原量示例与阈值边界的文字。
-Rust 使用 `point_alpha_label_format(f)` 或
-`numeric_format(&f, NumericTarget::POINT_ALPHA_LABEL)?`。传 None 可撤销格式覆盖；
-隐藏图例则保留策略供之后使用。
+测量文字和尝试不同刻度间距时，格式化函数可能收到几组不同的值。通过上下文
+可以查看对应的图、原始值和范围，也可判断这次调用是否用于测量。一次绘图中，
+回调按顺序执行，每种上下文调用一次。手写刻度标签和空列表会跳过回调。
+回调报错或返回的标签数量不符时，绘图会停止。多次保存同一个 `Output` 无需
+再次调用。要共用图例，请复用同一个格式化函数或其副本；分别创建的函数
+在合并后的范围上可能给出不同结果。
 
-连续轴支持非线性 `AxisScale`（`linear`、`log`、`symlog`、`asinh`、
-`logit` 及不可移植 `function`）、视觉反转、带轴脊斜杠的开区间
-`AxisInterval` 断轴、`MinorTicks`、`Aspect` 纵横比、无限参考线与参考带
-（`GuideSpec::line`、`x_band`、`y_band`，区分 `data` 与 `projected`
-空间）、换算型与独立型 `SecondaryAxis`、自定义二维 `Coordinates`、叠加
-`CoordinateGrid` 以及 `FloatingAxis`。
+可分别设置以下数字的格式：
+
+- 数值轴刻度，包括次轴和浮动轴的主次刻度，以及矩阵图各变量的刻度
+  （`matrix_tick(key)`）；
+- 热图和蜂群图的色标，点大小、线宽及点、线、填充不透明度的图例，
+  多分量色标的每个坐标轴（`owner=scale_ref.component(i)`）；
+- 热图单元格中的有限数值、只给出点估计的系数图标签、视窗内的瀑布图合计值。
+
+例如，修改点不透明度图例中原始读数和阈值的格式，Python 可用
+`point_alpha_label_format(f)` 或 `numeric_format(f, target="point_alpha_label")`，
+Rust 可用 `point_alpha_label_format(f)` 或
+`numeric_format(&f, NumericTarget::POINT_ALPHA_LABEL)?`。传 `None` 可撤销
+格式设置。若暂时隐藏图例，下次显示时仍会沿用该格式。
+
+#### 改变坐标系
+
+用 `AxisScale` 选择线性、对数、对称对数、asinh 或 logit 轴。自定义的
+`function` 变换在程序里执行，无法保存到配方。用 `AxisInterval` 略去开区间，
+断开处以斜杠标示。用 `MinorTicks` 添加次刻度，`Aspect` 指定纵横比。
+画参考线或参考带时，可为 `GuideSpec::line`、`x_band` 和 `y_band` 选择
+数据坐标（`data`）或投影坐标（`projected`）。`SecondaryAxis` 可以显示同一组值
+换算后的读数，也可使用独立标尺。需要自定义二维坐标时，可组合 `Coordinates`、
+`CoordinateGrid` 和 `FloatingAxis`。
 
 轴的 `log` 与 `symlog` 底数须为有限且大于 1。要按降序显示 2 的幂，Rust 用
 `.x_scale(AxisScale::log(2.0)?).x_reversed(true)`，Python 用
 `.x_scale(AxisScale.log(2.0)).x_reversed(True)`；轴限和刻度值仍按升序提供。
 `symlog` 轴的线性段在 `linthresh` 处达到 `linscale / (1 - 1/base)`。
 
-自适应精度对完整语义集合统一确定，不是为每个标签适配尺寸而单独选择。生成轴遇到
-文本碰撞可尝试另一完整来源，固定数值标签则可以重复。Forest Log10 格式化认证的
-数学幂，而不是舍入过的物理 f64 幂。Shared 图例要求完整策略相等，并对合并域统一
-格式化；仅共享域的范围组（默认 `mode="domain"`／`RangeShare::Domain`）不强制
-刻度一致，`mode="ticks"`／`RangeShare::Ticks` 另共享刻度位置与格式。
+自适应精度按整组标签确定。若文字重叠，自动刻度可以尝试另一种间距。显式设置
+格式时，多个数值可能显示为相同的文字。对数森林图可以直接按十的幂生成标签，
+即使对应的读数超出了浮点数的表示范围。
+
+多图共用图例时，请为各图设置相同的格式，图例会按合并后的范围显示数字。
+默认的 `mode="domain"`（`RangeShare::Domain`）让各图共用范围，仍可分别选择
+显示单位和刻度。若要统一单位、刻度位置和标签，选 `mode="ticks"`
+（`RangeShare::Ticks`）。
 
 参见[数值策略讲解](#numeric-policies)与
 [NumericFormat API](https://docs.rs/lichtung-plot/latest/lichtung_plot/struct.NumericFormat.html)。
