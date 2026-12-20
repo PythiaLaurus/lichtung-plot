@@ -24,7 +24,7 @@ from lichtung_plot.layout import Insets, Length, PanelPath, TrackSize
 from lichtung_plot.plots import Bar, Beeswarm, Cell, CellSide, CellStyle, Heatmap, LinePath, Matrix, Scatter, Table, TableField
 from lichtung_plot.style import Paint, Stroke
 from lichtung_plot.theme import TextTheme
-from lichtung_plot.units import Quantity, Unit
+from lichtung_plot.units import Equivalency, Quantity, Unit, UnitTarget
 from lichtung_plot.data import DateValues, Duration, RawKey, Timestamp, TimeValues, Wide
 from lichtung_plot.recipe import BindingRequirement
 from lichtung_plot.scales import Alpha, AlphaValues, ColorChannel, ComponentColorScale
@@ -261,6 +261,22 @@ def role_boundaries(
     pairs: Matrix = matrix(frame, variables=cols["x", "y"])
     pairs = matrix(frame, x_vars=cols["x", "y"], y_vars=cols["y"], corner=True).corner(False)
     matrix(frame, x_vars=cols["x"])  # type: ignore[call-overload]
+    relation = Equivalency.spectral()
+    assert_type(pairs.matrix_unit("x", "nm").matrix_target_unit("x", "Hz", equivalency=relation), Matrix)
+    assert_type(pairs.get_matrix_unit("x"), Unit | None)
+    assert_type(pairs.get_matrix_unit_declaration("x"), str | None)
+    assert_type(pairs.get_matrix_target_unit("x"), UnitTarget | None)
+    assert_type(pairs.get_matrix_equivalency("x"), Equivalency | None)
+    pairs.matrix_target_unit("x", "Hz", equivalency="spectral")  # type: ignore[arg-type]
+    plot.matrix_unit("x", "nm")  # type: ignore[attr-defined]
+    level = Unit.log_level("dB", Quantity(2., "mW"), "power")
+    assert_type(level.reference, Quantity | None)
+    assert_type(level.interval_unit(), Unit)
+    assert_type(Unit("mW").converter_to(level).convert_density(1., 0.2), float)
+    curve = pairs.stat_result(panel=PanelPath.root().matrix("y", "y"))
+    assert_type(curve.bandwidth_reference, Unit | None)
+    assert_type(curve.bandwidth_unit, Unit | None)
+    assert_type(curve.display_bandwidth, float | None)
     pairs.matrix_tick_format("x", NumericFormat()).numeric_format(None, target="matrix_tick", variable="x")
     pairs.get_x_tick_generation()  # type: ignore[attr-defined]
     pairs.get_numeric_format(target="matrix_tick", variable=("raw", 2))
