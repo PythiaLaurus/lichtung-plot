@@ -92,6 +92,19 @@ The order of the declarations is irrelevant. A mixed-unit y selection exposes
 its original columns through `DataPayload::Variables`. Give it a common target
 such as `.y_target_unit("cm")?`. Column names and labels never supply units.
 
+For a wavelength axis, `.y_target_unit_with("Hz", Equivalency::spectral())?`
+selects the physical relation. Read it with `get_y_equivalency()`. Use
+`.y_limits(Quantity::new(400., "nm")?, Quantity::new(0.8, "µm")?)`
+to specify a window independently of the display target. Both types live
+in `units`.
+
+A recipe records observed metadata as a requirement on replacement data.
+Inspect `observed_unit()` or `observed_column_units()` on each binding
+requirement. Supply actual replacement units with
+`Bindings::new().bind("data", next)?.column_units("data", [(BindingSelector::index(3), "cm"), (BindingSelector::index(2), "mm")])?`
+and pass the bindings to `recipe.build_with(&bindings)?`. Use the binding names
+from `recipe.bindings()` and declare units on the new source before key mapping.
+
 ### Typed SI quantities
 
 The default installation does not depend on uom. To import typed quantities,

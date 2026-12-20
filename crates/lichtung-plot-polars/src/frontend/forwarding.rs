@@ -26,7 +26,7 @@ use crate::{
 };
 
 macro_rules! axis_units {
-    ($source:ident, $target:ident, $get:ident, $declaration:ident, $get_target:ident, $clear:ident, $clear_target:ident, $limits:ident) => {
+    ($source:ident, $target:ident, $with:ident, $relation:ident, $get:ident, $declaration:ident, $get_target:ident, $clear:ident, $clear_target:ident, $limits:ident) => {
         impl<K: kind::Marker> PlotAdapter<'_, K> {
             /// Declare the source unit of bare values. This preserves the original magnitudes.
             pub fn $source(mut self, unit: impl crate::units::IntoUnit) -> crate::Result<Self> {
@@ -41,6 +41,22 @@ macro_rules! axis_units {
             ) -> crate::Result<Self> {
                 self.plot = self.plot.$target(unit)?;
                 Ok(self)
+            }
+
+            /// Convert to a fixed target through an explicit physical relation.
+            /// Setting or clearing the ordinary target removes the relation.
+            pub fn $with(
+                mut self,
+                target: impl crate::units::IntoUnit,
+                relation: crate::units::Equivalency,
+            ) -> crate::Result<Self> {
+                self.plot = self.plot.$with(target, relation)?;
+                Ok(self)
+            }
+
+            /// Physical relation explicitly selected for this axis.
+            pub fn $relation(&self) -> Option<crate::units::Equivalency> {
+                self.plot.$relation()
             }
 
             /// Clear the axis declaration while retaining any source column unit.
@@ -80,6 +96,8 @@ macro_rules! axis_units {
 axis_units!(
     x_unit,
     x_target_unit,
+    x_target_unit_with,
+    get_x_equivalency,
     get_x_unit,
     get_x_unit_declaration,
     get_x_target_unit,
@@ -90,6 +108,8 @@ axis_units!(
 axis_units!(
     y_unit,
     y_target_unit,
+    y_target_unit_with,
+    get_y_equivalency,
     get_y_unit,
     get_y_unit_declaration,
     get_y_target_unit,
@@ -181,7 +201,8 @@ impl<K: kind::NumericX> PlotAdapter<'_, K> {
 
     /// Forward native `x_limits` configuration for numeric or temporal bounds.
     /// Bare limits capture the current fixed target, or the unique source unit.
-    /// Later target changes preserve that physical window.
+    /// Later target changes preserve that physical window. Pass two
+    /// [`crate::units::Quantity`] endpoints to specify their own references.
     #[must_use]
     pub fn x_limits<B: Into<lichtung_plot::coordinates::AxisBound>>(
         mut self,
@@ -210,7 +231,8 @@ impl<K: kind::NumericY> PlotAdapter<'_, K> {
 
     /// Forward native `y_limits` configuration for numeric or temporal bounds.
     /// Bare limits capture the current fixed target, or the unique source unit.
-    /// Later target changes preserve that physical window.
+    /// Later target changes preserve that physical window. Pass two
+    /// [`crate::units::Quantity`] endpoints to specify their own references.
     #[must_use]
     pub fn y_limits<B: Into<lichtung_plot::coordinates::AxisBound>>(
         mut self,
