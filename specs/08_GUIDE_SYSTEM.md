@@ -1107,6 +1107,11 @@ RGB key merely from their marks; Heatmap/Beeswarm instead have continuous color.
 Declared alpha is independent of those symbol contribution conditions and can
 explain every exact family through its admitted actual components.
 
+Ordinary point keys use opaque fill paint by default instead of the Theme mark
+point fill_alpha. Authored Color alpha and fixed point alpha remain explicit;
+data-bound target alpha is neutralized to 1 in the symbol/context key and retains
+its actual ordered, numeric and zero-value members in the alpha sections.
+
 Only an **explicitly configured** InteractionStyle table is a mapped group-style
 channel, even when configured styles repeat default Circle/Solid. A Theme common
 shape/pattern or plain graphical group is not one. Group-only unstyled Interaction,
@@ -1321,19 +1326,28 @@ All sections stack vertically in both orientations and get full W. Each
 authored section keeps its declared orientation; attached and routed scientific
 sections inherit the guide placement's orientation. Finite vertical capacity
 partitions height across vertical sections while keeping fixed-height
-horizontal sections intact. Exact section gap before section s is its selected
-title_gap[s]+row_gap under their separate role metrics. All continuous
-along-scale and explanatory gaps use the row relationship, including horizontal
-colorbars. The column relationship only separates discrete columns. Titles
-measure at W, retaining empty-line metrics and their gap.
+horizontal sections intact. Exact section gap before section s is the selected
+section_gap under legend_label metrics; title_gap remains the title-to-body
+relationship under legend_title metrics. All continuous along-scale and
+explanatory gaps use the row relationship, including horizontal colorbars.
+The column relationship only separates discrete columns. Titles measure at W,
+retaining empty-line metrics and their gap.
 No per-section position/variant/search.
 
 Key measurement visits the same complete frozen-call grammar as drawing. Fill
-handle half-height is0.32 label-em, handle width is guide-local; actual stroke
-caps/outline/point shape/radius add their full ink. Key center aligns first text
-baseline. Label/key ascent/descent can have different maxima. Empty label keeps
-key height. P[i] is complete preferred key+gap+label width, M[i] hard unbroken
-requirement. The hard key slot includes actual overhang, not nominal handle alone.
+handle half-height is 0.32 label-em; common handle width is guide-local key_width
+and discrete line handles span twice key_width (2em built-in) while points, fills,
+swatches, continuous thickness and native image/build boxes keep key_width.
+Actual stroke caps/outline/point shape/radius add their full ink. Key center aligns
+the first text line's visual center using its unified font metrics (common line
+ascent/descent, not per-word glyph ink), keeping label baselines consistent across
+a row and across horizontal or vertical layouts; multi-line labels anchor the key
+to first-line center and keep the full block in ascent/descent occupancy. Label/key
+ascent/descent can have different maxima. Empty label keeps key height. P[i] is
+complete preferred key+gap+label width, M[i] hard unbroken requirement. The hard
+key slot includes actual overhang, not nominal handle alone. Continuous numeric
+labels center their first line's visual center on each tick; horizontal colorbar
+labels retain a common top-aligned first-line row below the bar.
 
 ### Normal And Compact Widths
 
@@ -1358,7 +1372,7 @@ After measuring title and entries at fixed trial widths, form exact requirements
 T[s] = occupied_title_height + selected_exact_title_gap[s]
 hard[s] = ceil(T[s]+max(entry_heights))
 preferred[s] = ceil(T[s]+sum(entry_heights)+(entry_count-1)*exact_row_gap)
-A = H-ceil(sum(selected_exact_title_gap[s]+exact_row_gap for s=1..section_count-1))
+A = H-ceil((section_count-1)*exact_section_gap)
 ```
 
 Counts subtract only for nonempty sections. Preferred here is hard one-column

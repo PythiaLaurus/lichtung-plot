@@ -724,7 +724,9 @@ are0. Absent optional children keep addresses without sequence-gap adjacency;
 present empty text stays present. Grid gaps belong to topology even beside holes.
 
 Cross-axis Start/End uses corresponding edge, Center nearest-even half residual,
-baseline `top+BA-child_baseline`. Key center aligns to label first baseline.
+baseline `top+BA-child_baseline`. Legend key center aligns to the first text
+line's unified visual center (common font ascent/descent), keeping row baselines
+consistent and independent of per-word ink.
 Root title/subtitle/caption use resolved physical alignment across post-inset
 content. For an ordinary single Plot root or embedded Canvas child Plot, centered
 title/subtitle blocks reference the actual scientific plot area's horizontal

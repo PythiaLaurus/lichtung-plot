@@ -395,7 +395,9 @@ Nature, Science and CHI apply the reading-size rules with (pen, scatter
 radius, tick length) of (0.8, 3, 4), (1, 6, 4) and (1, 3, 5) respectively.
 For Publication, independent raw/mandatory-strip roles start at radius 2
 with the same appearance as its primary point;
-supplemental is radius 4/alpha 0.8. Radii in the table's order are
+supplemental is radius 4/alpha 0.8. Ordinary legend point keys use an opaque fill
+instead of those mark fill alphas; explicit Color alpha, fixed alpha and data-alpha
+semantics remain unchanged. Radii in the table's order are
 3,3,4,3,3,3,2,4,4,4,3,2. Body alpha is 1 for bars/boxes/Waterfall, 178/255 for violins,
 209/255 for Histogram; band coefficients are 46/255 and 64/255 and density areas
 56/255, 115/255 and 102/255 in their listed order.
@@ -468,6 +470,7 @@ Let P(p,m) denote exact represented binary64 p divided exactly by integer m.
 | inside_inset | local data rectangle; em, px or short_side | each short_side(0.04) |
 | outside_inset | assigned external guide track; em or px | zero each |
 | title_gap | legend_title em | P(7.8,12) |
+| section_gap | legend_label em | 3/2 |
 | glyph_edge_padding | legend_label em | represented 0.2 |
 | GradientLengths minimum / preferred | legend_label em | 40/11 hard; 160/11 preference |
 | LegendFrameTheme radius | legend_label em | explicit when a frame exists |
@@ -483,7 +486,10 @@ track's size depends on the guide itself. Only inside placement may resolve a
 short-side fraction against the already assigned data rectangle. Manual and
 automatic inside placements share the same region. Exact represented 8.8 plus represented 0.2
 times 11 has placement 11264 and hard 11265 quanta. Do not round its composite via
-binary64 first. Section gap is exact title_gap+entry_gap.row under their own metrics.
+binary64 first. Section gap is the independent section_gap under legend_label
+metrics; title_gap remains the section title-to-body gap. Discrete line handles
+span twice key_width (2em with the built-in ratio); points, fills, swatches,
+continuous thickness and native image/build key boxes use key_width itself.
 Actual key glyph ink can exceed key_width and remains a hard requirement.
 
 Continuous-guide maximum is derived from assigned capacity minus actual title,

@@ -104,7 +104,8 @@ union. A local complete style overrides the actual consuming guide-title role;
 Shared Canvas uses its role for omissions and requires exact equality of authored
 requests before fonts. Line alignment defaults to Start inside the left-positioned
 block. Title gap uses the section's selected size, independently of label/key/frame
-metrics. A gap before a later section uses that incoming title's gap plus row_gap.
+metrics. The independent section_gap separates all sections; title_gap only
+separates a section's title from its body.
 
 Canvas column headers, row headers and row titles retain independent Text requests
 over composition_header. Selected appearance enters census and intrinsics before
@@ -165,6 +166,9 @@ Guide entries retain complete Text, and repeated raw identities require exact
 display/style/layout-presence equality in addition to complete mark-key equality.
 Local legend-label appearance is independent of point annotation/mark paint;
 shared guide-label metric relationships use the maximum actual selected label size.
+Ordinary point legend keys use opaque fill paint by default, independent of the
+mark point fill_alpha, while explicit authored Color alpha, fixed point alpha and
+data-bound alpha sections keep their own semantics.
 
 ## Paint And Geometry
 
@@ -262,8 +266,9 @@ and radius. Automatic marks use MarkTheme supplemental radius/alpha and stable
 accent slots. The complete point-layer-label text role remains unchanged by
 automatic accent/mark alpha; explicit layer Color replaces text RGBA, explicit
 alpha replaces text alpha, and radius affects only point geometry. Keys use the
-final mark style, not label paint. Every layer consumes its append position even
-with an exact paint. An unkeyed primary uses accent slot 0, first layer slot 1;
+final mark style, not label paint, with the same opaque-default point key rule
+unless the layer declares an explicit Color alpha or alpha. Every layer consumes
+its append position even with an exact paint. An unkeyed primary uses accent slot 0, first layer slot 1;
 a categorically mapped primary uses no accent slot, first layer slot 0. Extension
 does not cycle.
 
