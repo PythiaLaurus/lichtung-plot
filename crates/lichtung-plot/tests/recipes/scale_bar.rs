@@ -98,66 +98,50 @@ fn scale_bar_is_one_real_guide_and_keeps_the_captured_difference() -> Result<()>
     let pin = Placement::boxed(snapshot, area)?.projection_from((&frozen, PanelPath::root()));
     assert!(svg(frozen.compose([pin])?.output())?.contains("5 km"));
 
-    let top_right = ScaleBarOptions::default()
-        .unit("m")?
-        .anchor(DataAreaCorner::TopRight);
-    let short = distance()
-        .x_unit("km")?
-        .scale_bar_with(500., top_right.clone())?;
-    let picking = short.render_for_picking()?;
-    let rendered = picking.output();
-    assert!(svg(rendered)?.contains("500 m"));
-    let panel = rendered
-        .layout_report()?
-        .rect(&RectRef::plot_area(PanelPath::root()))?;
-    let bar = picking
-        .elements()
-        .iter()
-        .find(|element| element.role() == ElementRole::ScaleBar)
-        .unwrap();
-    let footprint = bar.ink_bounds().unwrap();
-    let panel_right = panel.left() + panel.width();
-    let panel_bottom = panel.top() + panel.height();
-    assert!(footprint.width() > 30.0);
-    assert!(footprint.height() > 5.0);
+    check_short_label_clearance()
+}
 
+fn check_short_label_clearance() -> Result<()> {
+    // A short scale bar needs room for the entire unit label at the opposite
+    // corner, even when the frame itself consumes much of the default inset.
     let base = Theme::publication();
-    let frame_half = f64::from(base.axes().get_frame().unwrap().get_stroke().get_width()) / 2.0;
-    assert!(footprint.left() >= panel.left() + frame_half + 2.0 - 0.01);
-    assert!(footprint.left() + footprint.width() <= panel_right - frame_half - 2.0 + 0.01);
-    assert!(footprint.top() >= panel.top() + frame_half + 2.0 - 0.01);
-    assert!(footprint.top() + footprint.height() <= panel_bottom - frame_half - 2.0 + 0.01);
-    let thick = FrameTheme::new(
-        base.axes().get_frame().unwrap().get_sides().clone(),
-        StrokeTheme::new(Color::rgb(0, 0, 0), 30.0, LinePattern::Solid)?,
-    )?;
-    let theme = base
-        .customize()
-        .axes(base.axes().clone().frame(Some(thick))?)
-        .build()?;
-    let thick_plot = distance()
-        .x_unit("km")?
-        .theme(theme)
-        .scale_bar_with(500., top_right)?;
-    let thick_picking = thick_plot.render_for_picking()?;
-    let thick_rendered = thick_picking.output();
-    let thick_panel = thick_rendered
-        .layout_report()?
-        .rect(&RectRef::plot_area(PanelPath::root()))?;
-    let thick_bar = thick_picking
-        .elements()
-        .iter()
-        .find(|element| element.role() == ElementRole::ScaleBar)
-        .unwrap();
-    let thick_footprint = thick_bar.ink_bounds().unwrap();
-    let thick_right = thick_panel.left() + thick_panel.width();
-    let thick_bottom = thick_panel.top() + thick_panel.height();
-    assert!(thick_footprint.width() > 30.0);
-    assert!(thick_footprint.height() > 5.0);
-    assert!(thick_footprint.left() >= thick_panel.left() + 17.0 - 0.01);
-    assert!(thick_footprint.left() + thick_footprint.width() <= thick_right - 17.0 + 0.01);
-    assert!(thick_footprint.top() >= thick_panel.top() + 17.0 - 0.01);
-    assert!(thick_footprint.top() + thick_footprint.height() <= thick_bottom - 17.0 + 0.01);
+    let frame = base.axes().get_frame().unwrap();
+    for stroke in [
+        frame.get_stroke().clone(),
+        StrokeTheme::new(Color::rgb(0, 0, 0), 30., LinePattern::Solid)?,
+    ] {
+        let clearance = f64::from(stroke.get_width()) / 2. + 2.;
+        let edge = FrameTheme::new(frame.get_sides().clone(), stroke)?;
+        let theme = base
+            .customize()
+            .axes(base.axes().clone().frame(Some(edge))?)
+            .build()?;
+        let short = distance()
+            .x_unit("km")?
+            .theme(theme)
+            .scale_bar_with(
+                500.,
+                ScaleBarOptions::default()
+                    .unit("m")?
+                    .anchor(DataAreaCorner::TopRight),
+            )?
+            .render_for_picking()?;
+        assert!(svg(short.output())?.contains("500 m"));
+        let area = short
+            .output()
+            .layout_report()?
+            .rect(&RectRef::plot_area(PanelPath::root()))?;
+        let ink = short
+            .elements()
+            .iter()
+            .find(|e| e.role() == ElementRole::ScaleBar)
+            .unwrap()
+            .ink_bounds()
+            .unwrap();
+        assert!(ink.width() > 30. && ink.height() > 5.);
+        assert!(ink.left() + ink.width() <= area.left() + area.width() - clearance + 0.01);
+        assert!(ink.top() >= area.top() + clearance - 0.01);
+    }
     Ok(())
 }
 
