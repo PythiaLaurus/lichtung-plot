@@ -107,6 +107,65 @@ Both ZIPs contain three images. Read `items` in `manifest.json` for their
 order and filenames. The file helper takes `format=`; the ZIP encoder takes
 `image=`. Both default to PNG.
 
+### Keeping a value and its unit together in Arabic labels
+
+In right-to-left text, a minus sign or a degree sign can appear on the
+opposite side of the number. Even `°C` can appear as `C°` when read from
+left to right. This comes from Unicode bidirectional layout, before PDF
+export. To show the whole measurement left to right, enclose the sign,
+number and unit together in LRI (U+2066) and PDI (U+2069). Isolating
+only `°C` leaves the minus sign outside.
+
+Run this Rust example with DejaVu Sans installed. It prints the SHA-256
+and face index of each font actually used. Check them against your font
+file if your result looks different.
+
+```rust
+use lichtung_plot::{
+    coordinates::Transform2D,
+    output::{Format, PdfText},
+    text::{FontFamily, FontStack},
+    Element, Plot, Result, Theme,
+};
+
+fn main() -> Result<()> {
+    let theme = Theme::publication()
+        .customize()
+        .font_stack(FontStack::new([FontFamily::named("DejaVu Sans")?])?)?
+        .build()?;
+    for (file, label) in [
+        ("angle.pdf", "الزاوية \u{2066}−45°\u{2069}"),
+        ("temperature.pdf", "درجة الحرارة \u{2066}−12.5 °C\u{2069}"),
+    ] {
+        let out = Plot::drawing()
+            .size(640, 320)
+            .theme(theme.clone())
+            .add(Element::text(label).at((320., 160.), Transform2D::figure_px())?)?
+            .render()?;
+        for face in out.publication_page()?.fonts() {
+            println!("{file}: {:02x?} #{}", face.file_digest(), face.face_index());
+        }
+        out.save_with(file, Format::pdf().text(PdfText::Embedded))?;
+    }
+    Ok(())
+}
+```
+
+With DejaVu Sans 2.37, the two measurements read `−45°` and `−12.5 °C`
+from left to right. The controls are part of the source. Embedded PDF
+keeps the logical spelling, including the micro sign (U+00B5) in
+`dB re 20 µPa` and `dB re 1 µPa`. Readers can still drop controls,
+reorder words or ligatures, or insert line breaks. For example, PDFium
+126 copies the isolated temperature as `C° −12.5` after the Arabic label.
+MuPDF 1.28.2 finds `−12.5 °C` in this example. Check both the visible
+label and copy/search in the intended reader.
+
+Enter Arabic words in reading order. For example, keep `سلام` even if
+PDFium 126 copies it as `سالم`; MuPDF 1.28.2 reads the original word.
+In `ضغط الصوت −12.5 dB re 20 µPa`, both readers find the complete
+reference, but MuPDF splits the minus sign from the digits. When a
+signed value must be searchable, test the full value as well as its unit.
+
 ### Choose a format for the receiving application
 
 For the web, `a.svgz("spring.svgz", compression_level=6)` compresses SVG with
