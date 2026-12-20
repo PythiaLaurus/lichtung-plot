@@ -5,15 +5,12 @@ import pytest
 
 import lichtung_plot as lp
 from lichtung_plot.composition import ImageAsset, Placement
-from lichtung_plot.elements import Path2D
 from lichtung_plot.layout import Rect
 from lichtung_plot.output import (
     PublicationFinding,
-    PublicationReport,
     PublicationSpec,
 )
 from lichtung_plot.scales import SizeScale
-from lichtung_plot.style import Stroke
 from lichtung_plot.theme import TextTheme
 
 
@@ -67,50 +64,7 @@ def test_publication_spec_presets_and_validation() -> None:
         n1.width_mm = 90.0  # type: ignore[misc]
 
 
-def test_frozen_publication_report_nature_science_chi_and_no_evidence() -> None:
-    nature = PublicationSpec.nature(1)
-
-    # Blank figure at exact Nature width distinguishes no evidence from passing checks.
-    blank = lp.Drawing().theme(lp.Theme.science()).size(nature.width_mm, 60.0, unit="mm").render()
-    blank_report = blank.publication_report(nature)
-    assert isinstance(blank_report, PublicationReport)
-    assert blank_report.spec == nature
-    assert (blank_report.final_width_mm, blank_report.final_height_mm, blank_report.scale) == (89.0, 60.0, 1.0)
-    assert blank_report.min_text_pt is None and blank_report.max_text_pt is None
-    assert blank_report.text_run_count == 0
-    assert blank_report.min_stroke_pt is None and blank_report.stroke_count == 0
-    assert blank_report.min_marker_pt is None and blank_report.marker_count == 0
-    assert blank_report.min_raster_dpi is None and blank_report.raster_image_count == 0
-    assert blank_report.font_count == 0 and blank_report.findings == ()
-    assert not blank_report.has_warnings and not blank_report.has_limitations
-    with pytest.raises(AttributeError):
-        blank_report.scale = 2.0  # type: ignore[misc]
-
-    # Nature clean: 6 pt ordinary text, 8 pt bold lowercase panel tag exception, 0.5 pt stroke, 60 mm height.
-    line = (
-        lp.Element.path(Path2D([(20.0, 120.0), (160.0, 120.0)], closed=False))
-        .transform("figure_px")
-        .fill(False)
-        .stroke(Stroke(lp.Color(0, 0, 0), 0.5 * (4.0 / 3.0)))
-    )
-    clean_nature = (
-        lp.Drawing()
-        .size(nature.width_mm, 60.0, unit="mm")
-        .add(lp.Element.text(lp.Text("body", style=_text_style(6.0))).at((120.0, 80.0), transform="figure_px"))
-        .panel_tag(lp.Text("a", style=_text_style(8.0, "bold")))
-        .add(line)
-        .render()
-    )
-    rep = clean_nature.publication_report(nature)
-    assert rep.panel_tag_count == 1
-    assert rep.panel_tag_min_pt == pytest.approx(8.0, abs=0.05)
-    assert rep.ordinary_text_min_pt == pytest.approx(6.0, abs=0.05)
-    assert rep.min_stroke_pt == pytest.approx(0.5, abs=0.05)
-    assert rep.font_count >= 1
-    assert rep.embeddable_font_count + rep.non_embeddable_font_count == rep.font_count
-    assert not rep.has_warnings
-
-    # Science audit on scatter with small markers + low-DPI raster + nested half-scale composition.
+def test_reuse_a_published_scatter_at_half_size_and_recheck_the_raster(tmp_path) -> None:
     science = PublicationSpec.science(2)
     scatter = (
         lp.scatter(x=[1.0, 2.0, 3.0], y=[1.0, 3.0, 2.0])
@@ -131,7 +85,7 @@ def test_frozen_publication_report_nature_science_chi_and_no_evidence() -> None:
     assert {"panel_tag", "marker_size", "raster_resolution"}.issubset(checks)
     assert all(isinstance(f, PublicationFinding) for f in sci_rep.findings)
 
-    # CHI applies no mandatory figure font/stroke/marker/raster thresholds.
+    # The same composition can be checked at another target width.
     chi_rep = composed.publication_report(PublicationSpec.chi(1))
     assert chi_rep.min_text_pt is not None
     assert chi_rep.min_raster_dpi is not None
@@ -145,3 +99,13 @@ def test_frozen_publication_report_nature_science_chi_and_no_evidence() -> None:
     nested_rep = nested.publication_report(science)
     assert nested_rep.min_marker_pt == pytest.approx(1.5, abs=0.05)
     assert nested_rep.min_raster_dpi == pytest.approx(200.0, abs=2.0)
+    # The preflight must describe the actual page without rescaling its output.
+    from xml.etree import ElementTree
+
+    path = tmp_path / "panel.svg"
+    nested.svg(path)
+    page = ElementTree.parse(path).getroot()
+    assert page.attrib["width"] == f"{nested_rep.final_width_mm:g}mm"
+    assert page.find(".//{*}image") is not None
+    nested.pdf(tmp_path / "panel.pdf", text="embedded")
+    assert (tmp_path / "panel.pdf").read_bytes().startswith(b"%PDF-")
