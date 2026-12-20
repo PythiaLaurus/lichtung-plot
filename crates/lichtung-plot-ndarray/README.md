@@ -113,13 +113,30 @@ enable the adapter's `uom` feature and use the same version in your application:
 ```toml
 [dependencies]
 lichtung-plot-ndarray = { version = "0.7.0", features = ["uom"] }
-uom = { version = "=0.38.0", default-features = false, features = ["si", "f64", "std"] }
+uom = { version = "=0.38.0", default-features = false, features = ["si", "f32", "f64", "std"] }
 ```
 
 Call `binding::uom_values("distance", &lengths)?` to snapshot the data.
 It accepts homogeneous iterators, including strided ndarray views and nullable
-entries, from the supported `uom::si::f64` types in uom 0.38.0. The result is
-owned `NumericValues`, usable in either Rust adapter. Lengths retain their
+entries, for all 117 quantities in `uom::si::f32` and `uom::si::f64` in 0.38.0.
+The result is owned `NumericValues`, usable in either Rust adapter. Lengths retain their
 stored metres even when originally constructed with millimetres. Temperature
-points and intervals use separate source units. See the function documentation
-for the supported quantities.
+points and intervals use separate source units. Finite `f32` magnitudes widen
+exactly to `f64`, including subnormals. This preserves the stored value; any
+rounding during construction has already occurred.
+
+For example, `uom` stores information in bytes. A 12-bit payload occupies
+1.5 bytes in the snapshot. Convert the column to display bits:
+
+```rust
+use lichtung_plot_ndarray::{binding::uom_values, Result};
+use uom::si::{f32::Information, information::bit};
+
+fn main() -> Result<()> {
+    let sizes = [Information::new::<bit>(12.), Information::new::<bit>(24.)];
+    let bytes = uom_values("payload", &sizes)?;
+    assert_eq!(bytes.get(0), Some(Some(1.5)));
+    assert_eq!(bytes.converted("bit")?.get(0), Some(Some(12.)));
+    Ok(())
+}
+```

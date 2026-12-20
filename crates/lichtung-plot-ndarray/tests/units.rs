@@ -187,6 +187,21 @@ fn typed_si_snapshot_preserves_storage_bits_masks_and_temperature_kind(
     assert_eq!(points.get_unit().unwrap().expression(), "K");
     assert_eq!(intervals.get_unit().unwrap().expression(), "ΔK");
     assert!(intervals.converted("°C").is_err());
+    use uom::si::{electric_potential::volt, f32::ElectricPotential};
+    let samples = [0.1_f32, -0., f32::from_bits(1), f32::MAX];
+    let volts = samples.map(ElectricPotential::new::<volt>);
+    let column = uom_values("voltage", &volts)?;
+    for (i, value) in volts.iter().enumerate() {
+        assert_eq!(
+            column.get(i).unwrap().unwrap().to_bits(),
+            f64::from(value.value).to_bits()
+        );
+    }
+    assert_eq!(
+        column.converted("mV")?.get(0),
+        Some(Some(f64::from(0.1_f32) * 1000.))
+    );
+
     Ok(())
 }
 
@@ -273,6 +288,36 @@ fn typed_si_storage_units_match_the_native_catalog() -> Result<(), Box<dyn std::
         Energy, si::energy::joule, "J";
         Power, si::power::watt, "W";
     }
+    let bytes = uom_values(
+        "size",
+        [si::f32::Information::new::<si::information::bit>(12.)],
+    )?;
+    assert_eq!(bytes.get(0), Some(Some(1.5)));
+    assert_eq!(bytes.converted("bit")?.get(0), Some(Some(12.)));
+    let torque = uom_values(
+        "moment",
+        [si::f64::Torque::new::<si::torque::newton_meter>(2.)],
+    )?;
+    assert_eq!(
+        torque.get_unit().unwrap().kind(),
+        lichtung_plot_ndarray::units::QuantityKind::Torque
+    );
+    assert!(torque.converted("J").is_err());
+    let activity = uom_values(
+        "decay",
+        [si::f32::Radioactivity::new::<si::radioactivity::becquerel>(
+            1.,
+        )],
+    )?;
+    assert!(activity.converted("Hz").is_err());
+    let particles = uom_values(
+        "particles",
+        [si::f32::LinearNumberDensity::new::<
+            si::linear_number_density::per_meter,
+        >(3.)],
+    )?;
+    assert_eq!(particles.converted("count/km")?.get(0), Some(Some(3000.)));
+    assert!(particles.converted("1/m").is_err());
     Ok(())
 }
 
