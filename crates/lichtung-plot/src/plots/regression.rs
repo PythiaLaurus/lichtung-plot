@@ -43,6 +43,7 @@ pub(crate) struct PreparedRegression {
 #[derive(Debug)]
 struct FitCapture {
     fit: OlsFit,
+    coefficients: (f64, f64),
     predicted: Vec<f64>,
     units: measurements::FitUnits,
 }
@@ -257,7 +258,7 @@ impl PreparedRegression {
 
         let capture = data.source_resources().captures_results();
         let units = measurements::FitUnits::new(chart)?;
-        let fit = OlsFit::with_observations(&x, &y, capture)?;
+        let (fit, coefficients) = units.fit(&x, &y, capture)?;
         let mut predicted = Vec::new();
 
         let (x_min, x_max) = crate::data::min_max(x.iter().copied(), "regression")?;
@@ -315,6 +316,7 @@ impl PreparedRegression {
                 band_values,
                 capture: capture.then_some(FitCapture {
                     fit,
+                    coefficients,
                     predicted,
                     units,
                 }),

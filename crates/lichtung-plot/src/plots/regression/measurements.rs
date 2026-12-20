@@ -4,6 +4,7 @@
 
 use crate::{
     builder::PlotDescription,
+    stats::regression::OlsFit,
     units::{Converter, Unit},
     NumericValues, Result,
 };
@@ -103,12 +104,27 @@ impl FitUnits {
             .transpose()
     }
 
-    pub(super) fn coefficients(&self, intercept: f64, slope: f64) -> Result<(f64, f64)> {
-        Converter::affine_model(
+    pub(super) fn fit(&self, x: &[f64], y: &[f64], capture: bool) -> Result<(OlsFit, (f64, f64))> {
+        let mut fit = OlsFit::new(x, y)?;
+        // Validate the requested coefficients before allocating any row
+        // diagnostics, especially if the source line needs exact evaluation.
+        let coefficients = self.coefficients(&fit)?;
+        if capture {
+            fit.capture_observations(x, y)?;
+        }
+        Ok((fit, coefficients))
+    }
+
+    fn coefficients(&self, fit: &OlsFit) -> Result<(f64, f64)> {
+        if self.predictor.is_none() && self.response.is_none() {
+            return fit.source_coefficients();
+        }
+        let (intercept, slope) = fit.exact_coefficients();
+        Converter::affine_model_exact(
             self.predictor.as_ref(),
             self.response.as_ref(),
-            intercept,
-            slope,
+            &intercept,
+            &slope,
         )
     }
 
@@ -116,11 +132,13 @@ impl FitUnits {
         self.y.as_ref().map(|u| u.difference()?.pow(2)).transpose()
     }
 
-    pub(super) fn rss(&self, value: Option<f64>) -> Result<Option<f64>> {
-        if let (Some(map), Some(value)) = (&self.response, value) {
-            return map.squared_difference(value).map(Some);
+    pub(super) fn rss(&self, fit: &OlsFit) -> Result<Option<f64>> {
+        match &self.response {
+            Some(map) => map
+                .squared_difference(&fit.exact_residual_sum_squares())
+                .map(Some),
+            None => Ok(fit.residual_sum_squares()),
         }
-        Ok(value)
     }
 }
 
@@ -128,5 +146,85 @@ fn field(values: NumericValues, unit: Option<&Unit>) -> NumericValues {
     match unit {
         Some(unit) => values.with_default_unit(unit),
         None => values,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{stats::RegressionBand, NumericValues, Plot, Result};
+
+    #[test]
+    fn squared_residuals_round_once_in_the_display_unit() -> Result<()> {
+        // By symmetry both coefficients vanish. The exact RSS is four
+        // times the square of the input binary64 value times the scale².
+        let rss = |a: f64, from: &str, to: &str| -> Result<Option<f64>> {
+            let result = Plot::regression(
+                NumericValues::new("x", [-1., 0., 1., 2.]),
+                NumericValues::new("y", [a, -a, -a, a]).unit(from)?,
+            )
+            .y_target_unit(to)?
+            .stat_result()?;
+            Ok(result.groups()[0].diagnostics().residual_sum_squares())
+        };
+        assert_eq!(rss(1e-200, "m^4", "fm^4")?, Some(4e-280));
+        assert_eq!(rss(1e200, "fm^4", "m^4")?, Some(4e280));
+        // Rounding the original RSS first gives 676.0000000000001.
+        assert_eq!(rss(0.13, "m", "cm")?, Some(676.));
+        assert!(rss(1e-200, "m^2", "fm^2").is_err());
+        assert!(rss(1e200, "fm^2", "m^2").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn affine_coefficients_use_the_unrounded_line() -> Result<()> {
+        // y = 16 + 9/10 x in Celsius gives y = x'/2 in Fahrenheit.
+        let result = Plot::regression(
+            NumericValues::new("x", [0., 10., 20.]).unit("°C")?,
+            NumericValues::new("y", [16., 25., 34.]),
+        )
+        .x_target_unit("°F")?
+        .stat_result()?;
+        let values = result.groups()[0]
+            .parameters()
+            .get_coefficients()
+            .unwrap()
+            .values();
+        assert_eq!(values.get(0), Some(Some(0.)));
+        assert_eq!(values.get(1), Some(Some(0.5)));
+
+        for (x, y, from, to, expected, rss) in [
+            ([0., 3., 6.], [0., 1., 2.], "m", "cm", 100. / 3., 0.),
+            // A source slope outside binary64 also disables the row fast
+            // path. The non-collinear case must retain its residuals.
+            (
+                [0., 5e-161, 1e-160],
+                [1e150, 1e150, -1e150],
+                "fm",
+                "m",
+                -2e295,
+                6.666_666_666_666_666e269,
+            ),
+            (
+                [0., 5e199, 1e200],
+                [0., 5e-131, 1e-130],
+                "m",
+                "fm",
+                1e-315,
+                0.,
+            ),
+        ] {
+            let result = Plot::regression(
+                NumericValues::new("x", x),
+                NumericValues::new("y", y).unit(from)?,
+            )
+            .band(RegressionBand::Hidden)
+            .y_target_unit(to)?
+            .stat_result()?;
+            let group = &result.groups()[0];
+            let values = group.parameters().get_coefficients().unwrap().values();
+            assert_eq!(values.get(1), Some(Some(expected)));
+            assert_eq!(group.diagnostics().residual_sum_squares(), Some(rss));
+        }
+        Ok(())
     }
 }

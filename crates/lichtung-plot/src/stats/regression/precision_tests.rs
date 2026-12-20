@@ -5,16 +5,23 @@
 
 use super::{ols, ols_with_operation, OlsFit};
 
+fn captured(x: &[f64], y: &[f64]) -> crate::Result<OlsFit> {
+    let mut fit = OlsFit::new(x, y)?;
+    fit.capture_observations(x, y)?;
+    Ok(fit)
+}
+
 #[test]
 fn adjacent_responses_keep_their_centered_variation_and_residuals() {
     let x = [1., 2., 3., 4.];
     let high = 1_f64.next_up();
     let y = [1., high, high, high];
-    let fit = OlsFit::with_observations(&x, &y, true).unwrap();
+    let fit = captured(&x, &y).unwrap();
     // In ulps above 1 the responses are [0, 1, 1, 1], with mean 3/4,
     // Sxx = 5, Sxy = 3/2, Syy = 3/4 and RSS = 3/10.
     let ulp = f64::EPSILON;
-    assert_eq!(fit.coefficients(), (1., 0.3 * ulp, Some(0.6)));
+    assert_eq!(fit.source_coefficients().unwrap(), (1., 0.3 * ulp));
+    assert_eq!(fit.r_squared, Some(0.6));
     assert_eq!(fit.residual_sum_squares(), Some(0.3 * ulp * ulp));
     let rows = fit.observations().unwrap();
     for (i, residual) in [-0.3, 0.4, 0.1, -0.2].into_iter().enumerate() {
@@ -35,7 +42,7 @@ fn exact_line_preserves_adjacent_inputs_in_both_directions() {
     assert_eq!(ols(&x, &y).unwrap(), (1., f64::EPSILON, Some(1.)));
     assert_eq!(ols(&y, &x).unwrap(), (-inverse, inverse, Some(1.)));
     assert_eq!(ols(&y, &y).unwrap(), (0., 1., Some(1.)));
-    let fit = OlsFit::with_observations(&y, &x, true).unwrap();
+    let fit = captured(&y, &x).unwrap();
     for row in fit.observations().unwrap() {
         assert_eq!(row.leverage, 0.5);
         assert_eq!(row.residual, 0.);
@@ -45,7 +52,7 @@ fn exact_line_preserves_adjacent_inputs_in_both_directions() {
 #[test]
 fn prediction_uses_the_line_before_coefficient_rounding() {
     let x = [1e16, 1e16 + 2., 1e16 + 4., 1e16 + 6.];
-    let fit = OlsFit::with_observations(&x, &[1., 2., 3., 5.], true).unwrap();
+    let fit = captured(&x, &[1., 2., 3., 5.]).unwrap();
     // At x = 10^16 the fitted value is 4/5. Rounding the intercept
     // and slope separately before evaluating the line loses this offset.
     assert_eq!(fit.predict(x[0]).unwrap(), 0.8);
@@ -67,8 +74,9 @@ fn prediction_uses_the_line_before_coefficient_rounding() {
 fn extreme_scales_only_reject_unrepresentable_final_coefficients() {
     let y = [1e308, 1e308, -1e308, -1e308];
     let x = [0., 0., 1e308, 1e308];
-    let fit = OlsFit::with_observations(&x, &y, true).unwrap();
-    assert_eq!(fit.coefficients(), (1e308, -2., Some(1.)));
+    let fit = captured(&x, &y).unwrap();
+    assert_eq!(fit.source_coefficients().unwrap(), (1e308, -2.));
+    assert_eq!(fit.r_squared, Some(1.));
     assert_eq!(fit.residual_sum_squares(), Some(0.));
     assert_eq!(fit.predict(5e307).unwrap(), 0.);
     assert_eq!(fit.predict(1e308).unwrap(), -1e308);
@@ -92,7 +100,8 @@ fn band_width_survives_unrepresentable_squared_residuals() {
     for scale in [1e-200, 1e200] {
         let y = [scale, -scale, -scale, scale];
         let fit = OlsFit::new(&x, &y).unwrap();
-        assert_eq!(fit.coefficients(), (0., 0., Some(0.)));
+        assert_eq!(fit.source_coefficients().unwrap(), (0., 0.));
+        assert_eq!(fit.r_squared, Some(0.));
         assert_eq!(fit.residual_sum_squares(), None);
         let band = fit.pointwise_mean_response_95(0.5).unwrap();
         let width = crate::stats::student_t_critical_975(2).unwrap() / 2_f64.sqrt();
@@ -124,8 +133,9 @@ fn long_accumulation_remains_interruptible() {
 fn repeated_metre_positions_have_a_flat_band_only_for_an_exact_line() -> crate::Result<()> {
     let x = [0.003, 0.002, 0.001, 0.003];
     let y = [7., 5., 3., 7.];
-    let fit = OlsFit::with_observations(&x, &y, true)?;
-    assert_eq!(fit.coefficients(), (1., 2000., Some(1.)));
+    let fit = captured(&x, &y)?;
+    assert_eq!(fit.source_coefficients()?, (1., 2000.));
+    assert_eq!(fit.r_squared, Some(1.));
     assert_eq!(fit.residual_sum_squares(), Some(0.));
     for (row, value) in fit.observations().unwrap().iter().zip(y) {
         assert_eq!((row.fitted, row.residual), (value, 0.));
@@ -151,8 +161,8 @@ fn repeated_metre_positions_have_a_flat_band_only_for_an_exact_line() -> crate::
     let mut perturbed = y;
     perturbed[3] = 7_f64.next_up();
     let step = perturbed[3] - y[3];
-    let near = OlsFit::with_observations(&x, &perturbed, true)?;
-    assert_eq!(near.coefficients().2, Some(1.));
+    let near = captured(&x, &perturbed)?;
+    assert_eq!(near.r_squared, Some(1.));
     assert_eq!(near.observations().unwrap()[3].residual, 6. / 11. * step);
     assert_eq!(near.residual_sum_squares(), Some(6. / 11. * step * step));
     let band = near.pointwise_mean_response_95(x[3])?;
