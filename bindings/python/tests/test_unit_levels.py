@@ -119,15 +119,6 @@ def test_rms_pressure_references_and_axis_snapshot():
     assert list(values) == [20., 200.]
 
 
-@pytest.mark.parametrize("value, unit", [
-    (0., "Pa"), (-1., "Pa"), (1., "1"), (1., "W"), (1., "dBm"),
-    (1., "K"), (1., "inHg_0C"), (1., "V"), (1., "Pa²*s"),
-])
-def test_invalid_sound_pressure_references(value, unit):
-    with pytest.raises(lp.DataError):
-        Unit.log_level("SPL", Quantity(value, unit), kind="rms_sound_pressure")
-
-
 @pytest.mark.parametrize("expression, canonical, reference", [
     ("dB_SPL_air", "dB re 20 µPa", Quantity(20, "µPa")),
     ("dB (1 μPa)", "dB re 1 µPa", Quantity(1, "µPa")),

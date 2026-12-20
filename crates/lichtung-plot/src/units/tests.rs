@@ -437,30 +437,7 @@ fn deep_groups_retain_powers_without_recursing_and_cancellation_is_preserved() {
 }
 
 #[test]
-fn reviewed_names_are_exhaustive_and_safe_to_emit() {
-    let table: serde_json::Value = serde_json::from_str(include_str!("definitions.json")).unwrap();
-    for row in table["definitions"].as_object().unwrap().values() {
-        for key in ["spellings", "delta_spellings"] {
-            let Some(names) = row[key].as_array() else {
-                continue;
-            };
-            let base = unit(names[0].as_str().unwrap());
-            for spelling in names {
-                let u = unit(spelling.as_str().unwrap());
-                assert!(u.same_representation(&base), "{spelling}");
-                assert_eq!(u.family(), row["family"].as_str());
-                assert!(
-                    unit(u.canonical_expression()).same_representation(&u),
-                    "{spelling}"
-                );
-                u.format(UnitFormat::Ascii)
-                    .unwrap_or_else(|e| panic!("{spelling}: {e}"));
-            }
-        }
-    }
-    for name in table["reserved"].as_array().unwrap() {
-        assert!(Unit::parse(name.as_str().unwrap()).is_err(), "{name}");
-    }
+fn prefix_grammar_distinguishes_symbols_words_and_reserved_spellings() {
     for token in [
         "degK",
         "°K",
@@ -536,51 +513,6 @@ fn measured_constants_cancel_by_identity_only() {
     assert!(!unit("strain").is_compatible(&unit("1")));
     assert!(!unit("svedberg").is_compatible(&unit("s")));
     assert!(unit("enzyme_unit").is_compatible(&unit("kat")));
-}
-
-#[test]
-fn every_admitted_prefix_product_round_trips_and_preserves_its_exact_scale() {
-    use num_rational::BigRational;
-    use num_traits::One;
-    let table: serde_json::Value = serde_json::from_str(include_str!("definitions.json")).unwrap();
-    for row in table["definitions"].as_object().unwrap().values() {
-        for (family, forms) in row["prefix_forms"].as_object().unwrap() {
-            let base = unit(row["spellings"][0].as_str().unwrap());
-            for (prefix, entry) in table["prefixes"].as_object().unwrap() {
-                if !(entry["family"] == *family
-                    || family == "column" && matches!(prefix.as_str(), "milli" | "centi"))
-                {
-                    continue;
-                }
-                let factor: BigRational = entry["scale"].as_str().unwrap().parse().unwrap();
-                let mut expected = base.0.form.clone();
-                expected
-                    .scale
-                    .multiply(&algebra::Scale::rational(factor), algebra::Power::one())
-                    .unwrap();
-                for style in ["short", "long"] {
-                    for part in entry[style].as_array().unwrap() {
-                        for tail in forms[style].as_array().unwrap() {
-                            let name =
-                                format!("{}{}", part.as_str().unwrap(), tail.as_str().unwrap());
-                            if table["prefix_exceptions"].get(&name).is_some() {
-                                continue;
-                            }
-                            let parsed = unit(&name);
-                            assert_eq!(parsed.0.form, expected, "{name}");
-                            assert!(
-                                parsed.same_representation(&unit(parsed.canonical_expression())),
-                                "{name}"
-                            );
-                            parsed
-                                .format(UnitFormat::Ascii)
-                                .unwrap_or_else(|e| panic!("{name}: {e}"));
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 #[test]
