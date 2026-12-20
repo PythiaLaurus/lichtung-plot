@@ -797,7 +797,7 @@ impl AuthoredElementsSnapshot {
                 );
             }
             let selected = captured.select_axes(axes.x.as_ref(), axes.y.as_ref())?;
-            let measured = measurements::authored(&layer, captured, &selected, [true; 2])?;
+            let measured = measurements::authored(&layer, captured, &selected, None)?;
             return prepare_standalone_authored_projected_layer(
                 &measured,
                 captured,
@@ -812,6 +812,16 @@ impl AuthoredElementsSnapshot {
         // Standalone local top-down CSS geometry (bare Path2D/Element/Group/viewport).
         if layer.transform.is_none() {
             layer.to_mut().transform = Some(Transform2D::local());
+        }
+        // Local viewports have CSS coordinates, with no physical data axes.
+        if layer.has_measurements() {
+            crate::elements::measurements::Plan {
+                relations: [None; 2],
+                training: None,
+                sources: [None; 2],
+                targets: [None; 2],
+            }
+            .apply(layer.to_mut())?;
         }
         let (frame_w, frame_h) = explicit_viewport.map_or((1024.0, 1024.0), |vp| {
             (vp.width().max(1.0), vp.height().max(1.0))
@@ -1021,7 +1031,7 @@ pub(crate) fn element_uses_data_space(el: &Element, inherited: Option<&Transform
             return true;
         }
         transform.map_or_else(
-            || has_inline_coordinates(el),
+            || has_inline_coordinates(el) || el.has_physical_coordinates(),
             |t| t.uses_data_x() || t.uses_data_y(),
         ) || el
             .at

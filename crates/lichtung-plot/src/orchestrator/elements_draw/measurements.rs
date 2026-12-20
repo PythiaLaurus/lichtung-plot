@@ -1,17 +1,14 @@
 //! Re-express only the new declaration. A frozen supplier contributes axis
 //! metadata and geometry and owns no observations accessible to the layer.
-use super::{effective_transform_axis, layer_base_transform, walk_authored_projected_elements};
 use crate::{
     builder::PlotDescription,
-    data::AxisValues,
     elements::{
-        drawn::CapturedPanelProjection,
-        projection::{FrozenMeasurement, SelectedPanelAxes},
-        AuthoredLayer,
+        drawn::CapturedPanelProjection, measurements::Plan, projection::SelectedPanelAxes,
+        AuthoredLayer, ElementKind,
     },
     layout::AuthoredAxisSpec,
-    units::UnitTarget,
-    Error, NumericValues, Result,
+    units::{Unit, UnitTarget},
+    Error, Result,
 };
 use std::borrow::Cow;
 
@@ -39,6 +36,11 @@ pub(super) fn primary(
         } else if source.is_some() {
             spec.units_mut().source = source;
         }
+        // The statistical coordinate belongs to the samples, even if the
+        // donor's display policy is replaced by a frozen panel.
+        if let Some(unit) = original.units.as_ref().and_then(|u| u.analysis.as_ref()) {
+            spec.units_mut().analysis = Some(unit.clone());
+        }
         plot.payload_mut().axes[side] = spec;
     }
     if let Some(copy) = plot
@@ -63,110 +65,48 @@ pub(super) fn primary(
     Ok(())
 }
 
-fn convert(values: &mut NumericValues, measurement: Option<&FrozenMeasurement>) -> Result<()> {
-    match measurement {
-        None if values.get_unit().is_some() || values.variable_units().is_some() => {
-            Err(Error::Data("the frozen axis has no physical unit".into()))
-        }
-        None => Ok(()),
-        Some(m) => {
-            *values = match values.get_unit().or(m.default.as_ref()) {
-                Some(source) => values.convert_in(source, &m.effective, m.equivalency)?,
-                None => match m.equivalency {
-                    Some(relation) => values.converted_with(&m.effective, relation)?,
-                    None => values.converted(&m.effective)?,
-                },
-            };
-            Ok(())
-        }
-    }
-}
-
+/// Geometry uses the effective coordinate of the selected axis; bare
+/// observations require a source declaration. A locally trained side has
+/// no relationship to the same side of the supplier.
 pub(super) fn authored<'a>(
     layer: &'a AuthoredLayer,
     captured: &CapturedPanelProjection,
     selected: &SelectedPanelAxes<'_>,
-    borrowed: [bool; 2],
+    local: Option<(usize, Option<&Unit>)>,
 ) -> Result<Cow<'a, AuthoredLayer>> {
-    let mut result = Cow::Borrowed(layer);
-    if !layer.visible {
-        return Ok(result);
+    if !layer.visible || (captured.metadata.measurements.is_empty() && !layer.has_measurements()) {
+        return Ok(Cow::Borrowed(layer));
     }
-    let transform = layer_base_transform(layer, true);
-    for (side, role) in ["projection_from x", "projection_from y"]
-        .into_iter()
-        .enumerate()
-    {
-        if !borrowed[side] {
-            continue;
-        }
-        let default = &selected.axes[side].axis;
-        let coordinates = if side == 0 {
-            [&layer.x, &layer.x0, &layer.x1]
-        } else {
-            [&layer.y, &layer.y0, &layer.y1]
-        };
-        let mut values = coordinates
-            .into_iter()
-            .flatten()
-            .filter_map(AxisValues::as_numeric)
-            .chain(
-                [&layer.lower, &layer.upper]
-                    .into_iter()
-                    .flatten()
-                    .filter(|_| side == 1),
-            );
-        let Some(first) = values.next() else { continue };
-        let typed = std::iter::once(first)
-            .chain(values)
-            .any(|v| v.get_unit().is_some() || v.variable_units().is_some());
-        if !typed && captured.metadata.measurements.is_empty() {
-            continue;
-        }
-
-        let mut owner = effective_transform_axis(&transform, side, default);
-        walk_authored_projected_elements(&layer.elements, &transform, |_, tf, _| {
-            if let Some(axis) = effective_transform_axis(tf, side, default) {
-                let previous = *owner.get_or_insert(axis);
-                if previous != axis
-                    && (typed
-                        || captured.metadata.measurement(axis).is_some()
-                        || captured.metadata.measurement(previous).is_some())
-                {
-                    return Err(Error::Data(
-                        format!(
-                            "{role}: a measured column cannot serve different axes in one layer"
-                        )
-                        .into(),
-                    ));
-                }
-            }
-            Ok(())
-        })?;
-        let Some(axis) = owner else { continue };
-        let measurement = captured.metadata.measurement(axis);
-        if measurement.is_none() && !typed {
-            continue;
-        }
-        let output = result.to_mut();
-        let adjust = |v: &mut NumericValues| {
-            convert(v, measurement).map_err(|e| e.at_panel(role, &captured.panel))
-        };
-        let columns = if side == 0 {
-            [&mut output.x, &mut output.x0, &mut output.x1]
-        } else {
-            [&mut output.y, &mut output.y0, &mut output.y1]
-        };
-        for column in columns.into_iter().flatten() {
-            if let AxisValues::Numeric(v) = column {
-                adjust(v)?;
-            }
-        }
-        if side == 1 {
-            for v in [&mut output.lower, &mut output.upper].into_iter().flatten() {
-                adjust(v)?;
-            }
-        }
+    let axes = selected
+        .axes
+        .each_ref()
+        .map(|a| captured.metadata.measurement(&a.axis));
+    let mut plan = Plan {
+        relations: axes.map(|m| m.and_then(|m| m.equivalency)),
+        training: None,
+        sources: axes.map(|m| m.and_then(|m| m.default.as_ref())),
+        targets: axes.map(|m| m.map(|m| &m.effective)),
+    };
+    if let Some((side, unit)) = local {
+        plan.targets[side] = unit;
+        plan.relations[side] = None;
+        plan.sources[side] = None;
     }
-    Ok(result)
+    let mut copy = layer.try_snapshot()?;
+    // A donor's captured relations authorize changes on its own panel.
+    // They cannot enable an equivalency on an unrelated destination.
+    copy.coordinate_refs.relations = [None; 2];
+    crate::elements::ops::visit_authored_mut(&mut copy.elements, |element| {
+        if let Some(r) = &mut element.references {
+            r.geometry.relations = [None; 2];
+        }
+        if let ElementKind::Guide { guide } = &mut element.kind {
+            guide.references.relations = [None; 2];
+        }
+        Ok(())
+    })?;
+    copy.capture_coordinates(plan.targets, [None; 2]);
+    plan.apply(&mut copy)
+        .map_err(|e| e.at_panel("projection_from", &captured.panel))?;
+    Ok(Cow::Owned(copy))
 }

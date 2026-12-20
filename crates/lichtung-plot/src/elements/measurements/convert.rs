@@ -327,6 +327,12 @@ impl Plan<'_> {
                 .or_else(|| v.variable_units().map(|_| target))
                 .ok_or_else(|| Error::Data(format!("{} has no source unit", v.name()).into()))?;
             *v = v.convert_in(source, target, self.relations[i])?;
+        } else if self.training.is_none()
+            && (v.get_unit().is_some() || v.variable_units().is_some())
+        {
+            return Err(Error::Data(
+                format!("{} has no receiving measurement axis", v.name()).into(),
+            ));
         }
         Ok(())
     }

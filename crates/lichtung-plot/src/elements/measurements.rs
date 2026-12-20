@@ -60,6 +60,10 @@ impl References {
 }
 
 impl Element {
+    pub(crate) fn has_physical_coordinates(&self) -> bool {
+        self.references.is_some() || typed_units(&self.kind)
+    }
+
     pub(super) fn with_units(mut self, start: Pair, end: Pair) -> Self {
         let geometry = Coordinates {
             start,
@@ -327,8 +331,7 @@ impl AuthoredLayer {
             .flatten()
             .any(unit)
             || super::ops::authored_declarations(&self.elements).any(|el| {
-                el.references.is_some()
-                    || typed_units(&el.kind)
+                el.has_physical_coordinates()
                     || match &el.kind {
                         Kind::Guide { guide } => guide.references != Coordinates::default(),
                         Kind::Markers { x, y, .. } => [x, y]

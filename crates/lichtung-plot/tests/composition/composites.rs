@@ -2866,6 +2866,14 @@ fn projected_spectral_coordinates_use_only_the_frozen_axis_equivalency() -> lich
         );
     }
     let color = ColorChannel::fixed(Color::rgb(231, 17, 99));
+    let inline = Layer::new([Element::point_at(Quantity::new(0.5, "µm")?, 5.)?.point_radius(5.)?])
+        .point_color(color.clone())?;
+    let placed = Placement::boxed(inline.clone(), area)?.projection_from(panel.clone());
+    assert!(color_near(
+        &frozen.compose([placed])?.pixels()?,
+        expected,
+        ink
+    ));
     let donor = Plot::scatter(
         NumericValues::new("wavelength", [0.5]),
         NumericValues::new("y", [5.]),
@@ -2907,5 +2915,7 @@ fn projected_spectral_coordinates_use_only_the_frozen_axis_equivalency() -> lich
     .render()?;
     let pin = PlacePoint::project((Quantity::new(500., "nm")?, 5.))?;
     assert!(unqualified.compose([Placement::at(&dot, pin)?]).is_err());
+    let placed = Placement::boxed(inline, area)?.projection_from(panel);
+    assert!(unqualified.compose([placed]).is_err());
     Ok(())
 }
