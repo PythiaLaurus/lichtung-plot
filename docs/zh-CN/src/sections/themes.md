@@ -205,12 +205,18 @@ Scatter 上绘制离散色块，在各分箱边界标出数值，并可添加 `u
 自动确定尺寸时，热力图按各列自己的标签宽度留出空间。若需固定在较窄的版面，
 可以减少显示的标签或旋转标签，确保各列仍能区分。
 
-多分量 `ComponentColorScale`（`table` 消费 `[ny, nx, 3|4]` 查表，支持 `cells` 或
-无中间 RGB8 量化的单遍工作空间 `bilinear` 采样及方形／圆形径向钳制；`combine`
-按 `srgb_add`／`srgb_sub` 与精确浮点 alpha 乘积组合）驱动
-`ColorChannel::components`（在可移植配方中以内联表
-`values = { c0 = ..., c1 = ... }` 绑定列引用）和 `PixelData::components`，
-按联合有效元组自动定域，并渲染二维色键或多分尺指南。
+若要用一种颜色同时表达多个测量值，可把 `ComponentColorScale` 用于图形标记
+（`ColorChannel::components`）或网格（`PixelData::components`）。自动计算范围时，
+只纳入各分量都有效的观测。
+
+- 两个测量值可以用 `table` 查表，颜色数组形状为 `[ny, nx, 3]` 或 `[ny, nx, 4]`。
+  选 `cells` 使用离散颜色，选 `bilinear` 在指定颜色空间内做双线性插值。
+  色键可用方形或圆形。
+- 若各分量有自己的色标，用 `combine` 的 `srgb_add` 或 `srgb_sub` 混色，
+  各分量的不透明度相乘。两个分量共用二维色键，三个及以上分量各用一条色带。
+  分箱色标保留实际箱宽，窄区间也会显示。减少刻度标签不会改变分箱边界。
+
+在配方中按分量顺序列出各列，例如 `values = { c0 = ..., c1 = ... }`。
 
 精确元素样式只覆盖自己拥有的字段。PointLayer 的颜色、半径与 alpha 相互独立；
 单独设置的 alpha 在任一 setter 顺序下都替换完整颜色的 alpha 系数。补充图层、轮廓
@@ -295,7 +301,8 @@ Log10 还要求两端都为正数，且取对数后仍能区分。即使全部�
 `plot.guide_text_layout("title", TextLayout(alignment="start"))`，Rust 可用
 `plot.guide_text_layout(GuideTextRole::Title, TextLayout::default().alignment(TextAlignment::Start))`。
 分类色键的标题和多分量色键中各分量的标题也遵循这项设置。标题比条目更宽时，
-下方条目按指定方式与标题对齐。Python 的 `color_label(None)` 显式省略颜色标题及其行；未设置标题时从有意义的源名称和单位推导，传入字符串或 `Text` 则会替换所有颜色色键的标题。
+下方条目按指定方式与标题对齐。颜色图例默认显示字段名和单位。在 Python 中，
+`color_label(None)` 移除标题并释放该行。传入字符串或 `Text` 可重新指定标题。
 
 `LegendSpacing.section_gap` 默认为条目字号的 1.5 倍，
 也适用于同列的大小和颜色图例。`title_gap` 控制标题与本区条目之间的距离。

@@ -87,10 +87,10 @@ tuples need no data provider.
 Use explicit axis titles for pandas variables. `Labels(aliases=...)` expects
 an ordered sequence of pairs addressing raw identities, independent of pandas
 lookup labels. `labels.copy_with(aliases=None)` clears the aliases.
-`point_color(categories=..., name=...)` uses `name` (default `"Color"`) for
-unnamed lists, tuples or NumPy arrays, while named `CategoryValues`, Series and
-selected table columns keep their own names. The same naming rule applies to
-direct numeric color vectors.
+Use `point_color(categories=groups, name="Treatment")` to name a list, tuple
+or unnamed array. The same rule applies to numeric color vectors. Named
+`CategoryValues`, `NumericValues`, Series and selected table columns keep their
+own names. Without a name the color key shows just the unit, if any.
 
 ### Supply computed geometry
 
@@ -1053,35 +1053,31 @@ identifying its anchor. Query an optional explanation with
 `TextTarget.guide_explanation(0)`. Frozen output queries do not call the
 formatter again. Vertical colorbar numbers center on each tick's first-line
 visual center; horizontal colorbar labels share a common top-aligned first line
-below the bar. Colorbar ticks point outwards by default.
+below the bar. Colorbar ticks point outwards by default. Automatic layout
+can skip crowded labels. Text metrics and picking retain the source tick
+indices, so the visible indices can have gaps. Use `with_ticks(...)` to
+request fixed positions when you need a particular tick.
 
-For an attached heatmap colorbar, omit the title when the caption already
-identifies the quantity and unit. Hide the title to release its space; an
-empty string keeps a blank line. The numeric labels remain visible.
+Color keys use the field name and display unit. A `Labels` alias replaces
+the field name. Unnamed data and plain matrices contribute no placeholder
+title. To hide the heading and free its space, use `color_label(None)`.
+Use `color_label("")` to reserve one blank line instead.
 
 ```python
 import lichtung_plot as lp
-from lichtung_plot.text import TextLayout, TextVisibility
+from lichtung_plot.data import NumericValues
 
-heat = lp.heatmap(grid=[[1., 2.], [4., 3.]]).size(640, 420)
-hidden = TextLayout(visibility=TextVisibility.hidden())
-heat.guide_text_layout("title", hidden)
-out = heat.render()
+dose = NumericValues.measured([1., 2.], "Gy", name="Dose")
+heat = lp.heatmap(x=["A", "B"], y=["Day 1", "Day 1"], fill=dose)
+automatic = heat.render()                    # Dose (Gy)
+no_heading = heat.color_label(None).render()
+renamed = heat.color_label("Dose on day 1 (Gy)").render()
 ```
 
-To hide only a particular color title, supply the same layout to
-`heat.color_label("Dose (Gy)", layout=hidden)`. To align visible headings,
-use `TextLayout(alignment="start")`, `"center"` (default) or `"end"`.
-The title role also applies to categorical and multi-component color keys.
-
-Automatic color titles use the meaningful resolved source name (retaining its
-authored spelling unless an alias applies) and unit when present; generated
-placeholders such as a Heatmap grid's default `Value` are suppressed. `color_label(None)` explicitly removes the title and releases its
-row, while `color_label("")` keeps a blank line; a string or `Text` replaces
-the automatic title on every color key kind, including each component heading.
-Authorship and the complete title request survive Shared guides, overlays and
-recipes. Use `clear_color_label_layout()` to return an explicitly hidden slot
-to automatic layout behavior before a later source replacement.
+The same title applies to each component of a multi-component key. Pass
+`layout=TextLayout(alignment="start")` or `"end"` to change the default
+center alignment. For shared guides, use the same text, style and layout on
+every contributing plot. Numeric labels stay visible when the title is hidden.
 
 A single vertical heatmap bar matches the cell array by default. Use
 `heatmap_fraction` in `(0, 1]` to center a shorter bar, or `None` for the

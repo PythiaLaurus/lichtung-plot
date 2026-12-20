@@ -4,6 +4,12 @@
 
 ### Migration from 0.6
 
+- Color keys use the field name and unit. Unnamed Python color vectors and
+  plain heatmap grids omit placeholder titles. `NumericValues.measured` now
+  defaults to an empty name; pass `name=` to identify the measurement.
+  Python `color_label(None)` frees the title row; `color_label("")` keeps
+  one blank line. A later string or `Text` restores the heading.
+
 - A single heatmap now matches its colorbar to the cell array. Set
   `GradientLengths.heatmap_fraction` to `None` for compact sizing. Adjust
   `thickness` separately from ordinary legend keys. To hide the new tick

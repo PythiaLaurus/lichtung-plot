@@ -438,20 +438,20 @@ literal. A set formatter can replace the common block by returning
 formatter: writing a formula alone does not rescale values.
 
 Use `color_label`, `point_size_label` or `line_width_label` for the
-corresponding scale title. Automatic color titles on numeric, categorical and
-multi-component guides resolve the meaningful source name through `Labels`,
-keeping authored spelling unless an alias applies, and append ` (unit)` when
-present; a meaningful unit alone remains visible, while
-generated placeholders such as a Heatmap grid's default `Value` are suppressed
-unless an alias changes their display. Authored names, component labels and
-units are retained. An unset `color_label` stays automatic. Python
-`.color_label(None)` explicitly omits the title and releases its row (the same
-as an empty hidden-layout `Text`), whereas `.color_label("")` keeps a blank
-line; `.color_label("Dose (Gy)")` or a styled `Text` replaces it. In Rust, use
-`Text::new("").layout(TextLayout::default().visibility(TextVisibility::hidden()))`
-for the same explicit omission. These semantics also apply to categorical and
-multi-component color keys, Shared guides, overlays and recipes. A point
-layer's `legend_label` sets the text beside its symbol. To share a color scale,
+corresponding scale title. Color keys show the field name and unit, for example
+`Dose (Gy)`. The name keeps its original spelling unless you supply a `Labels`
+alias. A field without a name shows just its unit. If both are absent, the
+heading disappears. A plain heatmap matrix omits the generated name `Value`;
+you can give it a title with an alias.
+
+In Python, `.color_label(None)` removes the heading and frees its space.
+Use `.color_label("")` to keep one blank line. A later `.color_label("Dose (Gy)")`
+or styled `Text` restores the heading. In Rust, omit a heading with
+`Text::new("").layout(TextLayout::default().visibility(TextVisibility::hidden()))`.
+A custom heading replaces every component heading on a multi-component key.
+Set the component labels instead to name them individually.
+
+A point layer's `legend_label` sets the text beside its symbol. To share a color scale,
 reuse the same `Text`, including its description; matching visible words alone
 do not establish compatibility.
 

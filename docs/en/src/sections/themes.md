@@ -239,13 +239,20 @@ With automatic sizing, each heatmap column has room for its own label. If you
 set a narrow width, choose fewer visible labels or rotate them so readers can
 still distinguish the columns.
 
-Multi-component `ComponentColorScale` (`table` for `[ny, nx, 3|4]` LUTs
-with `cells` or single-pass working-space `bilinear` sampling and
-square/circular radial clamping; `combine` for `srgb_add`/`srgb_sub` and
-exact float alpha products) drives `ColorChannel::components` (serialized in
-portable recipes through inline-table `values = { c0 = ..., c1 = ... }` column
-references) and `PixelData::components` with joint valid-tuple auto-domains and
-2D or multi-bar guides.
+To encode more than one measurement in a color, use `ComponentColorScale`
+with `ColorChannel::components` for marks or `PixelData::components` for a
+grid. Automatic ranges use observations with valid values for all components.
+
+- For two measurements, `table` accepts a color array of shape `[ny, nx, 3]`
+  or `[ny, nx, 4]`. Use `cells` for discrete colors or `bilinear` to interpolate
+  in the chosen color space. The key can be square or circular.
+- To mix separate scales, use `combine` with `srgb_add` or `srgb_sub`. Opacities
+  multiply. Two components share a two-dimensional key; three or more get
+  separate bars. Binned scales keep the actual bin widths, including narrow
+  intervals. Choosing fewer tick labels leaves those boundaries intact.
+
+In a recipe, list the component columns in order, for example
+`values = { c0 = ..., c1 = ... }`.
 
 Exact element styles override only their own fields. PointLayer color, radius and
 alpha remain independent; a separately set alpha replaces the complete color's

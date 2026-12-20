@@ -355,7 +355,18 @@ assert b"data:image/png;" in out.encode("svg", preserve_text=True)
 要把公共倍率只写一次，可把 `Text::math("10^3")` 这样的标签传给数值格式的
 `NumericExplanation::text`。各数值标签仍按字面显示。整组格式化函数也可以返回带说明的 `NumericLabels` 来替换公共说明块。倍率换算本身由数值策略或格式化函数负责；只写公式不会改变数值。
 
-颜色、点大小和线宽标尺的标题分别用 `color_label`、`point_size_label` 和 `line_width_label` 设置。数值、分类和多分量颜色标尺的自动标题会经 `Labels` 解析有意义的源名称，除别名外保留作者原拼写，并在存在单位时附加 ` (unit)`；只有单位有意义时保留单位，而 Heatmap 网格默认的 `Value` 等生成占位名会被省略，除非显式别名改变了显示。作者名称、分量标签和单位都会保留。未设置 `color_label` 时保持自动标题。Python 的 `.color_label(None)` 显式移除标题并释放其行（等同于空的隐藏布局 `Text`），`.color_label("")` 则保留空行；`.color_label("Dose (Gy)")` 或带样式的 `Text` 会替换标题。Rust 中可用 `Text::new("").layout(TextLayout::default().visibility(TextVisibility::hidden()))` 表达同样的显式省略。这些语义同样适用于分类与多分量色键、共享图例、叠加层和配方。点图层的 `legend_label` 设置图例符号旁的文字。要共享一个颜色标尺，请复用同一个 `Text`，包括它的说明；仅凭显示文字相同不能判定为可共享。
+用 `color_label`、`point_size_label` 和 `line_width_label` 分别设置颜色、点大小和线宽图例的标题。
+颜色图例默认显示字段名和单位，例如 `Dose (Gy)`。字段名保留原拼写，设置了 `Labels`
+别名时显示别名。没有字段名时只显示单位；两者都没有时省略标题。直接传入矩阵时，
+热力图不会把默认的 `Value` 当作标题。可以用别名为它命名。
+
+Python 的 `.color_label(None)` 移除标题并释放该行，`.color_label("")` 则保留空行。
+随后调用 `.color_label("Dose (Gy)")` 或传入带样式的 `Text` 可重新显示标题。
+Rust 中用 `Text::new("").layout(TextLayout::default().visibility(TextVisibility::hidden()))`
+省略标题。自定义标题会替换多分量色键中各分量的标题。若想分别命名，请设置各分量的标签。
+
+点图层的 `legend_label` 设置图例符号旁的文字。要共享颜色标尺，请复用同一个 `Text`，
+包括它的说明。仅凭显示文字相同不能判定为可共享。
 
 只需渲染一次。保留文字的 SVG 会把分子、分母分别定位为文字，并把分数线保留为图形。若高定界符需要拼接多个字形，保留文字导出会指出无法表示的符号；此时可用同一份 `Output` 导出轮廓 SVG 或 PNG。
 
