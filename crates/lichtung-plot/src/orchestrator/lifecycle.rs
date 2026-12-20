@@ -1527,6 +1527,11 @@ pub(crate) fn complete_single(
         );
         canvas_layout = resized.into_shared();
     }
+    if panel_plan.result.axes.is_some() && !matches!(kind, PlotKind::Matrix | PlotKind::Marginal) {
+        std::sync::Arc::make_mut(&mut canvas_layout)
+            .root_text
+            .center_on_axes(panel_plan.result.layout.projection.panel_box())?;
+    }
     round.observe_canvas(&canvas_layout)?;
     let legend = panel_plan
         .legend

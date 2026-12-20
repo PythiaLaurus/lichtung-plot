@@ -60,6 +60,11 @@ the independent Theme caption field. Canvas root prose uses its own Text request
 over the Canvas Theme, separately from embedded-panel defaults.
 Canvas panel instructions do not affect Canvas root prose, headers or TextPanel.
 Resolve concrete physical Start/Center/End before measurement and freeze it.
+Canvas root headings align across the Canvas post-inset content span. Centered
+Plot headings in an ordinary single-plot root or embedded Canvas child reference
+the actual scientific plot area horizontally when their frozen block remains
+within its post-inset span; otherwise the block stays complete inside that span.
+Explicit Start/End, anchors and offsets keep the content-span reference.
 
 Prose and x/y-title content and instructions share one Text slot. Plain replacement
 retains earlier style/layout; present exact appearance and whole layout replace their

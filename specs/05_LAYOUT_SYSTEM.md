@@ -726,7 +726,13 @@ present empty text stays present. Grid gaps belong to topology even beside holes
 Cross-axis Start/End uses corresponding edge, Center nearest-even half residual,
 baseline `top+BA-child_baseline`. Key center aligns to label first baseline.
 Root title/subtitle/caption use resolved physical alignment across post-inset
-content. Headers/row titles/strips center in their spanned cells. Other nonfill
+content. For an ordinary single Plot root or embedded Canvas child Plot, centered
+title/subtitle blocks reference the actual scientific plot area's horizontal
+center while clamping to stay complete inside their post-inset span; non-centered
+Start/End and explicit anchors/offsets retain content-span placement. Canvas root
+prose and captions remain relative to the post-inset content span, as do complex
+compositions without one ordinary plot area.
+Headers/row titles/strips center in their spanned cells. Other nonfill
 children start unless a named role specifies otherwise.
 
 Root prose selects each Text's complete local appearance before census. Natural

@@ -134,10 +134,15 @@ instructions resolve separately as specified in property ownership. Shared
 `TextAlignment::{Start, Center, End}` is owned by the private text module and used
 by Plot/Canvas heading instructions and CompositionTheme. Composition alignment
 controls block placement and each line across the physical post-inset
-content span, not the data-panel span or bidi-logical edges. All built-ins use
-Center title, None subtitle (follow the effective title) and independent Start
-caption. Root text defaults to horizontal; an explicit TextLayout orientation
-replaces that default independently of Theme appearance.
+content span, not the data-panel span or bidi-logical edges. Canvas-owned root
+title/subtitle/caption stay relative to that content span. An ordinary single
+Plot or embedded Canvas child Plot whose title/subtitle resolves to Center
+references its actual scientific plot area horizontally while remaining complete
+inside its post-inset span; non-centered Start/End and explicit anchors or offsets
+retain content-span placement. Captions stay relative to the content span.
+All built-ins use Center title, None subtitle (follow the effective title) and
+independent Start caption. Root text defaults to horizontal; an explicit
+TextLayout orientation replaces that default independently of Theme appearance.
 
 ## Colors, Paints And Typography
 

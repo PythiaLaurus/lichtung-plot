@@ -1,14 +1,15 @@
 //! Root titles use the selected display, never the declaration's string view.
 use lichtung_plot::{
+    guides::{LegendPolicy, LegendPosition},
     kind,
-    layout::{FacetSpec, PanelPath},
+    layout::{FacetSpec, Insets, PanelPath, RectRef},
     output::Format,
     text::{
-        FontFamily, FontStack, TextBounds, TextElision, TextEllipsis, TextFailure, TextFit,
-        TextLayout, TextOverflow, TextRotation, TextVisibility, TextWeight,
+        FontFamily, FontStack, TextAlignment, TextBounds, TextElision, TextEllipsis, TextFailure,
+        TextFit, TextLayout, TextOverflow, TextRotation, TextVisibility, TextWeight,
     },
-    Canvas, CategoryValues, Color, NumericValues, Output, Plot, Result, Text, TextRun,
-    TextRunStyle, TextTarget, Theme,
+    Canvas, CategoryValues, Color, NumericFormat, NumericValues, Output, Plot, Result, Text,
+    TextRun, TextRunStyle, TextTarget, Theme,
 };
 
 fn scatter() -> Plot<kind::Scatter> {
@@ -129,6 +130,10 @@ fn crossed_strip_slots_follow_real_blocks_before_visibility() -> Result<()> {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "extends the frozen root-text replay with frame-centered single and Canvas headings"
+)]
 fn root_trials_freeze_the_selected_style_marker_transform_and_clip() -> Result<()> {
     let layout = TextLayout::default().bounds(TextBounds::new(Some(80.), None, None)?);
     let text = Text::runs(vec![
@@ -214,6 +219,123 @@ fn root_trials_freeze_the_selected_style_marker_transform_and_clip() -> Result<(
             .starts_with("rotate(30,"));
         assert!(part.ancestors().any(|n| n.has_attribute("clip-path")));
     }
+
+    let compact = Theme::publication()
+        .customize()
+        .composition(
+            Theme::publication()
+                .composition()
+                .clone()
+                .root_padding(Insets::zero())?,
+        )
+        .build()?;
+    let wide = NumericFormat::default().prefix("measured level ")?;
+    let single = scatter()
+        .size(654, 420)
+        .theme(compact.clone())
+        .y_tick_format(wide.clone())
+        .title("RMS sound pressure")
+        .subtitle("Centered over the actual frame")
+        .render()?;
+    let report = single.layout_report()?;
+    let area = report.rect(&RectRef::plot_area(PanelPath::root()))?;
+    let area_center = area.left() + area.width() * 0.5;
+    assert!((area_center - single.width() * 0.5).abs() > 10.0);
+    for target in [TextTarget::title(), TextTarget::subtitle()] {
+        let bounds = single.text_metrics(target)?.page_ink_bounds().unwrap();
+        let center = bounds.left() + bounds.width() * 0.5;
+        assert!(
+            (center - area_center).abs() < 0.05,
+            "heading center {center} vs {area_center}"
+        );
+    }
+    let start = scatter()
+        .size(654, 420)
+        .theme(compact.clone())
+        .y_tick_format(wide.clone())
+        .title("RMS sound pressure")
+        .subtitle("Centered over the actual frame")
+        .title_alignment(TextAlignment::Start)
+        .render()?;
+    let start_bounds = start
+        .text_metrics(TextTarget::title())?
+        .page_ink_bounds()
+        .unwrap();
+    assert!(start_bounds.left() < area.left() - 1.0);
+    assert!(start_bounds.left() < 5.0);
+    let end = scatter()
+        .size(654, 420)
+        .theme(compact.clone())
+        .y_tick_format(wide.clone())
+        .title("RMS sound pressure")
+        .subtitle("Centered over the actual frame")
+        .title_alignment(TextAlignment::End)
+        .render()?;
+    let end_bounds = end
+        .text_metrics(TextTarget::title())?
+        .page_ink_bounds()
+        .unwrap();
+    assert!(end_bounds.left() + end_bounds.width() > end.width() - 5.0);
+    assert!(end_bounds.left() + end_bounds.width() > area.left() + area.width() + 1.0);
+    let long_source = "A deliberately long measured heading keeps every word and wraps across several lines without touching the plotting frame or leaving the available content span";
+    let long = scatter()
+        .size(654, 520)
+        .theme(compact.clone())
+        .y_tick_format(wide.clone())
+        .title(long_source)
+        .render()?;
+    let long_metrics = long.text_metrics(TextTarget::title())?;
+    assert!(long_metrics.line_count() > 1);
+    let long_bounds = long_metrics.page_logical_bounds().unwrap();
+    let long_ink = long_metrics.page_ink_bounds().unwrap();
+    let long_report = long.layout_report()?;
+    let long_area = long_report.rect(&RectRef::plot_area(PanelPath::root()))?;
+    assert!(long_ink.left() >= -0.01 && long_ink.left() + long_ink.width() <= 654.01);
+    assert!(long_bounds.top() + long_bounds.height() <= long_area.top() + 0.01);
+    let svg = selectable(&long)?;
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let painted: String = doc
+        .descendants()
+        .filter_map(|node| node.is_text().then_some(node.text()).flatten())
+        .collect::<Vec<_>>()
+        .join("");
+    for word in long_source.split_whitespace() {
+        assert!(painted.contains(word), "missing long-title word {word}");
+    }
+
+    let subplot = scatter()
+        .theme(compact.clone())
+        .hue(CategoryValues::new("group", ["A", "B", "A", "B"])?)
+        .legend(LegendPolicy::Visible(LegendPosition::OutsideRight))
+        .title("RMS sound pressure");
+    let page = Canvas::grid(1, 1)?
+        .theme(compact)
+        .size(654, 520)
+        .title("Whole figure title")
+        .panel(0, 0, subplot)?;
+    let page_out = page.render()?;
+    let page_report = page_out.layout_report()?;
+    let root_title = page_out
+        .text_metrics(TextTarget::title())?
+        .page_ink_bounds()
+        .unwrap();
+    let root_center = root_title.left() + root_title.width() * 0.5;
+    assert!((root_center - page_out.width() * 0.5).abs() < 0.05);
+    let left = PanelPath::from((0, 0));
+    let left_area = page_report.rect(&RectRef::plot_area(&left))?;
+    let left_center = left_area.left() + left_area.width() * 0.5;
+    let left_cell = page_report.rect(&RectRef::panel(&left))?;
+    let left_cell_center = left_cell.left() + left_cell.width() * 0.5;
+    let left_title = page_out
+        .text_metrics_in(&left, TextTarget::title())?
+        .page_ink_bounds()
+        .unwrap();
+    let actual_left_center = left_title.left() + left_title.width() * 0.5;
+    assert!(
+        (actual_left_center - left_center).abs() < 0.05,
+        "subplot heading center {actual_left_center} vs {left_center}"
+    );
+    assert!((actual_left_center - left_cell_center).abs() > 1.0);
     Ok(())
 }
 

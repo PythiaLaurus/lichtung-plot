@@ -1237,7 +1237,7 @@ fn measure_child(
         source.prose_alignments(),
         [None; 2],
     );
-    let frame = RootFramePlan::measure_in(
+    let mut frame = RootFramePlan::measure_in(
         outer,
         &request,
         source.prose(),
@@ -1329,6 +1329,16 @@ fn measure_child(
         crate::layout::fit::FitOutcome::Measured(plan) => plan,
         crate::layout::fit::FitOutcome::Miss(failure) => return Err(failure.into_error()),
     };
+    if panel_plan.result.axes.is_some()
+        && !matches!(
+            kind,
+            crate::spec::PlotKind::Matrix | crate::spec::PlotKind::Marginal
+        )
+    {
+        frame
+            .root_text
+            .center_on_axes(panel_plan.result.layout.projection.panel_box())?;
+    }
     round.observe_canvas(&frame)?;
     let legend = panel_plan
         .legend

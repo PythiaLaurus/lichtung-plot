@@ -9168,7 +9168,7 @@ impl Canvas {
                     round.observe_count(value)?;
                 }
             }
-            let local = match plot_text::PlotLocalTextPlan::measure(
+            let mut local = match plot_text::PlotLocalTextPlan::measure(
                 registered,
                 intrinsic,
                 &root.operation,
@@ -9265,6 +9265,13 @@ impl Canvas {
                         continue;
                     }
                 };
+            if panel_plan.result.axes.is_some()
+                && !matches!(kind, PlotKind::Matrix | PlotKind::Marginal)
+            {
+                local
+                    .text
+                    .center_on_axes(panel_plan.result.layout.projection.panel_box())?;
+            }
             if fill_content_height {
                 let (target, parent_insets) = if is_free.is_some() {
                     (owner.clone(), [0; 4])
