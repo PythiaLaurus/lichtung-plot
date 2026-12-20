@@ -41,8 +41,9 @@ def test_measured_elements_guides_and_frozen_projection(tmp_path):
         assert point is not None
         assert point == frame.project(599_584_916_000_000., 0.5)
         assert point == frame.project(DataPosition(x=x, y=y))
+        assert frame.project(wave, wave) == frame.project(wave, 0.00005)
         with pytest.raises(lp.DataError):
-            frame.project(wave, wave)
+            frame.project(wave, Quantity(1., "s"))
 
 
 def test_display_relation_stays_with_configured_anchors_only(tmp_path):
