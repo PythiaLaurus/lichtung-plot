@@ -367,3 +367,35 @@ where
     }
     Ok(annotation)
 }
+
+pub(super) fn scale_bar<F>(
+    length: &Bound<'_, PyAny>,
+    unit: Option<&Bound<'_, PyAny>>,
+    anchor: &str,
+    axis: &str,
+    facet: Option<&Bound<'_, PyAny>>,
+    target: Option<&Bound<'_, PyAny>>,
+    resolve: F,
+) -> PyResult<(
+    core::coordinates::AxisBound,
+    core::elements::ScaleBarOptions,
+)>
+where
+    F: FnOnce(&PanelSelection) -> PyResult<ViewTarget>,
+{
+    if axis != "x" {
+        return Err(PyValueError::new_err("scale_bar requires axis='x'"));
+    }
+    let length = values::data::capture_axis_bound(length)?;
+    let mut options =
+        core::elements::ScaleBarOptions::default().anchor(PyTextPosition::parse_corner(anchor)?);
+    if let Some(unit) = unit {
+        options = options
+            .unit(values::units::extract_unit(unit)?)
+            .map_err(crate::native_error)?;
+    }
+    if let Some(destination) = extract_view_target_with_selection(facet, target, resolve)? {
+        options = options.target(destination);
+    }
+    Ok((length, options))
+}

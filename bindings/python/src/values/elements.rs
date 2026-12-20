@@ -2734,6 +2734,32 @@ impl PyElement {
             .map(|native| PyTextPosition { native }))
     }
 
+    /// Authored x length, captured reference and panel corner.
+    fn get_scale_bar(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<Option<(f64, Option<super::units::PyUnit>, &'static str)>> {
+        use core::coordinates::DataAreaCorner;
+        let (native, _) = self.snapshot(py)?;
+        let Some(guide) = native.get_guide() else {
+            return Ok(None);
+        };
+        let core::elements::GuideGeometry::ScaleBar { length, anchor } = *guide.geometry() else {
+            return Ok(None);
+        };
+        let anchor = match anchor {
+            DataAreaCorner::BottomLeft => "bottom_left",
+            DataAreaCorner::BottomRight => "bottom_right",
+            DataAreaCorner::TopLeft => "top_left",
+            DataAreaCorner::TopRight => "top_right",
+        };
+        Ok(Some((
+            length,
+            guide.get_scale_bar_unit().map(Into::into),
+            anchor,
+        )))
+    }
+
     fn get_bracket(&self, py: Python<'_>) -> PyResult<Option<PyBracketSpec>> {
         let (native, _) = self.snapshot(py)?;
         Ok(native.get_bracket().cloned().map(PyBracketSpec))

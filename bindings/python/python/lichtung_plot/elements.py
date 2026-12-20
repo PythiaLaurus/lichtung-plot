@@ -79,6 +79,7 @@ class ElementRole(_Enum):
     ERROR_CAP = "error_cap"
     REFERENCE_LINE = "reference_line"
     REFERENCE_BAND = "reference_band"
+    SCALE_BAR = "scale_bar"
     CONNECTOR = "connector"
     ENDPOINT = "endpoint"
     FIT_LINE = "fit_line"

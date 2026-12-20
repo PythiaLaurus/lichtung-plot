@@ -1598,7 +1598,34 @@ class Plot(_Handle):
         return self
 
 
-class _NumericX(_Handle):
+_BarSelf = TypeVar("_BarSelf", bound="_ScaleBar")
+
+
+class _ScaleBar:
+    __slots__ = ()
+
+    def scale_bar(
+        self: _BarSelf,
+        length: float | Quantity,
+        *,
+        unit: Unit | str | None = None,
+        anchor: Literal["bottom_left", "bottom_right", "top_left", "top_right"] = "bottom_left",
+        axis: Literal["x"] = "x",
+        facet: _FacetAddress | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
+    ) -> _BarSelf:
+        """Add a local x distance. Bare lengths capture the fixed target or unique source.
+
+        With x in km, scale_bar(5).x_target_unit("m") keeps a 5 km bar.
+        Use a Quantity or unit= for a length independent of the current target.
+        """
+        cast(Any, self)._owner.scale_bar(
+            length, unit=unit, anchor=anchor, axis=axis, facet=facet, target=target
+        )
+        return self
+
+
+class _NumericX(_Handle, _ScaleBar):
     __slots__ = ()
 
     def x_unit(self: _H, unit: Unit | str | None) -> _H:
@@ -5447,7 +5474,7 @@ def _draw_parts(
     return cast(Callable[[PanelData], Plot], draw), (), "function"
 
 
-class Faceted(_Elements, _Guides, _Annotations, _LocalAxes):
+class Faceted(_Elements, _ScaleBar, _Guides, _Annotations, _LocalAxes):
     """Scientific panels generated from observations or supplied independently."""
 
     __module__ = "lichtung_plot"
