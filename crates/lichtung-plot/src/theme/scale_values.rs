@@ -1349,7 +1349,7 @@ impl ContinuousColorScale {
         self.ticks = Some(crate::data::source::source_arc(ColorbarTicks::Positions(
             values,
         ))?);
-        self.validate()?;
+        self.validate_ticks()?;
         Ok(self)
     }
     /// Request an exact count, evenly spaced in data units including both ends.
@@ -1461,7 +1461,9 @@ impl ContinuousColorScale {
             alpha_range: None,
         })
     }
-    fn validate(&self) -> Result<()> {
+    // A tick edit does not change the domain or normalization. In particular,
+    // it must not re-enter a user normalization callback during configuration.
+    fn validate_ticks(&self) -> Result<()> {
         if self.get_tick_count().is_some()
             && matches!(self.normalization, Normalization::Binned { .. })
         {
@@ -1496,6 +1498,11 @@ impl ContinuousColorScale {
                 }
             }
         }
+        Ok(())
+    }
+
+    fn validate(&self) -> Result<()> {
+        self.validate_ticks()?;
         if let Some(center) = self.get_center() {
             if !center.is_finite()
                 || self

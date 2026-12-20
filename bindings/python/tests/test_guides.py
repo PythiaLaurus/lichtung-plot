@@ -158,6 +158,10 @@ def test_colorbar_retains_scale_and_format_callbacks_per_placement():
         domain=ColorDomain(0, 1), normalization=Normalization.function(normalize, inverse),
     )
     calls.clear()
+    explicit = explicit.with_ticks([0., 0.375, 1.])
+    assert calls == []
+    assert explicit.copy_with().tick_positions == [0., 0.375, 1.]
+    calls.clear()
     LegendGroup.colorbar(explicit, domain=ColorDomain(0, 1))
     with pytest.raises(DataError, match="domain"):
         LegendGroup.colorbar(explicit, domain=ColorDomain(2, 3))
