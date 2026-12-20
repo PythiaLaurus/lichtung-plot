@@ -27,41 +27,29 @@ impl FitUnits {
         })
     }
 
+    /// Predictions already use the final response coordinate. Only observed
+    /// responses and the predictor grid still need conversion.
     pub(super) fn convert_geometry(
         &self,
         points: &mut [(f64, f64)],
         line: &mut [(f64, f64); 2],
         band: Option<&mut [(f64, f64, f64)]>,
-        predicted: &mut [f64],
         ranges: &mut [(f64, f64); 2],
     ) -> Result<()> {
-        if self.predictor.is_none() && self.response.is_none() {
-            return Ok(());
-        }
         if let Some(map) = &self.predictor {
             ranges[0] = map.convert_interval(ranges[0])?;
+            for (x, _) in points.iter_mut().chain(line) {
+                crate::operation::check()?;
+                *x = map.convert(*x)?;
+            }
+            for (x, _, _) in band.into_iter().flatten() {
+                *x = map.convert(*x)?;
+            }
         }
         if let Some(map) = &self.response {
             ranges[1] = map.convert_interval(ranges[1])?;
-            for value in predicted {
-                *value = map.convert(*value)?;
-            }
-        }
-        for (x, y) in points.iter_mut().chain(line) {
-            crate::operation::check()?;
-            if let Some(map) = &self.predictor {
-                *x = map.convert(*x)?;
-            }
-            if let Some(map) = &self.response {
+            for (_, y) in points {
                 *y = map.convert(*y)?;
-            }
-        }
-        for (x, lo, hi) in band.into_iter().flatten() {
-            if let Some(map) = &self.predictor {
-                *x = map.convert(*x)?;
-            }
-            if let Some(map) = &self.response {
-                (*lo, *hi) = map.convert_interval((*lo, *hi))?;
             }
         }
         Ok(())
@@ -75,25 +63,11 @@ impl FitUnits {
         field(values, self.y.as_ref())
     }
 
-    pub(super) fn response(&self, values: NumericValues) -> Result<NumericValues> {
-        if let Some(map) = &self.response {
-            values.map_measurements(map.target(), |value| map.convert(value))
-        } else {
-            Ok(self.response_field(values))
-        }
-    }
-
-    pub(super) fn residual(&self, values: NumericValues) -> Result<NumericValues> {
-        if let Some(map) = &self.response {
-            values.map_measurements(&map.target().difference()?, |value| {
-                map.signed_difference(value)
-            })
-        } else {
-            Ok(field(
-                values,
-                self.y.as_ref().map(Unit::difference).transpose()?.as_ref(),
-            ))
-        }
+    pub(super) fn residual_field(&self, values: NumericValues) -> Result<NumericValues> {
+        Ok(field(
+            values,
+            self.y.as_ref().map(Unit::difference).transpose()?.as_ref(),
+        ))
     }
 
     pub(super) fn slope_unit(&self) -> Result<Option<Unit>> {
@@ -105,10 +79,11 @@ impl FitUnits {
     }
 
     pub(super) fn fit(&self, x: &[f64], y: &[f64], capture: bool) -> Result<(OlsFit, (f64, f64))> {
-        let mut fit = OlsFit::new(x, y)?;
+        let fit = OlsFit::new(x, y)?;
         // Validate the requested coefficients before allocating any row
         // diagnostics, especially if the source line needs exact evaluation.
         let coefficients = self.coefficients(&fit)?;
+        let mut fit = fit.with_response(self.response.clone());
         if capture {
             fit.capture_observations(x, y)?;
         }
@@ -172,6 +147,19 @@ mod tests {
         assert_eq!(rss(0.13, "m", "cm")?, Some(676.));
         assert!(rss(1e-200, "m^2", "fm^2").is_err());
         assert!(rss(1e200, "fm^2", "m^2").is_err());
+
+        // The first residual is 17/6 °C. Rounding it before changing scale
+        // gives 5.1000000000000005 instead of the nearest value to 51/10.
+        let rows = Plot::regression(
+            NumericValues::new("x", [0., 1., 2.]),
+            NumericValues::new("y", [17., 0., 0.]).unit("°C")?,
+        )
+        .y_target_unit("°F")?
+        .stat_result()?;
+        let group = &rows.groups()[0];
+        assert_eq!(group.observations().residual().get(0), Some(Some(5.1)));
+        assert_eq!(group.observations().fitted().get(0), Some(Some(57.5)));
+        assert_eq!(group.predictions().fitted().get(0), Some(Some(57.5)));
         Ok(())
     }
 

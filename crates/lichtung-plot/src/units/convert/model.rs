@@ -4,6 +4,8 @@
 
 use super::{calculus, error, math, Converter, One, Result, Zero, Q};
 use math::Bounds;
+use num_bigint::{BigInt, BigUint};
+use num_traits::Signed;
 
 fn finite(value: f64) -> Result<Q> {
     Q::from_float(value).ok_or_else(|| error("non-finite model parameter"))
@@ -46,6 +48,60 @@ fn origin(map: Option<&Converter>, bits: usize) -> Result<Bounds> {
 }
 
 impl Converter {
+    pub(crate) fn model_value(
+        &self,
+        numerator: BigInt,
+        denominator: &BigUint,
+        difference: bool,
+    ) -> Result<f64> {
+        if !difference {
+            self.validate(numerator.is_positive(), numerator.is_negative())?;
+        }
+        if let Some(map) = &self.0.affine {
+            return map.apply_ratio(numerator, denominator, difference);
+        }
+        let q = Q::new(numerator, denominator.clone().into());
+        if difference {
+            math::certify(|bits| Ok(calculus::times(factor(Some(self), bits)?, &q)))
+        } else {
+            self.evaluate(q)
+        }
+    }
+
+    // A band endpoint is center ± sqrt(variance). Test its physical domain
+    // exactly, then enclose the entire affine expression before rounding.
+    pub(crate) fn model_band(&self, center: &Q, variance: &Q) -> Result<(f64, f64)> {
+        let square = center * center;
+        self.validate(
+            center.is_positive() && square > *variance,
+            center.is_negative() || square < *variance,
+        )?;
+        let width = Q::new(variance.numer().sqrt(), variance.denom().sqrt());
+        let rational = &width * &width == *variance;
+        let endpoint = |upper: bool| {
+            math::certify(|bits| {
+                let (lo, hi) = if rational {
+                    (width.clone(), width.clone())
+                } else {
+                    math::root(variance, 2, bits)?
+                };
+                let source = if upper {
+                    (center + lo, center + hi)
+                } else {
+                    (center - hi, center - lo)
+                };
+                let (a, b) = calculus::multiply_positive(source, factor(Some(self), bits)?);
+                let (c, d) = origin(Some(self), bits)?;
+                Ok((a + c, b + d))
+            })
+        };
+        let (lower, upper) = (endpoint(false)?, endpoint(true)?);
+        if !variance.is_zero() && lower.partial_cmp(&upper) == Some(std::cmp::Ordering::Equal) {
+            return Err(error("confidence-band interval collapses after conversion"));
+        }
+        Ok((lower, upper))
+    }
+
     pub(crate) fn signed_difference(&self, value: f64) -> Result<f64> {
         if self.source().0.log.is_none()
             && self.source().0.form.offset == self.target().0.form.offset

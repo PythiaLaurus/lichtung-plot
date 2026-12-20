@@ -31,6 +31,8 @@ pub(crate) struct OlsFit {
     source: Result<(f64, f64), &'static str>,
     pub(crate) r_squared: Option<f64>,
     observations: Option<Vec<OlsObservation>>,
+    // The source moments stay exact. Map only evaluated response coordinates.
+    response: Option<crate::units::Converter>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -102,7 +104,13 @@ impl OlsFit {
             source,
             r_squared,
             observations: None,
+            response: None,
         })
+    }
+
+    pub(crate) fn with_response(mut self, response: Option<crate::units::Converter>) -> Self {
+        self.response = response;
+        self
     }
 
     #[expect(
@@ -125,18 +133,25 @@ impl OlsFit {
         let tails = self
             .source
             .ok()
+            .filter(|_| self.response.is_none())
             .map(|pair| observations::Tails::new(self, pair))
             .transpose()?;
         for (index, (&a, &b)) in x.iter().zip(y).enumerate() {
             check_row(index)?;
             let (fitted, residual) = if self.determinant == BigUint::ZERO {
-                (b, 0.)
+                (
+                    self.response.as_ref().map_or(Ok(b), |map| map.convert(b))?,
+                    0.,
+                )
             } else if let Some(pair) = tails.as_ref().and_then(|t| t.evaluate(a, b)) {
                 pair
             } else {
                 let predicted = self.numerator(a)?;
                 let difference = units(b)? * &m.xx - &predicted;
-                (self.position(predicted)?, self.position(difference)?)
+                (
+                    self.position(predicted, false)?,
+                    self.position(difference, true)?,
+                )
             };
             let dx = (a - origin) / scale - mean;
             rows.push(OlsObservation {
@@ -192,14 +207,18 @@ impl OlsFit {
         Ok(&self.moments.intercept_numerator + &self.moments.xy * units(x)?)
     }
 
-    fn position(&self, numerator: BigInt) -> crate::Result<f64> {
-        signed_ratio(numerator, self.moments.xx.magnitude() << 1074_usize).map_err(|_| {
+    fn position(&self, numerator: BigInt, difference: bool) -> crate::Result<f64> {
+        let denominator = self.moments.xx.magnitude() << 1074_usize;
+        if let Some(map) = &self.response {
+            return map.model_value(numerator, &denominator, difference);
+        }
+        signed_ratio(numerator, denominator).map_err(|_| {
             Error::Data("ols: fitted value or residual is not numerically representable".into())
         })
     }
 
     pub(crate) fn predict(&self, x: f64) -> Result<f64, Error> {
-        self.position(self.numerator(x)?)
+        self.position(self.numerator(x)?, false)
     }
 
     pub(crate) fn pointwise_mean_response_95(&self, x: f64) -> Result<MeanResponseInterval, Error> {
@@ -210,7 +229,7 @@ impl OlsFit {
             ).into()));
         }
         let center = self.numerator(x)?;
-        let estimate = self.position(center.clone())?;
+        let estimate = self.position(center.clone(), false)?;
         if self.determinant == BigUint::ZERO {
             return Ok(MeanResponseInterval {
                 estimate,
@@ -229,6 +248,20 @@ impl OlsFit {
         let t = units(critical)?.into_parts().1;
         let square = &self.determinant * (xx + &dx * &dx) * &t * t;
         let divisor = (BigUint::from(self.n) * self.n * df) << 2148_usize;
+        if let Some(map) = &self.response {
+            let denominator = xx << 1074_usize;
+            let variance = BigRational::new(
+                square.into(),
+                (divisor * &denominator * &denominator).into(),
+            );
+            let center = BigRational::new(center, denominator.into());
+            let (lower, upper) = map.model_band(&center, &variance)?;
+            return Ok(MeanResponseInterval {
+                estimate,
+                lower,
+                upper,
+            });
+        }
         let width = rounded_width(square, &divisor);
         let endpoint = |value| {
             signed_ratio(value, xx << 1076_usize).map_err(|_| {

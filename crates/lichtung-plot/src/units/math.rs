@@ -81,7 +81,7 @@ pub(super) fn pi(bits: usize) -> Bounds {
 
 // floor((a/b)^(1/n) * 2^shift) via integer division followed by integer
 // nth root. Extra fractional bits cover even tiny positive radicands.
-fn root(q: &Q, n: i64, bits: usize) -> Result<Bounds> {
+pub(super) fn root(q: &Q, n: i64, bits: usize) -> Result<Bounds> {
     if n == 1 {
         return Ok((q.clone(), q.clone()));
     }

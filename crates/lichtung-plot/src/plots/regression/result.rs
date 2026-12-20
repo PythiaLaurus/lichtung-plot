@@ -342,10 +342,10 @@ impl super::PreparedRegression {
         let used = BooleanValues::new("used", used_values);
         let fitted = capture
             .units
-            .response(nullable_column("fitted", fitted_values.into_iter())?)?;
+            .response_field(nullable_column("fitted", fitted_values.into_iter())?);
         let residual = capture
             .units
-            .residual(nullable_column("residual", residual_values.into_iter())?)?;
+            .residual_field(nullable_column("residual", residual_values.into_iter())?)?;
         let leverage = nullable_column("leverage", leverage_values.into_iter())?;
         // Own the same original values, including present NaN and null.
         let original_x = source.original_samples(0, &raw_x).select(&original_slots)?;

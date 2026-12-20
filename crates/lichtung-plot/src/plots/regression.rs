@@ -272,24 +272,26 @@ impl PreparedRegression {
             None
         };
 
-        let (mut y_min, mut y_max) = crate::data::min_max(y.iter().copied(), "regression")?;
-        y_min = y_min.min(y_fit_lo).min(y_fit_hi);
-        y_max = y_max.max(y_fit_lo).max(y_fit_hi);
-        if let Some(values) = &band_values {
-            for (_, lower, upper) in values {
-                y_min = y_min.min(*lower);
-                y_max = y_max.max(*upper);
-            }
-        }
         let mut fit_line = [(x_min, y_fit_lo), (x_max, y_fit_hi)];
-        let mut ranges = [(x_min, x_max), (y_min, y_max)];
+        let mut ranges = [
+            (x_min, x_max),
+            crate::data::min_max(y.iter().copied(), "regression")?,
+        ];
         units.convert_geometry(
             &mut points,
             &mut fit_line,
             band_values.as_deref_mut(),
-            &mut predicted,
             &mut ranges,
         )?;
+        let (y_min, y_max) = &mut ranges[1];
+        *y_min = y_min.min(y_fit_lo).min(y_fit_hi);
+        *y_max = y_max.max(y_fit_lo).max(y_fit_hi);
+        if let Some(values) = &band_values {
+            for (_, lower, upper) in values {
+                *y_min = y_min.min(*lower);
+                *y_max = y_max.max(*upper);
+            }
+        }
         let mark_ranges = chart.payload.axis_order.pair(ranges);
 
         let display = |side: usize| {

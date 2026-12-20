@@ -69,6 +69,24 @@ impl ExactAffine {
                 )
             }
         };
+        Self::finish(numerator, denominator)
+    }
+
+    /// Apply the compiled map before rounding a rational model output.
+    pub(crate) fn apply_ratio(
+        &self,
+        mut numerator: BigInt,
+        denominator: &BigUint,
+        difference: bool,
+    ) -> Result<f64> {
+        numerator *= &self.multiplier;
+        if !difference && self.offset != BigInt::ZERO {
+            numerator += &self.offset * BigInt::from(denominator.clone());
+        }
+        Self::finish(numerator, denominator * &self.denominator)
+    }
+
+    fn finish(numerator: BigInt, denominator: BigUint) -> Result<f64> {
         let exact_zero = numerator == BigInt::ZERO;
         let result = signed_ratio(numerator, denominator)?;
         if result == 0.0 && !exact_zero {
