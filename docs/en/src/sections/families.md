@@ -3,14 +3,14 @@
 
 [简体中文](../zh-CN/index.html#families)
 
-Constructors return exact `Plot<kind::Family>` values. Sealed capabilities expose
-only applicable edits; an unavailable setter is not a runtime option to ignore.
-The [Plot API](https://docs.rs/lichtung-plot/latest/lichtung_plot/struct.Plot.html)
-provides signatures and family-specific options.
+Every plot has an exact family with its own constructor and options. The
+[Plot API](https://docs.rs/lichtung-plot/latest/lichtung_plot/struct.Plot.html)
+lists the signatures, and unavailable options are rejected rather than ignored.
+Choose a family from the data you have and the comparison you want to show, not
+only from the shape of a mark.
 
-Every row links to a same-page walkthrough with an actual figure and its owned
-source. A multi-panel example demonstrates each named family's distinct input
-grammar; sharing an executable does not make its panels one scientific scenario.
+The table below lists all 25 families and links each one to a figure and code
+walkthrough on this page:
 
 | Constructor | Use and input distinction | Figure and source walkthrough |
 | --- | --- | --- |
@@ -23,7 +23,7 @@ grammar; sharing an executable does not make its panels one scientific scenario.
 | `trajectory` | Repeated trajectories with constructor-owned group identity | [Ordered processes](#ordered-processes) |
 | `line_path` | Numeric paths preserving source order | [Ordered processes](#ordered-processes) |
 | `interaction` | Categorical condition profiles, grouped estimates and bounds | [Ordered processes](#ordered-processes) |
-| `coefficient` | Named estimates, optional status/detail/value labels | [Estimate comparisons](#estimate-comparisons) |
+| `coefficient` | Named estimates, optional status, detail and value labels | [Estimate comparisons](#estimate-comparisons) |
 | `forest` | Estimates and bounds around a reference, including Log10 display | [Effects and intervals](#effect-intervals) |
 | `dumbbell` | Paired positions and connectors | [Estimate comparisons](#estimate-comparisons) |
 | `heatmap` | Categorical cell coordinates and constructor-owned continuous color | [Response heatmap](#expression-heatmap) |
@@ -40,17 +40,22 @@ grammar; sharing an executable does not make its panels one scientific scenario.
 | `beeswarm` | Packed points with categorical rows and optional color mapping | [Composition profiles](#composition-profiles) |
 | `waterfall` | Ordered deltas and explicit starting total | [Ordered processes](#ordered-processes) |
 
-Required constructor channels cannot be replaced by optional hue/group/color
-setters. Supplied geometry is not permission to rerun analysis. Choose the family
-whose scientific grammar matches the intended figure, not merely its mark shape.
+Required channels cannot be replaced by optional hue, group or color setters.
+For example, a stacked bar needs both a category and a series identity, while a
+beeswarm uses one categorical row and numeric positions. Supplying geometry
+means the renderer displays those values; it does not re-run an analysis to
+create them.
 
-`Plot::erase()` explicitly produces `Plot<kind::Any>` for heterogeneous storage.
-It preserves common configuration, preflight and publication but does not regain
-family-specific setters. Configure exact plots before inserting them into Canvas.
-Matrix and Marginal retain their internal regions in a nested Canvas or
-as whole plots in `facet_series`. Use `facet_map` to build a composite for
-each group of rows. See [composition](#composition).
+### Mixing families and arranging plots
 
-The [Python interface](#python) exposes the same 25 families as exact classes,
-not one universal owner with every possible method. The [gallery](#gallery)
-organizes their figures by scientific question rather than by setter inventory.
+`Plot::erase()` turns an exact plot into `Plot<kind::Any>` for storage beside
+other families. It keeps common configuration, preflight and publication, but
+does not restore family-specific setters, so configure an exact plot before
+erasing it or placing it in a Canvas. `Matrix` and `Marginal` keep their
+internal regions when nested in a Canvas or used as whole plots in
+`facet_series`; `facet_map` builds a composite from a table grouped by rows.
+See [facets and Canvas](#composition).
+
+The [Python interface](#python) provides the same 25 families as exact classes
+with their own options. Browse the [gallery](#gallery) by scientific question
+to find a complete figure and source.
