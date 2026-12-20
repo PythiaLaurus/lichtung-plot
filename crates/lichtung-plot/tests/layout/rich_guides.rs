@@ -530,8 +530,14 @@ fn authored_keys_keep_ordinal_paint_and_text_at_their_own_anchor() -> Result<()>
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one focused case verifies all legend key interactions together"
+)]
 fn overlaid_key_keeps_repeated_strokes_in_paint_order() -> Result<()> {
+    use lichtung_plot::formatting::NumericLabels;
     use lichtung_plot::style::{LinePattern, PointShape, StyleOverride};
+    use lichtung_plot::NumericFormat;
 
     let ink = Color::rgb(24, 36, 48);
     let wash = ink.alpha(0.375)?;
@@ -625,7 +631,7 @@ fn overlaid_key_keeps_repeated_strokes_in_paint_order() -> Result<()> {
         .unwrap();
     let (fill_min_x, fill_max_x, fill_min_y, fill_max_y) = bounds(&parse_points(polygon));
     assert!((fill_max_x - fill_min_x - em).abs() <= 0.01);
-    assert!(((fill_min_y + fill_max_y) / 2.0 - fill_center).abs() <= 0.01);
+    assert!((f64::midpoint(fill_min_y, fill_max_y) - fill_center).abs() <= 0.01);
     let line = doc
         .descendants()
         .find(|n| n.has_tag_name("polyline") && n.attribute("fill") == Some("none"))
@@ -633,9 +639,9 @@ fn overlaid_key_keeps_repeated_strokes_in_paint_order() -> Result<()> {
     let line_points = parse_points(line);
     let (line_min_x, line_max_x, line_min_y, line_max_y) = bounds(&line_points);
     assert!((line_max_x - line_min_x - 2.0 * em).abs() <= 0.01);
-    assert!(((line_min_y + line_max_y) / 2.0 - line_center).abs() <= 0.01);
+    assert!((f64::midpoint(line_min_y, line_max_y) - line_center).abs() <= 0.01);
     assert_eq!(line_points.len(), 2);
-    let line_center_x = (line_min_x + line_max_x) / 2.0;
+    let line_center_x = f64::midpoint(line_min_x, line_max_x);
     assert!((line_center_x - line_points[0].0 - em).abs() < 0.01);
 
     // Horizontal flow keeps one row baseline and shifts every key by its first
@@ -688,7 +694,6 @@ fn overlaid_key_keeps_repeated_strokes_in_paint_order() -> Result<()> {
     }
 
     // Horizontal numbers keep a common first-line row even when one label wraps.
-    use lichtung_plot::{formatting::NumericLabels, NumericFormat};
     let format = NumericFormat::default().set_function(|ctx| {
         Ok(NumericLabels::new(
             ctx.values()
@@ -791,7 +796,12 @@ fn overlaid_key_keeps_repeated_strokes_in_paint_order() -> Result<()> {
     assert!(!opacities.is_empty() && opacities.iter().all(Option::is_none));
     let fixed_plot = plot(Some(0.5))?.render()?;
     let opacities = legend_circle_opacities(&fixed_plot)?;
-    assert!(!opacities.is_empty() && opacities.iter().all(|opacity| *opacity == Some(0.5)));
+    assert!(
+        !opacities.is_empty()
+            && opacities
+                .iter()
+                .all(|opacity| opacity.is_some_and(|value| (value - 0.5).abs() < 1e-9))
+    );
     let data_plot = scatter()
         .hue(CategoryValues::new("site", ["A", "A", "B", "B"])?)
         .point_alpha(lichtung_plot::scales::AlphaEncoding::observations(
@@ -804,7 +814,7 @@ fn overlaid_key_keeps_repeated_strokes_in_paint_order() -> Result<()> {
         !opacities.is_empty()
             && opacities
                 .iter()
-                .all(|opacity| opacity.is_none_or(|value| value == 1.0))
+                .all(|opacity| opacity.is_none_or(|value| (value - 1.0).abs() < 1e-9))
     );
     let data_display = svg(&data_plot)?;
     let data_doc = roxmltree::Document::parse(&data_display).unwrap();
@@ -1099,16 +1109,16 @@ fn legend_groups_isolate_same_domain_colorbars_and_orientations() -> Result<()> 
             .legend(base.legend().clone().spacing(spacing)?)
             .build()?;
         let group = |label: &str| -> Result<LegendGroup> {
-            Ok(LegendGroup::entries([LegendEntry::new(
+            LegendGroup::entries([LegendEntry::new(
                 label,
                 LegendSymbol::point(Color::rgb(20, 40, 60)),
-            )])?)
+            )])
         };
-        Ok(Canvas::grid(1, 1)?.theme(theme).panel(
+        Canvas::grid(1, 1)?.theme(theme).panel(
             0,
             0,
             Legend::groups([group("first")?, group("second")?])?,
-        )?)
+        )
     };
     let default = two("default")?.render()?;
     let wide = two("wide")?.render()?;

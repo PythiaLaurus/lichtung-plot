@@ -965,6 +965,10 @@ impl Legend {
         self.available_width
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one feedback pass observes every frozen local guide operand"
+    )]
     pub(crate) fn observe_feedback(
         &self,
         round: &mut crate::layout::kernel::FeedbackRound,

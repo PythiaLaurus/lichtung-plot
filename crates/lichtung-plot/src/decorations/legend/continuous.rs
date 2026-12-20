@@ -24,7 +24,7 @@ fn centered_text(plan: ResolvedTextPlan, x: f64, y: f64) -> Result<PlacedText, E
         &plan,
         None,
     )?;
-    Ok(PlacedText { placement, plan })
+    Ok(PlacedText { plan, placement })
 }
 
 fn top_aligned_text(plan: ResolvedTextPlan, x: f64, top: f64) -> Result<PlacedText, Error> {
@@ -34,7 +34,7 @@ fn top_aligned_text(plan: ResolvedTextPlan, x: f64, top: f64) -> Result<PlacedTe
         &plan,
         None,
     )?;
-    Ok(PlacedText { placement, plan })
+    Ok(PlacedText { plan, placement })
 }
 
 fn projected_minimum(
