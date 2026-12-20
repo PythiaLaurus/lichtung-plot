@@ -652,30 +652,24 @@ fn calendar_keys_rebuild_across_the_full_native_year_range() -> lichtung_plot::R
     Ok(())
 }
 
-#[test]
-fn parquet_measurements_follow_selected_fields_and_retain_cf_offsets() -> lichtung_plot::Result<()>
-{
+fn write_measured_parquet(
+    path: &std::path::Path,
+    encoded: &str,
+    epoch: &str,
+) -> lichtung_plot::Result<()> {
     use arrow_array::{Float64Array, RecordBatch, UInt64Array};
     use arrow_schema::{DataType, Field, Schema};
-    use lichtung_plot::units::{Quantity, Unit, UnitRegistry};
     use std::{collections::HashMap, fs::File, sync::Arc};
 
-    let step = UnitRegistry::standard()
-        .define("gauge_step", Quantity::new(0.5, "mm")?)?
-        .parse("gauge_step")?;
-    let encoded = step.to_arrow_metadata()?;
-    assert_eq!(Unit::from_arrow_metadata(&encoded)?, step);
-    assert!(Unit::from_arrow_metadata(&encoded.replace("scientific-1:", "unknown:")).is_err());
     let field = |name: &str, dtype, key: &str, value: &str| {
         Field::new(name, dtype, true)
             .with_metadata(HashMap::from([(key.to_owned(), value.to_owned())]))
     };
     let native = "org.lichtung.plot.unit";
-    let epoch = "ns since 2000-01-01T01:00:00.000000001+01:00";
     let schema = Arc::new(Schema::new_with_metadata(
         vec![
             field("time", DataType::Float64, "units", epoch),
-            field("gauge", DataType::Float64, native, &encoded),
+            field("gauge", DataType::Float64, native, encoded),
             field("unknown", DataType::Float64, native, "v2:mm"),
             field("id", DataType::UInt64, native, "v1:1"),
         ],
@@ -691,16 +685,28 @@ fn parquet_measurements_follow_selected_fields_and_retain_cf_offsets() -> lichtu
         ],
     )
     .unwrap();
-    let dir = tempfile::tempdir()?;
-    let mut writer = parquet::arrow::ArrowWriter::try_new(
-        File::create(dir.path().join("measure.parquet"))?,
-        schema,
-        None,
-    )
-    .unwrap();
+    let mut writer =
+        parquet::arrow::ArrowWriter::try_new(File::create(path)?, schema, None).unwrap();
     writer.write(&batch).unwrap();
     writer.close().unwrap();
 
+    Ok(())
+}
+
+#[test]
+fn parquet_measurements_follow_selected_fields_and_retain_cf_offsets() -> lichtung_plot::Result<()>
+{
+    use lichtung_plot::units::{Quantity, Unit, UnitRegistry};
+
+    let step = UnitRegistry::standard()
+        .define("gauge_step", Quantity::new(0.5, "mm")?)?
+        .parse("gauge_step")?;
+    let encoded = step.to_arrow_metadata()?;
+    assert_eq!(Unit::from_arrow_metadata(&encoded)?, step);
+    assert!(Unit::from_arrow_metadata(&encoded.replace("scientific-1:", "unknown:")).is_err());
+    let epoch = "ns since 2000-01-01T01:00:00.000000001+01:00";
+    let dir = tempfile::tempdir()?;
+    write_measured_parquet(&dir.path().join("measure.parquet"), &encoded, epoch)?;
     let path = dir.path().join("line.toml");
     let plot_source = |name: &str, options: &str| {
         file_recipe(
