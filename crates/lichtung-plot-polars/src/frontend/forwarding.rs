@@ -25,6 +25,99 @@ use crate::{
     NumericFormat, Output, Plot, Text, Theme,
 };
 
+macro_rules! axis_units {
+    ($source:ident, $target:ident, $with:ident, $relation:ident, $get:ident, $declaration:ident, $get_target:ident, $clear:ident, $clear_target:ident, $limits:ident) => {
+        impl<K: kind::Marker> PlotAdapter<'_, K> {
+            /// Declare the source unit of bare values. This preserves the original magnitudes.
+            pub fn $source(mut self, unit: impl crate::units::IntoUnit) -> crate::Result<Self> {
+                self.plot = self.plot.$source(unit)?;
+                Ok(self)
+            }
+
+            /// Set the display target. With a fixed target, subsequent bare limits use that unit.
+            pub fn $target(
+                mut self,
+                unit: impl crate::units::IntoUnitTarget,
+            ) -> crate::Result<Self> {
+                self.plot = self.plot.$target(unit)?;
+                Ok(self)
+            }
+
+            /// Convert to a fixed target through an explicit physical relation.
+            /// Setting or clearing the ordinary target removes the relation.
+            pub fn $with(
+                mut self,
+                target: impl crate::units::IntoUnit,
+                relation: crate::units::Equivalency,
+            ) -> crate::Result<Self> {
+                self.plot = self.plot.$with(target, relation)?;
+                Ok(self)
+            }
+
+            /// Physical relation explicitly selected for this axis.
+            pub fn $relation(&self) -> Option<crate::units::Equivalency> {
+                self.plot.$relation()
+            }
+
+            /// Clear the axis declaration while retaining any source column unit.
+            pub fn $clear(mut self) -> crate::Result<Self> {
+                self.plot = self.plot.$clear()?;
+                Ok(self)
+            }
+
+            /// Clear the authored target and infer it from participating sources.
+            pub fn $clear_target(mut self) -> crate::Result<Self> {
+                self.plot = self.plot.$clear_target()?;
+                Ok(self)
+            }
+
+            /// Read the limits and the references captured when they were set.
+            pub fn $limits(&self) -> Option<[(f64, Option<&crate::units::Unit>); 2]> {
+                self.plot.$limits()
+            }
+
+            /// Read the source unit, including any column declaration.
+            pub fn $get(&self) -> Option<&crate::units::Unit> {
+                self.plot.$get()
+            }
+
+            /// Read the original source declaration without preparing the plot.
+            pub fn $declaration(&self) -> Option<&str> {
+                self.plot.$declaration()
+            }
+
+            /// Read the configured target, including an automatic selection policy.
+            pub fn $get_target(&self) -> Option<&crate::units::UnitTarget> {
+                self.plot.$get_target()
+            }
+        }
+    };
+}
+axis_units!(
+    x_unit,
+    x_target_unit,
+    x_target_unit_with,
+    get_x_equivalency,
+    get_x_unit,
+    get_x_unit_declaration,
+    get_x_target_unit,
+    clear_x_unit,
+    clear_x_target_unit,
+    get_x_physical_limits
+);
+axis_units!(
+    y_unit,
+    y_target_unit,
+    y_target_unit_with,
+    get_y_equivalency,
+    get_y_unit,
+    get_y_unit_declaration,
+    get_y_target_unit,
+    clear_y_unit,
+    clear_y_target_unit,
+    get_y_physical_limits
+);
+
 macro_rules! forward {
     ($name:ident($($arg:ident: $ty:ty),* $(,)?) $(=> $bound:ident)?) => {
         impl<K: kind::Marker> PlotAdapter<'_, K> {
@@ -60,6 +153,8 @@ forward!(subtitle_alignment(alignment: TextAlignment));
 forward!(theme(theme: impl Into<Option<Theme>>));
 forward!(default_theme(theme: impl Into<Option<Theme>>));
 forward!(width(width: u32));
+forward!(height(height: u32));
+forward!(clear_size());
 forward!(max_width(maximum: u32));
 forward!(size(width: u32, height: u32));
 forward!(color_label(label: impl Into<Text>) => ContinuousColor);
@@ -105,6 +200,9 @@ impl<K: kind::NumericX> PlotAdapter<'_, K> {
     }
 
     /// Forward native `x_limits` configuration for numeric or temporal bounds.
+    /// Bare limits capture the current fixed target, or the unique source unit.
+    /// Later target changes preserve that physical window. Pass two
+    /// [`crate::units::Quantity`] endpoints to specify their own references.
     #[must_use]
     pub fn x_limits<B: Into<lichtung_plot::coordinates::AxisBound>>(
         mut self,
@@ -132,6 +230,9 @@ impl<K: kind::NumericY> PlotAdapter<'_, K> {
     }
 
     /// Forward native `y_limits` configuration for numeric or temporal bounds.
+    /// Bare limits capture the current fixed target, or the unique source unit.
+    /// Later target changes preserve that physical window. Pass two
+    /// [`crate::units::Quantity`] endpoints to specify their own references.
     #[must_use]
     pub fn y_limits<B: Into<lichtung_plot::coordinates::AxisBound>>(
         mut self,
@@ -925,6 +1026,12 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     #[must_use]
     pub fn get_labels(&self) -> &crate::formatting::Labels {
         self.plot.get_labels()
+    }
+
+    /// Inspect the authored standalone page request.
+    #[must_use]
+    pub fn get_size(&self) -> Option<crate::layout::SizeRequest> {
+        self.plot.get_size()
     }
 
     /// Request an exact physical size, retaining the native source lookup.

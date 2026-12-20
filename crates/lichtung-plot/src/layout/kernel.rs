@@ -601,7 +601,7 @@ impl RootRequest {
         Self::ExactWidth(width.to_bits())
     }
 
-    pub(crate) fn height(height: f64) -> Self {
+    pub(crate) const fn height(height: f64) -> Self {
         Self::ExactHeight(height.to_bits())
     }
 

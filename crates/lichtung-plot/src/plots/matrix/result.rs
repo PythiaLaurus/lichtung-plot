@@ -75,6 +75,8 @@ fn diagonal_results(
                 bandwidth: group.bandwidths[sample_column].expect("active Matrix diagonal"),
                 denominator: group.alphas.len(),
                 display: Some(DensityDisplay {
+                    position_unit: density.units.position.as_ref(),
+                    density_unit: density.units.density.as_ref(),
                     values: &display,
                     divisor: None,
                     weight: Some(curve.weight),
@@ -115,10 +117,11 @@ fn prepare_result(
     selected: Option<&GroupKey>,
 ) -> Result<Vec<DensityResult>> {
     let variables = chart.matrix_variables().expect("actual matrix variables");
-    let variable = &variables
-        .get_at(column)
-        .expect("actual diagonal variable")
-        .values;
+    let entry = variables.get_at(column).expect("actual diagonal variable");
+    let target = chart.resolve_matrix_display(entry)?;
+    let units =
+        crate::plots::kde_units::KdeUnits::new(chart.matrix_source(entry), target.as_ref(), true)?;
+    let variable = &entry.values;
     let name = variable.name();
     let (groups, _) = super::build_groups(chart, &[Some(variable)], data, None, |_| true)?;
     let range = super::matrix_support_range(
@@ -133,7 +136,7 @@ fn prepare_result(
             .map(crate::CategoryValues::original_name),
     )?;
     let count = groups.iter().map(|group| group.alphas.len()).sum();
-    let groups = if let Some(selected) = selected {
+    let mut groups = if let Some(selected) = selected {
         let mut retained = Vec::new();
         for group in groups {
             if crate::data::group_key::CollectiveKeys::new(chart, &group.identity)?
@@ -152,7 +155,8 @@ fn prepare_result(
     if groups.is_empty() {
         return Ok(Vec::new());
     }
-    let (density, _) = super::prepare_density(chart, &groups, 0, name, range.domain, count)?;
+    let (density, _) =
+        super::prepare_density(chart, &mut groups, 0, name, range.domain, count, units)?;
     diagonal_results(chart, owner, &groups, column, 0, &density)
 }
 

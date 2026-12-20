@@ -1075,6 +1075,27 @@ impl<K: crate::kind::Marker> Plot<K> {
         self
     }
 
+    /// Set the exact outer height in CSS pixels at natural width.
+    /// Replaces any previous size. Zero or insufficient height fails preflight.
+    #[must_use]
+    pub const fn height(mut self, height: u32) -> Self {
+        self.description.root_size = crate::layout::RootRequest::height(height as f64);
+        self
+    }
+
+    /// Read the standalone request before layout, or None for natural sizing.
+    #[must_use]
+    pub fn get_size(&self) -> Option<crate::layout::SizeRequest> {
+        self.description.root_size.authored()
+    }
+
+    /// Restore natural width and measured height.
+    #[must_use]
+    pub const fn clear_size(mut self) -> Self {
+        self.description.root_size = crate::layout::RootRequest::Natural;
+        self
+    }
+
     /// Cap the natural complete outer width and measure height at the selected width.
     ///
     /// This replaces any earlier sizing request. It does not fill a cap wider
@@ -1379,6 +1400,7 @@ impl<K: crate::kind::NumericX> Plot<K> {
         axis.breaks = normalized;
         if let Some(units) = &mut axis.units {
             units.breaks = None;
+            units.captured.breaks = None;
         }
         self.description.capture_axis_config(0);
         Ok(self)
@@ -1455,6 +1477,7 @@ impl<K: crate::kind::NumericY> Plot<K> {
         axis.breaks = normalized;
         if let Some(units) = &mut axis.units {
             units.breaks = None;
+            units.captured.breaks = None;
         }
         self.description.capture_axis_config(1);
         Ok(self)
@@ -2651,7 +2674,9 @@ fn set_axis_limits(
 ) {
     use crate::coordinates::{time::TemporalWindow, AxisValue};
     if min.1.is_some() || max.1.is_some() || axis.units.is_some() {
-        axis.units_mut().window = [min.1, max.1];
+        let state = axis.units_mut();
+        state.window = [min.1, max.1];
+        state.captured.window = state.equivalency;
     }
     axis.window = None;
     axis.temporal_window = None;
@@ -2696,6 +2721,7 @@ fn axis_generation(axis: &crate::layout::AuthoredAxisSpec) -> AxisTickPolicy {
 fn set_axis_generation(axis: &mut crate::layout::AuthoredAxisSpec, policy: AxisTickPolicy) {
     if let Some(units) = &mut axis.units {
         units.generation = None;
+        units.captured.generation = None;
     }
     match policy {
         AxisTickPolicy::Numeric(generation) => {

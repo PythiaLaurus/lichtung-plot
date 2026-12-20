@@ -2584,3 +2584,232 @@ fn guide_gaps_clip_band_fill_and_thick_caps() -> lichtung_plot::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn projected_quantities_follow_the_frozen_destination_and_round_trip() -> lichtung_plot::Result<()>
+{
+    use lichtung_plot::{
+        recipe::Recipe,
+        units::{Quantity, UnitRegistry},
+    };
+    let base = Plot::scatter(
+        NumericValues::new("time", [0., 20.]),
+        NumericValues::new("height", [0., 10.]),
+    )
+    .x_unit("mm")?
+    .x_limits(0., 20.)
+    .x_target_unit("cm")?
+    .y_unit("mm")?
+    .y_limits(0., 10.)
+    .size(520, 340);
+    let frozen = base.render()?;
+    let _updated = base.x_target_unit("m")?;
+    let path = PanelPath::root();
+    let area = frozen.layout_report()?.rect(&RectRef::plot_area(&path))?;
+    let center = (
+        area.left() + area.width() * 0.5,
+        area.top() + area.height() * 0.5,
+    );
+    let pin = PlacePoint::project((Quantity::new(10., "mm")?, Quantity::new(5., "mm")?))?
+        .panel(path)?
+        .offset(9., -6.)?;
+    assert_eq!(pin.projected_units()[0].unwrap().expression(), "mm");
+    let color = [1, 253, 81, 255];
+    let mark = image(7, 7, color);
+    let paint = |pin: PlacePoint| -> lichtung_plot::Result<_> {
+        Placement::at(&mark, pin).map(|p| p.anchor(Anchor::Center))
+    };
+    let pixels = frozen.compose([paint(pin)?])?.pixels()?;
+    assert_eq!(sample(&pixels, center.0 + 9., center.1 - 6.), color);
+
+    let pitch = UnitRegistry::standard()
+        .define("lab_pitch", Quantity::new(0.5, "mm")?)?
+        .parse("lab_pitch")?;
+    let custom = PlacePoint::project((Quantity::new(20., pitch)?, 5.))?;
+    let directory = tempfile::tempdir()?;
+    let file = directory.path().join("physical-pin.toml");
+    paint(custom)?.get_recipe()?.write(&file)?;
+    let recipe = Recipe::read(&file)?;
+    let placements = recipe.placements_with(&Bindings::new().bind("placement_0_asset", &mark)?)?;
+    let replay = frozen.compose(placements)?.pixels()?;
+    assert_eq!(sample(&replay, center.0, center.1), color);
+    let bad = PlacePoint::project((Quantity::new(1., "s")?, 5.))?;
+    let error = frozen.compose([paint(bad)?]).expect_err("incompatible x");
+    assert!(error.to_string().contains("projected x"), "{error}");
+    let untyped = Plot::scatter(
+        NumericValues::new("x", [0., 20.]),
+        NumericValues::new("y", [0., 10.]),
+    )
+    .render()?;
+    let restored = recipe.placements_with(&Bindings::new().bind("placement_0_asset", &mark)?)?;
+    assert!(untyped.compose(restored).is_err());
+    Ok(())
+}
+
+#[test]
+fn projected_layers_use_the_frozen_reference_without_retraining() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        elements::{ElementQuery, LayerSlot},
+        scales::ColorChannel,
+        Color, Element, Layer,
+    };
+    let panel = PanelPath::root();
+    let base = Plot::scatter(
+        NumericValues::new("x", [0., 20.]),
+        NumericValues::new("y", [0., 10.]),
+    )
+    .x_unit("mm")?
+    .x_limits(0., 20.)
+    .x_target_unit("cm")?
+    .y_unit("mm")?
+    .y_limits(0., 10.)
+    .size(520, 340);
+    let frozen = base.render()?;
+    let area = frozen.layout_report()?.rect(&RectRef::plot_area(&panel))?;
+    let center = (
+        area.left() + area.width() * 0.5,
+        area.top() + area.height() * 0.5,
+    );
+    let ink = ColorChannel::fixed(Color::rgb(253, 7, 111));
+    let source = Plot::scatter(
+        NumericValues::new("x", [10.]),
+        NumericValues::new("y", [0.5]),
+    )
+    .x_unit("mm")?
+    .x_target_unit("m")?
+    .y_unit("cm")?
+    .point_color(ink.clone());
+    let layer =
+        source.read_element(&source.element_ref(ElementQuery::root().slot(LayerSlot::Primary))?)?;
+    let placed =
+        Placement::boxed(layer, RectRef::plot_area(&panel))?.projection_from(panel.clone());
+    let displayed = frozen.compose([placed])?;
+    assert!(color_near(&displayed.pixels()?, center, [253, 7, 111, 255]));
+    assert_eq!(source.get_x_unit_declaration(), Some("mm"));
+    let rows = |x: NumericValues| -> lichtung_plot::Result<_> {
+        Layer::new([Element::point().point_radius(5.)?])
+            .x(x)?
+            .y(NumericValues::new("height", [5.]))?
+            .point_color(ink.clone())
+    };
+    let untyped = NumericValues::new("distance", [10.]);
+    for x in [
+        untyped.clone(),
+        NumericValues::new("distance", [0.01]).unit("m")?,
+    ] {
+        let added = Placement::boxed(rows(x)?, area)?.projection_from((&frozen, &panel));
+        let displayed = frozen.compose([added])?;
+        assert!(color_near(&displayed.pixels()?, center, [253, 7, 111, 255]));
+    }
+    let wrong =
+        Placement::boxed(rows(untyped.clone().unit("kg")?)?, area)?.projection_from(panel.clone());
+    assert!(frozen.compose([wrong]).is_err());
+    let typed = Plot::scatter(
+        NumericValues::new("x", [0., 20.]).unit("mm")?,
+        NumericValues::new("y", [0., 10.]),
+    )
+    .x_target_unit("cm")?
+    .y_unit("mm")?
+    .render()?;
+    let missing = Placement::boxed(rows(untyped)?, area)?.projection_from(panel);
+    let error = typed
+        .compose([missing])
+        .expect_err("untyped source")
+        .to_string();
+    assert!(
+        error.contains("source") && error.contains("distance"),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn projected_piece_moves_on_the_destination_without_reprojecting_its_source(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{elements::LayerSlot, scales::ColorChannel, units::Quantity, Color};
+    let ink = [249, 9, 111, 255];
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let original = Plot::scatter(
+        NumericValues::new("t", [1.]),
+        NumericValues::new("mass", [2.]),
+    )
+    .x_unit("s")?
+    .y_unit("kg")?
+    .x_limits(0., 2.)
+    .y_limits(0., 4.)
+    .x_scale(AxisScale::function(
+        move |x| {
+            count.fetch_add(1, Ordering::SeqCst);
+            Ok(x)
+        },
+        Ok,
+    ))
+    .point_color(ColorChannel::fixed(Color::rgb(249, 9, 111)));
+    let piece = original
+        .render()?
+        .drawn_element(&original.element_ref(LayerSlot::Primary)?)?;
+    calls.store(0, Ordering::SeqCst);
+    let destination = Plot::scatter(
+        NumericValues::new("width", [0., 2.]),
+        NumericValues::new("height", [0., 10.]),
+    )
+    .x_unit("cm")?
+    .y_unit("mm")?
+    .x_limits(0., 2.)
+    .y_limits(0., 10.)
+    .render()?;
+    let area = destination
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    let pin = PlacePoint::project((Quantity::new(10., "mm")?, Quantity::new(5., "mm")?))?;
+    let placement = Placement::at(&piece, pin)?.anchor(Anchor::Center);
+    let moved = destination.compose([placement])?.pixels()?;
+    let center = (
+        area.left() + area.width() / 2.,
+        area.top() + area.height() / 2.,
+    );
+    assert!(color_near(&moved, center, ink));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[test]
+fn projected_box_uses_destination_quantities_and_a_separate_physical_supplier(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        layout::BoxTarget, scales::ColorChannel, units::Quantity, Color, Element, Layer,
+    };
+    let plot = || {
+        Plot::scatter(
+            NumericValues::new("x", [0., 2.]),
+            NumericValues::new("y", [0., 10.]),
+        )
+        .x_limits(0., 2.)
+        .y_limits(0., 10.)
+        .size(520, 340)
+    };
+    let supplier = plot().x_unit("s")?.y_unit("kg")?.render()?;
+    let destination = plot().x_unit("cm")?.y_unit("mm")?.render()?;
+    let area = destination
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    let target = BoxTarget::corners(
+        PlacePoint::project((Quantity::new(0., "mm")?, Quantity::new(1., "cm")?))?,
+        PlacePoint::project((Quantity::new(20., "mm")?, 0.))?,
+    );
+    let layer = Layer::new([Element::point().point_radius(5.)?])
+        .x(NumericValues::new("time", [1000.]).unit("ms")?)?
+        .y(NumericValues::new("mass", [5000.]).unit("g")?)?
+        .point_color(ColorChannel::fixed(Color::rgb(249, 9, 111)))?;
+    let placement = Placement::boxed(&layer, target)?
+        .projection_from((&supplier, PanelPath::root()))
+        .fit(ObjectFit::Fill);
+    let result = destination.compose([placement])?.pixels()?;
+    let center = (
+        area.left() + area.width() / 2.,
+        area.top() + area.height() / 2.,
+    );
+    assert!(color_near(&result, center, [249, 9, 111, 255]));
+    Ok(())
+}

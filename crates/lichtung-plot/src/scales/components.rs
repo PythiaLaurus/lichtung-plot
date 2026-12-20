@@ -683,6 +683,7 @@ impl ComponentColorScale {
                 ..
             } => {
                 for (dom, norm) in domains.iter().zip(norms.iter()) {
+                    norm.validate_log_parameters()?;
                     if let Some(d) = dom {
                         norm.validate_domain(d.as_pair())?;
                     }

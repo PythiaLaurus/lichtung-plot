@@ -745,3 +745,190 @@ fn matrix_variables_are_local_to_each_canvas_mount() -> Result<()> {
     assert!(cell(0, 0).x_range().1 < cell(0, 1).x_range().0);
     Ok(())
 }
+
+fn y_unit(frame: &TimedOutput, path: &PanelPath) -> Result<String> {
+    fn find<'a>(
+        nodes: &'a [crate::layout::LayoutNode],
+        path: &PanelPath,
+    ) -> Option<&'a crate::units::Unit> {
+        nodes.iter().find_map(|node| {
+            node.y_unit()
+                .filter(|_| node.owner() == path)
+                .or_else(|| find(node.children(), path))
+        })
+    }
+    Ok(find(frame.output().layout_report()?.nodes(), path)
+        .expect("physical panel")
+        .expression()
+        .to_owned())
+}
+
+fn distances(values: [f64; 2], unit: &str) -> Result<Plot<crate::kind::Line>> {
+    Ok(Plot::line(
+        NumericValues::new("time", [1., 2.]),
+        NumericValues::new("distance", values).unit(unit)?,
+    ))
+}
+
+#[test]
+fn measured_frames_preserve_physical_positions_and_configurations() -> Result<()> {
+    use crate::{output::Format, units::UnitTarget};
+    let first = distances([10., 20.], "mm")?.y_limits(0., 25.);
+    let second = distances([1., 2.], "cm")?.y_limits(0., 2.5);
+    for policy in [UnitTarget::fixed("cm")?, UnitTarget::automatic()] {
+        let a = first.clone().y_target_unit(&policy)?;
+        let b = second.clone().y_target_unit(&policy)?;
+        let frames = Frames::from_figures([(&a, JAN), (&b, FEB)])?;
+        let _changed = a.y_target_unit("m")?;
+        let out = frames.render()?;
+        let unit = y_unit(&out[0], &PanelPath::root())?;
+        let image = out[0].output().encode(Format::png())?;
+        for frame in &out[1..] {
+            assert_eq!(y_unit(frame, &PanelPath::root())?, unit);
+            assert_eq!(
+                projection(frame, PanelPath::root()).y_range(),
+                projection(&out[0], PanelPath::root()).y_range()
+            );
+            assert!(frame.output().encode(Format::png())? == image);
+        }
+        let FrameItem::Configured(key) = frames.frame(0)? else {
+            panic!()
+        };
+        assert_eq!(key.get_plot().unwrap().get_y_unit_declaration(), Some("mm"));
+        assert_eq!(
+            out.iter().map(TimedOutput::duration).sum::<Duration>(),
+            JAN + FEB
+        );
+        let saved = Frames::from_outputs(out).render()?;
+        assert_eq!(y_unit(&saved[1], &PanelPath::root())?, unit);
+    }
+    Ok(())
+}
+
+#[test]
+fn measured_frame_auto_uses_the_full_domain_and_per_frame_keeps_individual_units() -> Result<()> {
+    use crate::units::UnitTarget;
+    let small = distances([-2., 2.], "mm")?.y_target_unit(UnitTarget::automatic())?;
+    let large = distances([0., 300.], "cm")?.y_target_unit(UnitTarget::automatic())?;
+    let frames = Frames::from_figures([(&small, JAN), (&large, FEB)])?;
+    let shared = frames.render()?;
+    let panel = PanelPath::root();
+    for frame in &shared {
+        assert_eq!(y_unit(frame, &panel)?, "m");
+        let (low, high) = projection(frame, &panel).y_range();
+        assert!(low <= -0.002 && (3.0..10.0).contains(&high));
+    }
+    let independent = frames.domains(FrameDomains::PerFrame).render()?;
+    assert_eq!(y_unit(&independent[0], &panel)?, "mm");
+    assert_eq!(y_unit(&independent[1], &panel)?, "m");
+    let a = small.clone().y_target_unit("cm")?;
+    let b = large.y_target_unit("m")?;
+    let conflict = Frames::from_figures([(&a, JAN), (&b, FEB), (&a, JAN)])?;
+    let error = conflict.clone().render().unwrap_err();
+    assert_eq!(error.diagnostic().unwrap().context().frame(), Some(1));
+    assert!(error.to_string().contains("y axis"), "{error}");
+    let separate = conflict.domains(FrameDomains::PerFrame).render()?;
+    assert_eq!(y_unit(&separate[1], &panel)?, "m");
+    let seconds = distances([1., 2.], "s")?.y_target_unit(UnitTarget::automatic())?;
+    let incompatible = Frames::from_figures([(&small, JAN), (&seconds, FEB)])?;
+    assert!(incompatible.render().is_err());
+    Ok(())
+}
+
+#[test]
+fn measured_frame_targets_cross_canvas_links_by_mount() -> Result<()> {
+    use crate::units::UnitTarget;
+    let canvas = |length: f64| -> Result<_> {
+        let plot = |value| distances([0., value], "mm")?.y_target_unit(UnitTarget::automatic());
+        Canvas::grid(1, 3)?
+            .size(1440, 420)
+            .panel(0, 0, plot(2.)?)?
+            .panel(0, 1, plot(length)?)?
+            .panel(0, 2, plot(4.)?)?
+            .range_group(AxisRef::Y, [(0, 0), (0, 1)])
+    };
+    let frames = Frames::from_figures([(canvas(10.)?, JAN), (canvas(2000.)?, FEB)])?;
+    for frame in frames.render()? {
+        for index in 0..2 {
+            assert_eq!(y_unit(&frame, &(0, index).into())?, "m");
+        }
+        assert_eq!(y_unit(&frame, &(0, 2).into())?, "mm");
+    }
+    Ok(())
+}
+
+#[test]
+fn measured_frame_recipe_retrains_from_the_rebound_physical_values() -> Result<()> {
+    use crate::{
+        recipe::{Bindings, RecipeDocument},
+        units::UnitTarget,
+    };
+    let make = |unit| -> Result<_> {
+        Plot::line(
+            NumericValues::new("time", [1., 2.]),
+            NumericValues::new("distance", [1., 2.]),
+        )
+        .y_unit(unit)?
+        .y_target_unit(UnitTarget::automatic())
+    };
+    let frames = Frames::from_figures([(make("mm")?, JAN), (make("cm")?, FEB)])?;
+    let mut bindings = Bindings::new();
+    for (index, distances) in [[1000., 2000.], [100., 200.]].into_iter().enumerate() {
+        bindings = bindings
+            .bind(
+                format!("frame_{index}_x"),
+                NumericValues::new("time", [1., 2.]),
+            )?
+            .bind(
+                format!("frame_{index}_y"),
+                NumericValues::new("distance", distances),
+            )?;
+    }
+    let RecipeDocument::Frames(rebuilt) = frames.get_recipe()?.build_document_with(&bindings)?
+    else {
+        panic!()
+    };
+    for (index, unit) in ["mm", "cm"].into_iter().enumerate() {
+        let FrameItem::Configured(key) = rebuilt.frame(index)? else {
+            panic!()
+        };
+        assert_eq!(key.get_plot().unwrap().get_y_unit_declaration(), Some(unit));
+    }
+    let result = rebuilt.render()?;
+    assert_eq!(result.len(), 2);
+    for frame in &result {
+        assert_eq!(y_unit(frame, &PanelPath::root())?, "m");
+    }
+    Ok(())
+}
+
+#[test]
+fn measured_nested_ranges_resolve_named_paths_to_the_actual_mounts() -> Result<()> {
+    use crate::units::UnitTarget;
+    let canvas = |value| -> Result<_> {
+        let panel = |y| distances([0., y], "mm")?.y_target_unit(UnitTarget::automatic());
+        let child = Canvas::grid(1, 1)?
+            .panel(0, 0, panel(value)?)?
+            .name_panel(0, 0, "leaf")?;
+        Canvas::grid(1, 2)?
+            .size(1080, 420)
+            .subgrid(0, 0, child)?
+            .panel(0, 1, panel(2.)?)?
+            .range_group(
+                AxisRef::Y,
+                [
+                    PanelPath::root().panel(0, 0).panel_named("leaf"),
+                    (0, 1).into(),
+                ],
+            )
+    };
+    let output = Frames::from_figures([(canvas(2.)?, JAN), (canvas(2000.)?, FEB)])?.render()?;
+    for frame in output {
+        assert_eq!(y_unit(&frame, &(0, 1).into())?, "m");
+        assert_eq!(
+            y_unit(&frame, &PanelPath::root().panel(0, 0).panel(0, 0))?,
+            "m"
+        );
+    }
+    Ok(())
+}

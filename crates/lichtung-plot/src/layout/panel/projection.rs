@@ -1685,6 +1685,46 @@ mod unproject_tests {
     }
 
     #[test]
+    fn reversed_log_axis_preserves_increasing_tick_values_and_inverts_positions(
+    ) -> crate::Result<()> {
+        use crate::coordinates::MinorTicks;
+
+        let range = (0.25, 4.);
+        let scale = AxisScale::log(4.)?;
+        let major = scale.automatic_ticks(range, 5)?;
+        let minor = MinorTicks::log_subdivisions()
+            .generate(&major, range, &scale, &[])?
+            .positions;
+        assert_eq!(major, [0.25, 1., 4.]);
+        assert_eq!(minor, [0.5, 0.75, 2., 3.]);
+        let projection = Projection::new(range, (0., 1.), (0., 400., 0., 100.))
+            .with_axis_transforms(
+                scale,
+                AxisScale::Linear,
+                true,
+                false,
+                vec![],
+                vec![],
+                Aspect::Auto,
+            )?;
+        for ticks in [major, minor] {
+            let mut previous = f64::INFINITY;
+            for x in ticks {
+                let (px, py) = projection.project(x, 0.5);
+                assert!(px < previous);
+                previous = px;
+                // Projection rounds page coordinates to 1/1024 px. Invert
+                // the ideal position to check the continuous inverse separately.
+                let ideal = 200. * (1. - x.log(4.));
+                assert!((px - ideal).abs() <= 0.5 / 1024.);
+                let (back, _) = projection.unproject(ideal, py).unwrap();
+                assert!((back - x).abs() < 1e-10);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn unproject_inverts_log_reversed_and_breaks() {
         let base = Projection::new((1.0, 100.0), (0.0, 10.0), (10.0, 210.0, 20.0, 120.0));
         let proj = base

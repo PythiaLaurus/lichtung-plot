@@ -283,6 +283,7 @@ pub(crate) struct ColumnAlignment {
     pub(crate) axis: crate::coordinates::AxisRef,
     pub(crate) positions: Vec<crate::coordinates::AxisValue>,
     pub(crate) unit: Option<String>,
+    pub(crate) references: Option<Vec<crate::units::Unit>>,
 }
 
 #[derive(Debug, Clone)]

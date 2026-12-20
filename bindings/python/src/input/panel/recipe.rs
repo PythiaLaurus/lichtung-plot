@@ -52,7 +52,8 @@ fn locate(source: &Source<'_>, req: &BindingRequirement) -> PyResult<Vec<Selecte
                     Source::Pandas(table) => {
                         crate::values::data::capture_key(&table.keys[index])? == *query
                     }
-                    Source::Polars { names, .. } => {
+                    Source::Polars { names, .. }
+                    | Source::External(crate::input::external::Table { names, .. }) => {
                         matches!(query, RawKey::String(key) if key == &names[index])
                     }
                     Source::Numpy { .. } => false,

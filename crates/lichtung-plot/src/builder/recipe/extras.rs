@@ -171,9 +171,9 @@ fn norm_schema(_ctx: &mut Schema) -> serde_json::Value {
         "additionalProperties": false,
         "properties": {
             "kind": { "type": "string", "enum": ["linear", "log", "symlog", "asinh", "power", "two_slope", "control_points", "cyclic", "binned"] },
-            "base": { "type": "number" },
-            "linthresh": { "type": "number" },
-            "linscale": { "type": "number" },
+            "base": { "type": "number", "exclusiveMinimum": 0.0, "not": { "const": 1.0 } },
+            "linthresh": { "type": "number", "exclusiveMinimum": 0.0 },
+            "linscale": { "type": "number", "exclusiveMinimum": 0.0 },
             "linear_width": { "type": "number" },
             "gamma": { "type": "number" },
             "vcenter": { "type": "number" },
@@ -183,6 +183,11 @@ fn norm_schema(_ctx: &mut Schema) -> serde_json::Value {
             "period": { "type": "number" },
             "boundaries": { "type": "array", "items": { "type": "number" } },
             "right_closed": { "type": "boolean" }
+        },
+        "if": { "properties": { "kind": { "const": "symlog" } } },
+        "then": {
+            "required": ["linthresh"],
+            "properties": { "base": { "exclusiveMinimum": 1.0 } }
         }
     })
 }

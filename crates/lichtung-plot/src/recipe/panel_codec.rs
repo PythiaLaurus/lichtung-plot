@@ -854,6 +854,7 @@ const WIDE_ROLES: [DataRole; 2] = [DataRole::Y, DataRole::Value];
 
 const FIELD: &[grammar::Field] = &[
     grammar::mandatory::<Kind>("kind"),
+    grammar::optional::<crate::data::CfTimeReference>("cf_time"),
     grammar::custom("duration_unit", false, |_| grammar::choices(DURATION_UNITS)),
     grammar::custom("alias", false, |_| json!({"type":"string","pattern":r"\S"})),
     grammar::optional::<String>("role"),
@@ -908,6 +909,13 @@ fn fields_schema(ctx: &mut Schema, attached: bool) -> serde_json::Value {
         json!({
             "if":{"required":["duration_unit"]},
             "then":{"properties":{"kind":{"const":"duration"}}}
+        }),
+    );
+    record = grammar::with(
+        record,
+        json!({
+            "if":{"required":["cf_time"]},
+            "then":{"properties":{"kind":{"const":"instant"}}}
         }),
     );
     if attached {
@@ -1058,6 +1066,9 @@ impl Supply {
             .and_then(Item::as_str)
             .expect("validated scalar kind");
         let unit = read_duration_unit(group.fields, "duration_unit", name)?;
+        if group.fields.get("cf_time").is_some() && kind != Kind::Instant {
+            return Err(invalid("cf_time requires an instant field"));
+        }
         if let Some(identity) = group.fields.get("column_identity") {
             if kind != Kind::Numeric
                 || !matches!(selector, DataSelector::Role(role) if WIDE_ROLES.contains(role))
@@ -1215,11 +1226,16 @@ fn capture_fields<'a>(
                 capture_status(v, ctx, &path)?,
             ),
             PanelColumn::Date(v) => (Kind::Date, v.name(), ctx.temporal_dates(v, role, &path)?),
-            PanelColumn::Instant(v) => (
-                Kind::Instant,
-                v.name(),
-                ctx.temporal_instants(v, role, &path)?,
-            ),
+            PanelColumn::Instant(v) => {
+                if let Some(reference) = v.cf_reference() {
+                    field.insert("cf_time", Encode::encode(reference));
+                }
+                (
+                    Kind::Instant,
+                    v.name(),
+                    ctx.temporal_instants(v, role, &path)?,
+                )
+            }
             PanelColumn::Duration(v) => {
                 if v.unit() != DurationUnit::Nanosecond {
                     field.insert("duration_unit", v.unit().as_str().into());

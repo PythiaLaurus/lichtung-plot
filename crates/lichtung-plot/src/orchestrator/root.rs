@@ -136,8 +136,8 @@ pub(crate) struct CanvasDomains {
     pub(crate) x_group_index_by_slot: std::collections::HashMap<usize, usize>,
     pub(crate) y_group_index_by_slot: std::collections::HashMap<usize, usize>,
     /// Once-per-round resolved shared destinations read by every member assignment.
-    pub(crate) x_group_domains: std::sync::Mutex<Vec<Option<(f64, f64)>>>,
-    pub(crate) y_group_domains: std::sync::Mutex<Vec<Option<(f64, f64)>>>,
+    pub(crate) x_group_domains: std::sync::Mutex<Vec<Option<crate::canvas::measurements::Domain>>>,
+    pub(crate) y_group_domains: std::sync::Mutex<Vec<Option<crate::canvas::measurements::Domain>>>,
 }
 
 impl CanvasDomains {
@@ -159,7 +159,10 @@ impl CanvasDomains {
         let range = cache
             .get(index)
             .ok_or_else(|| Error::Render("Canvas shared domain cache is missing".into()))?;
-        Ok(range.unwrap_or_else(|| plot.axes.ranges()[side]))
+        match range {
+            Some(domain) => domain.in_unit(plot.source.payload.axes[side].effective_unit()),
+            None => Ok(plot.axes.ranges()[side]),
+        }
     }
 }
 

@@ -49,6 +49,7 @@ mod data_access;
 pub(crate) mod element_panel;
 pub(crate) mod faceted;
 pub use faceted::{FacetLayout, FacetMapMode, FacetPlotSource, Faceted};
+mod frame_units;
 pub(crate) mod guide_panel;
 mod mosaic;
 mod placement;
@@ -61,6 +62,7 @@ pub(crate) use placement::{panel_host, panel_host_named, Placements};
 #[doc(hidden)]
 pub use placement::{FreePanelReplacement, IntoFreePanelReplacement};
 pub use placement::{PanelContent, PanelSlot, ReservedSlot};
+pub(crate) mod measurements;
 mod plot_text;
 mod ranges;
 mod row_facets;
@@ -445,7 +447,7 @@ impl crate::elements::drawn::PlacementBase for ScopedPlacementBase<'_, '_> {
 
     fn project_point(
         &self,
-        point: &crate::layout::ProjectedPosition,
+        point: &crate::layout::ProjectedPoint,
         panel: Option<&PanelPath>,
         x_axis: Option<&crate::coordinates::AxisRef>,
         y_axis: Option<&crate::coordinates::AxisRef>,
@@ -4922,6 +4924,27 @@ impl Canvas {
     #[must_use]
     pub const fn width(mut self, width: u32) -> Self {
         self.root_size = crate::layout::RootRequest::width(width as f64);
+        self
+    }
+
+    /// Set the exact outer height in CSS pixels at natural width.
+    /// Replaces any previous size. Zero or insufficient height fails preflight.
+    #[must_use]
+    pub const fn height(mut self, height: u32) -> Self {
+        self.root_size = crate::layout::RootRequest::height(height as f64);
+        self
+    }
+
+    /// Read the standalone request before layout, or None for natural sizing.
+    #[must_use]
+    pub fn get_size(&self) -> Option<crate::layout::SizeRequest> {
+        self.root_size.authored()
+    }
+
+    /// Restore natural width and measured height.
+    #[must_use]
+    pub const fn clear_size(mut self) -> Self {
+        self.root_size = crate::layout::RootRequest::Natural;
         self
     }
 
@@ -11044,8 +11067,10 @@ fn resolve_canvas_group_domain(
     kind: crate::layout::kernel::FeedbackKind,
     round: &crate::layout::kernel::FeedbackRound,
     axis: &str,
-) -> Result<Option<(f64, f64)>, Error> {
-    let first = &root.plot(&group[0])?.axes.sources()[side];
+) -> Result<Option<measurements::Domain>, Error> {
+    let owner = root.plot(&group[0])?;
+    let first = &owner.axes.sources()[side];
+    let reference = owner.source.payload.axes[side].effective_unit();
     if first.base_provenance == crate::layout::RangeProvenance::Configured
         || first.categories.is_some()
     {
@@ -11063,6 +11088,11 @@ fn resolve_canvas_group_domain(
         let range = round
             .feedback_domain(&registered.scope.address, kind)
             .map_or(base, |range| (base.0.min(range.0), base.1.max(range.1)));
+        let range = measurements::translate(
+            range,
+            registered.source.payload.axes[side].effective_unit(),
+            reference,
+        )?;
         shared = Some(shared.map_or(range, |current| {
             (current.0.min(range.0), current.1.max(range.1))
         }));
@@ -11073,7 +11103,10 @@ fn resolve_canvas_group_domain(
             format!("Canvas shared {axis} domain must be finite and ascending").into(),
         ));
     }
-    Ok(Some(shared))
+    Ok(Some(measurements::Domain {
+        range: shared,
+        unit: reference.cloned(),
+    }))
 }
 
 #[expect(

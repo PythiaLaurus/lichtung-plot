@@ -1205,6 +1205,39 @@ impl CapturedPanelProjection {
         self.finish_css(px, py_up)
     }
 
+    /// Convert physical coordinates in the destination panel, before the
+    /// selected axis mapping and final CSS offset.
+    pub(crate) fn project_pin(
+        &self,
+        position: &crate::coordinates::DataPosition,
+        units: &[Option<crate::units::Unit>; 2],
+        axes: [Option<&AxisRef>; 2],
+    ) -> Result<(f64, f64)> {
+        use crate::coordinates::DataCoordinate;
+        let coordinate = |side: usize, value: &DataCoordinate| -> Result<DataCoordinate> {
+            let Some(unit) = &units[side] else {
+                return Ok(value.clone());
+            };
+            let selected = self.resolve_axis(side, axes[side])?;
+            let measurement = self
+                .metadata
+                .measurement(&selected.axis)
+                .ok_or_else(|| Error::Data("the frozen axis has no physical unit".into()))?;
+            let raw = value.get_numeric_value().ok_or_else(|| {
+                Error::Data("physical positions require numeric coordinates".into())
+            })?;
+            DataCoordinate::numeric(unit.converter_to(&measurement.effective)?.convert(raw)?)
+        };
+        if units.iter().all(Option::is_none) {
+            return self.project_position_css(position, axes[0], axes[1]);
+        }
+        let x =
+            coordinate(0, position.get_x()).map_err(|e| e.at_panel("projected x", &self.panel))?;
+        let y =
+            coordinate(1, position.get_y()).map_err(|e| e.at_panel("projected y", &self.panel))?;
+        self.project_data_pair_css(&x, &y, axes[0], axes[1])
+    }
+
     pub(crate) fn project_position_css(
         &self,
         point: &crate::coordinates::DataPosition,
@@ -1559,7 +1592,7 @@ pub(crate) trait PlacementBase {
     fn canonical_panel(&self, panel: &PanelPath) -> Result<PanelPath>;
     fn project_point(
         &self,
-        point: &crate::layout::ProjectedPosition,
+        point: &crate::layout::ProjectedPoint,
         panel: Option<&PanelPath>,
         x_axis: Option<&crate::coordinates::AxisRef>,
         y_axis: Option<&crate::coordinates::AxisRef>,

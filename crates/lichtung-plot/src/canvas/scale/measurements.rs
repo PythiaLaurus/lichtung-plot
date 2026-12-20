@@ -111,11 +111,15 @@ impl Canvas {
 
     pub(in crate::canvas) fn measured_members(&self, axes: bool) -> Result<Option<Box<Self>>> {
         let mut result = self.common_scale_targets()?;
+        let targets = axes.then(|| self.measurement_targets()).transpose()?;
         for index in 0..self.placements.len() {
             let source = result.as_deref().unwrap_or(self);
             if let Some(plot) = source.placements.plot(index) {
-                let measured = if axes {
-                    plot.measured_copy()?
+                let measured = if let Some(targets) = &targets {
+                    let shared = targets
+                        .get(&index)
+                        .map_or([None; 2], |t| t.each_ref().map(Option::as_ref));
+                    plot.measured_copy_with(shared)?
                 } else {
                     plot.measured_scale_copy()?
                 };
@@ -142,7 +146,7 @@ impl Canvas {
         Ok(result)
     }
 
-    fn common_scale_targets(&self) -> Result<Option<Box<Self>>> {
+    pub(in crate::canvas) fn common_scale_targets(&self) -> Result<Option<Box<Self>>> {
         if self.scale_groups.is_empty() {
             return Ok(None);
         }

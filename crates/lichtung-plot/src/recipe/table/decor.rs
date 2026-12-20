@@ -13,7 +13,10 @@ use crate::{
 use crate::{
     layout::{PanelPath, TrackSizeKind},
     plots::table::ColumnAlignment,
-    recipe::tracks,
+    recipe::{
+        tracks,
+        units::{decode_unit, encode_unit, unit_schema},
+    },
 };
 use std::collections::HashSet;
 
@@ -27,6 +30,13 @@ const ALIGNMENT: &[grammar::Field] = &[
         )
     }),
     grammar::optional::<String>("unit"),
+    grammar::custom("reference", false, |ctx| {
+        let unit = unit_schema(ctx);
+        grammar::any_of([
+            unit.clone(),
+            grammar::with(grammar::array(unit), serde_json::json!({"minItems":1})),
+        ])
+    }),
 ];
 
 fn read_alignment(item: &Item) -> Result<ColumnAlignment> {
@@ -38,11 +48,22 @@ fn read_alignment(item: &Item) -> Result<ColumnAlignment> {
         .get("unit")
         .map(|v| String::decode(v, None))
         .transpose()?;
+    let references = fields
+        .get("reference")
+        .map(|item| {
+            if item.is_array() || item.is_array_of_tables() {
+                crate::data::source::collect_source(array_items(item)?.map(decode_unit))
+            } else {
+                Ok(vec![decode_unit(item)?; positions.len()])
+            }
+        })
+        .transpose()?;
     ColumnAlignment::new(
         field(fields, "panel", None)?,
         field(fields, "axis", None)?,
         positions,
         unit,
+        references,
     )
 }
 
@@ -62,6 +83,14 @@ fn alignment_value(alignment: &ColumnAlignment) -> Result<Value> {
     );
     if let Some(unit) = &alignment.unit {
         fields.insert("unit", unit.encode());
+    }
+    if let Some(units) = &alignment.references {
+        let value = if units.iter().all(|u| u == &units[0]) {
+            encode_unit(&units[0])?
+        } else {
+            Value::Array(units.iter().map(encode_unit).collect::<Result<_>>()?)
+        };
+        fields.insert("reference", value);
     }
     Ok(fields.into())
 }

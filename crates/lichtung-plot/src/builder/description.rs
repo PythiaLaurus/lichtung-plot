@@ -1733,6 +1733,8 @@ pub(crate) struct SharedPayload {
         std::collections::HashMap<crate::data::DomainSlot, crate::data::InstanceId>,
     pub(crate) alpha: crate::alpha::AlphaInputs,
     pub(super) alpha_label_formats: [Option<Arc<NumericFormat>>; 3],
+    pub(super) matrix_units:
+        std::collections::HashMap<crate::data::RawKey, super::matrix_units::MatrixUnits>,
     pub(super) matrix_tick_formats:
         std::collections::HashMap<crate::data::RawKey, Arc<NumericFormat>>,
     /// A plot-level override takes precedence over inherited panel IDs.
@@ -1865,6 +1867,7 @@ impl SharedPayload {
         self.domain_revisions.clone_from(&src.domain_revisions);
         self.source_rows.clone_from(&src.source_rows);
         self.panel_rows.clone_from(&src.panel_rows);
+        self.matrix_units.clone_from(&src.matrix_units);
         self.matrix_regions.clone_from(&src.matrix_regions);
         self.strips.clone_from(&src.strips);
     }
@@ -2152,6 +2155,7 @@ impl PlotDescription {
                 domain_revisions: std::collections::HashMap::new(),
                 alpha: crate::alpha::AlphaInputs::default(),
                 alpha_label_formats: [None, None, None],
+                matrix_units: std::collections::HashMap::new(),
                 matrix_tick_formats: std::collections::HashMap::new(),
                 source_rows: None,
                 panel_rows: None,

@@ -13,6 +13,8 @@ concurrency:
 
 env:
   CARGO_BUILD_JOBS: "3"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
   RUSTUP_TOOLCHAIN: "1.96.0"
   LICHTUNG_PYTHON: python
   LICHTUNG_MATURIN: maturin
@@ -98,7 +100,7 @@ jobs:
           PY
       - name: Verify source and all four Rust archives
         run: |
-          just fmt-check lint deps-check book-check test-font test-cli recipe-schema-check
+          just fmt-check lint deps-check book-check test-font test-cli test-units test-unit-adapters recipe-schema-check
           LICHTUNG_CARGO_ABOUT="$RUNNER_TEMP/tools/cargo-about" just python-notices
           CARGO_TARGET_DIR="$RUNNER_TEMP/cargo-package" just package
           cargo tree --locked --offline -p lichtung-plot -e normal --prefix none > "$RUNNER_TEMP/core-tree.txt"
@@ -226,9 +228,9 @@ jobs:
           PY
           unpacked=("$RUNNER_TEMP"/unpacked/lichtung_plot-*)
           test "${#unpacked[@]}" -eq 1
-      - name: Check native font and output contracts
+      - name: Check native font, output and scientific measurement contracts
         if: matrix.product == 'cli'
-        run: just test-font test-output
+        run: just test-font test-output test-units test-unit-adapters
       - name: Build wheel from independently unpacked source
         if: matrix.product == 'wheel'
         run: |
@@ -268,18 +270,16 @@ jobs:
             export LICHTUNG_PYTHON="$executable"
             "$executable" -I -B -c 'import platform; assert platform.machine().lower() == "${{ matrix.machine }}"'
             uv pip install --offline --no-index --no-deps --python "$executable" "${wheels[0]}"
-            "$executable" -I -B -c 'import importlib.util; assert all(importlib.util.find_spec(n) is None for n in ("numpy", "pandas", "polars", "pyarrow")); import lichtung_plot'
+            "$executable" -I -B -c 'import importlib.util; assert all(importlib.util.find_spec(n) is None for n in ("numpy", "pandas", "polars", "pyarrow", "astropy", "pint", "pint_pandas")); import lichtung_plot'
             "$executable" -I -B bindings/python/tests/check_publication.py --output "$OUTPUT/media-$version" > "$OUTPUT/publication-$version.json"
             if [[ "$version" == 3.10.* ]]; then
               pytest=8.4.2
-              pandas=2.3.3
             else
               pytest=9.1.1
-              pandas=3.1.1
             fi
             uv pip install --only-binary=:all: --python "$executable" "pytest==$pytest"
             "$executable" -I -B -m pytest -q -p no:cacheprovider bindings/python/tests/test_lifecycle.py
-            uv pip install --only-binary=:all: --python "$executable" numpy==2.2.6 "pandas==$pandas" polars==1.41.2 polars-runtime-32==1.41.2
+            uv pip install --only-binary=:all: --python "$executable" -r bindings/python/tests/providers.txt
             just python-test --import-mode=importlib -p no:cacheprovider --junitxml="$OUTPUT/runtime-$version.xml"
             if [[ "$version" == 3.13.* ]]; then
               uv pip install --only-binary=:all: --python "$executable" mypy==1.20.2
@@ -350,7 +350,8 @@ jobs:
             IMAGE=$(docker image inspect lichtung-manylinux:tools --format='{{.Id}}')
             echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
           fi
-          docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp --mount "type=bind,src=$WORK/wheelhouse,dst=/wheelhouse" "$IMAGE" /opt/python/cp310-cp310/bin/python -m pip download --no-cache-dir --only-binary=:all: --dest /wheelhouse cmake==3.31.10 uv==0.9.28 maturin==1.16.0 tomli==2.5.0 pytest==8.4.2 numpy==2.2.6 pandas==2.3.3 polars==1.41.2 polars-runtime-32==1.41.2
+          cp bindings/python/tests/providers.txt "$WORK/wheelhouse/providers.txt"
+          docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp --mount "type=bind,src=$WORK/wheelhouse,dst=/wheelhouse" "$IMAGE" /opt/python/cp310-cp310/bin/python -m pip download --no-cache-dir --only-binary=:all: --dest /wheelhouse cmake==3.31.10 uv==0.9.28 maturin==1.16.0 tomli==2.5.0 pytest==8.4.2 -r /wheelhouse/providers.txt
       - name: Offline build, audit and glibc-baseline acceptance
         run: |
           python -c 'import json, os; assert json.load(open(os.path.join(os.environ["SOURCE"], "sdist.json")))["source_commit"] == "${{ github.sha }}"'
@@ -394,12 +395,12 @@ jobs:
           python = "/tmp/accept/bin/python"
           pip = [python, "-I", "-B", "-m", "pip", "install", "--no-cache-dir", "--no-index", "--find-links", "/work/wheelhouse"]
           subprocess.run([*pip, "--no-deps", str(wheel)], env=env, check=True)
-          subprocess.run([python, "-I", "-B", "-c", 'import importlib.util; assert all(importlib.util.find_spec(n) is None for n in ("numpy", "pandas", "polars", "pyarrow")); import lichtung_plot'], env=env, check=True)
+          subprocess.run([python, "-I", "-B", "-c", 'import importlib.util; assert all(importlib.util.find_spec(n) is None for n in ("numpy", "pandas", "polars", "pyarrow", "astropy", "pint", "pint_pandas")); import lichtung_plot'], env=env, check=True)
           with (work / "output/publication-3.10.json").open("wb") as receipt:
               subprocess.run([python, "-I", "-B", str(root / "tests/check_publication.py"), "--output", "/work/output/media-3.10"], env=env, check=True, stdout=receipt)
           subprocess.run([*pip, "pytest==8.4.2"], env=env, check=True)
           subprocess.run([python, "-I", "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", str(root / "tests/test_lifecycle.py")], env=env, check=True)
-          subprocess.run([*pip, "numpy==2.2.6", "pandas==2.3.3", "polars==1.41.2", "polars-runtime-32==1.41.2"], env=env, check=True)
+          subprocess.run([*pip, "-r", "/work/wheelhouse/providers.txt"], env=env, check=True)
           subprocess.run([python, "-I", "-B", "-m", "pytest", "-q", "--import-mode=importlib", "-p", "no:cacheprovider", str(root / "tests"), "--junitxml=/work/output/runtime-3.10.xml"], env=env, check=True)
           freeze = subprocess.check_output([python, "-I", "-B", "-m", "pip", "freeze", "--all"], env=env, text=True)
           (work / "output/environment-3.10.txt").write_text(freeze)
@@ -417,7 +418,7 @@ jobs:
           executable="$RUNNER_TEMP/acceptance/bin/python"
           uv pip install --offline --no-index --no-deps --python "$executable" "${wheels[0]}"
           "$executable" -I -B bindings/python/tests/check_publication.py --output "$OUTPUT/media-3.13" > "$OUTPUT/publication-3.13.json"
-          uv pip install --only-binary=:all: --python "$executable" pytest==9.1.1 numpy==2.2.6 pandas==3.1.1 polars==1.41.2 polars-runtime-32==1.41.2 mypy==1.20.2 jsonschema==4.25.1
+          uv pip install --only-binary=:all: --python "$executable" pytest==9.1.1 -r bindings/python/tests/providers.txt mypy==1.20.2 jsonschema==4.25.1
           export LICHTUNG_PYTHON="$executable"
           "$executable" -I -B -m pytest -q --import-mode=importlib -p no:cacheprovider bindings/python/tests --junitxml="$OUTPUT/runtime-3.13.xml"
           "$executable" -I -B bindings/python/tests/check_typing.py

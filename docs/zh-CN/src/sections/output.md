@@ -79,6 +79,12 @@ PDF 默认把文字转为轮廓，两种文字模式都能使用书签。要让�
 可像上例一样嵌入字体。若字体禁止嵌入，或字形序列无法还原为 Unicode，导出会
 报错并指出页和文字。单独导出轮廓版春季图可用 `a.pdf("spring.pdf")`。
 
+嵌字 PDF 保留连字对应的原文。即使一个大括号由多个字形拼成，复制时也只出现一次。
+如果字体的字重可变，导出时会按图中实际使用的字重分别生成静态字体子集，适用于
+可变 TrueType 和 CFF2 字体。发布多语言报告前，建议在读者使用的阅读器中搜索一个
+带正负号的数值，再复制它所在的标签。不同阅读器对阿拉伯文与拉丁字母混排的选区
+处理可能有差异。
+
 印刷时，`a.eps("spring.eps")` 导出单图，PostScript 则保留每页各自的尺寸。
 PS 和独立图片都不接受书签。为保留 PDF 的导航信息，下面另建一组图。
 Python 的 `book.clear_bookmarks()` 会清除原集合中的全部书签。
@@ -180,12 +186,17 @@ alpha 边界。留白不会重新露出已裁内容。`transparent=True` 移除�
 
 ### 尺寸与目的地
 
-Plot／Canvas 默认按内容推导尺寸。`width(600)` 指定完整外部 CSS 宽度并推导高度；
+Plot、Canvas 和独立分面根 Faceted 默认按内容推导尺寸。`width(600)` 指定完整外部 CSS 宽度并推导高度；
+`height(800)` 保留自然宽度，内容必须放得进 800 CSS 像素的指定高度。
 `max_width(600)` 限制完整自然宽度，不拉伸较小图形。`size(600,400)` 请求精确尺寸对。
 每次都替换完整的旧请求，因此 size(...).max_width(...) 会清除显式高度。
 零尺寸在预检时拒绝，尺寸约束不启用未请求的文本缩小或省略。嵌入图的尺寸属于 Canvas。
 
-绝对出版画幅可在 Rust 使用
+渲染前可用 `get_size()` 读取当前请求。例如，调用 `height(800)` 后，
+Rust 返回 `Some(layout::SizeRequest::Height(800.0))`，Python 返回 `{"height": 800.0}`。
+用 `clear_size()` 恢复自然尺寸后，读取结果为 `None`。配方重绑数据时保留尺寸请求。
+
+纸幅单位与科学坐标轴的单位相互独立。绝对出版画幅可在 Rust 使用
 `size_with_unit(210., 297., SizeUnit::Millimeter)?`（导入 `layout::SizeUnit`），
 Python 使用 `size(210, 297, unit="mm")`。支持英寸、厘米、毫米及 CSS/PDF point；
 通过 `Output::physical_size()` 或 Python `output.physical_size` 读取原请求。

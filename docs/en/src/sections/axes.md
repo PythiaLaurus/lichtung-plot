@@ -41,6 +41,76 @@ to execute the complete program in the working directory.
 [Selectable-text SVG](gallery/numeric-policies/numeric_formats_text.svg) ·
 [NumericFormat API](https://docs.rs/lichtung-plot/latest/lichtung_plot/struct.NumericFormat.html) · [Back to gallery](#gallery)
 
+<a id="measurements"></a>
+### Measuring displacement and choosing a display unit
+
+A probe records 3, 12 and 18 millimetres. To compare its trace with a drawing
+in centimetres, declare the measurements in mm and select cm for display.
+The point at one second appears at 1.2 cm. You can still retrieve the
+original column in millimetres.
+
+```rust
+use lichtung_plot::{output::Format, units::Quantity, NumericValues, Plot};
+
+fn main() -> lichtung_plot::Result<()> {
+    let plot = Plot::line(
+        NumericValues::new("time", [0., 1., 2.]),
+        NumericValues::new("displacement", [3., 12., 18.]),
+    )
+    .x_unit("s")?
+    .y_unit("mm")?
+    .y_limits(0., 20.)
+    .y_target_unit("cm")?;
+    plot.save_with("displacement.svg", Format::svg())?;
+    let step = Quantity::new(12., "mm")?.to("cm")?;
+    assert_eq!(step.value(), 1.2);
+    Ok(())
+}
+```
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.data import DataRole
+from lichtung_plot.units import Quantity, UnitTarget
+
+plot = lp.line(x=[0., 1., 2.], y=[3., 12., 18.]).x_unit("s").y_unit("mm")
+plot.y_limits(0, 20).y_target_unit("cm")
+plot.save_with("displacement.svg", "svg")
+assert plot.data(DataRole.Y).numeric().unit.expression == "mm"
+
+plot.y_target_unit(UnitTarget.automatic(domain="visible"))
+plot.y_limits(Quantity(0, "mm"), Quantity(20, "mm"))
+plot.save_with("automatic.svg", "svg")
+```
+
+The first window spans **0–2 cm**. The limits were entered while mm was the
+active unit. Move the call setting the limits after the fixed target and
+the same numbers give **0–20 cm**. `Quantity` makes either order unambiguous.
+An automatic target uses the training range by default. The second Python
+figure uses the visible range instead. `NumericUnit` adds literal text to
+formatted numbers; use a scientific target to move the coordinates.
+
+When you combine measured columns with different units on one axis,
+specify a common target or request automatic selection. A bare column
+needs a source declaration. A title such as “Distance (cm)” supplies no
+measurement information.
+
+#### Reading a sound pressure level
+
+For a pressure level, the reference is part of the measurement.
+Use `dB re 20 µPa` (common in air) or `dB re 1 µPa` (common underwater).
+The same 20 µPa RMS pressure gives 0 dB on the first scale and about
+26.0206 dB on the second: `20 log₁₀(20 / 1)`. The difference comes from
+changing the reference. It says nothing about the acoustic energy
+transferred between media. A bare `SPL` needs a reference.
+
+| Measurement | Explicit choices |
+| --- | --- |
+| Signal level | `dBu_audio` for 775 mV RMS, `dBu_field` for 1 µV/m, `dBµW` for 1 µW |
+| Gas billing | `US_therm` for 105.4804 MJ, `EC_therm` for 105.506 MJ |
+| Volume | `US_cup` for 236.5882365 mL, `FDA_cup` for 240 mL on nutrition labels, `imperial_cup` for 284.130625 mL |
+| Pixel density | `254 ppi` equals `100 ppcm`. Converting pixels to physical length requires the pixel pitch. |
+
 <a id="axis-reference"></a>
 ### Position and formatting choices
 
@@ -195,6 +265,45 @@ comes from `data`). Otherwise a common explicit source zone is inherited;
 mixed or missing zones use UTC. Dates and durations reject zone overrides.
 Local input must resolve DST folds and gaps; naive datetimes are rejected.
 
+**Repeated and missing times.** A calendar locator keeps both occurrences
+of a repeated reading in UTC order. For New York on 2024-11-03, a 15-minute
+grid over 06:00–06:45 UTC contains four ticks, all in the second 01:00 hour.
+Use `TimeFormat.concise()` to show the UTC offsets. For a schedule that
+uses only the later occurrence and rejects missing readings, write:
+
+```python
+from lichtung_plot.coordinates import TimeTicks
+from lichtung_plot.data import TimeZone
+
+ticks = TimeTicks.calendar("minute", step=15, zone=TimeZone.iana("America/New_York"),
+                           ambiguous="later", nonexistent="error")
+```
+
+In Rust, chain `.ambiguous(CalendarAmbiguous::Later)?` and
+`.nonexistent(CalendarNonexistent::Error)?` on the calendar policy.
+Both enums live in `coordinates`. Full recipes use the Python spellings:
+
+```toml
+[plot.axes.x]
+time_generation = { kind = "calendar", unit = "minute", step = 15, zone = "America/New_York", ambiguous = "later", nonexistent = "error" }
+```
+
+`ambiguous` accepts `both` (default), `earlier`, `later` or `error`.
+The choice applies before clipping to the window. `nonexistent` accepts
+`skip` (default for seconds, minutes and hours), `next_valid` (default for
+days and larger units) or `error`. `next_valid` moves to the first valid
+time on the same date, even if midnight advances by only 15 minutes.
+A skipped date contributes no tick, and coincident ticks count once.
+Use `elapsed` for constant spacing in UTC.
+
+**Weeks and fortnights.** By default the sequence starts on the Monday
+of the week containing the lower bound. To keep alternate Sundays fixed
+when panning, choose one known Sunday: `TimeTicks.calendar("week", step=2,
+week_anchor=date(2024, 1, 7))`. The Rust equivalent is
+`TimeTicks::calendar(CalendarUnit::Week).step(2)?.week_anchor(Date::new(2024, 1, 7)?)?`.
+Set `week_anchor = "2024-01-07"` in a weekly recipe. Ticks extend both
+ways from that local date, including across clock changes.
+
 **Exact positions.** Use typed dates or instants, including on ndarray and
 Polars lines. Integers alone do not select a time axis. Projection uses exact
 integer differences. The formatter reads the ordered ticks from `automatic`,
@@ -290,6 +399,13 @@ slash indicators, `MinorTicks`, `Aspect` constraints, infinite reference lines
 and bands (`GuideSpec::line` / `x_band` / `y_band` in `data` or `projected`
 space), converted and independent `SecondaryAxis` tracks, custom 2D
 `Coordinates`, overlay `CoordinateGrid` lines, and `FloatingAxis` guides.
+
+For `log` and `symlog` axes choose a finite base greater than 1.
+To display powers of two in descending order, use
+`.x_scale(AxisScale::log(2.0)?).x_reversed(true)` in Rust or
+`.x_scale(AxisScale.log(2.0)).x_reversed(True)` in Python.
+Keep limits and tick values in ascending order. On a `symlog` axis,
+the linear part reaches `linscale / (1 - 1/base)` at `linthresh`.
 
 Adaptive precision is uniform over the complete semantic set, not chosen
 per label to fit. Generated axes may try a different full source on text collision;

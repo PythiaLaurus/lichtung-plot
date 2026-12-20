@@ -3,7 +3,8 @@
 use super::{
     algebra::Scale,
     catalog::{self, Atom},
-    error, parser, Quantity, QuantityKind, Result, Unit, UnitData, UnitFormat, UnitSyntax,
+    error, logarithmic, parser, Quantity, QuantityKind, Result, Unit, UnitData, UnitFormat,
+    UnitSyntax,
 };
 use num_rational::BigRational as Q;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -44,6 +45,8 @@ pub(super) struct Declaration {
     pub expression: String,
     pub syntax: UnitSyntax,
     pub kind: Option<QuantityKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logarithm: Option<logarithmic::Declaration>,
     scope: Snapshot,
 }
 
@@ -87,8 +90,17 @@ impl UnitRegistry {
 
     /// Resolve a declaration with exactly the selected syntax.
     pub fn parse_with(&self, expression: &str, syntax: UnitSyntax) -> Result<Unit> {
+        crate::operation::check()?;
+        if syntax == UnitSyntax::Scientific
+            && (expression.trim() == "dBu"
+                || logarithmic::pressure_name(expression.trim())
+                || catalog::logarithm(expression.trim()).is_some()
+                || catalog::additional(expression.trim()).is_some())
+        {
+            return logarithmic::build(expression, None, None);
+        }
         let (terms, form) = parser::parse(self, expression, syntax)
-            .map_err(|e| error(format!("unit {expression:?}: {e}")))?;
+            .map_err(|e| e.with_prefix(&format!("unit {expression:?}")))?;
         let mut used = BTreeSet::new();
         for term in &terms {
             if term.atom.custom {
@@ -104,9 +116,10 @@ impl UnitRegistry {
         let scope = self.snapshot(Some(&used));
         let canonical = parser::format_terms(&terms, UnitFormat::Unicode)?;
         let declaration = Declaration {
-            expression: expression.into(),
+            expression: crate::data::source::copy_source_string(expression)?,
             syntax,
             kind: None,
+            logarithm: None,
             scope,
         };
         Ok(Unit(Arc::new(UnitData {
@@ -114,6 +127,7 @@ impl UnitRegistry {
             canonical,
             terms,
             form,
+            log: None,
         })))
     }
 
@@ -133,8 +147,12 @@ impl UnitRegistry {
         let Quantity { value, unit } = quantity;
         let mut registry = self.merged(&unit.0.declaration)?;
         let definition = Definition {
-            name: name.into(),
-            aliases: aliases.iter().map(|s| (*s).into()).collect(),
+            name: crate::data::source::copy_source_string(name)?,
+            aliases: crate::data::source::collect_source(
+                aliases
+                    .iter()
+                    .map(|s| crate::data::source::copy_source_string(s)),
+            )?,
             prefixes,
             magnitude_bits: value.to_bits(),
             expression: unit.canonical_expression().into(),
@@ -166,13 +184,10 @@ impl UnitRegistry {
     }
 
     fn insert(&mut self, definition: Definition) -> Result<()> {
-        if self.0.len() >= 128 || definition.aliases.len() > 16 {
-            return Err(error("unit definition or alias limit exceeded"));
-        }
         let mut spellings = BTreeSet::new();
         for name in std::iter::once(&definition.name).chain(&definition.aliases) {
-            if name.len() > 64
-                || !name.starts_with(|c: char| c.is_ascii_alphabetic())
+            crate::operation::check()?;
+            if !name.starts_with(|c: char| c.is_ascii_alphabetic())
                 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
                 || name.starts_with("delta_")
                 || matches!(
@@ -183,7 +198,11 @@ impl UnitRegistry {
                 return Err(error(format!("invalid or reserved unit name {name:?}")));
             }
             let mut check = |s: String| -> Result<()> {
-                if self.atom(&s, UnitSyntax::Scientific).is_ok() || !spellings.insert(s.clone()) {
+                if logarithmic::pressure_name(&s)
+                    || catalog::blocked(&s)
+                    || self.atom(&s, UnitSyntax::Scientific).is_ok()
+                    || !spellings.insert(s.clone())
+                {
                     return Err(error(format!("ambiguous unit name {s:?}")));
                 }
                 Ok(())
@@ -204,6 +223,9 @@ impl UnitRegistry {
         let mut unit = self.parse(&definition.expression)?;
         if let Some(kind) = definition.kind {
             unit = unit.with_kind(kind)?;
+        }
+        if unit.0.log.is_some() {
+            return Err(error("a custom ratio cannot use a logarithmic reference"));
         }
         if unit.kind() == QuantityKind::Temperature {
             return Err(error(
@@ -231,7 +253,9 @@ impl UnitRegistry {
             .iter()
             .map(|d| d.name.clone())
             .collect();
-        Arc::make_mut(&mut self.0).push(Entry {
+        let entries = Arc::make_mut(&mut self.0);
+        crate::data::source::reserve_source(entries, 1)?;
+        entries.push(Entry {
             definition,
             atom,
             dependencies,
@@ -309,7 +333,11 @@ impl<'de> Deserialize<'de> for Unit {
         let declaration = Declaration::deserialize(d)?;
         let replay = || -> Result<Self> {
             let registry = declaration.registry()?;
-            let mut unit = registry.parse_with(&declaration.expression, declaration.syntax)?;
+            let mut unit = if let Some(logarithm) = &declaration.logarithm {
+                logarithm.replay(&registry, &declaration.expression)?
+            } else {
+                registry.parse_with(&declaration.expression, declaration.syntax)?
+            };
             if let Some(kind) = declaration.kind {
                 unit = unit.with_kind(kind)?;
             }

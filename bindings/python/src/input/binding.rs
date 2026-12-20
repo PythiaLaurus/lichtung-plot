@@ -15,8 +15,8 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyInt, PyList, PyString, PyTuple};
 
 use super::array::{self, Role, Scratch};
-use super::pandas;
 use super::selectors::{self, Selection};
+use super::{arrow, external, pandas};
 use super::{Config, InputRoots, Origin, Prepared};
 use crate::values::data::reuse_unavailable;
 
@@ -60,6 +60,7 @@ pub(super) enum Source<'py> {
         shape: (usize, usize),
     },
     Pandas(pandas::Table<'py>),
+    External(external::Table<'py>),
     Polars {
         object: Bound<'py, PyAny>,
         shape: (usize, usize),
@@ -91,9 +92,11 @@ impl<'py> Source<'py> {
                 shape,
                 names,
             })
+        } else if arrow::is_table(object)? {
+            Ok(Self::External(external::Table::new(object)?))
         } else {
             Err(PyTypeError::new_err(
-                "data must be a NumPy, pandas or eager Polars table",
+                "data must be a NumPy, pandas, eager Polars or Arrow table",
             ))
         }
     }
@@ -102,6 +105,7 @@ impl<'py> Source<'py> {
         match self {
             Self::Numpy { shape, .. } | Self::Polars { shape, .. } => *shape,
             Self::Pandas(table) => table.shape,
+            Self::External(table) => (table.rows, table.names.len()),
         }
     }
 
@@ -113,6 +117,7 @@ impl<'py> Source<'py> {
                 }
             }
             Self::Pandas(table) => table.verify()?,
+            Self::External(table) => table.verify()?,
             Self::Polars {
                 object,
                 shape,
@@ -137,10 +142,10 @@ impl<'py> Source<'py> {
         }
         let index = match self {
             Self::Pandas(table) => table.require(key)?,
-            Self::Polars { names, .. } => {
+            Self::Polars { names, .. } | Self::External(external::Table { names, .. }) => {
                 let name = key
                     .extract::<String>()
-                    .map_err(|_| PyTypeError::new_err("Polars column labels must be strings"))?;
+                    .map_err(|_| PyTypeError::new_err("named column labels must be strings"))?;
                 names
                     .iter()
                     .position(|candidate| *candidate == name)
@@ -148,7 +153,7 @@ impl<'py> Source<'py> {
                         crate::errors::key_error(
                             key,
                             lichtung_plot::errors::OperationPhase::Bind,
-                            "no exact Polars column",
+                            "no exact named column",
                         )
                     })?
             }
@@ -256,7 +261,8 @@ impl<'py> Source<'py> {
                     fields.push(key.clone());
                     display.push(name.clone());
                 }
-                Self::Polars { names: schema, .. } => {
+                Self::Polars { names: schema, .. }
+                | Self::External(external::Table { names: schema, .. }) => {
                     names.push(schema[index].clone());
                     fields.push(RawKey::from(schema[index].as_str()));
                     display.push(schema[index].clone());
@@ -304,6 +310,7 @@ impl<'py> Source<'py> {
         let column = match self {
             Self::Numpy { object, .. } => array::numpy(&array::single_column(object, index)?)?.0,
             Self::Pandas(table) => table.import(index, role)?,
+            Self::External(table) => table.column(index)?,
             Self::Polars { .. } => array::from_polars(&self.polars_column(index, role)?, role)?,
         };
         if column.shape() != (self.shape().0, 1) {
@@ -436,6 +443,15 @@ impl<'py> Source<'py> {
                 }
             }
             Self::Pandas(table) => table.numeric_indices()?,
+            Self::External(table) => {
+                let mut indices = Vec::new();
+                for i in 0..table.names.len() {
+                    if table.numeric(i)? {
+                        indices.push(i);
+                    }
+                }
+                indices
+            }
             Self::Polars { object, names, .. } => {
                 let schema = object.getattr("schema")?;
                 let mut result = Vec::new();
@@ -483,7 +499,8 @@ pub(super) fn direct_container(value: &Bound<'_, PyAny>) -> PyResult<bool> {
         || super::instance(value, "pandas", "Series")?
         || super::instance(value, "pandas", "DataFrame")?
         || super::instance(value, "polars", "Series")?
-        || super::instance(value, "polars", "DataFrame")?)
+        || super::instance(value, "polars", "DataFrame")?
+        || arrow::is_vector(value)?)
 }
 
 pub(super) enum Data {
@@ -516,6 +533,8 @@ impl Direct {
             let (data, rank) = Scratch::native(value, role)?;
             let names = local_names(data.shape().1, rank, name);
             (Data::Nd(data), rank, names)
+        } else if arrow::is_vector(value)? {
+            (Data::Nd(arrow::vector(value)?), 1, vec![name.to_owned()])
         } else if super::instance(value, "numpy", "ndarray")? {
             let (data, rank) = array::numpy(value)?;
             let names = local_names(data.shape().1, rank, name);
@@ -889,7 +908,7 @@ impl NdColumns {
             columns.push((index, source.numpy_column(index, role)?));
         }
         let (names, origin) = source.capture_selection(selected, roots, aliases)?;
-        let identities = if matches!(source, Source::Pandas(_)) {
+        let identities = if matches!(source, Source::Pandas(_) | Source::External(_)) {
             selected.indices.iter().copied().zip(names).collect()
         } else {
             Vec::new()
