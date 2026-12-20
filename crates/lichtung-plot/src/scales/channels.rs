@@ -547,7 +547,7 @@ pub enum ColorChannel {
         values: Vec<NumericValues>,
         /// Bivariate lookup table or multivariate combination scale.
         scale: super::ComponentColorScale,
-        /// Source measurements of the ordered component columns.
+        /// Explicit declarations, independent of inherited component metadata.
         units: Vec<Option<Unit>>,
     },
 }
@@ -581,7 +581,7 @@ impl ColorChannel {
     /// Validates that `values.len() == scale.arity()` and all columns share the same row length.
     pub fn components(
         values: impl IntoIterator<Item = NumericValues>,
-        scale: super::ComponentColorScale,
+        mut scale: super::ComponentColorScale,
     ) -> Result<Self> {
         let cols: Vec<NumericValues> = values.into_iter().collect();
         if cols.len() != scale.arity() {
@@ -607,7 +607,8 @@ impl ColorChannel {
                 ));
             }
         }
-        let units = cols.iter().map(|v| v.get_unit().cloned()).collect();
+        scale.capture_references(&cols)?;
+        let units = vec![None; cols.len()];
         Ok(Self::Components {
             values: cols,
             scale,
@@ -624,7 +625,7 @@ impl ColorChannel {
         let Self::Components {
             values,
             units: slot,
-            ..
+            scale,
         } = &mut self
         else {
             return Err(Error::Data(
@@ -648,6 +649,7 @@ impl ColorChannel {
                 *declared = column.get_unit().cloned();
             }
         }
+        scale.capture_references(values)?;
         Ok(self)
     }
 
@@ -680,9 +682,11 @@ impl ColorChannel {
 
     /// Inspect source measurements on a multi-component color channel.
     #[must_use]
-    pub fn get_component_units(&self) -> Option<&[Option<Unit>]> {
+    pub fn get_component_units(&self) -> Option<Vec<Option<&Unit>>> {
         match self {
-            Self::Components { units, .. } => Some(units.as_slice()),
+            Self::Components { values, .. } => {
+                Some(values.iter().map(NumericValues::get_unit).collect())
+            }
             _ => None,
         }
     }

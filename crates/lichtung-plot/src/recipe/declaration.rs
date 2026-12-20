@@ -553,6 +553,24 @@ impl<'a, 'r> Group<'a, 'r> {
         Ok(group)
     }
 
+    /// A role declaration supplies a unit for bare replacements. Observations
+    /// alone require compatible metadata on every replacement.
+    pub(crate) fn scale_input(
+        &mut self,
+        key: &str,
+        unit: Option<&crate::units::Unit>,
+    ) -> Result<BindingRequirement> {
+        let mut req = self.required(key, BindingValueType::Numeric)?;
+        if let Some(unit) = unit {
+            req.declare_scale_unit(unit).map_err(|e| req.context(e))?;
+            self.requirements
+                .last_mut()
+                .expect("registered scale role")
+                .clone_from(&req);
+        }
+        Ok(req)
+    }
+
     pub(crate) fn required(
         &mut self,
         key: &str,

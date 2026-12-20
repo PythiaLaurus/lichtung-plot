@@ -301,11 +301,7 @@ fn color_channel_to_descriptor(
                 scale: cat_scale.cloned(),
             }))
         }
-        ColorChannel::Components {
-            values,
-            scale,
-            units,
-        } => {
+        ColorChannel::Components { values, scale, .. } => {
             let arity = scale.arity();
             let joint_bounds = |idx: usize| -> Option<(f64, f64)> {
                 let n = values.first().map_or(0, crate::NumericValues::len);
@@ -361,7 +357,7 @@ fn color_channel_to_descriptor(
                     .get_component_normalization(idx)
                     .cloned()
                     .unwrap_or(Normalization::Linear);
-                let unit = units.get(idx).cloned().flatten();
+                let unit = values[idx].get_unit().cloned();
                 Ok(Some(ScaleDescriptor::ComponentColorSlice {
                     normalization,
                     domain,
@@ -393,7 +389,7 @@ fn color_channel_to_descriptor(
                     scale: scale.clone(),
                     domains,
                     explicits,
-                    units: units.clone(),
+                    units: values.iter().map(|v| v.get_unit().cloned()).collect(),
                 }))
             }
         }

@@ -315,11 +315,7 @@ fn push_plot_source_guide_census(
                     }
                 }
             }
-            ColorChannel::Components {
-                values,
-                scale,
-                units,
-            } => {
+            ColorChannel::Components { values, scale, .. } => {
                 for (idx, val_col) in values.iter().enumerate().take(scale.arity()) {
                     let base = scale
                         .get_labels()
@@ -327,11 +323,7 @@ fn push_plot_source_guide_census(
                         .and_then(|o| o.as_deref())
                         .filter(|s| !s.is_empty())
                         .unwrap_or_else(|| val_col.name());
-                    let title = match units
-                        .get(idx)
-                        .and_then(Option::as_ref)
-                        .map(crate::units::Unit::expression)
-                    {
+                    let title = match values[idx].get_unit().map(crate::units::Unit::expression) {
                         Some(u) if !u.is_empty() => format!("{base} ({u})"),
                         _ => base.to_owned(),
                     };
@@ -472,11 +464,7 @@ pub(crate) fn collect_channel_guide_census_texts(
                                 }
                             }
                         }
-                        ColorChannel::Components {
-                            values,
-                            scale,
-                            units,
-                        } => {
+                        ColorChannel::Components { values, scale, .. } => {
                             for (idx, val_col) in values.iter().enumerate().take(scale.arity()) {
                                 let base = scale
                                     .get_labels()
@@ -484,9 +472,8 @@ pub(crate) fn collect_channel_guide_census_texts(
                                     .and_then(|o| o.as_deref())
                                     .filter(|s| !s.is_empty())
                                     .unwrap_or_else(|| val_col.name());
-                                let title = match units
-                                    .get(idx)
-                                    .and_then(Option::as_ref)
+                                let title = match values[idx]
+                                    .get_unit()
                                     .map(crate::units::Unit::expression)
                                 {
                                     Some(u) if !u.is_empty() => format!("{base} ({u})"),
@@ -3898,12 +3885,7 @@ fn emit_plot_source_channel_guides(
         }
     }
 
-    if let Some(ColorChannel::Components {
-        values,
-        scale,
-        units,
-    }) = source.point_color_spec()
-    {
+    if let Some(ColorChannel::Components { values, scale, .. }) = source.point_color_spec() {
         let raw_cols: Vec<Vec<Option<f64>>> = values
             .iter()
             .map(|col| (0..col.len()).map(|i| col.get(i).flatten()).collect())
@@ -3928,11 +3910,7 @@ fn emit_plot_source_channel_guides(
                     .and_then(|o| o.as_deref())
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| values[idx].name());
-                match units
-                    .get(idx)
-                    .and_then(Option::as_ref)
-                    .map(crate::units::Unit::expression)
-                {
+                match values[idx].get_unit().map(crate::units::Unit::expression) {
                     Some(u) if !u.is_empty() => format!("{base} ({u})"),
                     _ => base.to_owned(),
                 }
@@ -4143,11 +4121,7 @@ fn emit_authored_layer_channel_guides(
                     )?;
                 }
             }
-            ColorChannel::Components {
-                values,
-                scale,
-                units,
-            } => {
+            ColorChannel::Components { values, scale, .. } => {
                 let raw_cols: Vec<Vec<Option<f64>>> = values
                     .iter()
                     .map(|col| (0..col.len()).map(|i| col.get(i).flatten()).collect())
@@ -4169,11 +4143,7 @@ fn emit_authored_layer_channel_guides(
                             .and_then(|o| o.as_deref())
                             .filter(|s| !s.is_empty())
                             .unwrap_or_else(|| values[idx].name());
-                        match units
-                            .get(idx)
-                            .and_then(Option::as_ref)
-                            .map(crate::units::Unit::expression)
-                        {
+                        match values[idx].get_unit().map(crate::units::Unit::expression) {
                             Some(u) if !u.is_empty() => format!("{base} ({u})"),
                             _ => base.to_owned(),
                         }

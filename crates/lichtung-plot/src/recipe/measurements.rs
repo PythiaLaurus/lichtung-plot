@@ -259,6 +259,22 @@ impl BindingRequirement {
             .map_or(&[], |m| &m.columns)
     }
 
+    pub(super) fn declare_scale_unit(&mut self, unit: &Unit) -> Result<()> {
+        let policy = Arc::make_mut(self.reference.measurements.get_or_insert_with(Arc::default));
+        if policy
+            .observed
+            .as_ref()
+            .is_some_and(|u| !u.same_representation(unit))
+        {
+            return Err(invalid(
+                "scale source unit conflicts with observed column unit",
+            ));
+        }
+        policy.source = Some(unit.clone());
+        policy.observed = None;
+        Ok(())
+    }
+
     pub(super) fn set_measurement_axis(&mut self, axis: Option<&AuthoredAxisSpec>) -> Result<()> {
         let measurements = &mut self.reference.measurements;
         if !matches!(

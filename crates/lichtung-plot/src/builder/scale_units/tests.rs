@@ -634,3 +634,152 @@ fn shared_exact_domains_and_output_ranges_have_distinct_contracts() -> Result<()
     assert!(group(2000., 9., ScaleShare::Domain).is_ok());
     Ok(())
 }
+
+#[test]
+fn binding_distinguishes_declared_color_units_from_inherited_measurements() -> Result<()> {
+    let x = observations("x", [0., 1., 2.]);
+    let y = observations("y", [1., 2., 1.]);
+    let raw = observations("rain", [0., 10., 20.]);
+    let cm = observations("rain", [0., 1., 2.]).unit("cm")?;
+    for explicit in [true, false] {
+        let channel = if explicit {
+            ColorChannel::numeric(raw.clone()).unit("mm")?
+        } else {
+            ColorChannel::numeric(raw.clone().unit("mm")?)
+        };
+        let recipe = scatter()
+            .point_color(channel)
+            .continuous_color_scale(color_domain()?)
+            .scale_target_unit(Channel::Color, "m")?
+            .get_recipe()?;
+        let role = &recipe
+            .bindings()
+            .iter()
+            .find(|b| b.name() == "point_color")
+            .unwrap()
+            .requirements()[0];
+        assert_eq!(role.source_unit().is_some(), explicit);
+        assert_eq!(role.observed_unit().is_some(), !explicit);
+        let bind = |values: &NumericValues| {
+            recipe.build_with([("x", &x), ("y", &y), ("point_color", values)])
+        };
+        assert!(bind(&raw.clone().unit("s")?).is_err());
+        assert!(bind(if explicit { &cm } else { &raw }).is_err());
+        let crate::recipe::RecipeFigure::Scatter(rebound) =
+            bind(if explicit { &raw } else { &cm })?
+        else {
+            panic!("scatter")
+        };
+        assert_eq!(
+            rebound
+                .get_scale_unit(Channel::Color)?
+                .unwrap()
+                .expression(),
+            if explicit { "mm" } else { "cm" }
+        );
+        assert_eq!(rebound.get_scale(&Channel::Color.into()), Some((0., 0.02)));
+        rebound.render()?;
+    }
+    Ok(())
+}
+
+#[test]
+fn inherited_size_width_and_alpha_require_metadata_and_keep_physical_styles() -> Result<()> {
+    use crate::recipe::{Bindings, PlotRecipeScope, RecipeFigure};
+    let x = observations("x", [0., 1., 2.]);
+    let y = observations("y", [1., 2., 1.]);
+    let bare = observations("mass", [1., 1.5, 2.]);
+    let kg = bare.clone().unit("kg")?;
+    let grams = observations("mass", [1000., 1500., 2000.]).unit("g")?;
+    let points = scatter()
+        .point_size(
+            grams.clone(),
+            SizeScale::radius(2., 6.)?.domain(1000., 2000.)?,
+        )
+        .point_alpha(AlphaEncoding::observations(AlphaValues::threshold(
+            grams.clone(),
+            [1200., 1800.],
+            [0.25, 0.5, 0.75],
+        )?))?;
+    let line = Plot::line(x.clone(), y.clone())
+        .line_width(grams, WidthScale::linear(1., 4.)?.domain(1000., 2000.)?);
+    for recipe in [points.get_recipe()?, line.get_recipe()?] {
+        let bind = |data: &NumericValues| {
+            let mut inputs = Bindings::new();
+            for binding in recipe.bindings() {
+                let column = match binding.name() {
+                    "x" => &x,
+                    "y" => &y,
+                    _ => data,
+                };
+                inputs = inputs.bind(binding.name(), column.clone())?;
+            }
+            recipe.build_with(&inputs)
+        };
+        assert!(bind(&bare).is_err());
+        assert!(bind(&bare.clone().unit("s")?).is_err());
+        match bind(&kg)? {
+            RecipeFigure::Scatter(plot) => {
+                assert_eq!(plot.get_scale(&Channel::Size.into()), Some((1., 2.)));
+                assert_eq!(plot.get_scale_unit(Channel::PointAlpha)?, kg.get_unit());
+                assert_eq!(
+                    plot.get_point_alpha().values().unwrap().values(),
+                    &[0.25, 0.5, 0.75]
+                );
+            }
+            RecipeFigure::Line(plot) => {
+                assert_eq!(plot.get_scale(&Channel::Width.into()), Some((1., 2.)))
+            }
+            _ => panic!("unexpected plot"),
+        }
+    }
+    let receiver = Plot::line(x, y)
+        .line_width(kg.clone(), WidthScale::default())
+        .scale_target_unit(Channel::Width, "mg")?;
+    for style in [
+        line.get_recipe_with_scope(PlotRecipeScope::Style)?,
+        line.get_recipe()?.style()?,
+    ] {
+        let styled = receiver.clone().apply_style(&style)?;
+        assert_eq!(styled.get_scale_unit(Channel::Width)?, kg.get_unit());
+        assert_eq!(styled.get_scale(&Channel::Width.into()), Some((1e6, 2e6)));
+    }
+    Ok(())
+}
+
+#[test]
+fn mixed_component_binding_reinterprets_only_the_explicit_column() -> Result<()> {
+    use crate::scales::{ColorLut, ComponentColorScale};
+    let x = observations("x", [0., 1., 2.]);
+    let y = observations("y", [1., 2., 1.]);
+    let mm = observations("rain", [0., 10., 20.]).unit("mm")?;
+    let cm = observations("rain", [0., 1., 2.]).unit("cm")?;
+    let bare = observations("mass", [10., 15., 20.]);
+    let scale = ComponentColorScale::table(ColorLut::new(2, 2, [crate::Color::rgb(0, 0, 0); 4])?)?
+        .table_domains([Some(ColorDomain::exact(0., 20.)?), None])?;
+    let channel =
+        ColorChannel::components([mm, bare.clone()], scale)?.component_units([None, Some("g")])?;
+    let recipe = scatter().point_color(channel).get_recipe()?;
+    let bind = |a: &NumericValues, b: &NumericValues| {
+        recipe.build_with([
+            ("x", &x),
+            ("y", &y),
+            ("point_color_0", a),
+            ("point_color_1", b),
+        ])
+    };
+    assert!(bind(&bare, &bare).is_err());
+    assert!(bind(&cm, &bare.clone().unit("kg")?).is_err());
+    let crate::recipe::RecipeFigure::Scatter(plot) = bind(&cm, &bare)? else {
+        panic!("scatter")
+    };
+    assert_eq!(
+        plot.get_scale(&ScaleRef::from(Channel::Color).component(0)),
+        Some((0., 2.))
+    );
+    assert_eq!(
+        plot.get_scale(&ScaleRef::from(Channel::Color).component(1)),
+        Some((10., 20.))
+    );
+    Ok(())
+}

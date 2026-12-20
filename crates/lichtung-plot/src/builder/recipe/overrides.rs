@@ -1723,6 +1723,24 @@ fn decode_component_scale(item: &Item) -> Result<ComponentColorScale> {
     Ok(scale)
 }
 
+fn capture_color_input(
+    capture: &mut Capture,
+    values: &crate::NumericValues,
+    role: &str,
+    path: &str,
+    explicit: bool,
+) -> Result<Value> {
+    let mut reference = capture.numeric(values, role, path)?;
+    if explicit {
+        // The channel itself carries the declaration, not the supplied column.
+        reference
+            .as_inline_table_mut()
+            .expect("numeric input")
+            .remove("observed_unit");
+    }
+    Ok(reference)
+}
+
 fn capture_color_channel(ch: &ColorChannel, capture: &mut Capture, path: &str) -> Result<Value> {
     let mut t = InlineTable::new();
     match ch {
@@ -1742,7 +1760,13 @@ fn capture_color_channel(ch: &ColorChannel, capture: &mut Capture, path: &str) -
             t.insert("kind", Value::from("numeric"));
             t.insert(
                 "values",
-                capture.numeric(values, "point_color", &format!("{path}.values"))?,
+                capture_color_input(
+                    capture,
+                    values,
+                    "point_color",
+                    &format!("{path}.values"),
+                    unit.is_some(),
+                )?,
             );
             if let Some(u) = unit {
                 t.insert("unit", crate::recipe::units::encode_unit(u)?);
@@ -1766,10 +1790,12 @@ fn capture_color_channel(ch: &ColorChannel, capture: &mut Capture, path: &str) -
                 let key = format!("c{i}");
                 vals_tbl.insert(
                     &key,
-                    capture.numeric(
+                    capture_color_input(
+                        capture,
                         col,
                         &format!("point_color_{i}"),
                         &format!("{path}.values.{key}"),
+                        units[i].is_some(),
                     )?,
                 );
             }
@@ -1835,11 +1861,11 @@ fn read_color_channel(
             } else {
                 group
             };
-            let req = group.required("values", BindingValueType::Numeric)?;
             let unit = t
                 .get("unit")
                 .map(crate::recipe::units::decode_unit)
                 .transpose()?;
+            let req = group.scale_input("values", unit.as_ref())?;
             Ok(Box::new(move |r| {
                 let nv = req.numeric(r)?;
                 let mut ch = ColorChannel::numeric(nv);
@@ -1914,8 +1940,12 @@ fn read_color_channel(
                 group
             };
             let mut reqs = Vec::with_capacity(arity);
-            for key in &keys {
-                reqs.push(group.required(key, BindingValueType::Numeric)?);
+            for (i, key) in keys.iter().enumerate() {
+                let unit = units
+                    .as_deref()
+                    .and_then(|u| u.get(i))
+                    .and_then(Option::as_ref);
+                reqs.push(group.scale_input(key, unit)?);
             }
             Ok(Box::new(move |r| {
                 let cols = reqs

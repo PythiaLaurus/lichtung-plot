@@ -477,6 +477,31 @@ impl ComponentColorScale {
         }
     }
 
+    pub(crate) fn capture_references(&mut self, values: &[crate::NumericValues]) -> Result<()> {
+        for (i, value) in values.iter().enumerate() {
+            let Some(unit) = value.get_unit() else {
+                continue;
+            };
+            match self.kind.as_mut() {
+                ComponentScaleKind::Table { domains, .. } => {
+                    if let Some(domain) = &mut domains[i] {
+                        if domain.get_unit().is_none() {
+                            let (lo, hi) = domain.as_pair();
+                            *domain = std::sync::Arc::new(ColorDomain::exact(
+                                crate::units::Quantity::new(lo, unit)?,
+                                crate::units::Quantity::new(hi, unit)?,
+                            )?);
+                        }
+                    }
+                }
+                ComponentScaleKind::Combine { scales, .. } => {
+                    scales[i].capture_reference(unit.clone())
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn reference_unit(&self, index: usize) -> Option<&crate::units::Unit> {
         match self.kind.as_ref() {
             ComponentScaleKind::Table { .. } => self.get_component_domain(index)?.get_unit(),
