@@ -71,8 +71,8 @@ fn fit_maps_one_original_model_and_preserves_the_observation_domain() -> Result<
             .unwrap()
             .same_representation(&Unit::parse("ΔK^2")?));
         assert_eq!(
-            group.diagnostics().r_squared().to_bits(),
-            raw.diagnostics().r_squared().to_bits()
+            group.diagnostics().r_squared().unwrap().to_bits(),
+            raw.diagnostics().r_squared().unwrap().to_bits()
         );
         for (field, unit) in [
             (FitField::X, "°F"),
@@ -597,6 +597,50 @@ fn supplied_bar_intervals_keep_independent_positions_units_and_members() -> Resu
         let original = plot.data(role)?.numeric()?;
         measured(&original, unit);
         assert_eq!(original.get(0), Some(Some(expected)));
+    }
+    Ok(())
+}
+
+#[test]
+fn constant_response_keeps_coefficients_predictions_and_diagnostics_after_conversion() -> Result<()>
+{
+    let plot = Plot::regression(
+        NumericValues::new("time", [0., 1., 2., 3.]),
+        NumericValues::nullable("temperature", [Some(5.), None, Some(5.), Some(5.)]),
+    )
+    .y_unit("°C")?
+    .y_target_unit("°F")?;
+    let independent = plot.stat_result()?;
+    let run = plot.render_with_results()?;
+    let ScientificResult::Fit(rendered) = run.results()[0].value() else {
+        panic!("missing prepared fit");
+    };
+    for fit in [&independent, rendered] {
+        let group = &fit.groups()[0];
+        let diagnostics = group.diagnostics();
+        assert_eq!(diagnostics.r_squared(), None);
+        assert_eq!(diagnostics.residual_sum_squares(), Some(0.));
+        assert_eq!(diagnostics.rank(), Some(2));
+        assert!(diagnostics.get_leverage().is_some());
+        let parameters = group.parameters().get_coefficients().unwrap();
+        assert_eq!(
+            parameters.values().iter().collect::<Vec<_>>(),
+            [Some(41.), Some(0.)]
+        );
+        assert_eq!(
+            group.observations().fitted().iter().collect::<Vec<_>>(),
+            [Some(41.), None, Some(41.), Some(41.)]
+        );
+        assert_eq!(
+            group.observations().residual().iter().collect::<Vec<_>>(),
+            [Some(0.), None, Some(0.), Some(0.)]
+        );
+        for field in [FitField::Fitted, FitField::Lower, FitField::Upper] {
+            let values = column(fit.stat_fields(), field);
+            measured(values, "°F");
+            assert!(!values.is_empty());
+            assert!(values.iter().all(|value| value == Some(41.)));
+        }
     }
     Ok(())
 }

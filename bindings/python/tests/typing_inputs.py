@@ -22,6 +22,7 @@ from lichtung_plot.elements import CellHit, CellRole, DrawnElement, ElementRef, 
 from lichtung_plot.formatting import TimeFormat, TimeGranularity
 from lichtung_plot.layout import Insets, Length, PanelPath, TrackSize
 from lichtung_plot.plots import Bar, Beeswarm, Cell, CellSide, CellStyle, Heatmap, LinePath, Matrix, Scatter, Table, TableField
+from lichtung_plot.stats import FitDiagnostics
 from lichtung_plot.style import Paint, Stroke
 from lichtung_plot.theme import TextTheme
 from lichtung_plot.units import Equivalency, Quantity, Unit, UnitTarget
@@ -29,6 +30,10 @@ from lichtung_plot.data import Date, DateValues, Duration, RawKey, Timestamp, Ti
 from lichtung_plot.recipe import BindingRequirement
 from lichtung_plot.scales import Alpha, AlphaValues, ColorChannel, ComponentColorScale
 
+
+
+def fit_contract(diagnostics: FitDiagnostics) -> None:
+    assert_type(diagnostics.r_squared, float | None)
 
 
 def table_contract() -> None:

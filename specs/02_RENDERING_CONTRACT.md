@@ -2361,6 +2361,13 @@ coefficients, predictions and optional band from the original fit, with a
 separate original observation domain (including excluded null and NaN rows)
 and an independent parameter domain. The prediction fields share the same
 native column buffers. No readback trains the model again.
+For simple OLS with an intercept, R² is undefined when every participating
+response is equal. `stats::regression::{ols, ols_with_operation}` return
+`(intercept, slope, Option<f64>)`; `FitDiagnostics::r_squared()` uses the
+same option and Python exposes `float | None`. Equality is tested on the
+original finite responses without a tolerance; raw squared deviations can
+underflow. The coefficients, predictions, residuals, leverage and applicable
+mean band remain available. A constant predictor still fails the fit.
 
 Owned native numeric/category/key columns can be supplied directly to subsequent
 bindings; their actual original values, source selection and raw key identities

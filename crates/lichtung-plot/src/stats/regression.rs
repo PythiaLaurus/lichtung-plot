@@ -21,7 +21,7 @@ pub(crate) struct OlsFit {
     residual_sum_squares_scaled: f64,
     intercept: f64,
     slope: f64,
-    r_squared: f64,
+    r_squared: Option<f64>,
     observations: Option<Vec<OlsObservation>>,
 }
 
@@ -74,12 +74,16 @@ impl OlsFit {
         let mut predictor_variation = CompensatedSum::default();
         let mut cross_product = CompensatedSum::default();
         let mut response_variation = CompensatedSum::default();
+        let mut constant_response = true;
         for (index, (&x_value, &y_value)) in x.iter().zip(y).enumerate() {
             if index.is_multiple_of(1024) {
                 crate::operation::checkpoint()?;
             }
             crate::operation::check()?;
             let dx = x_value / x_scale - x_mean_scaled;
+            // Decide constancy on the finite observations themselves. Squaring
+            // unscaled deviations can underflow even for distinct responses.
+            constant_response &= y_value.partial_cmp(&y[0]) == Some(std::cmp::Ordering::Equal);
             let dy = y_value / y_scale - y_mean_scaled;
             predictor_variation.add(dx * dx)?;
             cross_product.add(dx * dy)?;
@@ -102,12 +106,13 @@ impl OlsFit {
                 "ols: fitted coefficients are not numerically representable".into(),
             ));
         }
-        let r_squared = if total_variation == 0.0 {
-            1.0
-        } else {
+        let r_squared = (!constant_response).then(|| {
+            // Normalize before forming the sums of squares. At least one
+            // response has magnitude one, so distinct values have positive
+            // variation even when their unscaled squares round to zero.
             let correlation = (covariance_numerator / denominator.sqrt()) / total_variation.sqrt();
             correlation.mul_add(correlation, 0.0).clamp(0.0, 1.0)
-        };
+        });
 
         let mut residual_sum_squares_scaled = CompensatedSum::default();
         let mut observations = capture.then(Vec::new);
@@ -157,7 +162,7 @@ impl OlsFit {
         value.is_finite().then_some(value)
     }
 
-    pub(crate) const fn coefficients(&self) -> (f64, f64, f64) {
+    pub(crate) const fn coefficients(&self) -> (f64, f64, Option<f64>) {
         (self.intercept, self.slope, self.r_squared)
     }
 
@@ -228,20 +233,34 @@ impl OlsFit {
 
 /// Fit simple OLS and return `(intercept, slope, r_squared)`.
 ///
+/// A constant response has zero total variation, so its R² is `None`.
+/// The intercept and slope remain available. Callers needing a finite score
+/// can choose an explicit convention for this case:
+///
+/// ```
+/// use lichtung_plot::stats::regression::ols;
+/// let (intercept, slope, r_squared) = ols(&[0., 1., 2.], &[5., 5., 5.])?;
+/// assert_eq!((intercept, slope, r_squared), (5., 0., None));
+/// let score = r_squared.unwrap_or(1.0); // count an exact constant fit as 1
+/// assert_eq!(score, 1.0);
+/// # Ok::<(), lichtung_plot::Error>(())
+/// ```
+///
 /// # Errors
 ///
 /// Returns an error for unequal lengths, fewer than two points, non-finite
 /// values, zero x variance, or unrepresentable fitted coefficients.
-pub fn ols(x: &[f64], y: &[f64]) -> Result<(f64, f64, f64), Error> {
+pub fn ols(x: &[f64], y: &[f64]) -> Result<(f64, f64, Option<f64>), Error> {
     ols_with_operation(x, y, &crate::operation::OperationOptions::default())
 }
 
-/// Fit simple OLS with per-call cancellation.
+/// Fit simple OLS with per-call cancellation. As in [`ols`], R² is `None`
+/// for a constant response.
 pub fn ols_with_operation(
     x: &[f64],
     y: &[f64],
     options: &crate::operation::OperationOptions,
-) -> Result<(f64, f64, f64), Error> {
+) -> Result<(f64, f64, Option<f64>), Error> {
     crate::operation::run(options, || {
         crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
         let coefficients = OlsFit::new(x, y)?.coefficients();
@@ -320,6 +339,35 @@ mod tests {
             (actual - expected).abs() <= tolerance,
             "{actual} != {expected} within {tolerance}"
         );
+    }
+
+    #[test]
+    fn constant_response_has_no_r_squared_but_retains_the_fit() {
+        let x = [0., 1., 2.];
+        let options = crate::operation::OperationOptions::default();
+        for y in [[5.; 3], [-5.; 3], [-0., 0., -0.], [f64::from_bits(1); 3]] {
+            assert_eq!(super::ols(&x, &y).unwrap(), (y[0], 0., None));
+            assert_eq!(
+                super::ols_with_operation(&x, &y, &options).unwrap(),
+                (y[0], 0., None)
+            );
+        }
+        assert!(super::ols(&[1.; 3], &[5.; 3]).is_err());
+    }
+
+    #[test]
+    fn nonzero_response_variation_survives_underflow_and_small_relative_spread() {
+        let x = [-1., 0., 1.];
+        for scale in [1e-200, f64::from_bits(1)] {
+            // Squaring either endpoint in the original units rounds to zero.
+            let (_, _, r2) = super::ols(&x, &[-scale, 0., scale]).unwrap();
+            assert_close(r2.unwrap(), 1., 1e-14);
+            let (_, _, r2) = super::ols(&x, &[scale, 0., scale]).unwrap();
+            assert_close(r2.unwrap(), 0., 1e-14);
+        }
+        let y = [1., 1.0_f64.next_up(), 1.];
+        let (_, _, r2) = super::ols(&x, &y).unwrap();
+        assert_close(r2.unwrap(), 0., 1e-14);
     }
 
     #[test]

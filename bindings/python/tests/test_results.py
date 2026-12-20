@@ -362,3 +362,19 @@ def test_supplied_bar_intervals_polars_columns():
     frame = pl.DataFrame({"category": ["a"], "mean": [20.], "lo": [1.], "hi": [3.]})
     result = lp.bar(frame, category="category", estimate="mean", interval=("lo", "hi")).stat_result()
     assert [result.values(f)[0] for f in (F.ESTIMATE, F.LOWER, F.UPPER)] == [20., 1., 3.]
+
+
+def test_constant_ols_retains_fit_with_undefined_r_squared():
+    plot = lp.regression(x=[0., 1., 2.], y=[5., 5., 5.])
+    for fit in (plot.stat_result(), plot.render_with_results().results[0].value):
+        group, = fit.groups()
+        assert group.diagnostics.r_squared is None
+        assert group.diagnostics.residual_sum_squares == 0.
+        assert group.diagnostics.df == 1
+        assert list(group.parameters.get_coefficients().values) == [5., 0.]
+        assert list(group.observations.residual) == [0., 0., 0.]
+        assert set(group.predictions.fitted) == {5.}
+        assert group.predictions.bounds is not None
+    for values, expected in [([-1e-200, 0., 1e-200], 1.), ([1e-200, 0., 1e-200], 0.)]:
+        fit = lp.regression(x=[-1., 0., 1.], y=values).stat_result()
+        assert fit.groups()[0].diagnostics.r_squared == pytest.approx(expected)

@@ -81,3 +81,29 @@ assert_eq!(restored.get_significance_layout(), None);
 `level()`、`line()` 与 `tips()`；隐藏项保留原槽和放置类型，几何为 `None`。
 Full 与 Style 配方都携带 `significance_layout`；套用 Style 配方只改变呈现策略，
 不替换已给定结果。
+
+### 常量响应的 R² 读回
+
+当参与拟合的响应值全部相等时，总平方和为零，R² 未定义。
+`stats::regression::ols` 和 `ols_with_operation` 返回
+`(intercept, slope, Option<f64>)`，此时第三项和
+`FitDiagnostics::r_squared()` 均为 `None`。拟合线和残差仍可读回。
+若预测变量为常量，斜率无法确定，拟合仍报错。
+
+若应用明确约定对精确拟合的常量响应记 1 分，可在调用端选择该约定：
+
+```rust
+use lichtung_plot::stats::regression::ols;
+let (_, _, r2) = ols(&[0., 1., 2.], &[5., 5., 5.])?;
+assert_eq!(r2, None);
+let score = r2.unwrap_or(1.0);
+# Ok::<(), lichtung_plot::Error>(())
+```
+
+```python
+from lichtung_plot import regression
+
+fit = regression(x=[0., 1., 2.], y=[5., 5., 5.]).stat_result()
+r2 = fit.groups()[0].diagnostics.r_squared
+score = 1.0 if r2 is None else r2
+```
