@@ -199,6 +199,9 @@ import lichtung_plot as lp
 profile = lp.line(x=[0., 5., 10.], y=[80., 65., 50.]).x_unit("km").y_unit("m")
 profile.scale_bar(5).x_target_unit("m")
 profile.scale_bar(500, unit="m", anchor="top_right")
+profile.caption(
+    "Scale bars show physical length at their anchored corners, not from the zero tick."
+)
 profile.render()
 ```
 
@@ -363,7 +366,7 @@ fn main() -> lichtung_plot::Result<()> {
     let days = DateValues::ymd("day", [(2024, 2, 28), (2024, 3, 2)])?;
     let ticks = TimeTicks::calendar(CalendarUnit::Day).format(TimeFormat::concise());
     Plot::line(days, NumericValues::new("value", [1.0, 4.0]))
-        .x_limits(Date::new(2024, 2, 28)?, Date::new(2024, 3, 2)?)
+        .x_limits(Date::new(2024, 2, 27)?, Date::new(2024, 3, 3)?)
         .x_tick_generation(ticks)
         .size(640, 360)
         .save_with("days.svg", Format::svg())?;
@@ -381,7 +384,8 @@ from lichtung_plot.formatting import TimeFormat
 days = [date(2024, 2, 28), date(2024, 3, 2)]
 ticks = TimeTicks.calendar("day", format=TimeFormat.concise())
 plot = lp.line(x=DateValues("day", days), y=[1.0, 4.0])
-plot.x_limits(*days).x_tick_generation(ticks).size(640, 360).save_with("days.svg", "svg")
+plot.x_limits(date(2024, 2, 27), date(2024, 3, 3)).x_tick_generation(ticks)
+plot.size(640, 360).save_with("days.svg", "svg")
 ```
 
 **怎样读标签。** 跨年、跨月或跨日后，第一个刻度会补出相应年、月或日。跨年的月刻度
