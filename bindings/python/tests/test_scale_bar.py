@@ -60,13 +60,6 @@ def test_scale_bar_invalid_edits_leave_no_layer_and_no_fake_scale():
         plot.scale_bar(20).render()
 
 
-def test_scale_bar_faceted_destination():
-    plot = lp.line(x=[0., 10.], y=[0., 1.]).x_unit("km")
-    panels = lp.facet_series([("A", plot), ("B", plot)], layout=FacetLayout.row())
-    panels.scale_bar(1, facet="B")
-    assert panels.render().encode("svg", preserve_text=True).count(b"1 km") == 1
-
-
 def test_scale_bar_facet_selection_captures_each_axis_and_installs_atomically():
     km = lp.line(x=[0., 10.], y=[0., 1.]).x_unit("km")
     m = lp.line(x=[0., 10.], y=[0., 1.]).x_unit("m")

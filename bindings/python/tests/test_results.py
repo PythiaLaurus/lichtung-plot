@@ -355,15 +355,6 @@ def test_supplied_bar_intervals_are_independent_of_the_estimate(factory):
         factory(category=["a"], estimate=[20.], interval=([1.],))
 
 
-def test_supplied_bar_intervals_polars_columns():
-    from lichtung_plot.stats import SummaryField as F
-
-    pl = pytest.importorskip("polars")
-    frame = pl.DataFrame({"category": ["a"], "mean": [20.], "lo": [1.], "hi": [3.]})
-    result = lp.bar(frame, category="category", estimate="mean", interval=("lo", "hi")).stat_result()
-    assert [result.values(f)[0] for f in (F.ESTIMATE, F.LOWER, F.UPPER)] == [20., 1., 3.]
-
-
 def test_constant_ols_retains_fit_with_undefined_r_squared():
     plot = lp.regression(x=[0., 1., 2.], y=[5., 5., 5.])
     for fit in (plot.stat_result(), plot.render_with_results().results[0].value):

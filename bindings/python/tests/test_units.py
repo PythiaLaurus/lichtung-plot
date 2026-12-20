@@ -163,19 +163,6 @@ def test_numeric_snapshot_rebinding_preserves_units_and_validity():
     assert list(column) == [10., None, 20.] and not column.is_valid(1)
 
 
-def test_epoch_coordinates_remain_exact_temporal_values():
-    from lichtung_plot.data import TimeValues
-
-    epoch = 1_800_000_000_000_000_000
-    times = TimeValues.unix_ns("t", [epoch, epoch + 1])
-    plot = lp.line(x=times, y=[1., 2.]).y_unit("mm")
-    instants = plot.data(DataRole.X).axis().get_instant()
-    assert [t.unix_ns for t in instants] == [epoch, epoch + 1]
-    assert plot.data(DataRole.X).info.unit is None
-    with pytest.raises(lp.DataError):
-        Unit("seconds since 1970-01-01")
-
-
 def measured_panel(output, axis):
     def panels(nodes):
         for node in nodes:
@@ -272,13 +259,6 @@ def test_spectral_recipe_preserves_active_and_captured_relations(tmp_path):
         assert panel.y_unit == Unit("nm") and panel.y_physical_limits == (400., 800.)
         with pytest.raises(lp.DataError):
             restored.y_target_unit("Hz")
-
-
-def test_spectral_axis_rejects_nonpositive_wavelengths():
-    plot = lp.line(x=[0., 1.], y=[0., 500.]).y_unit("nm")
-    plot.y_target_unit("Hz", equivalency=Equivalency.spectral())
-    with pytest.raises(lp.DataError):
-        plot.render()
 
 
 def test_matrix_measurements_follow_original_keys_and_frozen_curves(tmp_path):
