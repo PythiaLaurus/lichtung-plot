@@ -19,10 +19,11 @@ fn include_extent(
     domain: &mut (f64, f64),
     from: &Unit,
     to: &Unit,
+    relation: Option<Equivalency>,
     (lo, hi): (f64, f64),
 ) -> Result<()> {
     if lo <= hi {
-        let converter = from.converter_to(to)?;
+        let converter = from.converter_in(to, relation)?;
         let (lo, hi) = converter.convert_interval((lo, hi))?;
         domain.0 = domain.0.min(lo);
         domain.1 = domain.1.max(hi);
@@ -224,7 +225,7 @@ impl PlotDescription {
         Self::resolve_axis_target(plots, side, Self::shared_unit_policy(plots, side)?)
     }
 
-    fn shared_unit_policy<'a>(
+    pub(crate) fn shared_unit_policy<'a>(
         plots: &[&'a Self],
         side: usize,
     ) -> Result<Option<&'a crate::units::UnitTarget>> {
@@ -309,6 +310,13 @@ impl PlotDescription {
             Ok(())
         };
         for plot in plots {
+            // A domain-only neighbour with an explicit equivalency contributes
+            // the quantity displayed on its axis, e.g. Hz for wavelengths.
+            if let Some(target) = plot.equivalent_target(side, secondary) {
+                plot.validate_measurement_target(side, target, position, secondary)?;
+                include(target)?;
+                continue;
+            }
             let host = plot.owner_source(side, secondary);
             if secondary.is_some() || plot.distribution_height_side() != Some(side) {
                 if let Some(unit) = host {
@@ -359,6 +367,22 @@ impl PlotDescription {
         policy.resolve(source, domain).map(Some)
     }
 
+    fn owner_relation(&self, side: usize, secondary: Secondary<'_>) -> Option<Equivalency> {
+        secondary.map_or_else(
+            || self.axis_equivalency(side),
+            |s| s.1.units.as_ref().and_then(|u| u.equivalency),
+        )
+    }
+
+    fn equivalent_target(&self, side: usize, secondary: Secondary<'_>) -> Option<&Unit> {
+        // Only primary axes participate in the cross-panel domain pool.
+        if secondary.is_some() {
+            return None;
+        }
+        self.axis_equivalency(side)?;
+        self.target_unit(side)?.fixed_unit()
+    }
+
     fn zero_reference(
         plots: &[&Self],
         side: usize,
@@ -398,6 +422,10 @@ impl PlotDescription {
             Ok(())
         };
         for plot in plots {
+            if let Some(target) = plot.equivalent_target(side, secondary) {
+                check(target)?;
+                continue;
+            }
             let host = plot.owner_source(side, secondary);
             if let Some(unit) = host {
                 check(unit)?;
@@ -446,10 +474,7 @@ impl PlotDescription {
         secondary: Secondary<'_>,
     ) -> Result<()> {
         let host = self.owner_source(side, secondary);
-        let relation = secondary.map_or_else(
-            || self.axis_equivalency(side),
-            |s| s.1.units.as_ref().and_then(|u| u.equivalency),
-        );
+        let relation = self.owner_relation(side, secondary);
         let mut seen = false;
         let mut check = |source: &Unit| {
             source.converter_in(target, relation)?;
@@ -535,6 +560,7 @@ impl PlotDescription {
                 member.train_authored(side, source, &mut domain)?;
             }
             let host = plot.owner_source(side, secondary);
+            let relation = plot.owner_relation(side, secondary);
             plot.visit_axis_inputs(
                 side,
                 secondary.map(|s| s.0),
@@ -577,11 +603,11 @@ impl PlotDescription {
                             }
                         }
                         for (from, lo, hi) in ranges {
-                            include_extent(&mut domain, from, source, (lo, hi))?;
+                            include_extent(&mut domain, from, source, relation, (lo, hi))?;
                         }
                     } else if let Some(from) = unit {
                         let extent = owner.observation_extent(column, from, rows)?;
-                        include_extent(&mut domain, from, source, extent)?;
+                        include_extent(&mut domain, from, source, relation, extent)?;
                     }
                     Ok(())
                 },

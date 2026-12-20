@@ -104,7 +104,7 @@ test-units:
     cargo test --locked --offline -p lichtung-plot --no-fail-fast --lib \
         --test lines --test recipes --test distributions --test estimates --test layout --test composition -- \
         units:: measurements:: measurement_format:: cf_time:: calendar_tests:: scale_bar:: bar_range:: \
-        animation::tests::measured_ composites::projected_ table::alignment::tests:: table_alignment_replays_ \
+        animation::tests::measured_ animation::tests::physical_ranges:: composites::projected_ table::alignment::tests:: table_alignment_replays_ \
         physical_pages_keep_exact_viewport height_uses_natural_width natural_columns_reserve_ \
         numeric::affine:: stats::regression:: kde_and_support_follow_ only_singletons_and_constant_ \
         normalization::tests:: logarithmic_axes_require_ reversed_log_axis_preserves_ \

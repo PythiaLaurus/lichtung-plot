@@ -25,19 +25,25 @@ impl Canvas {
                     axes.mount(frame, owner(index), plot);
                 }
             }
-            for group in &canvas.range_groups.x_groups {
-                axes.share(0, group.iter().copied().map(owner));
+            for (group, &share) in canvas
+                .range_groups
+                .x_groups
+                .iter()
+                .zip(&canvas.range_groups.x_shares)
+            {
+                axes.share(0, share, group.iter().copied().map(owner));
             }
-            for (axis, _, group) in &canvas.range_groups.extra_groups {
+            for (axis, share, group) in &canvas.range_groups.extra_groups {
                 if matches!(axis, AxisRef::X | AxisRef::Y) {
                     axes.share(
                         usize::from(*axis == AxisRef::Y),
+                        *share,
                         group.iter().copied().map(owner),
                     );
                 }
             }
             if let Some(tree) = canvas.range_groups.tree.as_deref() {
-                for (axis, _, paths) in tree.declarations() {
+                for (axis, share, paths) in tree.declarations() {
                     if matches!(axis, AxisRef::X | AxisRef::Y) {
                         let owners = crate::data::source::collect_source(paths.map(|path| {
                             let (owner, index, _) =
@@ -48,7 +54,7 @@ impl Canvas {
                                 .placements
                                 .owner_path_prefixed(&mounted.prefix_path, index))
                         }))?;
-                        axes.share(usize::from(*axis == AxisRef::Y), owners.into_iter());
+                        axes.share(usize::from(*axis == AxisRef::Y), share, owners.into_iter());
                     }
                 }
             }

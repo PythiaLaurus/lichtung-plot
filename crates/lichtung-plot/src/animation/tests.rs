@@ -7,6 +7,8 @@ use crate::{
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+mod physical_ranges;
+
 const JAN: Duration = Duration::from_millis(200);
 const FEB: Duration = Duration::from_millis(350);
 
