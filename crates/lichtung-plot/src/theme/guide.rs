@@ -21,7 +21,7 @@ fn positive(value: &RelativeSpacing, field: &str) -> Result<()> {
     }
 }
 
-validated_component!(LegendSpacing {
+validated_component!(@impl pub(crate) fn from_parts; LegendSpacing {
     borrow padding: Insets => get_padding,
     borrow key_width: RelativeSpacing => get_key_width,
     borrow key_label_gap: RelativeSpacing => get_key_label_gap,
@@ -42,6 +42,38 @@ validated_component!(LegendSpacing {
 impl Eq for LegendSpacing {}
 
 impl LegendSpacing {
+    /// Use a 1.5 em gap between sections. Override it with [`Self::section_gap`].
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the independent spacing dimensions are typed individually"
+    )]
+    pub fn new(
+        padding: Insets,
+        key_width: RelativeSpacing,
+        key_label_gap: RelativeSpacing,
+        outside_gap: RelativeSpacing,
+        shared_gap: RelativeSpacing,
+        entry_gap: GridGap,
+        title_gap: RelativeSpacing,
+        glyph_edge_padding: RelativeSpacing,
+        inside_inset: Insets,
+        outside_inset: Insets,
+    ) -> Result<Self> {
+        Self::from_parts(
+            padding,
+            key_width,
+            key_label_gap,
+            outside_gap,
+            shared_gap,
+            entry_gap,
+            title_gap,
+            RelativeSpacing::ratio(3, 2)?,
+            glyph_edge_padding,
+            inside_inset,
+            outside_inset,
+        )
+    }
+
     fn observe_feedback(&self, round: &mut FeedbackRound) -> Result<()> {
         for value in [
             &self.key_width,
@@ -221,7 +253,6 @@ impl LegendTheme {
                 .row(Length::Em(RelativeSpacing::from_pixels(3.3, 11)?))
                 .column(Length::Em(RelativeSpacing::from_pixels(13.2, 11)?)),
             RelativeSpacing::from_pixels(7.8, 12)?,
-            RelativeSpacing::ratio(3, 2)?,
             RelativeSpacing::new(0.2)?,
             Insets::all(Length::short_side(0.04)?),
             Insets::zero(),

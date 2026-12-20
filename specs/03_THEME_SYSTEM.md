@@ -26,7 +26,7 @@ The builder is construction-only and is never stored as a runtime override.
 | Component | Complete responsibility | Source |
 | --- | --- | --- |
 | SurfaceTheme | Canvas root and Plot panel RGBA surfaces | `crates/lichtung-plot/src/theme/resolved.rs` |
-| TypographyTheme | Eighteen complete text roles | `crates/lichtung-plot/src/theme/typography.rs` |
+| TypographyTheme | Nineteen complete text roles | `crates/lichtung-plot/src/theme/typography.rs` |
 | AxisTheme | Ordinary/cell frames, ticks, grid and local gaps | `crates/lichtung-plot/src/theme/axis.rs` |
 | LegendTheme | One guide's frame, handles, gradient preferences and local gaps | `crates/lichtung-plot/src/theme/guide.rs` |
 | CompositionTheme | Root alignment/padding, prose relationships, Grid/header/strip chrome | `crates/lichtung-plot/src/theme/composition.rs` |
@@ -41,8 +41,11 @@ complete surface construction and admit transparent paints.
 ### Uniform Value Contract
 
 Component and nested group fields are private. Fully typed `new` constructors
-consume every retained field; no string-keyed map or partially valid record is
-admitted. Values implement Clone/Debug/PartialEq, and Eq where normalized storage
+produce fully validated values. `TickTheme::new` initializes all directions
+outward. `LegendSpacing::new` initializes `section_gap` to 1.5 legend-label em.
+`AnnotationTextRoles::new` copies `panel_text` into `panel_tag` once. Each of
+these settings can be changed independently. No string-keyed map or partially
+valid record is admitted. Values implement Clone/Debug/PartialEq, and Eq where normalized storage
 permits it. Complete Theme equality excludes operation context, fonts discovered
 at render time and caches.
 

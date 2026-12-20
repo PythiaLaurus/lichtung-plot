@@ -207,11 +207,10 @@ theme_record!(PyLegendSpacing, "LegendSpacing", core::theme::LegendSpacing, "lic
     shared_gap: PyRef<'_, PyRelativeSpacing> => get_shared_gap (PyRelativeSpacing) [borrow PyRelativeSpacing],
     entry_gap: &Bound<'_,PyAny> => get_entry_gap (PyGridGap) [coerce PyGridGap parse_grid_gap],
     title_gap: PyRef<'_, PyRelativeSpacing> => get_title_gap (PyRelativeSpacing) [borrow PyRelativeSpacing],
-    section_gap: PyRef<'_, PyRelativeSpacing> => get_section_gap (PyRelativeSpacing) [borrow PyRelativeSpacing],
     glyph_edge_padding: PyRef<'_, PyRelativeSpacing> => get_glyph_edge_padding (PyRelativeSpacing) [borrow PyRelativeSpacing],
     inside_inset: &Bound<'_,PyAny> => get_inside_inset (PyInsets) [coerce PyInsets parse_insets],
     outside_inset: &Bound<'_,PyAny> => get_outside_inset (PyInsets) [coerce PyInsets parse_insets],
-});
+} default section_gap: PyRelativeSpacing => get_section_gap);
 
 theme_record!(PyGradientLengths, "GradientLengths", core::theme::GradientLengths, "lichtung_plot.theme", {
     minimum: PyRef<'_, PyRelativeSpacing> => get_minimum (PyRelativeSpacing) [borrow PyRelativeSpacing],

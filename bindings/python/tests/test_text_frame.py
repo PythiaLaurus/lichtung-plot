@@ -6,7 +6,7 @@ from lichtung_plot import Color, Text, Theme, scatter
 from lichtung_plot.layout import Insets, Length, RelativeSpacing
 from lichtung_plot.style import Paint, Stroke
 from lichtung_plot.text import TextFrame, TextLayout, TextTarget
-from lichtung_plot.theme import TextFrameTheme, TickTheme
+from lichtung_plot.theme import AnnotationTextRoles, LegendSpacing, TextFrameTheme, TickTheme
 
 
 def test_frame_override_omission_none_false_and_shape_copy_with():
@@ -56,8 +56,24 @@ def test_complete_theme_role_metrics_readback():
     assert slides.for_reading("paper") == paper
     assert paper.typography.annotations.panel_tag != paper.typography.annotations.panel_text
     assert slides.get_recipe().theme() == slides
-    assert base.legend.spacing.section_gap == RelativeSpacing(1.5)
-    spacing = base.legend.spacing.copy_with(section_gap=RelativeSpacing(2.25))
+    roles = paper.typography.annotations
+    notes = AnnotationTextRoles(
+        significance_label=roles.significance_label, estimate_detail=roles.estimate_detail,
+        waterfall_total=roles.waterfall_total, point_layer_label=roles.point_layer_label,
+        panel_text=roles.panel_text, contrast=roles.contrast,
+    )
+    assert notes.panel_tag == roles.panel_text
+    assert notes.copy_with(panel_tag=roles.panel_tag) == roles
+    assert roles.copy_with(panel_text=paper.typography.root.title).panel_tag == roles.panel_tag
+    original = base.legend.spacing
+    spacing = LegendSpacing(
+        padding=original.padding, key_width=original.key_width, key_label_gap=original.key_label_gap,
+        outside_gap=original.outside_gap, shared_gap=original.shared_gap, entry_gap=original.entry_gap,
+        title_gap=original.title_gap, glyph_edge_padding=original.glyph_edge_padding,
+        inside_inset=original.inside_inset, outside_inset=original.outside_inset,
+    )
+    assert spacing == original and spacing.section_gap == RelativeSpacing(1.5)
+    spacing = spacing.copy_with(section_gap=RelativeSpacing(2.25))
     assert spacing.section_gap == RelativeSpacing(2.25)
     assert spacing.title_gap == base.legend.spacing.title_gap
     legend = base.legend.copy_with(spacing=spacing)

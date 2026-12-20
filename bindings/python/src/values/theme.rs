@@ -8,7 +8,7 @@ use super::{is_omitted, omitted};
 use crate::native_error;
 
 // Compile-time record plumbing only: every wrapper stores one native value and
-// every edit finishes with one complete native constructor, never setter chains.
+// defaults for independent optional overrides come from the native constructor.
 macro_rules! record_input {
     (coerce $child:ident $parse:ident, $value:expr) => {
         $parse($value)?
@@ -117,7 +117,7 @@ macro_rules! theme_record {
     ($wrapper:ident, $name:literal, $native:path, $module:literal, {
         $($field:ident: $input:ty $(= $default:tt)? =>
             $get:ident ($output:ty) [$($kind:ident)+]),+ $(,)?
-    }) => {
+    } $(default $extra:ident: $ty:ident => $reader:ident)?) => {
         #[pyclass(name = $name, module = $module, frozen, eq, skip_from_py_object)]
         #[derive(Clone, PartialEq)]
         pub(crate) struct $wrapper {
@@ -127,18 +127,28 @@ macro_rules! theme_record {
         #[pymethods]
         impl $wrapper {
             #[new]
-            #[pyo3(signature = (*, $($field $(= $default)?),+))]
+            #[pyo3(signature = (*, $($field $(= $default)?),+ $(, $extra = None)?))]
             #[allow(
                 clippy::too_many_arguments,
                 clippy::fn_params_excessive_bools,
                 reason = "complete native records name each independent keyword field"
             )]
-            fn new($($field: $input),+) -> PyResult<Self> {
-                Ok(Self {
-                    native: <$native>::new($(record_input!($($kind)+, $field)),+)
-                        .map_err(native_error)?,
-                })
+            fn new($($field: $input),+ $(, $extra: Option<PyRef<'_, $ty>>)?) -> PyResult<Self> {
+                let native = <$native>::new($(record_input!($($kind)+, $field)),+)
+                    .map_err(native_error)?;
+                $(let native = match $extra {
+                    Some(value) => native.$extra(value.native.clone()).map_err(native_error)?,
+                    None => native,
+                };)?
+                Ok(Self { native })
             }
+
+            $(
+                #[getter]
+                fn $extra(&self) -> $ty {
+                    $ty { native: self.native.$reader().clone() }
+                }
+            )?
 
             $(
                 #[getter]
@@ -147,12 +157,12 @@ macro_rules! theme_record {
                 }
             )+
 
-            #[pyo3(signature = (*, $($field = omitted()),+))]
+            #[pyo3(signature = (*, $($field = omitted()),+ $(, $extra = omitted())?))]
             #[allow(
                 clippy::too_many_arguments,
                 reason = "complete native record fields are independently omissible"
             )]
-            fn copy_with(&self, py: Python<'_>, $($field: Py<PyAny>),+) -> PyResult<Self> {
+            fn copy_with(&self, py: Python<'_>, $($field: Py<PyAny>),+ $(, $extra: Py<PyAny>)?) -> PyResult<Self> {
                 $(
                     let $field = &$field.into_bound(py);
                     let $field = if is_omitted($field) {
@@ -161,9 +171,16 @@ macro_rules! theme_record {
                         record_extract!($($kind)+, $field)
                     };
                 )+
-                Ok(Self {
-                    native: <$native>::new($($field),+).map_err(native_error)?,
-                })
+                let native = <$native>::new($($field),+).map_err(native_error)?;
+                $(
+                    let value = $extra.into_bound(py);
+                    let native = native.$extra(if is_omitted(&value) {
+                        self.native.$reader().clone()
+                    } else {
+                        value.extract::<PyRef<'_, $ty>>()?.native.clone()
+                    }).map_err(native_error)?;
+                )?
+                Ok(Self { native })
             }
         }
     };
@@ -656,48 +673,11 @@ impl PyTextTheme {
 
 macro_rules! text_roles {
     ($wrapper:ident, $name:literal, $native:ident,
-        {$($field:ident: $child:ident => $get:ident),+ $(,)?}) => {
-        #[pyclass(name = $name, module = "lichtung_plot.theme", frozen, eq, skip_from_py_object)]
-        #[derive(Clone, PartialEq)]
-        pub(crate) struct $wrapper {
-            pub(crate) native: core::theme::$native,
-        }
-
-        #[pymethods]
-        impl $wrapper {
-            #[new]
-            #[pyo3(signature = (*, $($field),+))]
-            fn new($($field: PyRef<'_, $child>),+) -> PyResult<Self> {
-                Ok(Self {
-                    native: core::theme::$native::new($($field.native.clone()),+)
-                        .map_err(native_error)?,
-                })
-            }
-
-            $(
-                #[getter]
-                fn $field(&self) -> $child {
-                    $child { native: self.native.$get().clone() }
-                }
-            )+
-
-            #[pyo3(signature = (*, $($field = omitted()),+))]
-            #[allow(
-                clippy::too_many_arguments,
-                reason = "complete native role groups expose independently omissible fields"
-            )]
-            fn copy_with(&self, py: Python<'_>, $($field: Py<PyAny>),+) -> PyResult<Self> {
-                $(
-                    let $field = &$field.into_bound(py);
-                    let $field = if is_omitted($field) {
-                        self.native.$get().clone()
-                    } else {
-                        $field.extract::<PyRef<'_, $child>>()?.native.clone()
-                    };
-                )+
-                Ok(Self { native: core::theme::$native::new($($field),+).map_err(native_error)? })
-            }
-        }
+        {$($field:ident: $child:ident => $get:ident),+ $(,)?}
+        $(default $extra:ident: $ty:ident => $reader:ident)?) => {
+        theme_record!($wrapper, $name, core::theme::$native, "lichtung_plot.theme", {
+            $($field: PyRef<'_, $child> => $get ($child) [borrow $child]),+
+        } $(default $extra: $ty => $reader)?);
     };
 }
 
@@ -730,9 +710,8 @@ text_roles!(PyAnnotationTextRoles, "AnnotationTextRoles", AnnotationTextRoles, {
     waterfall_total: PyTextTheme => get_waterfall_total,
     point_layer_label: PyTextTheme => get_point_layer_label,
     panel_text: PyTextTheme => get_panel_text,
-    panel_tag: PyTextTheme => get_panel_tag,
     contrast: PyContrastTextRoles => get_contrast,
-});
+} default panel_tag: PyTextTheme => get_panel_tag);
 text_roles!(PyTypographyTheme, "TypographyTheme", TypographyTheme, {
     root: PyRootTextRoles => get_root,
     axes: PyAxisTextRoles => get_axes,

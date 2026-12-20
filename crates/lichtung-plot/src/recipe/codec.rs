@@ -402,7 +402,10 @@ macro_rules! encode_field {
 }
 
 macro_rules! record {
-    ($type:ty { $($key:ident => $getter:ident [$mode:ident]),+ $(,)? }) => {
+    ($type:ty { $($fields:tt)* }) => {
+        $crate::recipe::codec::record!(@construct new; $type { $($fields)* });
+    };
+    (@construct $constructor:ident; $type:ty { $($key:ident => $getter:ident [$mode:ident]),+ $(,)? }) => {
         impl $crate::recipe::codec::Encode for $type {
             fn encode(&self) -> Value {
                 let mut record=InlineTable::new();
@@ -410,7 +413,7 @@ macro_rules! record {
                 record.into()
             }
         }
-        $crate::recipe::codec::record!(@read $type { $($key => $getter [$mode]),+ });
+        $crate::recipe::codec::record!(@read $constructor; $type { $($key => $getter [$mode]),+ });
     };
     (try $type:ty { $($key:ident => $getter:ident [$mode:ident]),+ $(,)? } $(inherit $role:ident)*) => {
         impl TryEncode for $type {
@@ -420,7 +423,7 @@ macro_rules! record {
                 Ok(record.into())
             }
         }
-        $crate::recipe::codec::record!(@read $type { $($key => $getter [$mode]),+ } $(inherit $role)*);
+        $crate::recipe::codec::record!(@read new; $type { $($key => $getter [$mode]),+ } $(inherit $role)*);
     };
     (@write $value:expr, $writer:ident, $getter:ident, optional, $key:expr) => {
         match $value.$getter() {
@@ -431,7 +434,7 @@ macro_rules! record {
     (@write $value:expr, $writer:ident, $getter:ident, $mode:ident, $key:expr) => {
         $value.$getter().encode_field($writer.as_deref_mut(), $key)?
     };
-    (@read $type:ty { $($key:ident => $getter:ident [$mode:ident]),+ } $(inherit $role:ident)*) => {
+    (@read $constructor:ident; $type:ty { $($key:ident => $getter:ident [$mode:ident]),+ } $(inherit $role:ident)*) => {
         impl Codec for $type {
             fn schema(ctx:&mut $crate::recipe::schema::Schema) -> serde_json::Value {
                 let required=[$((stringify!($key),$crate::recipe::codec::record_required!($mode)),)+]
@@ -450,7 +453,7 @@ macro_rules! record {
 
             fn decode(item:&Item,base:Option<Self>)->Result<Self> {
                 let fields=table(item,&[$(stringify!($key)),+])?;
-                Self::new($(field(fields,stringify!($key),default_field!(base,$getter,$mode))?),+ $(,base.as_ref().ok_or_else(||invalid("missing base theme"))?.$role().clone())*)
+                Self::$constructor($(field(fields,stringify!($key),default_field!(base,$getter,$mode))?),+ $(,base.as_ref().ok_or_else(||invalid("missing base theme"))?.$role().clone())*)
             }
         }
     };

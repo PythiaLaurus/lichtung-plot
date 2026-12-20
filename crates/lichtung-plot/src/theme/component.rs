@@ -39,7 +39,10 @@ macro_rules! field_value {
 }
 
 macro_rules! validated_component {
-    ($(#[$meta:meta])* $name:ident { $($kind:ident $field:ident: $ty:ty => $get:ident),+ $(,)? }
+    ($(#[$meta:meta])* $name:ident $($rest:tt)*) => {
+        super::component::validated_component!(@impl pub fn new; $(#[$meta])* $name $($rest)*);
+    };
+    (@impl $vis:vis fn $constructor:ident; $(#[$meta:meta])* $name:ident { $($kind:ident $field:ident: $ty:ty => $get:ident),+ $(,)? }
         validate |$value:ident| $validation:block) => {
         #[derive(Clone, Debug, PartialEq)]
         $(#[$meta])*
@@ -51,7 +54,7 @@ macro_rules! validated_component {
         impl $name {
             #[allow(clippy::too_many_arguments, reason = "the complete constructor follows the approved typed role schema")]
             /// Construct a complete component, validating all fields and sibling constraints.
-            pub fn new($($field: super::component::field_type!($kind $ty)),+) -> $crate::Result<Self> {
+            $vis fn $constructor($($field: super::component::field_type!($kind $ty)),+) -> $crate::Result<Self> {
                 let value = Self { $($field: super::component::field_value!($kind $field)),+ };
                 value.validate()?;
                 Ok(value)

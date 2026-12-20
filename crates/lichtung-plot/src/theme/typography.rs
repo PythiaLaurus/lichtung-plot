@@ -7,7 +7,10 @@ use super::TextTheme;
 // Each input is retained once. Constructors and consuming edits validate the
 // entire group, including nested siblings, without copying font payloads.
 macro_rules! text_group {
-    (
+    ($(#[$attribute:meta])* $name:ident $($rest:tt)*) => {
+        text_group!(@impl pub fn new; $(#[$attribute])* $name $($rest)*);
+    };
+    (@impl $vis:vis fn $constructor:ident;
         $(#[$attribute:meta])* $name:ident {
             $($field:ident: $type:ty => $get:ident),+ $(,)?
         }
@@ -21,7 +24,7 @@ macro_rules! text_group {
 
         impl $name {
             /// Construct all complete text roles and validate their invariants.
-            pub fn new($($field: $type),+) -> Result<Self, Error> {
+            $vis fn $constructor($($field: $type),+) -> Result<Self, Error> {
                 let value = Self { $($field),+ };
                 value.validate()?;
                 Ok(value)
@@ -99,6 +102,7 @@ text_group! {
 }
 
 text_group! {
+    @impl pub(crate) fn from_parts;
     /// Complete annotation text, independent of mark and axis chrome.
     AnnotationTextRoles {
         significance_label: TextTheme => get_significance_label,
@@ -108,6 +112,28 @@ text_group! {
         panel_text: TextTheme => get_panel_text,
         panel_tag: TextTheme => get_panel_tag,
         contrast: ContrastTextRoles => get_contrast,
+    }
+}
+
+impl AnnotationTextRoles {
+    /// Initialize panel tags from `panel_text`. Subsequent edits to either role are independent.
+    pub fn new(
+        significance_label: TextTheme,
+        estimate_detail: TextTheme,
+        waterfall_total: TextTheme,
+        point_layer_label: TextTheme,
+        panel_text: TextTheme,
+        contrast: ContrastTextRoles,
+    ) -> Result<Self, Error> {
+        Self::from_parts(
+            significance_label,
+            estimate_detail,
+            waterfall_total,
+            point_layer_label,
+            panel_text.clone(),
+            panel_text,
+            contrast,
+        )
     }
 }
 

@@ -1179,6 +1179,7 @@ domains are still evaluated separately for each section. Sections are
 separated by `theme.legend.spacing.section_gap` (default 1.5 legend-label em),
 independently of `title_gap`, which remains the gap between a section title and
 its body; adjust it with `copy_with(section_gap=RelativeSpacing(...))`.
+Omitting `section_gap` or passing `None` to `LegendSpacing(...)` uses 1.5 em.
 
 ```python
 from lichtung_plot import Canvas, Color, Text
@@ -1310,6 +1311,8 @@ swatches, use no outline by default; add one on
 keep their own strokes.
 
 `typography.annotations.panel_tag` is a separate text role from `panel_text`.
+When constructing `AnnotationTextRoles(...)`, omit `panel_tag` or pass `None`
+to initialize it from `panel_text`. Later edits keep the two roles independent.
 Explicit `plot.panel_tag(text, corner=...)` identifiers and automatic
 `Canvas.auto_panel_tags(PanelTagSequence.lower_alpha(...))` tags use
 `panel_tag`, so restyling ordinary corner notes does not restyle panel

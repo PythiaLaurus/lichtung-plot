@@ -1457,7 +1457,6 @@ fn resolved_theme(
                 text(foreground_paint, 14, 1.2)?,
                 text(foreground_paint, 10, 1.2)?,
                 text(foreground_paint, 14, 1.2)?,
-                text(foreground_paint, 14, 1.2)?,
                 ContrastTextRoles::new(
                     text(Color::rgb(255, 255, 255), 11, 1.2)?,
                     text(Color::rgb(0, 0, 0), 11, 1.2)?,

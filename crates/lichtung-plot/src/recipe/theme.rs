@@ -544,7 +544,7 @@ record!(CompositionTextRoles {
     text_panel_title=>get_text_panel_title[borrow],body=>get_body[borrow],
 });
 record!(ContrastTextRoles {light=>get_light[borrow],dark=>get_dark[borrow]});
-record!(AnnotationTextRoles {
+record!(@construct from_parts; AnnotationTextRoles {
     significance_label=>get_significance_label[borrow],estimate_detail=>get_estimate_detail[borrow],
     waterfall_total=>get_waterfall_total[borrow],point_layer_label=>get_point_layer_label[borrow],
     panel_text=>get_panel_text[borrow],panel_tag=>get_panel_tag[borrow],contrast=>get_contrast[borrow],
@@ -1004,7 +1004,7 @@ record!(try AxisTheme {
     spacing => get_spacing [borrow],
 });
 
-record!(LegendSpacing {
+record!(@construct from_parts; LegendSpacing {
     padding => get_padding [borrow],
     key_width => get_key_width [borrow],
     key_label_gap => get_key_label_gap [borrow],

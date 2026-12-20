@@ -3437,8 +3437,8 @@ class AnnotationTextRoles:
         waterfall_total: TextTheme,
         point_layer_label: TextTheme,
         panel_text: TextTheme,
-        panel_tag: TextTheme,
         contrast: ContrastTextRoles,
+        panel_tag: TextTheme | None = None,
     ) -> AnnotationTextRoles: ...
     @property
     def significance_label(self) -> TextTheme: ...
@@ -4443,10 +4443,10 @@ class LegendSpacing:
         shared_gap: RelativeSpacing,
         entry_gap: GridGap | _LengthInput,
         title_gap: RelativeSpacing,
-        section_gap: RelativeSpacing,
         glyph_edge_padding: RelativeSpacing,
         inside_inset: Insets | _LengthInput,
         outside_inset: Insets | _LengthInput,
+        section_gap: RelativeSpacing | None = None,
     ) -> LegendSpacing: ...
     @property
     def padding(self) -> Insets: ...
