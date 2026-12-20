@@ -194,6 +194,48 @@ fn scale_title_requires_the_emitting_panel_even_with_a_named_reference() -> Resu
         .unwrap();
     assert!(label.left() > data.left() + data.width());
     assert!(label.left() + label.width() <= 520.0);
+    // Reading distance changes the text extent independently of the
+    // mapped radii. A small dot must still leave a full row for its number.
+    let poster = points
+        .clone()
+        .theme(
+            lichtung_plot::Theme::publication()
+                .for_reading(lichtung_plot::theme::ReadingContext::Poster)?,
+        )
+        .size(1400, 900)
+        .render()?;
+    let scale = ScaleRef::at(
+        PanelPath::root(),
+        LayerSlot::Primary,
+        ScaleChannel::PointSize,
+    );
+    let mut previous = poster
+        .text_metrics(title(PanelPath::root()))?
+        .page_logical_bounds()
+        .unwrap();
+    for index in 0..4 {
+        let row = poster
+            .text_metrics(TextTarget::scale_number(scale.clone(), index))?
+            .page_logical_bounds()
+            .unwrap();
+        assert!(previous.top() + previous.height() < row.top());
+        previous = row;
+    }
+    // A subnormal bin cannot accommodate its labels on a finite page.
+    // Fail the fit before any non-finite geometry reaches a backend.
+    let impossible = scatter()
+        .point_color(lichtung_plot::scales::ColorChannel::numeric(channel()))
+        .continuous_color_scale(ContinuousColorScale::binned(
+            [0., f64::from_bits(1), 4.],
+            false,
+            None,
+        )?)
+        .size(630, 400)
+        .render();
+    let Err(error) = impossible else {
+        panic!("indistinguishable bins fit")
+    };
+    assert!(error.to_string().contains("LegendOrGuide"), "{error}");
     let area = title(PanelPath::root().panel_named("points"));
     let left = PanelPath::root().panel(0, 0);
     let right = PanelPath::root().panel(0, 1);

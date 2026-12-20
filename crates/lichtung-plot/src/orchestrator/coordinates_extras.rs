@@ -39,7 +39,7 @@ use std::sync::Arc;
 
 pub(crate) mod channel_titles;
 pub(crate) mod titles;
-use channel_titles::{numeric_title, ChannelText, Kind};
+use channel_titles::{numeric_title, ChannelText, Key, Kind};
 
 const SECONDARY_AXIS_STRIDE_PX: f64 = 64.0;
 const MAX_INSET_FRACTION: f64 = 0.6;
@@ -101,7 +101,7 @@ fn layer_matches_panel(
 
 fn estimate_color_channel_height(ch: &ColorChannel) -> Option<f64> {
     match ch {
-        ColorChannel::Numeric { .. } => Some(Kind::Color.block().0),
+        ColorChannel::Numeric { .. } => Some(Kind::Color.estimated_height()),
         ColorChannel::Categorical(cats) => {
             #[expect(clippy::cast_precision_loss, reason = "bounded categorical count")]
             let n = cats.levels().len().max(1) as f64;
@@ -135,13 +135,13 @@ fn channel_blocks<'a>(registered: &'a PlotRegistration<'_>) -> Vec<(f64, Option<
     let plot_blocks = |blocks: &mut Vec<_>, plot: &'a PlotDescription, native_overlay: bool| {
         if plot.point_size_spec().is_some() && plot.point_size_legend_spec() {
             blocks.push((
-                Kind::Size.block().0,
+                Kind::Size.estimated_height(),
                 plot.point_size_label_spec().provided(),
             ));
         }
         if plot.line_width_spec().is_some() && plot.line_width_legend_spec() {
             blocks.push((
-                Kind::Width.block().0,
+                Kind::Width.estimated_height(),
                 plot.line_width_label_spec().provided(),
             ));
         }
@@ -156,7 +156,10 @@ fn channel_blocks<'a>(registered: &'a PlotRegistration<'_>) -> Vec<(f64, Option<
             )
             && plot.color_dimension_key().is_some()
         {
-            blocks.push((Kind::Color.block().0, plot.color_label_spec().provided()));
+            blocks.push((
+                Kind::Color.estimated_height(),
+                plot.color_label_spec().provided(),
+            ));
         }
     };
     if source.payload.primary_present {
@@ -184,10 +187,10 @@ fn channel_blocks<'a>(registered: &'a PlotRegistration<'_>) -> Vec<(f64, Option<
             }
             crate::builder::AddedLayerContent::Authored(layer) => {
                 if layer.point_size.is_some() {
-                    blocks.push((Kind::Size.block().0, None));
+                    blocks.push((Kind::Size.estimated_height(), None));
                 }
                 if layer.line_width.is_some() {
-                    blocks.push((Kind::Width.block().0, None));
+                    blocks.push((Kind::Width.estimated_height(), None));
                 }
                 if let Some(h) = layer
                     .point_color
@@ -3417,6 +3420,7 @@ struct GuideColumnCursor {
     cursor_y: f64,
     placed_in_col: bool,
     root_width: f64,
+    root_height: f64,
     first_unmeasured: usize,
     lowest: f64,
 }
@@ -3426,7 +3430,7 @@ impl GuideColumnCursor {
         origin_x: f64,
         panel_y0: f64,
         panel_y1: f64,
-        root_width: f64,
+        root_box: PixelRect,
         first_unmeasured: usize,
     ) -> Self {
         Self {
@@ -3436,7 +3440,8 @@ impl GuideColumnCursor {
             col_width: CHANNEL_GUIDE_WIDTH_PX,
             cursor_y: panel_y1 - 8.0,
             placed_in_col: false,
-            root_width,
+            root_width: root_box.width(),
+            root_height: root_box.height(),
             first_unmeasured,
             lowest: panel_y1,
         }
@@ -3455,7 +3460,22 @@ impl GuideColumnCursor {
         Ok(())
     }
 
-    fn reserve(&mut self, height: f64, snap: &CoordinateExtrasSnapshot) -> Result<f64> {
+    fn reserve(
+        &mut self,
+        height: f64,
+        snap: &CoordinateExtrasSnapshot,
+        scope: &fit::FitScope,
+    ) -> std::result::Result<f64, fit::PlanError> {
+        // A narrow bin can require an arbitrarily long ramp. Reject an
+        // impossible block before projecting it into device coordinates.
+        if !height.is_finite() || height > self.root_height {
+            return Err(scope
+                .failure(
+                    fit::FitKind::LegendOrGuide,
+                    "channel guide exceeds the page height",
+                )
+                .into());
+        }
         self.measure_pending(snap)?;
         self.lowest = self.lowest.min(self.cursor_y);
         if self.placed_in_col && self.cursor_y - height < self.panel_y0 + 2.0 {
@@ -3539,8 +3559,7 @@ fn emit_channel_guides(
     let root_height = root_box.height();
     let (_x0, x1, y0, y1) = projection.pixel_box();
     let origin_x = x1 + right_secondary_width + CHANNEL_GUIDE_INSET;
-    let mut layout_cursor =
-        GuideColumnCursor::new(origin_x, y0, y1, root_box.width(), snap.texts.len());
+    let mut layout_cursor = GuideColumnCursor::new(origin_x, y0, y1, root_box, snap.texts.len());
     let mut seen_full: Vec<EmittedFullGuide> = Vec::new();
 
     if host.payload.primary_present
@@ -3718,7 +3737,6 @@ fn emit_plot_source_channel_guides(
                     domain,
                     source.point_size_label_format_spec(),
                     layout_cursor,
-                    theme,
                     request,
                     scope,
                     binding,
@@ -3756,7 +3774,6 @@ fn emit_plot_source_channel_guides(
                     domain,
                     source.line_width_label_format_spec(),
                     layout_cursor,
-                    theme,
                     request,
                     scope,
                     binding,
@@ -3801,7 +3818,6 @@ fn emit_plot_source_channel_guides(
                 domain,
                 fmt_arc.as_deref(),
                 layout_cursor,
-                theme,
                 request,
                 scope,
                 binding,
@@ -3851,7 +3867,6 @@ fn emit_plot_source_channel_guides(
                         domain,
                         fmt_arc.as_deref(),
                         layout_cursor,
-                        theme,
                         request,
                         scope,
                         binding,
@@ -4006,7 +4021,6 @@ fn emit_authored_layer_channel_guides(
                 domain,
                 None,
                 layout_cursor,
-                theme,
                 request,
                 scope,
                 binding,
@@ -4036,7 +4050,6 @@ fn emit_authored_layer_channel_guides(
                 domain,
                 None,
                 layout_cursor,
-                theme,
                 request,
                 scope,
                 binding,
@@ -4089,7 +4102,6 @@ fn emit_authored_layer_channel_guides(
                         domain,
                         fmt_arc.as_deref(),
                         layout_cursor,
-                        theme,
                         request,
                         scope,
                         binding,
@@ -4205,16 +4217,15 @@ fn emit_size_guide_block(
     domain: (f64, f64),
     format: Option<&crate::numeric::format::NumericFormat>,
     layout_cursor: &mut GuideColumnCursor,
-    theme: &ResolvedTheme,
     request: &TextRequestContext<'_, '_>,
     scope: &fit::FitScope,
     binding: NumericBinding<'_>,
     snap: &mut CoordinateExtrasSnapshot,
 ) -> std::result::Result<(), fit::PlanError> {
     let reps = crate::scales::channels::representative_values(domain);
-    let (base_x, numbers) = layout_cursor.start_block(
+    let (base_x, numbers, key) = layout_cursor.start_block(
         title,
-        Kind::Size,
+        Key::Size(size_scale, domain, &reps),
         ScaleGuide::new(binding.owner.layer_slot, ScaleChannel::PointSize),
         request,
         scope,
@@ -4224,10 +4235,9 @@ fn emit_size_guide_block(
     let cursor_y = &mut layout_cursor.cursor_y;
 
     let max_r = size_scale.radius_range().1.max(4.0);
-    for (index, (&val, label)) in reps.iter().zip(&numbers.set.labels).enumerate() {
+    for (index, (&val, (offset, label))) in reps.iter().zip(key.labels).enumerate() {
         let r = size_scale.map(val, domain);
-        let step = (r * 2.0 + 4.0).max(14.0);
-        let cy = *cursor_y - step * 0.5;
+        let cy = *cursor_y - offset;
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
@@ -4241,21 +4251,14 @@ fn emit_size_guide_block(
         };
         snap.unclipped_points
             .push((Point2D::new(base_x + max_r, cy), p_style));
-        if let Some(placed) = plan_label(
-            request,
-            theme,
-            scope,
-            label,
-            0.82,
-            Point2D::new(base_x + max_r * 2.0 + 6.0, cy),
-            TextAnchor::Start,
-            0.0,
-        )? {
-            snap.push_guide_text(numbers.guide.number(index), placed)?;
+        if let Some(placed) = label {
+            snap.push_guide_text(
+                numbers.guide.number(index),
+                placed.shifted(base_x + max_r * 2.0 + 0.45 * key.em, cy),
+            )?;
         }
-        *cursor_y -= step;
     }
-    *cursor_y -= 10.0;
+    *cursor_y -= key.height;
     layout_cursor.finish_numbers(numbers, snap)?;
     Ok(())
 }
@@ -4270,16 +4273,15 @@ fn emit_width_guide_block(
     domain: (f64, f64),
     format: Option<&crate::numeric::format::NumericFormat>,
     layout_cursor: &mut GuideColumnCursor,
-    theme: &ResolvedTheme,
     request: &TextRequestContext<'_, '_>,
     scope: &fit::FitScope,
     binding: NumericBinding<'_>,
     snap: &mut CoordinateExtrasSnapshot,
 ) -> std::result::Result<(), fit::PlanError> {
     let reps = crate::scales::channels::representative_values(domain);
-    let (base_x, numbers) = layout_cursor.start_block(
+    let (base_x, numbers, key) = layout_cursor.start_block(
         title,
-        Kind::Width,
+        Key::Width(width_scale, domain, &reps),
         ScaleGuide::new(binding.owner.layer_slot, ScaleChannel::LineWidth),
         request,
         scope,
@@ -4288,37 +4290,32 @@ fn emit_width_guide_block(
     )?;
     let cursor_y = &mut layout_cursor.cursor_y;
 
-    for (index, (&val, label)) in reps.iter().zip(&numbers.set.labels).enumerate() {
+    for (index, (&val, (offset, label))) in reps.iter().zip(key.labels).enumerate() {
         let w = width_scale.map(val, domain);
-        let cy = *cursor_y - 7.0;
+        let cy = *cursor_y - offset;
         #[expect(clippy::cast_possible_truncation, reason = "CSS pixel stroke width")]
         let l_style = solid_line(Color::rgb(60, 90, 130), w as f32);
         snap.unclipped_lines.push((
-            vec![Point2D::new(base_x, cy), Point2D::new(base_x + 22.0, cy)],
+            vec![
+                Point2D::new(base_x, cy),
+                Point2D::new(base_x + 2. * key.em, cy),
+            ],
             l_style,
         ));
-        if let Some(placed) = plan_label(
-            request,
-            theme,
-            scope,
-            label,
-            0.82,
-            Point2D::new(base_x + 28.0, cy),
-            TextAnchor::Start,
-            0.0,
-        )? {
-            snap.push_guide_text(numbers.guide.number(index), placed)?;
+        if let Some(placed) = label {
+            snap.push_guide_text(
+                numbers.guide.number(index),
+                placed.shifted(base_x + 2.45 * key.em, cy),
+            )?;
         }
-        *cursor_y -= 14.0;
     }
-    *cursor_y -= 10.0;
+    *cursor_y -= key.height;
     layout_cursor.finish_numbers(numbers, snap)?;
     Ok(())
 }
 
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "renders one continuous colorbar block with extremes and ticks"
 )]
 fn emit_numeric_colorbar_block(
@@ -4328,7 +4325,6 @@ fn emit_numeric_colorbar_block(
     domain: (f64, f64),
     format: Option<&crate::numeric::format::NumericFormat>,
     layout_cursor: &mut GuideColumnCursor,
-    theme: &ResolvedTheme,
     request: &TextRequestContext<'_, '_>,
     scope: &fit::FitScope,
     binding: NumericBinding<'_>,
@@ -4339,9 +4335,9 @@ fn emit_numeric_colorbar_block(
         selection.get_center(),
         Some(selection),
     )?;
-    let (base_x, numbers) = layout_cursor.start_block(
+    let (base_x, numbers, key) = layout_cursor.start_block(
         title,
-        Kind::Color,
+        Key::Color(&fracs),
         ScaleGuide::new(binding.owner.layer_slot, channel),
         request,
         scope,
@@ -4350,9 +4346,10 @@ fn emit_numeric_colorbar_block(
     )?;
     let cursor_y = &mut layout_cursor.cursor_y;
     let resolved_color = crate::theme::ContinuousColors::selected(domain, selection)?;
-    let bar_h = 84.0_f64;
-    let bar_w = 12.0_f64;
-    let bar_bot = *cursor_y - bar_h;
+    let bar_h = key.span;
+    let bar_w = key.em;
+    let bar_top = *cursor_y - key.inset;
+    let bar_bot = bar_top - bar_h;
     let mut block = |f0: f64, f1: f64, fill| {
         let sy0 = bar_bot + f0 * bar_h;
         let sy1 = bar_bot + f1 * bar_h;
@@ -4387,9 +4384,9 @@ fn emit_numeric_colorbar_block(
             }
         }
         crate::theme::ColorbarPaint::Gradient(stops) => {
-            let rect = PixelRect::new(base_x, base_x + bar_w, bar_bot, *cursor_y);
+            let rect = PixelRect::new(base_x, base_x + bar_w, bar_bot, bar_top);
             let start = Point2D::new(base_x + 0.5 * bar_w, bar_bot);
-            let end = Point2D::new(base_x + 0.5 * bar_w, *cursor_y);
+            let end = Point2D::new(base_x + 0.5 * bar_w, bar_top);
             snap.unclipped_gradients.push((rect, start, end, stops));
         }
     }
@@ -4408,7 +4405,7 @@ fn emit_numeric_colorbar_block(
     }
     if let Some(over) = extremes.over {
         let cap_h = 6.0_f64;
-        let top = *cursor_y;
+        let top = bar_top;
         snap.unclipped_polygons.push((
             vec![
                 Point2D::new(base_x, top + 1.0),
@@ -4419,28 +4416,15 @@ fn emit_numeric_colorbar_block(
         ));
     }
 
-    for (index, (label, f)) in numbers
-        .set
-        .labels
-        .iter()
-        .zip(fracs.iter().copied())
-        .enumerate()
-    {
-        let ty = bar_bot + f * bar_h;
-        if let Some(placed) = plan_label(
-            request,
-            theme,
-            scope,
-            label,
-            0.8,
-            Point2D::new(base_x + bar_w + 5.0, ty),
-            TextAnchor::Start,
-            0.0,
-        )? {
-            snap.push_guide_text(numbers.guide.number(index), placed)?;
+    for (index, (offset, label)) in key.labels.into_iter().enumerate() {
+        if let Some(placed) = label {
+            snap.push_guide_text(
+                numbers.guide.number(index),
+                placed.shifted(base_x + bar_w + 0.4 * key.em, *cursor_y - offset),
+            )?;
         }
     }
-    *cursor_y -= bar_h + 18.0;
+    *cursor_y -= key.height;
     layout_cursor.finish_numbers(numbers, snap)?;
     Ok(())
 }
@@ -4502,28 +4486,6 @@ fn emit_categorical_color_block(
     if order.is_empty() {
         return Ok(());
     }
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "bounded categorical legend count"
-    )]
-    let est_h = 24.0 + (order.len() as f64) * 13.0;
-    let base_x = layout_cursor.reserve(est_h, snap)?;
-    let cursor_y = &mut layout_cursor.cursor_y;
-    if !title_text.is_empty() {
-        if let Some(placed) = plan_label(
-            request,
-            theme,
-            scope,
-            title_text,
-            0.85,
-            Point2D::new(base_x, *cursor_y),
-            TextAnchor::Start,
-            0.0,
-        )? {
-            snap.push_guide_text(guide.title(), placed)?;
-        }
-        *cursor_y -= 14.0;
-    }
     let entry_refs: Vec<(&str, &crate::data::RawKey, Option<&str>, bool)> = order
         .iter()
         .map(|(r, k, d)| (r.as_str(), k, d.as_deref(), true))
@@ -4535,9 +4497,46 @@ fn emit_categorical_color_block(
         .map(crate::theme::QualitativePalette::colors);
     let mapping = explicit_cat.and_then(crate::theme::CategoricalColorScale::map);
     let acc = crate::theme::AccentColors::resolve(theme.marks.get_accents(), order.len().max(1))?;
-    let swatch = 8.0_f64;
-    let row_step = 13.0_f64;
-    for (idx, ((_, key, _), display_label)) in order.iter().zip(&resolved_cat_labels).enumerate() {
+    let em = label_style(theme, 0.8)?.get_font_size();
+    let swatch = 0.7 * em;
+    let gap = 0.3 * em;
+    let row = |label: &str, scale, symbol: f64| -> std::result::Result<_, fit::PlanError> {
+        let placed = plan_label(
+            request,
+            theme,
+            scope,
+            label,
+            scale,
+            Point2D::new(0., 0.),
+            TextAnchor::Start,
+            0.,
+        )?;
+        let height = channel_titles::label_height(placed.as_ref())?.max(symbol);
+        Ok((placed, height))
+    };
+    let (title, title_height) = row(title_text, 0.85, 0.)?;
+    let mut height = if title.is_some() {
+        title_height + gap
+    } else {
+        0.
+    };
+    let mut rows = Vec::new();
+    crate::data::source::reserve_source(&mut rows, resolved_cat_labels.len())?;
+    for label in &resolved_cat_labels {
+        let (placed, h) = row(label, 0.8, swatch)?;
+        rows.push((height + 0.5 * h, placed));
+        height += h + gap;
+    }
+    height += 0.5 * em;
+    let base_x = layout_cursor.reserve(height, snap, scope)?;
+    let cursor_y = layout_cursor.cursor_y;
+    if let Some(placed) = title {
+        snap.push_guide_text(
+            guide.title(),
+            placed.shifted(base_x, cursor_y - 0.5 * title_height),
+        )?;
+    }
+    for (idx, ((_, key, _), (offset, placed))) in order.iter().zip(rows).enumerate() {
         let mapped = mapping.and_then(|m| {
             let key_str = match key {
                 crate::data::RawKey::String(s) => Some(s.as_str()),
@@ -4553,11 +4552,7 @@ fn emit_categorical_color_block(
             let (r, g, b) = acc.color(idx)?;
             Color::rgb(r, g, b)
         };
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "bounded categorical legend index"
-        )]
-        let cy = *cursor_y - (idx as f64) * row_step;
+        let cy = cursor_y - offset;
         let half = 0.5 * swatch;
         snap.unclipped_polygons.push((
             vec![
@@ -4568,32 +4563,17 @@ fn emit_categorical_color_block(
             ],
             FillStyle::new(col, col, 0.0),
         ));
-        if let Some(placed) = plan_label(
-            request,
-            theme,
-            scope,
-            display_label,
-            0.8,
-            Point2D::new(base_x + swatch + 5.0, cy),
-            TextAnchor::Start,
-            0.0,
-        )? {
+        if let Some(placed) = placed {
             snap.push_guide_text(
                 LayoutTextSlot::Scale(
                     guide,
                     GuideText::Label(crate::guides::GuideTextRole::Entry, idx),
                 ),
-                placed,
+                placed.shifted(base_x + swatch + 0.4 * em, cy),
             )?;
         }
     }
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "bounded categorical legend count"
-    )]
-    {
-        *cursor_y -= (order.len() as f64) * row_step + 10.0;
-    }
+    layout_cursor.cursor_y -= height;
     Ok(())
 }
 
@@ -4616,13 +4596,6 @@ fn emit_component_color_block(
     snap: &mut CoordinateExtrasSnapshot,
 ) -> std::result::Result<(), fit::PlanError> {
     let guide = ScaleGuide::new(binding.owner.layer_slot, ScaleChannel::PointColor);
-    let est_h = if scale.arity() == 2 {
-        104.0
-    } else {
-        #[expect(clippy::cast_precision_loss, reason = "small arity")]
-        let a = scale.arity() as f64;
-        20.0 + a * 34.0
-    };
     let resolved = scale.prepare(domains, Some(theme.color_scales()))?;
     let comp_title = |idx: usize| -> String { titles.get(idx).cloned().unwrap_or_default() };
     let comp_fmt = |idx: usize| -> Option<&crate::numeric::format::NumericFormat> {
@@ -4630,7 +4603,7 @@ fn emit_component_color_block(
     };
     let mut numbers = Vec::new();
     crate::data::source::reserve_source(&mut numbers, scale.arity())?;
-    let mut height = est_h;
+    let mut height = 0.;
     for (index, &dom) in domains.iter().enumerate().take(scale.arity()) {
         let set = format_guide_values(
             binding,
@@ -4649,7 +4622,68 @@ fn emit_component_color_block(
         height += member.height;
         numbers.push(member);
     }
-    let base_x = layout_cursor.reserve(height, snap)?;
+    // A ramp must be wide enough for both endpoint values at their
+    // own precision. Keep them attached to the ends when type grows.
+    let bivariate = scale.arity() == 2;
+    let factor = if bivariate { 0.72 } else { 0.68 };
+    let em = label_style(theme, factor)?.get_font_size();
+    let mut row = 1.5 * em;
+    let mut span = 5. * em;
+    let mut measure = |text: &str, factor: f64| -> std::result::Result<_, fit::PlanError> {
+        let label = plan_label(
+            request,
+            theme,
+            scope,
+            text,
+            factor,
+            Point2D::new(0., 0.),
+            TextAnchor::Start,
+            0.,
+        )?;
+        row = row.max(channel_titles::label_height(label.as_ref())? + 0.25 * em);
+        Ok(label.map_or(0., |l| l.plan.occupied_size().0))
+    };
+    for (i, member) in numbers.iter().enumerate() {
+        let mut endpoints = 0.5 * em;
+        for label in &member.set.labels {
+            endpoints += measure(label, factor)?;
+        }
+        if !bivariate || i == 0 {
+            span = span.max(endpoints);
+        }
+        let title_width = measure(
+            &comp_title(i),
+            if bivariate {
+                if i == 0 {
+                    0.76
+                } else {
+                    0.78
+                }
+            } else {
+                0.74
+            },
+        )?;
+        if bivariate {
+            span = span.max(title_width);
+        }
+    }
+    if let Some(mode) = scale.get_combination() {
+        if bivariate {
+            measure(&format!("mode: {}", mode.as_str()), 0.70)?;
+        } else {
+            measure(&format!("combine: {}", mode.as_str()), 0.80)?;
+        }
+    }
+    let bar_h = 0.75 * em;
+    if bivariate {
+        height += span + 5. * row;
+    } else {
+        height += row;
+        for _ in &numbers {
+            height += 2.5 * row + bar_h;
+        }
+    }
+    let base_x = layout_cursor.reserve(height, snap, scope)?;
     let cursor_y = layout_cursor.cursor_y;
     if scale.arity() == 2 {
         let is_circle = scale.get_shape() == Some(crate::scales::TableShape::Circle);
@@ -4657,16 +4691,16 @@ fn emit_component_color_block(
             (Some(lut), Some(crate::scales::TableSampling::Cells)) => (lut.cols(), lut.rows()),
             _ => (16, 16),
         };
-        let key_size = 56.0_f64;
+        let key_size = span;
         let kx0 = base_x + 4.0;
-        let ky0 = cursor_y - key_size - 14.0;
+        let ky0 = cursor_y - key_size - 1.5 * row;
         if let Some(placed) = plan_label(
             request,
             theme,
             scope,
             &comp_title(1),
             0.78,
-            Point2D::new(kx0, ky0 + key_size + 7.0),
+            Point2D::new(kx0, ky0 + key_size + row),
             TextAnchor::Start,
             0.0,
         )? {
@@ -4768,7 +4802,7 @@ fn emit_component_color_block(
                 frame_style,
             ));
         }
-        // Independent axis 0 (horizontal) & axis 1 (vertical) formatting!
+        // Each axis retains its own scale and endpoint labels.
         for (idx, lab) in numbers[0].set.labels.iter().enumerate() {
             let tx = if idx == 0 { kx0 } else { kx0 + key_size };
             let anchor = if idx == 0 {
@@ -4782,7 +4816,7 @@ fn emit_component_color_block(
                 scope,
                 lab,
                 0.72,
-                Point2D::new(tx, ky0 - 8.0),
+                Point2D::new(tx, ky0 - row * 0.6),
                 anchor,
                 0.0,
             )? {
@@ -4795,7 +4829,7 @@ fn emit_component_color_block(
             scope,
             &comp_title(0),
             0.76,
-            Point2D::new(kx0 + key_size * 0.5, ky0 - 18.0),
+            Point2D::new(kx0 + key_size * 0.5, ky0 - row * 1.6),
             TextAnchor::Middle,
             0.0,
         )? {
@@ -4823,20 +4857,20 @@ fn emit_component_color_block(
                 scope,
                 &format!("mode: {}", mode.as_str()),
                 0.70,
-                Point2D::new(kx0, ky0 - 29.0),
+                Point2D::new(kx0, ky0 - row * 2.6),
                 TextAnchor::Start,
                 0.0,
             )? {
                 snap.push_guide_text(LayoutTextSlot::Scale(guide, GuideText::Combination), placed)?;
             }
         }
-        layout_cursor.cursor_y = ky0 - 40.0;
+        layout_cursor.cursor_y = ky0 - row * 3.5;
         for set in numbers {
             layout_cursor.finish_numbers(set, snap)?;
         }
     } else if let (Some(comp_scales), Some(mode)) = (scale.get_scales(), scale.get_combination()) {
         // 3+ component combination: explicit per-component ramps + formula label (never 1 scalar bar!).
-        let mut cy = cursor_y;
+        let mut cy = cursor_y - 0.5 * row;
         if let Some(placed) = plan_label(
             request,
             theme,
@@ -4848,10 +4882,9 @@ fn emit_component_color_block(
             0.0,
         )? {
             snap.push_guide_text(LayoutTextSlot::Scale(guide, GuideText::Combination), placed)?;
-            cy -= 13.0;
+            cy -= row;
         }
-        let bar_w = 56.0_f64;
-        let bar_h = 8.0_f64;
+        let bar_w = span;
         for (k, (cs, member)) in comp_scales.iter().zip(numbers).enumerate() {
             let dom = domains[k];
             let sel = cs.resolved_in(theme.color_scales())?;
@@ -4867,7 +4900,7 @@ fn emit_component_color_block(
                 0.0,
             )? {
                 snap.push_guide_text(member.guide.title(), placed)?;
-                cy -= 10.0;
+                cy -= 0.5 * row;
             }
             for s in 0..12_u8 {
                 let t0 = f64::from(s) / 12.0;
@@ -4896,18 +4929,17 @@ fn emit_component_color_block(
                     scope,
                     lab,
                     0.68,
-                    Point2D::new(lx, cy - bar_h - 7.0),
+                    Point2D::new(lx, cy - bar_h - row * 0.5),
                     anchor,
                     0.0,
                 )? {
                     snap.push_guide_text(member.guide.number(li), placed)?;
                 }
             }
-            layout_cursor.cursor_y = cy - bar_h - 18.0;
+            layout_cursor.cursor_y = cy - bar_h - row * 1.5;
             layout_cursor.finish_numbers(member, snap)?;
-            cy = layout_cursor.cursor_y;
+            cy = layout_cursor.cursor_y - 0.5 * row;
         }
-        layout_cursor.cursor_y = cy;
     }
     Ok(())
 }

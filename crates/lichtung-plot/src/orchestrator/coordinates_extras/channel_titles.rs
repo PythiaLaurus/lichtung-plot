@@ -28,11 +28,11 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    pub(super) fn block(self) -> (f64, f64) {
+    pub(super) fn estimated_height(self) -> f64 {
         match self {
-            Self::Size => (86., 16.),
-            Self::Width => (74., 16.),
-            Self::Color => (116., 14.),
+            Self::Size => 86.,
+            Self::Width => 74.,
+            Self::Color => 116.,
         }
     }
 }
@@ -141,6 +141,108 @@ pub(super) struct Numbers {
     pub height: f64,
 }
 
+/// A numeric key and its actual representative labels share a single
+/// reservation. Formatters run once, before measuring the column.
+#[derive(Clone, Copy)]
+pub(super) enum Key<'a> {
+    Size(&'a crate::scales::SizeScale, (f64, f64), &'a [f64]),
+    Width(&'a crate::scales::WidthScale, (f64, f64), &'a [f64]),
+    Color(&'a [f64]),
+}
+
+pub(super) struct KeyPlan {
+    pub labels: Vec<(f64, Option<PlacedText>)>,
+    pub height: f64,
+    pub inset: f64,
+    pub span: f64,
+    pub em: f64,
+}
+
+pub(super) fn label_height(label: Option<&PlacedText>) -> Result<f64> {
+    let Some(label) = label else { return Ok(0.) };
+    let b = placement::footprint(label.placement, &label.plan)?;
+    Ok(2. * b.y1.max(-b.y0))
+}
+
+impl Key<'_> {
+    fn kind(&self) -> Kind {
+        match self {
+            Self::Size(..) => Kind::Size,
+            Self::Width(..) => Kind::Width,
+            Self::Color(_) => Kind::Color,
+        }
+    }
+
+    fn plan(
+        &self,
+        numbers: &Numbers,
+        scale: f64,
+        request: &TextRequestContext<'_, '_>,
+        scope: &fit::FitScope,
+    ) -> std::result::Result<KeyPlan, fit::PlanError> {
+        use super::{Point2D, TextAnchor};
+        let em = super::label_style(request, scale)?.get_font_size();
+        let gap = 0.3 * em;
+        let mut labels = Vec::new();
+        crate::data::source::reserve_source(&mut labels, numbers.set.labels.len())?;
+        let mut offset = 0.0;
+        let mut max_height = 0.0_f64;
+        for (i, label) in numbers.set.labels.iter().enumerate() {
+            let placed = super::plan_label(
+                request,
+                request.theme,
+                scope,
+                label,
+                scale,
+                Point2D::new(0., 0.),
+                TextAnchor::Start,
+                0.,
+            )?;
+            let height = label_height(placed.as_ref())?;
+            let symbol = match self {
+                Self::Size(s, domain, values) => 2. * s.map(values[i], *domain).round().max(1.),
+                Self::Width(s, domain, values) => s.map(values[i], *domain),
+                Self::Color(_) => 0.,
+            };
+            let step = symbol.max(height) + gap;
+            labels.push((offset + step / 2., placed));
+            offset += step;
+            max_height = max_height.max(height);
+        }
+        let mut inset = 0.;
+        let mut span: f64 = 0.;
+        if let Self::Color(fracs) = self {
+            // Keep every authored boundary at its mapped fraction. Increase
+            // the ramp length for tightly spaced labels and large type.
+            span = (em * 6.5).max(2. * max_height);
+            for pair in fracs.windows(2) {
+                let delta = pair[1] - pair[0];
+                if delta <= 0. {
+                    return Err(scope
+                        .failure(
+                            fit::FitKind::LegendOrGuide,
+                            "colorbar labels have coincident positions",
+                        )
+                        .into());
+                }
+                span = span.max((max_height + gap) / delta);
+            }
+            inset = (0.5 * max_height).max(7.);
+            for ((dy, _), fraction) in labels.iter_mut().zip(*fracs) {
+                *dy = inset + (1. - fraction) * span;
+            }
+            offset = 2. * inset + span;
+        }
+        Ok(KeyPlan {
+            labels,
+            height: offset + 0.8 * em,
+            inset,
+            span,
+            em,
+        })
+    }
+}
+
 struct Heading {
     text: PlacedText,
     height: f64,
@@ -232,22 +334,23 @@ impl GuideColumnCursor {
     pub(super) fn start_block(
         &mut self,
         text: &Text,
-        kind: Kind,
+        key: Key<'_>,
         guide: ScaleGuide,
         request: &TextRequestContext<'_, '_>,
         scope: &fit::FitScope,
         snap: &mut CoordinateExtrasSnapshot,
         numbers: impl FnOnce() -> Result<FormattedSet>,
-    ) -> std::result::Result<(f64, Numbers), fit::PlanError> {
+    ) -> std::result::Result<(f64, Numbers, KeyPlan), fit::PlanError> {
+        let kind = key.kind();
         let heading = self.measure_title(text, kind, guide.layer, request, scope)?;
         let scale = match kind {
             Kind::Color => 0.8,
             Kind::Size | Kind::Width => 0.82,
         };
         let numbers = self.measure_numbers(guide, numbers()?, scale, request, scope)?;
-        let (block, nominal) = kind.block();
+        let plan = key.plan(&numbers, scale, request, scope)?;
         let height = heading.as_ref().map_or(0., |h| h.height);
-        let x = self.reserve(block - nominal + height + numbers.height, snap)?;
+        let x = self.reserve(plan.height + height + numbers.height, snap, scope)?;
         if let Some(heading) = heading {
             let title = heading.text.shifted(x, self.cursor_y);
             snap.push_guide_text(guide.title(), title)?;
@@ -259,7 +362,7 @@ impl GuideColumnCursor {
                 text.appearance(role(request, &style)).theme.get_font_size(),
             )?;
         }
-        Ok((x, numbers))
+        Ok((x, numbers, plan))
     }
 
     fn measure_title(

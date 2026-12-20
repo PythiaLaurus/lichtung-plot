@@ -799,6 +799,10 @@ Measure every channel guide column from its placed titles, labels and
 explanations, including single-line literals and unit-derived names. Reserve
 the resulting extent in panel feedback before wrapping to another column.
 Never slide individual labels back across a key or onto the data to fit the page.
+Compute row heights from the larger of the measured label and the mapped
+symbol. Reserve space for the labels at both ends of a ramp. Binned color
+boundaries keep their mapped fractions; adjacent numbers constrain ramp
+length. A multi-component key must accommodate both horizontal endpoints.
 
 Canvas headers and row titles carry complete Text through font preparation,
 intrinsics, spanning requirements and frozen placement. Column/row header bands
