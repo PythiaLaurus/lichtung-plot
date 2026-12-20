@@ -464,9 +464,12 @@ one filled inner ring inside that rectangle. The ring uses the complete configur
 width inward; when that width reaches half the shorter cell side it clamps to the
 complete cell rectangle. It is not clipped per cell, does not overlap neighboring
 cells, is painted once without translucent double compositing, remains present on
-missing cells with their cross, and contributes no ink outside the cell. Semantic
-geometry, picking, frozen extraction, SVG and every other output device consume
-that same ring geometry.
+missing cells with their cross, and contributes no ink outside the cell. The
+inner ring also applies to non-solid cell fills and vector-wrapped path-effect
+passes: Normal and Shadow passes inherit the inward highlight outline, while an
+explicit author Stroke or Paint pass keeps its own outward expansion as authored.
+Semantic geometry, picking, frozen extraction, SVG and every other output device
+consume that same ring geometry.
 
 ### Facets And Composition
 
