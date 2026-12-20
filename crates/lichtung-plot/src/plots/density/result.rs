@@ -23,6 +23,8 @@ struct DensityData {
     fields: StatResult,
     bandwidth: Option<f64>,
     bandwidth_unit: Option<crate::units::Unit>,
+    bandwidth_reference: Option<crate::units::Unit>,
+    nonlinear: bool,
     denominator: Option<ExactInteger>,
     support: (f64, f64),
     display: Option<DensityDisplayData>,
@@ -50,6 +52,15 @@ impl DensityResult {
     /// Nonlinear display conversions retain the original kernel unit.
     pub fn bandwidth_unit(&self) -> Option<&crate::units::Unit> {
         self.0.bandwidth_unit.as_ref()
+    }
+    /// Coordinate reference for the kernel width. For a nonlinear projection
+    /// this is the original source, including any logarithmic reference.
+    pub fn bandwidth_reference(&self) -> Option<&crate::units::Unit> {
+        self.0.bandwidth_reference.as_ref()
+    }
+    /// Common kernel width in displayed coordinates, if one exists.
+    pub fn display_bandwidth(&self) -> Option<f64> {
+        self.bandwidth().filter(|_| !self.0.nonlinear)
     }
     /// Actual normalizing observation count, when known.
     pub fn denominator(&self) -> Option<&ExactInteger> {
@@ -114,17 +125,11 @@ impl DensityResult {
         let group = keys.key();
         let x = measured(
             numeric_column(values.name, values.grid.iter().copied())?,
-            values
-                .measure
-                .map(|m| m.position.target())
-                .or_else(|| values.display?.position_unit),
+            values.measure.map(|m| m.position.target()),
         )?;
         let density = measured(
             numeric_column("density", values.densities.iter().copied())?,
-            values
-                .measure
-                .map(|m| m.height.target())
-                .or_else(|| values.display?.density_unit),
+            values.measure.map(|m| m.height.target()),
         )?;
         let mut columns = vec![
             (DensityField::X.into(), DataPayload::Numeric(x)),
@@ -149,11 +154,12 @@ impl DensityResult {
             (0..values.grid.len()).map(|_| Ok(Some(members.clone()))),
         )?;
         let fields = StatResult::single_domain(owner, group.as_ref(), columns, relations)?;
+        let values_measure = values.measure;
         let display = values
             .display
             .map(|display| {
                 let mut values = numeric_column("display_density", display.values.iter().copied())?;
-                if let Some(unit) = display.density_unit {
+                if let Some(unit) = values_measure.map(|m| m.height.target()) {
                     values = values.unit(unit)?;
                 }
                 let domain =
@@ -176,14 +182,16 @@ impl DensityResult {
             fields,
             display,
             bandwidth: Some(values.bandwidth),
-            bandwidth_unit: match values.measure {
-                Some(measure) => Some(measure.bandwidth.target().clone()),
-                None => values
-                    .display
-                    .and_then(|v| v.position_unit)
-                    .map(crate::units::Unit::difference)
-                    .transpose()?,
-            },
+            bandwidth_unit: values.measure.map(|m| m.bandwidth.target().clone()),
+            bandwidth_reference: values.measure.map(|m| {
+                if m.position.is_affine() {
+                    m.position.target()
+                } else {
+                    m.position.source()
+                }
+                .clone()
+            }),
+            nonlinear: values.measure.is_some_and(|m| !m.position.is_affine()),
             denominator: Some(values.denominator.into()),
             support: (
                 *values.grid.first().expect("actual evaluated nodes"),
@@ -243,8 +251,6 @@ pub(crate) struct DensityValues<'a> {
 
 #[derive(Clone, Copy)]
 pub(crate) struct DensityDisplay<'a> {
-    pub(crate) position_unit: Option<&'a crate::units::Unit>,
-    pub(crate) density_unit: Option<&'a crate::units::Unit>,
     pub(crate) values: &'a [f64],
     pub(crate) divisor: Option<f64>,
     pub(crate) weight: Option<f64>,

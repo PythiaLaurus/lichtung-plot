@@ -1,8 +1,8 @@
 //! Transform a regional KDE only after evaluating it on its source grid.
 use crate::{
-    data::SourceMembers,
+    stats::HistogramStat,
     units::{Converter, Equivalency, Unit},
-    Error, Result,
+    Result,
 };
 
 #[derive(Debug, Default)]
@@ -29,16 +29,12 @@ impl KdeUnits {
                 Some(t) => t.clone(),
                 None => source.converter_to(target)?,
             };
-            let width = if position.is_affine() { target } else { source }.difference()?;
-            let height = target.difference()?.pow(-1)?;
-            // Both numeric fields are already in their final units at readback.
-            // Only position has a cross-space map: a nonlinear Jacobian is
-            // evaluated at each source node and cannot be a height converter.
-            Some(super::distribution_units::Measure {
+            Some(super::distribution_units::Measure::for_position(
                 position,
-                width: width.converter_to(&width)?,
-                height: height.converter_to(&height)?,
-            })
+                relation,
+                HistogramStat::Density,
+                None,
+            )?)
         } else {
             None
         };
@@ -63,11 +59,8 @@ impl KdeUnits {
 
     pub(super) fn samples(&self, values: &mut [f64], bandwidth: &mut Option<f64>) -> Result<()> {
         if let Some(t) = &self.transform {
-            // An affine map has a constant derivative, including for a change
-            // of level reference or a linear cross-dimensional equivalency.
-            // For a nonlinear map keep Scott's actual source-space width.
-            if let Some(width) = bandwidth.as_mut().filter(|_| t.is_affine()) {
-                *width = t.propagate_uncertainty(values[0], *width)?;
+            if let (Some(width), Some(measure)) = (bandwidth, &self.measure) {
+                *width = measure.bandwidth.convert(*width)?;
             }
             convert(t, values)?;
         }
@@ -79,39 +72,13 @@ impl KdeUnits {
         grid: &mut [f64],
         densities: impl Iterator<Item = &'a mut Vec<f64>>,
     ) -> Result<()> {
-        let Some(t) = &self.transform else {
-            return Ok(());
-        };
-        for values in densities {
-            for (i, (&at, value)) in grid.iter().zip(&mut *values).enumerate() {
-                crate::operation::check()?;
-                *value = t
-                    .convert_density(at, *value)
-                    .map_err(|e| e.with_prefix(&format!("KDE density at source node {i}")))?;
+        if let (Some(_), Some(measure)) = (&self.transform, &self.measure) {
+            for values in densities {
+                measure.densities(grid, values)?;
             }
-            if t.is_decreasing() {
-                values.reverse();
-            }
-        }
-        convert(t, grid)?;
-        if t.is_decreasing() {
-            grid.reverse();
-        }
-        if grid.windows(2).any(|w| w[0] >= w[1]) {
-            return Err(Error::Data(
-                "KDE grid collapses in the requested unit".into(),
-            ));
+            measure.grid(grid)?;
         }
         Ok(())
-    }
-
-    pub(super) fn members(&self, mut members: SourceMembers) -> SourceMembers {
-        members.nonlinear_source = self
-            .transform
-            .as_ref()
-            .filter(|t| !t.is_affine())
-            .map(|t| t.source().clone());
-        members
     }
 }
 
@@ -122,46 +89,4 @@ fn convert(converter: &Converter, values: &mut [f64]) -> Result<()> {
             .map_err(|e| e.with_prefix(&format!("coordinate {i}")))?;
     }
     Ok(())
-}
-
-impl super::DensityResult {
-    // Every node on a regional Gaussian curve has the same source membership.
-    fn nonlinear_source(&self) -> Result<Option<&Unit>> {
-        if self.get_display_density().is_none() {
-            return Ok(None);
-        }
-        Ok(self
-            .fields()
-            .get_members(crate::stats::DensityField::X)?
-            .first()
-            .and_then(Option::as_ref)
-            .and_then(|members| members.nonlinear_source.as_ref()))
-    }
-
-    /// Coordinate reference for the shared bandwidth of a Matrix diagonal
-    /// or Marginal strip. A nonlinear projection keeps the original reference,
-    /// including the level convention and reference quantity of a log source.
-    pub fn bandwidth_reference(&self) -> Result<Option<&Unit>> {
-        if self.get_display_density().is_none() {
-            return Ok(None);
-        }
-        if let Some(source) = self.nonlinear_source()? {
-            return Ok(Some(source));
-        }
-        let crate::data::DataPayload::Numeric(x) =
-            self.fields().values(crate::stats::DensityField::X)?
-        else {
-            return Err(Error::Render("expected numeric density coordinates".into()));
-        };
-        Ok(x.get_unit())
-    }
-
-    /// Common bandwidth in displayed coordinates. Nonlinear projections
-    /// have no single display bandwidth; use `bandwidth()` and `bandwidth_unit()`.
-    pub fn display_bandwidth(&self) -> Result<Option<f64>> {
-        if self.nonlinear_source()?.is_some() {
-            return Ok(None);
-        }
-        Ok(self.bandwidth())
-    }
 }

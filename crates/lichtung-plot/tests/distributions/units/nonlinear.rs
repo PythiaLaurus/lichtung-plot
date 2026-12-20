@@ -181,6 +181,8 @@ fn spectral_density_maps_estimated_nodes_and_preserves_selected_group() -> Resul
         "1/THz",
     );
     assert_eq!(result.bandwidth(), before.bandwidth());
+    assert_eq!(result.bandwidth_reference(), Some(&Unit::parse("nm")?));
+    assert!(result.display_bandwidth().is_none());
     assert!(result
         .bandwidth_unit()
         .unwrap()
@@ -348,6 +350,8 @@ fn affine_physical_equivalencies_scale_bandwidths_and_heights_once() -> Result<(
     let result = raw
         .x_target_unit_with("rad/s", Equivalency::frequency_angular_frequency())?
         .stat_result()?;
+    assert_eq!(result.bandwidth_reference(), Some(&Unit::parse("rad/s")?));
+    assert_eq!(result.display_bandwidth(), result.bandwidth());
     let scale = std::f64::consts::TAU;
     close(
         result.bandwidth().unwrap(),

@@ -481,19 +481,19 @@ fn verify_projection(
     assert_eq!(original.group_weight(), projected.group_weight());
     if !transform.is_affine() {
         assert_eq!(projected.bandwidth(), original.bandwidth());
-        assert_eq!(projected.bandwidth_reference()?, Some(transform.source()));
+        assert_eq!(projected.bandwidth_reference(), Some(transform.source()));
         assert_eq!(
             projected.bandwidth_unit().cloned(),
             Some(transform.source().difference()?)
         );
-        assert!(projected.display_bandwidth()?.is_none());
+        assert!(projected.display_bandwidth().is_none());
     } else {
         assert_eq!(
             projected.bandwidth_unit().cloned(),
             Some(transform.target().difference()?)
         );
         close(
-            projected.display_bandwidth()?.unwrap(),
+            projected.display_bandwidth().unwrap(),
             transform.propagate_uncertainty(
                 x.get(0).flatten().unwrap(),
                 original.bandwidth().unwrap(),
@@ -581,7 +581,7 @@ fn spectral_matrix_reverses_each_density_but_never_reorders_observations() -> Re
     assert!(changed.get_matrix_equivalency("wave")?.is_none());
     assert!(changed
         .stat_result_in(&diagonal)?
-        .display_bandwidth()?
+        .display_bandwidth()
         .is_some());
     let ScientificResult::Density(curve) = frozen
         .results()

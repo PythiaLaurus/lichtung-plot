@@ -246,7 +246,7 @@ fn projected_regional_results_retain_source_bandwidths() -> Result<(), Box<dyn s
     );
     let result = matrix.stat_result_in(&diagonal)?;
     assert_eq!(result.bandwidth_unit(), Some(&Unit::parse("nm")?));
-    assert!(result.display_bandwidth()?.is_none());
+    assert!(result.display_bandwidth().is_none());
     matrix.render_with_results()?;
     let reset = matrix
         .clear_matrix_target_unit("wave")?
@@ -259,7 +259,7 @@ fn projected_regional_results_retain_source_bandwidths() -> Result<(), Box<dyn s
     let top = plot.stat_result_in(&PanelPath::root().marginal(MarginalRegion::Top))?;
     assert_eq!(top.bandwidth(), result.bandwidth());
     let right = plot.stat_result_in(&PanelPath::root().marginal(MarginalRegion::Right))?;
-    assert_eq!(right.bandwidth_reference()?, Some(&Unit::parse("mW")?));
+    assert_eq!(right.bandwidth_reference(), Some(&Unit::parse("mW")?));
     plot.render()?;
     Ok(())
 }

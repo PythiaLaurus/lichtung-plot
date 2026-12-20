@@ -66,7 +66,6 @@ fn diagonal_results(
             component,
             group.alphas.iter().map(|alpha| alpha.slot),
         )?;
-        let members = density.units.members(members);
         let display = crate::data::source::collect_source(curve.weighted_values().map(Ok))?;
         DensityResult::from_curve(
             DensityValues {
@@ -77,8 +76,6 @@ fn diagonal_results(
                 bandwidth: group.bandwidths[sample_column].expect("active Matrix diagonal"),
                 denominator: group.alphas.len(),
                 display: Some(DensityDisplay {
-                    position_unit: density.units.measure.as_ref().map(|m| m.position.target()),
-                    density_unit: density.units.density(),
                     values: &display,
                     divisor: None,
                     weight: Some(curve.weight),

@@ -62,7 +62,6 @@ fn region_results(
             }
         }
         let members = SourceMembers::from_slots(&[&input], group.density_slots.iter().copied())?;
-        let members = units.members(members);
         let display = crate::data::source::collect_source(
             crate::stats::distribution::closed_density(density).map(Ok),
         )?;
@@ -75,8 +74,6 @@ fn region_results(
                 bandwidth: group.distribution(side).1,
                 denominator: group.density_slots.len(),
                 display: Some(DensityDisplay {
-                    position_unit: units.measure.as_ref().map(|m| m.position.target()),
-                    density_unit: units.density(),
                     values: &display,
                     divisor: Some(divisor),
                     weight: None,

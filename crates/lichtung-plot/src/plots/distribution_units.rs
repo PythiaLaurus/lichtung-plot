@@ -95,38 +95,56 @@ impl Measure {
             return Ok(None);
         };
         let [x, y] = chart.payload.axis_order.pair([0, 1]);
-        let source_width = position.source().difference()?;
-        let width = position.target().difference()?;
-        let bandwidth = if position.is_affine() {
-            source_width.converter_in(&width, chart.axis_equivalency([x, y][logical]))?
-        } else {
-            source_width.converter_to(&source_width)?
-        };
         let stat = if chart.kind() == PlotKind::Histogram {
             chart.histogram_stat_spec()
         } else {
             HistogramStat::Density
         };
-        let density = stat == HistogramStat::Density;
-        let author_height = height_unit(stat, position.source())?;
-        let natural = height_unit(stat, position.target())?;
-        let mut target = &natural;
-        if logical == 0 {
-            target = chart.payload.axes[y].effective_unit().unwrap_or(&natural);
+        let target = if logical == 0 {
             if let Some(declared) = chart.source_unit(y) {
-                if !declared.same_representation(&author_height)
-                    && chart.histogram_geometry_input().is_none()
+                if chart.histogram_geometry_input().is_none()
+                    && !declared.same_representation(&height_unit(stat, position.source())?)
                 {
                     return Err(Error::Data("computed distribution height has a derived unit; use a target to change it".into()));
                 }
             }
-        }
+            chart.payload.axes[y].effective_unit()
+        } else {
+            None
+        };
+        Self::for_position(
+            position,
+            chart.axis_equivalency([x, y][logical]),
+            stat,
+            target,
+        )
+        .map(Box::new)
+        .map(Some)
+    }
+
+    pub(super) fn for_position(
+        position: Converter,
+        relation: Option<crate::units::Equivalency>,
+        stat: HistogramStat,
+        target: Option<&Unit>,
+    ) -> Result<Self> {
+        let source_width = position.source().difference()?;
+        let width = position.target().difference()?;
+        let bandwidth = if position.is_affine() {
+            source_width.converter_in(&width, relation)?
+        } else {
+            source_width.converter_to(&source_width)?
+        };
+        let density = stat == HistogramStat::Density;
+        let author_height = height_unit(stat, position.source())?;
+        let natural = height_unit(stat, position.target())?;
+        let target = target.unwrap_or(&natural);
         // Ordinary inverse units already include the exact affine factor.
         // Physical equivalencies instead change the measure itself first.
         let jacobian = density
             && (!position.is_affine() || !position.source().is_compatible(position.target()));
         let height = if jacobian { &natural } else { &author_height }.converter_to(target)?;
-        Ok(Some(Box::new(Self {
+        Ok(Self {
             position,
             width,
             bandwidth,
@@ -134,7 +152,7 @@ impl Measure {
             height,
             density,
             jacobian,
-        })))
+        })
     }
 
     pub fn ordinate(&self, x: f64, value: f64) -> Result<f64> {

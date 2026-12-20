@@ -628,16 +628,13 @@ impl PyDensityResult {
     }
 
     #[getter]
-    fn bandwidth_reference(&self) -> PyResult<Option<super::units::PyUnit>> {
-        self.native
-            .bandwidth_reference()
-            .map(|unit| unit.map(Into::into))
-            .map_err(native_error)
+    fn bandwidth_reference(&self) -> Option<super::units::PyUnit> {
+        self.native.bandwidth_reference().map(Into::into)
     }
 
     #[getter]
-    fn display_bandwidth(&self) -> PyResult<Option<f64>> {
-        self.native.display_bandwidth().map_err(native_error)
+    fn display_bandwidth(&self) -> Option<f64> {
+        self.native.display_bandwidth()
     }
 
     #[getter]
