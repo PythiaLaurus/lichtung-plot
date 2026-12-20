@@ -20,9 +20,10 @@ fn main() -> lichtung_plot::Result<()> {
         Ok(values.into())
     });
     let panel = |(lower, upper)| {
+        let inset = (upper - lower) * 0.08;
         Plot::scatter(
-            NumericValues::new("x", [lower, upper]),
-            NumericValues::new("response", [0.0, 1.0]),
+            NumericValues::new("x", [lower + inset, upper - inset]),
+            NumericValues::new("response", [0.15, 0.85]),
         )
         .x_limits(lower, upper)
         .x_tick_generation(warning.clone())
