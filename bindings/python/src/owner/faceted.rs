@@ -1356,6 +1356,27 @@ impl PyFacetedOwner {
         })
     }
 
+    #[pyo3(signature = (length, *, unit=None, anchor="bottom_left", axis="x", facet=None, target=None))]
+    fn scale_bar(
+        slf: &Bound<'_, Self>,
+        length: &Bound<'_, PyAny>,
+        unit: Option<&Bound<'_, PyAny>>,
+        anchor: &str,
+        axis: &str,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let (length, options) =
+                annotations::scale_bar(length, unit, anchor, axis, facet, target, |selection| {
+                    native.select_panels(selection).map_err(crate::native_error)
+                })?;
+            native
+                .scale_bar_with(length, options)
+                .map_err(crate::native_error)
+        })
+    }
+
     #[allow(
         clippy::too_many_arguments,
         reason = "scientific guide geometry, styling and facet targeting"

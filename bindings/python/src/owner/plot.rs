@@ -5159,6 +5159,25 @@ owner_api! {
         })
     }
 
+    #[pyo3(signature = (length, *, unit=None, anchor="bottom_left", axis="x", facet=None, target=None))]
+    fn scale_bar(
+        slf: &Bound<'_, Self>,
+        length: &Bound<'_, PyAny>,
+        unit: Option<&Bound<'_, PyAny>>,
+        anchor: &str,
+        axis: &str,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let (length, options) = annotations::scale_bar(
+                length, unit, anchor, axis, facet, target,
+                |selection| select_panel_target(&native, selection),
+            )?;
+            numeric_kinds!(NumericX, try_map_kinds, native, plot => plot.scale_bar_with(length, options))
+        })
+    }
+
     #[allow(clippy::too_many_arguments, reason = "scientific guide geometry, styling and facet targeting")]
     fn guide_horizontal(
         slf: &Bound<'_, Self>,
