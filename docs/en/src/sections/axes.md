@@ -277,6 +277,9 @@ The mean of **0 and 20 dBm** is 10 dBm. Display that mean in milliwatts and the
 bar ends at **10 mW**. To find the arithmetic mean power, convert the
 observations first: 1 and 100 mW average **50.5 mW**. A bar also needs a valid
 baseline; 0 dBm maps to 1 mW, while 0 mW has no finite value in dBm.
+Here the lower edge of the plot marks **1 mW**, the start of the bar.
+The example shows the mean alone. Omit `error_bar="hidden"` and the
+fixed limits and ticks to show the interval as well.
 
 A Q–Q plot can show periods as frequencies. Hiding the reference line lets the
 points follow the reciprocal relation. To fit a straight line in frequency
@@ -287,9 +290,11 @@ import lichtung_plot as lp
 from lichtung_plot.stats import SummaryField
 from lichtung_plot.units import Equivalency
 
-levels = lp.bar(category=["A", "A"], samples=[0., 20.]).y_unit("dBm")
+levels = lp.bar(category=["A", "A"], samples=[0., 20.], error_bar="hidden").y_unit("dBm")
 levels.y_target_unit("mW")
 assert levels.stat_result().values(SummaryField.ESTIMATE)[0] == 10.
+levels.y_limits(1., 11.).y_ticks([(v, str(v)) for v in (1, 4, 7, 10)])
+levels.size(360, 320).save_with("levels.svg", "svg")
 
 periods = lp.qq(value=[1., 4., 2., 4.]).y_unit("s")
 periods.reference_line("hidden")
@@ -398,6 +403,12 @@ values has an infinite near-zero tail and refuses. Preferred uses anchored
 stride sublattices, then an original middle member, never an invented off-lattice
 midpoint.
 
+To keep ticks inside both ends of [5, 95], set the interval origin to 10
+and keep the step at 20. The ticks are then 10, 30, 50, 70 and 90.
+For four interior ticks on [0, 10], specify 2, 4, 6 and 8 directly or return
+those positions from a callback.
+`exact_count(4, …)` always includes both limits.
+
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/07_tick_generation.rs:example}}
 ```
@@ -413,6 +424,10 @@ Positions inside the window keep their input order and indices, including
 duplicates. At the same position, identical labels can appear once; conflicting
 labels cause a layout error. An empty list leaves the data, frame and title
 visible. The renderer uses the positions you return without thinning them.
+
+The example includes both limits in its return value. To draw only a
+threshold strictly inside the window, start with an empty vector, push
+`50.0` when `lower < 50.0 && 50.0 < upper`, and omit `values.push(upper)`.
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/10_tick_functions.rs:example}}
@@ -432,13 +447,16 @@ require text in an annotation or guide.
 #### Concise date and time ticks
 
 Use `TimeTicks` to choose positions and `TimeFormat` to label them. Here two
-observations span leap day. Daily ticks include intervening dates, and
-`concise()` puts the shared year `2024` in a separate axis note:
-`02-27`, `28`, `29`, `03-01`, `02`, `03`. The extra day on each side keeps both observations clear of the frame.
+observations span leap day. A daily calendar includes both limits when they
+fall on its grid. To leave a day clear at each end, return just the four
+interior dates. `concise()` puts `2024` in a separate axis note and labels
+the ticks `02-28`, `29`, `03-01`, `02`. For all six dates, use
+`TimeTicks::calendar(CalendarUnit::Day)` or `TimeTicks.calendar("day")`
+with the same format.
 
 ```rust
 use lichtung_plot::{
-    coordinates::{CalendarUnit, TimeTicks},
+    coordinates::{TimeTickPositions, TimeTicks},
     data::{Date, DateValues},
     formatting::TimeFormat,
     output::Format,
@@ -447,7 +465,12 @@ use lichtung_plot::{
 
 fn main() -> lichtung_plot::Result<()> {
     let days = DateValues::ymd("day", [(2024, 2, 28), (2024, 3, 2)])?;
-    let ticks = TimeTicks::calendar(CalendarUnit::Day).format(TimeFormat::concise());
+    let ticks = TimeTicks::function(|_| {
+        Ok(TimeTickPositions::Dates(vec![
+            Date::new(2024, 2, 28)?, Date::new(2024, 2, 29)?,
+            Date::new(2024, 3, 1)?, Date::new(2024, 3, 2)?,
+        ]))
+    }).format(TimeFormat::concise());
     Plot::line(days, NumericValues::new("value", [1.0, 4.0]))
         .x_limits(Date::new(2024, 2, 27)?, Date::new(2024, 3, 3)?)
         .x_tick_generation(ticks)
@@ -465,7 +488,10 @@ from lichtung_plot.data import DateValues
 from lichtung_plot.formatting import TimeFormat
 
 days = [date(2024, 2, 28), date(2024, 3, 2)]
-ticks = TimeTicks.calendar("day", format=TimeFormat.concise())
+ticks = TimeTicks.function(
+    lambda _: [days[0], date(2024, 2, 29), date(2024, 3, 1), days[1]],
+    format=TimeFormat.concise(),
+)
 plot = lp.line(x=DateValues("day", days), y=[1.0, 4.0])
 plot.x_limits(date(2024, 2, 27), date(2024, 3, 3)).x_tick_generation(ticks)
 plot.size(640, 360).save_with("days.svg", "svg")
@@ -474,7 +500,7 @@ plot.size(640, 360).save_with("days.svg", "svg")
 **Reading the labels.** The first tick after a change restores the relevant year,
 month or day. Monthly ticks across New Year can read `2024-11`, `12`, `2025-01`,
 `02`. The axis reserves space for its note and exports it with the labels. To put
-the year on the first tick instead (`2024-02-27` above), use
+the year on the first tick instead (`2024-02-28` above), use
 `TimeFormat::concise().show_context(false)` or
 `TimeFormat.concise(show_context=False)`.
 

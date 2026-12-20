@@ -248,6 +248,8 @@ fn main() -> lichtung_plot::Result<()> {
 **0 和 20 dBm** 的平均电平为 10 dBm。把这个均值显示为毫瓦，柱端是 **10 mW**。
 如果要算平均功率，先将两项观测换成 1 和 100 mW，再求算术平均，结果是 **50.5 mW**。
 柱形图的基线也必须能换算：0 dBm 对应 1 mW，0 mW 则没有有限的 dBm 值。
+下图把纵轴下限设在柱底 **1 mW**，只显示均值。若要同时显示区间，去掉
+`error_bar="hidden"` 和固定的纵轴范围及刻度。
 
 在 Q–Q 图里，可以把周期换成频率显示。两者互为倒数，原来的参考直线一般会变成曲线。
 下例隐藏参考线，让观测点按频率顺序呈现。若要在频率空间拟合直线，请先换算样本再作图。
@@ -257,9 +259,11 @@ import lichtung_plot as lp
 from lichtung_plot.stats import SummaryField
 from lichtung_plot.units import Equivalency
 
-levels = lp.bar(category=["A", "A"], samples=[0., 20.]).y_unit("dBm")
+levels = lp.bar(category=["A", "A"], samples=[0., 20.], error_bar="hidden").y_unit("dBm")
 levels.y_target_unit("mW")
 assert levels.stat_result().values(SummaryField.ESTIMATE)[0] == 10.
+levels.y_limits(1., 11.).y_ticks([(v, str(v)) for v in (1, 4, 7, 10)])
+levels.size(360, 320).save_with("levels.svg", "svg")
 
 periods = lp.qq(value=[1., 4., 2., 4.]).y_unit("s")
 periods.reference_line("hidden")
@@ -352,6 +356,10 @@ Preferred 可尝试完整的更稀来源及其约定的最终候选。每个 ori
 视图有趋零的无限尾部，因此拒绝。Preferred 尝试锚定步幅子格点，最后取原格点中间
 成员，不凭空制造离开格点的中点。
 
+若要让 [5, 95] 两端都没有刻度，把格点原点改为 10，间隔仍用 20，
+就会得到 10、30、50、70、90。若要在 [0, 10] 内只画四个刻度，可直接指定
+2、4、6、8，也可以让函数只返回这四个位置。`exact_count(4, …)` 固定包含两端。
+
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/07_tick_generation.rs:example}}
 ```
@@ -365,6 +373,9 @@ Preferred 可尝试完整的更稀来源及其约定的最终候选。每个 ori
 落在窗口内的位置按输入顺序保留，重复位置也保留原下标。同一位置的相同标签
 可只画一次；文字冲突时会报布局错误。返回空列表时，数据、边框和标题仍然可见。
 程序按函数返回的位置绘制，不会自动减少刻度。
+
+下例主动返回了两个端点。若只想标出窗口内部的阈值，用空的 `Vec` 起步，
+仅在 `lower < 50.0 && 50.0 < upper` 时加入 `50.0`，并删去 `values.push(upper)`。
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/10_tick_functions.rs:example}}
@@ -382,12 +393,14 @@ Preferred 可尝试完整的更稀来源及其约定的最终候选。每个 ori
 #### 简明日期与时间刻度
 
 用 `TimeTicks` 选位置，用 `TimeFormat` 写标签。下例只有两次观测，间隔包含闰日。
-按日生成刻度时中间日期也会出现，`concise()` 把共有年份 `2024` 单列为轴说明，
-六个标签依次为 `02-27`、`28`、`29`、`03-01`、`02`、`03`。两端各留一天，避免边框挡住观测点。
+按日生成刻度时，恰好落在日历格点上的窗口两端也有刻度。若想两端各空出一天，
+让函数只返回中间四天。`concise()` 把共有年份 `2024` 单列为轴说明，标签依次为
+`02-28`、`29`、`03-01`、`02`。若要显示全部六天，改用
+`TimeTicks::calendar(CalendarUnit::Day)` 或 `TimeTicks.calendar("day")`，保留相同格式。
 
 ```rust
 use lichtung_plot::{
-    coordinates::{CalendarUnit, TimeTicks},
+    coordinates::{TimeTickPositions, TimeTicks},
     data::{Date, DateValues},
     formatting::TimeFormat,
     output::Format,
@@ -396,7 +409,12 @@ use lichtung_plot::{
 
 fn main() -> lichtung_plot::Result<()> {
     let days = DateValues::ymd("day", [(2024, 2, 28), (2024, 3, 2)])?;
-    let ticks = TimeTicks::calendar(CalendarUnit::Day).format(TimeFormat::concise());
+    let ticks = TimeTicks::function(|_| {
+        Ok(TimeTickPositions::Dates(vec![
+            Date::new(2024, 2, 28)?, Date::new(2024, 2, 29)?,
+            Date::new(2024, 3, 1)?, Date::new(2024, 3, 2)?,
+        ]))
+    }).format(TimeFormat::concise());
     Plot::line(days, NumericValues::new("value", [1.0, 4.0]))
         .x_limits(Date::new(2024, 2, 27)?, Date::new(2024, 3, 3)?)
         .x_tick_generation(ticks)
@@ -414,7 +432,10 @@ from lichtung_plot.data import DateValues
 from lichtung_plot.formatting import TimeFormat
 
 days = [date(2024, 2, 28), date(2024, 3, 2)]
-ticks = TimeTicks.calendar("day", format=TimeFormat.concise())
+ticks = TimeTicks.function(
+    lambda _: [days[0], date(2024, 2, 29), date(2024, 3, 1), days[1]],
+    format=TimeFormat.concise(),
+)
 plot = lp.line(x=DateValues("day", days), y=[1.0, 4.0])
 plot.x_limits(date(2024, 2, 27), date(2024, 3, 3)).x_tick_generation(ticks)
 plot.size(640, 360).save_with("days.svg", "svg")
@@ -422,7 +443,7 @@ plot.size(640, 360).save_with("days.svg", "svg")
 
 **怎样读标签。** 跨年、跨月或跨日后，第一个刻度会补出相应年、月或日。跨年的月刻度
 可以是 `2024-11`、`12`、`2025-01`、`02`。坐标轴为说明预留空间并在导出时
-保留。若希望年份写在首个刻度上（上例变为 `2024-02-27`），可用
+保留。若希望年份写在首个刻度上（上例变为 `2024-02-28`），可用
 `TimeFormat::concise().show_context(false)` 或
 `TimeFormat.concise(show_context=False)`。
 
