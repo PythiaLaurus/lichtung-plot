@@ -312,6 +312,10 @@ def test_matrix_measurements_follow_original_keys_and_frozen_curves(tmp_path):
     restored.off_diagonal(lp.scatter)
     restored.recipe(path)
     restored = Recipe.read(path).build({"data": frame})
+    for a, b, x_unit, y_unit in [(7, "7", "nm", "mW"), ("7", 7, "mW", "nm")]:
+        child = restored.get_panel(PanelPath.root().matrix(a, b))
+        assert child.data(DataRole.X).numeric().unit == Unit(x_unit)
+        assert child.data(DataRole.Y).numeric().unit == Unit(y_unit)
     frozen = next(r.value for r in restored.render_with_results().results if r.panel == wave)
     restored.matrix_target_unit(7, None).matrix_unit(7, None)
     assert restored.get_matrix_unit(7) is None and restored.get_matrix_equivalency(7) is None
