@@ -817,7 +817,11 @@ fn measured_frames_preserve_physical_positions_and_configurations() -> Result<()
     for policy in [UnitTarget::fixed("cm")?, UnitTarget::automatic()] {
         let a = first.clone().y_target_unit(&policy)?;
         let b = second.clone().y_target_unit(&policy)?;
-        let frames = Frames::from_figures([(&a, JAN), (&b, FEB)])?;
+        let holds = [
+            FrameDuration::from_ratio(1, 30)?,
+            FrameDuration::from_ratio(1001, 30000)?,
+        ];
+        let frames = Frames::from_figures([(&a, holds[0]), (&b, holds[1])])?;
         let _changed = a.y_target_unit("m")?;
         let out = frames.render()?;
         let unit = y_unit(&out[0], &PanelPath::root())?;
@@ -835,10 +839,11 @@ fn measured_frames_preserve_physical_positions_and_configurations() -> Result<()
         };
         assert_eq!(key.get_plot().unwrap().get_y_unit_declaration(), Some("mm"));
         assert_eq!(
-            out.iter().map(TimedOutput::duration).sum::<Duration>(),
-            JAN + FEB
+            out.iter().map(TimedOutput::duration).collect::<Vec<_>>(),
+            holds
         );
         let saved = Frames::from_outputs(out).render()?;
+        assert_eq!(saved[1].duration(), holds[1]);
         assert_eq!(y_unit(&saved[1], &PanelPath::root())?, unit);
     }
     Ok(())
