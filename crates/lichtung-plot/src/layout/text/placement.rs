@@ -321,12 +321,20 @@ pub(crate) fn center_tick_ink(
     horizontal: bool,
     coordinate: f64,
 ) {
-    if placement.rotation != 0.
-        || plan.request.as_ref().is_some_and(|layout| {
-            let r = layout.instructions();
-            r.anchor.is_some() || r.offset.is_some()
-        })
-    {
+    if plan.request.as_ref().is_some_and(|layout| {
+        let r = layout.instructions();
+        r.anchor.is_some() || r.offset.is_some()
+    }) {
+        return;
+    }
+    if placement.rotation != 0. {
+        if let Ok(bounds) = footprint(*placement, plan) {
+            if horizontal {
+                placement.position.x += coordinate - f64::midpoint(bounds.x0, bounds.x1);
+            } else {
+                placement.position.y += coordinate - f64::midpoint(bounds.y0, bounds.y1);
+            }
+        }
         return;
     }
     if let Some(ink) = crate::render::geometry::planned_text_ink_bounds(

@@ -589,6 +589,79 @@ fn check_tick_segments(mixed_svg: &str, panel: super::support::SvgRect) {
     assert!(texts.iter().any(|t| t.content == "R5" && t.x > right));
 }
 
+fn fixed_rotated_y_ticks_center_footprints_and_keep_author_anchors() {
+    use lichtung_plot::{
+        coordinates::AxisRef,
+        layout::{PanelPath, RectRef},
+        text::{TextAnchor, TextLayout, TextRotation},
+        Text, TextTarget,
+    };
+
+    let rotation = TextRotation::degrees(90.).unwrap();
+    let plot = Plot::scatter(
+        NumericValues::new("x", [1., 2., 3.]),
+        NumericValues::new("y", [2., 5., 8.]),
+    )
+    .size(700, 500)
+    .y_limits(0., 10.)
+    .y_tick_text_layout(TextLayout::default().rotation(rotation))
+    .y_ticks(vec![
+        (2., Text::new("lower tick")),
+        (8., Text::new("upper tick")),
+    ]);
+    let out = plot.render().unwrap();
+    let panel = out
+        .layout_report()
+        .unwrap()
+        .rect(&RectRef::plot_area(PanelPath::root()))
+        .unwrap();
+    let tick_y = |value: f64| panel.top() + panel.height() * (1. - value / 10.);
+    let label = out
+        .text_metrics(TextTarget::tick_label(AxisRef::Y, 0))
+        .unwrap();
+    let bounds = label.page_ink_bounds().unwrap();
+    assert!(
+        (bounds.top() + bounds.height() / 2. - tick_y(2.)).abs() < 0.01,
+        "{bounds:?}"
+    );
+    assert!(bounds.left() + bounds.width() <= panel.left() + 1. / 1024.);
+
+    for (anchor, at_top) in [
+        (TextAnchor::top_left(), true),
+        (TextAnchor::bottom_right(), false),
+    ] {
+        let layout = TextLayout::default().rotation(rotation).anchor(anchor);
+        let tick = |label: &str| Text::new(label).layout(layout.clone());
+        let plot = Plot::scatter(
+            NumericValues::new("x", [1., 2., 3.]),
+            NumericValues::new("y", [2., 5., 8.]),
+        )
+        .size(700, 500)
+        .y_limits(0., 10.)
+        .y_tick_text_layout(layout.clone())
+        .y_ticks(vec![(2., tick("lower tick")), (8., tick("upper tick"))]);
+        let out = plot.render().unwrap();
+        let panel = out
+            .layout_report()
+            .unwrap()
+            .rect(&RectRef::plot_area(PanelPath::root()))
+            .unwrap();
+        let bounds = out
+            .text_metrics(TextTarget::tick_label(AxisRef::Y, 0))
+            .unwrap()
+            .page_ink_bounds()
+            .unwrap();
+        let expected = panel.top() + panel.height() * 0.8;
+        let edge = if at_top {
+            bounds.top()
+        } else {
+            bounds.top() + bounds.height()
+        };
+        assert!((edge - expected).abs() < 0.01, "{anchor:?}: {bounds:?}");
+        assert!(bounds.left() + bounds.width() <= panel.left() + 1. / 1024.);
+    }
+}
+
 #[test]
 fn generated_labels_keep_the_fitted_numeric_request() {
     use lichtung_plot::coordinates::AxisRef;
@@ -685,4 +758,5 @@ fn generated_labels_keep_the_fitted_numeric_request() {
     .y_tick_text_layout(empty)
     .render();
     assert!(matches!(result, Err(lichtung_plot::Error::Render(_))));
+    fixed_rotated_y_ticks_center_footprints_and_keep_author_anchors();
 }

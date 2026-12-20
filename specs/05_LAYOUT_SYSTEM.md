@@ -2873,7 +2873,8 @@ feedback; retain the final text and placement for capture and export. Replaying
 an `Output` neither locates ticks nor formats them again.
 Continuous major labels retain the projected tick as their anchor, including
 fixed calendar ticks, exact positions and a single tick. Default unrotated
-labels center their ink parallel to the spine. Authored anchors and offsets
+labels center their ink parallel to the spine; default rotated labels center
+their complete footprint parallel to the spine. Authored anchors and offsets
 remain authoritative. An outer cell can mirror its inner half past the frame;
 a singleton receives one centered span. Neighbor clearance remains hard.
 Reserve actual endpoint overhang in the parent. Neither fitting nor feedback
