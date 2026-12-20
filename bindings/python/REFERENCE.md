@@ -530,7 +530,9 @@ would disappear at the epoch raises `DataError`. `encode` returns a float
 after exact subtraction; `encode_integer` requires a whole offset.
 
 Read `cf_reference` on a time column, its role or component info, or a recipe
-binding requirement. A full recipe expects another decoded CF time column.
+binding requirement. For a key vector, `requirement.temporal_type` identifies
+a date, instant or duration even when no values are present. Other roles
+return `None`. A full CF recipe expects another decoded CF time column.
 It keeps the replacement column's own epoch and reference.
 
 The [shared time contract](../../specs/09_DATA_ADAPTERS.md) defines the

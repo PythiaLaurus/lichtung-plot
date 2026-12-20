@@ -1472,7 +1472,10 @@ impl PyDataDomainRef {
     }
 }
 
-fn axis_type(py: Python<'_>, kind: Option<data::AxisValueType>) -> PyResult<Option<Py<PyAny>>> {
+pub(crate) fn axis_type(
+    py: Python<'_>,
+    kind: Option<data::AxisValueType>,
+) -> PyResult<Option<Py<PyAny>>> {
     kind.map(|kind| {
         let name = match kind {
             data::AxisValueType::Numeric => "numeric",

@@ -380,6 +380,8 @@ an instant input (including `values_cf_time` for a standalone axis) or
 `cf_time` on an instant panel field.
 The declaration contains the three strings `units`, `calendar` and
 `time_scale`. `BindingRequirement::cf_reference()` exposes this requirement.
+`BindingRequirement::temporal_type()` identifies a date, instant or
+duration role from the declaration, including for empty key vectors.
 Rebinding supplies a decoded CF instant column. Its own validated reference
 follows the new data, including a changed epoch. Missing CF metadata fails;
 the saved reference never reinterprets raw numbers or shifts decoded instants.

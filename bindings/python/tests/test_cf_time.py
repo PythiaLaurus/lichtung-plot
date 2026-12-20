@@ -5,7 +5,7 @@ import math
 import pytest
 
 import lichtung_plot as lp
-from lichtung_plot.data import CfTimeReference, DataRole, Duration, DurationUnit, TimeValues, Timestamp
+from lichtung_plot.data import AxisValueType, CfTimeReference, DataRole, Duration, DurationUnit, TimeValues, Timestamp
 from lichtung_plot.recipe import Recipe
 from lichtung_plot.units import Quantity, Unit, UnitRegistry
 
@@ -132,8 +132,9 @@ def test_cf_readback_and_recipe_rebinding(tmp_path):
     path = tmp_path / "clock.toml"
     plot.recipe(path)
     saved = Recipe.read(path)
-    refs = [r.cf_reference for b in saved.bindings() for r in b.requirements if r.cf_reference]
-    assert refs == [ref]
+    requirements = [r for b in saved.bindings() for r in b.requirements]
+    assert [r.cf_reference for r in requirements if r.temporal_type is AxisValueType.INSTANT] == [ref]
+    assert all(r.temporal_type is None for r in requirements if r.value_type == "numeric")
     fresh = TimeValues.from_cf("t", [0, 1], "ns since 2000-01-01 00:00:00.000000123Z")
     for source, expected in ((times, times), (x.axis(), times), (fresh, fresh)):
         rebuilt = saved.build({"x": source, "y": [1., 2.]})

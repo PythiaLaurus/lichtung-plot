@@ -1541,7 +1541,7 @@ def logarithmic_measurement_contract() -> None:
 
 
 def elapsed_time_contract(plot: Line, info: DataRoleInfo) -> None:
-    from lichtung_plot.data import CfTimeReference
+    from lichtung_plot.data import AxisValueType, CfTimeReference
     from lichtung_plot.units import Quantity, Unit
 
     elapsed = Duration.from_unit(1, Unit("ms"))
@@ -1561,6 +1561,7 @@ def elapsed_time_contract(plot: Line, info: DataRoleInfo) -> None:
     assert_type(info.cf_reference, CfTimeReference | None)
     assert_type(info.domains[0].components[0].cf_reference, CfTimeReference | None)
     requirement = plot.get_recipe().bindings()[0].requirements[0]
+    assert_type(requirement.temporal_type, AxisValueType | None)
     assert_type(requirement.cf_reference, CfTimeReference | None)
     Duration.from_unit(0.5, "ms")  # type: ignore[arg-type]
     Duration.from_ratio(1, 0.5, "ms")  # type: ignore[arg-type]

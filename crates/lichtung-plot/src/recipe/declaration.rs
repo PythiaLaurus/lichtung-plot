@@ -218,7 +218,6 @@ impl BindingRequirement {
     }
     /// The declared temporal interpretation of a key vector, including
     /// when the panel has no present observations to inspect.
-    #[doc(hidden)]
     pub const fn temporal_type(&self) -> Option<AxisValueType> {
         self.temporal_type
     }

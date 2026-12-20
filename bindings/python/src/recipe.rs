@@ -106,6 +106,11 @@ impl PyBindingRequirement {
     }
 
     #[getter]
+    fn temporal_type(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        crate::values::data::access::axis_type(py, self.native.temporal_type())
+    }
+
+    #[getter]
     fn cf_reference(&self) -> Option<crate::values::data::PyCfTimeReference> {
         self.native
             .cf_reference()
