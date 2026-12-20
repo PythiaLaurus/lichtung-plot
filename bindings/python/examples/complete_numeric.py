@@ -10,7 +10,8 @@ from lichtung_plot.formatting import NumericLocale, NumericPrecision, NumericPre
 
 def main(directory: Path) -> None:
     # All observation values remain in seconds and watts. Only display spelling
-    # uses the selected locale, precision, common SI prefix and unit.
+    # uses the selected locale, precision, common SI prefix and unit. In de-DE,
+    # the comma in ",.2f" enables grouping while the locale selects decimal commas.
     power_format = NumericFormat.from_specifier(",.2f").copy_with(
         precision=NumericPrecision.significant(3),
         locale=NumericLocale.named("de-DE"),
@@ -30,7 +31,8 @@ def main(directory: Path) -> None:
         .x_label("Time (seconds)")
         .y_label("Power")
         .caption(
-            "Illustrative inputs in W; display prefixes do not change bound observations."
+            "German locale (de-DE) shows decimal commas; inputs stay in W "
+            "and display prefixes do not change observations."
         )
         .x_tick_format(NumericFormat(precision=NumericPrecision.fractional(0)))
         .x_tick_generation(
