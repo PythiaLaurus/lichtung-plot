@@ -123,6 +123,52 @@ of logarithmic reference can be affine while the readings remain levels:
 the zero point in dBm represents 1 mW. Temperature points also require a
 distinct, additive difference quantity for a stack.
 
+## Logarithmic coordinate differences and densities
+
+For a logarithmic coordinate `z = factor · log_base(r)`, `difference()`
+removes the origin and retains the coordinate convention. One interval
+unit represents `ln(base) / factor` in the corresponding natural logarithm
+coordinate. Derive the scale from the reviewed ratio definition matching
+the base, exact factor and ratio role of the position. Reference changes
+such as dBm to dBW add no offset to widths.
+
+| Position | Coordinate difference | Semantic power | Natural logarithm interval |
+|---|---|---|---|
+| dBm, dBW, dBµW, power dB | `ΔdB[power]` | `log_power` | ln(10) / 10 |
+| dBV, dBu_audio, dBu_field, dBµV, referenced SPL, amplitude dB | `ΔdB[amplitude]` | `log_amplitude` | ln(10) / 20 |
+| power Np | `ΔNp[power]` | `log_power` | 2 |
+| amplitude Np | `ΔNp[amplitude]` | `log_amplitude` | 1 |
+| decade | `Δdecade` | `log_ratio` | ln(10) |
+| octave | `Δoct` | `log_frequency_ratio` | ln(2) |
+
+Levels and logarithmic ratios remain position units. Ordinary products,
+quotients, powers and additive stacking are invalid for those positions.
+Coordinate differences are linear: they can form rates, products and
+inverse measures. `log_kind()` reports the convention of a single
+difference. A difference cannot convert to a position, a linear ratio
+or `1`. Match all signed semantic powers for ordinary conversion, even
+when two numerical slopes happen to coincide. In particular, keep power
+and amplitude separate and keep the generic decade distinct from the
+frequency octave. Cancel matching logarithmic scale factors exactly before
+evaluating remaining powers with directed bounds.
+
+For a density, derive the natural ordinate unit with
+`position.difference()?.pow(-1)?`. Changing between compatible log
+coordinates converts the inverse unit with the reciprocal slope. When
+the position conversion is nonlinear, use `convert_density` at each
+source coordinate or `convert_bin_density` on the actual bin endpoints
+before converting the resulting ordinate to another compatible unit.
+For example, `1` to `decade` gives `p_z = ln(10) · r · p_r` at positive
+`r`. A unit-density bin from 1 to 10 becomes a bin of average density 9
+from 0 to 1. A geometric `AxisScale::Log10` alone leaves the measure intact.
+
+Use the existing scientific `expression` for these atoms and their powers.
+ASCII uses `delta_` in place of `Δ`, for example `delta_dB[power]^-1`.
+The qualifiers on dB and Np are required. Replay parses the expression
+against the captured definition profile. No logarithmic reference, base,
+factor or separate role field is supplied for a difference. Reject UCUM
+export when the coordinate semantics cannot be represented.
+
 ## Sources, configuration and preparation
 
 A source declaration interprets otherwise bare inputs on its actual role.
@@ -153,6 +199,19 @@ feedback into a common reference and transform the result back to each
 member. Apply the same physical interpretation to child windows and
 their parent projections.
 
+Automatic prefix selection varies the first eligible atom over approved
+decimal engineering prefixes. Reparse and check the atom, prefix, signed
+power and temperature role, then convert the finite domain endpoints.
+Skip a candidate if either endpoint is unrepresentable or distinct endpoints
+would coincide. Minimize the largest absolute converted endpoint subject
+to it being at least one; if none qualify, maximize it below one. A single
+zero-only or nonfinite source domain retains its unit.
+
+Thus 1000 m² stays in m² and 10⁶ m² reaches 1 km². For a denominator,
+2000 s⁻¹ becomes 2 ms⁻¹. Radians admit prefixes (0.002 rad becomes 2 mrad);
+degrees retain their scale. Automatic selection preserves a percentage
+or a fraction in its own unit. Converting between them needs a fixed target.
+
 Retain original observations, author settings, keys and validity. Convert
 a private working view. Preserve the producer's calculation space and the
 meaning of supplied estimates. Transform positions, intervals, differences,
@@ -182,5 +241,5 @@ an affine map. For a nonlinear map they retain the source width and its
 interval unit, `bandwidth_reference()` identifies the source coordinate
 including any logarithmic reference, and `display_bandwidth()` is absent.
 Density is per additive coordinate interval. For example, dBm and dBW
-share `delta_dB_power`; amplitude decibels use `delta_dB_amplitude`.
+share `delta_dB[power]`; amplitude decibels use `delta_dB[amplitude]`.
 A position-only panel needs neither a bandwidth nor a density measure.

@@ -276,7 +276,7 @@ def role_boundaries(
     plot.matrix_unit("x", "nm")  # type: ignore[attr-defined]
     level = Unit.log_level("dB", Quantity(2., "mW"), "power")
     assert_type(level.reference, Quantity | None)
-    assert_type(level.interval_unit(), Unit)
+    assert_type(level.delta(), Unit)
     assert_type(Unit("mW").converter_to(level).convert_density(1., 0.2), float)
     curve = pairs.stat_result(panel=PanelPath.root().matrix("y", "y"))
     assert_type(curve.bandwidth_reference, Unit | None)

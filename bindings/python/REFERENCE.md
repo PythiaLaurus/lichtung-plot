@@ -468,7 +468,7 @@ The kernel is evaluated in the original coordinates. Under a nonlinear
 projection, `bandwidth` is still the source width, `bandwidth_unit` is
 its interval unit, and the display has no single width. Each density
 is converted at its own position. On a dBm axis the density unit is
-`Unit("dBm").interval_unit().pow(-1)`.
+`Unit("dBm").delta().pow(-1)`.
 
 ### Align table columns to a physical X axis
 

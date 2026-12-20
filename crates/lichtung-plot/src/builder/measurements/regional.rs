@@ -42,7 +42,7 @@ impl Reference {
     }
 
     fn density(&self) -> Result<Self> {
-        let reciprocal = |unit: &Unit| unit.interval_unit()?.pow(-1);
+        let reciprocal = |unit: &Unit| unit.difference()?.pow(-1);
         Ok(Self {
             source: self.source.as_ref().map(reciprocal).transpose()?,
             display: self.display.as_ref().map(reciprocal).transpose()?,

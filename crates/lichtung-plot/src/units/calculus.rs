@@ -101,7 +101,7 @@ impl Base {
         }
     }
 
-    fn ln(self, bits: usize) -> Result<Bounds> {
+    pub(super) fn ln(self, bits: usize) -> Result<Bounds> {
         if self == Self::Natural {
             return Ok(exact(Q::one()));
         }
@@ -220,6 +220,11 @@ impl Scale {
         }
         if !self.pi.is_zero() {
             let (a, b) = term(math::pi(bits), self.pi)?;
+            lo += a;
+            hi += b;
+        }
+        for (&log_base, &exponent) in &self.logarithms.0 {
+            let (a, b) = term(log_base.ln(bits)?, exponent)?;
             lo += a;
             hi += b;
         }

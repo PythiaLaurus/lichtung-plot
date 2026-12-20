@@ -190,6 +190,7 @@ struct Catalog {
     families: BTreeMap<String, String>,
     contexts: BTreeMap<String, String>,
     logarithms: Vec<logarithmic::Record>,
+    differences: BTreeMap<logarithmic::Coordinate, String>,
     additional_levels: BTreeMap<String, logarithmic::Additional>,
 }
 
@@ -365,7 +366,6 @@ impl Catalog {
             blocked,
             measurements: table.measurements,
             contexts: table.contexts,
-            logarithms: table.logarithms.into_values().collect(),
             additional_levels: table.additional_levels,
             ..Self::default()
         };
@@ -380,6 +380,13 @@ impl Catalog {
             },
             &["1".into()],
         );
+        for row in table.logarithms.into_values() {
+            for (coordinate, atom, labels) in row.differences() {
+                result.direct(&atom, &labels);
+                assert!(result.differences.insert(coordinate, atom.base).is_none());
+            }
+            result.logarithms.push(row);
+        }
         for prefix in table.prefixes.values() {
             let symbol = &prefix.forms.short[0];
             result.scales.insert(
@@ -429,6 +436,14 @@ pub(super) fn prefixes() -> impl Iterator<Item = (&'static str, &'static str, &'
         .prefixes
         .iter()
         .map(|(name, symbol)| (name.as_str(), symbol.as_str(), &TABLE.scales[symbol]))
+}
+
+pub(super) fn log_difference(log: &logarithmic::Log) -> Result<&'static str> {
+    TABLE
+        .differences
+        .get(&(log.kind.ratio(), log.base, log.factor.clone()))
+        .map(String::as_str)
+        .ok_or_else(|| error("no reviewed difference for this logarithmic coordinate"))
 }
 
 pub(super) fn logarithm(token: &str) -> Option<&'static logarithmic::Record> {
@@ -489,9 +504,6 @@ fn exchange(code: &str) -> Option<&'static str> {
 
 pub(super) fn resolve(token: &str, syntax: UnitSyntax) -> Result<Atom> {
     if syntax == UnitSyntax::Scientific {
-        if let Some(atom) = logarithmic::interval_atom(token)? {
-            return Ok(atom);
-        }
         return scientific(token);
     }
     if let Some(name) = exchange(token) {

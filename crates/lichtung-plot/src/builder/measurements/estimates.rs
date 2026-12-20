@@ -11,7 +11,7 @@ impl PlotInput {
         target: &Unit,
         relation: Option<Equivalency>,
     ) -> Result<()> {
-        if source.log_kind().is_some() || target.log_kind().is_some() {
+        if source.is_log_position() || target.is_log_position() {
             return Err(Error::Data(
                 "stacked bars require additive contributions; convert logarithmic inputs to the underlying linear quantity before summing".into(),
             ));

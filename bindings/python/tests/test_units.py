@@ -344,8 +344,8 @@ def test_marginal_preserves_logarithmic_source_reference_and_kernel(tmp_path):
     restored = Recipe.read(path).build(data)
     result = restored.stat_result(panel=top)
     assert result.bandwidth_reference == level and result.bandwidth == width
-    assert result.bandwidth_unit == level.interval_unit()
+    assert result.bandwidth_unit == level.delta()
     assert result.display_bandwidth is None
     curve = next(r.value for r in restored.render_with_results().results if r.panel == right)
     assert curve.bandwidth_unit == Unit("mW")
-    assert curve.get_display_density().unit == Unit("dBm").interval_unit().pow(-1)
+    assert curve.get_display_density().unit == Unit("dBm").delta().pow(-1)

@@ -302,11 +302,6 @@ impl PyUnit {
             .map(Self)
             .map_err(native_error)
     }
-    /// Additive coordinate interval for kernel widths and inverse measures.
-    fn interval_unit(&self) -> PyResult<Self> {
-        self.0.interval_unit().map(Self).map_err(native_error)
-    }
-
     fn pow(&self, power: &Bound<'_, PyAny>) -> PyResult<Self> {
         fn integer(value: &Bound<'_, PyAny>) -> PyResult<i32> {
             if value.is_instance_of::<PyBool>() {

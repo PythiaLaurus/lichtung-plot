@@ -63,7 +63,13 @@ def test_ratio_conventions_named_levels_and_custom_power_reference():
     assert Unit("decade").log_kind == "ratio"
     assert Unit("W").log_kind is None
     assert Unit("dBm").reference == Quantity(1, "mW")
-    assert Unit("dBm").delta().same_representation(power)
+    width = Unit("dBm").delta()
+    assert width.same_representation(Unit("dBW").delta())
+    assert not width.is_compatible(power)
+    assert not width.is_compatible(amplitude.delta())
+    neper = Unit.log_ratio("Np", kind="power").delta()
+    assert Quantity(1, width).to(neper).value == pytest.approx(math.log(10) / 20)
+    assert Quantity(1, width.pow(-1)).to(neper.pow(-1)).value == pytest.approx(20 / math.log(10))
     assert Quantity(0, "dBm").to("mW").value == 1
     assert Quantity(30, "dBm").to("dBW").value == 0
     assert Quantity(0, "dBV").to("V").value == 1

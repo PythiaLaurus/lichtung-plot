@@ -1,6 +1,6 @@
 //! Positive algebraic scales and independent physical and semantic powers.
 mod factors;
-use super::{error, Result};
+use super::{error, logarithmic::Base, Result};
 use num_bigint::BigInt;
 use num_rational::{BigRational as Q, Ratio};
 use num_traits::{One, Zero};
@@ -150,13 +150,14 @@ impl DimensionSignature {
     }
 }
 
-// Value = radicand^(1/degree) * pi^pi times unevaluated factors. A single positive
+// Value = radicand^(1/degree) times powers of pi, ln(base) and symbolic factors. A positive
 // radicand permits exact cross-cancellation before any numerical evaluation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Scale {
     pub radicand: Q,
     pub degree: i64,
     pub pi: Power,
+    pub logarithms: Powers<Base>,
     pub symbols: Powers<String>,
     pub deferred: BTreeMap<Q, Power>,
 }
@@ -183,6 +184,7 @@ impl Scale {
             radicand,
             degree: 1,
             pi: Power::zero(),
+            logarithms: Powers(BTreeMap::new()),
             symbols: Powers::default(),
             deferred: BTreeMap::new(),
         }
@@ -192,12 +194,16 @@ impl Scale {
         (self.degree == 1
             && self.deferred.is_empty()
             && self.pi.is_zero()
+            && self.logarithms.0.is_empty()
             && self.symbols.0.is_empty())
         .then_some(&self.radicand)
     }
 
     pub fn multiply(&mut self, other: &Self, power: Power) -> Result<()> {
         self.pi = checked(self.pi + checked(other.pi * power)?)?;
+        for (&base, &p) in &other.logarithms.0 {
+            self.logarithms.add(base, checked(p * power)?)?;
+        }
         for (identity, &p) in &other.symbols.0 {
             self.symbols.add(identity.clone(), checked(p * power)?)?;
         }

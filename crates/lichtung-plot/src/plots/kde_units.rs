@@ -29,8 +29,8 @@ impl KdeUnits {
                 Some(t) => t.clone(),
                 None => source.converter_to(target)?,
             };
-            let width = if position.is_affine() { target } else { source }.interval_unit()?;
-            let height = target.interval_unit()?.pow(-1)?;
+            let width = if position.is_affine() { target } else { source }.difference()?;
+            let height = target.difference()?.pow(-1)?;
             // Both numeric fields are already in their final units at readback.
             // Only position has a cross-space map: a nonlinear Jacobian is
             // evaluated at each source node and cannot be a height converter.

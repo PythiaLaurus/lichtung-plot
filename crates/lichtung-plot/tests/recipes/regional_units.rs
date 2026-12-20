@@ -471,7 +471,7 @@ fn verify_projection(
     let gy = field(projected, DensityField::Density);
     assert_eq!(x.len(), gx.len());
     assert_eq!(gx.get_unit(), Some(transform.target()));
-    let measure = transform.target().interval_unit()?.pow(-1)?;
+    let measure = transform.target().difference()?.pow(-1)?;
     assert_eq!(gy.get_unit(), Some(&measure));
     assert_eq!(
         projected.get_display_density().unwrap().get_unit(),
@@ -484,13 +484,13 @@ fn verify_projection(
         assert_eq!(projected.bandwidth_reference()?, Some(transform.source()));
         assert_eq!(
             projected.bandwidth_unit().cloned(),
-            Some(transform.source().interval_unit()?)
+            Some(transform.source().difference()?)
         );
         assert!(projected.display_bandwidth()?.is_none());
     } else {
         assert_eq!(
             projected.bandwidth_unit().cloned(),
-            Some(transform.target().interval_unit()?)
+            Some(transform.target().difference()?)
         );
         close(
             projected.display_bandwidth()?.unwrap(),

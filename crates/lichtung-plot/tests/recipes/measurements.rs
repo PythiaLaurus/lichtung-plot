@@ -516,13 +516,13 @@ fn waterfall_rebinds_contributions_in_difference_units_and_preserves_the_base() 
 fn logarithmic_coordinates_keep_their_reference_and_distinct_interval_measures() -> Result<()> {
     use lichtung_plot::units::{LogKind, Quantity};
     let level = Unit::log_level("dB", Quantity::new(2., "mW")?, LogKind::Power)?;
-    let interval = level.interval_unit()?;
-    assert!(interval.same_representation(&Unit::parse("dBm")?.interval_unit()?));
-    assert!(!interval.is_compatible(&Unit::parse("dBV")?.interval_unit()?));
+    let interval = level.difference()?;
+    assert!(interval.same_representation(&Unit::parse("dBm")?.difference()?));
+    assert!(!interval.is_compatible(&Unit::parse("dBV")?.difference()?));
     assert!(!interval.is_compatible(&Unit::parse("1")?));
     assert!(interval
         .pow(-1)?
-        .same_representation(&Unit::parse("1/delta_dB_power")?));
+        .same_representation(&Unit::parse("1/delta_dB[power]")?));
     assert!(level.pow(-1).is_err());
     let x = N::new("t", [1., 2.]);
     let y = N::new("signal", [2., 4.]).unit("mW")?;
