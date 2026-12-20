@@ -2952,7 +2952,7 @@ fn projected_marks_resolve_default_layer_and_component_axes_separately() -> lich
     .render()?;
     let area = base.layout_report()?.rect(&RectRef::plot_area(&panel))?;
     let ink = [231, 17, 99, 255];
-    let paint = ColorChannel::fixed(Color::rgb(231, 17, 99));
+    let marker_color = ColorChannel::fixed(Color::rgb(231, 17, 99));
     let layer = Layer::new([
         Element::point_at(2., Quantity::new(25., "mm")?)?,
         Element::point_at(4., Quantity::new(68., "degF")?)?
@@ -2960,7 +2960,7 @@ fn projected_marks_resolve_default_layer_and_component_axes_separately() -> lich
         Element::point_at(6., Quantity::new(30., "degC")?)?
             .transform(Transform2D::data().y_axis(converted)),
     ])
-    .point_color(paint.clone())?;
+    .point_color(marker_color.clone())?;
     let placement = Placement::boxed(layer, area)?
         .projection_from(panel.clone())
         .y_axis(right.clone())?;
@@ -2979,7 +2979,7 @@ fn projected_marks_resolve_default_layer_and_component_axes_separately() -> lich
         .x(NumericValues::new("x", [2.]))?
         .y(NumericValues::new("length", [50.]))?
         .y_axis(right)?
-        .point_color(paint)?;
+        .point_color(marker_color)?;
     let place = Placement::boxed(observations, area)?.projection_from(panel);
     let pixels = base.compose([place])?.pixels()?;
     for x in [0.2, 0.8] {

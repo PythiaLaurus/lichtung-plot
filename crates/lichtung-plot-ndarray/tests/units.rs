@@ -152,7 +152,7 @@ fn typed_si_snapshot_preserves_storage_bits_masks_and_temperature_kind(
     assert!(intervals.converted("°C").is_err());
     let samples = [0.1_f32, -0., f32::from_bits(1), f32::MAX];
     let volts = samples.map(ElectricPotential::new::<volt>);
-    let column = uom_values("voltage", &volts)?;
+    let column = uom_values("voltage", volts.as_slice())?;
     for (i, value) in volts.iter().enumerate() {
         assert_eq!(
             column.get(i).unwrap().unwrap().to_bits(),
