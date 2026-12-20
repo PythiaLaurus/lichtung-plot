@@ -13,6 +13,39 @@ pub(crate) struct ExactAffine {
     denominator: BigUint,
 }
 
+/// (center ± sqrt(square / divisor)) / denominator. The denominator
+/// includes the 2^1074 binary64 grid factor, even after an affine map.
+pub(crate) struct RootInterval {
+    pub(crate) center: BigInt,
+    pub(crate) denominator: BigUint,
+    pub(crate) square: BigUint,
+    pub(crate) divisor: BigUint,
+}
+
+impl RootInterval {
+    pub(crate) fn endpoints(self) -> Result<(f64, f64)> {
+        self.round_with(signed_ratio)
+    }
+
+    fn round_with(self, round: fn(BigInt, BigUint) -> Result<f64>) -> Result<(f64, f64)> {
+        // In units of the smallest subnormal every rounding boundary is a
+        // multiple of 1/2. Multiplying by the remaining integer denominator
+        // preserves that property. Keep exact half steps and one extra bit
+        // for a strict interior point so addition preserves ties.
+        debug_assert!(self.denominator.trailing_zeros().is_some_and(|n| n >= 1074));
+        let four_square = self.square << 2_usize;
+        let twice = (&four_square / &self.divisor).sqrt();
+        let between = &twice * &twice * self.divisor != four_square;
+        let width = BigInt::from((twice << 1_usize) + u8::from(between));
+        let center = self.center << 2_usize;
+        let denominator = self.denominator << 2_usize;
+        Ok((
+            round(&center - &width, denominator.clone())?,
+            round(center + width, denominator)?,
+        ))
+    }
+}
+
 pub(crate) enum Input {
     Integer(BigInt),
     Binary64(f64),
@@ -84,6 +117,18 @@ impl ExactAffine {
             numerator += &self.offset * BigInt::from(denominator.clone());
         }
         Self::finish(numerator, denominator * &self.denominator)
+    }
+
+    /// Scale the radicand before taking the root. This keeps the exact
+    /// binary grid and avoids normalizing large rationals at every sample.
+    pub(crate) fn interval(&self, mut values: RootInterval) -> Result<(f64, f64)> {
+        values.center *= &self.multiplier;
+        if self.offset != BigInt::ZERO {
+            values.center += &self.offset * BigInt::from(values.denominator.clone());
+        }
+        values.denominator *= &self.denominator;
+        values.square *= self.multiplier.magnitude().pow(2);
+        values.round_with(Self::finish)
     }
 
     fn finish(numerator: BigInt, denominator: BigUint) -> Result<f64> {

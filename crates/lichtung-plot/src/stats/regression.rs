@@ -248,46 +248,26 @@ impl OlsFit {
         let t = units(critical)?.into_parts().1;
         let square = &self.determinant * (xx + &dx * &dx) * &t * t;
         let divisor = (BigUint::from(self.n) * self.n * df) << 2148_usize;
-        if let Some(map) = &self.response {
-            let denominator = xx << 1074_usize;
-            let variance = BigRational::new(
-                square.into(),
-                (divisor * &denominator * &denominator).into(),
-            );
-            let center = BigRational::new(center, denominator.into());
-            let (lower, upper) = map.model_band(&center, &variance)?;
-            return Ok(MeanResponseInterval {
-                estimate,
-                lower,
-                upper,
-            });
-        }
-        let width = rounded_width(square, &divisor);
-        let endpoint = |value| {
-            signed_ratio(value, xx << 1076_usize).map_err(|_| {
+        let interval = crate::numeric::affine::RootInterval {
+            center,
+            denominator: xx << 1074_usize,
+            square,
+            divisor,
+        };
+        let (lower, upper) = match &self.response {
+            Some(map) => map.model_band(interval)?,
+            None => interval.endpoints().map_err(|_| {
                 Error::Data(
                     "regression: confidence-band geometry is not numerically representable".into(),
                 )
-            })
+            })?,
         };
-        let center = center << 2_usize;
         Ok(MeanResponseInterval {
             estimate,
-            lower: endpoint(&center - &width)?,
-            upper: endpoint(center + width)?,
+            lower,
+            upper,
         })
     }
-}
-
-// In units of the smallest subnormal, all binary64 rounding boundaries
-// are multiples of 1/2. After multiplying by the integer line denominator
-// this remains true. Keep exact half steps and distinguish a strict interior
-// point with one extra bit, so adding/subtracting the width preserves ties.
-fn rounded_width(square: BigUint, divisor: &BigUint) -> BigInt {
-    let four_square = square << 2_usize;
-    let twice = (&four_square / divisor).sqrt();
-    let between = &twice * &twice * divisor != four_square;
-    BigInt::from((twice << 1_usize) + u8::from(between))
 }
 
 /// Fit simple OLS and return `(intercept, slope, r_squared)`.

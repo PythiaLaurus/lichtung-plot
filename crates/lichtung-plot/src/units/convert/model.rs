@@ -70,12 +70,36 @@ impl Converter {
 
     // A band endpoint is center ± sqrt(variance). Test its physical domain
     // exactly, then enclose the entire affine expression before rounding.
-    pub(crate) fn model_band(&self, center: &Q, variance: &Q) -> Result<(f64, f64)> {
-        let square = center * center;
-        self.validate(
-            center.is_positive() && square > *variance,
-            center.is_negative() || square < *variance,
-        )?;
+    pub(crate) fn model_band(
+        &self,
+        band: crate::numeric::affine::RootInterval,
+    ) -> Result<(f64, f64)> {
+        crate::operation::check()?;
+        if self.0.domain != super::Domain::Finite {
+            let square = band.center.magnitude().pow(2) * &band.divisor;
+            self.validate(
+                band.center.is_positive() && square > band.square,
+                band.center.is_negative() || square < band.square,
+            )?;
+        }
+        let distinct = !band.square.is_zero();
+        let (lower, upper) = if let Some(map) = &self.0.affine {
+            map.interval(band)?
+        } else {
+            let variance = Q::new(
+                band.square.into(),
+                (band.divisor * band.denominator.pow(2)).into(),
+            );
+            let center = Q::new(band.center, band.denominator.into());
+            self.enclose_band(&center, &variance)?
+        };
+        if distinct && lower.partial_cmp(&upper) == Some(std::cmp::Ordering::Equal) {
+            return Err(error("confidence-band interval collapses after conversion"));
+        }
+        Ok((lower, upper))
+    }
+
+    fn enclose_band(&self, center: &Q, variance: &Q) -> Result<(f64, f64)> {
         let width = Q::new(variance.numer().sqrt(), variance.denom().sqrt());
         let rational = &width * &width == *variance;
         let endpoint = |upper: bool| {
@@ -95,11 +119,7 @@ impl Converter {
                 Ok((a + c, b + d))
             })
         };
-        let (lower, upper) = (endpoint(false)?, endpoint(true)?);
-        if !variance.is_zero() && lower.partial_cmp(&upper) == Some(std::cmp::Ordering::Equal) {
-            return Err(error("confidence-band interval collapses after conversion"));
-        }
-        Ok((lower, upper))
+        Ok((endpoint(false)?, endpoint(true)?))
     }
 
     pub(crate) fn signed_difference(&self, value: f64) -> Result<f64> {
