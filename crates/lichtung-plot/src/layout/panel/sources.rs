@@ -916,7 +916,6 @@ impl NumericTickPlan {
         operands: &[crate::numeric::operand::Operand],
         format: &crate::numeric::source::AxisRequest<'_>,
         theme: &crate::text::TextRequestContext<'_, '_>,
-        side: AxisSide,
         mut source: TickSource,
         source_indices: Option<&[usize]>,
     ) -> Result<Option<Self>, Error> {
@@ -941,17 +940,8 @@ impl NumericTickPlan {
                     && !unit.text().is_empty()
             })
         {
-            let mut layout = theme
-                .tick_text_appearance(side)
-                .layout
-                .cloned()
-                .unwrap_or_default();
-            layout
-                .edit_instructions()
-                .wrapping
-                .get_or_insert(crate::text::TextWrapping::NoSoftWrap);
             for tick in &mut ticks {
-                tick.label.edit_layout(layout.clone());
+                tick.quantity = true;
             }
         }
         set.admit_explanation(
@@ -1041,7 +1031,7 @@ impl NumericTickPlan {
                     return Ok(view.unlabelled(&positions, operands, None, source)?);
                 }
                 let plan = if let Some(format) = format {
-                    Self::formatted(&positions, &operands, format, theme, side, source, None)?
+                    Self::formatted(&positions, &operands, format, theme, source, None)?
                 } else {
                     let integral = view.log
                         && matches!(

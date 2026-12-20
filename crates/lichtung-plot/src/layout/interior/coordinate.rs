@@ -189,28 +189,23 @@ impl Intrinsics {
                     labels.len(),
                     |index| {
                         let label = &labels[index].label;
-                        let parallel = if side == 0 {
-                            fit::intrinsic_widths(
+                        if side == 0 {
+                            let parallel = fit::intrinsic_widths(
                                 theme,
                                 label,
                                 appearance,
                                 "coordinate panel tick label intrinsic",
                             )?
-                            .0
+                            .0;
+                            Ok(parallel + 2.0 * crate::layout::panel::LABEL_CLEARANCE)
                         } else {
-                            // Mandatory lines and actual font metrics, not a
-                            // nominal single-line height, constrain row slots.
-                            theme
-                                .measure_appearance_text(
-                                    label,
-                                    appearance,
-                                    crate::layout::PhysicalTextAlignment::Center,
-                                    "coordinate panel tick label intrinsic",
-                                )?
-                                .occupied_size()
-                                .1
-                        };
-                        Ok(parallel + 2.0 * crate::layout::panel::LABEL_CLEARANCE)
+                            Axis::terminal_parallel_minimum(
+                                theme,
+                                label,
+                                AxisSide::Left,
+                                "coordinate panel tick label intrinsic",
+                            )
+                        }
                     },
                 )?;
                 if side == 0 {
@@ -234,19 +229,15 @@ impl Intrinsics {
                 } else {
                     crate::layout::panel::format_label(value, power, false, 0)?
                 };
-                let plan = theme.measure_appearance_text(
+                let parallel = Axis::terminal_parallel_minimum(
+                    theme,
                     &label,
-                    appearance,
-                    crate::layout::PhysicalTextAlignment::Center,
-                    "numeric terminal source intrinsic",
-                )?;
-                let parallel = terminal_parallel_minimum(
-                    &plan,
                     if side == 0 {
                         AxisSide::Bottom
                     } else {
                         AxisSide::Left
                     },
+                    "numeric terminal source intrinsic",
                 )?;
                 if side == 0 {
                     minimum_body.0 = minimum_body.0.max(parallel);
@@ -278,30 +269,6 @@ impl Intrinsics {
             y_labels_analyzed: y_labels_visible,
         })
     }
-}
-
-pub(crate) fn terminal_parallel_minimum(
-    plan: &crate::layout::ResolvedTextPlan,
-    side: AxisSide,
-) -> Result<f64, Error> {
-    use crate::render::backend::{PlannedTextPlacement, Point2D, TextAnchor};
-    // The terminal midpoint must fit the longer half of the logical
-    // footprint after optical centering, including asymmetric leading.
-    let horizontal = side == AxisSide::Bottom;
-    let anchor = if horizontal {
-        TextAnchor::Middle
-    } else {
-        TextAnchor::End
-    };
-    let mut placement = PlannedTextPlacement::middle(Point2D::new(0., 0.), anchor, 0.);
-    crate::layout::text::placement::center_tick_ink(&mut placement, plan, horizontal, 0.);
-    let b = crate::layout::text::placement::footprint(placement, plan)?;
-    let parallel = if horizontal {
-        (2. * b.x1.max(-b.x0)).max(plan.fit_width())
-    } else {
-        2. * b.y1.max(-b.y0)
-    };
-    crate::layout::kernel::required_length(parallel + 2.0 * crate::layout::panel::LABEL_CLEARANCE)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

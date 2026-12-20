@@ -99,6 +99,8 @@
 
 ### Fixed
 
+- Automatic tick rotation now works on generated numeric axes. Labels with
+  individual units follow the same angle as the rest of the tick group.
 - Automatic numeric ticks avoid frame corners even with explicit limits,
   a target count or a maximum count. Decimal labels retain the precision of
   the grid, including quarter steps such as 1.25 and 1.75.

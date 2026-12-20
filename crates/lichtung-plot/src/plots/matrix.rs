@@ -308,14 +308,11 @@ fn matrix_track_minimum(
         };
         let appearance = theme.tick_text_appearance(side);
         if !appearance.hidden() {
-            let plan = theme.measure_appearance_text(
+            *extent = extent.max(layout::Axis::terminal_parallel_minimum(
+                theme,
                 &probe.labels[1],
-                appearance,
-                layout::PhysicalTextAlignment::Center,
+                side,
                 "matrix numeric terminal source intrinsic",
-            )?;
-            *extent = extent.max(layout::interior::coordinate::terminal_parallel_minimum(
-                &plan, side,
             )?);
         }
         if let Some(explanation) = &probe.explanation {

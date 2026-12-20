@@ -1170,6 +1170,7 @@ fn borrowed_major_payload(
                 position: tick.position,
                 scaled,
                 label,
+                quantity: tick.quantity,
             })
         },
     ))?;

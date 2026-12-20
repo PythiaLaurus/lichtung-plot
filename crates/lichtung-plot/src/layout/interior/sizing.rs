@@ -433,9 +433,25 @@ pub(crate) fn horizontal_gutter_preference(
     let mut explanation_width = 0.0_f64;
     let mut include_label = |label: &str| -> Result<(), Error> {
         if !label.is_empty() {
+            let mut role = theme.tick_text_appearance(crate::layout::AxisSide::Left);
+            // The preferred gutter uses the first angle. Leave an empty
+            // program to the actual group, which may have no visible labels.
+            let fixed;
+            if let Some(layout) = role.layout {
+                if let Some(angles) = layout
+                    .get_orientation()
+                    .and_then(crate::text::TextOrientation::get_automatic_angles)
+                {
+                    let Some(&angle) = angles.first() else {
+                        return Ok(());
+                    };
+                    fixed = layout.clone().rotation(angle);
+                    role = role.layout(Some(&fixed));
+                }
+            }
             let plan = theme.measure_appearance_text(
                 label,
-                theme.tick_text_appearance(crate::layout::AxisSide::Left),
+                role,
                 PhysicalTextAlignment::End,
                 "natural vertical gutter",
             )?;

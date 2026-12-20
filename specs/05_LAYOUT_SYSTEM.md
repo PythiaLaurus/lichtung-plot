@@ -2879,6 +2879,12 @@ a singleton receives one centered span. Neighbor clearance remains hard.
 Reserve actual endpoint overhang in the parent. Neither fitting nor feedback
 may move a label along the spine to avoid the frame.
 
+For automatic tick orientation, compute a lower bound across the requested
+angles and use the first preference for the initial gutter. Try each angle on
+the visible group in order once cells are assigned. A generated quantity's
+default wrapping policy does not override group orientation. An empty angle
+list supplies no candidate for a visible group.
+
 Categorical axes retain every semantic tick/label and one independent label-eligibility
 policy. At span S/count n, equal band
 edges are exact nearest-even S*i/n, centers S*(2i+1)/(2n), including origin. Native

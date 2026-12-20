@@ -145,6 +145,9 @@ pub(crate) struct DisplayTick<P = f64> {
     /// have to round-trip through the inverse scale to recover its position.
     pub(crate) scaled: Option<f64>,
     pub(crate) label: crate::Text,
+    // A generated quantity remains indivisible unless the tick role opts
+    // into wrapping. Keep this separate from an author's local layout.
+    pub(crate) quantity: bool,
 }
 
 impl<P> DisplayTick<P> {
@@ -153,6 +156,7 @@ impl<P> DisplayTick<P> {
             position,
             scaled: None,
             label: label.into(),
+            quantity: false,
         }
     }
 
@@ -164,6 +168,7 @@ impl<P> DisplayTick<P> {
             position: self.position.clone(),
             scaled: self.scaled,
             label: self.label.try_copy()?,
+            quantity: self.quantity,
         })
     }
 
@@ -463,6 +468,7 @@ impl FrozenAxis {
                 position: tick.position,
                 scaled: Some(tick.scaled),
                 label: tick.label,
+                quantity: false,
             })
         }))?;
         let mut minor_ticks = Vec::new();

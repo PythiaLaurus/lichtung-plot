@@ -593,6 +593,7 @@ fn check_tick_segments(mixed_svg: &str, panel: super::support::SvgRect) {
 fn generated_labels_keep_the_fitted_numeric_request() {
     use lichtung_plot::coordinates::AxisRef;
     use lichtung_plot::formatting::{NumericUnit, NumericUnitPlacement};
+    use lichtung_plot::text::{TextLayout, TextOrientation, TextRotation};
     use lichtung_plot::NumericFormat;
     use lichtung_plot::TextTarget;
 
@@ -645,4 +646,43 @@ fn generated_labels_keep_the_fitted_numeric_request() {
             assert!(count >= 2);
         }
     }
+    // Neighbouring metre and kilometre labels differ in width. Rotation
+    // belongs to the complete group, even when one shorter label fits flat.
+    let format = NumericFormat::from_specifier(".3s")
+        .unwrap()
+        .unit(Some(NumericUnit::new("m", NumericUnitPlacement::PerLabel)))
+        .unwrap();
+    let layout = TextLayout::default().orientation(TextOrientation::automatic_ticks(vec![
+        TextRotation::horizontal(),
+        TextRotation::vertical_up(),
+    ]));
+    let page = Plot::scatter(
+        NumericValues::new("x", [900., 1300.]),
+        NumericValues::new("y", [1., 2.]),
+    )
+    .size(355, 430)
+    .x_limits(900., 1300.)
+    .x_tick_generation(lichtung_plot::coordinates::TickGeneration::exact_count(
+        5,
+        lichtung_plot::coordinates::TickSpace::Data,
+    ))
+    .x_tick_text_layout(layout)
+    .x_tick_format(format)
+    .render()
+    .unwrap();
+    for i in 0..5 {
+        let label = page
+            .text_metrics(TextTarget::tick_label(AxisRef::X, i))
+            .unwrap();
+        let [start, end] = label.lines()[0].page_baseline().unwrap();
+        assert!((end.0 - start.0).abs() < 0.002, "{i} was not rotated");
+    }
+    let empty = TextLayout::default().orientation(TextOrientation::automatic_ticks(Vec::new()));
+    let result = Plot::scatter(
+        NumericValues::new("x", [1., 2.]),
+        NumericValues::new("y", [3., 4.]),
+    )
+    .y_tick_text_layout(empty)
+    .render();
+    assert!(matches!(result, Err(lichtung_plot::Error::Render(_))));
 }
