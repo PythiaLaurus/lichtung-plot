@@ -52,29 +52,23 @@ fn default_cell_and_merged_row_outlines_are_absent_but_highlights_and_missing_ke
             )
     };
     let default = render(&data, configure).unwrap();
-    let cells = |svg: &str| {
-        clipped_marks(svg)
+    let cell_outlines = |svg: &str| {
+        let mut cells = 0;
+        let mut outlines = 0;
+        for line in clipped_marks(svg)
             .lines()
             .filter(|line| line.starts_with("<polygon"))
-            .map(str::to_owned)
-            .collect::<Vec<_>>()
+        {
+            cells += 1;
+            if line.contains("stroke-width=\"0.5\"") {
+                outlines += 1;
+            }
+            assert!(!line.contains("stroke-width=\"2.5\""));
+        }
+        assert_eq!(cells, 4);
+        outlines
     };
-    let default_cells = cells(&default);
-    assert_eq!(default_cells.len(), 4);
-    assert_eq!(
-        default_cells
-            .iter()
-            .filter(|line| line.contains("stroke-width=\"2.5\""))
-            .count(),
-        0
-    );
-    assert_eq!(
-        default_cells
-            .iter()
-            .filter(|line| line.contains("stroke-width=\"0.5\""))
-            .count(),
-        0
-    );
+    assert_eq!(cell_outlines(&default), 0);
     let inner_rings = |svg: &str| {
         clipped_marks(svg)
             .lines()
@@ -126,22 +120,7 @@ fn default_cell_and_merged_row_outlines_are_absent_but_highlights_and_missing_ke
         .unwrap();
     let restored = theme.customize().marks(marks).build().unwrap();
     let svg = render(&data, |plot| configure(plot).theme(restored)).unwrap();
-    let restored_cells = cells(&svg);
-    assert_eq!(restored_cells.len(), 4);
-    assert_eq!(
-        restored_cells
-            .iter()
-            .filter(|line| line.contains("stroke-width=\"0.5\""))
-            .count(),
-        3
-    );
-    assert_eq!(
-        restored_cells
-            .iter()
-            .filter(|line| line.contains("stroke-width=\"2.5\""))
-            .count(),
-        0
-    );
+    assert_eq!(cell_outlines(&svg), 3);
     assert_eq!(inner_rings(&svg), 1);
     assert_eq!(clipped_marks(&svg).matches("stroke=\"#787878\"").count(), 2);
 }
