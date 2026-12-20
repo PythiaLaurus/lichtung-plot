@@ -2,6 +2,10 @@
 
 use crate::{Color, NumericValues};
 
+/// Configured scale limits and the unit in which they were specified.
+/// A missing unit denotes bare limits without a captured physical reference.
+pub type PhysicalDomain<'a> = ((f64, f64), Option<&'a crate::units::Unit>);
+
 /// A complete authored color source: one fixed paint or aligned numeric values.
 #[derive(Debug, Clone)]
 #[non_exhaustive]

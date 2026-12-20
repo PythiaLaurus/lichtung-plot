@@ -152,7 +152,7 @@ impl Canvas {
     pub fn get_scale_physical_domain(
         &self,
         scale: impl Into<ScaleRef>,
-    ) -> Result<Option<crate::builder::PhysicalDomain<'_>>> {
+    ) -> Result<Option<crate::scales::PhysicalDomain<'_>>> {
         let (path, key) = self.scale_mount(&scale.into())?;
         Ok(self.scale_plot(&path).physical_domain(&key))
     }

@@ -7,7 +7,9 @@ use super::{
 use crate::{
     elements::{AuthoredLayer, LayerSlot},
     layout::PanelPath,
-    scales::{AlphaTarget, ColorChannel, ColorSource, ScaleChannel as Channel, ScaleRef},
+    scales::{
+        AlphaTarget, ColorChannel, ColorSource, PhysicalDomain, ScaleChannel as Channel, ScaleRef,
+    },
     spec::PlotKind,
     units::{Equivalency, IntoUnit, IntoUnitTarget, Unit, UnitTarget},
     Error, NumericValues, Result,
@@ -16,8 +18,6 @@ use std::sync::Arc;
 mod facets;
 mod groups;
 pub(crate) use groups::ScalePlan;
-
-pub(crate) type PhysicalDomain<'a> = ((f64, f64), Option<&'a Unit>);
 
 #[derive(Clone)]
 pub(crate) struct ScaleTarget {

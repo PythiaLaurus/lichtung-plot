@@ -482,7 +482,7 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     pub fn get_scale_physical_domain(
         &self,
         scale: impl Into<crate::scales::ScaleRef>,
-    ) -> crate::Result<Option<((f64, f64), Option<&crate::units::Unit>)>> {
+    ) -> crate::Result<Option<crate::scales::PhysicalDomain<'_>>> {
         self.plot.get_scale_physical_domain(scale)
     }
 
