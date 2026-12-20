@@ -1,7 +1,7 @@
 //! Silent video from prepared, straight-alpha sRGB samples.
 use super::{PixelBuffer, PixelFormat, RowOrder};
+use crate::animation::FrameDuration;
 use crate::{operation, Error, Result};
-use std::time::Duration;
 
 mod color;
 mod ffv1;
@@ -15,14 +15,14 @@ mod vp9;
 
 pub use options::{MkvOptions, MovOptions, MovProfile, Mp4Options, VideoOptions, WebmOptions};
 use timing::Sample;
-pub use timing::VideoTiming;
+pub use timing::{FrameRate, VideoTiming};
 
 fn codec(error: impl std::fmt::Display) -> Error {
     Error::Render(format!("video encoding failed: {error}").into())
 }
 
 pub(crate) fn encode(
-    frames: &[(&PixelBuffer, Duration)],
+    frames: &[(&PixelBuffer, FrameDuration)],
     options: &VideoOptions,
 ) -> Result<Vec<u8>> {
     operation::checkpoint()?;

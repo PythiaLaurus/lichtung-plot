@@ -33,7 +33,7 @@ pub(super) fn encode<'a>(
     samples: impl Iterator<Item = Sample<'a>>,
     w: u32,
     h: u32,
-    fps: Option<u32>,
+    fps: Option<super::FrameRate>,
 ) -> Result<Vec<u8>> {
     let tables = [contexts()];
     let cols = w.min(2);

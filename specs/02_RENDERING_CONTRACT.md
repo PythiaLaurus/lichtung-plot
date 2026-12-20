@@ -1730,7 +1730,7 @@ Each occurrence has:
   SHA-256 of the exact member bytes after ZIP extraction. SVGZ uses
   `mime: image/svg+xml` and `content_encoding: gzip`; hash the gzip bytes.
 - For timed images only, `duration_seconds`: a reduced positive rational
-  string such as `"7/20"`, preserving integer nanoseconds. Omit it for pages.
+  string such as `"7/20"`, preserving the exact input seconds. Omit it for pages.
 
 Repeated images retain separate occurrences. The manifest describes delivery;
 it contains no scientific recipe.
@@ -1738,7 +1738,11 @@ it contains no scientific recipe.
 ### Finite timed frames
 
 `animation::Frames` captures the same owned native inputs as `Pages` at
-insertion. Each occurrence has a strictly positive `std::time::Duration`.
+insertion. Each occurrence has a strictly positive `animation::FrameDuration`.
+Accept `std::time::Duration` directly, or construct exact seconds with
+`FrameDuration::from_ratio(n, d)`. Store a reduced `u128` numerator and
+`u64` denominator. Check each sum against `std::time::Duration::MAX` and
+reject overflow of the common `u64` denominator during addition.
 Collection, selection and replacement perform no rendering. `frame` takes a
 zero-based index or an exact local name through `output::ItemSelector`;
 `"1"` is a name. `replace` preserves the duration and name; `replace_frame`
@@ -1749,8 +1753,10 @@ or faceted declaration. A `TimedOutput` keeps the original frozen scene.
 `Frames::render() -> Result<Vec<TimedOutput>>` returns one item per
 occurrence in input order, including repetitions, with direct cuts.
 `TimedOutput::output()` borrows the `Output` and `duration()` returns the
-exact `Duration` before any device quantization. Rendering requires at
-least one frame and a total time representable by `Duration`. These checks
+exact `FrameDuration` before device quantization. Read `numerator()` and
+`denominator()` on configured and frozen holds. `as_nanos()` and
+`to_duration()` fail if any fractional nanosecond would be lost. Rendering
+requires at least one frame and a representable total. These checks
 precede scientific callbacks. Diagnostics for a particular frame record
 its zero-based index in `ErrorContext::frame`.
 
@@ -1807,8 +1813,10 @@ GIF omits the loop extension for a single pass. AVIF collection selection
   Each frame replaces the previous full canvas, including transparent pixels.
 - GIF requires 1–65535 whole centiseconds per frame and at most 65536 passes.
 - WebP requires 1–16777215 whole milliseconds per frame and at most 65535 passes.
-- AVIF selects an exact track timescale and checks sample deltas, repeated
-  movie duration and the limit of 2147483648 passes.
+- AVIF prefers milliseconds when exact and in range, otherwise uses the
+  least common multiple of the reduced denominators. Check the 32-bit track
+  timescale and sample deltas, repeated movie duration and the limit of
+  2147483648 passes.
 
 Silent video uses `Mp4Options::h264()`, `WebmOptions::vp9()`,
 `MkvOptions::ffv1()`, `MovOptions::prores_422_hq()` or
@@ -1820,9 +1828,15 @@ preservation. Video files have no `loop_count`.
 
 `VideoOptions::timing` reports the source duration and encoded timeline.
 By default WebM and MKV require whole milliseconds. MP4 and MOV choose an
-exact integer timescale. With explicit integer `fps`, sample at `k / fps`
-while that time is less than the source duration; a boundary belongs to the
-next frame. Quantize absolute sample boundaries to milliseconds for Matroska.
+exact integer timescale using the least common multiple of all denominators.
+Explicit `fps` accepts whole rates or `FrameRate::from_ratio(n, d)` with
+positive `u32` components. `VideoOptions::fps()` returns the reduced rate.
+Sample at `k / fps` while that time is less than the source duration; a
+boundary belongs to the next frame. MP4 and MOV use `n` ticks per second
+and `d` ticks per sample after reduction. WebM and MKV round each absolute
+boundary `k * 1000 * d / n` to milliseconds (ties up), including the final
+end. Only their nominal `DefaultDuration` hint uses rounded nanoseconds.
+Cap requested rates at 1000 fps for WebM/MKV and 10⁹ fps for MP4/MOV.
 At 20 fps two holds of 200 ms and 350 ms become four and seven samples.
 A hold can be skipped if no sample falls inside it, and the last sample
 extends to the next boundary. Reject a timeline that exceeds device capacity.
@@ -2174,7 +2188,7 @@ live figure. The player provides no scientific selection or axis editing.
 
 The player starts paused. `loop_count` counts total passes (default one,
 zero unlimited). Replay resets the counter. A seek uses milliseconds within
-one pass; exact cumulative nanosecond boundaries define half-open intervals.
+one pass; exact cumulative rational seconds define half-open intervals.
 At the end the final image stays visible. With 200 and 350 ms frames, 199 ms
 shows the first, 200 ms the second, and three passes span 1650 ms of media
 time. PNG playback uses elapsed monotonic time, so delayed callbacks can

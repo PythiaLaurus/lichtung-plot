@@ -22,9 +22,10 @@ override suffix. Publication appends the device suffix if none matches.
 
   image      One figure or composition (.zip selects a PGF bundle).
   pages      A pages document: .pdf, .ps, .tif/.tiff, .avif, .tex or .zip.
-  animation  A frames document with positive durations such as \"0.2s\":
+  animation  A frames document with durations such as \"0.2s\" or \"1/30s\":
              .apng/.png, .gif, .webp, .avif/.avifs, .mp4, .webm, .mkv,
              .mov, .html/.htm or .zip. Options: output.animation_options.
+             For video, set fps = 20 or fps = \"30000/1001\" to resample.
   layout     Native layout as indented JSON, sent to stdout without a path.
              For a collection, set output.layout_target in TOML to select
              an editable item by name or zero-based index, e.g. {frame = 0}

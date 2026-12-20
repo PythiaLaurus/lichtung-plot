@@ -28,7 +28,9 @@ pub(super) fn encode<'a>(
     params.width = Some(w);
     params.height = Some(h);
     params.pixel_format = Some(layout);
-    params.frame_rate = options.fps.map(|fps| Rational::new(i64::from(fps), 1));
+    params.frame_rate = options
+        .fps
+        .map(|fps| Rational::new(i64::from(fps.numerator()), i64::from(fps.denominator())));
     let meta = FrameMeta::default()
         .with_aspect_ratio_information(1)
         .with_frame_rate_code(params.frame_rate.map_or(0, frame_rate_code_from_rational))

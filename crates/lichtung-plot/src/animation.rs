@@ -5,18 +5,26 @@
 //! requires both [`FrameDomains::PerFrame`] and [`FrameLayout::PerFrame`].
 //!
 //! ```
-//! use lichtung_plot::{animation::Frames, NumericValues, Plot};
+//! use lichtung_plot::{
+//!     animation::{Frames, FrameDuration},
+//!     output::{FrameRate, Mp4Options, VideoOptions},
+//!     NumericValues, Plot,
+//! };
 //! use std::time::Duration;
 //!
 //! let chart = |y| Plot::scatter(NumericValues::new("x", [1., 2.]), NumericValues::new("y", y));
 //! let jan = chart([1., 3.]);
 //! let feb = chart([2., 5.]);
-//! let frames = Frames::from_figures([
+//! let mut frames = Frames::from_figures([
 //!     (&jan, Duration::from_millis(200)),
 //!     (&feb, Duration::from_millis(350)),
 //! ])?;
+//! frames.push(&jan, FrameDuration::from_ratio(1, 30)?)?;
 //! let timed = frames.render()?;
-//! assert_eq!(timed[1].duration().as_nanos(), 350_000_000);
+//! let options = VideoOptions::from(Mp4Options::h264().fps(FrameRate::from_ratio(30000, 1001)?));
+//! let timing = options.timing(timed.iter().map(|frame| frame.duration()))?;
+//! assert_eq!(timing.timescale, 30000);
+//! assert_eq!(timed[1].duration().as_nanos()?, 350_000_000);
 //! // Reuse the frozen scenes to encode an animation in memory.
 //! let frozen = Frames::from_outputs(timed);
 //! let bytes = frozen.encode(lichtung_plot::output::ApngOptions::default())?;
@@ -28,6 +36,10 @@ mod domains;
 mod layout;
 #[cfg(test)]
 mod tests;
+mod time;
+
+pub(crate) use time::gcd;
+pub use time::FrameDuration;
 
 use crate::{
     composition::{DeclaredContent, FixedSource},
@@ -37,7 +49,7 @@ use crate::{
     Canvas, Error, Faceted, Output, Plot, Result,
 };
 pub(crate) use domains::FrameTraining;
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 /// Scientific preparation policy for configured frames.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -63,12 +75,13 @@ pub enum FrameLayout {
 #[derive(Debug, Clone)]
 pub struct TimedOutput {
     output: Output,
-    duration: Duration,
+    duration: FrameDuration,
 }
 
 impl TimedOutput {
     /// Retain an existing scene without preparing it again.
-    pub fn new(output: Output, duration: Duration) -> Result<Self> {
+    pub fn new(output: Output, duration: impl Into<FrameDuration>) -> Result<Self> {
+        let duration = duration.into();
         positive(duration)?;
         Ok(Self { output, duration })
     }
@@ -77,7 +90,7 @@ impl TimedOutput {
         &self.output
     }
     /// Exact time before any device quantization.
-    pub const fn duration(&self) -> Duration {
+    pub const fn duration(&self) -> FrameDuration {
         self.duration
     }
 }
@@ -92,7 +105,7 @@ enum Figure {
 #[derive(Clone)]
 pub struct ConfiguredFrame {
     figure: Arc<Figure>,
-    duration: Duration,
+    duration: FrameDuration,
 }
 
 impl ConfiguredFrame {
@@ -107,7 +120,10 @@ impl ConfiguredFrame {
     }
 
     /// Capture a configurable figure. Use [`TimedOutput`] for an existing scene.
-    pub fn from_figure(figure: impl PageSource, duration: Duration) -> Result<Self> {
+    pub fn from_figure(
+        figure: impl PageSource,
+        duration: impl Into<FrameDuration>,
+    ) -> Result<Self> {
         match FrameItem::from_figure(figure, duration)? {
             FrameItem::Configured(item) => Ok(item),
             FrameItem::Output(_) => Err(Error::Data(
@@ -138,7 +154,7 @@ impl ConfiguredFrame {
         }
     }
     /// Exact presentation duration.
-    pub const fn duration(&self) -> Duration {
+    pub const fn duration(&self) -> FrameDuration {
         self.duration
     }
 
@@ -172,7 +188,11 @@ pub enum FrameItem {
 
 impl FrameItem {
     /// Capture one native figure or retain one frozen output.
-    pub fn from_figure(figure: impl PageSource, duration: Duration) -> Result<Self> {
+    pub fn from_figure(
+        figure: impl PageSource,
+        duration: impl Into<FrameDuration>,
+    ) -> Result<Self> {
+        let duration = duration.into();
         positive(duration)?;
         let snapshot = figure.snapshot_page()?;
         let figure = match Arc::unwrap_or_clone(snapshot.source).0 {
@@ -192,7 +212,7 @@ impl FrameItem {
         }))
     }
     /// Exact presentation duration.
-    pub const fn duration(&self) -> Duration {
+    pub const fn duration(&self) -> FrameDuration {
         match self {
             Self::Configured(item) => item.duration(),
             Self::Output(item) => item.duration(),
@@ -224,7 +244,7 @@ pub struct Frames {
     pub(crate) items: Vec<Occurrence>,
     pub(crate) domains: FrameDomains,
     pub(crate) layout: FrameLayout,
-    total: Option<Duration>,
+    total: Option<FrameDuration>,
 }
 
 impl Default for Frames {
@@ -233,7 +253,7 @@ impl Default for Frames {
             items: Vec::new(),
             domains: FrameDomains::Shared,
             layout: FrameLayout::Fixed,
-            total: Some(Duration::ZERO),
+            total: Some(FrameDuration::ZERO),
         }
     }
 }
@@ -246,7 +266,7 @@ impl Frames {
 
     /// Capture each figure at the point it is yielded.
     pub fn from_figures<S: PageSource>(
-        figures: impl IntoIterator<Item = (S, Duration)>,
+        figures: impl IntoIterator<Item = (S, impl Into<FrameDuration>)>,
     ) -> Result<Self> {
         let mut result = Self::new();
         for (figure, duration) in figures {
@@ -292,7 +312,11 @@ impl Frames {
     }
 
     /// Capture one configuration or frozen output immediately.
-    pub fn push(&mut self, figure: impl PageSource, duration: Duration) -> Result<()> {
+    pub fn push(
+        &mut self,
+        figure: impl PageSource,
+        duration: impl Into<FrameDuration>,
+    ) -> Result<()> {
         self.push_frame(at_frame(
             self.len(),
             FrameItem::from_figure(figure, duration),
@@ -307,7 +331,7 @@ impl Frames {
         &mut self,
         name: impl Into<String>,
         figure: impl PageSource,
-        duration: Duration,
+        duration: impl Into<FrameDuration>,
     ) -> Result<()> {
         self.append(
             Some(name.into()),
@@ -375,11 +399,12 @@ impl Frames {
         self.total = Some(self.checked_total()?);
         Ok(self)
     }
-    fn checked_total(&self) -> Result<Duration> {
+    fn checked_total(&self) -> Result<FrameDuration> {
         self.items
             .iter()
             .enumerate()
-            .try_fold(Duration::ZERO, |total, (index, entry)| {
+            .try_fold(FrameDuration::ZERO, |total, (index, entry)| {
+                operation::check()?;
                 at_frame(
                     index,
                     total
@@ -390,7 +415,7 @@ impl Frames {
     }
     /// Prepare all occurrences in order, retaining exact presentation times.
     /// Mixed configurations and frozen scenes require both per-frame policies.
-    /// Empty sequences and a total time above `Duration::MAX` are errors.
+    /// Empty sequences and a total time above `std::time::Duration::MAX` are errors.
     pub fn render(&self) -> Result<Vec<TimedOutput>> {
         self.render_with_operation(&OperationOptions::default())
     }
@@ -451,14 +476,16 @@ impl Frames {
     }
 }
 
-fn positive(duration: Duration) -> Result<()> {
+fn positive(duration: FrameDuration) -> Result<()> {
     if duration.is_zero() {
         return Err(Error::Data("frame duration must be positive".into()));
     }
     Ok(())
 }
 fn overflow() -> Error {
-    Error::Data("total frame duration exceeds Duration::MAX".into())
+    Error::Data(
+        "total frame duration exceeds Duration::MAX or the exact time base overflows".into(),
+    )
 }
 
 fn at_frame<T>(index: usize, value: Result<T>) -> Result<T> {

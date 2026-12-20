@@ -1,9 +1,13 @@
 (() => {
     "use strict";
-    const {loops, endsNs} = document.querySelector("main").dataset;
+    const {loops, endsSeconds} = document.querySelector("main").dataset;
     const limit = BigInt(loops);
-    const ends = endsNs.split(" ").map(BigInt);
-    const duration = ends[ends.length - 1];
+    const ends = endsSeconds.split(" ").map(pair => pair.split("/").map(BigInt));
+    // One pass and a nanosecond clock reading are both integral in this
+    // unit. Compare intermediate boundaries by cross multiplication.
+    const [last, unit] = ends[ends.length - 1];
+    const scale = 1000000000n * unit;
+    const duration = last * 1000000000n;
     const images = document.images;
     const video = document.querySelector("video");
     const controls = document.querySelector("fieldset");
@@ -11,10 +15,10 @@
     const toggle = document.getElementById("toggle");
     const seek = document.getElementById("seek");
     const position = document.getElementById("position");
-    const milliseconds = ns => Number(ns) / 1e6;
-    const clock = () => BigInt(Math.round(performance.now() * 1e6));
+    const milliseconds = ticks => Number(ticks) / Number(unit) / 1e6;
+    const clock = () => BigInt(Math.round(performance.now() * 1e6)) * unit;
     seek.max = milliseconds(duration);
-    if (ends.every(end => end % 1000000n === 0n)) seek.step = 1;
+    if (ends.every(([n, d]) => n * 1000n % d === 0n)) seek.step = 1;
 
     let playing = false, current = 0, pass = 1n, time = 0n;
     let origin, timer;
@@ -23,7 +27,8 @@
         let low = 0, high = ends.length - 1;
         while (low < high) {
             const mid = Math.floor((low + high) / 2);
-            if (time < ends[mid]) high = mid;
+            const [n, d] = ends[mid];
+            if (time * d < n * scale) high = mid;
             else low = mid + 1;
         }
         if (!video && low !== current) {
@@ -54,7 +59,7 @@
 
     function sync() {
         if (video) {
-            time = BigInt(Math.round(video.currentTime * 1e9));
+            time = BigInt(Math.round(video.currentTime * 1e9)) * unit;
             if (time > duration) time = duration;
         } else {
             // Derive both pass and frame from one anchor, even after a
@@ -94,7 +99,7 @@
 
     function move(to) {
         time = to;
-        if (video) video.currentTime = Number(time) / 1e9;
+        if (video) video.currentTime = Number(time) / Number(scale);
         display();
     }
 
@@ -115,7 +120,7 @@
     seek.oninput = () => {
         if (!playing && time === duration) pass = 1n;
         const ms = seek.valueAsNumber;
-        move(ms >= milliseconds(duration) ? duration : BigInt(Math.round(ms * 1e6)));
+        move(ms >= milliseconds(duration) ? duration : BigInt(Math.round(ms * 1e6)) * unit);
         if (playing && time < duration) start();
         else pause("Paused");
     };

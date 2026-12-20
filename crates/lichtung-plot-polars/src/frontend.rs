@@ -549,6 +549,6 @@ fn frames_capture_without_retaining_dataframe_borrows() -> crate::Result<()> {
         (rendered[0].output().width(), rendered[1].output().height()),
         (640., 400.)
     );
-    assert_eq!(rendered[0].duration().as_nanos(), 1);
+    assert_eq!(rendered[0].duration().as_nanos()?, 1);
     Ok(())
 }

@@ -3431,10 +3431,17 @@ does not accept a page target.
 
 `frames` is a document root. Its ordered `items` use the same native figures,
 frozen bindings, definitions and local names as `pages`. Every item also
-requires `duration`, a positive decimal number of seconds followed by `s`.
-Parse decimal digits directly: `0.20s` and `0.2000000000s` are both
-200000000 ns. Reject a fractional nanosecond, zero, or an overflow of
-`std::time::Duration`. Capture writes an exact decimal string.
+requires `duration`, positive seconds written as a decimal (`"0.20s"`) or
+an explicit ratio (`"1/30s"`). Parse unsigned ASCII digits directly. Decimal
+seconds must still give whole nanoseconds; trailing zeros are immaterial.
+Ratio components must be positive and fit `u128` / `u64`. Capture writes
+decimal seconds for whole nanoseconds and a reduced ratio otherwise. The
+limits on holds and sums are defined in the [rendering contract](02_RENDERING_CONTRACT.md#finite-timed-frames).
+
+Python accepts `fractions.Fraction` seconds alongside integer seconds,
+float seconds rounded to nanoseconds and `data.Duration` nanoseconds.
+`duration_fraction` returns the exact `Fraction`, `duration` a float, and
+`duration_ns` raises `DataError` if a whole-nanosecond conversion would round.
 
 ```toml
 recipe_version = "0.7.0"
@@ -3486,7 +3493,11 @@ in Rust or `None` in Python. `output.animation_options` selects the device:
 
 - `apng` (including the `.png` suffix), `gif`, `webp` and `avif` take their
   still-image options plus `loop_count`. Omit `primary` on timed AVIF.
-- `mp4`, `webm`, `mkv` and `mov` accept an optional integer `fps`.
+- `mp4`, `webm`, `mkv` and `mov` accept an optional positive integer `fps`
+  or a ratio string such as `"30000/1001"` (positive `u32` components).
+  Capture reduces the ratio and uses an integer for a whole rate. Python
+  accepts `int` or `fractions.Fraction` for this option. Native validation
+  checks component ranges and device limits after structural schema checks.
   `webm` accepts VP9 `crf` and `alpha="preserve"`. `mkv` uses FFV1
   with `pixel_format="bgra8"`. `mov` accepts `profile="prores_422_hq"`
   or `"prores_4444"`; explicit alpha preservation requires the latter.

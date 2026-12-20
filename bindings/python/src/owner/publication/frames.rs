@@ -11,7 +11,7 @@ use crate::{
     output::pixels::owned_bytes,
 };
 use lichtung_plot::{
-    animation::{FrameDomains, FrameItem, FrameLayout, Frames, TimedOutput},
+    animation::{FrameDomains, FrameDuration, FrameItem, FrameLayout, Frames, TimedOutput},
     operation::OperationOptions,
     output::{FrameFormat, PageSnapshot},
 };
@@ -21,14 +21,14 @@ use pyo3::{
     types::{PyBytes, PyDict, PyTuple},
     PyTraverseError, PyVisit,
 };
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc};
 
 /// A frozen frame, including the exact duration of this occurrence.
 #[pyclass(name = "TimedOutput", module = "lichtung_plot.animation")]
 pub(super) struct PyTimedOutput {
     name: Option<String>,
     output: Option<Py<PyOutput>>,
-    time: Duration,
+    time: FrameDuration,
 }
 #[pymethods]
 impl PyTimedOutput {
@@ -52,8 +52,12 @@ impl PyTimedOutput {
             .ok_or_else(cleared)
     }
     #[getter]
-    fn duration_ns(&self) -> u128 {
-        self.time.as_nanos()
+    fn duration_ns(&self) -> PyResult<u128> {
+        self.time.as_nanos().map_err(crate::native_error)
+    }
+    #[getter]
+    fn duration_fraction(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        super::duration::fraction(py, self.time)
     }
     #[getter]
     fn duration(&self) -> f64 {
@@ -73,7 +77,7 @@ impl PyTimedOutput {
 pub(super) struct PyConfiguredFrame {
     name: Option<String>,
     figure: Option<Py<PyAny>>,
-    time: Duration,
+    time: FrameDuration,
 }
 #[pymethods]
 impl PyConfiguredFrame {
@@ -86,8 +90,12 @@ impl PyConfiguredFrame {
         copy_figure(self.figure.as_ref().ok_or_else(cleared)?.bind(py))
     }
     #[getter]
-    fn duration_ns(&self) -> u128 {
-        self.time.as_nanos()
+    fn duration_ns(&self) -> PyResult<u128> {
+        self.time.as_nanos().map_err(crate::native_error)
+    }
+    #[getter]
+    fn duration_fraction(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        super::duration::fraction(py, self.time)
     }
     #[getter]
     fn duration(&self) -> f64 {
@@ -125,8 +133,8 @@ impl Slot {
 fn source(
     value: &Bound<'_, PyAny>,
     seconds: Option<&Bound<'_, PyAny>>,
-    previous: Option<Duration>,
-) -> PyResult<(PageSnapshot, Duration, Slot)> {
+    previous: Option<FrameDuration>,
+) -> PyResult<(PageSnapshot, FrameDuration, Slot)> {
     let py = value.py();
     let already_timed =
         value.is_instance_of::<PyTimedOutput>() || value.is_instance_of::<PyConfiguredFrame>();
@@ -162,7 +170,7 @@ fn source(
     Ok((snapshot, time, slot))
 }
 
-fn item(value: &Bound<'_, PyAny>) -> PyResult<(PageSnapshot, Duration, Slot)> {
+fn item(value: &Bound<'_, PyAny>) -> PyResult<(PageSnapshot, FrameDuration, Slot)> {
     if let Ok(pair) = value.cast::<PyTuple>() {
         let (figure, seconds) = pair.extract::<(Bound<'_, PyAny>, Bound<'_, PyAny>)>()?;
         return source(&figure, Some(&seconds), None);

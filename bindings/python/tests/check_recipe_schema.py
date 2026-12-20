@@ -522,6 +522,12 @@ use="second"
         ("timed-movie", frames +
          '[output]\naction="animation"\nanimation="run.mp4"\nanimation_options={device="mp4",fps=20}\n',
          True, True, True),
+        ("rational-timeline", frames.replace("0.20s", "1/30s") +
+         '[output]\naction="animation"\nanimation="run.mov"\nanimation_options={device="mov",fps="30000/1001"}\n',
+         True, True, True),
+        ("zero-time-denominator", frames.replace("0.20s", "1/0s"), False, False, False),
+        ("zero-fps-denominator", frames +
+         '[output.animation_options]\ndevice="webm"\nfps="25/0"\n', False, False, False),
         ("movie-with-loop", frames + '[output.animation_options]\ndevice="webm"\nloop_count=2\n',
          False, False, False),
         ("sub-nanosecond", frames.replace("0.20s", "0.0000000001s"), False, False, False),

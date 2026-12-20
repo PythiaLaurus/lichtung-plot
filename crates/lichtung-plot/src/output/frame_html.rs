@@ -1,6 +1,7 @@
 //! Standalone playback of a finite sequence of frozen scenes.
 
-use std::{fmt::Write as _, sync::Arc, time::Duration};
+use crate::animation::FrameDuration;
+use std::{fmt::Write as _, sync::Arc};
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use sha2::{Digest, Sha256};
@@ -88,10 +89,10 @@ const PLAYER: &str = include_str!("frame_html/player.js");
 const STYLE: &str = "body{font:1rem system-ui}img,video{max-width:100%;height:auto}\
     fieldset{border:0;padding:0}button,input{font:inherit}input{width:min(28rem,90%)}";
 
-// Only integers, fixed markup and base64 enter the document. In particular,
+// Only integer ratios, fixed markup and base64 enter the document. In particular,
 // plot labels and asset URLs never enter HTML or executable script contexts.
 pub(crate) fn encode(
-    frames: &[(&Output, Duration)],
+    frames: &[(&Output, FrameDuration)],
     options: &FrameHtmlOptions,
 ) -> Result<Arc<[u8]>> {
     operation::checkpoint()?;
@@ -138,7 +139,7 @@ pub(crate) fn encode(
     Ok(Arc::from(html.into_bytes()))
 }
 
-fn header(frames: &[(&Output, Duration)], loops: u32) -> Result<String> {
+fn header(frames: &[(&Output, FrameDuration)], loops: u32) -> Result<String> {
     let hash = |text: &str| STANDARD.encode(Sha256::digest(text));
     let mut html = format!(
         r#"<!doctype html>
@@ -146,12 +147,13 @@ fn header(frames: &[(&Output, Duration)], loops: u32) -> Result<String> {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src data:; media-src data:; script-src 'sha256-{}'; style-src 'sha256-{}'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Plot animation</title><style>{STYLE}</style></head>
-<body><main data-loops="{loops}" data-ends-ns=""#,
+<body><main data-loops="{loops}" data-ends-seconds=""#,
         hash(PLAYER),
         hash(STYLE),
     );
-    let mut total = Duration::ZERO;
+    let mut total = FrameDuration::ZERO;
     for (i, &(_, duration)) in frames.iter().enumerate() {
+        operation::check()?;
         if duration.is_zero() {
             return Err(Error::Data(
                 format!("HTML frame {i} duration must be positive").into(),
@@ -163,7 +165,7 @@ fn header(frames: &[(&Output, Duration)], loops: u32) -> Result<String> {
         if i != 0 {
             html.push(' ');
         }
-        write!(html, "{}", total.as_nanos()).unwrap();
+        write!(html, "{total}").unwrap();
     }
     html.push_str("\">\n");
 
@@ -172,7 +174,7 @@ fn header(frames: &[(&Output, Duration)], loops: u32) -> Result<String> {
 
 fn embed_video(
     html: &mut String,
-    frames: &[(&Output, Duration)],
+    frames: &[(&Output, FrameDuration)],
     pixels: &PixelOptions,
     format: VideoFormat,
 ) -> Result<()> {

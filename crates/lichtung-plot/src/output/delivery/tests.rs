@@ -1,6 +1,7 @@
 use super::*;
 use crate::Canvas;
 use std::io::Cursor;
+use std::time::Duration;
 use std::{fs, io::Read};
 
 fn pages() -> Result<Pages> {
@@ -84,7 +85,8 @@ fn timed_occurrences_keep_individual_exact_seconds() -> Result<()> {
         Duration::from_millis(200),
         Duration::from_millis(350),
         Duration::MAX,
-    ];
+    ]
+    .map(FrameDuration::from);
     let options = ArchiveOptions::images(Format::svg());
     let items = manifest(&unpack(&archive(&outputs, Some(&times), &options, None)?));
     assert_eq!(items[0]["sha256"], items[2]["sha256"]);
@@ -95,7 +97,7 @@ fn timed_occurrences_keep_individual_exact_seconds() -> Result<()> {
         format!("{}/1000000000", Duration::MAX.as_nanos())
     );
     assert!(archive(&outputs, Some(&times[..2]), &options, None).is_err());
-    assert!(archive(&outputs, Some(&[Duration::ZERO; 3]), &options, None).is_err());
+    assert!(archive(&outputs, Some(&[FrameDuration::ZERO; 3]), &options, None).is_err());
     Ok(())
 }
 
