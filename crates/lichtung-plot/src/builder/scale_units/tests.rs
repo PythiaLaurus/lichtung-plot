@@ -1126,3 +1126,34 @@ fn authored_frequency_domains_keep_their_relation_after_clearing_the_target() ->
     }
     Ok(())
 }
+
+#[test]
+fn full_alpha_compares_materialized_examples_after_level_conversion() -> Result<()> {
+    use crate::{scales::ScaleShare, Canvas};
+    let power = observations("power", [0.1, 1., 10.]).unit("mW")?;
+    let levels = power.converted("dBm")?;
+    let channel = |input, domain| -> Result<_> {
+        scatter().point_alpha(AlphaEncoding::observations(AlphaValues::linear(
+            input,
+            domain,
+            (0.25, 0.75),
+        )?))
+    };
+    let a = channel(power, (0.1, 10.))?.scale_target_unit(Channel::PointAlpha, "dBm")?;
+    let b = channel(levels, (-10., 10.))?;
+    let key = |col| {
+        ScaleRef::at(
+            PanelPath::root().panel(0, col),
+            LayerSlot::Primary,
+            Channel::PointAlpha,
+        )
+    };
+    let page = Canvas::grid(1, 2)?.panel(0, 0, a)?.panel(0, 1, b)?;
+    assert!(page
+        .clone()
+        .scale_group_with(ScaleShare::Full, [key(0), key(1)])
+        .is_err());
+    let page = page.scale_group_with(ScaleShare::Domain, [key(0), key(1)])?;
+    assert_eq!(page.get_scale(&key(1)), Some((-10., 10.)));
+    Ok(())
+}

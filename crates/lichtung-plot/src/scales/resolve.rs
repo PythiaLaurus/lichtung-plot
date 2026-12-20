@@ -78,7 +78,7 @@ pub(crate) enum ScaleDescriptor {
         domain: Option<(f64, f64)>,
         explicit: bool,
         semantics: AlphaSemantics,
-        signature: String,
+        values: crate::alpha::AlphaValues,
     },
 }
 
@@ -426,7 +426,7 @@ fn alpha_descriptor(
         domain,
         explicit: false,
         semantics,
-        signature: format!("{:?}", values.get_mapping()),
+        values: values.clone(),
     }))
 }
 
@@ -1125,16 +1125,21 @@ pub(crate) fn check_full_pair_compat(a: &ScaleDescriptor, b: &ScaleDescriptor) -
         (
             ScaleDescriptor::Alpha {
                 semantics: sema,
-                signature: siga,
+                values: left,
                 ..
             },
             ScaleDescriptor::Alpha {
                 semantics: semb,
-                signature: sigb,
+                values: right,
                 ..
             },
         ) => {
-            if sema != semb || siga != sigb {
+            // Equal endpoints in the display unit do not imply equal
+            // interpolation (e.g. linear in mW versus linear in dBm).
+            if sema != semb
+                || left.get_mapping() != right.get_mapping()
+                || left.examples() != right.examples()
+            {
                 return Err(Error::Data(
                     "full scale_group requires identical alpha mapping declarations".into(),
                 ));
