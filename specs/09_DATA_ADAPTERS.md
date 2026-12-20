@@ -1520,6 +1520,13 @@ including `calendar` and `time_scale`. Explicit `units_metadata` for time
 must be `leap_seconds: none`. A physical declaration cannot override an
 epoch. The reader does not infer a leap policy from the dates.
 
+Selected table fields preserve the resolved source declaration independently
+of header edits. `TableField::unit()` exposes its text, `measurement_unit()`
+preserves the resolved definition closure, and `cf_reference()` preserves
+the reference of decoded instant cells. Raw source labels carry no implied
+scientific meaning. A `column_units` declaration must agree with a measured
+field even for table materialization, which retains exact integers and decimals.
+
 Temperature `units_metadata` distinguishes `temperature: on_scale` from
 `temperature: difference`. A missing attribute or `temperature: unknown`
 retains `temperature_unspecified` (CF §3.1.2). Preserve the original scale

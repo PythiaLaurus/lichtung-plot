@@ -52,7 +52,20 @@ impl<'a> BindingObject<'a> {
         key: RawKey,
         name: Option<&str>,
     ) -> Result<TableColumn> {
-        let mut column = match self.object()? {
+        let mut column = match self.loaded_object()? {
+            Object::Measured {
+                input,
+                selector,
+                unit,
+                resolved,
+            } => {
+                let read = || {
+                    input
+                        .materialize_column(key, name)?
+                        .with_measurement_unit(unit.resolve(resolved)?.clone())
+                };
+                return read().map_err(|e| e.with_prefix(&format!("column_units {selector:?}")));
+            }
             Object::TableColumn { len, load, .. } => {
                 let column = load()?;
                 if column.values.len() != *len {
@@ -64,7 +77,21 @@ impl<'a> BindingObject<'a> {
                 column
             }
             Object::Sequence { vector, .. } => return vector.materialize_column(key, name),
-            _ => TableColumn::new(key.clone(), self.column()?.cell_values()?)?,
+            _ => {
+                let source = self.column()?;
+                let cells = TableColumn::new(key.clone(), source.cell_values()?)?;
+                match source {
+                    Column::Numeric(values) => match values.get_unit() {
+                        Some(unit) => cells.with_measurement_unit(unit.clone())?,
+                        None => cells,
+                    },
+                    Column::Instant(values) => match values.cf_reference() {
+                        Some(reference) => cells.with_cf_reference(reference.clone())?,
+                        None => cells,
+                    },
+                    _ => cells,
+                }
+            }
         };
         column.set_identity(key, name)?;
         Ok(column)

@@ -584,5 +584,44 @@ fn parquet_measurements_follow_selected_fields_and_retain_cf_offsets() -> lichtu
         .is_err());
     assert!(plot_source("unknown", "").build().is_err());
     assert!(plot_source("id", "").build().is_err());
+
+    let table_source = |options: &str| -> lichtung_plot::Result<RecipeFigure> {
+        std::fs::write(
+            &path,
+            format!(
+                r#"recipe_version="0.7.0"
+[bindings.data]
+path="measure.parquet"
+{options}
+[plot]
+kind="table"
+input.columns={{binding="data",keys=["id","time","gauge"]}}
+"#
+            ),
+        )?;
+        Recipe::read(&path)?.build()
+    };
+    let RecipeFigure::Table(table) = table_source("")? else {
+        panic!("table")
+    };
+    assert_eq!(table.cell(1, 0)?.value(), &9_007_199_254_740_993_u64.into());
+    assert_eq!(
+        table.table_field(0)?.unwrap().measurement_unit(),
+        Some(&Unit::parse("1")?)
+    );
+    assert_eq!(
+        table
+            .table_field(1)?
+            .unwrap()
+            .cf_reference()
+            .unwrap()
+            .units(),
+        epoch
+    );
+    assert_eq!(
+        table.table_field(2)?.unwrap().measurement_unit(),
+        Some(&step)
+    );
+    assert!(table_source("column_units={gauge=\"mm\"}").is_err());
     Ok(())
 }

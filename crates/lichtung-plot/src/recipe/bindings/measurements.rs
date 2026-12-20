@@ -1,5 +1,5 @@
 //! Attach units to the actual source fields before logical key mapping.
-//! Only numeric consumers interpret these declarations.
+//! Numeric vectors and table fields interpret these declarations; keys do not.
 
 use super::{
     invalid, table_indices, unique_key, BindingObject, BindingSelector, Bindings, HashSet,
@@ -14,6 +14,23 @@ use crate::{
 pub(super) enum FieldUnit {
     Memory(Unit),
     File { source: Rc<str>, value: FileUnit },
+}
+
+impl FieldUnit {
+    pub(super) fn resolve<'a>(&'a self, resolved: &'a OnceCell<Unit>) -> Result<&'a Unit> {
+        Ok(match self {
+            FieldUnit::Memory(unit) => unit,
+            FieldUnit::File { source, value } => {
+                if resolved.get().is_none() {
+                    let decoded = value
+                        .decode()
+                        .map_err(|e| e.with_prefix(&format!("bindings.{source}")))?;
+                    let _ = resolved.set(decoded);
+                }
+                resolved.get().expect("decoded file unit")
+            }
+        })
+    }
 }
 
 impl Bindings<'_> {
@@ -47,7 +64,9 @@ impl BindingObject<'_> {
         })
     }
 
-    pub(in crate::recipe) fn measured_field(self, name: &str, unit: Unit) -> Self {
+    /// Keep exact key storage until the selected field is used numerically.
+    #[doc(hidden)]
+    pub fn measured_field(self, name: &str, unit: Unit) -> Self {
         Self(Rc::new(Object::Measured {
             input: self,
             selector: BindingSelector::Key(RawKey::from(name)),
@@ -144,18 +163,7 @@ impl BindingObject<'_> {
                 resolved,
             } => {
                 let read = || {
-                    let unit = match unit {
-                        FieldUnit::Memory(unit) => unit,
-                        FieldUnit::File { source, value } => {
-                            if resolved.get().is_none() {
-                                let decoded = value
-                                    .decode()
-                                    .map_err(|e| e.with_prefix(&format!("bindings.{source}")))?;
-                                let _ = resolved.set(decoded);
-                            }
-                            resolved.get().expect("decoded file unit")
-                        }
-                    };
+                    let unit = unit.resolve(resolved)?;
                     let values = input.project_numeric(name, true)?;
                     if values
                         .get_unit()

@@ -63,7 +63,11 @@ def table_contract() -> None:
     assert_type(table(frame, columns=["a"]), Table)
     assert_type(Table.empty(2, 2), Table)
     assert_type(t.table_shape(), tuple[int, int])
+    from lichtung_plot.data import CfTimeReference
     assert_type(t.table_field(0), TableField | None)
+    if (field := t.table_field(0)) is not None:
+        assert_type(field.measurement_unit, Unit | None)
+        assert_type(field.cf_reference, CfTimeReference | None)
     assert_type(t.column_key(0), RawKey)
     assert_type(t.row_slot(0), int)
     assert_type(t.get_source_rows(), tuple[int, ...] | None)

@@ -602,6 +602,12 @@ Parquet. Extracting just the array discards its field declaration. The
 [native reader contract](../../specs/09_DATA_ADAPTERS.md) lists the supported
 CF spellings. An unrelated `units` key alone does not declare a unit.
 
+For a displayed table, `table.table_field(i).unit` gives the original unit
+text. Read `measurement_unit` for the resolved scientific `Unit`, including
+custom definitions, or `cf_reference` for a decoded time coordinate. A plain
+label supplies neither. Integer cells retain their exact values even if a
+floating-point plotting vector would round them.
+
 CF temperatures without a known point or difference role have
 `unit.kind == "temperature_unspecified"`. Confirm the role with the data
 provider before assigning `temperature` or `temperature_difference` via

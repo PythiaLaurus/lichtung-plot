@@ -271,6 +271,22 @@ impl PyTableField {
     }
 
     #[getter]
+    fn measurement_unit(&self) -> Option<super::units::PyUnit> {
+        self.native
+            .measurement_unit()
+            .cloned()
+            .map(super::units::PyUnit)
+    }
+
+    #[getter]
+    fn cf_reference(&self) -> Option<data::PyCfTimeReference> {
+        self.native
+            .cf_reference()
+            .cloned()
+            .map(data::PyCfTimeReference)
+    }
+
+    #[getter]
     fn source(&self) -> PyDataSourceInfo {
         PyDataSourceInfo {
             native: self.native.source().clone(),
