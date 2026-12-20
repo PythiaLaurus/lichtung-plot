@@ -354,6 +354,98 @@ then published atomically. If preflight or conversion fails, an existing
 destination is left untouched and staging files are removed. Chained calls are
 not one transaction over all files; each publication is independent.
 
+### Check the printed size before submission
+
+`Theme.nature()`, `Theme.science()` and `Theme.chi()` set the visual style
+(palette, typography, frames and marks); `Theme.publication()` is the neutral
+starting point. `.for_reading("paper")` then sets absolute text, stroke, marker,
+tick and spacing sizes for reading at print size (`"screen"`, `"presentation"`
+and `"poster"` increase them for other viewing distances) while keeping the
+theme's colors, fonts, shapes and line patterns. It does not set page size, and
+it is best applied before local size overrides. Set the physical page separately
+with `.size(width, height, unit="mm")`; in Rust use
+`size_with_unit(width, height, SizeUnit::Millimeter)?`.
+
+`PublicationSpec` describes only the final publication target, independent of
+the theme. `PublicationSpec.nature(1)` and `nature(2)` select 89 mm and 183 mm
+widths (with a 170 mm maximum height for the Nature checks);
+`PublicationSpec.science(1/2/3)` selects 57, 121 or 184 mm;
+`PublicationSpec.chi(1/2)` selects the CHI `sigconf` widths 3.42 in (86.868 mm)
+and 7 in (177.8 mm), without mandatory figure font thresholds. For another
+publisher's column, pass the actual width to `PublicationSpec.custom(105.0)`.
+Use `spec.width_mm` when sizing the plot at final size. Nature and Science
+apply their venue heuristics for text, panel tags, strokes, markers and rasters
+as applicable; CHI and custom widths report measurements, font advisories and
+inspection limitations without imposing venue-specific size thresholds. The
+preset dimensions and rules are review aids, not a substitute for the venue's
+current author instructions.
+
+`Output.publication_report(spec)` checks one frozen output at the target width
+without re-laying it out or running callbacks. It reports source and final size,
+proportional `scale`, smallest and largest measured text, stroke, marker and
+raster values, font embedding counts and structured findings (`warning`,
+`advisory`, `limitation`). If the page width differs from the target, the report
+scales the frozen page proportionally; it does not reformat the content. Laying
+out directly at the intended width avoids shrinking text and marks: with
+`Theme.nature().for_reading("paper")`, a direct 89 mm figure and a direct 183 mm
+figure both measure 6.38 pt at their own widths, while inspecting the 183 mm page
+at the 89 mm Nature one-column target gives `scale=0.486` and 3.10 pt, below
+Nature's 5-7 pt ordinary-text range. Re-layout the figure at 89 mm instead of
+printing the wider page scaled down.
+
+Keep text selectable or editable by choosing the matching publication form:
+`svg(..., preserve_text=True)` keeps editable SVG text (the viewer needs the
+fonts), and `pdf(..., text="embedded")` embeds searchable, copyable text. The
+outlined default preserves appearance without editable text. The report counts
+visible native font faces and their editable/installable embedding and
+subsetting flags, and emits advisories when embedding or subsetting is
+unavailable; embedding permission flags do not settle font licences.
+
+Reports are evidence for human review. `None` measurements and zero counts mean
+the frozen page provides no reliable measurement, not that a check passed; empty
+`findings` does not certify publisher, typographic or font-licence compliance.
+The audit only classifies native frozen marks: mathematics, unknown text roles,
+non-uniform or sheared transforms, clipped marks, paths or pattern tiles that
+cannot be classified, external SVGs and undetermined rasters are reported as
+limitations rather than hard verdicts. Check the exported file in the intended reader and the
+venue's current requirements as well.
+
+Compare a direct 89 mm layout, a direct 183 mm layout and the 183 mm output
+measured at 89 mm:
+
+```python
+from lichtung_plot import Theme, scatter
+from lichtung_plot.output import PublicationSpec
+
+single = PublicationSpec.nature(1)
+double = PublicationSpec.nature(2)
+points = (
+    scatter(x=[0.3, 0.6, 1.0, 1.3, 1.6, 2.0, 2.3, 2.5],
+            y=[0.17, 0.25, 0.44, 0.49, 0.66, 0.74, 0.9, 0.95])
+    .hide_point_outline()
+    .x_label("Concentration (mg/L)")
+    .y_label("Absorbance")
+    .theme(Theme.nature().for_reading("paper"))
+)
+narrow = points.size(single.width_mm, 57, unit="mm").render()
+wide = points.size(double.width_mm, 88, unit="mm").render()
+for label, out, spec in [
+    ("89 mm", narrow, single),
+    ("183 mm", wide, double),
+    ("183 -> 89 mm", wide, single),
+]:
+    report = out.publication_report(spec)
+    print(label, f"scale={report.scale:.3f}",
+          f"min_text={report.min_text_pt:.2f} pt",
+          f"warnings={[f.check for f in report.findings if f.severity == 'warning']}")
+```
+
+In Rust, the equivalent calls are `theme.for_reading(ReadingContext::Paper)?`,
+`size_with_unit(spec.width_mm(), height, SizeUnit::Millimeter)?` and
+`output.publication_report(spec)?`. The complete examples are
+`crates/lichtung-plot/examples/reading_sizes.rs` and
+`bindings/python/examples/reading_sizes.py`.
+
 ### Fonts and failure
 
 Each text role that is actually used has its own font stack. The default order

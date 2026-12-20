@@ -305,6 +305,87 @@ SVG 导出在文件名末尾补上 `.svg`，PNG 补上 `.png`，除非最终文�
 文件保持不变，暂存文件会被清理。链式调用不是所有文件共用的事务，每次发布彼此
 独立。
 
+### 投稿前检查实际印刷尺寸
+
+`Theme.nature()`、`Theme.science()` 和 `Theme.chi()` 决定配色、字体、边框和图形
+等外观，`Theme.publication()` 是中性起点；`.for_reading("paper")` 再为按最终印刷尺寸
+阅读设置绝对字号、线宽、点径、刻度长度和随字号变化的间距（`"screen"`、
+`"presentation"`、`"poster"` 依次适应其他阅读距离），同时保留原主题的配色、
+字体、点形和线型。它不决定画幅，最好在局部尺寸微调之前调用。物理画幅另用
+`.size(width, height, unit="mm")` 设置，Rust 中为
+`size_with_unit(width, height, SizeUnit::Millimeter)?`。
+
+`PublicationSpec` 只描述最终出版目标，与主题无关。`PublicationSpec.nature(1)`
+和 `nature(2)` 选择 89 mm 与 183 mm 栏宽（其中 Nature 预设还给出 170 mm
+的最大高度）；
+`PublicationSpec.science(1/2/3)` 对应 57、121、184 mm；
+`PublicationSpec.chi(1/2)` 使用 CHI `sigconf` 的单栏 3.42 in（86.868 mm）和
+双栏 7 in（177.8 mm），不对图内文字设强制字号阈值。其他出版社的栏宽可用
+`PublicationSpec.custom(105.0)` 按毫米指定。按最终尺寸排版时，把
+`spec.width_mm` 传给 `size(..., unit="mm")`。Nature 和 Science 会按各自惯例
+检查文字、面板标签、线宽、点径或栅格分辨率；CHI 和自定义宽度只报告测量值、
+字体提示和检查局限，不施加特定刊物的尺寸阈值。这些预设与规则只辅助复核，不能
+代替刊物当前的作者须知。
+
+`Output.publication_report(spec)` 按目标宽度检查一个冻结的 `Output`，不会
+重新排版、重新计算图形或运行回调。报告给出原始和最终尺寸、按比例换算的
+`scale`、文字／线宽／点径／栅格分辨率的实测极值、字体嵌入情况和结构化发现
+（`warning`、`advisory`、`limitation`）。如果图形原宽与目标宽度不同，报告会把
+冻结页面整体缩放，而不会重新安排内容。直接按目标宽度排版可以避免文字和图形一起
+被压小：用 `Theme.nature().for_reading("paper")` 直接排成 89 mm 和 183 mm 的
+两张图，各自在原宽下最小文字都为 6.38 pt；把 183 mm 的图按 Nature 单栏 89 mm
+检查时，`scale=0.486`，文字只剩 3.10 pt，低于 Nature 对普通文字 5–7 pt 的
+范围。需要单栏图时，应按 89 mm 重新排版，而不是把宽图缩小付印。
+
+要保留可选择或可编辑的文字，就选对应的发布形式：`svg(..., preserve_text=True)`
+保留可编辑的 SVG 文字（查看方需要安装字体），`pdf(..., text="embedded")` 嵌入
+可搜索、可复制的文字；默认的轮廓形式只保留外观，文字不可编辑。报告会统计实际
+使用的本机字体面数，以及可编辑／可安装嵌入和子集化的字体标志；不能嵌入或
+子集化时会给出提示。字体标志只说明技术条件，不能代替对字体许可的核实。
+
+检查报告是人工复核的依据。测量值为 `None` 或计数为 0 表示冻结页面上没有
+可靠证据，并不代表检查通过；`findings` 为空也不证明符合出版社、排版或字体许可
+要求。检查只对原生冻结图形做分类：数学文字、语义角色不明的文字、非均匀缩放或
+剪切变换、被裁剪的图形、无法按普通图形分类的路径或图案、外部 SVG，以及分辨率
+未知的栅格图，都会记为局限而非硬性结论。导出后还应在目标阅读器和刊物当前要求下
+核对成品。
+
+下面比较直接排成 89 mm、直接排成 183 mm，以及把 183 mm 的图按 89 mm 检查
+三种情况：
+
+```python
+from lichtung_plot import Theme, scatter
+from lichtung_plot.output import PublicationSpec
+
+single = PublicationSpec.nature(1)
+double = PublicationSpec.nature(2)
+points = (
+    scatter(x=[0.3, 0.6, 1.0, 1.3, 1.6, 2.0, 2.3, 2.5],
+            y=[0.17, 0.25, 0.44, 0.49, 0.66, 0.74, 0.9, 0.95])
+    .hide_point_outline()
+    .x_label("Concentration (mg/L)")
+    .y_label("Absorbance")
+    .theme(Theme.nature().for_reading("paper"))
+)
+narrow = points.size(single.width_mm, 57, unit="mm").render()
+wide = points.size(double.width_mm, 88, unit="mm").render()
+for label, out, spec in [
+    ("89 mm", narrow, single),
+    ("183 mm", wide, double),
+    ("183 -> 89 mm", wide, single),
+]:
+    report = out.publication_report(spec)
+    print(label, f"scale={report.scale:.3f}",
+          f"min_text={report.min_text_pt:.2f} pt",
+          f"warnings={[f.check for f in report.findings if f.severity == 'warning']}")
+```
+
+Rust 中的对应调用是 `theme.for_reading(ReadingContext::Paper)?`、
+`size_with_unit(spec.width_mm(), height, SizeUnit::Millimeter)?` 和
+`output.publication_report(spec)?`。完整示例见
+`crates/lichtung-plot/examples/reading_sizes.rs` 与
+`bindings/python/examples/reading_sizes.py`。
+
 ### 字体与失败
 
 每个实际用到的文字角色都有自己的字体栈，默认顺序为 Noto Sans、Noto Sans CJK SC、
