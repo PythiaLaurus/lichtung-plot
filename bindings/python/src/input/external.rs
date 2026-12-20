@@ -1,4 +1,4 @@
-//! Original named fields for external table producers.
+//! Typed vectors and original named fields from external producers.
 use super::{
     array::{self, Scratch},
     arrow,
@@ -17,6 +17,16 @@ pub(super) fn version(module: &Bound<'_, PyModule>, supported: &[&str]) -> PyRes
         )));
     }
     Ok(())
+}
+
+pub(super) fn vector(value: &Bound<'_, PyAny>) -> PyResult<Option<Scratch>> {
+    if super::quantity::is_vector(value)? {
+        super::quantity::vector(value).map(Some)
+    } else if arrow::is_vector(value)? {
+        arrow::vector(value).map(Some)
+    } else {
+        Ok(None)
+    }
 }
 
 pub(super) fn is_table(value: &Bound<'_, PyAny>) -> PyResult<bool> {

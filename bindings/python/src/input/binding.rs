@@ -539,14 +539,7 @@ impl Direct {
             let (data, rank) = Scratch::native(value, role)?;
             let names = local_names(data.shape().1, rank, name);
             (Data::Nd(data), rank, names)
-        } else if super::quantity::is_vector(value)? {
-            let data = super::quantity::vector(value)?;
-            if role == Role::Numeric {
-                data.ensure_precision()?;
-            }
-            (Data::Nd(data), 1, vec![name.to_owned()])
-        } else if arrow::is_vector(value)? {
-            let values = arrow::vector(value)?;
+        } else if let Some(values) = external::vector(value)? {
             if role == Role::Numeric {
                 values.ensure_precision()?;
             }
