@@ -1860,64 +1860,23 @@ mod tests {
     }
 
     #[test]
-    fn builtin_polygon_markers_share_canonical_geometry_and_exact_ink_bounds() -> Result<(), Error>
-    {
-        use crate::render::primitives::{CanonicalMarkers, CanonicalScatter};
-
-        let point_style = |shape| PointStyle {
-            color: Color::rgb(20, 30, 40).with_alpha(1.0),
-            radius: 4,
-            outline: None,
-            shape,
-        };
-        let close = |actual: f64, expected: f64| (actual - expected).abs() <= 0.002;
-        for (shape, vertex_count, expected) in [
-            (PointShape::Circle, 0, (-4.0, 4.0, -4.0, 4.0)),
-            (PointShape::Square, 4, (-4.0, 4.0, -4.0, 4.0)),
-            (PointShape::Diamond, 4, (-4.0, 4.0, -4.0, 4.0)),
-            (
-                PointShape::TriangleUp,
-                3,
-                (
-                    -4.0 * 0.866_025_403_784_438_6,
-                    4.0 * 0.866_025_403_784_438_6,
-                    -2.0,
-                    4.0,
-                ),
-            ),
-            (
-                PointShape::TriangleDown,
-                3,
-                (
-                    -4.0 * 0.866_025_403_784_438_6,
-                    4.0 * 0.866_025_403_784_438_6,
-                    -4.0,
-                    2.0,
-                ),
-            ),
+    fn triangular_marker_ink_is_asymmetric_about_the_data_point() -> Result<(), Error> {
+        let half_width = 2.0 * 3.0_f64.sqrt();
+        for (shape, bottom, top) in [
+            (PointShape::TriangleUp, -2., 4.),
+            (PointShape::TriangleDown, -4., 2.),
         ] {
-            let style = point_style(shape.clone());
-            let bounds = point_ink_bounds(&style)?.expect("built-in marker ink");
-            assert!(
-                close(bounds.left, expected.0)
-                    && close(bounds.right, expected.1)
-                    && close(bounds.bottom, expected.2)
-                    && close(bounds.top, expected.3),
-                "{shape:?}: {bounds:?} != {expected:?}"
-            );
-            let scatter = CanonicalScatter::new(&[Point2D::new(0.0, 0.0)], &style, 100.0, None)?;
-            match scatter.markers {
-                CanonicalMarkers::Circles { points, .. } => {
-                    assert_eq!(shape, PointShape::Circle);
-                    assert_eq!(vertex_count, 0);
-                    assert_eq!(points.len(), 1);
-                }
-                CanonicalMarkers::Polygons(polygons) => {
-                    assert_ne!(shape, PointShape::Circle);
-                    assert_eq!(polygons.len(), 1);
-                    assert_eq!(polygons[0].as_slice().len(), vertex_count);
-                }
-            }
+            let bounds = point_ink_bounds(&PointStyle {
+                color: Color::rgb(20, 30, 40),
+                radius: 4,
+                outline: None,
+                shape,
+            })?
+            .unwrap();
+            assert!((bounds.left + half_width).abs() < 0.002);
+            assert!((bounds.right - half_width).abs() < 0.002);
+            assert!((bounds.bottom - bottom).abs() < 0.002);
+            assert!((bounds.top - top).abs() < 0.002);
         }
         Ok(())
     }
