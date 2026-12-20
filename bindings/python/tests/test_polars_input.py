@@ -4,6 +4,7 @@ import gc
 import math
 from pathlib import Path
 import weakref
+from xml.etree import ElementTree
 
 import polars as pl
 import pytest
@@ -46,6 +47,22 @@ def test_chunked_slice_snapshot_survives_series_release_and_keeps_aligned_domain
     svg = plot.encode("svg", preserve_text=True)
     assert svg == native.encode("svg", preserve_text=True)
     assert b">Exposure</text>" in svg and b">Response</text>" in svg
+
+    for categories, expected in [
+        (pl.Series(["A", "B"]), "K"),
+        (pl.Series("Cohort", ["A", "B"]), "Cohort"),
+    ]:
+        chart = scatter(x=[0.0, 1.0], y=[1.0, 2.0]).point_color(
+            categories=categories, name="K"
+        )
+        props = chart.element_properties(chart.element_ref()).point_color
+        assert props.category_values.name == expected
+        assert expected in [
+            "".join(node.itertext())
+            for node in ElementTree.fromstring(
+                chart.encode("svg", preserve_text=True)
+            ).iter("{http://www.w3.org/2000/svg}text")
+        ]
 
 
 def test_uint64_ids_are_not_rounded_and_uint128_overflow_is_atomic(tmp_path: Path):

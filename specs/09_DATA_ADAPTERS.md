@@ -229,7 +229,10 @@ categories, never replaces those keys with projected field names. Captured
 native values can enter the existing adapter alignment checks without reading
 or repeating the foreign source again. Independent alpha selector tables have
 their own capture, while row/cell expansion and generated-key resolution use
-the original adapter's alignment and identity rules.
+the original adapter's alignment and identity rules. For direct channel inputs,
+`point_color(categories=..., name="K")` and direct numeric color vectors use
+the supplied name only for unnamed sequences or arrays; named `CategoryValues`,
+`NumericValues`, Series and selected table fields retain their original names.
 The selector's target key remains separate from its actual supplying field name
 and capture. Captured numeric and categorical alpha sources retain their real
 field names, including empty or untrimmed names; explicit authoring of an

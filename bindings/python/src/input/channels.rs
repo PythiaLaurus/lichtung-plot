@@ -41,6 +41,32 @@ pub(super) fn one_category<K: kind::Marker>(
         core::CategoryValues,
     ) -> Result<pl::PlotAdapter<'static, K>, pl::AdapterError>,
 ) -> PyResult<Prepared<K>> {
+    one_category_named(
+        config, roots, value, role, role, scope, native, ndarray, polars,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "retains the consumed role and the separate fallback name for unnamed direct inputs"
+)]
+fn one_category_named<K: kind::Marker>(
+    config: &Config<K>,
+    roots: &InputRoots,
+    value: &Bound<'_, PyAny>,
+    role: &'static str,
+    fallback_name: &str,
+    scope: CategoryScope,
+    native: impl FnOnce(Plot<K>, core::CategoryValues) -> PyResult<Plot<K>>,
+    ndarray: impl FnOnce(
+        nd::PlotAdapter<'static, K>,
+        core::CategoryValues,
+    ) -> Result<nd::PlotAdapter<'static, K>, nd::AdapterError>,
+    polars: impl FnOnce(
+        pl::PlotAdapter<'static, K>,
+        core::CategoryValues,
+    ) -> Result<pl::PlotAdapter<'static, K>, pl::AdapterError>,
+) -> PyResult<Prepared<K>> {
     let mut roots = roots.stage(value.py())?;
     let copies = if matches!(scope, CategoryScope::Cells) {
         1
@@ -48,7 +74,13 @@ pub(super) fn one_category<K: kind::Marker>(
         config.row_copies()
     };
     let mut aliases = Vec::new();
-    let scalar = Scalar::fresh(&mut roots, value, Role::Category, role, &mut aliases)?;
+    let scalar = Scalar::fresh(
+        &mut roots,
+        value,
+        Role::Category,
+        fallback_name,
+        &mut aliases,
+    )?;
     let values = scalar.adopt_rows(
         scalar.category_on_route(role, copies, matches!(&config.origin, Origin::Polars(_)))?,
         matches!(scope, CategoryScope::Rows) && config.has_cell_domain(),
@@ -915,13 +947,15 @@ pub(crate) fn point_color_categorical(
     config: &Config<kind::Scatter>,
     roots: &InputRoots,
     values: &Bound<'_, PyAny>,
+    name: &str,
 ) -> PyResult<Prepared<kind::Scatter>> {
     reject_dataframe(values, "point color")?;
-    one_category(
+    one_category_named(
         config,
         roots,
         values,
         "point color",
+        name,
         CategoryScope::Rows,
         |plot, vals| Ok(plot.point_color(core::scales::ColorChannel::categorical(vals))),
         nd::PlotAdapter::point_color_categorical,

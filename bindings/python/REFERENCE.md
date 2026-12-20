@@ -87,6 +87,10 @@ tuples need no data provider.
 Use explicit axis titles for pandas variables. `Labels(aliases=...)` expects
 an ordered sequence of pairs addressing raw identities, independent of pandas
 lookup labels. `labels.copy_with(aliases=None)` clears the aliases.
+`point_color(categories=..., name=...)` uses `name` (default `"Color"`) for
+unnamed lists, tuples or NumPy arrays, while named `CategoryValues`, Series and
+selected table columns keep their own names. The same naming rule applies to
+direct numeric color vectors.
 
 ### Supply computed geometry
 

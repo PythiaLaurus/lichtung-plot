@@ -6,11 +6,13 @@ from __future__ import annotations
 
 from xml.etree import ElementTree
 
+import numpy as np
 import pandas as pd
 import pytest
 
 import lichtung_plot as lp
 from lichtung_plot import DataError, NumericFormat
+from lichtung_plot.data import CategoryValues
 from lichtung_plot.layout import PanelPath
 from lichtung_plot.scales import ComponentColorScale, ScaleChannel, ScaleRef
 from lichtung_plot.text import TextTarget
@@ -115,3 +117,55 @@ def test_22a_bivariate_lut_circle_combine_alpha_and_2d_guide() -> None:
         TextTarget.scale_title(ref.component(0))
     )
     assert not blank_metrics.is_hidden and blank_metrics.line_count == 1
+
+    # Python point_color naming: unnamed array inputs use name=, while named
+    # CategoryValues, Series and selected table columns retain their own names.
+    frame = pd.DataFrame({
+        "east": [0.0, 1.0], "north": [2.0, 3.0], "site": ["A", "B"],
+    })
+    cases = [
+        (lp.scatter(x=[0.0, 1.0], y=[2.0, 3.0]), ["A", "B"], "K", "K"),
+        (lp.scatter(x=[0.0, 1.0], y=[2.0, 3.0]), np.array(["A", "B"]), "K", "K"),
+        (
+            lp.scatter(x=[0.0, 1.0], y=[2.0, 3.0]),
+            pd.Series(["A", "B"]),
+            "K",
+            "K",
+        ),
+        (
+            lp.scatter(x=[0.0, 1.0], y=[2.0, 3.0]),
+            pd.Series(["A", "B"], name="Cohort"),
+            "Cohort",
+            "Cohort",
+        ),
+        (
+            lp.scatter(x=[0.0, 1.0], y=[2.0, 3.0]),
+            CategoryValues("Material", ["A", "B"]),
+            "Material",
+            "Material",
+        ),
+        (lp.scatter(frame, x="east", y="north"), "site", "site", "Site"),
+    ]
+    for chart, categories, expected, title in cases:
+        chart.point_color(categories=categories, name="K")
+        props = chart.element_properties(chart.element_ref()).point_color
+        assert props.kind == "categorical"
+        assert props.category_values.name == expected
+        texts = [
+            "".join(node.itertext())
+            for node in ElementTree.fromstring(
+                chart.encode("svg", preserve_text=True)
+            ).iter("{http://www.w3.org/2000/svg}text")
+        ]
+        assert title in texts, (title, texts)
+
+    rebuilt = lp.scatter(x=[0.0, 1.0], y=[2.0, 3.0]).point_color(
+        categories=["A", "B"], name="K"
+    ).get_recipe().build({"x": [0.0, 1.0], "y": [2.0, 3.0], "point_color": ["A", "B"]})
+    rebuilt_texts = [
+        "".join(node.itertext())
+        for node in ElementTree.fromstring(
+            rebuilt.encode("svg", preserve_text=True)
+        ).iter("{http://www.w3.org/2000/svg}text")
+    ]
+    assert "K" in rebuilt_texts

@@ -569,7 +569,12 @@ impl Direct {
             return Ok(frame);
         } else if super::instance(value, "polars", "Series")? {
             let column = super::polars::import_series(value, role_name(role))?;
-            let names = vec![column.name().to_string()];
+            let label = column.name().to_string();
+            let names = vec![if label.is_empty() {
+                name.to_owned()
+            } else {
+                label
+            }];
             (Data::Polars(vec![column]), 1, names)
         } else if super::instance(value, "polars", "DataFrame")? {
             if role == Role::Category {

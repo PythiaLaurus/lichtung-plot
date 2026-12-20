@@ -5052,7 +5052,7 @@ owner_api! {
                 Ok((PreparedPlot::new(prepared, NativePlot::Scatter), Vec::new()))
             } else {
                 let cats = categories.expect("categories present");
-                let prepared = input::point_color_categorical(config, roots, cats)?;
+                let prepared = input::point_color_categorical(config, roots, cats, name)?;
                 Ok((PreparedPlot::new(prepared, NativePlot::Scatter), Vec::new()))
             }
         })
