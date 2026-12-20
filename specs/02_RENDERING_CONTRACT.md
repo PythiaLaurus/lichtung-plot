@@ -1643,13 +1643,37 @@ embedded whole when subsetting is forbidden.
 Use the actual UTF-8 shaping buffer, byte span, monotone clusters and
 resolved level of each selected run. Within one line and compatible
 paint scope, publish runs in logical order at their frozen positions.
-Readers apply bidi to visually ordered RTL letters, including those in
-a ligature. Keep signs, numbers, units and scripts in source order. Use
-`ReversedChars` for visual RTL segments and `ActualText` for a continuous
-mixed-direction sequence or a multi-glyph cluster. Keep a simple RTL
-label and its signed value in separate selectable spans. A horizontal
-word can use `TJ` adjustments derived from the frozen origins and the
-font widths. A substitution need not have a one-to-one character map.
+Keep the source scalars of each cluster in logical order in `ToUnicode`
+and `ActualText`, including ligatures, combining marks and explicit
+directional isolates. Never reverse replacement text to compensate for
+a reader's bidi pass. Publication does not insert directional controls
+or change the visible order of signs, numbers or units.
+
+`ReversedChars` reverses character codes within each show string, not
+the order of strings (ISO 32000-1 §14.8.2.3.3). A simple RTL word may
+use one reversed string when each code represents one scalar and
+nominal advances reproduce the frozen origins exactly. Keep word
+boundaries outside the word. In a mixed `TJ` array under this tag,
+other strings must be single codes for single scalars. Each adjustment
+uses the font width and the difference between frozen origins. Use
+logical cluster order with explicit positioning when the word needs
+other adjustments, multiple encodings or a complex cluster.
+
+Use `ActualText` once for a multi-glyph cluster. An LTR cluster's
+replacement may include its following source space to preserve the word
+boundary after combining marks. A displaced sign or trailing degree
+sign painted with its digits may use a single replacement for that
+value in source order. Do not replace the surrounding phrase or nest
+replacement spans. Compatible multi-word LTR text and an RTL label
+can share a positioned array to preserve individual selection bounds.
+A separated LTR prefix before a final RTL embedding can use a Form
+XObject with a local baseline origin. Its invocation inherits the
+paint and clip and stays in reading order. Consumers must honor
+replacement spans and the per-string direction when extracting text.
+Readers that infer bidi order or line breaks from geometry can return
+different text.
+
+A substitution need not have a one-to-one character map.
 A cluster without independently mapped components owns its text once.
 A complete OpenType MATH assembly retains every visible part and maps
 once to its original scalar, including when the selected display glyph

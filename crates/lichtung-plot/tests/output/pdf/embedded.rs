@@ -123,23 +123,22 @@ fn rtl_clusters_preserve_ligatures_marks_and_mixed_numeric_runs() -> Result<()> 
         pages.write_to(&mut bytes, embedded())?;
         assert_eq!(pages.encode(embedded())?.as_ref(), bytes);
         let body = String::from_utf8_lossy(&bytes);
-        assert!(body.contains("/ReversedChars"));
-        if text.contains("سلام") && text.contains('−') {
-            // The reader applies the reversal to Arabic letters only. The
-            // sign, digits and exponent remain in source order.
-            let phrase = if text.starts_with("V =") {
-                "مالس +23"
-            } else {
-                "مالس −12.5 m/s² +23 μm"
-            };
-            let hex = phrase.encode_utf16().fold(String::new(), |mut buf, c| {
-                use std::fmt::Write as _;
-                write!(buf, "{c:04X}").unwrap();
-                buf
-            });
-            assert!(body
-                .to_ascii_uppercase()
-                .contains(&format!("/ACTUALTEXT <FEFF{hex}>")));
+        let upper = body.to_ascii_uppercase();
+        if text.contains("سلام") {
+            assert!(upper.contains("> <06440627>"));
+            assert!(!upper.contains("> <06270644>"));
+        }
+        if text == "سَلَام" {
+            for cluster in ["0633064E", "0644064E0627"] {
+                assert!(upper.contains(&format!("/ACTUALTEXT <FEFF{cluster}>")));
+            }
+        } else {
+            for line in upper.lines().filter(|s| s.contains("/ACTUALTEXT ")) {
+                assert!(
+                    line.contains("(+23)") || line.contains("<FEFF221200310032002E0035>"),
+                    "{line}"
+                );
+            }
         }
         assert!(!body.contains("3 Tr"));
         assert!(!body.contains("> <>"));
@@ -296,12 +295,166 @@ fn rtl_label_keeps_the_sign_and_digits_in_one_selectable_value() -> Result<()> {
     for tagged in [false, true] {
         let pdf = out.encode(embedded().tagged(tagged))?;
         let body = String::from_utf8_lossy(&pdf);
-        assert_eq!(body.matches("/ActualText ").count(), 2);
+        assert_eq!(body.matches("/ActualText ").count(), 1);
+        assert!(!body.contains("/ReversedChars BMC"));
         assert!(body
             .to_ascii_uppercase()
             .contains("/ACTUALTEXT <FEFF221200310032002E0035>"));
-        assert_eq!(body.matches("] TJ\n").count(), 2);
+        assert!(body.contains("] TJ\n"));
         assert!(!body.contains("3 Tr"));
+    }
+    Ok(())
+}
+
+#[test]
+fn terminal_rtl_embedding_keeps_the_ltr_prefix_and_word_boundaries() -> Result<()> {
+    if !has_dejavu()? {
+        return Ok(());
+    }
+    for input in ["ABC שלום 123", "x سلام 123", "V = 123 سلام"] {
+        let page = label(input, false)?;
+        for tagged in [false, true] {
+            let pdf = page.encode(embedded().tagged(tagged))?;
+            let body = String::from_utf8_lossy(&pdf);
+            assert_eq!(body.matches("/Subtype /Form").count(), 1, "{input}");
+            assert_eq!(body.matches(" Do\n").count(), 1);
+            assert_eq!(
+                body.matches("/ReversedChars BMC").count(),
+                usize::from(input.contains("שלום"))
+            );
+            if input.contains("שלום") {
+                let (_, tail) = body.split_once("/ReversedChars BMC").unwrap();
+                let (word, _) = tail.split_once("EMC").unwrap();
+                assert_eq!(word.matches(" Tj\n").count(), 1);
+                assert!(!word.contains(" TJ\n"));
+            }
+            assert!(!body.contains("/ActualText ") && !body.contains("3 Tr"));
+            assert_eq!(body.matches("/FontFile2 ").count(), 1);
+        }
+    }
+    for input in ["ضغط الصوت 20 µPa", "درجة الحرارة −12.5 °C"] {
+        let pdf = label(input, false)?.encode(embedded())?;
+        let body = String::from_utf8_lossy(&pdf);
+        assert_eq!(body.matches("/ReversedChars BMC").count(), 2, "{input}");
+        assert_eq!(
+            body.matches("/ActualText ").count(),
+            usize::from(input.contains('−'))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn arabic_reference_levels_preserve_micro_sign_and_reference_digits() -> Result<()> {
+    if !has_dejavu()? {
+        return Ok(());
+    }
+    let theme = Theme::publication()
+        .customize()
+        .font_stack(FontStack::new([FontFamily::named("DejaVu Sans")?])?)?
+        .build()?;
+    for reference in ["dB re 20 µPa", "dB re 1 µPa"] {
+        for input in [
+            format!("سلام {reference}"),
+            format!("{reference} سلام"),
+            format!("ضغط الصوت {reference}"),
+            format!("ضغط الصوت −12.5 {reference}"),
+        ] {
+            let out = Plot::drawing()
+                .size(640, 320)
+                .theme(theme.clone())
+                .add(Element::text(input.as_str()).at((320., 160.), Transform2D::figure_px())?)?
+                .render()?;
+            let bytes = out.encode(embedded())?;
+            let body = String::from_utf8_lossy(&bytes).to_ascii_uppercase();
+            for c in reference.chars() {
+                assert!(body.contains(&format!("> <{:04X}>", u32::from(c))), "{c}");
+            }
+            assert!(!body.contains("> <03BC>") && !body.contains("3 TR"));
+            assert!(!body.contains("/ACTUALTEXT "), "{input}");
+            if input.starts_with('ض') {
+                assert!(body.contains("] TJ") && body.contains("/REVERSEDCHARS BMC"));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn combining_clusters_retain_the_following_source_space_once() -> Result<()> {
+    if !has_dejavu()? {
+        return Ok(());
+    }
+    let bytes = label("x\u{301} q\u{323}\u{301} fi", false)?.encode(embedded())?;
+    let body = String::from_utf8_lossy(&bytes).to_ascii_uppercase();
+    for value in ["007803010020", "0071032303010020"] {
+        assert_eq!(
+            body.matches(&format!("/ACTUALTEXT <FEFF{value}>")).count(),
+            1
+        );
+    }
+    assert!(body.contains("> <0020>"));
+    Ok(())
+}
+
+#[test]
+fn degree_signs_follow_the_frozen_bidi_layout_and_keep_logical_spelling() -> Result<()> {
+    if !has_dejavu()? {
+        return Ok(());
+    }
+    let theme = Theme::publication()
+        .customize()
+        .font_stack(FontStack::new([FontFamily::named("DejaVu Sans")?])?)?
+        .build()?;
+    for (text, physical) in [
+        ("الزاوية −45°", "°45−"),
+        ("الزاوية \u{2066}−45°\u{2069}", "−45°"),
+        ("درجة الحرارة −12.5 °C", "C°12.5−"),
+        ("درجة الحرارة \u{2066}−12.5 °C\u{2069}", "−12.5°C"),
+    ] {
+        let out = Plot::drawing()
+            .size(640, 320)
+            .theme(theme.clone())
+            .add(Element::text(text).at((320., 160.), Transform2D::figure_px())?)?
+            .render()?;
+        let mut origins = Vec::new();
+        for item in out.publication_page()?.items() {
+            if let PublicationItem::GlyphRun {
+                font,
+                glyphs,
+                source,
+                ..
+            } = item
+            {
+                let face =
+                    ttf_parser::Face::parse(font.embedding_bytes().unwrap(), font.face_index())
+                        .unwrap();
+                for g in glyphs {
+                    let c = source[g.cluster as usize..].chars().next().unwrap();
+                    if physical.contains(c) {
+                        assert_eq!(face.glyph_index(c), Some(ttf_parser::GlyphId(g.glyph_id)));
+                        origins.push((g.position().0, c));
+                    }
+                }
+            }
+        }
+        origins.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert_eq!(origins.iter().map(|p| p.1).collect::<String>(), physical);
+        let pdf = out.encode(embedded())?;
+        let body = String::from_utf8_lossy(&pdf).to_ascii_uppercase();
+        assert!(body.contains("> <00B0>"));
+        if text.contains('\u{2066}') {
+            assert!(body.contains("> <2066>") && body.contains("> <2069>"));
+            assert!(!body.contains("/ACTUALTEXT "));
+        } else {
+            assert_eq!(body.matches("/ACTUALTEXT ").count(), 1);
+            let value = if text.ends_with('°') {
+                "22120034003500B0"
+            } else {
+                "221200310032002E0035"
+            };
+            assert!(body.contains(&format!("/ACTUALTEXT <FEFF{value}>")));
+        }
     }
     Ok(())
 }

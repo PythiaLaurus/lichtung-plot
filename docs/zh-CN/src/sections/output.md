@@ -100,6 +100,60 @@ svg_zip = plates.encode("zip", image="svg", preserve_text=True)
 `archive` 用 `format=` 指定图片格式，`encode("zip", ...)` 用 `image=`，
 两者都默认导出 PNG。
 
+### 在阿拉伯语标签中让数值和单位保持整体
+
+在从右向左的文字中，负号或度号可能出现在数字的另一侧。按从左到右的顺序看，
+`°C` 甚至会显示为 `C°`。这是导出 PDF 之前的 Unicode 双向排版结果。
+要让整个测量值从左向右显示，用 LRI（U+2066）和 PDI（U+2069）一起包住
+符号、数值和单位。只包住 `°C` 会把负号留在外面。
+
+安装有 DejaVu Sans 的环境可以运行以下 Rust 示例。程序打印每个实际使用的
+字体文件的 SHA-256 和字体索引。如果显示结果不同，可据此核对本机字体。
+
+```rust
+use lichtung_plot::{
+    coordinates::Transform2D,
+    output::{Format, PdfText},
+    text::{FontFamily, FontStack},
+    Element, Plot, Result, Theme,
+};
+
+fn main() -> Result<()> {
+    let theme = Theme::publication()
+        .customize()
+        .font_stack(FontStack::new([FontFamily::named("DejaVu Sans")?])?)?
+        .build()?;
+    for (file, label) in [
+        ("angle.pdf", "الزاوية \u{2066}−45°\u{2069}"),
+        ("temperature.pdf", "درجة الحرارة \u{2066}−12.5 °C\u{2069}"),
+    ] {
+        let out = Plot::drawing()
+            .size(640, 320)
+            .theme(theme.clone())
+            .add(Element::text(label).at((320., 160.), Transform2D::figure_px())?)?
+            .render()?;
+        for face in out.publication_page()?.fonts() {
+            println!("{file}: {:02x?} #{}", face.file_digest(), face.face_index());
+        }
+        out.save_with(file, Format::pdf().text(PdfText::Embedded))?;
+    }
+    Ok(())
+}
+```
+
+使用 DejaVu Sans 2.37 时，两个测量值从左到右分别显示为 `−45°` 和 `−12.5 °C`。
+隔离符属于源字符串。嵌入字体的 PDF 保留逻辑拼写，包括 `dB re 20 µPa` 和
+`dB re 1 µPa` 中的微符号（U+00B5）。阅读器仍可能丢弃隔离符、重排单词或
+连字中的字符，或另加换行。例如，PDFium 126 复制示例中的温度时，在阿拉伯语
+标签后给出 `C° −12.5`；MuPDF 1.28.2 可以搜到 `−12.5 °C`。请在目标阅读器
+中同时核对显示、复制和搜索结果。
+
+请按阅读顺序输入阿拉伯语。例如，即使 PDFium 126 把 `سلام` 复制成
+`سالم`，也应保留原文；MuPDF 1.28.2 能读出正确拼写。对于
+`ضغط الصوت −12.5 dB re 20 µPa`，两个阅读器都能搜到完整的参考声压
+`dB re 20 µPa`，但 MuPDF 会把负号和数字分到两行。如果需要搜索带符号的
+数值，请同时试搜完整数值和单位。
+
 ### 按接收方的用途选择格式
 
 网页用 `a.svgz("spring.svgz", compression_level=6)` 将 SVG 压缩成 gzip，
