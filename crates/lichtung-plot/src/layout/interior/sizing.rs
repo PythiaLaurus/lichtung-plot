@@ -568,11 +568,12 @@ pub(crate) fn horizontal_gutter_preference(
     ))
 }
 
-/// An unbreakable x tick can consume the entire preferred body width.
+/// Exact ticks and categorical slots can consume the entire preferred width.
+/// A vertical title that wraps across a short panel also widens the gutter.
 /// The low/mid/high y probe may omit a wider fractional label. Compose
 /// the hard body with the built-in locator's band at the preferred span,
 /// independently of the ordinary soft width. Never preview user callbacks.
-fn exact_tick_frame_width(
+fn intrinsic_tick_frame_width(
     registered: &crate::orchestrator::registration::PlotRegistration<'_>,
     theme: &crate::text::TextRequestContext<'_, '_>,
     preferred: (f64, f64),
@@ -583,15 +584,15 @@ fn exact_tick_frame_width(
     use crate::orchestrator::assignment::{seed_domain, AssignedAxisRef};
 
     let plot = registered.source;
-    if !matches!(
-        super::InteriorRoute::classify(plot.kind()),
-        super::InteriorRoute::StandardCoordinate(_)
-    ) {
-        return Ok(0.);
-    }
-    let (x, visible) = registered.effective_ticks(0);
-    if !visible || !x.has_exact() || theme.tick_text_appearance(AxisSide::Bottom).hidden() {
-        return Ok(0.);
+    match super::InteriorRoute::classify(plot.kind()) {
+        super::InteriorRoute::StandardCoordinate(_) => {
+            let (x, visible) = registered.effective_ticks(0);
+            if !visible || !x.has_exact() || theme.tick_text_appearance(AxisSide::Bottom).hidden() {
+                return Ok(0.);
+            }
+        }
+        super::InteriorRoute::OneCategoricalAxis(_) if registered.axes.categories(0).is_some() => {}
+        _ => return Ok(0.),
     }
     let (y, visible) = registered.effective_ticks(1);
     let axes = registered.axes.coordinate().expect("standard coordinates");
@@ -708,8 +709,13 @@ pub(crate) fn plot_size(
             set.preferred_axis_span(true, [initial_left, initial_right])
         });
         let preferred_frame = (preference.0 + initial_left + initial_right).max(axis_width);
-        let hard_frame =
-            exact_tick_frame_width(occurrence, theme, preference, content_hard.0, initial_right)?;
+        let hard_frame = intrinsic_tick_frame_width(
+            occurrence,
+            theme,
+            preference,
+            content_hard.0,
+            initial_right,
+        )?;
         let frame_min = preferred_frame.max(hard_frame);
         let has_rails = intrinsic
             .rail_set()

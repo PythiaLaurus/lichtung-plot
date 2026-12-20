@@ -570,12 +570,17 @@ impl BindingInput for crate::data::DateValues {
 
 impl BindingInput for &crate::data::TimeValues {
     fn binding_object(&self) -> Result<BindingObject<'_>> {
-        Ok(BindingObject::keys(time_keys(self)?, false))
+        BindingInput::binding_object(*self)
     }
 }
 
 impl BindingInput for crate::data::TimeValues {
     fn binding_object(&self) -> Result<BindingObject<'_>> {
+        if self.cf_reference().is_some() {
+            return Ok(BindingObject(Rc::new(Object::Column(Column::Instant(
+                self.clone(),
+            )))));
+        }
         Ok(BindingObject::keys(time_keys(self)?, false))
     }
 }
@@ -1480,19 +1485,12 @@ pub(super) fn key_name(key: &RawKey) -> String {
             "({})",
             values.iter().map(key_name).collect::<Vec<_>>().join(", ")
         ),
-        RawKey::Date(value) => format!(
-            "{:04}-{:02}-{:02}",
-            value.year(),
-            value.month(),
-            value.day()
-        ),
+        RawKey::Date(value) => value.to_string(),
         RawKey::Duration(value) => format!("{} ns", value.nanoseconds()),
         RawKey::Instant(value) => format!("{} ns", value.unix_ns()),
         RawKey::LocalTimestamp(value) => format!(
-            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:09}",
-            value.date().year(),
-            value.date().month(),
-            value.date().day(),
+            "{} {:02}:{:02}:{:02}.{:09}",
+            value.date(),
             value.hour(),
             value.minute(),
             value.second(),

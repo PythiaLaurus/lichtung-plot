@@ -8,7 +8,11 @@ use super::{
 use crate::{
     composition::Placement,
     layout::PlacePoint,
-    recipe::{boxes, capture::Capture, codec::array_items},
+    recipe::{
+        boxes,
+        capture::Capture,
+        codec::{array_items, TryEncode},
+    },
 };
 use serde_json::json;
 
@@ -137,8 +141,8 @@ pub(crate) fn capture(link: &Element, context: &mut Capture) -> Result<Value> {
     if let Some(name) = &link.name {
         fields.insert("name", name.encode());
     }
-    fields.insert("start", spec.start.encode());
-    fields.insert("end", spec.end.encode());
+    fields.insert("start", spec.start.try_encode(None)?);
+    fields.insert("end", spec.end.try_encode(None)?);
     fields.insert("shrink_start_px", spec.shrink_start_px.encode());
     fields.insert("shrink_end_px", spec.shrink_end_px.encode());
     if let Some(shape) = spec.curve {

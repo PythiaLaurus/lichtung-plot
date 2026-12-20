@@ -114,6 +114,26 @@ Right 挂载在物理 `(statistic, value)` 轴上。投影画法在修改 `sourc
 拥有或借用的同精确族子图，同时保留父适配器的图族、查找上下文与绑定元数据；核心
 `InsetOptions` 在适配器根导出，`coordinates::AxisWindow2D` 提供有类型源窗口。
 
+### 读取有类型的 SI 量
+
+为 `lichtung-plot-ndarray` 启用 `uom` 特性，并添加 `uom` 0.38.0。
+`binding::uom_values` 按存储单位读取其全部 117 种具名 SI 量，支持 `f32`、`f64`
+及其可空值。例如，`uom` 用字节保存信息量。要以位为单位显示，可以转换快照，
+也可以在图上指定目标单位。
+
+```rust
+use lichtung_plot_ndarray::{binding::uom_values, Result};
+use uom::si::{f32::Information, information::bit};
+
+fn main() -> Result<()> {
+    let sizes = [Information::new::<bit>(12.), Information::new::<bit>(24.)];
+    let bytes = uom_values("payload", &sizes)?;
+    assert_eq!(bytes.get(0), Some(Some(1.5)));
+    assert_eq!(bytes.converted("bit")?.get(0), Some(Some(12.)));
+    Ok(())
+}
+```
+
 运行 `cargo run --locked --offline -p lichtung-plot-ndarray --example strided_heatmap`。
 无需输出参数；可用一个目录重定向输出，目录不存在时由示例创建。轮廓／保留文字两份 SVG
 复用同一份冻结的原生输出对象。

@@ -79,7 +79,7 @@ impl<'source> PlotAdapter<'source, kind::Heatmap> {
         columns: impl ColumnsInput,
     ) -> BindingResult<Self> {
         let capture = Capture::new(source);
-        let (columns, origin) = capture.columns(columns)?;
+        let (columns, origin, units) = capture.columns(columns)?;
         let rows = columns[0].len();
         let cells = rows
             .checked_mul(columns.len())
@@ -134,7 +134,10 @@ impl<'source> PlotAdapter<'source, kind::Heatmap> {
         let plot = Plot::heatmap(
             x,
             y,
-            NumericValues::nullable("Value", fill).with_source(origin)?,
+            crate::unit_input::wide(
+                NumericValues::nullable("Value", fill).with_source(origin)?,
+                units,
+            )?,
         );
         let reference = capture.reference();
         let mut adapter = Self::bound(plot, source, Some(cells), reference);

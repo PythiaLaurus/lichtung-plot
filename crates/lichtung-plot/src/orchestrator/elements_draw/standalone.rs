@@ -144,8 +144,10 @@ pub(super) fn prepare_single_axis(
     let layer = source.added_layers_spec()[0]
         .as_authored()
         .expect("one authored Layer");
+    let measured =
+        super::measurements::authored(layer, captured, &selected, [side == 0, side == 1])?;
     super::prepare_standalone_authored_projected_layer(
-        layer,
+        &measured,
         captured,
         &projection,
         &selected,

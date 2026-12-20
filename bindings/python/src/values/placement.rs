@@ -1,6 +1,6 @@
 //! Immutable placement geometry, parsed through the native layout values.
 
-use lichtung_plot::coordinates::{AxisValue, DataCoordinate, DataPosition};
+use lichtung_plot::coordinates::{AxisValue, DataCoordinate};
 use lichtung_plot::layout::{
     Anchor, BoxTarget, PlacePoint, ProjectedPosition, Rect, RectAxisPosition,
 };
@@ -12,6 +12,7 @@ use pyo3::{
 
 use super::layout_report::{PyRect, PyRectRef};
 use super::numeric::coords::{extract_axis_ref, PyAxisRef};
+use super::units::{PyQuantity, PyUnit};
 
 #[pyclass(
     frozen,
@@ -169,24 +170,34 @@ impl PyPlacePoint {
         x_axis: Option<&Bound<'_, PyAny>>,
         y_axis: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let position = if let Ok(pos) = point.extract::<PyRef<'_, super::text::PyDataPosition>>() {
-            ProjectedPosition::Data(pos.native.clone())
-        } else if let Ok(pos) = point.extract::<PyRef<'_, super::PyTextPosition>>() {
-            ProjectedPosition::Text(pos.native.clone())
+        let mut p = if let Ok(pos) = point.cast::<super::text::PyDataPosition>() {
+            PlacePoint::project(&pos.borrow().native)
+        } else if let Ok(pos) = point.cast::<super::PyTextPosition>() {
+            PlacePoint::project(&pos.borrow().native)
         } else if let Ok(pair) = point.cast::<PyTuple>() {
             if pair.len() != 2 {
                 return Err(PyTypeError::new_err("projected point requires x and y"));
             }
-            ProjectedPosition::Data(DataPosition::new(
-                capture_projected_coordinate(&pair.get_item(0)?)?,
-                capture_projected_coordinate(&pair.get_item(1)?)?,
-            ))
+            let (x, y) = (pair.get_item(0)?, pair.get_item(1)?);
+            match (x.cast::<PyQuantity>(), y.cast::<PyQuantity>()) {
+                (Ok(a), Ok(b)) => PlacePoint::project((a.borrow().0.clone(), b.borrow().0.clone())),
+                (Ok(a), Err(_)) => {
+                    PlacePoint::project((a.borrow().0.clone(), capture_projected_coordinate(&y)?))
+                }
+                (Err(_), Ok(b)) => {
+                    PlacePoint::project((capture_projected_coordinate(&x)?, b.borrow().0.clone()))
+                }
+                (Err(_), Err(_)) => PlacePoint::project((
+                    capture_projected_coordinate(&x)?,
+                    capture_projected_coordinate(&y)?,
+                )),
+            }
         } else {
             return Err(PyTypeError::new_err(
                 "projected point requires DataPosition, TextPosition or a (x, y) tuple",
             ));
-        };
-        let mut p = PlacePoint::project(position).map_err(crate::native_error)?;
+        }
+        .map_err(crate::native_error)?;
         if let Some(panel) = panel {
             p = p.panel(panel.native.clone()).map_err(crate::native_error)?;
         }
@@ -217,6 +228,12 @@ impl PyPlacePoint {
             .get_y_axis()
             .cloned()
             .map(|native| PyAxisRef { native })
+    }
+
+    #[getter]
+    fn projected_units(&self) -> (Option<PyUnit>, Option<PyUnit>) {
+        let [x, y] = self.native.projected_units();
+        (x.cloned().map(PyUnit), y.cloned().map(PyUnit))
     }
 
     #[getter]

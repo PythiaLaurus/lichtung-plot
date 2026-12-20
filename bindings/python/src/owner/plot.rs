@@ -37,12 +37,15 @@ use crate::values::numeric::{
 };
 use crate::values::object_model::PyDrawnElement;
 use crate::values::text_owners::PyTextPanel;
+use crate::values::units::{extract_target, extract_unit, PyEquivalency, PyUnit, PyUnitTarget};
 use crate::values::{
     self, PyAlphaEncoding, PyCategoricalColorScale, PyColor, PyContinuousColorScale,
     PyHistogramGeometry, PyInteractionStyle, PyLabels, PyLegend, PyLegendEntry, PyLegendGroup,
     PyLegendSymbol, PyRaincloudGeometry, PySignificanceMarkStyle, PyText, PyTextLayout, PyTheme,
     TextIntent,
 };
+
+type PhysicalLimits = ((f64, Option<PyUnit>), (f64, Option<PyUnit>));
 
 mod matrix;
 pub(super) use matrix::MatrixRoots;
@@ -3553,6 +3556,29 @@ owner_api! {
         })
     }
 
+    fn height(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] height: u32,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            map_capability!(All, native, plot => plot.height(height))
+        })
+    }
+
+    fn clear_size(
+        slf: &Bound<'_, Self>,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            map_capability!(All, native, plot => plot.clear_size())
+        })
+    }
+
+    fn get_size(&self, py: Python<'_>) -> PyResult<Option<Py<pyo3::types::PyDict>>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let request = all_families!(call_configs, native.as_ref(), config => config.native.get_size());
+        super::policy::size_request(py, request)
+    }
+
     fn max_width(
         slf: &Bound<'_, Self>,
         #[pyo3(from_py_with = crate::input::numeric_argument)] maximum: u32,
@@ -3838,13 +3864,129 @@ owner_api! {
         })
     }
 
+    fn x_unit(slf: &Bound<'_, Self>, unit: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+        let unit = unit.map(extract_unit).transpose()?;
+        Self::update(slf, |native| {
+            numeric_kinds!(NumericX, try_map_kinds, native, plot => match unit {
+                Some(unit) => plot.x_unit(unit),
+                None => plot.clear_x_unit(),
+            })
+        })
+    }
+
+    fn get_x_unit(&self) -> PyResult<Option<PyUnit>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_x_unit().map(Into::into)))
+    }
+
+    #[pyo3(signature = (unit, *, equivalency=None))]
+    fn x_target_unit(
+        slf: &Bound<'_, Self>,
+        unit: Option<&Bound<'_, PyAny>>,
+        equivalency: Option<&PyEquivalency>,
+    ) -> PyResult<()> {
+        let target = unit.map(extract_target).transpose()?;
+        Self::update(slf, |native| {
+            numeric_kinds!(NumericX, try_map_kinds, native, plot => match (target, equivalency) {
+                (Some(core::units::UnitTarget::Fixed(unit)), Some(eq)) => plot.x_target_unit_with(unit, eq.0),
+                (_, Some(_)) => return Err(PyValueError::new_err("equivalency requires a fixed target unit")),
+                (Some(unit), None) => plot.x_target_unit(unit),
+                (None, None) => plot.clear_x_target_unit(),
+            })
+        })
+    }
+
+    fn get_x_equivalency(&self) -> PyResult<Option<PyEquivalency>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_x_equivalency().map(PyEquivalency)))
+    }
+
+    fn get_x_target_unit(&self) -> PyResult<Option<PyUnitTarget>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_x_target_unit().map(Into::into)))
+    }
+
+    fn get_x_unit_declaration(&self) -> PyResult<Option<String>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_x_unit_declaration().map(str::to_owned)))
+    }
+
+    fn get_x_physical_limits(&self) -> PyResult<Option<PhysicalLimits>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let limits = all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_x_physical_limits());
+        Ok(limits.map(|[(lo, a), (hi, b)]| ((lo, a.map(Into::into)), (hi, b.map(Into::into)))))
+    }
+
+    fn y_unit(slf: &Bound<'_, Self>, unit: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+        let unit = unit.map(extract_unit).transpose()?;
+        Self::update(slf, |native| {
+            numeric_kinds!(NumericY, try_map_kinds, native, plot => match unit {
+                Some(unit) => plot.y_unit(unit),
+                None => plot.clear_y_unit(),
+            })
+        })
+    }
+
+    fn get_y_unit(&self) -> PyResult<Option<PyUnit>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_y_unit().map(Into::into)))
+    }
+
+    #[pyo3(signature = (unit, *, equivalency=None))]
+    fn y_target_unit(
+        slf: &Bound<'_, Self>,
+        unit: Option<&Bound<'_, PyAny>>,
+        equivalency: Option<&PyEquivalency>,
+    ) -> PyResult<()> {
+        let target = unit.map(extract_target).transpose()?;
+        Self::update(slf, |native| {
+            numeric_kinds!(NumericY, try_map_kinds, native, plot => match (target, equivalency) {
+                (Some(core::units::UnitTarget::Fixed(unit)), Some(eq)) => plot.y_target_unit_with(unit, eq.0),
+                (_, Some(_)) => return Err(PyValueError::new_err("equivalency requires a fixed target unit")),
+                (Some(unit), None) => plot.y_target_unit(unit),
+                (None, None) => plot.clear_y_target_unit(),
+            })
+        })
+    }
+
+    fn get_y_equivalency(&self) -> PyResult<Option<PyEquivalency>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_y_equivalency().map(PyEquivalency)))
+    }
+
+    fn get_y_target_unit(&self) -> PyResult<Option<PyUnitTarget>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_y_target_unit().map(Into::into)))
+    }
+
+    fn get_y_unit_declaration(&self) -> PyResult<Option<String>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_y_unit_declaration().map(str::to_owned)))
+    }
+
+    fn get_y_physical_limits(&self) -> PyResult<Option<PhysicalLimits>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let limits = all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_y_physical_limits());
+        Ok(limits.map(|[(lo, a), (hi, b)]| ((lo, a.map(Into::into)), (hi, b.map(Into::into)))))
+    }
+
     fn x_limits(
         slf: &Bound<'_, Self>,
         minimum: &Bound<'_, PyAny>,
         maximum: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
-        let minimum = values::data::capture_axis_value(minimum)?;
-        let maximum = values::data::capture_axis_value(maximum)?;
+        let minimum = values::data::capture_axis_bound(minimum)?;
+        let maximum = values::data::capture_axis_bound(maximum)?;
         Self::update(slf, |native| {
             map_capability!(NumericX, native, plot => plot.x_limits(minimum, maximum))
         })
@@ -3855,8 +3997,8 @@ owner_api! {
         minimum: &Bound<'_, PyAny>,
         maximum: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
-        let minimum = values::data::capture_axis_value(minimum)?;
-        let maximum = values::data::capture_axis_value(maximum)?;
+        let minimum = values::data::capture_axis_bound(minimum)?;
+        let maximum = values::data::capture_axis_bound(maximum)?;
         Self::update(slf, |native| {
             map_capability!(NumericY, native, plot => plot.y_limits(minimum, maximum))
         })
@@ -5645,7 +5787,7 @@ owner_api! {
             let entries = input::entries(positions, "table column positions")?;
             let positions = entries
                 .iter()
-                .map(|value| values::data::capture_axis_value(value))
+                .map(values::data::capture_axis_bound)
                 .collect::<PyResult<Vec<_>>>()?;
             match native {
                 NativePlot::Table(mut config) => {
@@ -5701,6 +5843,39 @@ owner_api! {
             ],
         )?;
         Ok(Some(result.into_any().unbind()))
+    }
+
+    fn column_position_reference(slf: &Bound<'_, Self>, unit: &Bound<'_, PyAny>) -> PyResult<()> {
+        let unit = extract_unit(unit)?;
+        Self::update(slf, move |native| match native {
+            NativePlot::Table(mut config) => {
+                config.native = config
+                    .native
+                    .column_position_reference(unit)
+                    .map_err(crate::native_error)?;
+                Ok(NativePlot::Table(config))
+            }
+            _ => Err(PyTypeError::new_err(
+                "this exact plot family does not support table operations",
+            )),
+        })
+    }
+
+    fn get_column_position_references<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        match native.as_ref() {
+            NativePlot::Table(config) => config
+                .native
+                .get_column_position_references()
+                .map(|units| PyTuple::new(py, units.iter().map(PyUnit::from)))
+                .transpose(),
+            _ => Err(PyTypeError::new_err(
+                "this exact plot family does not support table operations",
+            )),
+        }
     }
 
     fn column_position_unit(slf: &Bound<'_, Self>, unit: &str) -> PyResult<()> {

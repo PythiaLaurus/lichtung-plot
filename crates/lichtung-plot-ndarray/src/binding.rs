@@ -13,3 +13,7 @@ pub use crate::labels::LabelInput;
 pub use crate::projection::ColumnProjection;
 pub use crate::significance::{SignificanceFacets, SignificanceMarks, SignificanceTargets};
 pub use crate::source::ArraySource;
+
+pub use crate::unit_input::{with_unit, WithUnit};
+#[cfg(feature = "uom")]
+pub use crate::uom_input::{uom_values, UomValue};

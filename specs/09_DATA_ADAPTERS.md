@@ -8,6 +8,11 @@ including through development dependencies. Neither adapter depends on the other
 They own lookup, conversion, origin metadata and configuration forwarding, not
 another renderer, statistical model, runtime, network or asset provisioner.
 
+A measured binding delegates to the [scientific measurement contract](10_SCIENTIFIC_UNITS.md).
+Keep the original unit on its field when projecting or gathering rows. Rebinding
+checks actual unit metadata and keeps the physical references of authored
+settings. The target is independent of the replacement source.
+
 Both adapters re-export native roots and functional modules at their canonical
 relative paths, including descendants of `kind` and `stats`. Every native value
 retains its original definition, methods, bounds, errors and usage after only a
@@ -319,6 +324,48 @@ NaN, infinity and signed zero. Temporal columns retain exact calendar days,
 Unix nanoseconds and timezone metadata, or signed nanoseconds and the
 declared elapsed unit. These owning values do not depend on a borrowed host
 array or a machine-local timezone.
+
+`data::Duration::from_unit` and `from_ratio` accept fixed rational time
+units. `Quantity::to_duration` uses the exact represented binary64 input.
+Rounding to nanoseconds happens once, to nearest with ties to even. A
+nonzero interval rounding to zero, overflow, calendar units and incompatible
+quantity kinds fail. `whole_units` requires an integral result; `to_quantity`
+rounds only the final value. An elapsed day is 86,400 seconds.
+
+`data::CfTimeReference` admits a fixed-day subset of CF 1.12 §4.4.
+`TimeValues::from_cf` decodes nullable integer or binary64 offsets with
+their original row numbers. The reference retains `units`, `calendar` and
+`time_scale` and validates them on deserialization. `cf_reference()` reads
+it on the column, its source component or a single-column role. The epoch
+and decoded instants retain the fixed offset. A display timezone change
+does not affect these instants.
+
+- Accept `since` with nanoseconds, microseconds, milliseconds, seconds,
+  minutes, hours or days. Reference dates use `year-month-day`, optionally
+  followed by a space or `T`, `hour:minute[:second[.fraction]]` and an
+  optional fixed offset (`Z`, `UTC`, `±h`, `±hh`, `±hmm`, `±hhmm` or
+  `±h:mm`/`±hh:mm`). At most nine fractional digits are accepted.
+  An omitted clock or zone means midnight or zero offset respectively.
+- `standard` (default) and `gregorian` admit epochs and results from
+  1582-10-15 in both the reference zone and UTC. `proleptic_gregorian`
+  admits earlier Gregorian dates. Other calendars fail.
+- Absent time-scale metadata uses Unix civil coordinates. This convention
+  makes no assertion about leap seconds in the producer's observations.
+  Explicit `unix`, `posix` and `leap_seconds: none` use fixed seconds.
+  Other explicit scales or leap-second policies and second 60 fail.
+- `decode_integer` and `encode_integer` keep integral offsets exact.
+  `decode` and `decode_ratio` round the interval to native nanoseconds
+  before adding the exact epoch. `encode` subtracts exact instants before
+  rounding to binary64. Use integer encoding to retain large exact counts.
+
+Full recipes record the observed reference under `<role>_cf_time` for
+an instant input (including `values_cf_time` for a standalone axis) or
+`cf_time` on an instant panel field.
+The declaration contains the three strings `units`, `calendar` and
+`time_scale`. `BindingRequirement::cf_reference()` exposes this requirement.
+Rebinding supplies a decoded CF instant column. Its own validated reference
+follows the new data, including a changed epoch. Missing CF metadata fails;
+the saved reference never reinterprets raw numbers or shifts decoded instants.
 
 Explicit estimate availability retains the actual statuses and, when mapped,
 the original Boolean or category values and the complete ordered mapping.
@@ -1415,10 +1462,23 @@ retain exact record identities, including integer zero written with a negative s
 while numeric consumption retains that sign. NPY and NPZ preserve the admitted
 array rank, dtype, logical coordinate order and declared byte order; NPZ
 members remain independently shaped and are selected by their real member
-keys. Parquet supplies actual schema, nullable primitive values, dictionary
-identities and exact supported temporal values; only adopted fields are
-decoded. Local sources are resolved when used, with explicit format taking
+keys. NumPy day and week datetime arrays represent whole calendar dates
+relative to 1970-01-01, with `NaT` missing. No timezone is inferred from
+sub-day datetime arrays. Parquet supplies actual schema, nullable primitive
+values, dictionary identities and exact supported temporal values; only
+adopted fields are decoded. For a zoned timestamp, derive the offset and
+fold from the exact instant in its declared zone, as for Polars. A timestamp
+without a zone retains its local wall-clock fields. Local sources are resolved when used, with explicit format taking
 precedence over suffix selection. The renderer has no network reader.
+
+Recipe `date` keys and the date part of `local_timestamp` keys use the
+proleptic Gregorian calendar, including year zero and the full signed 32-bit
+year range. Write year, month and day in that order, with at least four year
+digits and a leading minus for negative years. A date has no timezone.
+Python reads years 1 through 9999 as `datetime.date` and other years as
+immutable `data.Date`. Both representations round-trip as the same Gregorian
+date type in keys, table cells, columns and axis coordinates. In the shared
+year range they compare and hash equally.
 
 `key_map` is an optional property of an adopted file source. It resolves
 logical keys against actual file keys or positions simultaneously, preserving

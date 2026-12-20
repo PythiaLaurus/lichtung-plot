@@ -4,16 +4,30 @@ use super::{Plot, PlotDescription, PlotInput};
 use crate::{
     elements::overlay::{plot_axis_domain_kinds, AxisDomainKind},
     layout::AuthoredAxisSpec,
-    units::{IntoUnit, IntoUnitTarget, Unit, UnitTarget},
+    units::{Equivalency, IntoUnit, IntoUnitTarget, Unit, UnitTarget},
     Error, NumericValues, Result,
 };
 
+mod estimates;
 mod prepare;
+mod regional;
+
+/// A coordinate set while a physical relation is active retains the
+/// relation needed to get back to the observed quantity after retargeting.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct CoordinateRelations {
+    pub(crate) window: Option<Equivalency>,
+    pub(crate) ticks: Option<Equivalency>,
+    pub(crate) breaks: Option<Equivalency>,
+    pub(crate) generation: Option<Equivalency>,
+}
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct AxisUnits {
     pub(crate) source: Option<Unit>,
     pub(crate) target: Option<UnitTarget>,
+    pub(crate) equivalency: Option<Equivalency>,
+    pub(crate) captured: CoordinateRelations,
     pub(crate) window: [Option<Unit>; 2],
     pub(crate) ticks: Option<Unit>,
     pub(crate) breaks: Option<Unit>,
@@ -40,17 +54,23 @@ impl AuthoredAxisSpec {
             let state = self.units_mut();
             if has_window {
                 for slot in &mut state.window {
-                    slot.get_or_insert_with(|| reference.clone());
+                    if slot.is_none() {
+                        *slot = Some(reference.clone());
+                        state.captured.window = state.equivalency;
+                    }
                 }
             }
-            if has_ticks {
-                state.ticks.get_or_insert_with(|| reference.clone());
+            if has_ticks && state.ticks.is_none() {
+                state.ticks = Some(reference.clone());
+                state.captured.ticks = state.equivalency;
             }
-            if has_breaks {
-                state.breaks.get_or_insert_with(|| reference.clone());
+            if has_breaks && state.breaks.is_none() {
+                state.breaks = Some(reference.clone());
+                state.captured.breaks = state.equivalency;
             }
-            if has_generation {
-                state.generation.get_or_insert_with(|| reference.clone());
+            if has_generation && state.generation.is_none() {
+                state.generation = Some(reference.clone());
+                state.captured.generation = state.equivalency;
             }
         }
     }
@@ -67,7 +87,7 @@ impl PlotInput {
             | P::LinePath { x, y, .. }
             | P::Trajectory { x, y, .. } => [x.as_numeric(), y.as_numeric()],
             P::Regression { x, y } | P::Marginal { x, y } => [Some(x), Some(y)],
-            P::Histogram { input } => [input.samples_input(), None],
+            P::Histogram { input } => [Some(input.measurement()), None],
             P::Density { values }
             | P::PointInterval {
                 estimate: values, ..
@@ -89,13 +109,29 @@ impl PlotInput {
             | P::Interaction {
                 estimate: values, ..
             } => [None, Some(values)],
-            P::Raincloud { input } => [None, input.samples_input().map(|(_, v)| v)],
+            P::Raincloud { input } => [None, Some(input.measurement())],
             P::Drawing | P::Matrix { .. } | P::Table(_) | P::Heatmap { .. } => [None, None],
         }
     }
 }
 
 impl PlotDescription {
+    fn distribution_height_side(&self) -> Option<usize> {
+        matches!(
+            self.input_ref(),
+            PlotInput::Histogram { .. } | PlotInput::Density { .. }
+        )
+        .then(|| self.payload.axis_order.pair([0, 1])[1])
+    }
+
+    fn distribution_axis_unit(&self, side: usize) -> Result<Option<Unit>> {
+        if self.distribution_height_side() != Some(side) {
+            return Ok(None);
+        }
+        let position = 1 - side;
+        self.distribution_height_unit(self.configuration_unit(position))
+    }
+
     pub(super) fn measurement(&self, side: usize) -> Option<&NumericValues> {
         self.payload
             .axis_order
@@ -108,10 +144,24 @@ impl PlotDescription {
             .as_deref()
             .and_then(|u| u.source.as_ref())
             .or_else(|| self.measurement(side)?.get_unit())
+            .or_else(|| {
+                if self.distribution_height_side() == Some(side) {
+                    self.histogram_geometry_input()?
+                        .get_bins()
+                        .bin_height()
+                        .get_unit()
+                } else {
+                    None
+                }
+            })
     }
 
     fn target_unit(&self, side: usize) -> Option<&UnitTarget> {
         self.payload.axes[side].units.as_ref()?.target.as_ref()
+    }
+
+    pub(crate) fn axis_equivalency(&self, side: usize) -> Option<Equivalency> {
+        self.payload.axes[side].units.as_ref()?.equivalency
     }
 
     pub(super) fn configuration_unit(&self, side: usize) -> Option<&Unit> {
@@ -121,7 +171,15 @@ impl PlotDescription {
     }
 
     pub(super) fn capture_axis_config(&mut self, side: usize) {
-        if let Some(unit) = self.configuration_unit(side).cloned() {
+        // The default density reference follows its position target, even
+        // when supplied heights retained a different original inverse unit.
+        let reference = self
+            .target_unit(side)
+            .and_then(UnitTarget::fixed_unit)
+            .cloned()
+            .or_else(|| self.distribution_axis_unit(side).ok().flatten())
+            .or_else(|| self.source_unit(side).cloned());
+        if let Some(unit) = reference {
             self.payload_mut().axes[side].capture_pending(&unit);
         }
     }
@@ -131,6 +189,9 @@ impl PlotDescription {
         side: usize,
         edit: impl FnOnce(&mut AxisUnits),
     ) -> Result<()> {
+        if self.matrix_variables().is_some() {
+            return Err(Error::Data("Matrix has no global measurement axes; select a variable with matrix_unit or matrix_target_unit".into()));
+        }
         let axis = ["x", "y"][side];
         let kind = self.payload.axis_order.pair(plot_axis_domain_kinds(self))[side];
         if !matches!(kind, AxisDomainKind::Numeric | AxisDomainKind::Any) {
@@ -139,24 +200,42 @@ impl PlotDescription {
             ));
         }
         let before = self.configuration_unit(side).cloned();
+        if self.distribution_height_side() == Some(1 - side) {
+            self.capture_axis_config(1 - side);
+        }
         let spec = &mut self.payload_mut().axes[side];
         if let Some(unit) = before {
             spec.capture_pending(&unit);
         }
         edit(spec.units_mut());
+        let column = if self.distribution_height_side() == Some(side) {
+            self.histogram_geometry_input()
+                .map(|g| g.get_bins().bin_height())
+        } else {
+            self.measurement(side)
+        };
         if let (Some(declared), Some(column)) = (
             self.source_unit(side),
-            self.measurement(side).and_then(NumericValues::get_unit),
+            column.and_then(NumericValues::get_unit),
         ) {
-            if !declared.same_representation(column) {
+            if matches!(self.input_ref(), PlotInput::Waterfall { .. }) {
+                column.converter_to(&declared.difference()?)?;
+            } else if !declared.same_representation(column) {
                 return Err(Error::Data(format!("{axis} source unit {} conflicts with column {}; use {axis}_target_unit to convert", declared.expression(), column.expression()).into()));
             }
         }
+        // A supplied density can use a different physical measure after
+        // changing the position axis. Validate its target against that measure.
+        let derived = self.distribution_axis_unit(side)?;
         if let (Some(source), Some(target)) = (
-            self.source_unit(side),
+            derived.as_ref().or_else(|| self.source_unit(side)),
             self.target_unit(side).and_then(UnitTarget::fixed_unit),
         ) {
-            source.converter_to(target)?;
+            if let Some(relation) = self.axis_equivalency(side) {
+                source.converter_to_with(target, relation)?;
+            } else {
+                source.converter_to(target)?;
+            }
         }
         if let Some(column) = self
             .measurement(side)
@@ -174,16 +253,23 @@ impl PlotDescription {
             }
         }
         self.capture_axis_config(side);
+        if self.distribution_height_side() == Some(1 - side) {
+            self.capture_axis_config(1 - side);
+        }
         Ok(())
     }
 }
 
 macro_rules! measure_axis {
-    ($side:literal, $unit:ident, $target:ident, $get:ident, $get_target:ident, $declaration:ident, $clear:ident, $clear_target:ident, $window:ident) => {
+    ($side:literal, $unit:ident, $target:ident, $with:ident, $relation:ident, $get:ident, $get_target:ident, $declaration:ident, $clear:ident, $clear_target:ident, $window:ident) => {
         /// Declare the source unit of bare measurements on this axis.
         /// A column with its own unit must already use the same representation.
         pub fn $unit(mut self, unit: impl IntoUnit) -> Result<Self> {
             let unit = unit.into_unit()?;
+            if self.description.payload.axes[$side].units.as_ref()
+                .and_then(|u|u.source.as_ref()).is_some_and(|old|!old.same_representation(&unit)) {
+                return Err(Error::Data("cannot change the source unit of an existing measurement; set a target unit or clear the explicit declaration first".into()));
+            }
             self.description
                 .edit_units($side, |u| u.source = Some(unit))?;
             Ok(self)
@@ -194,8 +280,22 @@ macro_rules! measure_axis {
         /// A subsequent bare window of 0–20 is interpreted in the fixed cm target.
         pub fn $target(mut self, target: impl IntoUnitTarget) -> Result<Self> {
             let target = target.into_unit_target()?;
-            self.description
-                .edit_units($side, |u| u.target = Some(target))?;
+            self.description.edit_units($side, |u| {
+                u.target = Some(target);
+                u.equivalency = None;
+            })?;
+            Ok(self)
+        }
+
+        /// Display measurements using an explicit physical relation on this axis.
+        /// For example, spectral equivalency converts positive vacuum wavelengths
+        /// into frequencies. The original observations keep their own units.
+        pub fn $with(mut self, target: impl IntoUnit, relation: Equivalency) -> Result<Self> {
+            let target = UnitTarget::fixed(target)?;
+            self.description.edit_units($side, |u| {
+                u.target = Some(target);
+                u.equivalency = Some(relation);
+            })?;
             Ok(self)
         }
 
@@ -203,6 +303,12 @@ macro_rules! measure_axis {
         #[must_use]
         pub fn $get(&self) -> Option<&Unit> {
             self.description.source_unit($side)
+        }
+
+        /// Explicit physical relation selected on this axis.
+        #[must_use]
+        pub fn $relation(&self) -> Option<Equivalency> {
+            self.description.axis_equivalency($side)
         }
 
         /// Display policy as authored, without training the axis.
@@ -225,7 +331,10 @@ macro_rules! measure_axis {
 
         /// Return to inferring the display unit from the participating sources.
         pub fn $clear_target(mut self) -> Result<Self> {
-            self.description.edit_units($side, |u| u.target = None)?;
+            self.description.edit_units($side, |u| {
+                u.target = None;
+                u.equivalency = None;
+            })?;
             Ok(self)
         }
 
@@ -253,6 +362,8 @@ impl<K: crate::kind::Marker> Plot<K> {
         0,
         x_unit,
         x_target_unit,
+        x_target_unit_with,
+        get_x_equivalency,
         get_x_unit,
         get_x_target_unit,
         get_x_unit_declaration,
@@ -264,6 +375,8 @@ impl<K: crate::kind::Marker> Plot<K> {
         1,
         y_unit,
         y_target_unit,
+        y_target_unit_with,
+        get_y_equivalency,
         get_y_unit,
         get_y_target_unit,
         get_y_unit_declaration,

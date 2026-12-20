@@ -811,18 +811,16 @@ impl<'a> RoleInventory<'a> {
             );
             return;
         }
-        let declaration = self.description.and_then(|plot| {
-            (0..2).find_map(|side| {
-                let original = plot.measurement(side)?;
-                if std::ptr::eq(original, values) {
-                    plot.source_unit(side)
-                } else {
-                    None
-                }
-            })
-        });
-        let original =
-            declaration.map_or_else(|| values.clone(), |unit| values.with_default_unit(unit));
+        let original = if values.get_unit().is_some() {
+            values.clone()
+        } else if let Some(unit) = self
+            .description
+            .and_then(|plot| plot.original_measurement_unit(values))
+        {
+            values.with_default_unit(&unit)
+        } else {
+            values.clone()
+        };
         let component = DataComponentInfo::numeric(vec![], &original);
         self.simple(
             role,
@@ -1086,6 +1084,8 @@ impl<'a> RoleInventory<'a> {
                 }
             }
             PlotInput::Matrix { variables } => {
+                let variables =
+                    variables.with_source_units(|variable| plot.matrix_source(variable));
                 let domain = self.domain(
                     DomainSlot::Observations,
                     self.length,
@@ -1106,7 +1106,7 @@ impl<'a> RoleInventory<'a> {
                 );
                 self.push(
                     Role::Variables,
-                    DataPayload::Variables(variables.clone()),
+                    DataPayload::Variables(variables),
                     None,
                     None,
                     vec![domain],

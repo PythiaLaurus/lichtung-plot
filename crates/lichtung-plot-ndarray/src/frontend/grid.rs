@@ -76,7 +76,7 @@ impl<'source> PlotAdapter<'source, kind::Heatmap> {
     }
     fn grid_input(source: Context<'source>, columns: impl ColumnsInput) -> BindingResult<Self> {
         let capture = Capture::new(source.as_deref());
-        let ((rows, columns), origin) = capture.columns(columns)?;
+        let ((rows, columns), origin, units) = capture.columns(columns)?;
         let cells = rows
             .checked_mul(columns.len())
             .ok_or_else(|| binding("heatmap", "cell count exceeds usize"))?;
@@ -121,7 +121,10 @@ impl<'source> PlotAdapter<'source, kind::Heatmap> {
         let plot = Plot::heatmap(
             x,
             y,
-            NumericValues::nullable("Value", fill).with_source(origin)?,
+            crate::unit_input::wide(
+                NumericValues::nullable("Value", fill).with_source(origin)?,
+                units,
+            )?,
         );
         let reference = capture.reference();
         let mut adapter = Self::bound(plot, source, Some(cells), reference);

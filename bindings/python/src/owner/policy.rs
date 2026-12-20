@@ -169,3 +169,30 @@ pub(super) fn size_unit(value: &str) -> PyResult<core::layout::SizeUnit> {
         )),
     }
 }
+
+pub(super) fn size_request(
+    py: Python<'_>,
+    request: Option<core::layout::SizeRequest>,
+) -> PyResult<Option<Py<pyo3::types::PyDict>>> {
+    use core::layout::SizeRequest;
+    use pyo3::types::{PyDict, PyDictMethods};
+    let Some(request) = request else {
+        return Ok(None);
+    };
+    let fields = PyDict::new(py);
+    match request {
+        SizeRequest::Width(w) => fields.set_item("width", w)?,
+        SizeRequest::Height(h) => fields.set_item("height", h)?,
+        SizeRequest::MaxWidth(w) => fields.set_item("max_width", w)?,
+        SizeRequest::Size(w, h) => {
+            fields.set_item("width", w)?;
+            fields.set_item("height", h)?;
+        }
+        SizeRequest::Physical(page) => {
+            fields.set_item("width", page.width())?;
+            fields.set_item("height", page.height())?;
+            fields.set_item("unit", crate::output::size_unit_name(page.unit()))?;
+        }
+    }
+    Ok(Some(fields.unbind()))
+}

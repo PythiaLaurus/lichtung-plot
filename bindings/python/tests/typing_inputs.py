@@ -24,7 +24,8 @@ from lichtung_plot.layout import Insets, Length, PanelPath, TrackSize
 from lichtung_plot.plots import Bar, Beeswarm, Cell, CellSide, CellStyle, Heatmap, LinePath, Matrix, Scatter, Table, TableField
 from lichtung_plot.style import Paint, Stroke
 from lichtung_plot.theme import TextTheme
-from lichtung_plot.data import DateValues, Duration, RawKey, Timestamp, TimeValues, Wide
+from lichtung_plot.units import Quantity, Unit
+from lichtung_plot.data import Date, DateValues, Duration, RawKey, Timestamp, TimeValues, Wide
 from lichtung_plot.recipe import BindingRequirement
 from lichtung_plot.scales import Alpha, AlphaValues, ColorChannel, ComponentColorScale
 
@@ -81,6 +82,10 @@ def table_contract() -> None:
     assert_type(t.row_track(0, TrackSize.weight(1)), Table)
     assert_type(t.get_row_track(0), TrackSize | None)
     assert_type(t.align_columns("curve", axis="x", positions=[0.0, 2.0]), Table)
+    assert_type(t.column_position_reference("s"), Table)
+    assert_type(t.column_position_reference(Unit("s")), Table)
+    assert_type(t.get_column_position_references(), tuple[Unit, ...] | None)
+    assert_type(t.align_columns("curve", positions=[Quantity(0, "s"), Quantity(10, "ms")]), Table)
     assert_type(t.column_position_unit("s"), Table)
     assert_type(t.get_column_position_unit(), str | None)
     alignment = t.get_column_alignment()
@@ -89,7 +94,7 @@ def table_contract() -> None:
         assert_type(alignment[1], AxisRef)
         assert_type(
             alignment[2],
-            tuple[float | date | datetime | Timestamp | timedelta | Duration, ...],
+            tuple[float | date | Date | datetime | Timestamp | timedelta | Duration, ...],
         )
     fmt = NumericFormat()
     assert_type(t.table_value_format(1, fmt), Table)
@@ -179,7 +184,7 @@ def exact_tick_boundaries(times: TimeValues, t: Timestamp, labels: list[tuple[fl
     plot.y_ticks([[1., "one"]])  # type: ignore[list-item]
     sec = SecondaryAxis.independent("top", limits=(t, t), label=label).ticks([(t, label)])
     assert_type(sec.label, Text | None)
-    assert_type(sec.window, tuple[float, float] | tuple[date, date] | tuple[Timestamp, Timestamp] | tuple[Duration, Duration] | None)
+    assert_type(sec.window, tuple[float, float] | tuple[date | Date, date | Date] | tuple[Timestamp, Timestamp] | tuple[Duration, Duration] | None)
     assert_type(SecondaryAxis.independent("right", limits=(date(2024, 1, 1), date(2024, 1, 2))).ticks(labels), SecondaryAxis)
     converted = SecondaryAxis.converted("right", UnitTransform.affine(2., 0.), label=label)
     assert_type(converted.label, Text | None)
@@ -191,6 +196,11 @@ def exact_tick_boundaries(times: TimeValues, t: Timestamp, labels: list[tuple[fl
 
 
 def temporal_tick_boundaries(days: DateValues, times: TimeValues, unit: CalendarUnit) -> None:
+    extended = Date.fromisoformat("10000-01-01")
+    assert_type(extended, Date)
+    assert_type(DateValues("date", [extended, date.max])[0], date | Date | None)
+    assert_type(extended.isoformat(), str)
+    scatter(x=[Date(0, 1, 1), extended], y=[1., 2.]).x_limits(date.max, extended)
     patterns: dict[TimeGranularity, str] = {"day": "%d", "subsecond": "%S.%f"}
     fmt = TimeFormat.concise(
         locale="fr", formats=patterns, zero_formats={"day": "%d %b"},
@@ -204,6 +214,12 @@ def temporal_tick_boundaries(days: DateValues, times: TimeValues, unit: Calendar
         pattern: str = ticks.format.formats["day"]
         ticks.with_format(pattern)
         ticks.format.formats["day"] = "%Y"  # type: ignore[index]
+    assert_type(TimeTicks.calendar("minute", ambiguous="later", nonexistent="skip"), TimeTicks)
+    TimeTicks.calendar("hour", ambiguous="first")  # type: ignore[arg-type]
+    TimeTicks.calendar("day", nonexistent="later")  # type: ignore[arg-type]
+    weeks = TimeTicks.calendar("week", step=2, week_anchor=date(2024, 1, 7))
+    assert_type(weeks.week_anchor, date | None)
+    weeks.with_week_anchor("2024-01-07")  # type: ignore[arg-type]
     TimeTicks.calendar("subsecond")  # type: ignore[arg-type]
     TimeTicks.calendar("month", format=NumericFormat())  # type: ignore[arg-type]
     TimeFormat.concise(formats={"quarter": "%m"})  # type: ignore[dict-item]

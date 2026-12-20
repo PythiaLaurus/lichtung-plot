@@ -275,7 +275,7 @@ enum ComponentScaleKind {
         shape: TableShape,
         outside: OutsidePolicy,
         missing: Option<Color>,
-        domains: [Option<ColorDomain>; 2],
+        domains: [Option<std::sync::Arc<ColorDomain>>; 2],
         normalizations: [Normalization; 2],
         labels: [Option<String>; 2],
     },
@@ -481,7 +481,7 @@ impl ComponentColorScale {
     #[must_use]
     pub fn get_component_domain(&self, index: usize) -> Option<&ColorDomain> {
         match self.kind.as_ref() {
-            ComponentScaleKind::Table { domains, .. } => domains.get(index)?.as_ref(),
+            ComponentScaleKind::Table { domains, .. } => domains.get(index)?.as_deref(),
             ComponentScaleKind::Combine { scales, .. } => scales.get(index)?.get_domain(),
         }
     }
@@ -624,7 +624,7 @@ impl ComponentColorScale {
                         norm.validate_domain(d.as_pair())?;
                     }
                 }
-                *slot = domains;
+                *slot = domains.map(|d| d.map(std::sync::Arc::new));
                 Ok(self)
             }
             ComponentScaleKind::Combine { .. } => Err(Error::Data(
@@ -642,6 +642,7 @@ impl ComponentColorScale {
                 ..
             } => {
                 for (dom, norm) in domains.iter().zip(norms.iter()) {
+                    norm.validate_log_parameters()?;
                     if let Some(d) = dom {
                         norm.validate_domain(d.as_pair())?;
                     }

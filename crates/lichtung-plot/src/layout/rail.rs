@@ -580,7 +580,9 @@ pub(crate) fn envelope_for_width(
     plot_address: &ComponentAddress,
     round: &FeedbackRound,
 ) -> Result<FitOutcome<(RailEnvelope, f64)>> {
-    let Some(set) = set else {
+    // An empty registration has no tracks. Let the content owner report
+    // a real body constraint instead of attributing it to a nonexistent rail.
+    let Some(set) = set.filter(|set| !set.rails.is_empty()) else {
         if !total_width.is_finite() || total_width < 0.0 {
             return Err(Error::Render("plot content width must be finite".into()));
         }

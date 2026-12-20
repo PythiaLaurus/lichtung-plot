@@ -455,29 +455,34 @@ pub(super) fn logical_dtype(dtype: &Bound<'_, PyAny>) -> PyResult<Option<Dtype>>
     }
     if dtype.get_type().is(pd.getattr("ArrowDtype")?) {
         let arrow = dtype.getattr("pyarrow_dtype")?;
-        let types = PyModule::import(py, "pyarrow.types")?;
-        for (predicate, kind) in [
-            ("is_int8", Dtype::I8),
-            ("is_int16", Dtype::I16),
-            ("is_int32", Dtype::I32),
-            ("is_int64", Dtype::I64),
-            ("is_uint8", Dtype::U8),
-            ("is_uint16", Dtype::U16),
-            ("is_uint32", Dtype::U32),
-            ("is_uint64", Dtype::U64),
-            ("is_float32", Dtype::F32),
-            ("is_float64", Dtype::F64),
-            ("is_boolean", Dtype::Bool),
-            ("is_string", Dtype::String),
-            ("is_large_string", Dtype::String),
-        ] {
-            if types
-                .getattr(predicate)?
-                .call1((&arrow,))?
-                .extract::<bool>()?
-            {
-                return Ok(Some(kind));
-            }
+        return arrow_dtype(&arrow);
+    }
+    Ok(None)
+}
+
+pub(super) fn arrow_dtype(arrow: &Bound<'_, PyAny>) -> PyResult<Option<Dtype>> {
+    let types = PyModule::import(arrow.py(), "pyarrow.types")?;
+    for (predicate, kind) in [
+        ("is_int8", Dtype::I8),
+        ("is_int16", Dtype::I16),
+        ("is_int32", Dtype::I32),
+        ("is_int64", Dtype::I64),
+        ("is_uint8", Dtype::U8),
+        ("is_uint16", Dtype::U16),
+        ("is_uint32", Dtype::U32),
+        ("is_uint64", Dtype::U64),
+        ("is_float32", Dtype::F32),
+        ("is_float64", Dtype::F64),
+        ("is_boolean", Dtype::Bool),
+        ("is_string", Dtype::String),
+        ("is_large_string", Dtype::String),
+    ] {
+        if types
+            .getattr(predicate)?
+            .call1((arrow,))?
+            .extract::<bool>()?
+        {
+            return Ok(Some(kind));
         }
     }
     Ok(None)

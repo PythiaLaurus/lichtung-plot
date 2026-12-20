@@ -45,6 +45,7 @@ They live at the workspace root, not in separate member-local specification tree
 | [Theme system](03_THEME_SYSTEM.md) | Complete appearance values, construction, scales and local metric references |
 | [Visual property ownership](04_VISUAL_PROPERTY_OWNERSHIP.md) | Policy/style boundaries, precedence, actual paint consumers and data-alpha units |
 | [Layout system](05_LAYOUT_SYSTEM.md) | Constraints, canonical geometry, text/fonts, allocation, feedback and frozen plans |
+| [Scientific measurements](10_SCIENTIFIC_UNITS.md) | Physical units, conversion, measurement references and target selection |
 | [Numeric presentation](06_NUMERIC_PRESENTATION.md) | Formats, tick generation, complete semantic sets and dependencies |
 | [Certified power conversion](07_LOG10_DISPLAY.md) | Mathematical Forest operand, interval proof, representability and independent oracle |
 | [Guide system](08_GUIDE_SYSTEM.md) | Typed explanations, composition, compatibility, measurement and parent ownership |

@@ -57,6 +57,7 @@ from .guides import (
 )
 from .layout import AlignmentGroup, BoundaryRef, CollectAxes, FacetCell, FacetKey, FacetLayout, FacetVars, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSelection, PanelSlot, PanelTagSequence, PlotComponent, PositionComponent, TextPanel, TrackSize, ZoomRegion
 from .operation import CancelToken
+from .units import Equivalency, Quantity, Unit, UnitTarget
 from .output import Graphics, PublicationDevice, PixelBuffer, PixelFormat, RowOrder, RegionInput, Padding
 from ._publication import _SinglePublication
 from .style import (
@@ -226,7 +227,11 @@ if TYPE_CHECKING:
     _NativeTemporalColumn: TypeAlias = (
         list[_date]
         | list[_date | None]
-        | tuple[_date | None, ...]
+        | list[_native.Date]
+        | list[_native.Date | None]
+        | list[_date | _native.Date]
+        | list[_date | _native.Date | None]
+        | tuple[_date | _native.Date | None, ...]
         | list[_datetime]
         | list[_datetime | None]
         | tuple[_datetime | None, ...]
@@ -288,7 +293,7 @@ if TYPE_CHECKING:
     _M = TypeVar("_M", bound=tuple[str, _ResultMark])
     _ResultMapping: TypeAlias = Mapping[str, _ResultMark] | list[_M] | tuple[_M, ...]
     _ScalarValue: TypeAlias = (
-        bool | int | float | str | _Decimal | _date | _time | _datetime | _timedelta
+        bool | int | float | str | _Decimal | _date | _native.Date | _time | _datetime | _timedelta
         | _native.Timestamp | _native.LocalTimestamp | _native.Duration | None
     )
     _CellValue: TypeAlias = _ScalarValue | _native.Cell
@@ -297,7 +302,7 @@ if TYPE_CHECKING:
         ColumnsSelector | _SingleColumn | Sequence[str | int | _np.integer[Any]]
     )
 
-AxisValueInput: TypeAlias = float | _date | _datetime | _native.Timestamp | _timedelta | _native.Duration
+AxisValueInput: TypeAlias = float | _date | _native.Date | _datetime | _native.Timestamp | _timedelta | _native.Duration
 PathInput: TypeAlias = str | bytes | PathLike[str] | PathLike[bytes]
 TextInput: TypeAlias = str | Text
 _LayerKey: TypeAlias = Literal[False] | TextInput | None
@@ -353,6 +358,13 @@ _StatusMapping: TypeAlias = (
     | list[tuple[str, _EstimateStatus]]
     | tuple[tuple[str, _EstimateStatus], ...]
 )
+
+
+class _SizeRequest(TypedDict, total=False):
+    width: float
+    height: float
+    max_width: int
+    unit: Literal["in", "cm", "mm", "pt"]
 
 
 class _KeyOption(TypedDict, total=False):
@@ -909,6 +921,20 @@ class Plot(_Handle):
 
     def width(self: _P, width: int) -> _P:
         self._owner.width(width)
+        return self
+
+    def height(self: _P, height: int) -> _P:
+        """Use natural width and an exact outer height in CSS pixels."""
+        self._owner.height(height)
+        return self
+
+    def get_size(self) -> _SizeRequest | None:
+        """Return the authored page fields, or None for natural sizing."""
+        return self._owner.get_size()
+
+    def clear_size(self: _P) -> _P:
+        """Restore natural width and measured height."""
+        self._owner.clear_size()
         return self
 
     def max_width(self: _P, maximum: int) -> _P:
@@ -1579,7 +1605,41 @@ class Plot(_Handle):
 class _NumericX(_Handle):
     __slots__ = ()
 
-    def x_limits(self: _H, minimum: AxisValueInput, maximum: AxisValueInput) -> _H:
+    def x_unit(self: _H, unit: Unit | str | None) -> _H:
+        """Declare the source unit of bare x values. None preserves column metadata."""
+        self._owner.x_unit(unit)
+        return self
+
+    def get_x_unit(self) -> Unit | None:
+        return self._owner.get_x_unit()
+
+    def get_x_unit_declaration(self) -> str | None:
+        return self._owner.get_x_unit_declaration()
+
+    def x_target_unit(
+        self: _H, unit: UnitTarget | Unit | str | None, *, equivalency: Equivalency | None = None,
+    ) -> _H:
+        """Choose the x display unit. None restores inference.
+
+        Limits set as 0–20 in mm display as 0–2 in cm. Bare limits set
+        after choosing cm are interpreted in cm. An explicit equivalency
+        requires a fixed unit. Omitting it clears the previous relation.
+        """
+        self._owner.x_target_unit(unit, equivalency=equivalency)
+        return self
+
+    def get_x_equivalency(self) -> Equivalency | None:
+        return self._owner.get_x_equivalency()
+
+    def get_x_target_unit(self) -> UnitTarget | None:
+        return self._owner.get_x_target_unit()
+
+    def get_x_physical_limits(self) -> tuple[tuple[float, Unit | None], tuple[float, Unit | None]] | None:
+        """Return the original endpoints and their captured units."""
+        return self._owner.get_x_physical_limits()
+
+    def x_limits(self: _H, minimum: AxisValueInput | Quantity, maximum: AxisValueInput | Quantity) -> _H:
+        """Capture bare limits in the current fixed target or source unit, or supply Quantity endpoints."""
         self._owner.x_limits(minimum, maximum)
         return self
 
@@ -1628,7 +1688,41 @@ class _NumericX(_Handle):
 class _NumericY(_Handle):
     __slots__ = ()
 
-    def y_limits(self: _H, minimum: AxisValueInput, maximum: AxisValueInput) -> _H:
+    def y_unit(self: _H, unit: Unit | str | None) -> _H:
+        """Declare the source unit of bare y values. None preserves column metadata."""
+        self._owner.y_unit(unit)
+        return self
+
+    def get_y_unit(self) -> Unit | None:
+        return self._owner.get_y_unit()
+
+    def get_y_unit_declaration(self) -> str | None:
+        return self._owner.get_y_unit_declaration()
+
+    def y_target_unit(
+        self: _H, unit: UnitTarget | Unit | str | None, *, equivalency: Equivalency | None = None,
+    ) -> _H:
+        """Choose the y display unit. None restores inference.
+
+        Limits set as 0–20 in mm display as 0–2 in cm. Bare limits set
+        after choosing cm are interpreted in cm. An explicit equivalency
+        requires a fixed unit. Omitting it clears the previous relation.
+        """
+        self._owner.y_target_unit(unit, equivalency=equivalency)
+        return self
+
+    def get_y_equivalency(self) -> Equivalency | None:
+        return self._owner.get_y_equivalency()
+
+    def get_y_target_unit(self) -> UnitTarget | None:
+        return self._owner.get_y_target_unit()
+
+    def get_y_physical_limits(self) -> tuple[tuple[float, Unit | None], tuple[float, Unit | None]] | None:
+        """Return the original endpoints and their captured units."""
+        return self._owner.get_y_physical_limits()
+
+    def y_limits(self: _H, minimum: AxisValueInput | Quantity, maximum: AxisValueInput | Quantity) -> _H:
+        """Capture bare limits in the current fixed target or source unit, or supply Quantity endpoints."""
         self._owner.y_limits(minimum, maximum)
         return self
 
@@ -3515,14 +3609,20 @@ class Table(Plot):
 
     def get_column_style(self, column: SupportsIndex) -> _native.CellStyle | None:
         return self._owner.get_column_style(column)
+
     def align_columns(
         self,
         path: PanelPath | str | tuple[int, int],
         *,
         axis: AxisRef | Literal["x"] = "x",
-        positions: Sequence[AxisValueInput],
+        positions: Sequence[AxisValueInput | Quantity],
     ) -> Table:
-        """Anchor body columns to the primary horizontal scientific axis."""
+        """Anchor columns to a panel's primary X axis.
+
+        Use a Quantity for every physical position, or supply bare numbers
+        and set column_position_reference. Without a physical reference,
+        numbers use the panel's current coordinates.
+        """
         self._owner.align_columns(path, axis, positions)
         return self
 
@@ -3531,6 +3631,15 @@ class Table(Plot):
     ) -> tuple[PanelPath, AxisRef, tuple[AxisValueInput, ...]] | None:
         """Return the authored panel path, axis and exact column positions."""
         return self._owner.get_column_alignment()
+
+    def column_position_reference(self, unit: Unit | str) -> Table:
+        """Interpret bare numeric positions in this unit across target changes."""
+        self._owner.column_position_reference(unit)
+        return self
+
+    def get_column_position_references(self) -> tuple[Unit, ...] | None:
+        """Return each original physical unit in body column order, if declared."""
+        return self._owner.get_column_position_references()
 
     def column_position_unit(self, unit: str) -> Table:
         """Declare the literal unit of numeric column alignment positions."""
@@ -4951,6 +5060,20 @@ class Canvas(_Elements):
         self._owner.width(width)
         return self
 
+    def height(self, height: int) -> Canvas:
+        """Use natural width and an exact outer height in CSS pixels."""
+        self._owner.height(height)
+        return self
+
+    def get_size(self) -> _SizeRequest | None:
+        """Return the authored page fields, or None for natural sizing."""
+        return self._owner.get_size()
+
+    def clear_size(self) -> Canvas:
+        """Restore natural width and measured height."""
+        self._owner.clear_size()
+        return self
+
     def max_width(self, maximum: int) -> Canvas:
         self._owner.max_width(maximum)
         return self
@@ -5348,8 +5471,47 @@ class Faceted(_Elements, _Guides, _Annotations, _LocalAxes):
     def copy(self) -> Faceted:
         return Faceted._from_owner(self._owner.copy())
 
-    def size(self, width: int, height: int) -> Faceted:
-        self._owner.size(width, height)
+    def width(self, width: int) -> Faceted:
+        self._owner.width(width)
+        return self
+
+    def height(self, height: int) -> Faceted:
+        """Use natural width and an exact outer height in CSS pixels."""
+        self._owner.height(height)
+        return self
+
+    def get_size(self) -> _SizeRequest | None:
+        """Return the authored page fields, or None for natural sizing."""
+        return self._owner.get_size()
+
+    def clear_size(self) -> Faceted:
+        """Restore natural width and measured height."""
+        self._owner.clear_size()
+        return self
+
+    def max_width(self, maximum: int) -> Faceted:
+        self._owner.max_width(maximum)
+        return self
+
+    @overload
+    def size(
+        self, width: int, height: int, *, unit: Literal["px"] = "px",
+    ) -> Faceted: ...
+
+    @overload
+    def size(
+        self, width: float, height: float,
+        *, unit: Literal["in", "cm", "mm", "pt"],
+    ) -> Faceted: ...
+
+    def size(
+        self, width: float, height: float,
+        *, unit: Literal["px", "in", "cm", "mm", "pt"] = "px",
+    ) -> Faceted:
+        if unit == "px":
+            self._owner.size(cast(int, width), cast(int, height))
+        else:
+            self._owner.size_with_unit(width, height, unit)
         return self
 
     def theme(self, theme: Theme | None) -> Faceted:

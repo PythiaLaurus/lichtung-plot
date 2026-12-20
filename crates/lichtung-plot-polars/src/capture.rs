@@ -208,6 +208,7 @@ impl<'source> Capture<'source> {
         role: &'static str,
     ) -> BindingResult<SeriesBinding> {
         let native = input.native_slots();
+        let units = input.projected_units();
         let origin = Origin::from_input(&input);
         let (mut values, shape) = input.bind_series(self.source, role)?;
         if !native {
@@ -223,23 +224,29 @@ impl<'source> Capture<'source> {
             let field = Self::field(&info);
             values = values.retain(info, 1, field)?;
         }
-        Ok((values, shape))
+        Ok((crate::unit_input::wide(values, units)?, shape))
     }
 
     pub(super) fn columns(
         &self,
         input: impl ColumnsInput,
-    ) -> BindingResult<(Vec<Column>, DataSourceInfo)> {
+    ) -> BindingResult<(Vec<Column>, DataSourceInfo, crate::unit_input::ColumnUnits)> {
+        let units = input.projected_units();
         let origin = Origin::from_input(&input);
         let columns = input.bind_columns(self.source)?;
         let info = self.describe(origin, vec![columns[0].len(), columns.len()])?;
-        Ok((columns, info))
+        Ok((columns, info, units))
     }
 
     pub(crate) fn matrix_columns(
         &self,
         input: impl ColumnsInput,
-    ) -> BindingResult<(ResolvedColumns, DataSourceInfo)> {
+    ) -> BindingResult<(
+        ResolvedColumns,
+        DataSourceInfo,
+        crate::unit_input::ColumnUnits,
+    )> {
+        let units = input.projected_units();
         let origin = Origin::from_input(&input);
         let resolved = input.resolve_columns(self.source)?;
         let width = match &resolved.2 {
@@ -247,6 +254,6 @@ impl<'source> Capture<'source> {
             None => resolved.1.len(),
         };
         let info = self.describe(origin, vec![resolved.0, width])?;
-        Ok((resolved, info))
+        Ok((resolved, info, units))
     }
 }

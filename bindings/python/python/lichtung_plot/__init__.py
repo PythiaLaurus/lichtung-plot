@@ -8,6 +8,7 @@ from . import data as data
 from . import elements as elements
 from . import errors as errors
 from . import formatting as formatting
+from . import units as units
 from . import guides as guides
 from . import layout as layout
 from . import operation as operation
@@ -100,6 +101,7 @@ __all__ = [
     "facet_series",
     "forest",
     "formatting",
+    "units",
     "guides",
     "heatmap",
     "histogram",

@@ -181,12 +181,17 @@ impl PlotDescription {
         let PlotInput::Marginal { x, y } = self.payload.input.as_ref() else {
             return Err(Error::Data("expected a Marginal parent".into()));
         };
+        let [x, y] = [0, 1].map(|side| {
+            let v = [x, y][side];
+            self.source_unit(side)
+                .map_or_else(|| v.clone(), |unit| v.with_default_unit(unit))
+        });
         let mut base = match strip {
-            MarginalStrip::Top => PanelInputs::new().numeric(DataRole::Value, x.clone())?,
-            MarginalStrip::Right => PanelInputs::new().numeric(DataRole::Value, y.clone())?,
+            MarginalStrip::Top => PanelInputs::new().numeric(DataRole::Value, x)?,
+            MarginalStrip::Right => PanelInputs::new().numeric(DataRole::Value, y)?,
             MarginalStrip::Joint => PanelInputs::new()
-                .numeric(DataRole::X, x.clone())?
-                .numeric(DataRole::Y, y.clone())?,
+                .numeric(DataRole::X, x)?
+                .numeric(DataRole::Y, y)?,
         };
         for (role, column) in [
             (DataRole::Hue, self.payload.hue.as_ref()),

@@ -9,7 +9,7 @@ use crate::{
     data::{BindingSelector, RawKey},
     layout::AuthoredAxisSpec,
     spec::PlotKind,
-    units::{IntoUnit, Unit, UnitTarget},
+    units::{Equivalency, IntoUnit, Unit, UnitTarget},
     NumericValues, Result,
 };
 
@@ -108,6 +108,10 @@ pub(super) fn column_record(selector: &BindingSelector, unit: Value) -> Value {
 pub(super) struct Measurements {
     source: Option<Unit>,
     target: Option<UnitTarget>,
+    equivalency: Option<Equivalency>,
+    // Secondary positions may be authored in a compatible unit of their
+    // own. A bare endpoint or contribution inherits its role's reference.
+    auxiliary: bool,
     observed: Option<Unit>,
     columns: Vec<(BindingSelector, Unit)>,
 }
@@ -160,7 +164,9 @@ impl Measurements {
     pub(super) fn check(&self, actual: Option<&Unit>, column: Option<&Unit>) -> Result<()> {
         if let Some(source) = &self.source {
             if let Some(actual) = actual {
-                if !actual.same_representation(source) {
+                if self.auxiliary {
+                    actual.converter_to(source)?;
+                } else if !actual.same_representation(source) {
                     return Err(invalid(format!(
                         "declared source unit {} conflicts with column unit {}",
                         source.expression(),
@@ -181,7 +187,10 @@ impl Measurements {
             actual,
             self.target.as_ref().and_then(UnitTarget::fixed_unit),
         ) {
-            actual.converter_to(target)?;
+            // A replacement has to remain an observation of the captured
+            // physical quantity. Only the separate display conversion may
+            // use the axis's explicit relation.
+            actual.converter_in(target, self.equivalency)?;
         }
         Ok(())
     }
@@ -235,6 +244,11 @@ impl BindingRequirement {
         self.reference.measurements.as_ref()?.target.as_ref()
     }
 
+    /// Relation selected for display on this role's owning axis.
+    pub fn equivalency(&self) -> Option<Equivalency> {
+        self.reference.measurements.as_ref()?.equivalency
+    }
+
     /// Unit observed on a homogeneous input at capture. Without an explicit
     /// source, replacement data must supply compatible metadata.
     pub fn observed_unit(&self) -> Option<&Unit> {
@@ -250,7 +264,11 @@ impl BindingRequirement {
             .map_or(&[], |m| &m.columns)
     }
 
-    pub(super) fn set_measurement_axis(&mut self, axis: Option<&AuthoredAxisSpec>) -> Result<()> {
+    pub(super) fn set_measurement_axis(
+        &mut self,
+        axis: Option<&AuthoredAxisSpec>,
+        key: &str,
+    ) -> Result<()> {
         let measurements = &mut self.reference.measurements;
         if !matches!(
             self.value_type,
@@ -271,8 +289,20 @@ impl BindingRequirement {
         }
         if let Some(units) = axis.and_then(|axis| axis.units.as_deref()) {
             let policy = Arc::make_mut(measurements.get_or_insert_with(Arc::default));
-            policy.source.clone_from(&units.source);
-            policy.target.clone_from(&units.target);
+            policy.auxiliary = matches!(key, "lower" | "upper" | "right" | "deltas");
+            if key == "deltas" {
+                policy.source = units.source.as_ref().map(Unit::difference).transpose()?;
+                policy.target = match &units.target {
+                    Some(UnitTarget::Fixed(target)) => {
+                        Some(UnitTarget::Fixed(target.difference()?))
+                    }
+                    other => other.clone(),
+                };
+            } else {
+                policy.source.clone_from(&units.source);
+                policy.target.clone_from(&units.target);
+                policy.equivalency = units.equivalency;
+            }
         }
         Ok(())
     }

@@ -241,7 +241,8 @@ not substitute JavaScript arithmetic for the exact renderer rounding contract.
 
 ### Common Unit And Factor Content
 
-NumericUnit never infers a conversion from its text. PerLabel SI combines the
+The [scientific measurement](10_SCIENTIFIC_UNITS.md) determines the value
+and effective unit before formatting. NumericUnit never infers a conversion from its text. PerLabel SI combines the
 selected symbol and unit after the configured separator (`1 km`); other units
 follow the complete prefix/number/suffix text. Without a unit request, selected
 prefixes remain ordinary per-label affixes. Shared requires equal resolved factors
@@ -558,6 +559,31 @@ integer days or Unix nanoseconds, never rounded screen coordinates or a
 machine-local clock. Formatting cannot move fixed positions. Automatic density
 may depend on label size. An empty set has no note.
 
+Calendar locators enumerate aligned local clock readings and return distinct
+instants in ascending UTC order within the closed nanosecond window. Count
+only retained positions against the 4096 limit. Exceeding it is an error.
+Neither a skipped date nor an off-window occurrence may truncate the set.
+Automatic calendar candidates use the same defaults. Keep actual zone,
+offset and fold on captured instants. The options below belong to the
+locator; full recipes retain them, style recipes leave them alone.
+
+- `ambiguous` (`CalendarAmbiguous`): `both` by default; `earlier` or `later`
+  selects the corresponding occurrence before window clipping. `error`
+  rejects a repeated reading if either occurrence would be in view.
+- `nonexistent` (`CalendarNonexistent`): `skip` by default for second, minute
+  and hour. Day and coarser units default to `next_valid`, which takes the
+  first real instant after the gap on that same local date. A missing date
+  contributes nothing. Shifted and aligned ticks at the same instant count
+  once. `error` rejects a missing reading when the transition into valid
+  time is in view. These choices never change source timestamp resolution.
+
+Weekly ticks start on the Monday of the opening local week by default.
+An optional `week_anchor` (Rust `Date`, Python `datetime.date`, canonical
+Gregorian date string in recipes) fixes weekday and phase: use every local
+date `anchor + k × 7 × step` days for any signed integer `k`. Clip only after
+resolving the actual instants. Reject `week_anchor` on other locators and
+units. Date axes use the same schedule directly in Gregorian days.
+
 Select one `TimeGranularity` for the set: `Year`, `Month`, `Day`, `Hour`,
 `Minute`, `Second` or `Subsecond` (lowercase keys in Python and recipes).
 The calendar unit sets a minimum precision, with Quarter mapped to Month and
@@ -623,6 +649,21 @@ in `crates/lichtung-plot/src/kind.rs`. Each replaces that axis's whole instructi
 gain no attachment. Actual categorical axes reject non-Automatic choices before
 fonts; interval scale-kind mismatch rejects. Counts do not change scientific
 limits, transforms, format or automatic display-range policy.
+
+Axis `Log` and `SymLog` require a finite base `b > 1`. The forward
+transform must increase in raw data order. For positive data, `Log` uses
+`log_b(x)` with inverse `b^u`. Exact base 10 retains the `Log10` policy.
+Visual reversal changes projected direction only. Keep the raw domain,
+generated powers, minor subdivisions and exact ticks in increasing data
+order; invert the reversal when mapping page positions back to data.
+Reject bases below one explicitly, without substituting their reciprocals.
+
+Axis `SymLog` uses finite positive `h = linthresh` and `linscale`. Its
+join magnitude is `a = linscale / (1 - 1/b)`. Use `x * (a/h)` inside
+`[-h,h]`, and `sign(x) * (a + log_b(abs(x)/h))` outside. The inverse
+uses `u * (h/a)` for `abs(u) <= a` and `sign(u) * h * b^(abs(u)-a)`
+elsewhere. [Color normalization](03_THEME_SYSTEM.md) defines its own
+join magnitude and allows decreasing scalar logs for ordinary `Log`.
 
 An independent categorical Canvas axis uses supplied category ticks even
 with explicit `TickGeneration::automatic()`. Before replacing a slot, reject

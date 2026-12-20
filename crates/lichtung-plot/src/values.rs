@@ -324,13 +324,19 @@ impl NumericValues {
         fallback: Option<&crate::units::Unit>,
         target: &crate::units::Unit,
         columns: &crate::data::VariableValues,
+        relation: Option<crate::units::Equivalency>,
     ) -> crate::Result<Self> {
         let converters = collect_source(columns.columns().map(|column| {
             let source = column.get_unit().or(fallback).ok_or_else(|| {
                 Error::Data(format!("{} has no source unit", column.name()).into())
             })?;
-            Ok((source, source.converter_to(target)?))
+            Ok((source, source.converter_in(target, relation)?))
         }))?;
+        if converters.is_empty() && !self.values.is_empty() {
+            return Err(Error::Data(
+                "nonempty measurements require at least one source column".into(),
+            ));
+        }
         let values = collect_source(self.values.iter().enumerate().map(|(row, &value)| {
             if !self.validity.is_valid(row) || !value.is_finite() {
                 return Ok(value);
@@ -355,13 +361,35 @@ impl NumericValues {
     /// Convert finite measurements into a new snapshot. Nulls, nonfinite values,
     /// source selections and field identities keep their original semantics.
     pub fn converted(&self, target: impl crate::units::IntoUnit) -> crate::Result<Self> {
+        self.convert_to(&target.into_unit()?, None)
+    }
+
+    /// Apply an explicit physical equivalency to a snapshot of this column.
+    pub fn converted_with(
+        &self,
+        target: impl crate::units::IntoUnit,
+        relation: crate::units::Equivalency,
+    ) -> crate::Result<Self> {
+        self.convert_to(&target.into_unit()?, Some(relation))
+    }
+
+    fn convert_to(
+        &self,
+        target: &crate::units::Unit,
+        relation: Option<crate::units::Equivalency>,
+    ) -> crate::Result<Self> {
         if let Some(columns) = self.variable_units() {
-            return self.convert_columns(None, &target.into_unit()?, columns);
+            return self.convert_columns(None, target, columns, relation);
         }
         let source = self
             .get_unit()
             .ok_or_else(|| Error::Data(format!("{} has no source unit", self.name()).into()))?;
-        self.convert_measurements(source, &target.into_unit()?)
+        if let Some(relation) = relation {
+            source.converter_to_with(target, relation)?;
+            self.convert_in(source, target, Some(relation))
+        } else {
+            self.convert_measurements(source, target)
+        }
     }
 
     pub(crate) fn convert_measurements(
@@ -369,28 +397,61 @@ impl NumericValues {
         source: &crate::units::Unit,
         target: &crate::units::Unit,
     ) -> crate::Result<Self> {
+        self.convert_in(source, target, None)
+    }
+
+    pub(crate) fn convert_in(
+        &self,
+        source: &crate::units::Unit,
+        target: &crate::units::Unit,
+        relation: Option<crate::units::Equivalency>,
+    ) -> crate::Result<Self> {
         if let Some(columns) = self.variable_units() {
-            return self.convert_columns(Some(source), target, columns);
+            return self.convert_columns(Some(source), target, columns, relation);
+        }
+        if source.same_representation(target) {
+            let mut result = self.clone();
+            result.unit = Some(Arc::new(Measurement::Single(target.clone())));
+            return Ok(result);
+        }
+        let converter = source.converter_in(target, relation)?;
+        self.map_measurements(target, |value| converter.convert(value))
+    }
+
+    /// Map a homogeneous numeric field without changing nulls or source slots.
+    pub(crate) fn map_measurements(
+        &self,
+        target: &crate::units::Unit,
+        mut map: impl FnMut(f64) -> crate::Result<f64>,
+    ) -> crate::Result<Self> {
+        let mut result = self.clone();
+        let values = collect_source(self.values.iter().enumerate().map(|(row, &value)| {
+            if !self.validity.is_valid(row) || !value.is_finite() {
+                return Ok(value);
+            }
+            map(value).map_err(|error| error.with_prefix(&format!("{} row {row}", self.name())))
+        }))?;
+        result.values = values.into();
+        result.unit = Some(Arc::new(Measurement::Single(target.clone())));
+        Ok(result)
+    }
+
+    /// Replace validated finite coordinates after a producer transformation,
+    /// retaining the column's field key, source selection and slot identities.
+    pub(crate) fn measured_result(
+        &self,
+        values: impl Iterator<Item = f64>,
+        unit: &crate::units::Unit,
+    ) -> crate::Result<Self> {
+        let values = collect_source(values.map(Ok))?;
+        if values.len() != self.len() || self.has_nulls() {
+            return Err(Error::Render(
+                "measured result does not align with its input".into(),
+            ));
         }
         let mut result = self.clone();
-        if !source.same_representation(target) {
-            let converter = source.converter_to(target)?;
-            let values = collect_source(self.values.iter().enumerate().map(|(row, &value)| {
-                if !self.validity.is_valid(row) || !value.is_finite() {
-                    return Ok(value);
-                }
-                converter.convert(value).map_err(|error| {
-                    error.with_prefix(&format!(
-                        "{} row {row}: {value} {} to {}",
-                        self.name(),
-                        source.expression(),
-                        target.expression()
-                    ))
-                })
-            }))?;
-            result.values = values.into();
-        }
-        result.unit = Some(Arc::new(Measurement::Single(target.clone())));
+        result.values = values.into();
+        result.unit = Some(Arc::new(Measurement::Single(unit.clone())));
         Ok(result)
     }
 

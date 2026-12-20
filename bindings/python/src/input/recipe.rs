@@ -218,6 +218,17 @@ fn object<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<Binding
         }
         return table(value, rows, columns, failures);
     }
+    if super::arrow::is_table(value)? {
+        return table(
+            value,
+            value.len()?,
+            value.getattr("column_names")?.len()?,
+            failures,
+        );
+    }
+    if super::arrow::is_vector(value)? {
+        return Ok(vector(value, value.len()?, failures));
+    }
     if super::instance(value, "pandas", "DataFrame")?
         || super::instance(value, "polars", "DataFrame")?
     {
@@ -262,6 +273,12 @@ fn vector<'a>(value: &Bound<'_, PyAny>, rows: usize, failures: &Failures) -> Bin
 }
 
 fn plot_vector<'a>(value: &Bound<'_, PyAny>) -> PyResult<BindingObject<'a>> {
+    if super::arrow::is_vector(value)? {
+        if let Some(axis) = super::arrow::temporal_vector(value, "value")? {
+            return axis_binding_object(value.py(), axis);
+        }
+        return super::arrow::vector(value)?.recipe_vector("value");
+    }
     if super::instance(value, "numpy", "ndarray")? {
         let kind = value
             .getattr("dtype")?
@@ -626,6 +643,12 @@ impl Field {
                 }
                 self.verify_dtype(&object.getattr("schema")?.get_item(&self.name)?)?;
             }
+            Source::External(table) => {
+                if table.names[index] != self.name {
+                    return Err(crate::data_error("recipe source identity changed"));
+                }
+                self.verify_dtype(&table.dtype(index)?)?;
+            }
             Source::Pandas(table) => {
                 let prior = self.host_key.as_ref().expect("pandas field");
                 if !pandas::same_captured_key(
@@ -643,9 +666,20 @@ impl Field {
 
     fn plot_vector<'a>(&self, source: &Source<'_>, index: usize) -> PyResult<BindingObject<'a>> {
         match source {
-            Source::Numpy { .. } => source
-                .numpy_column(index, Role::Numeric)?
-                .recipe_vector(&self.name),
+            Source::External(table) => {
+                if let Some(axis) = super::arrow::temporal(&table.object, index, &self.name)? {
+                    return axis_binding_object(table.object.py(), axis);
+                }
+                table.column(index)?.recipe_vector(&self.name)
+            }
+            Source::Numpy { object, .. } => {
+                if let Some(axis) = super::columns::numpy_date_column(object, index, &self.name)? {
+                    return axis_binding_object(object.py(), axis);
+                }
+                source
+                    .numpy_column(index, Role::Numeric)?
+                    .recipe_vector(&self.name)
+            }
             Source::Polars { object, .. } => {
                 let series = object.call_method1("to_series", (index,))?;
                 if let Some(axis) =
@@ -713,6 +747,20 @@ fn table<'a>(
 
 fn describe(source: &Source<'_>) -> PyResult<Vec<Field>> {
     match source {
+        Source::External(table) => table
+            .names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| {
+                Ok(Field {
+                    key: Some(RawKey::from(name)),
+                    name: name.clone(),
+                    numeric: table.numeric(index)?,
+                    host_key: None,
+                    host_dtype: Arc::new(table.dtype(index)?.unbind()),
+                })
+            })
+            .collect(),
         Source::Numpy { object, shape } => {
             let dtype = object.getattr("dtype")?;
             let numeric = array::dtype(&dtype)?.is_some_and(Dtype::numeric);

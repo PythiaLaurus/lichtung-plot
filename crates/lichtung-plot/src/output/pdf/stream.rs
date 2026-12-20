@@ -266,7 +266,9 @@ impl Stream {
     ) -> Result<()> {
         let mut transform = Affine2D::identity();
         let mut stack = Vec::new();
-        for (index, item) in items.enumerate() {
+        let mut items = items.enumerate().peekable();
+        let mut phrase = Vec::new();
+        while let Some((index, item)) = items.next() {
             crate::operation::checkpoint()?;
             match item {
                 PublicationItem::PushTransform(local) => {
@@ -337,7 +339,12 @@ impl Stream {
                             &mut self.content,
                         )?;
                     }
-                    self.mark(doc, &item, transform, clip)?;
+                    if doc.fonts.is_some() && matches!(item, PublicationItem::GlyphRun { .. }) {
+                        super::embed::collect_phrase(&mut phrase, item, &mut items)?;
+                        self.embedded_text(doc, &phrase, transform)?;
+                    } else {
+                        self.mark(doc, &item, transform, clip)?;
+                    }
                     if tagged {
                         self.content.end_marked_content();
                     }
@@ -347,6 +354,28 @@ impl Stream {
         if !stack.is_empty() {
             return Err(Error::Render("unclosed PDF scope".into()));
         }
+        Ok(())
+    }
+
+    fn embedded_text(
+        &mut self,
+        doc: &mut Document,
+        phrase: &[PublicationItem<'_>],
+        transform: Affine2D,
+    ) -> Result<()> {
+        let PublicationItem::GlyphRun { paint, .. } = phrase[0] else {
+            unreachable!()
+        };
+        self.content.save_state();
+        self.color(doc, paint, false)?;
+        doc.fonts.as_mut().expect("embedded").show(
+            self,
+            phrase,
+            transform,
+            doc.page_number,
+            &mut doc.next,
+        )?;
+        self.content.restore_state();
         Ok(())
     }
 
@@ -387,18 +416,14 @@ impl Stream {
             }
             PublicationItem::GlyphRun { glyphs, paint, .. } => {
                 self.color(doc, paint, false)?;
-                if let Some(fonts) = &mut doc.fonts {
-                    fonts.show(self, item, transform, doc.page_number, &mut doc.next)?;
-                } else {
-                    for glyph in glyphs {
-                        self.content
-                            .save_state()
-                            .op("cm")
-                            .operands(numbers(glyph.transform.then(transform)?.coeffs())?);
-                        path::contours(&mut self.content, &glyph.outline)?;
-                        path::fill(&mut self.content, FillRule::NonZero);
-                        self.content.restore_state();
-                    }
+                for glyph in glyphs {
+                    self.content
+                        .save_state()
+                        .op("cm")
+                        .operands(numbers(glyph.transform.then(transform)?.coeffs())?);
+                    path::contours(&mut self.content, &glyph.outline)?;
+                    path::fill(&mut self.content, FillRule::NonZero);
+                    self.content.restore_state();
                 }
             }
             PublicationItem::Image {

@@ -432,3 +432,64 @@ input.columns={binding="data",variables={indices=[2,0]}}
     full.build_with(&memory)?;
     Ok(())
 }
+
+#[test]
+fn rebinding_a_wavelength_column_keeps_the_relation_on_its_display_axis() -> Result<()> {
+    let relation = lichtung_plot::units::Equivalency::spectral();
+    let time = N::new("t", [0., 1.]).unit("s")?;
+    let wavelength = N::new("wavelength", [500., 600.]).unit("nm")?;
+    let plot = Plot::line(time.clone(), wavelength).y_target_unit_with("Hz", relation)?;
+    let recipe = round_trip(&plot.get_recipe()?)?;
+    assert_eq!(
+        role(&recipe, "plot.input.xy.y").equivalency(),
+        Some(relation)
+    );
+    assert_eq!(role(&recipe, "plot.input.xy.x").equivalency(), None);
+    let replace = |column: &N| recipe.build_with([("x", &time), ("y", column)]);
+    let microns = N::new("wavelength", [0.5, 0.6]).unit("µm")?;
+    let restored = replace(&microns)?;
+    let RecipeFigure::Line(ref line) = restored else {
+        panic!("line")
+    };
+    line.render()?;
+    assert_eq!(y(restored)?.get_unit(), microns.get_unit());
+    assert!(replace(&N::new("frequency", [5e14, 6e14]).unit("Hz")?).is_err());
+    assert!(replace(&N::new("untyped", [500., 600.])).is_err());
+    Ok(())
+}
+
+#[test]
+fn waterfall_rebinds_contributions_in_difference_units_and_preserves_the_base() -> Result<()> {
+    use lichtung_plot::{stats::WaterfallField, CategoryValues};
+    let labels = CategoryValues::new("stage", ["one", "two"])?;
+    let values = N::new("change", [5., -10.]).unit("Δ°C")?;
+    let chart = Plot::waterfall(labels.clone(), values.clone(), 68.)
+        .x_unit("°F")?
+        .x_target_unit("°C")?;
+    let recipe = round_trip(&chart.get_recipe()?)?;
+    let input = role(&recipe, "plot.input.deltas.deltas");
+    assert_eq!(input.source_unit(), Some(&Unit::parse("Δ°F")?));
+    assert_eq!(input.observed_unit(), values.get_unit());
+    assert_eq!(
+        input.target_unit().unwrap().fixed_unit(),
+        Some(&Unit::parse("Δ°C")?)
+    );
+    let build = |changes: &N| {
+        let bindings = Bindings::new()
+            .bind("labels", &labels)?
+            .bind("deltas", changes)?;
+        recipe.build_with(&bindings)
+    };
+    for changes in [values, N::new("change", [9., -18.])] {
+        let RecipeFigure::Waterfall(rebuilt) = build(&changes)? else {
+            panic!("waterfall")
+        };
+        let result = rebuilt.stat_result()?;
+        let DataPayload::Numeric(end) = result.values(WaterfallField::End).unwrap() else {
+            panic!("numeric endpoints")
+        };
+        assert_eq!(end.iter().collect::<Vec<_>>(), [Some(25.), Some(15.)]);
+    }
+    assert!(build(&N::new("change", [9., -18.]).unit("°F")?).is_err());
+    Ok(())
+}

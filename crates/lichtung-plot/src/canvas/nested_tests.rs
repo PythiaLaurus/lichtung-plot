@@ -1494,7 +1494,7 @@ fn nested_canvas_scale_groups_reject_units_bridged_by_untyped_member() -> crate:
             NumericValues::new("y", [2.0, 5.0]),
         )
         .point_color(if let Some(unit) = unit {
-            channel.unit(unit)
+            channel.unit(unit).unwrap()
         } else {
             channel
         })

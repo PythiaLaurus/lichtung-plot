@@ -62,8 +62,9 @@ NumPy strided/reversed views and MaskedArray inputs retain logical order and
 validity; a true NumPy mask means missing. pandas nullable columns retain their
 available null/NaN distinction. Dates, timezone-aware datetimes and durations
 bind as exact temporal coordinates from native Python values and NumPy, pandas or
-Polars data; naive datetimes, including NumPy `datetime64`, are rejected rather
-than assigned a zone. Decimal/nested observations and NumPy object arrays require
+Polars data. NumPy `datetime64[D]` and `datetime64[W]` arrays supply calendar
+dates; `NaT` and masked entries are missing. Sub-day `datetime64` columns
+carry no timezone and cannot supply instants. Decimal/nested observations and NumPy object arrays require
 an explicit upstream projection. pandas object columns are admitted only as
 string/null categories. Unbound columns are not materialized
 merely because they belong to a source.
@@ -356,6 +357,147 @@ the complete `category_order` you supplied. Reversal and label selection
 leave these tick indices intact. Selection accepts the same `every`, `offset`
 and `endpoints` options as `plot.x_category_labels()`.
 
+### Scientific units on plot axes
+
+Use `x_unit` or `y_unit` to declare what the original numbers measure.
+Choose a target to convert measurements on the same axis. Bare limits
+capture the current fixed target or, without one, the source unit.
+
+```python
+from lichtung_plot import line
+from lichtung_plot.data import DataRole
+from lichtung_plot.units import Quantity, Unit, UnitRegistry, UnitTarget
+
+plot = line(x=[0., 1.], y=[10., 20.]).x_unit("s").y_unit("mm")
+plot.y_limits(0, 20).y_target_unit("cm")  # displays 0–2 cm
+assert plot.get_y_target_unit().fixed_unit == Unit("cm")
+assert plot.get_y_physical_limits()[1] == (20, Unit("mm"))
+assert plot.data(DataRole.Y).numeric().unit.expression == "mm"
+plot.overlay(line(x=[0., 1.], y=[1., 2.]).x_unit("s").y_unit("cm"))
+```
+
+Calling `y_limits(0, 20)` after selecting cm would set a 0–20 cm window.
+Use `y_limits(Quantity(0, "mm"), Quantity(20, "mm"))` to make the window
+independent of call order. `UnitTarget.automatic()` uses the training domain;
+`domain="visible"` selects the visible range. Passing `None` to a target
+setter restores inference. Clearing a source declaration preserves units
+attached to the original column. Read the effective unit and explicit limits
+from the rendered panel’s `LayoutNode.y_unit` and `y_physical_limits`.
+Use `NumericValues.converted("cm")` to produce a separate column with its
+original validity mask and source positions.
+
+`UnitRegistry.standard().define("lab_step", Quantity(0.5, "mm"))` returns
+a new scope. Pass its `parse("lab_step")` result directly to the plot to
+retain the definition. For scalar conversions use `Quantity(20, "°C").to("°F")`;
+for repeated conversions use `Unit("°C").converter_to("°F")`. The converter's
+`convert` method accepts exact Python integers as well as floats. Use
+`Unit("°C").delta()` for temperature differences.
+
+Select physical equivalencies explicitly on each axis or conversion:
+
+```python
+from lichtung_plot import line
+from lichtung_plot.units import Equivalency
+
+spectral = Equivalency.spectral()
+spectrum = line(x=[500., 600.], y=[1., 2.]).x_unit("nm").x_limits(400, 800)
+spectrum.x_target_unit("Hz", equivalency=spectral)
+assert spectrum.get_x_equivalency() == spectral
+```
+
+A 500 nm vacuum wavelength corresponds to 599,584,916,000,000 Hz. The
+800 nm endpoint gives the lower frequency. A fixed target is required.
+Passing `x_target_unit(None)` clears the target and active relation. Limits
+already set in Hz retain the relation needed to recover their wavelengths,
+including after a full recipe round trip. To convert a column independently,
+pass `equivalency=spectral` to `NumericValues.converted("Hz", ...)`.
+
+Before replacing measured data, inspect the requirements for each role:
+
+```python
+from lichtung_plot import line
+from lichtung_plot.units import Equivalency, Unit
+
+plot = line(x=[500., 600.], y=[1., 2.]).x_unit("nm")
+plot.x_target_unit("Hz", equivalency=Equivalency.spectral())
+recipe = plot.get_recipe()
+roles = {r.role: r for b in recipe.bindings() for r in b.requirements}
+axis = roles["plot.input.xy.x"]
+assert axis.source_unit == Unit("nm")
+assert axis.target_unit.fixed_unit == Unit("Hz")
+assert axis.equivalency == Equivalency.spectral()
+```
+
+Here bare replacement numbers are wavelengths in nanometres. When the
+original column supplies its own unit instead, `observed_unit` records
+that fact and the replacement needs compatible metadata. You can replace
+a column in nm with a column in µm. A column in Hz would change the
+measured quantity. The spectral relation applies only to the display.
+For a group of columns, `observed_column_units` pairs each original
+selector with its measurement unit.
+
+### Align table columns to a physical X axis
+
+```python
+from lichtung_plot import line, table
+from lichtung_plot.layout import PanelPath
+
+clock = line(x=[0, 10000], y=[0, 1]).x_unit("ms").x_limits(0, 10000)
+labels = table(rows=[["start", "sample", "end"]])
+labels.align_columns(PanelPath.root(), positions=[0, 2, 10]).column_position_reference("s")
+clock.component(labels, side="bottom")
+clock.x_target_unit("s")  # "sample" stays at 2 s, previously 2000 ms
+```
+
+For different units in the same table, pass a `Quantity` for each position.
+`get_column_alignment()` returns the original magnitudes and
+`get_column_position_references()` returns the units in column order.
+Bare numbers without a reference use the panel's current coordinates.
+`column_position_unit()` only checks the literal unit on major tick labels.
+
+### Logarithmic levels and densities
+
+```python
+from lichtung_plot.units import Quantity, Unit
+
+air = Unit("dB_SPL_20uPa")
+water = Unit("dB_SPL_1uPa")
+custom = Unit.log_level("SPL", Quantity(5, "µPa"), kind="rms_sound_pressure")
+reading = Quantity(20, "µPa")
+assert reading.to(air).value == 0
+assert round(reading.to(water).value, 4) == 26.0206
+assert air.reference == Quantity(20, "µPa")
+assert air.format("unicode") == "dB re 20 µPa"
+assert Quantity(50, "µPa").to(custom).value == 20
+assert air.delta().log_kind == "amplitude"
+```
+
+A level captures a positive linear reference with physical dimensions.
+Use `Unit.log_ratio("dB", kind="power")` for a power ratio or
+`kind="amplitude"` for an amplitude ratio. Named levels such as `dBm`
+carry their own reference. Bare `SPL` needs a reference pressure. Bare
+`dBu` is ambiguous. Use `dBu_audio` for voltage relative to 775 mV RMS,
+`dBu_field` for field strength relative to 1 µV/m, or `dBµW` for power
+relative to 1 µW. Read the original spelling with `expression` and use
+`format("unicode")` for a canonical label. Automatic axis titles retain the
+input spelling. Use `plot.y_label(air.format("unicode"))` to display
+`dB re 20 µPa` when the target was supplied as `dB_SPL_20uPa`.
+
+Inspect `Unit.family`, `kind`, `dimension` and `symbolic_factors` to identify
+the measurement and its remaining dependencies. `contexts` maps conditional
+identities to descriptions. `measurements` maps versioned CODATA identities
+to immutable `Measurement` records with a source definition name (`unit`),
+decimal strings (`nominal`, `standard_uncertainty`) and a rational `exponent`.
+A nominal value alone cannot authorize conversion. These factors must cancel.
+
+`Converter.derivative(at)` returns the signed local slope.
+`propagate_uncertainty(at, uncertainty)` uses its magnitude for first-order
+propagation. Use `convert_density(at, density)` for a continuous density and
+`convert_bin_density((lower, upper), density)` for the mean density of a
+finite bin. Both take values in the source coordinate. See
+`examples/scientific_units.py` for sound pressure plots and a vacuum
+spectrum converted from W/nm to W/THz.
+
 ### Numeric and temporal rulers
 
 Pass `values=` for automatic limits, `window=` for an
@@ -410,9 +552,16 @@ Omit `major` for automatic ticks. For numbers, pass a `TickGeneration` and use t
 `minor_format`, `title`, `visible` and `result_unit`. The effective minor
 formatter is available through `options.minor_ticks.get_format()`.
 
-Use `datetime.date` for dates, an aware `datetime` or `Timestamp` for
+Dates outside years 1–9999 are returned as immutable `data.Date` values.
+For example, `data.Date(0, 2, 29).isoformat()` returns `"0000-02-29"`.
+Use `data.Date.fromisoformat("-0001-12-31")` or pass a signed year, month
+and day. The `year`, `month` and `day` properties are exact. A date works
+as a recipe key or axis coordinate without a timezone. Years 1–9999 read
+back as `datetime.date` and match the corresponding `data.Date` keys.
+
+Use `datetime.date` or `data.Date` for dates, an aware `datetime` or `Timestamp` for
 instants, and `timedelta` or `Duration` for elapsed time. The `window` and
-`exact_ticks` properties return `date`, `Timestamp` or `Duration`, respectively.
+`exact_ticks` properties return `date`/`data.Date`, `Timestamp` or `Duration`, respectively.
 Use `major=TimeTicks(...)` for time ticks, or pair typed positions with
 `str` or `Text` labels. Numeric scales, breaks, formatters, minor ticks
 and result units do not apply.
@@ -506,6 +655,20 @@ boundary ticks and the note respectively. Each accepts a mapping from
 Quarter and week steps use month and day formatting. `TimeTicks.elapsed`
 and `TimeTicks.function` accept the same format. A plain pattern string is
 shorthand for `TimeFormat.pattern(...)`; explicit tick labels are verbatim.
+
+`TimeTicks.calendar("minute", step=15, ambiguous="both", nonexistent="skip")`
+keeps both occurrences of a repeated local time and skips missing readings.
+For `ambiguous`, choose `"earlier"` or `"later"` to select one occurrence
+before clipping, or `"error"` to reject ambiguity. For `nonexistent`,
+`"next_valid"` moves to the first valid time on the same date and `"error"`
+rejects a gap. Seconds, minutes and hours default to `"skip"`; day and
+larger units default to `"next_valid"`. Both omit a wholly skipped date.
+`TimeFormat.concise()` shows each repeated reading's actual UTC offset.
+
+Weekly ticks align to the Monday of the opening week. Set `week_anchor`
+to a `datetime.date` to choose a weekday and a fixed starting week. For
+example, `TimeTicks.calendar("week", step=2, week_anchor=date(2024, 1, 7))`
+keeps the same alternating Sundays when the window changes.
 
 ## Move a legend into the grid
 
@@ -1164,6 +1327,14 @@ assert (first.duration_ns, second.duration_ns) == (200_000_000, 350_000_000)
 frames = Frames([first, second])
 ```
 
+For physical axes, set a common target such as `y_target_unit("cm")` or
+`y_target_unit(UnitTarget.automatic())` on the plots. With shared domains,
+automatic selection uses observations from all configured frames. Each
+axis that needs an equivalency must explicitly select it on its own plot.
+`series.domains("per_frame")` allows each figure to select its own unit.
+Inspect the effective units on the rendered layout nodes. A `TimedOutput`
+keeps the units and projection of that particular render.
+
 Each pair gives a figure and a positive display time. You can also append
 an existing `ConfiguredFrame` or `TimedOutput` without passing another duration.
 For example, `Frames([first]).push(second)` builds a new two-frame sequence.
@@ -1511,6 +1682,13 @@ and text that can be mapped back to Unicode. If a label cannot be
 embedded faithfully, the error identifies the page and text. The default
 `text="outline"` draws the labels as paths and keeps the bookmarks usable.
 
+Embedded labels retain the original characters of ligatures, combining
+marks and assembled mathematical delimiters. For a variable TrueType or
+CFF2 font, the selected weight is frozen in a static subset. A variable
+font must provide usable instance data and permit subsetting. A reader's
+selection of mixed right-to-left and left-to-right text can vary; check
+the order of signs, digits and units when copying a technical label.
+
 ### Position content on a finished figure
 
 When adding a `composition.Placement`, distinguish **where it goes** from
@@ -1519,7 +1697,10 @@ When adding a `composition.Placement`, distinguish **where it goes** from
 - `layout.PlacePoint.axes(rect.x(0.5), 20)` combines a rectangle coordinate
   with a fixed CSS-pixel coordinate. Apply `.offset(dx, dy)` after positioning.
 - `PlacePoint.project((x, y), panel=path)` places the target on the frozen
-  base's scientific axes. Choose a secondary axis with, for example,
+  base's scientific axes. Either coordinate may be a `Quantity`. For example,
+  `PlacePoint.project((Quantity(10, "mm"), 5.))` places x at 1 on a cm axis.
+  `projected_units` returns the two source units alongside the raw coordinates
+  in `projected_target`. Choose a secondary axis with, for example,
   `x_axis=AxisRef.secondary("top", 0)`. Use typed dates, aware instants or
   durations. For Boolean, numeric or tuple category keys use
   `DataCoordinate.key(...)`; for positioned series use `key_series` or
@@ -1527,5 +1708,8 @@ When adding a `composition.Placement`, distinguish **where it goes** from
 - For content that needs a scientific projection, use
   `Placement(..., projection_from=path)` to borrow from the first base or
   `projection_from=(output, path)` to borrow from another frozen figure.
+  New measurements convert to the supplier's frozen units. Bare columns
+  require explicit source defaults on physical axes. Each projected quantity
+  or new layer can use the equivalency selected on its own frozen axis.
   The placement's `x_axis` and `y_axis` select the content axes independently
   of the projected target. Fixed images and text do not take a projection.

@@ -97,6 +97,17 @@ deps-check:
 test-cli:
     cargo test --locked --offline -p lichtung-plot-cli --test commands
 
+# Compare physical conversions, axis placement and replacement requirements.
+test-units:
+    cargo test --locked --offline -p lichtung-plot --no-fail-fast --lib \
+        --test lines --test recipes --test distributions --test estimates --test layout -- \
+        units:: measurements:: cf_time:: calendar_tests:: physical_pages_keep_exact_viewport \
+        calendar_keys_rebuild_across_the_full_native_year_range
+
+# Enable uom only on the adapter that consumes typed SI values.
+test-unit-adapters:
+    cargo test --locked --offline -p lichtung-plot-ndarray -p lichtung-plot-polars --features lichtung-plot-ndarray/uom --test units
+
 # Exercise native atomic-output contracts, including target-specific handle rules.
 test-output:
     cargo test --locked --offline -p lichtung-plot --lib orchestrator::artifacts::

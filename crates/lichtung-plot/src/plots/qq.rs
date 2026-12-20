@@ -162,11 +162,47 @@ impl PreparedQq {
             .x_col()
             .ok_or_else(|| Error::Data("Q-Q plot: value column not set".into()))?;
         let values = crate::data::strict_finite_f64(data, column, "Q-Q plot")?;
+        let map = chart.estimate_converter(1)?;
+        if chart.qq_line_spec() != QqLine::Hidden && map.as_ref().is_some_and(|m| !m.is_affine()) {
+            return Err(Error::Data(
+                "a nonlinear Q-Q conversion cannot preserve a straight reference line; hide the line or convert the samples before fitting".into(),
+            ));
+        }
         let mut prepared = prepare_qq(
             &values,
             chart.qq_line_spec(),
+            map.as_ref()
+                .is_some_and(crate::units::Converter::is_decreasing),
             data.source_resources().captures_results(),
         )?;
+        // Preserve the original slots and ties. Distinct ranks cannot be
+        // merged by rounding the display coordinates.
+        if let Some(map) = map {
+            let mut previous = None;
+            for value in &mut prepared.observed {
+                crate::operation::check()?;
+                let target = map.convert(*value)?;
+                if let Some((raw, displayed)) = previous {
+                    if (*value).partial_cmp(&raw) != Some(std::cmp::Ordering::Equal)
+                        && target.partial_cmp(&displayed) == Some(std::cmp::Ordering::Equal)
+                    {
+                        return Err(Error::Data(
+                            "Q-Q observations collapse after unit conversion".into(),
+                        ));
+                    }
+                }
+                previous = Some((*value, target));
+                *value = target;
+            }
+            if let Some(line) = &mut prepared.line {
+                (line.intercept, line.slope) = crate::units::Converter::affine_model(
+                    None,
+                    Some(&map),
+                    line.intercept,
+                    line.slope,
+                )?;
+            }
+        }
         prepared.order = chart.payload.axis_order;
         prepared.line_alpha = line_alpha;
         for source in &mut prepared.alphas {
@@ -507,7 +543,12 @@ fn reference_clip_error() -> Error {
     Error::Data("Q-Q plot: reference line cannot be clipped to the displayed finite range".into())
 }
 
-fn prepare_qq(values: &[f64], line_mode: QqLine, capture: bool) -> Result<PreparedQq, Error> {
+fn prepare_qq(
+    values: &[f64],
+    line_mode: QqLine,
+    decreasing: bool,
+    capture: bool,
+) -> Result<PreparedQq, Error> {
     if values.len() < 2 {
         return Err(Error::Data(
             format!(
@@ -523,7 +564,8 @@ fn prepare_qq(values: &[f64], line_mode: QqLine, capture: bool) -> Result<Prepar
     }
     let mut order = crate::data::source::collect_source((0..values.len()).map(Ok))?;
     crate::data::source::sort_source_by(&mut order, |a, b| {
-        values[*a].total_cmp(&values[*b]).then(a.cmp(b))
+        let cmp = values[*a].total_cmp(&values[*b]);
+        (if decreasing { cmp.reverse() } else { cmp }).then(a.cmp(b))
     })?;
     let observed = crate::data::source::collect_source(order.iter().map(|&row| Ok(values[row])))?;
     let alphas = crate::data::source::collect_source(order.iter().map(|&slot| {

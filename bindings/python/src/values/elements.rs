@@ -631,7 +631,7 @@ pub(crate) fn bind_layer_axis(
             let len = built.len();
             return retain_mapping_selection(built, len, mapping_ref, selection);
         }
-        if sample.is_instance(&py_date)? {
+        if sample.is_instance_of::<super::data::PyCalendarDate>() || sample.is_instance(&py_date)? {
             let mut vals = Vec::with_capacity(items.len());
             for it in &items {
                 if it.is_none() {

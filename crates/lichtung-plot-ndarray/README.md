@@ -63,3 +63,86 @@ output methods as in [lichtung-plot](https://docs.rs/lichtung-plot).
 [More figures](https://github.com/PythiaLaurus/lichtung-plot/blob/main/README.md#gallery)
 
 Licensed under MIT OR Apache-2.0.
+
+## Physical units (0.7 development API)
+
+Declare the source on bare axes, or use `binding::with_unit` on a numeric
+input to carry the measurement into any numeric role. A target controls
+conversion. With a fixed cm target, the following bare limits mean 0–2 cm.
+Setting limits before the target would capture the source unit instead.
+
+```rust
+use lichtung_plot_ndarray::{binding::with_unit, Line};
+use ndarray::array;
+
+let time = array![0., 1.];
+let distance = array![10., 20.];
+let plot = Line::new(time.view(), with_unit(distance.view(), "mm")?)?
+    .x_unit("s")?
+    .y_target_unit("cm")?
+    .y_limits(0., 2.);
+assert_eq!(plot.get_y_unit_declaration(), Some("mm"));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+For a wide selection, declare units by original logical column index on the source, e.g.
+`projection.with_units([(3, "mm"), (2, "cm")])?`, then select `[3, 2]`
+in `Line::from_data`.
+The order of the declarations is irrelevant. A mixed-unit y selection exposes
+its original columns through `DataPayload::Variables`. Give it a common target
+such as `.y_target_unit("cm")?`. Column names and labels never supply units.
+
+For a wavelength axis, `.y_target_unit_with("Hz", Equivalency::spectral())?`
+selects the physical relation. Read it with `get_y_equivalency()`. Use
+`.y_limits(Quantity::new(400., "nm")?, Quantity::new(0.8, "µm")?)`
+to specify a window independently of the display target. Both types live
+in `units`.
+
+A recipe records observed metadata as a requirement on replacement data.
+Inspect `observed_unit()` or `observed_column_units()` on each binding
+requirement. Supply actual replacement units with
+`Bindings::new().bind("data", next)?.column_units("data", [(BindingSelector::index(3), "cm"), (BindingSelector::index(2), "mm")])?`
+and pass the bindings to `recipe.build_with(&bindings)?`. Use the binding names
+from `recipe.bindings()` and declare units on the new source before key mapping.
+
+### Typed SI quantities
+
+The default installation does not depend on uom. To import typed quantities,
+enable the adapter's `uom` feature and use the same version in your application:
+
+```toml
+[dependencies]
+lichtung-plot-ndarray = { version = "0.7.0", features = ["uom"] }
+uom = { version = "=0.38.0", default-features = false, features = ["si", "f32", "f64", "std"] }
+```
+
+Call `binding::uom_values("distance", &lengths)?` to snapshot the data.
+It accepts homogeneous iterators, including strided ndarray views and nullable
+entries, for all 117 quantities in `uom::si::f32` and `uom::si::f64` in 0.38.0.
+The result is owned `NumericValues`, usable in either Rust adapter. Lengths retain their
+stored metres even when originally constructed with millimetres. Temperature
+points and intervals use separate source units. Finite `f32` magnitudes widen
+exactly to `f64`, including subnormals. This preserves the stored value; any
+rounding during construction has already occurred.
+
+The adapter keeps angles in radians, solid angles in steradians, and counts
+in number densities. It distinguishes torque from energy and activity from
+frequency. Quantities with the same native unit can share it: both electric
+displacement and charge per area use `C/m²`. For a custom base system,
+pass its magnitudes and declare the source unit explicitly.
+
+For example, `uom` stores information in bytes. A 12-bit payload occupies
+1.5 bytes in the snapshot. Convert the column to display bits:
+
+```rust
+use lichtung_plot_ndarray::{binding::uom_values, Result};
+use uom::si::{f32::Information, information::bit};
+
+fn main() -> Result<()> {
+    let sizes = [Information::new::<bit>(12.), Information::new::<bit>(24.)];
+    let bytes = uom_values("payload", &sizes)?;
+    assert_eq!(bytes.get(0), Some(Some(1.5)));
+    assert_eq!(bytes.converted("bit")?.get(0), Some(Some(12.)));
+    Ok(())
+}
+```

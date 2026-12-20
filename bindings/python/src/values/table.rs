@@ -128,6 +128,7 @@ fn temporal_value(value: &Bound<'_, PyAny>) -> PyResult<Option<CellValue>> {
         || pandas_timestamp
         || value.get_type().is(&timedelta_type)
         || pandas_timedelta
+        || value.is_instance_of::<data::PyCalendarDate>()
         || value.get_type().is(&date_type)
     {
         return match capture_key(value)? {

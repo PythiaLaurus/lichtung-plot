@@ -149,13 +149,15 @@ fn raw(array: &dyn Array, index: usize) -> Result<Option<RawKey>> {
         DataType::Utf8 => RawKey::String(value!(StringArray).to_owned()),
         DataType::LargeUtf8 => RawKey::String(value!(LargeStringArray).to_owned()),
         DataType::Utf8View => RawKey::String(value!(StringViewArray).to_owned()),
-        DataType::Date32 => RawKey::Date(date(i64::from(value!(Date32Array)))?),
+        DataType::Date32 => {
+            RawKey::Date(Date::from_days_since_epoch(i64::from(value!(Date32Array)))?)
+        }
         DataType::Date64 => {
             let millis = value!(Date64Array);
             if millis % 86_400_000 != 0 {
                 return Err(invalid("Date64 is not an exact calendar day"));
             }
-            RawKey::Date(date(millis / 86_400_000)?)
+            RawKey::Date(Date::from_days_since_epoch(millis / 86_400_000)?)
         }
         DataType::Timestamp(unit, zone) => {
             let value = match unit {
@@ -195,20 +197,6 @@ fn raw(array: &dyn Array, index: usize) -> Result<Option<RawKey>> {
     Ok(Some(key))
 }
 
-fn date(days: i64) -> Result<Date> {
-    let epoch = chrono::NaiveDate::from_ymd_opt(1970, 1, 1).expect("epoch");
-    let days =
-        chrono::TimeDelta::try_days(days).ok_or_else(|| invalid("calendar day out of range"))?;
-    let date = epoch
-        .checked_add_signed(days)
-        .ok_or_else(|| invalid("calendar day out of range"))?;
-    Date::new(
-        date.year(),
-        u8::try_from(date.month()).expect("month"),
-        u8::try_from(date.day()).expect("day"),
-    )
-}
-
 fn multiplier(unit: TimeUnit) -> i128 {
     match unit {
         TimeUnit::Second => 1_000_000_000,
@@ -220,24 +208,18 @@ fn multiplier(unit: TimeUnit) -> i128 {
 
 fn timestamp(value: i64, multiplier: i128, zone: Option<&str>) -> Result<RawKey> {
     let nanos = i128::from(value) * multiplier;
-    let seconds = i64::try_from(nanos.div_euclid(1_000_000_000))
-        .map_err(|_| invalid("timestamp exceeds native range"))?;
-    let remainder = u32::try_from(nanos.rem_euclid(1_000_000_000)).expect("nanosecond");
+    let timestamp = Timestamp::from_unix_ns(nanos)?;
     if let Some(zone) = zone {
         let zone = if let Ok(offset) = zone.parse::<chrono::FixedOffset>() {
-            TimeZone::FixedOffset(offset.local_minus_utc())
+            TimeZone::fixed_offset(offset.local_minus_utc())?
         } else {
-            TimeZone::Iana(zone.to_owned())
+            TimeZone::iana(zone)?
         };
-        let offset = if let TimeZone::FixedOffset(offset) = zone {
-            Some(offset)
-        } else {
-            None
-        };
-        return Timestamp::new(seconds, remainder, Some(zone), offset, None).map(RawKey::Instant);
+        return timestamp.with_zone(Some(zone)).map(RawKey::Instant);
     }
     // Arrow's timezone-free timestamp has no actual UTC interpretation.
-    let time = chrono::DateTime::from_timestamp(seconds, remainder)
+    let remainder = timestamp.nanos();
+    let time = chrono::DateTime::from_timestamp(timestamp.seconds(), remainder)
         .ok_or_else(|| invalid("local timestamp out of range"))?;
     crate::data::LocalTimestamp::new(
         Date::new(
