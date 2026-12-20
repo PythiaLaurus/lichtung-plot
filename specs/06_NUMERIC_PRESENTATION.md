@@ -499,10 +499,50 @@ unstable; source-order-sensitive keys need explicit stable tie order.
 ### Consumer Defaults
 
 Omission uses private profiles of the same engine, not NumericFormat::default
-everywhere. Default axes/Matrix cells/continuous numbers use Automatic magnitude
-grammar. Heatmap Values consumes its supplied format; point-only Coefficient
-requires the supplied format. Waterfall omission is Fractional(3)/Preserve/Keep.
-Explicit NumericFormat::default remains Fractional(2)/Preserve/Keep.
+everywhere. Generated automatic axis ticks with at least two distinct Binary64
+positions use the step-aligned grid profile below. Other omitted consumers
+(Matrix cells, continuous guides, annotations and probes), symbolic
+PowerOfTen/Multiplicative axis sources and fallback sources use Automatic
+magnitude grammar. Heatmap Values consumes its supplied format; point-only
+Coefficient requires the supplied format. Waterfall omission is
+Fractional(3)/Preserve/Keep. Explicit NumericFormat::default remains
+Fractional(2)/Preserve/Keep.
+
+#### Automatic Axis Grid Precision
+
+For a complete current-domain automatic axis source whose operands are all
+Binary64, choose one common decimal grid quantum from the whole group instead of
+from each value's magnitude. Let the step be the least positive adjacent
+difference of the distinct positions. Select the largest power of ten `10^q`
+for which both the step and every nonzero position align to an integer multiple
+within the binary64 representation tolerance of the group magnitude; require the
+decimal coefficient magnitude to be at most 1e12 and at most 20 fractional
+digits. This binds the
+common precision to the actual grid step and prevents binary rounding noise from
+appearing as extra decimal tails. If no such quantum exists (for example a
+nondecimal fixed step, a singleton, a symbolic power/geometric source, or an
+unrepresentable precision), keep the existing per-value omitted profile/retry.
+
+Choose one branch from the group's maximum `abs(v)`, normalizing signed zero to
+`0`, and format every member with that branch:
+
+| Group max abs, in order | Conversion / trim |
+| --- | --- |
+| >=1e12 or <0.01 | Scientific fractional `max(2, max_decade-q)` (at most 20), keep mantissa zeros; zero is `0` |
+| >=1000000 | Binary64 v/1000000.0, then exact conversion to Fixed Fractional(`max(0,6-q)`, at most 20); trim and append M |
+| >=10000 | Binary64 v/1000.0, then exact conversion to Fixed Fractional(`max(0,3-q)`, at most 20); trim and append k |
+| Otherwise | Fixed Fractional(`max(0,-q)`, at most 20); trim |
+
+The whole group shares one notation, suffix and precision, including across 1,
+zero, negative signs, affine offsets, unit conversion results, compact k/M
+thresholds and scientific magnitude thresholds. Equidistant grid positions
+therefore stay equally spaced on screen and do not manufacture a false step.
+For example step 0.25 from 1 through 2 renders `1, 1.25, 1.5, 1.75, 2`;
+a compact k grid renders `12k, 12.25k, 12.5k`; crossing the M threshold
+renders `0.9M, 1M`. An explicit NumericFormat (including rounding, precision,
+locale and affixes) bypasses this omitted profile unchanged.
+
+#### Automatic Magnitude Grammar
 
 Automatic normalizes actual signed zero and chooses by **unrounded abs(v)**:
 

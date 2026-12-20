@@ -1896,10 +1896,7 @@ fn generate_major_ticks_for_axis(
             source: crate::layout::TickSource::EXACT,
         })
     } else {
-        let labs = crate::data::source::collect_source(
-            pos.iter()
-                .map(|&v| crate::layout::panel::format_label(v, false, false, 0)),
-        )?;
+        let labs = crate::numeric::profiles::format_automatic_values(&pos)?;
         let operands = if capture_metadata {
             crate::data::source::collect_source(
                 pos.iter()
@@ -2220,9 +2217,7 @@ fn emit_floating_axis(
                 minor_numeric = Some(crate::data::source::source_arc(set)?);
                 labels
             } else {
-                mpos.iter()
-                    .map(|&v| crate::layout::panel::format_label(v, false, false, 0))
-                    .collect::<Result<Vec<_>>>()?
+                crate::numeric::profiles::format_automatic_values(&mpos)?
             }
         } else {
             vec![String::new(); mpos.len()]
@@ -3132,10 +3127,7 @@ fn emit_secondary_axis(
                         let numeric = Some(crate::data::source::source_arc(set)?);
                         (labels, numeric)
                     } else {
-                        let labels = crate::data::source::collect_source(
-                            mpos.iter()
-                                .map(|&v| crate::layout::panel::format_label(v, false, false, 0)),
-                        )?;
+                        let labels = crate::numeric::profiles::format_automatic_values(&mpos)?;
                         (labels, None)
                     }
                 } else {

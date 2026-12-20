@@ -163,11 +163,7 @@ impl Axis {
                         minor_numeric = Some(crate::data::source::source_arc(set)?);
                         labels
                     } else {
-                        crate::data::source::collect_source(
-                            positions
-                                .iter()
-                                .map(|&v| crate::layout::panel::format_label(v, false, false, 0)),
-                        )?
+                        crate::numeric::profiles::format_automatic_values(&positions)?
                     }
                 } else {
                     crate::data::source::collect_source(
