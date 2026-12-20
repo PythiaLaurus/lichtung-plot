@@ -2,18 +2,21 @@
 //! or materialized opacity coefficient is never a measurement.
 use super::{
     description::{LineWidthDeclaration, PointSizeDeclaration},
-    Plot, PlotDescription, PlotInput,
+    AddedLayerContent, Plot, PlotDescription, PlotInput,
 };
 use crate::{
-    elements::LayerSlot,
+    elements::{AuthoredLayer, LayerSlot},
+    layout::PanelPath,
     scales::{AlphaTarget, ColorChannel, ColorSource, ScaleChannel as Channel, ScaleRef},
     spec::PlotKind,
     units::{IntoUnitTarget, Unit, UnitTarget},
     Error, NumericValues, Result,
 };
 use std::sync::Arc;
+mod groups;
+pub(crate) use groups::ScalePlan;
 
-type PhysicalDomain<'a> = ((f64, f64), Option<&'a Unit>);
+pub(crate) type PhysicalDomain<'a> = ((f64, f64), Option<&'a Unit>);
 
 const ALPHAS: [(Channel, AlphaTarget); 3] = [
     (Channel::PointAlpha, AlphaTarget::Point),
@@ -68,12 +71,71 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// Resolve the display measurement against the numeric training data.
     pub fn get_effective_scale_unit(&self, scale: impl Into<ScaleRef>) -> Result<Option<Unit>> {
         let (key, values) = self.description.scale_input(&scale.into())?;
+        for (_, member, unit) in self.description.shared_scale_targets()? {
+            if member == key {
+                return Ok(Some(unit));
+            }
+        }
         self.description.effective_unit_for(&key, values)
     }
 }
 
 impl PlotDescription {
-    fn physical_domain(&self, key: &ScaleRef) -> Option<PhysicalDomain<'_>> {
+    fn layer_content(&self, slot: LayerSlot) -> Option<&AddedLayerContent> {
+        let LayerSlot::Added(id) = slot else {
+            return None;
+        };
+        self.payload
+            .added_layers
+            .iter()
+            .find(|e| e.slot == id)
+            .map(|e| &e.content)
+    }
+
+    fn numeric_color(&self, slot: LayerSlot) -> Option<&ColorChannel> {
+        match self.layer_content(slot) {
+            Some(AddedLayerContent::Scientific(s)) => s.source.point_color_spec(),
+            Some(AddedLayerContent::Authored(a)) => a.point_color.as_ref(),
+            None if slot == LayerSlot::Primary && self.primary_present_spec() => {
+                self.point_color_spec()
+            }
+            None => None,
+        }
+    }
+
+    pub(crate) fn physical_domain(&self, key: &ScaleRef) -> Option<PhysicalDomain<'_>> {
+        if let Some(i) = key.component_index() {
+            let ColorChannel::Components { scale, .. } = self.numeric_color(key.slot())? else {
+                return None;
+            };
+            return Some((
+                scale.get_component_domain(i)?.as_pair(),
+                scale.reference_unit(i),
+            ));
+        }
+        if let Some(layer) = self.layer_content(key.slot()) {
+            return match layer {
+                AddedLayerContent::Scientific(s) => s.source.physical_domain(&primary(key)),
+                AddedLayerContent::Authored(l) => match key.channel() {
+                    Channel::PointColor => {
+                        let scale = l
+                            .continuous_color_scale
+                            .as_ref()
+                            .or_else(|| self.continuous_color_scale_spec())?;
+                        Some((scale.get_domain()?.as_pair(), scale.get_reference_unit()))
+                    }
+                    Channel::PointSize => {
+                        let scale = &l.point_size.as_ref()?.1;
+                        Some((scale.get_domain()?, scale.get_domain_unit()))
+                    }
+                    Channel::LineWidth => {
+                        let scale = &l.line_width.as_ref()?.1;
+                        Some((scale.get_domain()?, scale.get_domain_unit()))
+                    }
+                    _ => None,
+                },
+            };
+        }
         match key.channel() {
             Channel::PointColor | Channel::FillColor => {
                 self.continuous_color_scale_spec().and_then(|s| {
@@ -118,27 +180,100 @@ impl PlotDescription {
             source.converter_to(target)?;
             return Ok(Some(target.clone()));
         }
-        if policy.target_domain() == Some(crate::units::UnitTargetDomain::Visible) {
-            if let Some((domain, unit)) = self.physical_domain(key) {
-                let bounds = converted_domain(domain, unit.unwrap_or(source), source)?;
-                return policy.resolve(source, bounds).map(Some);
-            }
-        }
-        let mut domain = (f64::INFINITY, f64::NEG_INFINITY);
-        for v in values.iter().flatten().filter(|v| v.is_finite()) {
-            crate::operation::check()?;
-            domain = (domain.0.min(v), domain.1.max(v));
-        }
         policy
             .resolve(
                 source,
-                if domain.0 <= domain.1 {
-                    domain
-                } else {
-                    (0., 0.)
-                },
+                self.training_bounds(key, values, policy)?
+                    .unwrap_or((0., 0.)),
             )
             .map(Some)
+    }
+
+    // Test observation membership in the position column's own reference.
+    // This never retargets the position axis or feeds a visual size into the
+    // automatic unit policy.
+    fn visible_columns(
+        &self,
+        key: &ScaleRef,
+        len: usize,
+    ) -> Result<Vec<(&NumericValues, f64, f64)>> {
+        let mut columns = Vec::new();
+        for side in 0..2 {
+            let axis = &self.payload.axes[side];
+            let Some(window) = axis.window else { continue };
+            let positions = match self.layer_content(key.slot()) {
+                Some(AddedLayerContent::Scientific(layer)) => layer.source.measurement(side),
+                Some(AddedLayerContent::Authored(layer)) => {
+                    [layer.x.as_ref(), layer.y.as_ref()][side].and_then(|v| v.as_numeric())
+                }
+                None => self.measurement(side),
+            };
+            let Some(positions) = positions.filter(|c| c.len() == len) else {
+                continue;
+            };
+            let mut limits = [window.lower, window.upper];
+            if let Some(unit) = positions.get_unit().or_else(|| self.source_unit(side)) {
+                for (i, value) in limits.iter_mut().enumerate() {
+                    if let Some(from) = axis
+                        .units
+                        .as_deref()
+                        .and_then(|u| u.window[i].as_ref())
+                        .or_else(|| self.configuration_unit(side))
+                    {
+                        *value = from.converter_to(unit)?.convert(*value)?;
+                    }
+                }
+            }
+            columns.push((positions, limits[0], limits[1]));
+        }
+        Ok(columns)
+    }
+
+    fn training_bounds(
+        &self,
+        key: &ScaleRef,
+        values: &NumericValues,
+        policy: &UnitTarget,
+    ) -> Result<Option<(f64, f64)>> {
+        let source = values.get_unit().expect("measured scale");
+        if policy.target_domain() == Some(crate::units::UnitTargetDomain::Visible) {
+            if let Some((domain, unit)) = self.physical_domain(key) {
+                return converted_domain(domain, unit.unwrap_or(source), source).map(Some);
+            }
+        }
+        let visible = if policy.target_domain() == Some(crate::units::UnitTargetDomain::Visible) {
+            self.visible_columns(key, values.len())?
+        } else {
+            Vec::new()
+        };
+        let components = key
+            .component_index()
+            .and_then(|_| self.numeric_color(key.slot()));
+        let mut domain = (f64::INFINITY, f64::NEG_INFINITY);
+        for (i, v) in values.iter().enumerate() {
+            crate::operation::check()?;
+            let Some(v) = v.filter(|v| v.is_finite()) else {
+                continue;
+            };
+            if !visible.iter().all(|(column, lo, hi)| {
+                column
+                    .get(i)
+                    .flatten()
+                    .is_some_and(|v| v >= *lo && v <= *hi)
+            }) {
+                continue;
+            }
+            if let Some(ColorChannel::Components { values, .. }) = components {
+                if !values
+                    .iter()
+                    .all(|c| c.get(i).flatten().is_some_and(f64::is_finite))
+                {
+                    continue;
+                }
+            }
+            domain = (domain.0.min(v), domain.1.max(v));
+        }
+        Ok((domain.0 <= domain.1).then_some(domain))
     }
 
     pub(super) fn scalar_color(&self) -> Option<&NumericValues> {
@@ -161,11 +296,32 @@ impl PlotDescription {
     pub(crate) fn scale_input(&self, reference: &ScaleRef) -> Result<(ScaleRef, &NumericValues)> {
         let key = self.normalize_color_scale_ref(reference);
         let channel = key.channel();
-        let primary = matches!(reference.slot(), LayerSlot::Primary)
-            && self.primary_present_spec()
-            && reference.panel().steps().is_empty()
-            && reference.component_index().is_none();
-        let values = if primary {
+        if !reference.panel().steps().is_empty() {
+            return Err(Error::Data(
+                "a scale target requires the owning layer's plot panel".into(),
+            ));
+        }
+        let values = if let Some(i) = key.component_index() {
+            match (channel, self.numeric_color(key.slot())) {
+                (Channel::PointColor, Some(ColorChannel::Components { values, .. })) => {
+                    values.get(i)
+                }
+                _ => None,
+            }
+        } else if let Some(layer) = self.layer_content(key.slot()) {
+            match layer {
+                AddedLayerContent::Scientific(s) => Some(s.source.scale_input(&primary(&key))?.1),
+                AddedLayerContent::Authored(l) => match channel {
+                    Channel::PointColor => match &l.point_color {
+                        Some(ColorChannel::Numeric { values, .. }) => Some(values),
+                        _ => None,
+                    },
+                    Channel::PointSize => l.point_size.as_ref().map(|s| &s.0),
+                    Channel::LineWidth => l.line_width.as_ref().map(|s| &s.0),
+                    _ => None,
+                },
+            }
+        } else if key.slot() == LayerSlot::Primary && self.primary_present_spec() {
             match channel {
                 Channel::PointSize => self.point_size_spec().map(|(v, _)| v),
                 Channel::LineWidth => self.line_width_spec().map(|(v, _)| v),
@@ -186,7 +342,10 @@ impl PlotDescription {
         Ok((key, values))
     }
 
-    fn scale_policy(&self, key: &ScaleRef) -> Option<&UnitTarget> {
+    pub(crate) fn scale_policy(&self, key: &ScaleRef) -> Option<&UnitTarget> {
+        if let Some(AddedLayerContent::Scientific(s)) = self.layer_content(key.slot()) {
+            return s.source.scale_policy(&primary(key));
+        }
         self.payload
             .scale_targets
             .iter()
@@ -215,6 +374,17 @@ impl PlotDescription {
                 source
                     .converter_to(fixed)
                     .map_err(|e| e.with_prefix(key.channel().as_str()))?;
+            }
+        }
+        if let LayerSlot::Added(id) = key.slot() {
+            if let Some(AddedLayerContent::Scientific(s)) = self
+                .payload_mut()
+                .added_layers
+                .iter_mut()
+                .find(|e| e.slot == id)
+                .map(|e| &mut e.content)
+            {
+                return s.source.edit_scale_target(&primary(&key), target);
             }
         }
         let targets = &mut self.payload_mut().scale_targets;
@@ -271,49 +441,81 @@ impl PlotDescription {
         }
     }
 
+    fn shared_scale_targets(&self) -> Result<Vec<(usize, ScaleRef, Unit)>> {
+        if self.scale_groups_spec().is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut plan = ScalePlan::default();
+        plan.plot(0, self)?;
+        plan.targets()
+    }
+
     /// Detach only when a representation or physical setting needs conversion.
     pub(crate) fn measured_scale_copy(&self) -> Result<Option<Box<Self>>> {
+        let targets = self.shared_scale_targets()?;
+        let mut staged;
+        let source = if targets.is_empty() {
+            self
+        } else {
+            staged = Box::new(self.clone());
+            for (_, key, unit) in targets {
+                staged.edit_scale_target(&key, Some(UnitTarget::Fixed(unit)))?;
+            }
+            &staged
+        };
+        let mut copy = source.prepare_scales()?;
+        if let Some(plot) = copy.as_deref_mut() {
+            crate::scales::resolve::refresh_prepared_groups(plot)?;
+        }
+        Ok(copy)
+    }
+
+    fn prepare_scales(&self) -> Result<Option<Box<Self>>> {
         let mut copy = None;
-        let mut prepare = |key: ScaleRef| -> Result<()> {
-            let (_, values) = self.scale_input(&key)?;
+        for (idx, entry) in self.payload.added_layers.iter().enumerate() {
+            if let AddedLayerContent::Scientific(child) = &entry.content {
+                if let Some(source) = child.source.measured_scale_copy()? {
+                    let plot = copy.get_or_insert_with(|| Box::new(self.clone()));
+                    let AddedLayerContent::Scientific(s) =
+                        &mut plot.payload_mut().added_layers[idx].content
+                    else {
+                        unreachable!()
+                    };
+                    s.source = *source;
+                }
+            }
+        }
+        let mut prepare = |key: &ScaleRef| -> Result<()> {
+            let (_, values) = self.scale_input(key)?;
             let unit = self
-                .effective_unit_for(&key, values)?
+                .effective_unit_for(key, values)?
                 .ok_or_else(|| Error::Data(format!("{key:?} requires a source unit").into()))?;
             let plot = copy.get_or_insert_with(|| Box::new(self.clone()));
-            plot.convert_scale(&key, &unit)
+            plot.convert_scale(key, &unit)
                 .map_err(|e| e.with_prefix(key.channel().as_str()))
         };
+        // Authored overlays can inherit the host's color definition. Prepare
+        // them from its original reference before converting the host itself.
         for (key, _) in &self.payload.scale_targets {
-            prepare(key.clone())?;
+            if key.slot() != LayerSlot::Primary {
+                prepare(key)?;
+            }
         }
-        for (channel, physical) in [
-            (
-                self.color_channel(),
-                self.continuous_color_scale_spec()
-                    .and_then(|s| s.get_reference_unit()),
-            ),
-            (
-                Channel::PointSize,
-                self.point_size_spec()
-                    .and_then(|(_, s)| s.get_domain_unit()),
-            ),
-            (
-                Channel::LineWidth,
-                self.line_width_spec()
-                    .and_then(|(_, s)| s.get_domain_unit()),
-            ),
-        ] {
-            let key = ScaleRef::from(channel);
-            if let Some(reference) = physical {
-                if self.scale_policy(&key).is_none()
-                    && self
-                        .scale_input(&key)?
-                        .1
-                        .get_unit()
-                        .is_none_or(|u| !u.same_representation(reference))
-                {
-                    prepare(key)?;
-                }
+        self.visit_references(|key, reference| {
+            if self.scale_policy(&key).is_none()
+                && self
+                    .scale_input(&key)?
+                    .1
+                    .get_unit()
+                    .is_none_or(|u| !u.same_representation(reference))
+            {
+                prepare(&key)?;
+            }
+            Ok(())
+        })?;
+        for (key, _) in &self.payload.scale_targets {
+            if key.slot() == LayerSlot::Primary {
+                prepare(key)?;
             }
         }
         for (channel, target) in ALPHAS {
@@ -325,15 +527,105 @@ impl PlotDescription {
                         .zip(alpha.get_numeric_source().and_then(NumericValues::get_unit))
                         .is_some_and(|(a, b)| !a.same_representation(b))
                 {
-                    prepare(key)?;
+                    prepare(&key)?;
                 }
             }
         }
         Ok(copy)
     }
 
+    fn visit_references(&self, mut visit: impl FnMut(ScaleRef, &Unit) -> Result<()>) -> Result<()> {
+        let mut layer = |slot,
+                         color: Option<&ColorChannel>,
+                         continuous: Option<&crate::scales::ContinuousColorScale>,
+                         size: Option<&crate::scales::SizeScale>,
+                         width: Option<&crate::scales::WidthScale>|
+         -> Result<()> {
+            let color_key = ScaleRef::at(
+                PanelPath::root(),
+                slot,
+                if slot == LayerSlot::Primary {
+                    self.color_channel()
+                } else {
+                    Channel::PointColor
+                },
+            );
+            if let Some(ColorChannel::Components { scale, .. }) = color {
+                for i in 0..scale.arity() {
+                    if let Some(reference) = scale.reference_unit(i) {
+                        visit(color_key.clone().component(i), reference)?;
+                    }
+                }
+            } else if let Some(reference) = continuous.and_then(|s| s.get_reference_unit()) {
+                visit(color_key, reference)?;
+            }
+            for (channel, unit) in [
+                (Channel::PointSize, size.and_then(|s| s.get_domain_unit())),
+                (Channel::LineWidth, width.and_then(|s| s.get_domain_unit())),
+            ] {
+                if let Some(unit) = unit {
+                    visit(ScaleRef::at(PanelPath::root(), slot, channel), unit)?;
+                }
+            }
+            Ok(())
+        };
+        for entry in &self.payload.added_layers {
+            if let AddedLayerContent::Authored(l) = &entry.content {
+                let inherited = if matches!(l.point_color, Some(ColorChannel::Numeric { .. })) {
+                    self.continuous_color_scale_spec()
+                } else {
+                    None
+                };
+                layer(
+                    LayerSlot::Added(entry.slot),
+                    l.point_color.as_ref(),
+                    l.continuous_color_scale.as_ref().or(inherited),
+                    l.point_size.as_ref().map(|s| &s.1),
+                    l.line_width.as_ref().map(|s| &s.1),
+                )?;
+            }
+        }
+        if self.primary_present_spec() {
+            layer(
+                LayerSlot::Primary,
+                self.point_color_spec(),
+                self.continuous_color_scale_spec(),
+                self.point_size_spec().map(|(_, s)| s),
+                self.line_width_spec().map(|(_, s)| s),
+            )?;
+        }
+        Ok(())
+    }
+
     fn convert_scale(&mut self, key: &ScaleRef, unit: &Unit) -> Result<()> {
+        let inherited =
+            if matches!(key.slot(), LayerSlot::Added(_)) && key.channel() == Channel::PointColor {
+                self.continuous_color_scale_spec().cloned()
+            } else {
+                None
+            };
         let payload = self.payload_mut();
+        if let LayerSlot::Added(id) = key.slot() {
+            let entry = payload
+                .added_layers
+                .iter_mut()
+                .find(|e| e.slot == id)
+                .expect("validated layer");
+            let AddedLayerContent::Authored(layer) = &mut entry.content else {
+                unreachable!("scientific layer prepares its own scales")
+            };
+            if key.channel() == Channel::PointColor && layer.continuous_color_scale.is_none() {
+                layer.continuous_color_scale = inherited;
+            }
+            return convert_authored(layer, key, unit);
+        }
+        if let Some(i) = key.component_index() {
+            return convert_component(
+                payload.point_color.as_mut().expect("validated color"),
+                i,
+                unit,
+            );
+        }
         match key.channel() {
             Channel::PointColor | Channel::FillColor => {
                 let values = if let Some(ColorChannel::Numeric {
@@ -363,36 +655,14 @@ impl PlotDescription {
                 else {
                     unreachable!("validated point size")
                 };
-                if let Some(d) = scale.get_domain() {
-                    let (lo, hi) = converted_domain(
-                        d,
-                        scale
-                            .get_domain_unit()
-                            .or_else(|| values.get_unit())
-                            .expect("measured size"),
-                        unit,
-                    )?;
-                    *scale = scale.clone().domain(lo, hi)?;
-                }
-                *values = values.converted(unit.clone())?;
+                convert_size(values, scale, unit)?;
             }
             Channel::LineWidth => {
                 let Some(LineWidthDeclaration::Mapped(values, scale)) = &mut payload.line_width
                 else {
                     unreachable!("validated line width")
                 };
-                if let Some(d) = scale.get_domain() {
-                    let (lo, hi) = converted_domain(
-                        d,
-                        scale
-                            .get_domain_unit()
-                            .or_else(|| values.get_unit())
-                            .expect("measured width"),
-                        unit,
-                    )?;
-                    *scale = scale.clone().domain(lo, hi)?;
-                }
-                *values = values.converted(unit.clone())?;
+                convert_width(values, scale, unit)?;
             }
             channel => {
                 let (_, target) = ALPHAS
@@ -406,6 +676,99 @@ impl PlotDescription {
         }
         Ok(())
     }
+}
+
+fn primary(key: &ScaleRef) -> ScaleRef {
+    key.relocated(PanelPath::root(), LayerSlot::Primary)
+}
+
+fn convert_component(color: &mut ColorChannel, index: usize, unit: &Unit) -> Result<()> {
+    let ColorChannel::Components {
+        values,
+        units,
+        scale,
+    } = color
+    else {
+        unreachable!("validated component")
+    };
+    let col = &mut values[index];
+    scale.convert_measurement(index, col.get_unit().expect("measured component"), unit)?;
+    *col = col.converted(unit)?;
+    units[index] = Some(unit.clone());
+    Ok(())
+}
+
+fn convert_authored(layer: &mut AuthoredLayer, key: &ScaleRef, unit: &Unit) -> Result<()> {
+    match key.channel() {
+        Channel::PointColor => {
+            let color = layer.point_color.as_mut().expect("validated color");
+            if let Some(index) = key.component_index() {
+                return convert_component(color, index, unit);
+            }
+            let ColorChannel::Numeric {
+                values,
+                unit: label,
+            } = color
+            else {
+                unreachable!()
+            };
+            if let Some(scale) = &mut layer.continuous_color_scale {
+                scale.convert_physical(values.get_unit().expect("measured color"), unit)?;
+            }
+            *values = values.converted(unit)?;
+            *label = Some(unit.clone());
+            Ok(())
+        }
+        Channel::PointSize => {
+            let (values, scale) = layer.point_size.as_mut().expect("validated size");
+            convert_size(values, scale, unit)
+        }
+        Channel::LineWidth => {
+            let (values, scale) = layer.line_width.as_mut().expect("validated width");
+            convert_width(values, scale, unit)
+        }
+        _ => unreachable!("validated authored layer"),
+    }
+}
+
+fn convert_size(
+    values: &mut NumericValues,
+    scale: &mut crate::scales::SizeScale,
+    unit: &Unit,
+) -> Result<()> {
+    if let Some(d) = scale.get_domain() {
+        let (lo, hi) = converted_domain(
+            d,
+            scale
+                .get_domain_unit()
+                .or_else(|| values.get_unit())
+                .expect("measured size"),
+            unit,
+        )?;
+        *scale = scale.clone().domain(lo, hi)?;
+    }
+    *values = values.converted(unit)?;
+    Ok(())
+}
+
+fn convert_width(
+    values: &mut NumericValues,
+    scale: &mut crate::scales::WidthScale,
+    unit: &Unit,
+) -> Result<()> {
+    if let Some(d) = scale.get_domain() {
+        let (lo, hi) = converted_domain(
+            d,
+            scale
+                .get_domain_unit()
+                .or_else(|| values.get_unit())
+                .expect("measured width"),
+            unit,
+        )?;
+        *scale = scale.clone().domain(lo, hi)?;
+    }
+    *values = values.converted(unit)?;
+    Ok(())
 }
 
 fn converted_domain(domain: (f64, f64), source: &Unit, target: &Unit) -> Result<(f64, f64)> {

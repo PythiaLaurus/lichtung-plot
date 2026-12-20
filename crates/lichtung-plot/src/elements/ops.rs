@@ -7742,6 +7742,8 @@ pub(crate) fn remove_elements(
     if remove_primary {
         let p = staged.payload_mut();
         p.primary_present = false;
+        p.scale_targets
+            .retain(|(key, _)| key.slot() != LayerSlot::Primary);
         p.layer_draw_order.retain(|&s| s != LayerSlot::Primary);
         p.scale_color_formats
             .retain(|sref, _| sref.slot() != LayerSlot::Primary);
@@ -7749,6 +7751,9 @@ pub(crate) fn remove_elements(
 
     if !remove_slots.is_empty() {
         let p = staged.payload_mut();
+        p.scale_targets.retain(
+            |(key, _)| !matches!(key.slot(),LayerSlot::Added(id) if remove_slots.contains(&id)),
+        );
         p.scale_color_formats.retain(|sref, _| match sref.slot() {
             LayerSlot::Added(n) => !remove_slots.contains(&n),
             LayerSlot::Primary => true,

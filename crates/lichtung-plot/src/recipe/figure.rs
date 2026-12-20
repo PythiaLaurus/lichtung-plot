@@ -237,6 +237,8 @@ pub(crate) fn check_plot_with_axes(
     axes: &[&crate::coordinates::AxisSource],
 ) -> Result<()> {
     crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
+    let measured = source.measured_scale_copy()?;
+    let source = measured.as_deref().unwrap_or(source);
     source.validate_configuration(source.kind())?;
     let appearance = source.resolve_theme()?;
     if source.kind() == PlotKind::Table {

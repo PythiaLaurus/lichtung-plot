@@ -1464,6 +1464,9 @@ impl ContinuousColorScale {
             self.reference = Some(unit.clone());
         }
         self.domain = domain.map(std::sync::Arc::new);
+        if !self.has_physical_parameters() {
+            self.reference = None;
+        }
         self.validate()?;
         Ok(self)
     }
@@ -1472,6 +1475,7 @@ impl ContinuousColorScale {
     pub(crate) fn without_domain(&self) -> Self {
         let mut cloned = self.clone();
         cloned.domain = None;
+        cloned.reference = None;
         cloned
     }
 
@@ -1522,6 +1526,9 @@ impl ContinuousColorScale {
     /// Replace the scalar normalization (`22`).
     pub fn normalization(mut self, norm: Normalization) -> Result<Self> {
         self.normalization = norm;
+        if !self.has_physical_parameters() {
+            self.reference = None;
+        }
         self.validate()?;
         Ok(self)
     }

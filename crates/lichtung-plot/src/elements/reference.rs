@@ -1151,10 +1151,13 @@ impl Layer {
     pub fn point_size(
         mut self,
         values: crate::NumericValues,
-        scale: crate::scales::SizeScale,
+        mut scale: crate::scales::SizeScale,
     ) -> Result<Self> {
         let layer = self.authored_mut()?;
         check_layer_len(layer.row_count(), values.len(), "point_size")?;
+        if scale.get_domain().is_some() && scale.get_domain_unit().is_none() {
+            scale.domain_unit = values.get_unit().cloned();
+        }
         layer.point_size = Some((values, scale));
         layer.bump_role(crate::data::DataRole::PointSize);
         Ok(self)
@@ -1164,10 +1167,13 @@ impl Layer {
     pub fn line_width(
         mut self,
         values: crate::NumericValues,
-        scale: crate::scales::WidthScale,
+        mut scale: crate::scales::WidthScale,
     ) -> Result<Self> {
         let layer = self.authored_mut()?;
         check_layer_len(layer.row_count(), values.len(), "line_width")?;
+        if scale.get_domain().is_some() && scale.get_domain_unit().is_none() {
+            scale.domain_unit = values.get_unit().cloned();
+        }
         layer.line_width = Some((values, scale));
         layer.bump_role(crate::data::DataRole::LineWidth);
         Ok(self)

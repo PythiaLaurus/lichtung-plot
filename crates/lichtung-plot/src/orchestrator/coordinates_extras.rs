@@ -327,7 +327,11 @@ fn push_plot_source_guide_census(
                         .and_then(|o| o.as_deref())
                         .filter(|s| !s.is_empty())
                         .unwrap_or_else(|| val_col.name());
-                    let title = match units.get(idx).and_then(|u| u.as_deref()) {
+                    let title = match units
+                        .get(idx)
+                        .and_then(Option::as_ref)
+                        .map(crate::units::Unit::expression)
+                    {
                         Some(u) if !u.is_empty() => format!("{base} ({u})"),
                         _ => base.to_owned(),
                     };
@@ -435,7 +439,7 @@ pub(crate) fn collect_channel_guide_census_texts(
                 if let Some(ch) = layer.point_color.as_ref() {
                     match ch {
                         ColorChannel::Numeric { values, unit } => {
-                            let title = match unit {
+                            let title = match unit.as_ref().or_else(|| values.get_unit()) {
                                 Some(u) => format!("{} ({})", values.name(), u.expression()),
                                 None => values.name().to_owned(),
                             };
@@ -480,7 +484,11 @@ pub(crate) fn collect_channel_guide_census_texts(
                                     .and_then(|o| o.as_deref())
                                     .filter(|s| !s.is_empty())
                                     .unwrap_or_else(|| val_col.name());
-                                let title = match units.get(idx).and_then(|u| u.as_deref()) {
+                                let title = match units
+                                    .get(idx)
+                                    .and_then(Option::as_ref)
+                                    .map(crate::units::Unit::expression)
+                                {
                                     Some(u) if !u.is_empty() => format!("{base} ({u})"),
                                     _ => base.to_owned(),
                                 };
@@ -3920,7 +3928,11 @@ fn emit_plot_source_channel_guides(
                     .and_then(|o| o.as_deref())
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| values[idx].name());
-                match units.get(idx).and_then(|u| u.as_deref()) {
+                match units
+                    .get(idx)
+                    .and_then(Option::as_ref)
+                    .map(crate::units::Unit::expression)
+                {
                     Some(u) if !u.is_empty() => format!("{base} ({u})"),
                     _ => base.to_owned(),
                 }
@@ -4068,7 +4080,7 @@ fn emit_authored_layer_channel_guides(
                     values,
                     &selection,
                 )?;
-                let title = crate::Text::new(match unit {
+                let title = crate::Text::new(match unit.as_ref().or_else(|| values.get_unit()) {
                     Some(u) => format!("{} ({})", values.name(), u.expression()),
                     None => values.name().to_owned(),
                 });
@@ -4157,7 +4169,11 @@ fn emit_authored_layer_channel_guides(
                             .and_then(|o| o.as_deref())
                             .filter(|s| !s.is_empty())
                             .unwrap_or_else(|| values[idx].name());
-                        match units.get(idx).and_then(|u| u.as_deref()) {
+                        match units
+                            .get(idx)
+                            .and_then(Option::as_ref)
+                            .map(crate::units::Unit::expression)
+                        {
                             Some(u) if !u.is_empty() => format!("{base} ({u})"),
                             _ => base.to_owned(),
                         }

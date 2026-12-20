@@ -1,5 +1,6 @@
 //! Canvas tree scale-group path resolution and transitive reconciliation.
 
+mod measurements;
 use super::{Canvas, CanvasNodeMeta};
 use crate::layout::{fit, PanelPath};
 use crate::scales::resolve::{
@@ -642,7 +643,8 @@ pub(super) fn validate_edited_scale_groups<'a>(
     if !has_groups {
         return Ok(());
     }
-    let topology = LightScaleTopology::collect(canvas)?;
+    let measured = canvas.measured_scales()?;
+    let topology = LightScaleTopology::collect(measured.as_deref().unwrap_or(canvas))?;
     let bases = node_bases(&topology)?;
     let _ = reconcile_tree_scale_groups(&topology, &bases, None)?;
     Ok(())
@@ -652,6 +654,19 @@ pub(super) fn validate_staged_scale_groups(
     canvas: &Canvas,
     groups: &[ScaleGroup],
 ) -> Result<(), Error> {
+    if groups.is_empty()
+        && canvas
+            .placements
+            .plots()
+            .flatten()
+            .all(|plot| plot.scale_groups_spec().is_empty())
+    {
+        return Ok(());
+    }
+    let mut staged = canvas.clone();
+    staged.scale_groups = groups.to_vec();
+    let measured = staged.measured_scales()?;
+    let canvas = measured.as_deref().unwrap_or(&staged);
     if groups_cross_nested_canvas(canvas, groups) {
         let topology = LightScaleTopology::collect(canvas)?;
         let bases = node_bases(&topology)?;
@@ -667,13 +682,8 @@ fn fallback_scale_domain(
     reference: &ScaleRef,
     resolved: &ResolvedPlotScale,
 ) -> Option<(f64, f64)> {
-    let local_panel = resolved.scoped_key.0.clone();
-    let mut local_ref = ScaleRef::at(local_panel, reference.slot(), reference.channel());
-    if let Some(component) = reference.component_index() {
-        local_ref = local_ref.component(component);
-    }
+    let local_ref = reference.relocated(resolved.scoped_key.0.clone(), reference.slot());
     plot.effective_scale_domain(&local_ref)
-        .or_else(|| resolved.descriptor.scalar_domain().map(|(d, _)| d))
 }
 
 fn reconciled_domain(
@@ -698,23 +708,18 @@ pub(super) fn get_canvas_scale(canvas: &Canvas, reference: &ScaleRef) -> Option<
         let topology = LightScaleTopology::collect(canvas).ok()?;
         let bases = node_bases(&topology).ok()?;
         let target = resolve_tree_canvas_scale_ref(&topology, &bases, 0, reference).ok()?;
-        if let Ok(reconciled) = reconcile_tree_scale_groups(&topology, &bases, None) {
-            if let Some(domain) =
-                reconciled_domain(&reconciled, target.occurrence, &target.resolved)
-            {
-                return Some(domain);
-            }
+        let reconciled = reconcile_tree_scale_groups(&topology, &bases, None).ok()?;
+        if let Some(domain) = reconciled_domain(&reconciled, target.occurrence, &target.resolved) {
+            return Some(domain);
         }
         let plot = topology.canvas(target.node).placements.plot(target.index)?;
         return fallback_scale_domain(plot, reference, &target.resolved);
     }
     if !hit.owner_canvas.scale_groups.is_empty() {
-        if let Ok(reconciled) =
-            reconcile_local_scale_groups(hit.owner_canvas, &hit.owner_canvas.scale_groups)
-        {
-            if let Some(domain) = reconciled_domain(&reconciled, hit.owner_index, &hit.resolved) {
-                return Some(domain);
-            }
+        let reconciled =
+            reconcile_local_scale_groups(hit.owner_canvas, &hit.owner_canvas.scale_groups).ok()?;
+        if let Some(domain) = reconciled_domain(&reconciled, hit.owner_index, &hit.resolved) {
+            return Some(domain);
         }
     }
     if hit.owner_canvas.scale_groups.is_empty() && hit.plot.scale_groups_spec().is_empty() {

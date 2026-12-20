@@ -477,6 +477,47 @@ impl ComponentColorScale {
         }
     }
 
+    pub(crate) fn reference_unit(&self, index: usize) -> Option<&crate::units::Unit> {
+        match self.kind.as_ref() {
+            ComponentScaleKind::Table { .. } => self.get_component_domain(index)?.get_unit(),
+            ComponentScaleKind::Combine { scales, .. } => scales.get(index)?.get_reference_unit(),
+        }
+    }
+
+    pub(crate) fn convert_measurement(
+        &mut self,
+        index: usize,
+        source: &crate::units::Unit,
+        target: &crate::units::Unit,
+    ) -> Result<()> {
+        match self.kind.as_mut() {
+            ComponentScaleKind::Table {
+                domains,
+                normalizations,
+                ..
+            } => {
+                let domain = &mut domains[index];
+                let reference = domain
+                    .as_deref()
+                    .and_then(ColorDomain::get_unit)
+                    .unwrap_or(source);
+                normalizations[index] =
+                    normalizations[index].convert_physical(reference, target)?;
+                if let Some(d) = domain.as_deref() {
+                    let (lo, hi) = reference
+                        .converter_to(target)?
+                        .convert_interval(d.as_pair())?;
+                    normalizations[index].validate_domain((lo, hi))?;
+                    *domain = Some(std::sync::Arc::new(ColorDomain::exact(lo, hi)?));
+                }
+                Ok(())
+            }
+            ComponentScaleKind::Combine { scales, .. } => {
+                scales[index].convert_physical(source, target)
+            }
+        }
+    }
+
     /// Inspect optional explicit domain for component `index`.
     #[must_use]
     pub fn get_component_domain(&self, index: usize) -> Option<&ColorDomain> {

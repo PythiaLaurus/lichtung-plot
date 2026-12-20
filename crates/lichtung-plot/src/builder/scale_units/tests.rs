@@ -383,3 +383,254 @@ fn heatmap_and_threshold_alpha_prepare_their_actual_inputs() -> Result<()> {
     assert_eq!(calls, count);
     Ok(())
 }
+
+fn colored(values: [f64; 3], unit: &str) -> Result<Plot<crate::kind::Scatter>> {
+    Ok(scatter().point_color(ColorChannel::numeric(observations("reading", values)).unit(unit)?))
+}
+
+#[test]
+fn overlay_full_and_domain_use_real_temperature_coordinates() -> Result<()> {
+    use crate::scales::ScaleShare;
+    let a = ScaleRef::from(Channel::PointColor);
+    let b = ScaleRef::at(PanelPath::root(), LayerSlot::Added(0), Channel::Color);
+    let plot = colored([15., 20., 25.], "°C")?
+        .overlay(colored([50., 68., 86.], "°F")?)?
+        .size(1100, 500);
+    let members = [a.clone(), b.clone()];
+    assert!(plot
+        .clone()
+        .scale_group_with(ScaleShare::Full, members.clone())
+        .is_err());
+    let domain = plot
+        .clone()
+        .scale_group_with(ScaleShare::Domain, members.clone())?;
+    assert_eq!(domain.get_scale(&a), Some((10., 30.)));
+    assert_eq!(domain.get_scale(&b), Some((50., 86.)));
+    domain.render()?;
+    let common = plot
+        .scale_target_unit(&b, "°C")?
+        .scale_group_with(ScaleShare::Full, members)?;
+    assert_eq!(common.get_scale(&b), Some((10., 30.)));
+    assert_eq!(common.get_scale(&a), Some((10., 30.)));
+    assert_eq!(common.get_scale_unit(&b)?.unwrap().expression(), "°F");
+    assert_eq!(
+        common.get_effective_scale_unit(&b)?.unwrap().expression(),
+        "°C"
+    );
+    common.render()?;
+    assert!(common
+        .clone()
+        .scale_target_unit(&a, "°F")
+        .and_then(|p| p.render())
+        .is_err());
+    Ok(())
+}
+
+#[test]
+fn authored_layer_target_does_not_change_the_host_and_retires_with_the_slot() -> Result<()> {
+    use crate::elements::{Element, Layer};
+    let points = Layer::new([Element::point()])
+        .x(observations("u", [1., 2., 3.]))?
+        .y(observations("v", [1., 3., 2.]))?
+        .point_color(
+            ColorChannel::numeric(observations("time", [1000., 2000., 3000.])).unit("ms")?,
+        )?
+        .point_size(
+            observations("mass", [1000., 2000., 3000.]).unit("g")?,
+            SizeScale::default(),
+        )?;
+    let slot = LayerSlot::Added(0);
+    let color = ScaleRef::at(PanelPath::root(), slot, Channel::PointColor);
+    let size = ScaleRef::at(PanelPath::root(), slot, Channel::PointSize);
+    let plot = colored([1., 2., 3.], "mm")?
+        .add(points)?
+        .scale_target_unit(&color, "s")?
+        .scale_target_unit(&size, "kg")?
+        .size(1200, 560);
+    assert_eq!(
+        plot.get_scale_unit(Channel::Color)?.unwrap().expression(),
+        "mm"
+    );
+    assert_eq!(plot.get_scale(&color), Some((1., 3.)));
+    assert_eq!(plot.get_scale(&size), Some((1., 3.)));
+    plot.render()?;
+    let removed = plot.element_ref(slot)?;
+    let plot = plot.remove_elements([removed])?;
+    assert!(plot.get_scale_unit(&color).is_err());
+    plot.render()?;
+    Ok(())
+}
+
+#[test]
+fn component_units_convert_only_the_addressed_axis_and_roundtrip() -> Result<()> {
+    use crate::scales::{ColorLut, ComponentColorScale};
+    let colors = [(0, 0), (255, 0), (0, 255), (255, 255)].map(|(r, g)| crate::Color::rgb(r, g, 0));
+    let scale = ComponentColorScale::table(ColorLut::new(2, 2, colors)?)?
+        .table_domains([Some(ColorDomain::exact(0., 20.)?), None])?;
+    let columns = [
+        observations("distance", [0., 10., 20.]),
+        observations("mass", [1000., 2000., 3000.]),
+    ];
+    let channel = ColorChannel::components(columns.clone(), scale)?
+        .component_units([Some("mm"), Some("g")])?;
+    let a = ScaleRef::from(Channel::Color).component(0);
+    let b = ScaleRef::from(Channel::Color).component(1);
+    let plot = scatter().point_color(channel).scale_target_unit(&a, "cm")?;
+    assert_eq!(plot.get_scale(&a), Some((0., 2.)));
+    assert_eq!(plot.get_scale(&b), Some((1000., 3000.)));
+    assert!(plot.clone().scale_target_unit(Channel::Color, "s").is_err());
+    let x = observations("x", [0., 1., 2.]);
+    let y = observations("y", [1., 2., 1.]);
+    let crate::recipe::RecipeFigure::Scatter(rebound) = plot.get_recipe()?.build_with([
+        ("x", &x),
+        ("y", &y),
+        ("point_color_0", &columns[0]),
+        ("point_color_1", &columns[1]),
+    ])?
+    else {
+        panic!("scatter")
+    };
+    assert_eq!(rebound.get_scale(&a), Some((0., 2.)));
+    assert_eq!(rebound.get_scale_unit(&b)?.unwrap().expression(), "g");
+    rebound.render()?;
+    Ok(())
+}
+
+#[test]
+fn nested_canvas_plans_one_full_target_and_keeps_domain_units_separate() -> Result<()> {
+    use crate::{scales::ScaleShare, Canvas};
+    let a = ScaleRef::at(
+        PanelPath::root().panel(0, 0).panel(0, 0),
+        LayerSlot::Primary,
+        Channel::PointColor,
+    );
+    let b = ScaleRef::at(
+        PanelPath::root().panel(0, 1),
+        LayerSlot::Primary,
+        Channel::Color,
+    );
+    let chart = colored([0., 0.001, 0.002], "m")?;
+    let child = Canvas::grid(1, 1)?.panel(0, 0, chart)?;
+    let canvas = Canvas::grid(1, 2)?
+        .size(1500, 600)
+        .panel(0, 0, child)?
+        .panel(0, 1, colored([10., 1000., 2000.], "mm")?)?;
+    let members = [a.clone(), b.clone()];
+    let domain = canvas
+        .clone()
+        .scale_group_with(ScaleShare::Domain, members.clone())?;
+    assert_eq!(domain.get_scale(&a), Some((0., 2.)));
+    assert_eq!(domain.get_scale(&b), Some((0., 2000.)));
+    domain.render()?;
+    assert!(canvas
+        .clone()
+        .scale_group_with(ScaleShare::Full, members.clone())
+        .is_err());
+    let common = canvas
+        .clone()
+        .scale_target_unit(&a, UnitTarget::automatic())?
+        .scale_group_with(ScaleShare::Full, members.clone())?;
+    assert_eq!(
+        common.get_effective_scale_unit(&a)?.unwrap().expression(),
+        "m"
+    );
+    assert_eq!(
+        common.get_effective_scale_unit(&b)?.unwrap().expression(),
+        "m"
+    );
+    assert_eq!(common.get_scale(&b), Some((0., 2.)));
+    assert_eq!(common.get_scale_unit(&b)?.unwrap().expression(), "mm");
+    assert_eq!(
+        common.get_scale_target_unit(&a)?,
+        Some(&UnitTarget::automatic())
+    );
+    assert!(canvas.get_scale_target_unit(&a)?.is_none());
+    common.render()?;
+    let cm = canvas
+        .scale_target_unit(&a, "cm")?
+        .scale_group_with(ScaleShare::Full, members)?;
+    assert_eq!(cm.get_scale(&b), Some((0., 200.)));
+    let recipe = cm.get_recipe()?;
+    let mut inputs = crate::recipe::Bindings::new();
+    for binding in recipe.bindings() {
+        let name = binding.name();
+        let column = if name.ends_with("point_color") {
+            if name.starts_with("panel_0_1") {
+                observations("reading", [10., 1000., 2000.])
+            } else {
+                observations("reading", [0., 0.001, 0.002])
+            }
+        } else if name.ends_with("_x") {
+            observations("x", [0., 1., 2.])
+        } else {
+            observations("y", [1., 2., 1.])
+        };
+        inputs = inputs.bind(name, column)?;
+    }
+    let crate::recipe::RecipeFigure::Canvas(rebuilt) = recipe.build_with(&inputs)? else {
+        panic!("canvas")
+    };
+    assert_eq!(
+        rebuilt.get_scale_target_unit(&a)?,
+        Some(&UnitTarget::fixed("cm")?)
+    );
+    assert_eq!(rebuilt.get_scale(&b), Some((0., 200.)));
+    Ok(())
+}
+
+#[test]
+fn visible_target_uses_the_actual_position_window() -> Result<()> {
+    let chart = colored([0.001, 0.002, 2.], "m")?
+        .x_unit("mm")?
+        .x_limits(0., 1.)
+        .x_target_unit("cm")?;
+    let training = chart
+        .clone()
+        .scale_target_unit(Channel::Color, UnitTarget::automatic())?;
+    let visible = chart.scale_target_unit(
+        Channel::Color,
+        UnitTarget::automatic().domain(crate::units::UnitTargetDomain::Visible),
+    )?;
+    assert_eq!(
+        training
+            .get_effective_scale_unit(Channel::Color)?
+            .unwrap()
+            .expression(),
+        "m"
+    );
+    assert_eq!(
+        visible
+            .get_effective_scale_unit(Channel::Color)?
+            .unwrap()
+            .expression(),
+        "mm"
+    );
+    assert_eq!(visible.get_scale(&Channel::Color.into()), Some((1., 2000.)));
+    Ok(())
+}
+
+#[test]
+fn shared_exact_domains_and_output_ranges_have_distinct_contracts() -> Result<()> {
+    use crate::scales::ScaleShare;
+    let chart = |unit: &str, hi: f64, radius: f64| -> Result<_> {
+        Ok(scatter().point_size(
+            observations("mass", [0., hi / 2., hi]).unit(unit)?,
+            SizeScale::radius(2., radius)?.domain(0., hi)?,
+        ))
+    };
+    let a = ScaleRef::from(Channel::Size);
+    let b = ScaleRef::at(PanelPath::root(), LayerSlot::Added(0), Channel::PointSize);
+    let group = |hi, radius, mode| {
+        chart("kg", 2., 8.)?
+            .overlay(chart("g", hi, radius)?)?
+            .scale_target_unit(&a, "g")?
+            .scale_group_with(mode, [a.clone(), b.clone()])
+    };
+    let plot = group(2000., 8., ScaleShare::Full)?;
+    assert_eq!(plot.get_scale(&a), Some((0., 2000.)));
+    assert_eq!(plot.get_scale(&b), Some((0., 2000.)));
+    assert!(group(2001., 8., ScaleShare::Full).is_err());
+    assert!(group(2000., 9., ScaleShare::Full).is_err());
+    assert!(group(2000., 9., ScaleShare::Domain).is_ok());
+    Ok(())
+}

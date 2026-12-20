@@ -25,6 +25,7 @@ pub(crate) mod mount;
 mod panel_selection;
 mod panel_themes;
 mod scale_units;
+pub(crate) use scale_units::{PhysicalDomain, ScalePlan};
 mod table;
 mod text_clear;
 mod text_layout;

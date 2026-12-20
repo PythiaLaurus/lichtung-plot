@@ -1513,7 +1513,15 @@ fn encode_component_scale(scale: &ComponentColorScale) -> Result<Value> {
         let mut doms = InlineTable::new();
         for i in 0..2 {
             if let Some(d) = scale.get_component_domain(i) {
-                doms.insert(&i.to_string(), d.encode());
+                let value = if let Some(unit) = d.get_unit() {
+                    let mut fields = InlineTable::new();
+                    fields.insert("domain", d.encode());
+                    fields.insert("unit", crate::recipe::units::encode_unit(unit)?);
+                    Value::from(fields)
+                } else {
+                    d.encode()
+                };
+                doms.insert(&i.to_string(), value);
             }
         }
         if !doms.is_empty() {
@@ -1648,14 +1656,24 @@ fn decode_component_scale(item: &Item) -> Result<ComponentColorScale> {
                 sc = sc.outside(pol)?;
             }
             if let Some(doms) = t.get("domains").and_then(Item::as_table_like) {
-                let d0 = doms
-                    .get("0")
-                    .map(|it| ColorDomain::decode(it, None))
-                    .transpose()?;
-                let d1 = doms
-                    .get("1")
-                    .map(|it| ColorDomain::decode(it, None))
-                    .transpose()?;
+                let domain = |it: &Item| {
+                    if it.is_array() {
+                        return ColorDomain::decode(it, None);
+                    }
+                    let fields = table(it, &["domain", "unit"])?;
+                    let d: ColorDomain = field(fields, "domain", None)?;
+                    let u = crate::recipe::units::decode_unit(
+                        fields
+                            .get("unit")
+                            .ok_or_else(|| invalid("missing component domain unit"))?,
+                    )?;
+                    ColorDomain::exact(
+                        crate::units::Quantity::new(d.minimum(), u.clone())?,
+                        crate::units::Quantity::new(d.maximum(), u)?,
+                    )
+                };
+                let d0 = doms.get("0").map(domain).transpose()?;
+                let d1 = doms.get("1").map(domain).transpose()?;
                 sc = sc.table_domains([d0, d1])?;
             }
             if let Some(norms) = t.get("normalizations") {
@@ -1761,7 +1779,7 @@ fn capture_color_channel(ch: &ColorChannel, capture: &mut Capture, path: &str) -
                 let mut uarr = Array::new();
                 for u in units {
                     match u {
-                        Some(s) => uarr.push(Value::from(s.as_str())),
+                        Some(s) => uarr.push(crate::recipe::units::encode_unit(s)?),
                         None => uarr.push(Value::from(false)),
                     }
                 }
@@ -1862,7 +1880,7 @@ fn read_color_channel(
                 t.get("scale")
                     .ok_or_else(|| invalid("components color channel missing scale"))?,
             )?;
-            let units: Option<Vec<Option<String>>> = t
+            let units: Option<Vec<Option<crate::units::Unit>>> = t
                 .get("units")
                 .map(|u| {
                     array_items(u)?
@@ -1870,10 +1888,7 @@ fn read_color_channel(
                             if s.as_bool() == Some(false) {
                                 return Ok(None);
                             }
-                            let st = s.as_str().ok_or_else(|| {
-                                invalid("component unit must be a string or false")
-                            })?;
-                            Ok(Some(st.to_owned()))
+                            crate::recipe::units::decode_unit(s).map(Some)
                         })
                         .collect::<Result<Vec<_>>>()
                 })
@@ -4175,7 +4190,7 @@ fn color_channel_schema(ctx: &mut Schema, scoped: bool) -> serde_json::Value {
         let color = ctx.reference::<Color>();
         let unit_item = serde_json::json!({
             "oneOf": [
-                { "type": "string" },
+                crate::recipe::units::unit_schema(ctx),
                 { "const": false }
             ]
         });

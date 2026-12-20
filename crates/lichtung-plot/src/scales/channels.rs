@@ -176,6 +176,15 @@ impl ScaleRef {
         self
     }
 
+    pub(crate) fn relocated(&self, panel: PanelPath, slot: LayerSlot) -> Self {
+        Self {
+            panel,
+            slot,
+            channel: self.channel,
+            component: self.component,
+        }
+    }
+
     /// Owning panel path.
     #[must_use]
     pub const fn panel(&self) -> &PanelPath {
@@ -538,8 +547,8 @@ pub enum ColorChannel {
         values: Vec<NumericValues>,
         /// Bivariate lookup table or multivariate combination scale.
         scale: super::ComponentColorScale,
-        /// Optional per-component literal display unit annotations (`B08` metadata).
-        units: Vec<Option<String>>,
+        /// Source measurements of the ordered component columns.
+        units: Vec<Option<Unit>>,
     },
 }
 
@@ -598,7 +607,7 @@ impl ColorChannel {
                 ));
             }
         }
-        let units = vec![None; cols.len()];
+        let units = cols.iter().map(|v| v.get_unit().cloned()).collect();
         Ok(Self::Components {
             values: cols,
             scale,
@@ -606,12 +615,12 @@ impl ColorChannel {
         })
     }
 
-    /// Attach per-component literal display unit labels to a [`Self::Components`] channel.
-    pub fn component_units(
+    /// Declare per-component measurements to a [`Self::Components`] channel.
+    pub fn component_units<U: IntoUnit>(
         mut self,
-        units: impl IntoIterator<Item = Option<String>>,
+        units: impl IntoIterator<Item = Option<U>>,
     ) -> Result<Self> {
-        let vec: Vec<Option<String>> = units.into_iter().collect();
+        let vec: Vec<_> = units.into_iter().collect();
         let Self::Components {
             values,
             units: slot,
@@ -633,7 +642,12 @@ impl ColorChannel {
                 .into(),
             ));
         }
-        *slot = vec;
+        for ((column, declared), supplied) in values.iter_mut().zip(slot).zip(vec) {
+            if let Some(unit) = supplied {
+                *column = column.clone().unit(unit)?;
+                *declared = column.get_unit().cloned();
+            }
+        }
         Ok(self)
     }
 
@@ -664,9 +678,9 @@ impl ColorChannel {
         self.get_unit().map(Unit::expression)
     }
 
-    /// Inspect optional literal display units on a multi-component color channel.
+    /// Inspect source measurements on a multi-component color channel.
     #[must_use]
-    pub fn get_component_units(&self) -> Option<&[Option<String>]> {
+    pub fn get_component_units(&self) -> Option<&[Option<Unit>]> {
         match self {
             Self::Components { units, .. } => Some(units.as_slice()),
             _ => None,
