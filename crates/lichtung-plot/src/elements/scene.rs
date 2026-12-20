@@ -2395,7 +2395,9 @@ impl Element {
             ));
         }
         if self.references.is_some() || xu.is_some() || yu.is_some() {
-            self.references.get_or_insert_with(Default::default).at = [xu, yu];
+            let refs = self.references.get_or_insert_with(Default::default);
+            refs.at = [xu, yu];
+            refs.at_relations = [None; 2];
         }
         self.at = Some((point, transform));
         Ok(self)
@@ -2420,6 +2422,7 @@ impl Element {
         self.clip = Some(clip);
         if let Some(refs) = &mut self.references {
             refs.clip = [None, None];
+            refs.clip_relations = [None; 2];
         }
         self
     }
@@ -3973,34 +3976,12 @@ impl AuthoredLayer {
         if !self.visible {
             return Ok(());
         }
-        let default_axis = if horizontal { AxisRef::X } else { AxisRef::Y };
-        let layer_axis = if horizontal {
-            self.x_axis.as_ref()
-        } else {
-            self.y_axis.as_ref()
-        };
         let layer_includes = if horizontal {
             self.domain_use.includes_x()
         } else {
             self.domain_use.includes_y()
         };
-        let layer_tf = self.transform.as_ref();
-        let layer_uses_data = if horizontal {
-            layer_tf.is_none_or(Transform2D::uses_data_x)
-        } else {
-            layer_tf.is_none_or(Transform2D::uses_data_y)
-        };
-        let resolved_layer_axis = layer_tf
-            .and_then(|t| {
-                if horizontal {
-                    t.get_x_axis()
-                } else {
-                    t.get_y_axis()
-                }
-            })
-            .or(layer_axis)
-            .unwrap_or(&default_axis);
-        if layer_uses_data && resolved_layer_axis == target_axis {
+        if self.binding_frame()?[usize::from(!horizontal)].matches(target_axis) {
             let cols = if horizontal {
                 [
                     self.training_coordinate(true),
@@ -4049,39 +4030,28 @@ impl AuthoredLayer {
         include: bool,
         mut visit: impl FnMut(&'a Element, bool) -> Result<()>,
     ) -> Result<()> {
-        let default = if horizontal { AxisRef::X } else { AxisRef::Y };
-        let axis = if horizontal {
-            self.x_axis.as_ref()
-        } else {
-            self.y_axis.as_ref()
-        };
+        let side = usize::from(!horizontal);
         super::ops::visit_authored(
             &self.elements,
-            (self.transform.as_ref(), include, false),
+            (self.space(), include, false),
             |el, (parent, include, local)| {
                 if el.visible == Some(false) {
                     return Ok(None);
                 }
                 let include = include && el.range_effect != Some(GuideRangeEffect::Exclude);
-                let tf = el.transform.as_ref().or(parent);
+                let tf = el
+                    .transform
+                    .as_ref()
+                    .map_or(parent, |tf| super::measurements::frame(tf, self.base()));
                 if matches!(el.kind, ElementKind::Group { .. }) {
                     return Ok(Some((tf, include, local || el.at.is_some())));
                 }
                 if local && el.transform.is_none() {
                     return Ok(None);
                 }
-                let (uses_data, selected) = if horizontal {
-                    (
-                        tf.is_none_or(Transform2D::uses_data_x),
-                        tf.and_then(Transform2D::get_x_axis),
-                    )
-                } else {
-                    (
-                        tf.is_none_or(Transform2D::uses_data_y),
-                        tf.and_then(Transform2D::get_y_axis),
-                    )
-                };
-                if uses_data && target.is_none_or(|t| t == selected.or(axis).unwrap_or(&default)) {
+                if tf[side] != super::measurements::Space::Device
+                    && target.is_none_or(|t| tf[side].matches(t))
+                {
                     visit(el, include)?;
                 }
                 Ok(None)
@@ -4230,29 +4200,10 @@ impl AuthoredLayer {
         acc: &mut Option<(f64, f64)>,
     ) -> Result<()> {
         let row_mask = row_mask.or(self.overlay_row_mask.as_deref());
-        let default_axis = if horizontal { AxisRef::X } else { AxisRef::Y };
-        let layer_axis = if horizontal {
-            self.x_axis.as_ref()
-        } else {
-            self.y_axis.as_ref()
-        };
-        let layer_tf = self.transform.as_ref();
-        let layer_uses_data = if horizontal {
-            layer_tf.is_none_or(Transform2D::uses_data_x)
-        } else {
-            layer_tf.is_none_or(Transform2D::uses_data_y)
-        };
-        let resolved_layer_axis = layer_tf
-            .and_then(|t| {
-                if horizontal {
-                    t.get_x_axis()
-                } else {
-                    t.get_y_axis()
-                }
-            })
-            .or(layer_axis)
-            .unwrap_or(&default_axis);
-        if layer_uses_data && target_axis.is_none_or(|t| t == resolved_layer_axis) {
+        let owner = self.binding_frame()?[usize::from(!horizontal)];
+        if owner != super::measurements::Space::Device
+            && target_axis.is_none_or(|t| owner.matches(t))
+        {
             let columns = if horizontal {
                 [
                     self.training_coordinate(true),

@@ -188,6 +188,7 @@ impl Transfer {
                 false,
                 axis.horizontal,
                 Some(axis.source.get_options()),
+                false,
             )? {
                 existing.push(created);
             }

@@ -53,6 +53,13 @@ impl PlotDescription {
 
     pub(super) fn has_measured_axes(&self) -> bool {
         self.has_secondary_measurements()
+            || (self
+                .secondary_axes_spec()
+                .iter()
+                .any(crate::coordinates::SecondaryAxis::is_converted)
+                && self
+                    .authored_layers()
+                    .any(crate::elements::AuthoredLayer::owns_observations))
             || self.payload.axes.iter().any(|a| a.units.is_some())
             || (0..2).any(|side| self.supplied_positions_have_units(side))
             || self
@@ -174,7 +181,7 @@ impl PlotDescription {
             // Authored bounds are trained together with their inline geometry,
             // respecting masks, visibility and the owner's range policy.
             if !training {
-                plot.visit_authored_columns(side, |column| {
+                plot.visit_authored_columns(side, None, |column| {
                     visit(plot, column.get_unit().or(source), column)
                 })?;
             }
@@ -188,6 +195,11 @@ impl PlotDescription {
                     visit(plot, values.get_unit().or(source), values)?;
                 }
             }
+        }
+        if !training && key.is_some() {
+            self.visit_authored_columns(side, key, |column| {
+                visit(self, column.get_unit().or(host), column)
+            })?;
         }
         Ok(())
     }
@@ -526,15 +538,17 @@ impl PlotDescription {
         }
         for plot in plots {
             let key = secondary.map(|s| s.0);
-            for member in key
-                .is_none()
-                .then_some(*plot)
-                .into_iter()
-                .chain(plot.measured_layers(side, key))
-            {
-                member.train_authored(side, source, &mut domain)?;
-            }
             let host = plot.owner_source(side, secondary);
+            plot.train_authored(side, key, host, source, &mut domain)?;
+            for member in plot.measured_layers(side, key) {
+                member.train_authored(
+                    side,
+                    None,
+                    member.source_unit(side).or(host),
+                    source,
+                    &mut domain,
+                )?;
+            }
             plot.visit_axis_inputs(
                 side,
                 secondary.map(|s| s.0),
@@ -625,6 +639,7 @@ impl PlotDescription {
                 true
             });
             let slots: Arc<[usize]> = rows.selected().expect("facet partition").0.into();
+            payload.measurement_facet = Some(cell.clone());
             payload.measurement_rows = fixed.map(|shared| (!shared).then(|| Arc::clone(&slots)));
             for entry in &mut payload.added_layers {
                 let AddedLayerContent::Scientific(layer) = &mut entry.content else {
@@ -675,8 +690,8 @@ impl PlotDescription {
             let targets = self.resolve_targets(shared)?;
             let plot = copy.get_or_insert_with(|| Box::new(self.clone()));
             let targets = targets.each_ref().map(Option::as_ref);
-            plot.apply_targets([None; 2], targets)?;
             plot.prepare_secondary_axes(targets)?;
+            plot.apply_targets([None; 2], targets)?;
             let inherited = [self.source_unit(0), self.source_unit(1)];
             let payload = plot.payload_mut();
             for entry in payload.added_layers.iter_mut().filter(|_| !composite) {

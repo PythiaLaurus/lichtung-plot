@@ -3,20 +3,26 @@
 use super::{PlotDescription, Result, Unit};
 use crate::{
     builder::AddedLayerContent,
-    elements::{measurements::Plan, AuthoredLayer},
+    coordinates::AxisRef,
+    elements::{
+        measurements::{AxisMeasurement, Plan},
+        AuthoredLayer, ViewTarget,
+    },
     NumericValues,
 };
 
 impl PlotDescription {
     // A Drawing can acquire a unique scientific reference from its bound
     // layers before it has a host default. Never pick a mixed layer by order.
-    fn anchor_reference(&self, side: usize) -> Option<&Unit> {
-        if let Some(unit) = self.configuration_unit(side) {
-            return Some(unit);
+    fn anchor_reference<'a>(&'a self, side: usize, key: Option<&'a AxisRef>) -> Option<&'a Unit> {
+        if key.is_none() {
+            if let Some(unit) = self.configuration_unit(side) {
+                return Some(unit);
+            }
         }
         let mut unique: Option<&Unit> = None;
         let mut mixed = false;
-        self.visit_measurements(side, None, self.source_unit(side), |unit, _| {
+        self.visit_measurements(side, key, None, |unit, _| {
             if let Some(unit) = unit {
                 mixed |= !unique.get_or_insert(unit).same_representation(unit);
             }
@@ -29,35 +35,78 @@ impl PlotDescription {
     pub(super) fn train_authored(
         &self,
         side: usize,
+        key: Option<&AxisRef>,
+        host: Option<&Unit>,
         target: &Unit,
         domain: &mut (f64, f64),
     ) -> Result<()> {
-        use crate::coordinates::AxisRef;
         if self.authored_layers().next().is_none() {
             return Ok(());
         }
         let mut targets = [None; 2];
-        targets[side] = Some(target);
-        let plan = Plan {
-            relations: [0, 1].map(|i| self.axis_equivalency(i)),
-            sources: [0, 1].map(|i| self.source_unit(i)),
-            targets,
-            training: Some(side),
-        };
-        let refs = [0, 1].map(|i| self.anchor_reference(i));
+        let mut sources = [None; 2];
+        let mut secondary = Vec::new();
+        if let Some(key) = key {
+            secondary.push((
+                key.clone(),
+                AxisMeasurement {
+                    source: host.cloned(),
+                    target: Some(target.clone()),
+                    ..Default::default()
+                },
+            ));
+        } else {
+            sources[side] = host;
+            targets[side] = Some(target);
+        }
+        let plan = Plan::new(sources, targets, [None; 2])
+            .with_secondary(&secondary)
+            .training(side, key);
+        let owner = key
+            .cloned()
+            .unwrap_or_else(|| [AxisRef::X, AxisRef::Y][side].clone());
+        let references = self.secondary_measurements(false);
+        let capture = self.coordinate_plan(&references);
         let mut bounds = None;
-        for layer in self.authored_layers() {
+        let facet = self
+            .payload
+            .measurement_facet
+            .as_ref()
+            .filter(|_| self.payload.measurement_rows[side].is_some());
+        for entry in self.added_layers_spec() {
+            let Some(layer) = entry.as_authored() else {
+                continue;
+            };
+            if let Some(cell) = facet {
+                if layer
+                    .facet_target
+                    .as_ref()
+                    .is_some_and(|target| !target.matches_plot_panel(Some(cell)))
+                    || entry
+                        .guide()
+                        .is_some_and(|guide| !guide.matches_destination(self, Some(cell)))
+                {
+                    continue;
+                }
+            }
             if layer.visible && [layer.domain_use.includes_x(), layer.domain_use.includes_y()][side]
             {
                 // Reuse the declared range policy, row mask, element extents
                 // and guide inclusion rules in a common physical space.
+                let mask = layer.row_mask(facet);
+                if mask
+                    .as_ref()
+                    .is_some_and(|m| !m.iter().any(|&include| include))
+                {
+                    continue;
+                }
                 let mut layer = layer.try_snapshot()?;
-                layer.capture_coordinates(refs, [None; 2]);
+                layer.capture_pending_coordinates(&capture);
                 plan.apply(&mut layer)?;
                 layer.axis_numeric_bounds_for_axis(
                     side == 0,
-                    Some(&[AxisRef::X, AxisRef::Y][side]),
-                    None,
+                    Some(&owner),
+                    mask.as_deref(),
                     &mut bounds,
                 )?;
             }
@@ -79,17 +128,19 @@ impl PlotDescription {
     pub(super) fn visit_authored_columns<'a>(
         &'a self,
         side: usize,
+        key: Option<&AxisRef>,
         mut visit: impl FnMut(&'a NumericValues) -> Result<()>,
     ) -> Result<()> {
-        use crate::coordinates::AxisRef;
+        let primary = [AxisRef::X, AxisRef::Y];
+        let owner = key.unwrap_or(&primary[side]);
         for layer in self.authored_layers() {
-            layer.visit_axis_values(side == 0, &[AxisRef::X, AxisRef::Y][side], |column, _| {
+            layer.visit_axis_values(side == 0, owner, |column, _| {
                 if let Some(v) = column.as_numeric() {
                     visit(v)?;
                 }
                 Ok(())
             })?;
-            if side == 1 && layer.uses_primary_y() {
+            if side == 1 && layer.uses_y(owner)? {
                 for v in [&layer.lower, &layer.upper].into_iter().flatten() {
                     visit(v)?;
                 }
@@ -98,11 +149,92 @@ impl PlotDescription {
         Ok(())
     }
 
-    pub(in crate::builder) fn capture_layer_coordinates(&self, layer: &mut AuthoredLayer) {
-        layer.capture_coordinates(
-            [0, 1].map(|i| self.anchor_reference(i)),
+    /// Save the actual observation default, never the resolved display unit.
+    pub(crate) fn authored_secondary_source(&self, key: &AxisRef) -> Option<&Unit> {
+        let base = self.get_secondary_axis_spec(key)?.get_independent()?;
+        self.local_axis_overrides_spec()
+            .iter()
+            .rev()
+            .find(|(selector, axis, edit)| {
+                axis == key
+                    && (matches!(selector, ViewTarget::Each) || self.is_single_scientific_area())
+                    && (edit.patch.unit_clear || edit.get_unit().is_some())
+            })
+            .map_or_else(|| base.get_unit(), |(_, _, edit)| edit.get_unit())
+    }
+
+    fn secondary_measurements(&self, display: bool) -> Vec<(AxisRef, AxisMeasurement)> {
+        let mut indices = std::collections::HashMap::new();
+        self.secondary_axes_spec()
+            .iter()
+            .map(|axis| {
+                let side = axis.side();
+                let index = indices.entry(side).or_insert(0);
+                let key = AxisRef::secondary(side, *index);
+                *index += 1;
+                let mut options = axis.get_options().clone();
+                for (selector, owner, edit) in self.local_axis_overrides_spec() {
+                    if *owner == key
+                        && (matches!(selector, ViewTarget::Each)
+                            || self.is_single_scientific_area())
+                    {
+                        crate::builder::merge_axis_options(&mut options, edit);
+                    }
+                }
+                let converted = axis.is_converted();
+                let source = options.get_unit().cloned();
+                let target = if display {
+                    axis.display_unit().cloned()
+                } else if converted {
+                    if axis.get_transform().is_some() {
+                        options.get_result_unit().cloned()
+                    } else {
+                        options.fixed_target().or_else(|| axis.get_unit()).cloned()
+                    }
+                } else {
+                    options
+                        .reference()
+                        .or_else(|| {
+                            self.anchor_reference(usize::from(!side.is_horizontal()), Some(&key))
+                        })
+                        .cloned()
+                };
+                (
+                    key,
+                    AxisMeasurement {
+                        source,
+                        target,
+                        converted,
+                        relation: options.get_equivalency(),
+                    },
+                )
+            })
+            .collect()
+    }
+
+    fn coordinate_plan<'a>(&'a self, secondary: &'a [(AxisRef, AxisMeasurement)]) -> Plan<'a> {
+        Plan::new(
+            [None; 2],
+            [0, 1].map(|i| self.anchor_reference(i, None)),
             [0, 1].map(|i| self.axis_equivalency(i)),
-        );
+        )
+        .with_secondary(secondary)
+    }
+
+    pub(in crate::builder) fn capture_layer_coordinates(&self, layer: &mut AuthoredLayer) {
+        layer.capture_coordinates(&self.coordinate_plan(&self.secondary_measurements(false)));
+    }
+
+    pub(crate) fn capture_edited_coordinates(&mut self) {
+        let reference = [0, 1].map(|i| self.anchor_reference(i, None).cloned());
+        let secondary = self.secondary_measurements(false);
+        let plan = Plan::new(
+            [None; 2],
+            reference.each_ref().map(Option::as_ref),
+            [0, 1].map(|i| self.axis_equivalency(i)),
+        )
+        .with_secondary(&secondary);
+        self.capture_attached(&plan);
     }
 
     pub(in crate::builder) fn capture_new_sources(&mut self) {
@@ -111,17 +243,31 @@ impl PlotDescription {
                 self.capture_attached_coordinates(side);
             }
         }
+        self.capture_secondary_coordinates();
+    }
+
+    pub(in crate::builder) fn capture_secondary_coordinates(&mut self) {
+        if self.secondary_axes_spec().is_empty() || self.authored_layers().next().is_none() {
+            return;
+        }
+        let secondary = self.secondary_measurements(false);
+        let plan = Plan::new([None; 2], [None; 2], [None; 2]).with_secondary(&secondary);
+        self.capture_attached(&plan);
     }
 
     pub(super) fn capture_attached_coordinates(&mut self, side: usize) {
-        let Some(unit) = self.anchor_reference(side).cloned() else {
+        let Some(unit) = self.anchor_reference(side, None).cloned() else {
             return;
         };
         let mut reference = [None; 2];
         reference[side] = Some(&unit);
+        self.capture_attached(&Plan::new([None; 2], reference, [None; 2]));
+    }
+
+    fn capture_attached(&mut self, plan: &Plan<'_>) {
         for entry in &mut self.payload_mut().added_layers {
             if let AddedLayerContent::Authored(layer) = &mut entry.content {
-                layer.capture_coordinates(reference, [None; 2]);
+                layer.capture_pending_coordinates(plan);
             }
         }
     }
@@ -135,16 +281,24 @@ impl PlotDescription {
             return Ok(());
         }
         let source = [0, 1].map(|i| self.source_unit(i).or(inherited[i]).cloned());
-        let reference = [0, 1].map(|i| self.anchor_reference(i).or(inherited[i]).cloned());
-        let plan = Plan {
-            relations: [0, 1].map(|i| self.axis_equivalency(i)),
-            sources: source.each_ref().map(Option::as_ref),
+        let reference = [0, 1].map(|i| self.anchor_reference(i, None).or(inherited[i]).cloned());
+        let secondary = self.secondary_measurements(true);
+        let refs = self.secondary_measurements(false);
+        let capture = Plan::new(
+            [None; 2],
+            reference.each_ref().map(Option::as_ref),
+            [None; 2],
+        )
+        .with_secondary(&refs);
+        let plan = Plan::new(
+            source.each_ref().map(Option::as_ref),
             targets,
-            training: None,
-        };
+            [0, 1].map(|i| self.axis_equivalency(i)),
+        )
+        .with_secondary(&secondary);
         for entry in &mut self.payload_mut().added_layers {
             if let AddedLayerContent::Authored(layer) = &mut entry.content {
-                layer.capture_coordinates(reference.each_ref().map(Option::as_ref), [None; 2]);
+                layer.capture_pending_coordinates(&capture);
                 plan.apply(layer)
                     .map_err(|e| e.with_prefix(&format!("added layer {}", entry.slot)))?;
             }

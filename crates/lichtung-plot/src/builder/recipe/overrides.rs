@@ -2343,7 +2343,12 @@ fn capture_element_body(
     }
     let mut t = InlineTable::new();
     if let Some(refs) = &el.references {
-        super::anchor_units::write(&mut t, &refs.geometry, &refs.at, &refs.clip)?;
+        super::anchor_units::write(
+            &mut t,
+            &refs.geometry,
+            (&refs.at, refs.at_relations),
+            (&refs.clip, refs.clip_relations),
+        )?;
     }
     match &el.kind {
         ElementKind::Connector { .. } => {
@@ -5565,8 +5570,8 @@ fn encode_added_layer(
             relations: l.coordinate_refs.relations,
             ..Default::default()
         },
-        &[None, None],
-        &l.coordinate_refs.clip,
+        (&[None, None], [None; 2]),
+        (&l.coordinate_refs.clip, l.coordinate_refs.clip_relations),
     )?;
     if l.clip != DataClip::Panel {
         t.insert("clip", encode_clip(&l.clip));
@@ -9792,6 +9797,7 @@ pub(crate) fn read_plot_v04(
         for side in 0..2 {
             desc.capture_secondary_references(side)?;
         }
+        desc.capture_secondary_coordinates();
         validate_rebuilt_added_layers(desc)?;
         if let Some(order) = layer_draw_order {
             super::mounted::install_order(desc, order)?;

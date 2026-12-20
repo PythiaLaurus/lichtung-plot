@@ -18,7 +18,7 @@ use crate::{
 mod affine;
 mod convert;
 mod interval;
-pub(crate) use convert::Plan;
+pub(crate) use convert::{AxisMeasurement, Plan};
 
 pub(crate) type Pair = [Option<Unit>; 2];
 pub(crate) type Relations = [Option<crate::units::Equivalency>; 2];
@@ -26,6 +26,7 @@ pub(crate) type Relations = [Option<crate::units::Equivalency>; 2];
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct LayerReferences {
     pub(crate) clip: Pair,
+    pub(crate) clip_relations: Relations,
     pub(crate) relations: Relations,
 }
 
@@ -48,13 +49,17 @@ impl Coordinates {
 pub(crate) struct References {
     pub(crate) geometry: Coordinates,
     pub(crate) at: Pair,
+    pub(crate) at_relations: Relations,
     pub(crate) clip: Pair,
+    pub(crate) clip_relations: Relations,
 }
 
 impl References {
     pub(crate) fn transpose(&mut self) {
         self.geometry.transpose();
         self.at.swap(0, 1);
+        self.at_relations.swap(0, 1);
+        self.clip_relations.swap(0, 1);
         self.clip.swap(0, 1);
     }
 }
@@ -143,11 +148,12 @@ pub(crate) fn ordered(
     })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Space {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Space {
     Data,
     Device,
-    OtherAxis,
+    Secondary(crate::coordinates::AxisSide, usize),
+    Floating,
 }
 
 type Frame = [Space; 2];
@@ -155,31 +161,45 @@ const LOCAL: Frame = [Space::Device; 2];
 
 fn axis_space(axis: Option<&AxisRef>) -> Space {
     match axis {
-        Some(AxisRef::Secondary { .. } | AxisRef::Floating(_)) => Space::OtherAxis,
+        Some(AxisRef::Secondary { side, index }) => Space::Secondary(*side, *index),
+        Some(AxisRef::Floating(_)) => Space::Floating,
         _ => Space::Data,
     }
 }
 
-fn frame(transform: &Transform2D, base: Frame) -> Frame {
-    let mut axes = base;
-    for (i, axis) in [transform.get_x_axis(), transform.get_y_axis()]
-        .into_iter()
-        .enumerate()
-    {
-        if axis.is_some() {
-            axes[i] = axis_space(axis);
+impl Space {
+    pub(super) fn matches(self, key: &AxisRef) -> bool {
+        self == axis_space(Some(key))
+    }
+
+    fn source(self, host: &crate::builder::PlotDescription, i: usize) -> Option<&Unit> {
+        match self {
+            Self::Data => host.source_unit(i),
+            Self::Secondary(side, index) => {
+                host.authored_secondary_source(&AxisRef::secondary(side, index))
+            }
+            _ => None,
         }
     }
-    if let Some((x, y)) = transform.blended_parts() {
-        return [frame(x, axes)[0], frame(y, axes)[1]];
-    }
-    if !transform.uses_data_x() {
-        axes[0] = Space::Device;
-    }
-    if !transform.uses_data_y() {
-        axes[1] = Space::Device;
-    }
-    axes
+}
+
+pub(super) fn frame(transform: &Transform2D, base: Frame) -> Frame {
+    [0, 1].map(|i| {
+        if ![transform.uses_data_x(), transform.uses_data_y()][i] {
+            return Space::Device;
+        }
+        let mut tf = transform;
+        let mut selected = base[i];
+        loop {
+            if let Some(axis) = [tf.get_x_axis(), tf.get_y_axis()][i] {
+                selected = axis_space(Some(axis));
+            }
+            let Some((x, y)) = tf.blended_parts() else {
+                return selected;
+            };
+            tf = [x, y][i];
+        }
+    })
 }
 
 pub(crate) fn inline(kind: &Kind) -> (bool, bool) {
@@ -198,6 +218,22 @@ pub(crate) fn inline(kind: &Kind) -> (bool, bool) {
             (true, false)
         }
         _ => (false, false),
+    }
+}
+
+// Panel annotations resolve their own data coordinates against the
+// selected layer axes. Brackets use the element transform.
+fn typed_frame(kind: &Kind, tf: Frame, base: Frame) -> Frame {
+    if matches!(
+        kind,
+        Kind::Text {
+            position: Some(_),
+            ..
+        }
+    ) {
+        base
+    } else {
+        tf
     }
 }
 
@@ -292,20 +328,95 @@ fn inherit(value: &mut AxisValues, unit: Option<&Unit>) {
 }
 
 impl AuthoredLayer {
-    pub(crate) fn uses_primary_y(&self) -> bool {
-        self.space()[1] == Space::Data
-    }
-
-    fn base(&self) -> Frame {
+    pub(super) fn base(&self) -> Frame {
         [
             axis_space(self.x_axis.as_ref()),
             axis_space(self.y_axis.as_ref()),
         ]
     }
-    fn space(&self) -> Frame {
-        self.transform
-            .as_ref()
-            .map_or(self.base(), |tf| frame(tf, self.base()))
+
+    pub(super) fn space(&self) -> Frame {
+        let base = self.base();
+        let Some(tf) = &self.transform else {
+            return base;
+        };
+        // Projection installs layer axes on the root transform; an explicit
+        // component inside a blend still overrides the root.
+        let mut axes = frame(tf, base);
+        for (i, key) in [&self.x_axis, &self.y_axis].iter().enumerate() {
+            if key.is_some() && axes[i] != Space::Device {
+                axes[i] = tf
+                    .blended_parts()
+                    .map_or(base[i], |(x, y)| frame([x, y][i], base)[i]);
+            }
+        }
+        axes
+    }
+
+    pub(crate) fn owns_observations(&self) -> bool {
+        self.x.is_some()
+            || self.y.is_some()
+            || self.x0.is_some()
+            || self.y0.is_some()
+            || self.lower.is_some()
+            || self.upper.is_some()
+            || super::ops::authored_declarations(&self.elements)
+                .any(|el| matches!(el.kind, Kind::Markers { .. }))
+    }
+
+    pub(crate) fn uses_y(&self, key: &AxisRef) -> Result<bool> {
+        Ok(self.binding_frame()?[1].matches(key))
+    }
+
+    /// A shared layer column is converted once. Resolve its owner from
+    /// consumers, ignoring independent inline geometry and marker prototypes.
+    pub(super) fn binding_frame(&self) -> Result<Frame> {
+        let root = self.space();
+        if !self.owns_observations() {
+            return Ok(root);
+        }
+        let mut owner = None;
+        self.visit_frames(|el, tf| {
+            let bound = match &el.kind {
+                Kind::Point { x: None, .. }
+                | Kind::Line { x: None, .. }
+                | Kind::Arc { cx: None, .. }
+                | Kind::Segment { x0: None, .. }
+                | Kind::Curve { x0: None, .. }
+                | Kind::Ribbon { x: None, .. }
+                | Kind::Custom { .. } => true,
+                Kind::Bracket { spec } => spec.endpoints.is_none(),
+                Kind::Text { position: None, .. } => el.at.is_none(),
+                kind => kind.layer_xy_guide(),
+            };
+            if bound && owner.replace(tf).is_some_and(|prior| prior != tf) {
+                return Err(crate::Error::Data(
+                    "a shared layer column cannot serve different coordinate axes".into(),
+                ));
+            }
+            Ok(())
+        })?;
+        Ok(owner.unwrap_or(root))
+    }
+
+    fn visit_frames<'a>(
+        &'a self,
+        mut visit: impl FnMut(&'a Element, Frame) -> Result<()>,
+    ) -> Result<()> {
+        super::ops::visit_authored(
+            &self.elements,
+            (self.space(), false),
+            |el, (parent, local)| {
+                let tf = el
+                    .transform
+                    .as_ref()
+                    .map_or(if local { LOCAL } else { parent }, |t| {
+                        frame(t, self.base())
+                    });
+                visit(el, tf)?;
+                Ok(Some((tf, local || el.at.is_some())))
+            },
+        )
     }
 
     pub(crate) fn has_measurements(&self) -> bool {
@@ -343,11 +454,14 @@ impl AuthoredLayer {
     /// Detached declarations keep the source in force when they left the host.
     /// While attached, bare columns must still follow edits to that source.
     pub(crate) fn freeze_sources(&mut self, host: &crate::builder::PlotDescription) {
-        let source = [0, 1].map(|i| host.source_unit(i));
-        if source == [None, None] {
-            return;
-        }
+        let source = self.binding_sources(host);
+        self.freeze_columns(source);
+        let base = self.base();
         let space = self.space();
+        Self::freeze_markers(&mut self.elements, space, base, host);
+    }
+
+    pub(super) fn freeze_columns(&mut self, source: [Option<&Unit>; 2]) {
         for (i, cols) in [
             [&mut self.x, &mut self.x0, &mut self.x1],
             [&mut self.y, &mut self.y0, &mut self.y1],
@@ -355,33 +469,29 @@ impl AuthoredLayer {
         .into_iter()
         .enumerate()
         {
-            if space[i] == Space::Data {
+            if source[i].is_some() {
                 for col in cols.into_iter().flatten() {
                     inherit(col, source[i]);
                 }
             }
         }
-        if let Some(unit) = source[1].filter(|_| space[1] == Space::Data) {
+        if let Some(unit) = source[1] {
             for v in [&mut self.lower, &mut self.upper].into_iter().flatten() {
                 *v = v.with_default_unit(unit);
             }
         }
-        let base = self.base();
-        Self::freeze_markers(&mut self.elements, space, base, source);
     }
 
     fn freeze_markers(
         elements: &mut [Element],
         space: Frame,
         base: Frame,
-        source: [Option<&Unit>; 2],
+        host: &crate::builder::PlotDescription,
     ) {
         walk(elements, space, base, |el, tf, _| {
             if let Kind::Markers { x, y, .. } = &mut el.kind {
                 for (i, col) in [x, y].into_iter().enumerate() {
-                    if tf[i] == Space::Data {
-                        inherit(col, source[i]);
-                    }
+                    inherit(col, tf[i].source(host, i));
                 }
             }
             Ok::<_, std::convert::Infallible>(())
@@ -394,82 +504,93 @@ impl AuthoredLayer {
         element: &mut Element,
         host: &crate::builder::PlotDescription,
     ) {
-        let source = [0, 1].map(|i| host.source_unit(i));
-        if source != [None, None] {
-            Self::freeze_markers(
-                std::slice::from_mut(element),
-                self.space(),
-                self.base(),
-                source,
-            );
-        }
+        Self::freeze_markers(
+            std::slice::from_mut(element),
+            self.space(),
+            self.base(),
+            host,
+        );
     }
 
-    /// A marker may override the frame of the layer containing it. Its
-    /// single-marker role fallback must use that same frame on readback.
     pub(crate) fn marker_sources<'a>(
         &self,
         host: &'a crate::builder::PlotDescription,
         columns: [&AxisValues; 2],
     ) -> [Option<&'a Unit>; 2] {
-        [0, 1].map(|i| {
-            let source = host.source_unit(i)?;
-            let mut primary = false;
-            self.visit_axis_values(i == 0, &[AxisRef::X, AxisRef::Y][i], |v, _| {
-                primary |= std::ptr::eq(v, columns[i]);
+        let mut sources = [None; 2];
+        if self
+            .visit_frames(|el, tf| {
+                if let Kind::Markers { x, y, .. } = &el.kind {
+                    if std::ptr::eq(x, columns[0]) && std::ptr::eq(y, columns[1]) {
+                        sources = [0, 1].map(|i| tf[i].source(host, i));
+                    }
+                }
                 Ok(())
             })
-            .ok()?;
-            primary.then_some(source)
-        })
+            .is_err()
+        {
+            return [None; 2];
+        }
+        sources
     }
 
-    pub(crate) fn primary_sources<'a>(
+    pub(crate) fn binding_sources<'a>(
         &self,
         host: &'a crate::builder::PlotDescription,
     ) -> [Option<&'a Unit>; 2] {
-        let tf = self.space();
-        [0, 1].map(|i| host.source_unit(i).filter(|_| tf[i] == Space::Data))
+        let Ok(tf) = self.binding_frame() else {
+            return [None; 2];
+        };
+        [0, 1].map(|i| tf[i].source(host, i))
     }
 
-    pub(crate) fn capture_coordinates(
-        &mut self,
-        reference: [Option<&Unit>; 2],
-        relations: Relations,
-    ) {
-        if reference == [None, None] {
-            return;
-        }
+    pub(crate) fn capture_coordinates(&mut self, plan: &Plan<'_>) {
+        self.capture_references(plan, true);
+    }
+
+    // A later policy edit can resolve a pending coordinate, but cannot
+    // grant an already attached quantity a relation after that edit is cleared.
+    pub(crate) fn capture_pending_coordinates(&mut self, plan: &Plan<'_>) {
+        self.capture_references(plan, false);
+    }
+
+    fn capture_references(&mut self, plan: &Plan<'_>, installing: bool) {
         let space = self.space();
         let base = self.base();
         if let Some(t) = &mut self.transform {
-            affine::capture(t, space, reference);
+            if t.has_before() {
+                for (i, axis) in space.into_iter().enumerate() {
+                    if installing || t.before_units[i].is_none() {
+                        self.coordinate_refs.relations[i] =
+                            self.coordinate_refs.relations[i].or(plan.relation(i, axis));
+                    }
+                }
+            }
+            affine::capture(t, plan.references(space));
         }
         if let DataClip::Path { transform, .. } = &mut self.clip {
             let axes = transform.as_ref().map_or(space, |t| frame(t, base));
             if let Some(t) = transform {
-                affine::capture(t, axes, reference);
+                affine::capture(t, plan.references(axes));
             }
             for (i, axis) in axes.into_iter().enumerate() {
-                if axis == Space::Data && self.coordinate_refs.clip[i].is_none() {
-                    self.coordinate_refs.clip[i] = reference[i].cloned();
+                if installing || self.coordinate_refs.clip[i].is_none() {
+                    capture(&mut self.coordinate_refs.clip[i], plan.target(i, axis));
+                    self.coordinate_refs.clip_relations[i] =
+                        self.coordinate_refs.clip_relations[i].or(plan.relation(i, axis));
                 }
             }
         }
-        for (i, relation) in relations.into_iter().enumerate() {
-            if self.coordinate_refs.clip[i].is_some()
-                || self
-                    .transform
-                    .as_ref()
-                    .is_some_and(|t| t.before_units[i].is_some())
-            {
-                self.coordinate_refs.relations[i] = self.coordinate_refs.relations[i].or(relation);
-            }
-        }
         walk(&mut self.elements, space, base, |el, tf, base| {
-            capture_element(el, tf, base, reference, relations)
+            capture_element(el, tf, base, plan, installing)
         })
         .unwrap_or_else(|never| match never {});
+    }
+}
+
+fn capture(slot: &mut Option<Unit>, reference: Option<&Unit>) {
+    if slot.is_none() {
+        *slot = reference.cloned();
     }
 }
 
@@ -477,94 +598,87 @@ fn capture_element(
     el: &mut Element,
     tf: Frame,
     base: Frame,
-    reference: [Option<&Unit>; 2],
-    relations: Relations,
+    plan: &Plan<'_>,
+    installing: bool,
 ) -> std::result::Result<(), std::convert::Infallible> {
-    let capture = |slot: &mut Option<Unit>, i: usize| {
-        if slot.is_none() {
-            *slot = reference[i].cloned();
-        }
-    };
     let at = el.at.as_ref().map_or(LOCAL, |(_, t)| frame(t, base));
     let clip = match &el.clip {
         Some(DataClip::Path { transform, .. }) => transform.as_ref().map_or(tf, |t| frame(t, base)),
         _ => LOCAL,
     };
     if let Some(t) = &mut el.transform {
-        affine::capture(t, tf, reference);
+        affine::capture(t, plan.references(tf));
     }
     if let Some((_, t)) = &mut el.at {
-        affine::capture(t, at, reference);
+        affine::capture(t, plan.references(at));
     }
     if let Some(DataClip::Path {
         transform: Some(t), ..
     }) = &mut el.clip
     {
-        affine::capture(t, clip, reference);
+        affine::capture(t, plan.references(clip));
     }
     let (first, second) = inline(&el.kind);
     for i in 0..2 {
-        if at[i] == Space::Data && reference[i].is_some() {
-            capture(
-                &mut el.references.get_or_insert_with(Default::default).at[i],
-                i,
-            );
-        }
-        if clip[i] == Space::Data && reference[i].is_some() {
-            capture(
-                &mut el.references.get_or_insert_with(Default::default).clip[i],
-                i,
-            );
-        }
-        if let Some(r) = relations[i] {
-            if (first && tf[i] == Space::Data)
-                || at[i] == Space::Data
-                || clip[i] == Space::Data
-                || el
-                    .transform
-                    .as_ref()
-                    .is_some_and(|t| t.before_units[i].is_some())
-            {
-                el.references
-                    .get_or_insert_with(Default::default)
-                    .geometry
-                    .relations[i]
-                    .get_or_insert(r);
+        for (space, is_at) in [(at[i], true), (clip[i], false)] {
+            if let Some(unit) = plan.target(i, space) {
+                let refs = el.references.get_or_insert_with(Default::default);
+                let (slot, relations) = if is_at {
+                    (&mut refs.at[i], &mut refs.at_relations)
+                } else {
+                    (&mut refs.clip[i], &mut refs.clip_relations)
+                };
+                if installing || slot.is_none() {
+                    capture(slot, Some(unit));
+                    relations[i] = relations[i].or(plan.relation(i, space));
+                }
             }
         }
-        if tf[i] != Space::Data {
+        let Some(unit) = plan.target(i, tf[i]) else {
             continue;
-        }
-        if reference[i].is_none() {
-            continue;
-        }
-        if first {
+        };
+        let relation = plan.relation(i, tf[i]);
+        if first
+            || el
+                .transform
+                .as_ref()
+                .is_some_and(|t| t.before_units[i].is_some())
+        {
             let refs = &mut el.references.get_or_insert_with(Default::default).geometry;
-            capture(&mut refs.start[i], i);
-            if second {
-                capture(&mut refs.end[i], i);
+            if installing || refs.start[i].is_none() {
+                refs.relations[i] = refs.relations[i].or(relation);
+            }
+            if first {
+                capture(&mut refs.start[i], Some(unit));
+                if second {
+                    capture(&mut refs.end[i], Some(unit));
+                }
             }
         }
         if let Kind::Guide { guide } = &mut el.kind {
             if guide.anchors(i == 0).is_some() {
-                guide.references.relations[i] = guide.references.relations[i].or(relations[i]);
-                capture(&mut guide.references.start[i], i);
+                if installing || guide.references.start[i].is_none() {
+                    guide.references.relations[i] = guide.references.relations[i].or(relation);
+                }
+                capture(&mut guide.references.start[i], Some(unit));
                 if guide.uses_end() {
-                    capture(&mut guide.references.end[i], i);
+                    capture(&mut guide.references.end[i], Some(unit));
                 }
             }
         }
     }
+    let tf = typed_frame(&el.kind, tf, base);
     typed(&mut el.kind, |i, n| {
-        if base[i] == Space::Data {
-            capture(&mut n.unit, i);
-            if let Some(r) = relations[i] {
-                el.references
-                    .get_or_insert_with(Default::default)
-                    .geometry
-                    .relations[i]
-                    .get_or_insert(r);
-            }
+        if !installing && n.unit.is_some() {
+            return Ok(());
+        }
+        capture(&mut n.unit, plan.target(i, tf[i]));
+        if let Some(r) = plan.relation(i, tf[i]) {
+            el.references
+                .get_or_insert_with(Default::default)
+                .geometry
+                .relations[i]
+                .get_or_insert(r);
         }
         Ok(())
     })

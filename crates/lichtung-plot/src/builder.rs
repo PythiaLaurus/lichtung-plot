@@ -1296,8 +1296,12 @@ impl<K: crate::kind::Marker> Plot<K> {
             }
             _ => None,
         };
+        let secondary = matches!(axis, crate::coordinates::AxisRef::Secondary { .. });
         overrides.push((target, axis, edit));
         local_axis::retire_callbacks(overrides);
+        if secondary {
+            self.description.capture_secondary_coordinates();
+        }
         if let Some(side) = independent_source {
             self.description.capture_layer_sources(side);
         }

@@ -700,7 +700,12 @@ const GUIDE_FIELDS: &[grammar::Field] = &[
 impl TryEncode for GuideSpec {
     fn try_encode(&self, writer: Writer<'_>) -> Result<Value> {
         let mut fields = InlineTable::new();
-        super::anchor_units::write(&mut fields, &self.references, &[None, None], &[None, None])?;
+        super::anchor_units::write(
+            &mut fields,
+            &self.references,
+            (&[None, None], [None; 2]),
+            (&[None, None], [None; 2]),
+        )?;
         match *self.geometry() {
             GuideGeometry::ScaleBar { length, anchor } => {
                 let mut bar = InlineTable::new();

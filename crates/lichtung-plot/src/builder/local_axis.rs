@@ -109,6 +109,8 @@ impl PlotDescription {
         *count = overrides.len() - start;
         if let Some(side) = primary {
             self.capture_secondary_references(side)?;
+        } else {
+            self.capture_secondary_coordinates();
         }
         Ok(())
     }

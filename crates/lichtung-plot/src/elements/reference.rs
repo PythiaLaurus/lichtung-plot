@@ -1093,6 +1093,7 @@ impl Layer {
         let layer = self.authored_mut()?;
         layer.clip = clip;
         layer.coordinate_refs.clip = [None, None];
+        layer.coordinate_refs.clip_relations = [None; 2];
         Ok(self)
     }
 

@@ -1600,6 +1600,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         axis.capture_reference(reference.as_ref())
             .map_err(|e| e.with_prefix(&format!("secondary axis {:?}", axis.side())))?;
         self.description.payload_mut().secondary_axes.push(axis);
+        self.description.capture_secondary_coordinates();
         Ok(self)
     }
 

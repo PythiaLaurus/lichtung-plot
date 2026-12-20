@@ -1848,6 +1848,7 @@ pub(crate) struct SharedPayload {
     pub(crate) measured_facets:
         std::collections::HashMap<crate::layout::FacetCell, PlotDescription>,
     pub(crate) measurement_rows: [Option<Arc<[usize]>>; 2],
+    pub(crate) measurement_facet: Option<crate::layout::FacetCell>,
     pub(crate) local_axis_overrides: Vec<(
         crate::elements::ViewTarget,
         crate::coordinates::AxisRef,
@@ -2266,6 +2267,7 @@ impl PlotDescription {
                 primary_path_effects: Vec::new(),
                 measured_facets: std::collections::HashMap::new(),
                 measurement_rows: Default::default(),
+                measurement_facet: None,
                 local_axis_overrides: Vec::new(),
             }),
         }
@@ -2395,12 +2397,14 @@ impl PlotDescription {
                 )?;
             }
         }
+        let positions_only=items.iter().all(|(content,_)|matches!(content,AddedLayerContent::Authored(layer) if !layer.owns_observations()));
         let new_horiz_sec = crate::elements::overlay::plan_secondary_axis_for_overlay(
             self.secondary_axes_spec(),
             options.x_axis.as_ref(),
             options.x_axis_bare_side,
             true,
             inherited_horiz,
+            positions_only,
         )?;
         let mut provisional_sec = self.secondary_axes_spec().to_vec();
         if let Some(ref created) = new_horiz_sec {
@@ -2412,6 +2416,7 @@ impl PlotDescription {
             options.y_axis_bare_side,
             false,
             inherited_vert,
+            positions_only,
         )?;
 
         let mut pending_names: std::collections::HashSet<String> = self
