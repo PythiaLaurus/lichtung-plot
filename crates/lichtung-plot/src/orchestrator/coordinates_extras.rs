@@ -4109,10 +4109,8 @@ fn emit_authored_layer_channel_guides(
                     .or_else(|| host.continuous_color_scale_spec())
                 {
                     Some(s) => s.resolved_in(theme.color_scales())?,
-                    None => crate::theme::ContinuousColorScale::sequential(
-                        Some(theme.color_scales().get_sequential().clone()),
-                        None,
-                    )?,
+                    None => crate::theme::ContinuousColorScale::sequential(None, None)?
+                        .resolved_in(theme.color_scales())?,
                 };
                 let domain = resolve_numeric_color_domain(
                     host,

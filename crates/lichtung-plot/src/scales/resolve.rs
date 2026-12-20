@@ -838,7 +838,12 @@ pub(crate) fn frame_scales(
             // Literal NumericFormat text is not measurement metadata.
             match &mut descriptor {
                 ScaleDescriptor::ContinuousColor { scale, .. } => {
-                    *scale = scale.resolved_in(theme.color_scales())?;
+                    let role = if channel == ScaleChannel::FillColor {
+                        crate::theme::ContinuousColorRole::Area
+                    } else {
+                        crate::theme::ContinuousColorRole::Point
+                    };
+                    *scale = scale.resolved_for(theme.color_scales(), role)?;
                 }
                 ScaleDescriptor::CategoricalColor { scale, .. } => {
                     scale.get_or_insert_with(|| {

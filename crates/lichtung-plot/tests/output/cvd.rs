@@ -1,12 +1,13 @@
 use lichtung_plot::{
     composition::{compose, ImageAsset},
-    output::{PixelFormat, PixelOptions, RowOrder},
+    output::{Format, PixelFormat, PixelOptions, RowOrder},
     scales::{
-        contrast_ratio, contrast_ratio_with_backdrop, ColorSpace, CvdSpec, PaletteCapacity,
+        contrast_ratio, contrast_ratio_with_backdrop, ColorChannel, ColorDomain, ColorSpace,
+        ColorStop, ContinuousColorScale, CvdSpec, Normalization, PaletteCapacity,
         QualitativePalette, SequentialGradient,
     },
     style::OpaqueColor as Rgb,
-    Color, Result,
+    CategoryValues, Color, NumericValues, Plot, Result, Theme,
 };
 
 const RED: Rgb = Rgb::rgb(255, 0, 0);
@@ -18,6 +19,269 @@ fn observe(color: Rgb, spec: CvdSpec) -> Result<Rgb> {
     Ok(QualitativePalette::fixed([color])?
         .simulate_cvd(spec)?
         .colors()[0])
+}
+
+struct Paints {
+    marks: Vec<Rgb>,
+    stops: Vec<(f64, Rgb)>,
+    bins: Vec<Rgb>,
+}
+
+fn render_paints<K: lichtung_plot::kind::Marker>(plot: &Plot<K>) -> Result<Paints> {
+    let bytes = plot.render()?.encode(Format::svg().preserve_text(true))?;
+    let svg = std::str::from_utf8(&bytes).unwrap();
+    let doc = roxmltree::Document::parse(svg).unwrap();
+    let fills = |tag: &str| -> Result<Vec<Rgb>> {
+        doc.descendants()
+            .filter(|node| node.has_tag_name(tag))
+            .filter_map(|node| node.attribute("fill"))
+            .filter(|value| value.starts_with('#') && value.len() == 7)
+            .map(Rgb::hex)
+            .collect()
+    };
+    let mut stops: Vec<(f64, Rgb)> = doc
+        .descendants()
+        .filter(|node| node.has_tag_name("stop"))
+        .map(|node| {
+            Ok((
+                node.attribute("offset").unwrap().parse::<f64>().unwrap(),
+                Rgb::hex(node.attribute("stop-color").unwrap())?,
+            ))
+        })
+        .collect::<Result<_>>()?;
+    stops.sort_by(|left, right| left.0.total_cmp(&right.0));
+    Ok(Paints {
+        marks: fills("circle")?,
+        stops,
+        bins: fills("polygon")?,
+    })
+}
+
+fn check_visible(colors: &[Rgb], minimum: f64) -> Result<()> {
+    for &color in colors {
+        let ratio = contrast_ratio(color, WHITE)?;
+        assert!(
+            ratio >= minimum,
+            "{color:?} has contrast {ratio} < {minimum}"
+        );
+    }
+    Ok(())
+}
+
+fn check_distinct(colors: &[Rgb], minimum: f64) -> Result<()> {
+    let palette = QualitativePalette::fixed(colors.iter().copied())?;
+    for view in [
+        None,
+        Some(CvdSpec::protan(1.)?),
+        Some(CvdSpec::deutan(1.)?),
+        Some(CvdSpec::tritan(1.)?),
+        Some(CvdSpec::grayscale()),
+    ] {
+        let (distance, _, _) = palette.min_perceptual_distance(view)?.unwrap();
+        assert!(distance > minimum, "{view:?}: {distance} <= {minimum}");
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "covers preset defaults, binned/power mappings, diverging neutral and explicit gradient controls"
+)]
+fn check_default_point_paints() -> Result<()> {
+    let low = Rgb::hex("#58749F")?;
+    let middle = Rgb::hex("#315285")?;
+    let high = Rgb::hex("#08306B")?;
+    let domain = Some(ColorDomain::exact(0., 2.)?);
+    for build_theme in [
+        Theme::publication as fn() -> Theme,
+        Theme::nature,
+        Theme::science,
+        Theme::chi,
+    ] {
+        let scatter = Plot::scatter(
+            NumericValues::new("x", [0., 1., 2.]),
+            NumericValues::new("y", [0., 1., 2.]),
+        )
+        .point_color(ColorChannel::numeric(NumericValues::new("z", [0., 1., 2.])))
+        .continuous_color_scale(ContinuousColorScale::sequential(None, domain.clone())?)
+        .theme(build_theme())
+        .size(520, 400);
+        let paint = render_paints(&scatter)?;
+        assert_eq!((paint.marks.len(), paint.bins.len()), (3, 0));
+        assert!(paint.marks.contains(&low) && paint.marks.contains(&high));
+        assert_eq!(
+            paint.stops.first().map(|stop| stop.1),
+            Some(low),
+            "point guide start"
+        );
+        assert_eq!(
+            paint.stops.last().map(|stop| stop.1),
+            Some(high),
+            "point guide end"
+        );
+        assert!(paint
+            .marks
+            .iter()
+            .all(|color| paint.stops.iter().any(|stop| stop.1 == *color)));
+        check_visible(&paint.marks, 3.)?;
+        check_visible(
+            &paint.stops.iter().map(|stop| stop.1).collect::<Vec<_>>(),
+            3.,
+        )?;
+        check_distinct(&[low, high], 0.05)?;
+    }
+
+    let diverging = |theme: Theme| -> Result<Plot<lichtung_plot::kind::Scatter>> {
+        Ok(Plot::scatter(
+            NumericValues::new("x", [0., 1., 2.]),
+            NumericValues::new("y", [0., 1., 2.]),
+        )
+        .point_color(ColorChannel::numeric(NumericValues::new(
+            "z",
+            [-1., 0., 1.],
+        )))
+        .continuous_color_scale(ContinuousColorScale::diverging(
+            0.,
+            None,
+            Some(ColorDomain::exact(-1., 1.)?),
+        )?)
+        .theme(theme)
+        .size(520, 400))
+    };
+    for build_theme in [
+        Theme::publication as fn() -> Theme,
+        Theme::nature,
+        Theme::science,
+        Theme::chi,
+    ] {
+        let paint = render_paints(&diverging(build_theme())?)?;
+        let low = Rgb::hex("#0C3C78")?;
+        let neutral = Rgb::hex("#707070")?;
+        let high = Rgb::hex("#A61E1E")?;
+        assert!(neutral.red() == neutral.green() && neutral.green() == neutral.blue());
+        assert!(paint.marks.contains(&low) && paint.marks.contains(&high));
+        assert!(paint.marks.contains(&neutral));
+        let center = paint
+            .stops
+            .iter()
+            .find(|(offset, _)| (*offset - 0.5).abs() < 1e-12)
+            .map(|(_, color)| *color);
+        assert_eq!(center, Some(neutral));
+        check_visible(&paint.marks, 3.)?;
+        check_visible(
+            &paint.stops.iter().map(|stop| stop.1).collect::<Vec<_>>(),
+            3.,
+        )?;
+        check_distinct(&[low, neutral, high], 0.05)?;
+    }
+
+    let binned = Plot::scatter(
+        NumericValues::new("x", [0., 1., 2., 3.]),
+        NumericValues::new("y", [0., 1., 2., 3.]),
+    )
+    .point_color(ColorChannel::numeric(NumericValues::new(
+        "power",
+        [-25., -15., -5., -1.],
+    )))
+    .continuous_color_scale(ContinuousColorScale::binned(
+        [-30., -20., -10., 0.],
+        false,
+        None,
+    )?)
+    .size(520, 400);
+    let paint = render_paints(&binned)?;
+    assert_eq!(paint.bins.len(), 3);
+    assert_eq!(paint.marks.len(), 4);
+    assert!(
+        paint.bins.contains(&low) && paint.bins.contains(&middle) && paint.bins.contains(&high)
+    );
+    assert!(paint.marks.iter().all(|color| paint.bins.contains(color)));
+    check_visible(&paint.marks, 3.)?;
+    check_visible(&paint.bins, 3.)?;
+
+    let powered = Plot::scatter(
+        NumericValues::new("x", [0., 1., 2.]),
+        NumericValues::new("y", [0., 1., 2.]),
+    )
+    .point_color(ColorChannel::numeric(NumericValues::new(
+        "power",
+        [0., 0.5, 1.],
+    )))
+    .continuous_color_scale(
+        ContinuousColorScale::sequential(None, Some(ColorDomain::exact(0., 1.)?))?
+            .normalization(Normalization::power(2.)?)?,
+    )
+    .size(520, 400);
+    let paint = render_paints(&powered)?;
+    assert!(paint.marks.contains(&low) && paint.marks.contains(&high));
+    check_visible(&paint.marks, 3.)?;
+
+    let beeswarm = Plot::beeswarm_colored(
+        CategoryValues::new("group", ["A", "A", "B", "B"])?,
+        NumericValues::new("y", [0., 1., 0., 1.]),
+        NumericValues::new("z", [0., 2., 2., 1.]),
+    )
+    .continuous_color_scale(ContinuousColorScale::sequential(None, domain.clone())?)
+    .size(520, 400);
+    let paint = render_paints(&beeswarm)?;
+    assert!(paint.marks.contains(&low) && paint.marks.contains(&high));
+    assert_eq!(paint.stops.first().map(|stop| stop.1), Some(low));
+    assert_eq!(paint.stops.last().map(|stop| stop.1), Some(high));
+    check_visible(&paint.marks, 3.)?;
+    check_visible(
+        &paint.stops.iter().map(|stop| stop.1).collect::<Vec<_>>(),
+        3.,
+    )?;
+
+    let custom = SequentialGradient::new([
+        ColorStop::new(0., Rgb::hex("#E8F1F8")?)?,
+        ColorStop::new(1., Rgb::hex("#1D4E89")?)?,
+    ])?;
+    let custom_low = Rgb::hex("#E8F1F8")?;
+    let custom_high = Rgb::hex("#1D4E89")?;
+    let explicit = Plot::scatter(
+        NumericValues::new("x", [0., 1.]),
+        NumericValues::new("y", [0., 1.]),
+    )
+    .point_color(ColorChannel::numeric(NumericValues::new("z", [0., 1.])))
+    .continuous_color_scale(ContinuousColorScale::sequential(
+        Some(custom.clone()),
+        Some(ColorDomain::exact(0., 1.)?),
+    )?)
+    .size(520, 400);
+    let paint = render_paints(&explicit)?;
+    assert_eq!(paint.stops.first().map(|stop| stop.1), Some(custom_low));
+    assert_eq!(paint.stops.last().map(|stop| stop.1), Some(custom_high));
+    assert!(paint.marks.contains(&custom_low) && paint.marks.contains(&custom_high));
+    assert!(!paint.stops.iter().any(|stop| stop.1 == low));
+
+    let base = Theme::publication();
+    let scales = base.color_scales().clone().sequential(custom)?;
+    let themed = base.customize().color_scales(scales).build()?;
+    let themed_scatter = Plot::scatter(
+        NumericValues::new("x", [0., 1.]),
+        NumericValues::new("y", [0., 1.]),
+    )
+    .point_color(ColorChannel::numeric(NumericValues::new("z", [0., 1.])))
+    .theme(themed.clone())
+    .size(520, 400);
+    let paint = render_paints(&themed_scatter)?;
+    assert_eq!(paint.stops.first().map(|stop| stop.1), Some(custom_low));
+    assert_eq!(paint.stops.last().map(|stop| stop.1), Some(custom_high));
+    assert!(paint.marks.contains(&custom_low) && paint.marks.contains(&custom_high));
+
+    let themed_heatmap = Plot::heatmap(
+        CategoryValues::new("column", ["a", "b"])?,
+        CategoryValues::new("row", ["r", "r"])?,
+        NumericValues::new("value", [0., 1.]),
+    )
+    .theme(themed)
+    .size(520, 400);
+    let paint = render_paints(&themed_heatmap)?;
+    assert_eq!(paint.stops.first().map(|stop| stop.1), Some(custom_low));
+    assert_eq!(paint.stops.last().map(|stop| stop.1), Some(custom_high));
+    assert!(paint.bins.contains(&custom_low) && paint.bins.contains(&custom_high));
+    Ok(())
 }
 
 #[test]
@@ -73,6 +337,7 @@ fn observe_actual_colors_after_extension_and_interpolation() -> Result<()> {
 
 #[test]
 fn first_closest_pair_and_visible_contrast() -> Result<()> {
+    check_default_point_paints()?;
     let palette = QualitativePalette::fixed([RED, BLUE, BLUE, RED])?;
     assert_eq!(palette.min_perceptual_distance(None)?, Some((0., 0, 3)));
     assert_eq!(palette.sample(1)?.min_perceptual_distance(None)?, None);

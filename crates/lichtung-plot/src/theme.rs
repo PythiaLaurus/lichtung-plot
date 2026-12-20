@@ -55,7 +55,9 @@ pub(crate) use scale_values::{
     AccentPalette, CategoricalColorScale, ColorDomain, ColorStop, ContinuousColorScale,
     DivergingGradient, PaletteCapacity, QualitativePalette, SequentialGradient,
 };
-pub(crate) use scale_values::{HEATMAP_DIVERGING_STOPS, HEATMAP_SEQUENTIAL_STOPS};
+pub(crate) use scale_values::{
+    ContinuousColorRole, HEATMAP_DIVERGING_STOPS, HEATMAP_SEQUENTIAL_STOPS,
+};
 
 pub use mark_paint::{
     DataFillTheme, DataLineTheme, DataOutlineTheme, FixedFillTheme, OutlineTheme,

@@ -449,7 +449,12 @@ spans, source order and adjacent connector cardinality.
 
 Heatmap and Beeswarm share complete continuous-color scale selection and one
 final-domain mapping for marks/guides when the color source is numeric.
-Beeswarm may bind just category and value, using the theme's primary accent
+Omitted default gradients resolve by consumer role as defined in the Theme
+system: Heatmap area cells and pixel grids retain original ColorScales ranges,
+numeric point marks use the contrast-safe built-in point ranges, explicit
+gradients bypass substitution, and each mark agrees with its attached guide.
+Shared compatibility compares these resolved selections. Beeswarm may bind
+just category and value, using the theme's primary accent
 and point appearance, or select a complete fixed Color. Neither mode trains a
 continuous scale or contributes to a shared color domain. A continuous color
 label or scale requires actual numeric color values.

@@ -9847,10 +9847,8 @@ impl PreparedRowColors {
                         .transpose()?;
                     let sel = match sel_raw {
                         Some(s) => s,
-                        None => crate::theme::ContinuousColorScale::sequential(
-                            Some(theme.color_scales().get_sequential().clone()),
-                            None,
-                        )?,
+                        None => crate::theme::ContinuousColorScale::sequential(None, None)?
+                            .resolved_in(theme.color_scales())?,
                     };
                     let active_finite: Vec<f64> = (0..values.len())
                         .filter(|&i| row_mask.is_none_or(|m| m.get(i).copied().unwrap_or(false)))

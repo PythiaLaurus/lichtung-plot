@@ -1049,7 +1049,12 @@ impl PlotDescription {
             default = ContinuousColorScale::sequential(None, None)?;
             &default
         };
-        selection.resolved_in(owner).map_err(context)
+        let role = if self.kind() == crate::plots::PlotKind::Heatmap {
+            crate::theme::ContinuousColorRole::Area
+        } else {
+            crate::theme::ContinuousColorRole::Point
+        };
+        selection.resolved_for(owner, role).map_err(context)
     }
 
     /// Requested heatmap annotation policy.

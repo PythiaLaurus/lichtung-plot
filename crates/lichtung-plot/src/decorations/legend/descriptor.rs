@@ -240,7 +240,7 @@ impl ContinuousDescriptor {
         theme: &crate::theme::ResolvedTheme,
         operation: &crate::font::canonical::OperationContext,
     ) -> crate::Result<Self> {
-        let selection = scale.resolved_in(theme.color_scales())?;
+        let selection = scale.resolved_area_in(theme.color_scales())?;
         let domain = selection
             .prepared_domain(&[], "standalone colorbar")?
             .as_pair();

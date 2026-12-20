@@ -267,6 +267,21 @@ pub(crate) const HEATMAP_DIVERGING_STOPS: [ColorStop; 3] = [
     ColorStop::builtin(1.0, OpaqueColor::rgb(222, 45, 38)),
 ];
 
+/// Consumer role for resolving an omitted continuous gradient against Theme defaults.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ContinuousColorRole {
+    Point,
+    Area,
+}
+
+/// Text or thin stroke roles need a built-in ramp that stays visible on white paper.
+const MARK_SEQUENTIAL_TRUNCATION: f64 = 0.65;
+pub(crate) const MARK_DIVERGING_STOPS: [ColorStop; 3] = [
+    ColorStop::builtin(0.0, OpaqueColor::rgb(12, 60, 120)),
+    ColorStop::builtin(0.5, OpaqueColor::rgb(112, 112, 112)),
+    ColorStop::builtin(1.0, OpaqueColor::rgb(166, 30, 30)),
+];
+
 fn validate_stops(stops: &[ColorStop], diverging: bool) -> Result<()> {
     if stops.len() < if diverging { 3 } else { 2 }
         || stops.first().is_none_or(|s| s.offset.to_bits() != 0)
@@ -1173,6 +1188,36 @@ impl ColorScales {
     /// Replace only the complete default diverging gradient.
     pub fn diverging(self, value: DivergingGradient) -> Result<Self> {
         Self::new(self.qualitative, self.sequential, value)
+    }
+
+    pub(crate) fn resolved_sequential(
+        &self,
+        role: ContinuousColorRole,
+    ) -> Result<SequentialGradient> {
+        if role == ContinuousColorRole::Area {
+            return Ok(self.sequential.clone());
+        }
+        let builtin = SequentialGradient::new(HEATMAP_SEQUENTIAL_STOPS)?;
+        if self.sequential == builtin {
+            self.sequential.truncated(MARK_SEQUENTIAL_TRUNCATION, 1.0)
+        } else {
+            Ok(self.sequential.clone())
+        }
+    }
+
+    pub(crate) fn resolved_diverging(
+        &self,
+        role: ContinuousColorRole,
+    ) -> Result<DivergingGradient> {
+        if role == ContinuousColorRole::Area {
+            return Ok(self.diverging.clone());
+        }
+        let builtin = DivergingGradient::new(HEATMAP_DIVERGING_STOPS)?;
+        if self.diverging == builtin {
+            DivergingGradient::new(MARK_DIVERGING_STOPS)
+        } else {
+            Ok(self.diverging.clone())
+        }
     }
 }
 

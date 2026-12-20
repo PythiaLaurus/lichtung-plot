@@ -791,6 +791,19 @@ impl ComponentColorScale {
         domains: &[(f64, f64)],
         owner_scales: Option<&ColorScales>,
     ) -> Result<ResolvedComponentScale> {
+        self.prepare_for(
+            domains,
+            owner_scales,
+            crate::theme::ContinuousColorRole::Point,
+        )
+    }
+
+    pub(crate) fn prepare_for(
+        &self,
+        domains: &[(f64, f64)],
+        owner_scales: Option<&ColorScales>,
+        role: crate::theme::ContinuousColorRole,
+    ) -> Result<ResolvedComponentScale> {
         let arity = self.arity();
         if domains.len() != arity {
             return Err(Error::Data(
@@ -838,7 +851,7 @@ impl ComponentColorScale {
                 let mut resolved = Vec::with_capacity(scales.len());
                 for (scale, &dom) in scales.iter().zip(domains.iter()) {
                     let sel = if let Some(owner) = owner_scales {
-                        scale.resolved_in(owner)?
+                        scale.resolved_for(owner, role)?
                     } else if scale.has_gradient() {
                         scale.clone()
                     } else {

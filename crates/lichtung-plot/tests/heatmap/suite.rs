@@ -1,7 +1,8 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use lichtung_plot::{
-    scales::{ColorDomain, ContinuousColorScale},
+    scales::{ColorDomain, ColorStop, ContinuousColorScale, SequentialGradient},
+    style::OpaqueColor,
     CategoryValues, NumericValues, Plot,
 };
 
@@ -243,6 +244,10 @@ fn render(
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "keeps Heatmap area defaults, explicit gradients, alpha and guide clearance checks together"
+)]
 fn asymmetric_diverging_guide_preserves_numeric_center_clearance_and_raster_colors() {
     let data = HeatmapData::new(
         CategoryValues::new("column", ["low", "center", "half", "high"]).unwrap(),
@@ -302,6 +307,72 @@ fn asymmetric_diverging_guide_preserves_numeric_center_clearance_and_raster_colo
     let half = decoded_png_pixel(&png, x, f64::midpoint(low, high));
     assert!(half.into_iter().any(|channel| channel.abs_diff(247) > 20));
     std::fs::remove_dir_all(directory).unwrap();
+
+    // Area defaults retain the original full ranges for both sequential and
+    // diverging Heatmap cells and their attached guides.
+    let sequential = HeatmapData::new(
+        CategoryValues::new("column", ["low", "high"]).unwrap(),
+        CategoryValues::new("row", ["row", "row"]).unwrap(),
+        NumericValues::new("value", [0.0, 1.0]),
+    );
+    let svg = render(&sequential, |chart| chart).unwrap();
+    let marks = clipped_marks(&svg);
+    assert!(marks.contains("fill=\"#F7FBFF\""));
+    assert!(marks.contains("fill=\"#08306B\""));
+    assert!(svg.contains("<stop offset=\"0.000000\" stop-color=\"#F7FBFF\"/>"));
+    assert!(svg.contains("<stop offset=\"1.000000\" stop-color=\"#08306B\""));
+
+    let diverging = HeatmapData::new(
+        CategoryValues::new("column", ["low", "center", "high"]).unwrap(),
+        CategoryValues::new("row", ["row"; 3]).unwrap(),
+        NumericValues::new("value", [-1.0, 0.0, 1.0]),
+    );
+    let svg = render(&diverging, |chart| {
+        chart.continuous_color_scale(
+            ContinuousColorScale::diverging(
+                0.0,
+                None,
+                Some(ColorDomain::exact(-1.0, 1.0).unwrap()),
+            )
+            .unwrap(),
+        )
+    })
+    .unwrap();
+    let marks = clipped_marks(&svg);
+    assert!(marks.contains("fill=\"#3182BD\""));
+    assert!(marks.contains("fill=\"#F7F7F7\""));
+    assert!(marks.contains("fill=\"#DE2D26\""));
+    assert!(svg.contains("stop-color=\"#3182BD\""));
+    assert!(svg.contains("stop-color=\"#F7F7F7\""));
+    assert!(svg.contains("stop-color=\"#DE2D26\""));
+
+    // Explicitly supplied gradients and alpha ranges bypass role defaults.
+    let custom = SequentialGradient::new([
+        ColorStop::new(0.0, OpaqueColor::hex("#E8F1F8").unwrap()).unwrap(),
+        ColorStop::new(1.0, OpaqueColor::hex("#1D4E89").unwrap()).unwrap(),
+    ])
+    .unwrap();
+    let explicit = HeatmapData::new(
+        CategoryValues::new("column", ["low", "high"]).unwrap(),
+        CategoryValues::new("row", ["row", "row"]).unwrap(),
+        NumericValues::new("value", [0.0, 1.0]),
+    );
+    let svg = render(&explicit, |chart| {
+        chart.continuous_color_scale(
+            ContinuousColorScale::sequential(
+                Some(custom),
+                Some(ColorDomain::exact(0.0, 1.0).unwrap()),
+            )
+            .unwrap()
+            .alpha_range(Some((0.25, 0.75)))
+            .unwrap(),
+        )
+    })
+    .unwrap();
+    assert!(svg.contains("stop-color=\"#E8F1F8\""));
+    assert!(svg.contains("stop-color=\"#1D4E89\""));
+    assert!(svg.contains("fill-opacity=\"0.25\""));
+    assert!(svg.contains("fill-opacity=\"0.75\""));
 
     let close = HeatmapData::new(
         CategoryValues::new("column", ["low", "center", "high"]).unwrap(),

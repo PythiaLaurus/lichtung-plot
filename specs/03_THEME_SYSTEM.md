@@ -666,6 +666,21 @@ Its consuming `qualitative(value)`, `sequential(value)` and `diverging(value)` e
 pair with borrowed `get_qualitative()`, `get_sequential()` and `get_diverging()`
 readers. Read-only palette/stop/domain inspection retains its bare names.
 
+Omitted continuous gradients resolve by consumer role against the owning
+ColorScales. `Point` roles (Scatter, Beeswarm, numeric point layers, and their
+attached guides) substitute contrast-safe built-ins only while ColorScales still
+holds the built-in sequential or diverging default: sequential truncates the
+built-in ramp to `[0.65, 1]` in its declared space (`0:#58749F -> 1:#08306B`),
+and diverging is `0:(12,60,120), 0.5:(112,112,112), 1:(166,30,30)` with an opaque
+achromatic neutral at exactly 0.5. Every color in those built-in point defaults
+has at least 4.7:1 contrast against white and remains distinct under CVD and
+grayscale observation. `Area` roles (Heatmap cells, PixelData scalar/component
+grids, and standalone colorbars) retain the ColorScales values and therefore the
+original `#F7FBFF -> #08306B` and `#3182BD -> #F7F7F7 -> #DE2D26` ranges.
+Scale-supplied explicit gradients and customized Theme ColorScales gradients
+bypass built-in role substitution verbatim for both roles; normalization,
+domain, unit, extremes and alpha range remain unchanged.
+
 ContinuousColorScale sequential/diverging factories own kind, optional matching
 gradient, optional ColorDomain and finite diverging center. ColorDomain is finite
 minimum<=maximum, allowing constants. An exact diverging domain contains center
@@ -696,13 +711,17 @@ sampling and reject six-decimal serialized-stop collisions between distinct
 RGBA colors. Required numeric labels remain endpoints plus interior center,
 or one constant, independently of stop count.
 
-Marks, guides and Heatmap contrast consume the same final-domain mapping. Shared
-compatibility/domain installation is preparation before labels/contrast/fonts,
-not feedback or a merge of already projected local stops. The gradient's
-source stops are opaque. Apply the scale's own `alpha_range` at the original
-normalized fraction to obtain each RGBA paint. Guides never borrow point/cell
-alpha. Exact source identity and Shared compatibility are defined in the guide
-system.
+Marks, guides and Heatmap contrast consume the same final-domain mapping and
+the same role-resolved gradient selection: point marks agree with their
+attached guides, and Heatmap cells agree with their attached guides. Shared
+compatibility compares those resolved selections, so same-role built-in
+defaults remain compatible while a mixed point/area shared guide requires one
+explicit matching gradient. Shared compatibility/domain installation is
+preparation before labels/contrast/fonts, not feedback or a merge of already
+projected local stops. The gradient's source stops are opaque. Apply the
+scale's own `alpha_range` at the original normalized fraction to obtain each
+RGBA paint. Guides never borrow point/cell alpha. Exact source identity and
+Shared compatibility are defined in the guide system.
 
 ## Automatic Contrast
 

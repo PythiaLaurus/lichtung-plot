@@ -1253,14 +1253,16 @@ still comes from each Plot and must agree, while chrome/text comes from Canvas.
 
 ## Continuous Color And Alpha Sections
 
-Continuous contributors retain raw field, scale kind, complete resolved Text title, full semantic
-gradient, diverging center, missing block, exact/automatic domain provenance and
-effective numeric policy. Shared requires exact compatibility of all except
+Continuous contributors retain raw field, scale kind, complete resolved Text
+title, full role-resolved semantic gradient, diverging center, missing block,
+exact/automatic domain provenance and effective numeric policy. Shared requires exact compatibility of all except
 automatic envelopes: union finite automatic lo/hi; if any exact domain exists,
-all exact domains agree and contain every automatic envelope. Generate one final
-label set and install final-domain mapping before contrast/fonts. Never merge
-already formatted child labels or projected local stops, choose first contributor's
-gradient/format, or treat this preparation as feedback.
+all exact domains agree and contain every automatic envelope. Same-role
+built-in point or area defaults resolve identically; mixed point/area defaults
+require an explicit matching gradient. Generate one final label set and install
+final-domain mapping before contrast/fonts. Never merge already formatted child
+labels or projected local stops, choose first contributor's gradient/format, or
+treat this preparation as feedback.
 Title compatibility includes exact appearance and layout request presence; equal
 source strings or coincident geometry do not permit merging different requests.
 The continuous descriptor and containing section share one retained title value.

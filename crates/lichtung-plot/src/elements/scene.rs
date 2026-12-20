@@ -642,12 +642,10 @@ impl PixelData {
                 }
                 let effective_scale = color_scale.as_ref().or(layer_color_scale);
                 let selection = if let Some(sel) = effective_scale {
-                    sel.resolved_in(theme.color_scales())?
+                    sel.resolved_area_in(theme.color_scales())?
                 } else {
-                    crate::theme::ContinuousColorScale::sequential(
-                        Some(theme.color_scales().get_sequential().clone()),
-                        None,
-                    )?
+                    crate::theme::ContinuousColorScale::sequential(None, None)?
+                        .resolved_area_in(theme.color_scales())?
                 };
                 for (idx, item) in values.iter().enumerate() {
                     if idx % 4096 == 0 {
@@ -760,7 +758,11 @@ impl PixelData {
                 }
                 let slices: Vec<&[Option<f64>]> = components.iter().map(Vec::as_slice).collect();
                 let domains = scale.train_domains(&slices)?;
-                let resolved = scale.prepare(&domains, Some(theme.color_scales()))?;
+                let resolved = scale.prepare_for(
+                    &domains,
+                    Some(theme.color_scales()),
+                    crate::theme::ContinuousColorRole::Area,
+                )?;
                 let (_, _, mut rgba) = allocate_rgba8_buffer(width, height)?;
                 let mut tuple = vec![None; components.len()];
                 for idx in 0..cell_count {
