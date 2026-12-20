@@ -190,6 +190,32 @@ mod tests {
     }
 
     #[test]
+    fn scale_bar_rejects_the_corner_in_a_vertical_gap_after_reversal() -> Result<()> {
+        for reversed in [false, true] {
+            let projection = Projection::new((0., 10.), (0., 1.), (0., 400., 0., 100.))
+                .with_axis_transforms(
+                    AxisScale::Linear,
+                    AxisScale::Linear,
+                    false,
+                    reversed,
+                    vec![],
+                    vec![AxisInterval::open(0.08, 0.32)?],
+                    Aspect::Auto,
+                )?;
+            let mut corners = [DataAreaCorner::BottomLeft, DataAreaCorner::TopLeft];
+            if reversed {
+                corners.reverse();
+            }
+            assert!(span(&projection, 500., corners[0])
+                .unwrap_err()
+                .to_string()
+                .contains("y axis break"));
+            assert!(span(&projection, 500., corners[1])? > 0.);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn scale_bar_rejects_crossing_a_break_or_running_out_of_space() -> Result<()> {
         let base = Projection::new((0., 10.), (0., 1.), (0., 400., 0., 100.));
         let corner = DataAreaCorner::TopRight;
