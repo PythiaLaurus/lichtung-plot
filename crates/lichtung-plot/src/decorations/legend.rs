@@ -965,10 +965,6 @@ impl Legend {
         self.available_width
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one feedback pass observes every frozen local guide operand"
-    )]
     pub(crate) fn observe_feedback(
         &self,
         round: &mut crate::layout::kernel::FeedbackRound,
@@ -984,45 +980,7 @@ impl Legend {
         if let Some(height) = self.available_height {
             round.observe_number(measurement::pixels(height))?;
         }
-        for metric in [
-            self.metrics.font_size,
-            self.metrics.handle_w,
-            self.metrics.line_handle_w,
-            self.metrics.handle_text,
-            self.metrics.outside_gap,
-            self.metrics.shared_gap,
-            self.metrics.column_gap,
-            self.metrics.row_gap,
-            self.metrics.section_gap,
-        ] {
-            round.observe_number(metric)?;
-        }
-
-        for inset in [
-            &self.metrics.exact.padding,
-            &self.metrics.exact.outside_inset,
-        ] {
-            for edge in [&inset.left, &inset.right, &inset.bottom, &inset.top] {
-                round.observe_number(LegendMetrics::position(edge)?)?;
-            }
-        }
-        round.observe_count(usize::from(self.metrics.frame.is_some()))?;
-        if let Some(frame) = &self.metrics.frame {
-            round.observe_number(frame.radius)?;
-            for paint in [Some(frame.fill), frame.outline.map(|(paint, _)| paint)]
-                .into_iter()
-                .flatten()
-            {
-                for channel in [paint.red(), paint.green(), paint.blue()] {
-                    round.observe_count(usize::from(channel))?;
-                }
-                round.observe_number(paint.get_alpha())?;
-            }
-            round.observe_count(usize::from(frame.outline.is_some()))?;
-            if let Some((_, width)) = frame.outline {
-                round.observe_number(f64::from(width))?;
-            }
-        }
+        self.observe_chrome(round)?;
         for (section, layout) in self.descriptor.sections.iter().zip(&self.layout.sections) {
             crate::operation::check()?;
             round.observe_count(layout.columns)?;
@@ -1078,6 +1036,52 @@ impl Legend {
         }
         Ok(())
     }
+    fn observe_chrome(
+        &self,
+        round: &mut crate::layout::kernel::FeedbackRound,
+    ) -> Result<(), Error> {
+        for metric in [
+            self.metrics.font_size,
+            self.metrics.handle_w,
+            self.metrics.line_handle_w,
+            self.metrics.handle_text,
+            self.metrics.outside_gap,
+            self.metrics.shared_gap,
+            self.metrics.column_gap,
+            self.metrics.row_gap,
+            self.metrics.section_gap,
+        ] {
+            round.observe_number(metric)?;
+        }
+
+        for inset in [
+            &self.metrics.exact.padding,
+            &self.metrics.exact.outside_inset,
+        ] {
+            for edge in [&inset.left, &inset.right, &inset.bottom, &inset.top] {
+                round.observe_number(LegendMetrics::position(edge)?)?;
+            }
+        }
+        round.observe_count(usize::from(self.metrics.frame.is_some()))?;
+        if let Some(frame) = &self.metrics.frame {
+            round.observe_number(frame.radius)?;
+            for paint in [Some(frame.fill), frame.outline.map(|(paint, _)| paint)]
+                .into_iter()
+                .flatten()
+            {
+                for channel in [paint.red(), paint.green(), paint.blue()] {
+                    round.observe_count(usize::from(channel))?;
+                }
+                round.observe_number(paint.get_alpha())?;
+            }
+            round.observe_count(usize::from(frame.outline.is_some()))?;
+            if let Some((_, width)) = frame.outline {
+                round.observe_number(f64::from(width))?;
+            }
+        }
+        Ok(())
+    }
+
     /// Width of the entire assigned guide including placement margins.
     pub(crate) fn allocation_width(&self) -> f64 {
         measurement::pixels(self.layout.width)
