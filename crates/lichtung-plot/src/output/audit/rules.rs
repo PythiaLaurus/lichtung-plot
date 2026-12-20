@@ -158,7 +158,7 @@ fn evaluate_science(obs: &Observations, findings: &mut Vec<PublicationFinding>) 
                 Some(min_pt),
                 Some("pt"),
                 format!(
-                    "smallest classified ordinary text is {min_pt:.2} pt; above Science 5 pt minimum but below ~7 pt ordinary label guidance"
+                    "smallest classified ordinary text is {min_pt:.2} pt; meets the Science 5 pt minimum but falls below the recommended size of about 7 pt"
                 ),
             );
         }
@@ -295,7 +295,7 @@ fn evaluate_panel_tags(
             Some(measured),
             Some("pt"),
             format!(
-                "{off_size_count} panel tag(s) measure {measured:.2} pt; {venue_name} expects {expected_desc}"
+                "panel tags outside the target size: {off_size_count}; the size furthest from the target is {measured:.2} pt. {venue_name} recommends {expected_desc}"
             ),
         );
     }

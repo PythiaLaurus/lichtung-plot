@@ -369,9 +369,9 @@ with `.size(width, height, unit="mm")`; in Rust use
 `PublicationSpec` describes only the final publication target, independent of
 the theme. `PublicationSpec.nature(1)` and `nature(2)` select 89 mm and 183 mm
 widths (with a 170 mm maximum height for the Nature checks);
-`PublicationSpec.science(1/2/3)` selects 57, 121 or 184 mm;
-`PublicationSpec.chi(1/2)` selects the CHI `sigconf` widths 3.42 in (86.868 mm)
-and 7 in (177.8 mm), without mandatory figure font thresholds. For another
+for Science, pass `1`, `2` or `3` to `PublicationSpec.science` for 57, 121 or
+184 mm. `PublicationSpec.chi(1)` and `PublicationSpec.chi(2)` use the CHI
+`sigconf` widths of 3.42 in (86.868 mm) and 7 in (177.8 mm). For another
 publisher's column, pass the actual width to `PublicationSpec.custom(105.0)`.
 Use `spec.width_mm` when sizing the plot at final size. Nature and Science
 apply their venue heuristics for text, panel tags, strokes, markers and rasters
@@ -392,6 +392,37 @@ figure both measure 6.38 pt at their own widths, while inspecting the 183 mm pag
 at the 89 mm Nature one-column target gives `scale=0.486` and 3.10 pt, below
 Nature's 5-7 pt ordinary-text range. Re-layout the figure at 89 mm instead of
 printing the wider page scaled down.
+
+Check each publisher's guidance after choosing a reading size. For example,
+`Theme.science().for_reading("paper")` gives a 3 pt scatter circle and an
+8 pt panel tag at the original width. The Science checks flag both. For a
+6 pt circle, set the scatter radius to 4 CSS px. For a 10 pt panel letter,
+use a bold uppercase letter with a font size of `10 * 96 / 72` CSS px:
+
+```python
+from lichtung_plot import Text, Theme, scatter
+from lichtung_plot.output import PublicationSpec
+
+spec = PublicationSpec.science(1)
+base = Theme.science().for_reading("paper")
+points = base.marks.points
+points = points.copy_with(radii=points.radii.copy_with(scatter=4))
+theme = base.copy_with(marks=base.marks.copy_with(points=points))
+tag = theme.typography.annotations.panel_tag.copy_with(
+    font_size=10 * 96 / 72, weight="bold"
+)
+page = (
+    scatter(x=[1, 2, 3], y=[1, 3, 2])
+    .theme(theme)
+    .panel_tag(Text("A", style=tag))
+    .size(spec.width_mm, 55, unit="mm")
+    .render()
+)
+report = page.publication_report(spec)
+print(report.min_marker_pt, report.panel_tag_min_pt)
+for finding in report.findings:
+    print(finding.severity, finding.message)
+```
 
 Keep text selectable or editable by choosing the matching publication form:
 `svg(..., preserve_text=True)` keeps editable SVG text (the viewer needs the

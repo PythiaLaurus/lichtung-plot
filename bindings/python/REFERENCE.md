@@ -1536,8 +1536,9 @@ index or `None` when an operation has no corresponding accessibility node.
 without re-laying it out, repeating callbacks or reserializing it. A
 `PublicationSpec` is independent of theme and reading context:
 `PublicationSpec.nature(1)` and `nature(2)` select 89 mm and 183 mm widths with
-a 170 mm maximum height; `science(1/2/3)` selects 57, 121 or 184 mm; `chi(1/2)`
-selects ACM CHI `sigconf` widths 3.42 in (86.868 mm) and 7 in (177.8 mm);
+a 170 mm maximum height; `science(1)`, `science(2)` and `science(3)` select
+57, 121 and 184 mm respectively. `chi(1)` and `chi(2)` select ACM CHI `sigconf`
+widths 3.42 in (86.868 mm) and 7 in (177.8 mm);
 `custom(width_mm)` accepts a finite positive, representable width. Read `venue`,
 `columns` (`None` for custom), `width_mm`, `width_in` and `max_height_mm`; use
 `spec.width_mm` with `.size(width, height, unit="mm")` to lay out directly at

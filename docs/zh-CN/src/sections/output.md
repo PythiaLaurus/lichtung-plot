@@ -318,9 +318,9 @@ SVG 导出在文件名末尾补上 `.svg`，PNG 补上 `.png`，除非最终文�
 `PublicationSpec` 只描述最终出版目标，与主题无关。`PublicationSpec.nature(1)`
 和 `nature(2)` 选择 89 mm 与 183 mm 栏宽（其中 Nature 预设还给出 170 mm
 的最大高度）；
-`PublicationSpec.science(1/2/3)` 对应 57、121、184 mm；
-`PublicationSpec.chi(1/2)` 使用 CHI `sigconf` 的单栏 3.42 in（86.868 mm）和
-双栏 7 in（177.8 mm），不对图内文字设强制字号阈值。其他出版社的栏宽可用
+给 `PublicationSpec.science` 传入 `1`、`2` 或 `3`，分别对应 57、121、184 mm。
+`PublicationSpec.chi(1)` 和 `PublicationSpec.chi(2)` 使用 CHI `sigconf` 的
+单栏 3.42 in（86.868 mm）和双栏 7 in（177.8 mm）。其他出版社的栏宽可用
 `PublicationSpec.custom(105.0)` 按毫米指定。按最终尺寸排版时，把
 `spec.width_mm` 传给 `size(..., unit="mm")`。Nature 和 Science 会按各自惯例
 检查文字、面板标签、线宽、点径或栅格分辨率；CHI 和自定义宽度只报告测量值、
@@ -335,7 +335,38 @@ SVG 导出在文件名末尾补上 `.svg`，PNG 补上 `.png`，除非最终文�
 被压小：用 `Theme.nature().for_reading("paper")` 直接排成 89 mm 和 183 mm 的
 两张图，各自在原宽下最小文字都为 6.38 pt；把 183 mm 的图按 Nature 单栏 89 mm
 检查时，`scale=0.486`，文字只剩 3.10 pt，低于 Nature 对普通文字 5–7 pt 的
-范围。需要单栏图时，应按 89 mm 重新排版，而不是把宽图缩小付印。
+范围。需要单栏图时，请按 89 mm 重新排版。
+
+选好阅读尺寸后，还要对照刊物要求检查。例如，按原宽印刷时，
+`Theme.science().for_reading("paper")` 的散点圆直径为 3 pt，面板编号为
+8 pt，两项都会触发 Science 尺寸警告。要得到直径 6 pt 的圆，将散点半径设为
+4 CSS px；要得到 10 pt 的面板编号，使用粗体大写字母，字号设为
+`10 * 96 / 72` CSS px：
+
+```python
+from lichtung_plot import Text, Theme, scatter
+from lichtung_plot.output import PublicationSpec
+
+spec = PublicationSpec.science(1)
+base = Theme.science().for_reading("paper")
+points = base.marks.points
+points = points.copy_with(radii=points.radii.copy_with(scatter=4))
+theme = base.copy_with(marks=base.marks.copy_with(points=points))
+tag = theme.typography.annotations.panel_tag.copy_with(
+    font_size=10 * 96 / 72, weight="bold"
+)
+page = (
+    scatter(x=[1, 2, 3], y=[1, 3, 2])
+    .theme(theme)
+    .panel_tag(Text("A", style=tag))
+    .size(spec.width_mm, 55, unit="mm")
+    .render()
+)
+report = page.publication_report(spec)
+print(report.min_marker_pt, report.panel_tag_min_pt)
+for finding in report.findings:
+    print(finding.severity, finding.message)
+```
 
 要保留可选择或可编辑的文字，就选对应的发布形式：`svg(..., preserve_text=True)`
 保留可编辑的 SVG 文字（查看方需要安装字体），`pdf(..., text="embedded")` 嵌入
