@@ -51,6 +51,26 @@ impl PlotDescription {
         let [PanelStep::Facet(cell)] = key.panel().steps() else {
             return Ok(None);
         };
+        if let Some((_, target)) = super::ALPHAS
+            .iter()
+            .find(|(channel, _)| *channel == key.channel())
+        {
+            let owner = match self.layer_content(key.slot()) {
+                Some(AddedLayerContent::Scientific(layer)) => &layer.source,
+                _ => self,
+            };
+            if owner
+                .payload
+                .alpha
+                .get(*target)
+                .get_observations()
+                .is_none()
+            {
+                return Err(Error::Data(
+                    "facet-local alpha requires observation values".into(),
+                ));
+            }
+        }
         let rows = match self.layer_content(key.slot()) {
             Some(AddedLayerContent::Scientific(layer)) => {
                 let selection = crate::orchestrator::scientific_overlay::build_row_selection(
@@ -116,8 +136,28 @@ impl PlotDescription {
                         None
                     }
                 }
+                Channel::PointColor if payload.point_color.is_none() => {
+                    if let super::PlotInput::Beeswarm {
+                        color: Some(super::ColorSource::Numeric(values)),
+                        ..
+                    } = std::sync::Arc::make_mut(&mut payload.input)
+                    {
+                        return values.select_scale_rows(rows);
+                    }
+                    None
+                }
                 Channel::PointColor => payload.point_color.as_mut(),
-                _ => None,
+                channel => {
+                    let Some((_, target)) =
+                        super::ALPHAS.into_iter().find(|(ch, _)| *ch == channel)
+                    else {
+                        return Ok(());
+                    };
+                    let mut encoding = payload.alpha.get(target).clone();
+                    encoding.select_scale_rows(rows)?;
+                    payload.alpha.set(target, encoding);
+                    return Ok(());
+                }
             },
             LayerSlot::Added(id) => {
                 let layer = &mut payload

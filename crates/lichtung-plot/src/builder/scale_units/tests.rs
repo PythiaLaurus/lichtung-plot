@@ -1000,3 +1000,52 @@ fn spectral_color_requires_explicit_relation_preserves_source_and_rebinds() -> R
     );
     Ok(())
 }
+
+#[test]
+fn facet_level_conversions_ignore_other_sites_zero_readings() -> Result<()> {
+    use crate::{layout::FacetSpec, CategoryValues};
+    let power = NumericValues::new("power", [0., 0.1, 0., 10.]).unit("mW")?;
+    let alpha = AlphaValues::threshold(power.clone(), [1.], [0.25, 0.75])?;
+    let plot = Plot::scatter(
+        NumericValues::new("x", [0., 1., 2., 3.]),
+        NumericValues::new("y", [1., 3., 4., 2.]),
+    )
+    .point_color(ColorChannel::numeric(power))
+    .point_alpha(AlphaEncoding::observations(alpha))?
+    .facet(FacetSpec::column(CategoryValues::new(
+        "site",
+        ["off", "on", "off", "on"],
+    )?))
+    .size(1420, 580);
+    let at = |site: &str, channel| {
+        ScaleRef::at(PanelPath::root().facet(site), LayerSlot::Primary, channel)
+    };
+    let color = at("on", Channel::Color);
+    let opacity = at("on", Channel::PointAlpha);
+    let plot = plot
+        .scale_target_unit(&color, "dBm")?
+        .scale_target_unit(&opacity, "dBm")?;
+    assert_eq!(plot.get_scale(&color), Some((-10., 10.)));
+    let measured = plot.description.measured_scale_copy()?.unwrap();
+    let local = measured.scale_view(opacity.panel());
+    let alpha = local
+        .alpha_inputs()
+        .get(AlphaTarget::Point)
+        .values()
+        .unwrap();
+    assert_eq!(alpha.get_numeric_source().unwrap().get(0), Some(None));
+    assert_eq!(alpha.get_numeric_source().unwrap().get(1), Some(Some(-10.)));
+    assert_eq!(alpha.values(), &[0.25, 0.25, 0.25, 0.75]);
+    assert_eq!(
+        plot.get_effective_scale_unit(at("off", Channel::PointAlpha))?
+            .unwrap()
+            .expression(),
+        "mW"
+    );
+    plot.render()?;
+    assert!(plot
+        .scale_target_unit(at("off", Channel::PointAlpha), "dBm")?
+        .render()
+        .is_err());
+    Ok(())
+}
