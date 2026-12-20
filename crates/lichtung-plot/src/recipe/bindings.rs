@@ -548,12 +548,17 @@ impl BindingInput for crate::data::DateValues {
 
 impl BindingInput for &crate::data::TimeValues {
     fn binding_object(&self) -> Result<BindingObject<'_>> {
-        Ok(BindingObject::keys(time_keys(self)?, false))
+        BindingInput::binding_object(*self)
     }
 }
 
 impl BindingInput for crate::data::TimeValues {
     fn binding_object(&self) -> Result<BindingObject<'_>> {
+        if self.cf_reference().is_some() {
+            return Ok(BindingObject(Rc::new(Object::Column(Column::Instant(
+                self.clone(),
+            )))));
+        }
         Ok(BindingObject::keys(time_keys(self)?, false))
     }
 }
