@@ -166,3 +166,51 @@ fn fixed_epoch_offsets_disambiguate_repeated_local_times() -> Result<()> {
     assert!(error.to_string().contains("row 1"));
     Ok(())
 }
+
+#[test]
+fn final_rounding_depends_on_the_absolute_nanosecond_grid() -> Result<()> {
+    for (text, epoch) in [
+        ("ns since 1969-12-31 23:59:59.999999999", -1),
+        ("ns since 1970-01-01 00:00:00.000000001", 1),
+    ] {
+        let reference = CfTimeReference::parse(text, None, None)?;
+        for (twice, delta) in [(-5, -3), (-3, -1), (-1, -1), (1, 1), (3, 1), (5, 3)] {
+            let exact = reference.decode_ratio(i128::from(twice), 2)?;
+            assert_eq!(exact.unix_ns(), epoch + delta);
+            assert_eq!(reference.decode(f64::from(twice) / 2.)?, exact);
+        }
+        assert!(reference.decode_ratio(1, 3).is_err());
+        assert!(reference.decode_ratio(-1, 3).is_err());
+        assert!(reference.decode_ratio(1, 0).is_err());
+    }
+    let zero = CfTimeReference::parse("ns since 1970-01-01", None, None)?;
+    for sign in [-1., 1.] {
+        assert!(zero.decode(sign * 0.5).is_err());
+        assert_eq!(zero.decode(sign * 1.5)?.unix_ns().unsigned_abs(), 2);
+    }
+    Ok(())
+}
+
+#[test]
+fn cf_text_preserves_arbitrary_whitespace_and_cancellation() -> Result<()> {
+    use crate::operation::{run, CancelToken, OperationOptions};
+    let gap = "\t \u{2002}".repeat(10_000);
+    let units = format!("{gap}days{gap}since{gap}1970-01-01{gap}01:00{gap}+01{gap}");
+    let reference = CfTimeReference::parse(&units, None, None)?;
+    assert_eq!(reference.units(), units);
+    assert_eq!(reference.epoch().unix_ns(), 0);
+    let token = CancelToken::new();
+    let started = std::sync::atomic::AtomicBool::new(false);
+    let options = OperationOptions::default()
+        .cancellation(token.clone())
+        .with_interrupt_check(move |_| {
+            // The first checkpoint enters the operation; cancel during parsing.
+            if started.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                token.cancel();
+            }
+            Ok(())
+        });
+    let result = run(&options, || CfTimeReference::parse(&units, None, None));
+    assert!(matches!(result, Err(Error::Cancelled)));
+    Ok(())
+}

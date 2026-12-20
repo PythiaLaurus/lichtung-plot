@@ -33,25 +33,26 @@ impl Unit {
     }
 }
 
-// At a half tick choose the even nanosecond. A nonzero interval must
-// never silently become a zero step.
-fn duration(nanos: &BigRational) -> Result<Duration> {
-    let mut whole = nanos.to_integer();
-    let remainder = nanos.numer() % nanos.denom();
-    let twice = remainder.abs() << 1_usize;
-    if twice > *nanos.denom() || (twice == *nanos.denom() && whole.bit(0)) {
-        whole += remainder.signum();
-    }
-    if whole.is_zero() && !nanos.is_zero() {
-        return Err(error("nonzero duration rounds to zero nanoseconds"));
-    }
-    whole
-        .to_i128()
-        .map(Duration::from_nanos)
-        .ok_or_else(|| error("elapsed duration exceeds exact nanosecond range"))
-}
-
 impl Duration {
+    // At a half tick the final coordinate (origin + elapsed) must be even.
+    // A nonzero interval must never silently become a zero step.
+    pub(crate) fn rounded_offset(nanos: &BigRational, origin: i128) -> Result<Self> {
+        let mut whole = nanos.to_integer();
+        let remainder = nanos.numer() % nanos.denom();
+        let twice = remainder.abs() << 1_usize;
+        if twice > *nanos.denom() || (twice == *nanos.denom() && whole.bit(0) != (origin & 1 != 0))
+        {
+            whole += remainder.signum();
+        }
+        if whole.is_zero() && !nanos.is_zero() {
+            return Err(error("nonzero duration rounds to zero nanoseconds"));
+        }
+        whole
+            .to_i128()
+            .map(Duration::from_nanos)
+            .ok_or_else(|| error("elapsed duration exceeds exact nanosecond range"))
+    }
+
     /// Convert an integral measurement without passing through binary64.
     /// Fractional nanoseconds round once to nearest, ties to even. A nonzero
     /// interval rounding to zero or a result outside the signed range fails.
@@ -66,7 +67,7 @@ impl Duration {
             return Err(error("duration denominator cannot be zero"));
         }
         let ratio = BigRational::new(numerator.into(), denominator.into());
-        duration(&(ratio * unit.into_unit()?.duration_scale()?))
+        Self::rounded_offset(&(ratio * unit.into_unit()?.duration_scale()?), 0)
     }
 
     /// Return the exact integer count, rejecting fractional or out-of-range counts.
@@ -100,7 +101,7 @@ impl Quantity {
     /// (ties to even). The original binary64 value enters as an exact fraction.
     pub fn to_duration(&self) -> Result<Duration> {
         let ratio = BigRational::from_float(self.value()).expect("finite quantity");
-        duration(&(ratio * self.unit().duration_scale()?))
+        Duration::rounded_offset(&(ratio * self.unit().duration_scale()?), 0)
     }
 }
 

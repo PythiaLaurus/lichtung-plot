@@ -7551,7 +7551,6 @@
           ]
         },
         "units": {
-          "maxLength": 512,
           "type": "string"
         }
       },

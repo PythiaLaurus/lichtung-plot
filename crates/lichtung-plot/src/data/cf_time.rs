@@ -1,7 +1,8 @@
 //! Fixed-interval CF time coordinates (CF Conventions 1.12, §4.4).
 use super::{Date, Duration, DurationUnit, TimeValues, Timestamp};
-use crate::units::{Quantity, Unit};
+use crate::units::Unit;
 use crate::{Error, Result};
+use num_rational::BigRational;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -65,6 +66,30 @@ fn interval(text: &str) -> Result<DurationUnit> {
     }
 }
 
+// Keep the original spelling for replay. Parse a whitespace-normalized copy
+// whose maximum size is bounded by the actual input, including Unicode spaces.
+fn normalized(units: &str) -> Result<String> {
+    let mut text = String::new();
+    super::source::reserve_source_string(&mut text, units.len())?;
+    let mut space = false;
+    for (index, ch) in units.chars().enumerate() {
+        if index != 0 && index.is_multiple_of(4096) {
+            crate::operation::checkpoint()?;
+        }
+        if ch.is_whitespace() {
+            space = !text.is_empty();
+        } else {
+            if space {
+                text.push(' ');
+                space = false;
+            }
+            text.push(ch);
+        }
+    }
+    crate::operation::check()?;
+    Ok(text)
+}
+
 impl CfTimeReference {
     /// Parse `<interval> since <date> [<time> [<offset>]]`. Supported fixed
     /// units range from nanoseconds through days. The default calendar is
@@ -80,16 +105,12 @@ impl CfTimeReference {
         if !matches!(time_scale, "unix" | "posix" | "leap_seconds: none") {
             return Err(invalid(format!("unsupported CF time scale {time_scale:?}")));
         }
-        if units.len() > 512 {
-            return Err(invalid("CF units exceed 512 bytes"));
-        }
-        let (name, rest) = units
-            .trim()
-            .split_once(char::is_whitespace)
+        let normalized = normalized(units)?;
+        let (name, rest) = normalized
+            .split_once(' ')
             .ok_or_else(|| invalid("CF units require an interval since a reference date"))?;
         let (_, text) = rest
-            .trim_start()
-            .split_once(char::is_whitespace)
+            .split_once(' ')
             .filter(|(word, _)| *word == "since")
             .ok_or_else(|| invalid("CF units require 'since' and a reference date"))?;
         let interval = interval(name)?;
@@ -99,17 +120,17 @@ impl CfTimeReference {
                 "CF interval differs from the fixed unit definition",
             ));
         }
-        let epoch = epoch::parse(text.trim()).map_err(|e| invalid(format!("CF {units:?}: {e}")))?;
-        let reference = Self(Arc::new(Reference {
+        let epoch = epoch::parse(text).map_err(|e| e.with_prefix("CF reference"))?;
+        let reference = Self(super::source::source_arc(Reference {
             declaration: Declaration {
-                units: units.to_owned(),
+                units: super::source::copy_source_string(units)?,
                 calendar: calendar.to_owned(),
                 time_scale: time_scale.to_owned(),
             },
             unit,
             interval,
             epoch,
-        }));
+        })?);
         reference.validate(reference.epoch())?;
         Ok(reference)
     }
@@ -172,14 +193,23 @@ impl CfTimeReference {
     pub fn decode_integer(&self, value: i128) -> Result<Timestamp> {
         self.add(Duration::from_units(value, self.0.interval)?)
     }
-    /// Decode the exact binary64 offset, rounding it once to the nearest
-    /// nanosecond (ties to even) before adding the exact epoch.
-    pub fn decode(&self, value: f64) -> Result<Timestamp> {
-        self.add(Quantity::new(value, self.unit())?.to_duration()?)
+    fn decode_fraction(&self, value: BigRational) -> Result<Timestamp> {
+        let nanos = value * num_bigint::BigInt::from(self.0.interval.nanoseconds());
+        self.add(Duration::rounded_offset(&nanos, self.epoch().unix_ns())?)
     }
-    /// Decode an exact rational offset, e.g. a decimal stored as a fraction.
+    /// Round the final instant to the nearest Unix nanosecond, ties to even.
+    /// Reject nonzero offsets that would collapse onto the reference instant.
+    pub fn decode(&self, value: f64) -> Result<Timestamp> {
+        self.decode_fraction(
+            BigRational::from_float(value).ok_or_else(|| invalid("CF offset must be finite"))?,
+        )
+    }
+    /// Decode an exact rational offset, with the same final rounding as [`Self::decode`].
     pub fn decode_ratio(&self, numerator: i128, denominator: i128) -> Result<Timestamp> {
-        self.add(Duration::from_ratio(numerator, denominator, self.unit())?)
+        if denominator == 0 {
+            return Err(invalid("CF offset denominator cannot be zero"));
+        }
+        self.decode_fraction(BigRational::new(numerator.into(), denominator.into()))
     }
     fn difference(&self, value: &Timestamp) -> Result<Duration> {
         self.validate(value)?;
@@ -243,12 +273,7 @@ impl TimeValues {
                         CfTimeOffset::Float(x) => reference.decode(x),
                     })
                     .transpose()
-                    .map_err(|e| {
-                        invalid(format!(
-                            "CF field {name:?} row {row} ({}): {e}",
-                            reference.units()
-                        ))
-                    })
+                    .map_err(|e| e.with_prefix(&format!("CF field {name:?} row {row}")))
             }))?;
         Ok(Self::from_collected(name, values).with_cf_reference(Some(reference)))
     }
