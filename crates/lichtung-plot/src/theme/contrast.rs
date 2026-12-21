@@ -308,13 +308,75 @@ fn channels(paint: Color) -> [u8; 3] {
 }
 
 #[derive(Clone, Copy)]
-struct Background {
+pub(super) struct Background {
     linear: [f64; 3],
     encoded: [f64; 3],
     mixed: bool,
 }
 
 impl Background {
+    pub(super) fn surface(backdrop: OpaqueColor, canvas: Color, panel: Color) -> Self {
+        match (panel.get_alpha(), canvas.get_alpha()) {
+            (1.0, _) => Self::solid(panel),
+            (_, 1.0) => Self::solid(canvas).over(panel),
+            _ => Self::solid(backdrop.into()).over(canvas).over(panel),
+        }
+    }
+
+    pub(super) fn position_accent(
+        self,
+        original: OpaqueColor,
+        alpha: f64,
+    ) -> Result<OpaqueColor, Error> {
+        const TARGET: f64 = 3.0;
+        if alpha == 0.0 {
+            return Ok(original);
+        }
+        let background = self.luminances();
+        let score = |color: OpaqueColor| -> Result<f64, Error> {
+            let paint = Color::from(color).alpha(alpha)?;
+            let ink = match alpha {
+                1.0 => Self::solid(paint),
+                _ => self.over(paint),
+            }
+            .luminances();
+            Ok(contrast(background.linear, ink.linear)
+                .min(contrast(
+                    background.encoded.unwrap_or(background.linear),
+                    ink.encoded.unwrap_or(ink.linear),
+                ))
+                .min(TARGET))
+        };
+        let mut best = original;
+        let mut best_score = score(original)?;
+        if best_score >= TARGET {
+            return Ok(best);
+        }
+        let original_lab = super::color::Oklab::from_rgb(original.as_rgb())?;
+        let mut best_distance = 0.0;
+        for offset in [-0.08, 0.08, -0.16, 0.16, -0.24, 0.24] {
+            let candidate_lab = super::color::Oklab {
+                l: (original_lab.l + offset).clamp(0.05, 0.95),
+                ..original_lab
+            };
+            let ((r, g, b), _) = candidate_lab.reduced_rgb()?;
+            let candidate = OpaqueColor::rgb(r, g, b);
+            let candidate_score = score(candidate)?;
+            let actual = super::color::Oklab::from_rgb(candidate.as_rgb())?;
+            let distance = (actual.l - original_lab.l).powi(2)
+                + (actual.a - original_lab.a).powi(2)
+                + (actual.b - original_lab.b).powi(2);
+            if candidate_score > best_score
+                || (candidate_score.to_bits() == best_score.to_bits() && distance < best_distance)
+            {
+                best = candidate;
+                best_score = candidate_score;
+                best_distance = distance;
+            }
+        }
+        Ok(best)
+    }
+
     fn solid(paint: Color) -> Self {
         let rgb = channels(paint);
         Self {
@@ -426,13 +488,7 @@ impl<'a> TextContrast<'a> {
     fn surface(&self) -> Background {
         *self
             .surface
-            .get_or_init(|| match (self.panel.get_alpha(), self.canvas.get_alpha()) {
-                (1.0, _) => Background::solid(self.panel),
-                (_, 1.0) => Background::solid(self.canvas).over(self.panel),
-                _ => Background::solid(self.backdrop.into())
-                    .over(self.canvas)
-                    .over(self.panel),
-            })
+            .get_or_init(|| Background::surface(self.backdrop, self.canvas, self.panel))
     }
 
     fn background(&self, fill: Color) -> BackgroundLuminance {
@@ -459,6 +515,38 @@ impl<'a> TextContrast<'a> {
 mod tests {
     use super::*;
     use crate::theme::Theme;
+
+    #[test]
+    fn position_accent_retains_visible_ink_and_improves_dark_surface() -> Result<(), Error> {
+        let white = Color::rgb(255, 255, 255);
+        let dark = Color::rgb(20, 32, 51);
+        let original = OpaqueColor::rgb(40, 86, 130);
+        let paper = Background::surface(OpaqueColor::rgb(255, 255, 255), white, Color::TRANSPARENT);
+        assert_eq!(paper.position_accent(original, 1.0)?, original);
+        let publication_blue = OpaqueColor::rgb(0, 114, 178);
+        // The encoded model alone keeps this blue; linear-light compositing
+        // falls below the target at this opacity.
+        assert_ne!(
+            paper.position_accent(publication_blue, 209.0 / 255.0)?,
+            publication_blue
+        );
+
+        let surface =
+            Background::surface(OpaqueColor::rgb(255, 255, 255), dark, Color::TRANSPARENT);
+        assert_eq!(surface.position_accent(original, 0.0)?, original);
+        let adjusted = surface.position_accent(original, 1.0)?;
+        assert_eq!(adjusted, OpaqueColor::rgb(63, 109, 155));
+        assert_eq!(
+            Background::surface(
+                OpaqueColor::rgb(20, 32, 51),
+                Color::TRANSPARENT,
+                Color::TRANSPARENT,
+            )
+            .position_accent(original, 1.0)?,
+            adjusted
+        );
+        Ok(())
+    }
 
     #[test]
     fn chooses_the_better_worst_case_complete_role() -> Result<(), Error> {

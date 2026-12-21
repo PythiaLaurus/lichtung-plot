@@ -694,6 +694,22 @@ fn prepare_binding_colors(
         return Ok(None);
     }
     let values = binding_values_for_panel(panel);
+    if matches!(binding.selection, CategoricalColorSource::Theme)
+        && binding.shared.is_none()
+        && binding.shared_order.is_none()
+        && binding.parent.is_none()
+        && panel.appearance.color_scales.origins.qualitative.is_some()
+        && panel.appearance.color_scales.get_qualitative().capacity()
+            != crate::theme::PaletteCapacity::Fixed
+    {
+        if let Some(accent) = crate::plots::bar_data::position_accent(panel)? {
+            let domain = binding.local_or_values_domain(values.iter().map(String::as_str))?;
+            return crate::data::source::source_arc(CategoryColors::position_accent(
+                &domain, accent,
+            )?)
+            .map(Some);
+        }
+    }
     Ok(Some(binding.resolve_for(
         values.iter().map(String::as_str),
         &panel.appearance,

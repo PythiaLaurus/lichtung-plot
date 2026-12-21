@@ -403,6 +403,23 @@ impl PreparedBars {
             .map_or((lo, hi), |(min, max)| (lo.min(min), hi.max(max)))
     }
 
+    fn uniform_fill_alpha(&self, role: f64) -> crate::Result<Option<f64>> {
+        let effective = |bar: &PreparedBar| bar.fill_alpha.map_or(role, |fill| fill.alpha);
+        let Some(first) = self.bars.first().map(effective) else {
+            return Ok(None);
+        };
+        for chunk in self.bars.chunks(128) {
+            crate::operation::check()?;
+            if chunk
+                .iter()
+                .any(|bar| effective(bar).to_bits() != first.to_bits())
+            {
+                return Ok(None);
+            }
+        }
+        Ok(Some(first))
+    }
+
     pub(crate) fn alpha_guide(
         &self,
         chart: &crate::builder::PlotDescription,
@@ -469,6 +486,62 @@ impl PreparedBars {
     pub(crate) fn primary_mark_count(&self) -> u128 {
         self.bars.len() as u128
     }
+}
+
+/// Position-only bars have no native categorical guide. Keep authored guide
+/// references and independent color channels on the regular color path.
+pub(crate) fn position_accent(
+    panel: &crate::orchestrator::registration::PlotRegistrationBuild<'_>,
+) -> crate::Result<Option<crate::theme::OpaqueColor>> {
+    use crate::guides::LegendGroupKind;
+    use crate::orchestrator::registration::PreparedFamily;
+    use crate::plots::PlotKind;
+
+    let Some(PreparedFamily::Bars {
+        kind: PlotKind::Bar | PlotKind::HorizontalBar,
+        mode: BarMode::Single,
+        marks,
+    }) = panel.family.as_ref()
+    else {
+        return Ok(None);
+    };
+    let source = panel.source;
+    if source.hue_col().is_some()
+        || source.group_col().is_some()
+        || source.colors_by_sign()
+        || source.point_color_spec().is_some()
+    {
+        return Ok(None);
+    }
+    let mut references_categories = false;
+    source
+        .legend_content_spec()
+        .visit_native_refs(&mut |reference| {
+            references_categories |= matches!(
+                reference.kind(),
+                LegendGroupKind::Entries | LegendGroupKind::Swatches
+            ) && reference.channel_value().is_none_or(|channel| {
+                crate::guides::reference::legend_channel_matches(
+                    channel,
+                    crate::scales::ScaleChannel::FillColor,
+                )
+            });
+        });
+    if references_categories {
+        return Ok(None);
+    }
+    let role = panel
+        .appearance
+        .marks
+        .get_fills()
+        .get_bodies()
+        .get_bar_body()
+        .get_fill_alpha();
+    Ok(Some(
+        panel
+            .appearance
+            .position_accent(marks.uniform_fill_alpha(role)?)?,
+    ))
 }
 
 pub(crate) fn resolved_colors(

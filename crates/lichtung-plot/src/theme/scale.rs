@@ -268,6 +268,25 @@ impl CategoryColors {
             colors.extend(seeds.into_iter().map(Some));
             colors
         };
+        Self::with_colors(identities, colors)
+    }
+
+    pub(crate) fn position_accent(
+        domain: &crate::data::category::CategoryDomain,
+        accent: OpaqueColor,
+    ) -> Result<Self, Error> {
+        let identities =
+            crate::data::source::collect_source(domain.ordered.iter().cloned().map(Ok))?;
+        let mut colors = Vec::new();
+        reserve(&mut colors, identities.len())?;
+        colors.resize(identities.len(), Some(accent));
+        Self::with_colors(identities, colors)
+    }
+
+    fn with_colors(
+        identities: Vec<crate::data::category::CategoryKey>,
+        colors: Vec<Option<OpaqueColor>>,
+    ) -> Result<Self, Error> {
         let mut indices = std::collections::HashMap::new();
         indices
             .try_reserve(identities.len())

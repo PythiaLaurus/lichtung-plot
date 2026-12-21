@@ -35,6 +35,16 @@ corresponding value and algorithm contracts. Source owners include
 `crates/lichtung-plot/src/builder/configuration.rs`, `crates/lichtung-plot/src/alpha.rs`,
 `crates/lichtung-plot/src/alpha/encoding.rs` and `crates/lichtung-plot/src/decorations/legend/source.rs`.
 
+An ordinary single-series Bar or HorizontalBar whose categories only position
+the bars uses one theme accent. Independent color or series, sign coloring,
+an authored categorical palette or map, and categorical guide or sharing
+requirements retain their existing color owners and validation. Position
+keys, order, geometry, fill alpha and outline ownership are unchanged.
+The inherited accent keeps its first color when it meets the local 3:1
+engineering target. With a known uniform fill alpha, preparation may adjust
+its lightness against the structural background; authored accents and cases
+without a known uniform alpha keep the original color.
+
 ## Scope And Precedence
 
 Resolve complete appearance first: explicit Plot Theme, otherwise the effective
