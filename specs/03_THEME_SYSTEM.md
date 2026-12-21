@@ -772,7 +772,11 @@ For renderer-selected text over fills, select the complete light/dark candidate
 using actual final fill RGBA, panel surface, Canvas surface and opaque planning
 backdrop. Use the actual Canvas surface override where present, and include each
 painted surface at most once. Text directly on the panel has no extra fill.
-The backdrop affects selection only and is never painted.
+The backdrop affects selection only and is never painted. For an attached
+scientific Heatmap layer, the host supplies the structural surfaces and
+planning backdrop; the layer still supplies the fill and complete text roles.
+This estimate does not account for other marks, group effects, or later
+occlusion.
 
 Use the checked-in 256-entry sRGB-to-linear binary64 table in
 `crates/lichtung-plot/src/theme/contrast.rs`, whose values correspond to nearest-even evaluation of

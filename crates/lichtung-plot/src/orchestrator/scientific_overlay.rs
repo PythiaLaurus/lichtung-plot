@@ -1669,6 +1669,7 @@ fn measure_registered_marks(
     request: &TextRequestContext<'_, '_>,
     context: &PlotMeasureContext<'_, '_>,
     layout: &Layout,
+    destination: &ResolvedTheme,
 ) -> std::result::Result<Arc<SelectedMarkPlan>, PlanError> {
     let source = registered.source;
     match source.kind() {
@@ -1705,6 +1706,7 @@ fn measure_registered_marks(
                 [x_levels.as_slice(), y_levels.as_slice()],
                 projection,
                 request,
+                &request.text_contrast_over(destination)?,
                 context.fit_scope(),
             )
         }
@@ -1828,8 +1830,14 @@ pub(crate) fn measure_scientific_layer(
         guides: SUPPRESSED_GUIDES,
         fit_scope: host_context.fit_scope,
     };
-    let marks_res =
-        measure_registered_marks(registered, &overlay_proj, &ov_request, &ov_ctx, &ov_layout);
+    let marks_res = measure_registered_marks(
+        registered,
+        &overlay_proj,
+        &ov_request,
+        &ov_ctx,
+        &ov_layout,
+        &host_context.registered.appearance,
+    );
     let marks = marks_res.map_err(PlanError::into_error)?;
 
     let (root_id, ancestors, placement_id, declaring_panel, panel_path) = match pick_ref {
@@ -2016,8 +2024,14 @@ pub(crate) fn measure_standalone_scientific_layer(
         x_axis: minimal_axis(&sci.source, registered, 0),
         y_axis: minimal_axis(&sci.source, registered, 1),
     };
-    let marks_res =
-        measure_registered_marks(registered, projection, &ov_request, &ov_context, &ov_layout);
+    let marks_res = measure_registered_marks(
+        registered,
+        projection,
+        &ov_request,
+        &ov_context,
+        &ov_layout,
+        &registered.appearance,
+    );
     let marks = marks_res.map_err(PlanError::into_error)?;
     let primary_context = PrimaryRenderContext {
         root_id: sci.source.identity.clone(),

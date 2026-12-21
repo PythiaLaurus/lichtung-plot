@@ -1216,8 +1216,8 @@ fn push_deferred_plot_requirements(
                     collect_labels(&overlay.registration)?;
                 }
             }
-            // A scientific Heatmap layer paints its merged cells on the
-            // host's tracks, but its display style belongs to the layer.
+            // Attached Heatmaps borrow the host's paper, while the text and
+            // fills still belong to the layer.
             for overlay in registered
                 .scientific_overlays
                 .iter()
@@ -1227,12 +1227,14 @@ fn push_deferred_plot_requirements(
                     &overlay.registration.family
                 {
                     if overlay.has_visible_target(registered) {
-                        push_null_rows(
+                        let layer = &overlay.registration.appearance;
+                        push_heatmap_annotations(
                             requirements,
                             &body_address,
                             &mut body_index,
                             marks,
-                            &overlay.registration.appearance,
+                            layer,
+                            &layer.text_contrast_over(&registered.appearance)?,
                             prepared_stage.as_deref_mut(),
                         )?;
                     }
@@ -1368,35 +1370,13 @@ fn push_deferred_plot_requirements(
                     prepared_stage.as_deref_mut(),
                 )?;
             }
-            let eligible = crate::data::source::collect_source(
-                marks
-                    .annotation_labels(theme.marks.get_cells().get_fill_alpha())
-                    .map(|(index, _, _)| Ok(index)),
-            )?;
-            for (index, label, fill) in
-                marks.annotation_labels(theme.marks.get_cells().get_fill_alpha())
-            {
-                let appearance = crate::text::TextAppearance::from(contrast.select(fill))
-                    .layout(theme.text_layouts.value.as_ref());
-                if !appearance.includes(index, &eligible) {
-                    continue;
-                }
-                push_deferred_body(
-                    requirements,
-                    &body_address,
-                    &mut body_index,
-                    label,
-                    &[],
-                    appearance,
-                    prepared_stage.as_deref_mut(),
-                )?;
-            }
-            push_null_rows(
+            push_heatmap_annotations(
                 requirements,
                 &body_address,
                 &mut body_index,
                 marks,
                 theme,
+                &contrast,
                 prepared_stage.as_deref_mut(),
             )?;
         }
@@ -1469,25 +1449,40 @@ fn push_deferred_plot_requirements(
     Ok(())
 }
 
-fn push_null_rows(
+fn push_heatmap_annotations(
     requirements: &mut Vec<PreparedTextRequirement>,
     body_address: &ComponentAddress,
     body_index: &mut u32,
     marks: &crate::plots::heatmap::HeatmapData,
     theme: &crate::theme::ResolvedTheme,
+    contrast: &crate::theme::contrast::TextContrast<'_>,
     mut prepared_stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
 ) -> Result<(), Error> {
+    let cells = || marks.annotation_labels(theme.marks.get_cells().get_fill_alpha());
+    let eligible = crate::data::source::collect_source(cells().map(|(index, _, _)| Ok(index)))?;
+    for (index, label, fill) in cells() {
+        let appearance = crate::text::TextAppearance::from(contrast.select(fill))
+            .layout(theme.text_layouts.value.as_ref());
+        if appearance.includes(index, &eligible) {
+            push_deferred_body(
+                requirements,
+                body_address,
+                body_index,
+                label,
+                &[],
+                appearance,
+                prepared_stage.as_deref_mut(),
+            )?;
+        }
+    }
+
     let eligible =
         crate::data::source::collect_source(marks.null_row_sources().map(|(index, _)| Ok(index)))?;
     if eligible.is_empty() {
         return Ok(());
     }
-    let role = crate::text::TextAppearance::from(
-        theme
-            .text_contrast()?
-            .select(marks.missing_cell_fill(theme)),
-    )
-    .layout(theme.text_layouts.null_row.as_ref());
+    let role = crate::text::TextAppearance::from(contrast.select(marks.missing_cell_fill(theme)))
+        .layout(theme.text_layouts.null_row.as_ref());
     for (index, annotation) in marks.null_row_sources() {
         if annotation.appearance(role).includes(index, &eligible) {
             push_annotation(
@@ -1560,6 +1555,18 @@ pub(crate) fn append_standalone_scientific_requirements(
     };
     crate::plots::scatter::label_census(registered, registered, [false, false], &mut push)?;
     crate::plots::line::label_census(registered, registered, [false, false], push)?;
+    if let crate::orchestrator::registration::PreparedFamily::Heatmap(marks) = &registered.family {
+        let theme = &registered.appearance;
+        push_heatmap_annotations(
+            requirements,
+            &body_address,
+            &mut body_index,
+            marks,
+            theme,
+            &theme.text_contrast()?,
+            prepared_stage,
+        )?;
+    }
     Ok(())
 }
 

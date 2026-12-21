@@ -485,12 +485,21 @@ impl ResolvedTheme {
 
     /// Prepare complete text candidates over the owner-local panel and actual canvas.
     pub(crate) fn text_contrast(&self) -> Result<super::contrast::TextContrast<'_>, Error> {
+        self.text_contrast_over(self)
+    }
+
+    /// Use this layer's text roles over the destination's structural paper.
+    pub(crate) fn text_contrast_over(
+        &self,
+        destination: &Self,
+    ) -> Result<super::contrast::TextContrast<'_>, Error> {
         super::contrast::TextContrast::new(
             self.typography.get_annotations().get_contrast(),
-            self.annotations.get_planning_backdrop(),
-            self.canvas_surface_override
-                .unwrap_or(self.surfaces.get_canvas_root()),
-            self.surfaces.get_plot_panel(),
+            destination.annotations.get_planning_backdrop(),
+            destination
+                .canvas_surface_override
+                .unwrap_or(destination.surfaces.get_canvas_root()),
+            destination.surfaces.get_plot_panel(),
         )
     }
 }

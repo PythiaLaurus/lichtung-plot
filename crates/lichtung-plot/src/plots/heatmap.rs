@@ -804,6 +804,7 @@ pub(crate) fn natural_body_height(
         columns[columns.len() - 1] - columns[0],
         &columns,
         theme,
+        &theme.text_contrast()?,
         &crate::layout::fit::FitScope::root(),
     )
     .map_err(crate::layout::fit::PlanError::into_error)?;
@@ -1463,6 +1464,7 @@ pub(crate) fn measure(
             column_edges[column_edges.len() - 1] - column_edges[0],
             column_edges,
             theme,
+            &theme.text_contrast()?,
             context.fit_scope(),
         )?;
         let assigned = assigned_rows(
@@ -2493,6 +2495,7 @@ pub(crate) fn measure_overlay_marks(
     levels: [&[String]; 2],
     projection: &crate::layout::Projection,
     request: &crate::text::TextRequestContext<'_, '_>,
+    contrast: &crate::theme::contrast::TextContrast<'_>,
     fit_scope: &crate::layout::fit::FitScope,
 ) -> Result<std::sync::Arc<crate::layout::interior::SelectedMarkPlan>, crate::layout::fit::PlanError>
 {
@@ -2541,6 +2544,7 @@ pub(crate) fn measure_overlay_marks(
                 full_x_span.1 - full_x_span.0,
                 &synthetic_cols,
                 request,
+                contrast,
                 fit_scope,
             )?
         } else {
@@ -2834,6 +2838,7 @@ fn measure_annotations(
     merged_width: f64,
     columns: &[f64],
     theme: &crate::text::TextRequestContext<'_, '_>,
+    contrast: &crate::theme::contrast::TextContrast<'_>,
     scope: &crate::layout::fit::FitScope,
 ) -> Result<AnnotationPlans, crate::layout::fit::PlanError> {
     use crate::layout::fit::{self, FitFailure, FitOutcome};
@@ -2856,7 +2861,6 @@ fn measure_annotations(
         .map_err(|_| Error::Render("heatmap row plans allocation failed".into()))?;
     plans.values.resize(prepared.cells.len(), None);
     plans.rows.resize(prepared.null_row_annotations.len(), None);
-    let contrast = theme.text_contrast()?;
     if chart.heatmap_annotations_spec() {
         let eligible = crate::data::source::collect_source(
             prepared
