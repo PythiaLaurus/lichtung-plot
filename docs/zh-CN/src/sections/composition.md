@@ -889,6 +889,7 @@ image = "trend.svg"
 
 ```sh
 lichtung-plot check trend.toml
+lichtung-plot publication-report trend.toml --preset science --columns 1
 lichtung-plot run trend.toml
 lichtung-plot run trend.toml --action layout -o layout.json
 lichtung-plot fonts check "Noto Sans" --json

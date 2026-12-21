@@ -86,7 +86,9 @@
   for differences in Arabic ligatures, line breaks and degree signs.
 - Adjust `Theme` for paper, screen, presentations or posters with `for_reading`.
   Check the frozen figure at a target width with `Output.publication_report`
-  in Python or `Output::publication_report` in Rust. The
+  in Python or `Output::publication_report` in Rust. Use `lichtung-plot
+  publication-report response.toml --preset nature --columns 1` to inspect a
+  recipe without publishing its images. The
   [reading sizes example](bindings/python/examples/reading_sizes.py) compares
   six layouts and shows what happens when a two-column figure is reduced.
 - Set major and minor tick directions independently on each axis. Use

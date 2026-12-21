@@ -3849,6 +3849,36 @@ adapter.
 | `run FILE [--action image\|pages\|animation\|layout] [-o PATH]` | Execute one explicit native action and optional call-local destination override. Layout without a dedicated destination writes the same indented report JSON to stdout. |
 | `template TASK [--input-mode MODE] [-o FILE]` | Generate the native commented template; output defaults to stdout. |
 | `check FILE` | Validate the declaration and adopted inputs, freezing sources needed for scene extraction. Publish no image or layout report. |
+| `publication-report RECIPE` | Inspect complete recipe products at a specified physical width; print findings and measurements without executing output actions. |
+
+```text
+lichtung-plot publication-report RECIPE (--preset PRESET --columns N | --width-mm MM)
+    [--dpi DPI | --raster-width-px PX | --no-sampling] [--transparent] [--matte '#RRGGBB'] [--json]
+```
+
+Read a TOML recipe once. `nature`, `science` and `chi` use the native column
+constructors, `--width-mm` uses `custom`. Inherit the `PublicationSpec` sampling
+choice unless explicitly replaced. Background flags may be combined.
+See `02_RENDERING_CONTRACT.md` for the preset defaults, exact dimensions and
+fixed raster rules. The CLI uses `Recipe::publication_reports` for the whole
+operation. Exit 0 indicates report generation even when warnings are present.
+Parameter and execution failures write diagnostics to stderr and exit 1.
+
+Text lists the preset and dimensions, sampling request and actual grid, the
+whole-page contrast upper bound or its absence, effective bitmap PPI, unperformed
+local checks and findings. Human-readable page and frame numbers start at one.
+`--json` emits one object with `spec` (including `preset`, nullable `columns`
+and `dpi`), the report's snake_case measurements, `findings` and `coverage`.
+A collection always wraps these objects in `reports` in occurrence order.
+Each has `occurrence.kind` (`page` or `frame`), zero-based `index`, nullable
+`name` and, for a frame, exact rational `duration` in seconds such as `"1/30s"`.
+
+`coverage.whole_page_sampling` is `performed` or `disabled`.
+`coverage.max_pixel_contrast` is `whole_page_upper_bound`, `unknown_background`
+or `not_sampled`. Current `mark_contrast` findings carry `scope="whole_page"`.
+`coverage.local_checks` marks text and mark contrast, visibility, separation,
+guide matching and color scales `not_performed`; no local pass or count can
+be inferred from the page bound or the absence of findings.
 
 Composition accepts exactly one `--at X Y` or
 `--box LEFT TOP WIDTH HEIGHT` per overlay. Point placement admits its own

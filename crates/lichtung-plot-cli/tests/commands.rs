@@ -93,6 +93,56 @@ fn command_templates_and_checks_use_the_actual_native_modes() {
         Recipe::template("theme").unwrap()
     );
     assert!(success(&["check", path(&output)]).is_empty());
+    failure(
+        &["publication-report", path(&output), "--width-mm", "89"],
+        "theme",
+    );
+    failure(&["audit", path(&output)], "unknown command");
+    let help = String::from_utf8(success(&["publication-report", "--help"])).unwrap();
+    assert!(help.contains("response.toml") && help.contains("--no-sampling"));
+    for options in [
+        &[][..],
+        &["--width-mm"],
+        &["--width-mm", "0"],
+        &["--preset", "nature"],
+        &["--columns", "1"],
+        &["--preset", "custom", "--columns", "1"],
+        &["--preset", "nature", "--columns", "3"],
+        &["--preset", "science", "--columns", "1", "--width-mm", "89"],
+        &[
+            "--width-mm",
+            "89",
+            "--dpi",
+            "300",
+            "--raster-width-px",
+            "10",
+        ],
+        &["--width-mm", "89", "--no-sampling", "--dpi", "300"],
+        &[
+            "--width-mm",
+            "89",
+            "--no-sampling",
+            "--raster-width-px",
+            "10",
+        ],
+        &["--width-mm", "89", "--dpi", "NaN"],
+        &["--width-mm", "89", "--raster-width-px", "0"],
+        &["--width-mm", "89", "--matte", "#fff"],
+        &["--width-mm", "89", "--ppi", "300"],
+        &["--width-mm", "89", "--json", "--json"],
+        &["--width-mm", "89", "-o", "out.svg"],
+    ] {
+        failure(
+            &[&["publication-report", "absent.toml"][..], options].concat(),
+            "response.toml --preset nature --columns 1",
+        );
+    }
+    for file in ["a.pdf", "b.png", "c.svg"] {
+        failure(
+            &["publication-report", file, "--width-mm", "89"],
+            "TOML recipe",
+        );
+    }
     assert!(success(&[
         "template",
         "line",
@@ -457,9 +507,58 @@ image="unused.svg"
     );
     assert!(!root.join("unused.svg").exists());
     failure(&["check", path(&recipe_path)], "missing.svg");
+    failure(
+        &["publication-report", path(&recipe_path), "--width-mm", "89"],
+        "missing.svg",
+    );
+    check_publication_dependencies(root, &source, &recipe);
     assert_eq!(
         std::fs::read_to_string(&recipe_path).unwrap(),
         source + "layout=\"declared.json\"\n"
+    );
+}
+
+fn check_publication_dependencies(root: &Path, source: &str, recipe: &Recipe) {
+    let mixed = source
+        .split("[base]")
+        .next()
+        .unwrap()
+        .replace("observations.csv", "missing.csv");
+    let base = r"[base.plot]
+kind='drawing'
+primary_present=false
+input.blank={}
+size={width=178,height=114}
+[output]
+action='layout'
+layout='${LICHTUNG_UNSET_REPORT}/out.json'
+";
+    let independent = fixture(root, "independent.toml", format!("{mixed}{base}"));
+    failure(&["check", path(&independent)], "missing.csv");
+    let json = success(&[
+        "publication-report",
+        path(&independent),
+        "--width-mm",
+        "89",
+        "--json",
+    ]);
+    let report: Value = serde_json::from_slice(&json).unwrap();
+    assert_eq!(report["sample_height_px"], 673);
+    std::fs::write(&independent, format!("{mixed}[base]\nnative=true\n")).unwrap();
+    failure(
+        &["publication-report", path(&independent), "--width-mm", "89"],
+        "missing.csv",
+    );
+    std::fs::write(&independent, source.replace("[base]\nnative=true\n", "")).unwrap();
+    failure(
+        &["publication-report", path(&independent), "--width-mm", "89"],
+        "explicit base",
+    );
+    let style = recipe.style().unwrap();
+    style.write(&independent).unwrap();
+    failure(
+        &["publication-report", path(&independent), "--width-mm", "89"],
+        "style",
     );
 }
 
@@ -882,4 +981,227 @@ fn composite_pgf_selects_one_bundle_and_does_not_create_sidecars() {
     failure(&request, "--pictex-mode requires .tex output");
     assert_eq!(std::fs::read(&bundle).unwrap(), bytes);
     assert_eq!(std::fs::read_dir(root).unwrap().count(), 3);
+}
+
+fn executable(root: &Path, args: &[&str]) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_lichtung-plot"))
+        .current_dir(root)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn publication_report_checks_final_size_before_publishing_the_response_curve() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let csv = fixture(
+        root,
+        "response.csv",
+        include_bytes!("../examples/response/response.csv"),
+    );
+    let recipe = fixture(
+        root,
+        "response.toml",
+        include_bytes!("../examples/response/response.toml"),
+    );
+    let svg = root.join("response.svg");
+    let report = |args: &[&str]| {
+        let mut cmd = vec!["publication-report", "response.toml"];
+        cmd.extend_from_slice(args);
+        let result = executable(root, &cmd);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(result.stderr.is_empty());
+        String::from_utf8(result.stdout).unwrap()
+    };
+    let text = report(&["--preset", "nature", "--columns", "1"]);
+    assert!(text.contains("450 DPI") && text.contains("1577 ×"));
+    assert!(text.contains("upper bound") && text.contains("Local checks not performed"));
+    check_publication_grids(&report);
+    let disabled = report(&[
+        "--preset",
+        "chi",
+        "--columns",
+        "2",
+        "--no-sampling",
+        "--json",
+    ]);
+    let r: Value = serde_json::from_str(&disabled).unwrap();
+    assert!(r["spec"]["dpi"].is_null() && r["sample_width_px"].is_null());
+    assert_eq!(r["coverage"]["whole_page_sampling"], "disabled");
+    assert!(r["text_run_count"].as_u64().unwrap() > 0);
+    let fixed = report(&[
+        "--width-mm",
+        "89",
+        "--raster-width-px",
+        "750",
+        "--transparent",
+        "--matte",
+        "#Ffee01",
+        "--json",
+    ]);
+    let r: Value = serde_json::from_str(&fixed).unwrap();
+    assert_eq!(r["sample_width_px"], 750);
+    assert_eq!(r["spec"]["matte"], "#FFEE01");
+    assert_eq!(r["non_opaque_pixel_count"], 0);
+    assert!(r["spec"]["dpi"].is_null());
+    assert!(!svg.exists());
+    assert!(executable(root, &["run", "response.toml"]).status.success());
+    let before = std::fs::read(&svg).unwrap();
+    let transparent = report(&[
+        "--width-mm",
+        "89",
+        "--raster-width-px",
+        "100",
+        "--transparent",
+        "--json",
+    ]);
+    let r: Value = serde_json::from_str(&transparent).unwrap();
+    assert_eq!(r["coverage"]["max_pixel_contrast"], "unknown_background");
+    assert!(r["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|f| f["severity"] == "limitation" && f["scope"] == "whole_page"));
+    assert_eq!(std::fs::read(&svg).unwrap(), before);
+    std::fs::remove_file(csv).unwrap();
+    failure(
+        &[
+            "publication-report",
+            path(&recipe),
+            "--width-mm",
+            "89",
+            "--json",
+        ],
+        "response.csv",
+    );
+}
+
+#[test]
+fn inspect_and_publish_ordered_pages_and_exactly_timed_frames() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let input = r"recipe_version='0.7.0'
+[definitions.a.plot]
+kind='drawing'
+primary_present=false
+input.blank={}
+size={width=178,height=114}
+";
+    for (kind, first, last) in [
+        ("pages", "", ""),
+        ("frames", ",duration='1/30s'", ",duration='0.2s'"),
+    ] {
+        let body =
+            format!("{input}[{kind}]\nitems=[{{use='a',name='1'{first}}},{{use='a'{last}}}]\n");
+        let (action, destination) = if kind == "pages" {
+            ("pages", "book.pdf")
+        } else {
+            ("animation", "show.apng")
+        };
+        let declaration = format!("{body}[output]\naction='{action}'\n{action}='{destination}'\n");
+        let path_buf = fixture(root, "book.toml", &declaration);
+        let file = path(&path_buf);
+        let result = executable(
+            root,
+            &[
+                "publication-report",
+                file,
+                "--preset",
+                "nature",
+                "--columns",
+                "1",
+                "--json",
+            ],
+        );
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(result.stderr.is_empty() && !root.join(destination).exists());
+        let json: Value = serde_json::from_slice(&result.stdout).unwrap();
+        let reports = json["reports"].as_array().unwrap();
+        assert_eq!(reports.len(), 2);
+        for (index, item) in reports.iter().enumerate() {
+            assert_eq!(item["occurrence"]["index"], index);
+            assert_eq!(item["occurrence"]["kind"], kind.trim_end_matches('s'));
+            assert_eq!(item["sample_width_px"], 1577);
+            assert_eq!(item["sample_height_px"], 1010);
+            assert!(item["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["severity"] == "advisory"
+                    && f["check"] == "mark_contrast"
+                    && f["measured"] == 1.0));
+        }
+        assert_eq!(reports[0]["occurrence"]["name"], "1");
+        assert!(reports[1]["occurrence"]["name"].is_null());
+        if kind == "frames" {
+            assert_eq!(reports[0]["occurrence"]["duration"], "1/30s");
+            assert_eq!(reports[1]["occurrence"]["duration"], "1/5s");
+        }
+        let published = executable(root, &["run", file]);
+        assert!(
+            published.status.success(),
+            "{}",
+            String::from_utf8_lossy(&published.stderr)
+        );
+        let artifact = std::fs::read(root.join(destination)).unwrap();
+        assert!(!artifact.is_empty());
+        std::fs::write(
+            file,
+            declaration.replace(
+                &format!("{{use='a'{last}}}"),
+                &format!("{{use='a',name='1'{last}}}"),
+            ),
+        )
+        .unwrap();
+        let rejected = executable(root, &["publication-report", file, "--width-mm", "89"]);
+        assert!(!rejected.status.success() && rejected.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&rejected.stderr).contains("items[1].name"));
+        assert_eq!(std::fs::read(root.join(destination)).unwrap(), artifact);
+    }
+}
+
+fn check_publication_grids(report: &impl Fn(&[&str]) -> String) {
+    for (args, preset, dpi, width) in [
+        (
+            &["--preset", "nature", "--columns", "1", "--dpi", "300"][..],
+            "nature",
+            300,
+            1051,
+        ),
+        (&["--width-mm", "89"][..], "custom", 300, 1051),
+        (
+            &["--preset", "science", "--columns", "1"][..],
+            "science",
+            300,
+            673,
+        ),
+        (&["--preset", "chi", "--columns", "1"][..], "chi", 450, 1539),
+    ] {
+        let json = report(&[args, &["--json"]].concat());
+        let r: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(r["spec"]["preset"], preset);
+        assert_eq!(r["spec"]["columns"].is_null(), preset == "custom");
+        assert_eq!(r["spec"]["dpi"], f64::from(dpi));
+        assert_eq!(r["sample_width_px"], width);
+        assert!(r["sample_height_px"].as_u64().unwrap() > 0);
+        assert!(r["min_raster_dpi"].is_null());
+        assert_eq!(
+            r["coverage"]["max_pixel_contrast"],
+            "whole_page_upper_bound"
+        );
+        assert_eq!(
+            r["coverage"]["local_checks"]["mark_contrast"],
+            "not_performed"
+        );
+        assert!(r["findings"].is_array());
+    }
 }

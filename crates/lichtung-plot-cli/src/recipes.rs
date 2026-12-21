@@ -43,7 +43,7 @@ Drawn selectors and text outlines may require rendering source figures.
 A successful check does not guarantee layout or encoding will succeed.
 ";
 
-fn read(path: &Path) -> Result<Recipe> {
+pub(super) fn read(path: &Path) -> Result<Recipe> {
     context(Recipe::read(path), format!("reading {}", path.display()))
 }
 

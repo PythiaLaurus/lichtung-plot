@@ -83,6 +83,18 @@ image="declared.svg"
 """, encoding="utf-8")
     recipe = Recipe.read(path)
     assert not invoke("check", path, cwd=tmp_path).stdout
+    from lichtung_plot.output import PublicationSpec
+
+    spec = PublicationSpec.nature(1)
+    native = recipe.build().render().publication_report(spec)
+    cmd = ("publication-report", path, "--preset", "nature", "--columns", "1")
+    printed = json.loads(invoke(*cmd, "--json", cwd=tmp_path).stdout)
+    assert printed["spec"]["dpi"] == spec.dpi == 450
+    assert printed["sample_width_px"] == native.sample_width_px
+    assert printed["sample_height_px"] == native.sample_height_px
+    assert printed["coverage"]["local_checks"]["text_contrast"] == "not_performed"
+    assert printed["max_pixel_contrast"] == native.max_pixel_contrast
+    assert not invoke(*cmd, "--raster-width-px", 32769, succeeds=False).stdout
     report = recipe.run(action="layout")
     assert invoke("run", path, "--action", "layout", cwd=tmp_path).stdout.decode("utf-8") == (
         report.to_json() + "\n"
