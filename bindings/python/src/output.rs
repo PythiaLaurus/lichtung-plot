@@ -144,7 +144,7 @@ impl PyOutput {
         Ok(page::PyPublicationPage::from_native(&page))
     }
 
-    /// Audit this frozen output at the target publication width without re-rendering.
+    /// Check the frozen page at the target width, sampling at 300 DPI by default.
     #[pyo3(signature = (spec, *, cancel = None))]
     fn publication_report(
         &self,

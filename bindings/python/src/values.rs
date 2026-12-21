@@ -109,7 +109,7 @@ pub(crate) fn omitted() -> Py<PyAny> {
     })
 }
 
-fn is_omitted(value: &Bound<'_, PyAny>) -> bool {
+pub(crate) fn is_omitted(value: &Bound<'_, PyAny>) -> bool {
     OMITTED
         .get(value.py())
         .is_some_and(|omitted| value.is(omitted.bind(value.py())))

@@ -1803,6 +1803,13 @@ their `get_` methods. The specification retains one sampling mode, with
 equality and hashing based on the represented DPI or fixed width and the
 canonical RGB bytes of the matte. These settings affect inspection only.
 
+Python exposes read-only `dpi`, `raster_width_px`, `transparent` and `matte`
+and a keyword-only `copy_with`. Omitted fields retain their settings. A new
+density or width replaces the current mode; two non-`None` requests conflict.
+`None` clears the named mode if active, so passing both as `None` always
+disables sampling. Matte input follows `pixels`, with readback as `OpaqueColor`
+or `None`. Report measurements have the same names as their Rust accessors.
+
 DPI sampling uses the exact represented target length (inches for CHI,
 millimeters otherwise), DPI and source aspect ratio before rounding each
 axis to nearest pixel, ties upward. Fixed width rounds the proportional
@@ -1835,7 +1842,7 @@ constructions, hollow or compound filled paths, stroked-only closed series
 contours, pattern tiles, unknown semantic text roles, deferred pixel fields,
 and embedded external SVG assets surface explicit advisories or limitations
 rather than hard-classifying uncertain geometry. Absent measurements (`None`)
-and zero counts distinguish missing evidence from passing checks. Preset
+and zero measured mark counts distinguish missing evidence from passing checks. Preset
 heuristics cover Nature (170 mm max height, 5-7 pt ordinary text with 8 pt bold
 lowercase panel-tag exceptions, 0.25-1 pt strokes) and Science (5 pt minimum
 text, ~7 pt ordinary text guidance, 10 pt bold uppercase panel tags, 0.5 pt

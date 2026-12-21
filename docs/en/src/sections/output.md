@@ -410,6 +410,13 @@ Otherwise, this ratio compares the lightest and darkest pixels on the page.
 Below 3:1, check the contrast of fine details. Even a high ratio can come from
 unrelated pixels, so inspect labels and individual marks in context.
 
+In Python, use `spec.copy_with(dpi=600)` or
+`spec.copy_with(raster_width_px=750, transparent=True, matte=color)` with an
+opaque color. Pass the returned spec to `page.publication_report`. Read
+`report.sample_width_px`, `report.sample_height_px`, `report.non_opaque_pixel_count`
+and `report.max_pixel_contrast` as properties. All four are `None` when you
+skip sampling with `spec.copy_with(dpi=None, raster_width_px=None)`.
+
 Check each publisher's guidance after choosing a reading size. For example,
 `Theme.science().for_reading("paper")` gives a 3 pt scatter circle and an
 8 pt panel tag at the original width. The Science checks flag both. For a
@@ -449,8 +456,8 @@ visible native font faces and their editable/installable embedding and
 subsetting flags, and emits advisories when embedding or subsetting is
 unavailable; embedding permission flags do not settle font licences.
 
-Reports are evidence for human review. `None` measurements and zero counts mean
-the frozen page provides no reliable measurement, not that a check passed; empty
+Reports are evidence for human review. `None` measurements and zero measured
+mark counts indicate missing evidence. An empty list of
 `findings` does not certify publisher, typographic or font-licence compliance.
 The audit only classifies native frozen marks: mathematics, unknown text roles,
 non-uniform or sheared transforms, clipped marks, paths or pattern tiles that

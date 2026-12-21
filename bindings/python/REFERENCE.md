@@ -1602,8 +1602,8 @@ Set `page = output.publication_page()` to inspect the drawing operations.
 `enumerate(page.items)`, `page.item_node(index)` returns the matching node
 index or `None` when an operation has no corresponding accessibility node.
 
-`output.publication_report(spec)` checks a frozen output at a target width
-without re-laying it out, repeating callbacks or reserializing it. A
+`output.publication_report(spec, *, cancel=None)` checks a frozen output at a target width
+without repeating layout or scientific callbacks. A
 `PublicationSpec` is independent of theme and reading context:
 `PublicationSpec.nature(1)` and `nature(2)` select 89 mm and 183 mm widths with
 a 170 mm maximum height; `science(1)`, `science(2)` and `science(3)` select
@@ -1623,11 +1623,37 @@ from lichtung_plot.output import PublicationSpec
 spec = PublicationSpec.science(2)
 output = scatter(x=[0, 1], y=[2, 4]).size(spec.width_mm, 70, unit="mm").render()
 report = output.publication_report(spec)
-print(report.spec.width_mm, report.final_height_mm, report.scale)
+print(report.spec.preset, report.spec.width_mm, report.final_height_mm, report.scale)
+print(report.sample_width_px, report.sample_height_px, report.max_pixel_contrast)
 print(report.ordinary_text_min_pt, report.min_marker_pt, report.min_raster_dpi)
 for finding in report.findings:
     print(finding.severity, finding.check, finding.message)
 ```
+
+All presets start with `dpi=300.0`, `raster_width_px=None`,
+`transparent=False`, `matte=None`. Use `spec.copy_with(...)` to change
+these read-only properties. Either a positive finite `dpi` or an integer
+`raster_width_px` from 1 through 4294967295 replaces the sampling choice.
+Giving both non-`None` values raises `DataError`. Omitting both preserves the
+choice. `None` clears the corresponding mode when active; use
+`spec.copy_with(dpi=None, raster_width_px=None)` to disable sampling in
+either mode. `transparent=True` removes native paper before sampling; `matte`
+accepts `style.OpaqueColor` or a fully opaque `Color` and reads back as an
+`OpaqueColor`. Use `matte=None` to clear it.
+
+DPI applies to the final physical width. The report rounds both axes to the
+nearest pixel, with ties up; a fixed pixel width rounds the proportional
+height up. For a final 89 × 57 mm figure, 300 DPI gives 1051 × 673 pixels and
+`raster_width_px=1051` gives 1051 × 674. Sampling is subject to the same
+limits as `pixels` and shares the report's `cancel` token.
+
+`report.sample_width_px` and `report.sample_height_px` give the actual grid.
+`report.non_opaque_pixel_count` counts all pixels still needing a backdrop.
+If this count is zero, `report.max_pixel_contrast` is the luminance contrast
+ratio between the darkest and lightest pixels. A value below 3:1 gives a
+`mark_contrast` advisory. A higher value gives no assurance of local contrast.
+If any pixel needs a backdrop, the ratio is `None` and the report gives a
+limitation. When sampling is disabled, all four properties are `None`.
 
 The report evaluates the frozen page scaled proportionally to the target width
 without changing it. It exposes `spec`, `source_width_mm`, `source_height_mm`,
@@ -1648,15 +1674,16 @@ because of non-uniform scaling, partial clipping, math, unclassified paths,
 pattern tiles, unknown text roles or external SVGs. Findings have
 `severity` (`"warning"`, `"advisory"` or `"limitation"`), `check` (covering
 height, text size, panel tags, math, strokes, markers, raster resolution, font
-embedding, transforms, clipping, path classification, unknown roles and
-external SVGs), optional `measured` and `unit` (mm, pt or dpi), and `message`;
+embedding, transforms, clipping, path classification, unknown roles, whole-page
+pixel contrast and external SVGs), optional `measured` and `unit` (mm, pt, dpi
+or ratio), and `message`;
 `has_warnings` and `has_limitations` summarize them. Nature and
 Science apply preset heuristics (Nature: 170 mm height, 5–7 pt ordinary text,
 8 pt bold lowercase tags, 0.25–1 pt strokes; Science: 5 pt minimum text, 10 pt
 bold uppercase tags, 0.5 pt minimum stroke, 6 pt markers and 300 dpi rasters);
-CHI and custom impose no mandatory figure thresholds. `None` measurements and
-zero counts mean no evidence, not passing; findings assist human review and do
-not certify publisher, typographic or font-licence compliance.
+CHI and custom impose no mandatory figure thresholds. Absent measurements
+and zero measured mark counts indicate missing evidence. Findings assist
+human review and do not certify publisher, typographic or font-licence compliance.
 
 To carry that description into a publication, use the same frozen output:
 

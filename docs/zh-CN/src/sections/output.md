@@ -351,6 +351,13 @@ SVG 导出在文件名末尾补上 `.svg`，PNG 补上 `.png`，除非最终文�
 若低于 3:1，请复核细节与背景的对比度。高比值也可能来自彼此无关的像素，
 仍需结合周围内容检查文字和各个标记。
 
+Python 中可用 `spec.copy_with(dpi=600)`，也可用
+`spec.copy_with(raster_width_px=750, transparent=True, matte=color)` 设置
+像素宽度和不透明底色。将返回的新规格传给 `page.publication_report`，
+读取 `report.sample_width_px`、`report.sample_height_px`、
+`report.non_opaque_pixel_count` 和 `report.max_pixel_contrast` 属性。
+用 `spec.copy_with(dpi=None, raster_width_px=None)` 关闭采样后，这四项均为 `None`。
+
 选好阅读尺寸后，还要对照刊物要求检查。例如，按原宽印刷时，
 `Theme.science().for_reading("paper")` 的散点圆直径为 3 pt，面板编号为
 8 pt，两项都会触发 Science 尺寸警告。要得到直径 6 pt 的圆，将散点半径设为
@@ -388,7 +395,7 @@ for finding in report.findings:
 使用的本机字体面数，以及可编辑／可安装嵌入和子集化的字体标志；不能嵌入或
 子集化时会给出提示。字体标志只说明技术条件，不能代替对字体许可的核实。
 
-检查报告是人工复核的依据。测量值为 `None` 或计数为 0 表示冻结页面上没有
+检查报告是人工复核的依据。测量值为 `None` 或测得的图形数量为 0 表示冻结页面上没有
 可靠证据，并不代表检查通过；`findings` 为空也不证明符合出版社、排版或字体许可
 要求。检查只对原生冻结图形做分类：数学文字、语义角色不明的文字、非均匀缩放或
 剪切变换、被裁剪的图形、无法按普通图形分类的路径或图案、外部 SVG，以及分辨率

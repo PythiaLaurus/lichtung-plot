@@ -5,13 +5,15 @@ import pytest
 
 import lichtung_plot as lp
 from lichtung_plot.composition import ImageAsset, Placement
+from lichtung_plot.errors import CancelledError, DiagnosticKind
 from lichtung_plot.layout import Rect
+from lichtung_plot.operation import CancelToken
 from lichtung_plot.output import (
     PublicationFinding,
     PublicationSpec,
 )
 from lichtung_plot.scales import SizeScale
-from lichtung_plot.style import PathEffect, Stroke
+from lichtung_plot.style import OpaqueColor, PathEffect, Stroke
 from lichtung_plot.theme import TextTheme
 
 
@@ -44,6 +46,41 @@ def test_publication_spec_presets_and_validation() -> None:
     custom = PublicationSpec.custom(105.0)
     assert (custom.preset, custom.columns, custom.width_mm, custom.max_height_mm) == ("custom", None, 105.0, None)
 
+    for spec in (n1, n2, c1, c2, custom, PublicationSpec.science(2)):
+        assert (spec.dpi, spec.raster_width_px, spec.transparent, spec.matte) == (300.0, None, False, None)
+        assert spec.copy_with() == spec.copy_with(raster_width_px=None) == spec
+    fixed = n1.copy_with(raster_width_px=1051)
+    assert (fixed.dpi, fixed.raster_width_px) == (None, 1051)
+    assert fixed == fixed.copy_with(dpi=None) == n1.copy_with(dpi=None, raster_width_px=1051)
+    assert fixed.copy_with(dpi=300) == n1
+    disabled = n1.copy_with(dpi=None, raster_width_px=None)
+    assert n1.copy_with(dpi=None) == disabled == fixed.copy_with(raster_width_px=None)
+    assert disabled.dpi is disabled.raster_width_px is None
+    assert len({n1, fixed, disabled, n1.copy_with(dpi=300.5)}) == 4
+    backed = fixed.copy_with(transparent=True, matte=lp.Color(1, 2, 3))
+    assert backed.transparent is True and backed.matte == OpaqueColor(1, 2, 3)
+    assert backed.raster_width_px == 1051
+    canonical = backed.copy_with(matte=OpaqueColor.hex("#010203"))
+    assert canonical == backed and hash(canonical) == hash(backed)
+    assert backed.copy_with(matte=None, transparent=False) == fixed
+    assert "raster_width_px=1051" in repr(backed)
+    for bad in (0, -1, 2**32, 2**100):
+        with pytest.raises(lp.DataError):
+            n1.copy_with(raster_width_px=bad)
+    for invalid in (0.0, -1.0, math.nan, math.inf, -math.inf, 10**500):
+        with pytest.raises(lp.DataError):
+            n1.copy_with(dpi=invalid)
+    with pytest.raises(lp.DataError, match="mutually exclusive"):
+        n1.copy_with(dpi=300, raster_width_px=100)
+    with pytest.raises(lp.DataError, match="opaque"):
+        n1.copy_with(matte=lp.Color(1, 2, 3, alpha=0.5))
+    for bad_option in ({"dpi": True}, {"raster_width_px": False}, {"raster_width_px": 1.5},
+                       {"transparent": None}, {"transparent": 1}, {"matte": "#ffffff"}):
+        with pytest.raises(TypeError):
+            n1.copy_with(**bad_option)
+    with pytest.raises(AttributeError):
+        n1.dpi = 600  # type: ignore[misc]
+
     for bad in (0, -1, 3, 300):
         with pytest.raises(lp.DataError):
             PublicationSpec.nature(bad)
@@ -67,6 +104,12 @@ def test_publication_spec_presets_and_validation() -> None:
 
 def test_reuse_a_published_scatter_at_half_size_and_recheck_the_raster(tmp_path) -> None:
     science = PublicationSpec.science(2)
+    formatted = []
+
+    def formatter(context):
+        formatted.append(context.index)
+        return context.format_builtin()
+
     scatter = (
         lp.scatter(x=[1.0, 2.0, 3.0], y=[1.0, 3.0, 2.0])
         .size(science.width_mm, 80.0, unit="mm")
@@ -74,6 +117,7 @@ def test_reuse_a_published_scatter_at_half_size_and_recheck_the_raster(tmp_path)
         .point_size_legend(False)
         .x_limits(0, 4).y_limits(0, 4)
         .point_shape("circle")
+        .x_tick_format(lp.NumericFormat.value_function(formatter))
         .primary_path_effects([
             # A clipped halo must not hide the three normal markers.
             PathEffect.stroke(Stroke(lp.Color(12, 30, 40), width=0.75), offset=(500, 0)),
@@ -82,10 +126,44 @@ def test_reuse_a_published_scatter_at_half_size_and_recheck_the_raster(tmp_path)
         .panel_tag(lp.Text("a", style=_text_style(8.0, "normal")))
         .render()
     )
+    assert formatted
+    formatted.clear()
     png_bytes = lp.Drawing().size(100, 100).encode("png", scale=1.0)
     raster = ImageAsset.from_png_bytes(png_bytes)
     composed = scatter.compose([Placement(raster, box=Rect(10.0, 10.0, 96.0, 48.0), fit="fill")]).output
+    cancel = CancelToken()
+    cancel.cancel()
+    with pytest.raises(CancelledError):
+        composed.publication_report(science, cancel=cancel)
+    with pytest.raises(lp.RenderError) as err:
+        composed.publication_report(science.copy_with(raster_width_px=32769))
+    assert err.value.diagnostic.kind is DiagnosticKind.BUDGET_EXCEEDED
     sci_rep = composed.publication_report(science)
+    assert sci_rep.spec == science
+    assert (sci_rep.sample_width_px, sci_rep.sample_height_px) == (1429, 945)
+    assert sci_rep.non_opaque_pixel_count == 0 and sci_rep.max_pixel_contrast > 3.0
+    assert 'preset="science"' in repr(sci_rep)
+    disabled = composed.publication_report(science.copy_with(dpi=None, raster_width_px=None))
+    assert disabled.sample_width_px is disabled.sample_height_px is None
+    assert disabled.non_opaque_pixel_count is disabled.max_pixel_contrast is None
+    assert disabled.min_raster_dpi == sci_rep.min_raster_dpi
+    assert disabled.marker_count == sci_rep.marker_count
+    transparent = science.copy_with(transparent=True, raster_width_px=121)
+    unknown = composed.publication_report(transparent)
+    assert unknown.non_opaque_pixel_count > 0 and unknown.max_pixel_contrast is None
+    assert any(f.check == "mark_contrast" and f.severity == "limitation" for f in unknown.findings)
+    assert unknown.min_raster_dpi == sci_rep.min_raster_dpi
+    blank = lp.Drawing().size(178, 114, unit="mm").render()
+    target = PublicationSpec.nature(1)
+    dpi = blank.publication_report(target)
+    fixed = blank.publication_report(target.copy_with(raster_width_px=1051))
+    assert (dpi.sample_width_px, dpi.sample_height_px) == (1051, 673)
+    assert (fixed.sample_width_px, fixed.sample_height_px) == (1051, 674)
+    solid = blank.publication_report(transparent.copy_with(matte=OpaqueColor(7, 8, 9)))
+    assert solid.non_opaque_pixel_count == 0 and solid.max_pixel_contrast == 1.0
+    assert any(f.check == "mark_contrast" and f.unit == "ratio" and f.measured == 1.0
+               and f.severity == "advisory" for f in solid.findings)
+    assert not formatted
     assert sci_rep.marker_count == 3
     assert sci_rep.min_marker_pt == pytest.approx(3.0, abs=0.05)
     assert sci_rep.min_raster_dpi == pytest.approx(100.0, abs=1.0)

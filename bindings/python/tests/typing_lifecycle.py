@@ -1500,7 +1500,18 @@ def publication_page_contract(output: Output) -> None:
         elif item.kind == "image":
             assert_type(item.image.decode_srgba8(), tuple[int, int, bytes])
 
+    from lichtung_plot.style import OpaqueColor
+
     spec = PublicationSpec.nature(1)
+    assert_type(spec.dpi, float | None)
+    assert_type(spec.raster_width_px, int | None)
+    assert_type(spec.matte, OpaqueColor | None)
+    assert_type(spec.transparent, bool)
+    assert_type(spec.copy_with(dpi=300.5, transparent=True, matte=Color(1, 2, 3)), PublicationSpec)
+    assert_type(spec.copy_with(raster_width_px=750, matte=OpaqueColor(1, 2, 3)), PublicationSpec)
+    assert_type(spec.copy_with(dpi=None, raster_width_px=None, matte=None), PublicationSpec)
+    spec.copy_with(dpi=300, raster_width_px=1051)  # type: ignore[call-overload]
+    spec.copy_with(matte="#FFFFFF")  # type: ignore[call-overload]
     assert_type(spec, PublicationSpec)
     assert_type(spec.preset, Literal["nature", "science", "chi", "custom"])
     assert_type(spec.columns, int | None)
@@ -1513,6 +1524,10 @@ def publication_page_contract(output: Output) -> None:
     report = output.publication_report(spec)
     assert_type(report, PublicationReport)
     assert_type(report.spec, PublicationSpec)
+    assert_type(report.sample_width_px, int | None)
+    assert_type(report.sample_height_px, int | None)
+    assert_type(report.non_opaque_pixel_count, int | None)
+    assert_type(report.max_pixel_contrast, float | None)
     assert_type(report.source_width_mm, float)
     assert_type(report.source_height_mm, float)
     assert_type(report.final_height_mm, float)
@@ -1547,11 +1562,11 @@ def publication_page_contract(output: Output) -> None:
         assert_type(finding.severity, Literal["warning", "advisory", "limitation"])
         assert_type(finding.check, Literal[
             "height", "text_size", "panel_tag", "math_text", "stroke_width", "marker_size",
-            "raster_resolution", "font_embedding", "transform", "clipping",
+            "mark_contrast", "raster_resolution", "font_embedding", "transform", "clipping",
             "path_classification", "unknown_role", "external_svg",
         ])
         assert_type(finding.measured, float | None)
-        assert_type(finding.unit, Literal["mm", "pt", "dpi"] | None)
+        assert_type(finding.unit, Literal["mm", "pt", "dpi", "ratio"] | None)
         assert_type(finding.message, str)
     report.scale = 1.0  # type: ignore[misc]
     spec.width_mm = 90.0  # type: ignore[misc]

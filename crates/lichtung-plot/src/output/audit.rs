@@ -143,8 +143,9 @@ impl PublicationFinding {
 
 /// Typed final-size preflight report over one frozen [`Output`].
 ///
-/// Missing optional measurements (`None`) and zero counts explicitly denote
-/// absence of reliable evidence on the frozen page rather than passing checks.
+/// Missing optional measurements (`None`) and zero measured mark counts
+/// indicate missing evidence. A zero [non-opaque pixel count](Self::non_opaque_pixel_count)
+/// means the sampled image is fully opaque.
 /// An empty [`Self::findings`] slice does not certify publisher, typographic
 /// or font-licence compliance.
 #[derive(Debug, Clone, PartialEq)]

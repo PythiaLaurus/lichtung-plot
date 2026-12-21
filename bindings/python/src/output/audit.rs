@@ -3,7 +3,21 @@
 use lichtung_plot::output::{self as native, PublicationSpec};
 use pyo3::{exceptions::PyOverflowError, prelude::*, types::PyTuple};
 
+use crate::values::{is_omitted, omitted, PyOpaqueColor};
 use crate::{data_error, native_error};
+
+fn number<'a, 'py, T: FromPyObject<'a, 'py>>(
+    value: &'a Bound<'py, PyAny>,
+    name: &str,
+) -> PyResult<T> {
+    crate::input::numeric_argument(value).map_err(|err| {
+        if err.is_instance_of::<PyOverflowError>(value.py()) {
+            data_error(format!("publication {name} out of range"))
+        } else {
+            err
+        }
+    })
+}
 
 fn parse_columns(value: &Bound<'_, PyAny>, preset: &str) -> PyResult<u8> {
     match crate::input::numeric_argument::<i64>(value) {
@@ -72,6 +86,76 @@ impl PyPublicationSpec {
             .map_err(native_error)
     }
 
+    /// Replace sampling or background settings. Omitted options are retained;
+    /// setting both dpi and raster_width_px to None skips rasterization.
+    #[pyo3(
+        signature = (*, dpi=omitted(), raster_width_px=omitted(), transparent=omitted(), matte=omitted()),
+        text_signature = "($self, *, dpi=..., raster_width_px=..., transparent=..., matte=...)"
+    )]
+    fn copy_with(
+        &self,
+        py: Python<'_>,
+        dpi: Py<PyAny>,
+        raster_width_px: Py<PyAny>,
+        transparent: Py<PyAny>,
+        matte: Py<PyAny>,
+    ) -> PyResult<Self> {
+        let dpi = &dpi.into_bound(py);
+        let width = &raster_width_px.into_bound(py);
+        let mut native = self.native;
+        let has_dpi = !is_omitted(dpi) && !dpi.is_none();
+        let has_width = !is_omitted(width) && !width.is_none();
+        if has_dpi && has_width {
+            return Err(data_error("dpi and raster_width_px are mutually exclusive"));
+        }
+        if has_dpi {
+            native = native.dpi(number(dpi, "dpi")?).map_err(native_error)?;
+        } else if has_width {
+            native = native
+                .raster_width_px(number(width, "raster_width_px")?)
+                .map_err(native_error)?;
+        } else if (dpi.is_none() && native.get_dpi().is_some())
+            || (width.is_none() && native.get_raster_width_px().is_some())
+        {
+            native = native.without_sampling();
+        }
+        let transparent = &transparent.into_bound(py);
+        if !is_omitted(transparent) {
+            native = native.transparent(transparent.extract()?);
+        }
+        let matte = &matte.into_bound(py);
+        if !is_omitted(matte) {
+            native = native.matte(if matte.is_none() {
+                None
+            } else {
+                Some(super::region::matte(matte)?)
+            });
+        }
+        Ok(Self { native })
+    }
+
+    #[getter]
+    fn dpi(&self) -> Option<f64> {
+        self.native.get_dpi()
+    }
+
+    #[getter]
+    fn raster_width_px(&self) -> Option<u32> {
+        self.native.get_raster_width_px()
+    }
+
+    #[getter]
+    fn transparent(&self) -> bool {
+        self.native.get_transparent()
+    }
+
+    #[getter]
+    fn matte(&self) -> Option<PyOpaqueColor> {
+        self.native
+            .get_matte()
+            .map(|native| PyOpaqueColor { native })
+    }
+
     #[getter]
     fn preset(&self) -> &'static str {
         self.native.preset().as_str()
@@ -98,14 +182,30 @@ impl PyPublicationSpec {
     }
 
     fn __repr__(&self) -> String {
-        match self.native.columns() {
-            Some(cols) => format!(
-                "PublicationSpec.{}({cols})  # width_mm={}",
-                self.native.preset().as_str(),
-                self.native.width_mm()
-            ),
-            None => format!("PublicationSpec.custom({})", self.native.width_mm()),
-        }
+        let target = match self.native.columns() {
+            Some(cols) => format!("PublicationSpec.{}({cols})", self.preset()),
+            None => format!("PublicationSpec.custom({:?})", self.width_mm()),
+        };
+        let sampling = if let Some(dpi) = self.dpi() {
+            format!("dpi={dpi:?}")
+        } else if let Some(width) = self.raster_width_px() {
+            format!("raster_width_px={width}")
+        } else {
+            "dpi=None, raster_width_px=None".into()
+        };
+        let paper = if self.transparent() { "True" } else { "False" };
+        let matte = self.native.get_matte().map_or_else(
+            || "None".into(),
+            |color| {
+                format!(
+                    "OpaqueColor({}, {}, {})",
+                    color.red(),
+                    color.green(),
+                    color.blue()
+                )
+            },
+        );
+        format!("{target}.copy_with({sampling}, transparent={paper}, matte={matte})")
     }
 }
 
@@ -177,6 +277,26 @@ impl PyPublicationReport {
         PyPublicationSpec {
             native: self.0.spec(),
         }
+    }
+
+    #[getter]
+    fn sample_width_px(&self) -> Option<u32> {
+        self.0.sample_width_px()
+    }
+
+    #[getter]
+    fn sample_height_px(&self) -> Option<u32> {
+        self.0.sample_height_px()
+    }
+
+    #[getter]
+    fn non_opaque_pixel_count(&self) -> Option<usize> {
+        self.0.non_opaque_pixel_count()
+    }
+
+    #[getter]
+    fn max_pixel_contrast(&self) -> Option<f64> {
+        self.0.max_pixel_contrast()
     }
 
     #[getter]
@@ -328,8 +448,12 @@ impl PyPublicationReport {
     }
 
     fn __repr__(&self) -> String {
+        let sample = self
+            .sample_width_px()
+            .zip(self.sample_height_px())
+            .map_or_else(|| "None".to_owned(), |(w, h)| format!("({w}, {h})"));
         format!(
-            "PublicationReport(preset={:?}, final_size_mm=({:.2}, {:.2}), scale={:.4}, findings={})",
+            "PublicationReport(preset={:?}, final_size_mm=({:.2}, {:.2}), scale={:.4}, sample_size_px={sample}, findings={})",
             self.0.spec().preset().as_str(),
             self.0.spec().width_mm(),
             self.0.final_height_mm(),
