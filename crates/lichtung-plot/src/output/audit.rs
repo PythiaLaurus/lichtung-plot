@@ -316,7 +316,8 @@ impl PublicationReport {
     }
 
     /// Lowest effective DPI among fixed raster placements at the target size.
-    /// Each placement contributes the lower of its horizontal and vertical DPI.
+    /// Each placement contributes the lower of its horizontal and vertical
+    /// pixels per inch, independent of whole-page sampling and export DPI.
     /// Returns `None` when no placement could be measured.
     #[must_use]
     pub const fn min_raster_dpi(&self) -> Option<f64> {

@@ -76,14 +76,19 @@ fn publication_spec_presets_and_validation() -> Result<()> {
     assert_eq!(custom.width_mm().to_bits(), 110.5_f64.to_bits());
     assert_eq!(custom.max_height_mm(), None);
     for spec in [n1, n2, s1, s2, s3, c1, c2, custom] {
-        assert_eq!(spec.get_dpi(), Some(300.0));
+        let default = if [n1, n2, c1, c2].contains(&spec) {
+            450.
+        } else {
+            300.
+        };
+        assert_eq!(spec.get_dpi(), Some(default));
         assert_eq!(spec.get_raster_width_px(), None);
         assert_eq!(spec.get_matte(), None);
         assert!(!spec.get_transparent());
         let fixed = spec.raster_width_px(750)?;
         assert_eq!(fixed.get_dpi(), None);
         assert_eq!(fixed.get_raster_width_px(), Some(750));
-        assert_eq!(fixed.dpi(300.0)?, spec);
+        assert_eq!(fixed.dpi(default)?, spec);
         assert_eq!(fixed.without_sampling(), spec.without_sampling());
     }
     for dpi in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
@@ -173,7 +178,7 @@ fn science_limits_apply_to_final_marker_size_and_raster_resolution() -> Result<(
     obs.ordinary_text_min_pt = Some(4.);
     obs.min_stroke_pt = Some(0.3);
     obs.min_marker_pt = Some(3.);
-    obs.min_raster_dpi = Some(100.);
+    obs.min_raster_dpi = Some(673. * 25.4 / 57.);
     obs.panel_tags.get_mut(&0).unwrap().text = "a".into();
     let concerns = warnings(spec, &obs);
     for check in [
@@ -188,6 +193,45 @@ fn science_limits_apply_to_final_marker_size_and_raster_resolution() -> Result<(
     // Page width alone does not imply any preset-specific requirements.
     assert!(warnings(PublicationSpec::chi(1)?, &obs).is_empty());
     assert!(warnings(PublicationSpec::custom(121.)?, &obs).is_empty());
+    Ok(())
+}
+
+#[test]
+fn fixed_raster_guidance_depends_on_preset_and_placement_only() -> Result<()> {
+    let nature = PublicationSpec::nature(1)?;
+    let chi = PublicationSpec::chi(1)?;
+    for (spec, ppi, expected) in [
+        (nature, 299., Some("photograph")),
+        (nature, 300., Some("checklist")),
+        (nature, 3242. * 25.4 / 183., Some("checklist")),
+        (nature, 450., None),
+        (chi, 300., Some("TAPS")),
+        (chi, 301., None),
+        (PublicationSpec::custom(89.)?, 90., None),
+    ] {
+        let obs = inspect::Observations {
+            min_raster_dpi: Some(ppi),
+            ..Default::default()
+        };
+        for request in [
+            spec,
+            spec.dpi(600.)?,
+            spec.raster_width_px(90)?,
+            spec.without_sampling(),
+        ] {
+            let findings = rules::evaluate(request, &obs);
+            let mut raster = findings
+                .iter()
+                .filter(|f| f.check() == PublicationCheck::RasterResolution);
+            if let Some(text) = expected {
+                let f = raster.next().unwrap();
+                assert!(f.message().contains(text));
+                assert_eq!(f.measured(), Some(ppi));
+                assert_eq!(f.severity(), PublicationSeverity::Advisory);
+            }
+            assert!(raster.next().is_none());
+        }
+    }
     Ok(())
 }
 
@@ -232,7 +276,19 @@ fn nested_transforms_scale_measurements_and_flag_anisotropy() -> Result<()> {
     assert_close(uniform_report.min_marker_pt().unwrap(), 3.0, 0.05);
     assert_close(uniform_report.min_raster_dpi().unwrap(), 400.0, 2.0);
     let coarse = uniform.publication_report(spec.raster_width_px(80)?)?;
-    assert_eq!(coarse.min_raster_dpi(), uniform_report.min_raster_dpi());
+    for report in [
+        &coarse,
+        &uniform_report,
+        &uniform.publication_report(spec.without_sampling())?,
+    ] {
+        assert_eq!(report.min_raster_dpi(), uniform_report.min_raster_dpi());
+        assert!(report
+            .findings()
+            .iter()
+            .any(|f| f.check() == PublicationCheck::RasterResolution
+                && f.severity() == PublicationSeverity::Advisory
+                && f.measured() == report.min_raster_dpi()));
+    }
     assert!(!uniform_report
         .findings()
         .iter()
@@ -377,7 +433,9 @@ fn final_dimensions_round_exact_source_aspect_at_requested_width() -> Result<()>
     let size = crate::layout::RootSize::with_unit(178., 114., SizeUnit::Millimeter)?;
     let spec = PublicationSpec::nature(1)?;
     for (request, width, height) in [
-        (spec, 1051, 673),
+        (spec, 1577, 1010),
+        (spec.dpi(300.)?, 1051, 673),
+        (PublicationSpec::custom(89.)?, 1051, 673),
         (spec.raster_width_px(1051)?, 1051, 674),
         (spec.dpi(300.5)?, 1053, 674),
         // Both dimensions land exactly on a half-pixel tie.

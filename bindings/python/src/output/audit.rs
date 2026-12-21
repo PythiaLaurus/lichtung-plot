@@ -34,6 +34,9 @@ fn parse_columns(value: &Bound<'_, PyAny>, preset: &str) -> PyResult<u8> {
 }
 
 /// Target final-size publication specification, independent of Theme.
+/// Whole-page sampling defaults to 450 DPI for Nature main figures and CHI,
+/// 300 DPI for Science and custom widths. The CHI density is a library choice.
+/// Changing it leaves effective embedded image resolution unchanged.
 #[pyclass(
     name = "PublicationSpec",
     module = "lichtung_plot.output",

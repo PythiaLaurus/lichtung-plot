@@ -45,7 +45,10 @@ enum Sampling {
 /// authoring at final print size, or pass a specification to
 /// [`crate::Output::publication_report`] to inspect a frozen output scaled
 /// proportionally to that target width. Reports sample the full page at
-/// 300 DPI by default, retaining native paper and adding no matte.
+/// 450 DPI for Nature main figures and CHI, 300 DPI for Science and custom
+/// widths, retaining native paper and adding no matte. CHI uses the higher
+/// sampling setting by library choice. Sampling changes neither exports nor
+/// the effective resolution of fixed raster placements.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PublicationSpec {
     preset: PublicationPreset,
@@ -64,12 +67,16 @@ impl PublicationSpec {
         width_mm: f64,
         width_in: Option<f64>,
     ) -> Self {
+        let dpi: f64 = match preset {
+            PublicationPreset::Nature | PublicationPreset::Chi => 450.,
+            PublicationPreset::Science | PublicationPreset::Custom => 300.,
+        };
         Self {
             preset,
             columns,
             width_mm_bits: width_mm.to_bits(),
             width_in_bits: width_in.map(f64::to_bits),
-            sampling: Sampling::DpiBits(300.0_f64.to_bits()),
+            sampling: Sampling::DpiBits(dpi.to_bits()),
             transparent: false,
             matte: None,
         }

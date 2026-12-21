@@ -1630,7 +1630,8 @@ for finding in report.findings:
     print(finding.severity, finding.check, finding.message)
 ```
 
-All presets start with `dpi=300.0`, `raster_width_px=None`,
+Nature main figures and CHI start with `dpi=450.0`, Science and custom
+widths with `dpi=300.0`. All start with `raster_width_px=None`,
 `transparent=False`, `matte=None`. Use `spec.copy_with(...)` to change
 these read-only properties. Either a positive finite `dpi` or an integer
 `raster_width_px` from 1 through 4294967295 replaces the sampling choice.
@@ -1643,7 +1644,8 @@ accepts `style.OpaqueColor` or a fully opaque `Color` and reads back as an
 
 DPI applies to the final physical width. The report rounds both axes to the
 nearest pixel, with ties up; a fixed pixel width rounds the proportional
-height up. For a final 89 × 57 mm figure, 300 DPI gives 1051 × 673 pixels and
+height up. For a final 89 × 57 mm figure, Nature defaults to 1577 × 1010 pixels.
+`spec.copy_with(dpi=300)` or `PublicationSpec.custom(89)` gives 1051 × 673 and
 `raster_width_px=1051` gives 1051 × 674. Sampling is subject to the same
 limits as `pixels` and shares the report's `cancel` token.
 
@@ -1681,7 +1683,12 @@ or ratio), and `message`;
 Science apply preset heuristics (Nature: 170 mm height, 5–7 pt ordinary text,
 8 pt bold lowercase tags, 0.25–1 pt strokes; Science: 5 pt minimum text, 10 pt
 bold uppercase tags, 0.5 pt minimum stroke, 6 pt markers and 300 dpi rasters);
-CHI and custom impose no mandatory figure thresholds. Absent measurements
+Nature advises checking photographs below 300 PPI where applicable and
+the main-figure export checklist from 300 to under 450 PPI. CHI accepts
+300 PPI raster alternatives to vectors; ACM TAPS recommends more than 300.
+The library uses 450 DPI for CHI sampling and advises at or below 300 PPI.
+`min_raster_dpi` depends only on fixed images at final placement and remains
+available without sampling. Custom widths impose no publisher thresholds. Absent measurements
 and zero measured mark counts indicate missing evidence. Findings assist
 human review and do not certify publisher, typographic or font-licence compliance.
 

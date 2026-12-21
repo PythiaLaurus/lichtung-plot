@@ -46,7 +46,7 @@ def main(directory: Path) -> None:
         ("Double reduced to single", wide, single),
     ]:
         report = page.publication_report(spec)
-        print(f"{label}: {spec.preset} check sampled {report.sample_width_px} × {report.sample_height_px} pixels")
+        print(f"{label}: {spec.preset} check at {spec.dpi} DPI sampled {report.sample_width_px} × {report.sample_height_px} pixels")
         if report.min_text_pt is not None:
             print(f"{label}: smallest lettering is {report.min_text_pt:.2f} pt")
         for issue in report.findings:

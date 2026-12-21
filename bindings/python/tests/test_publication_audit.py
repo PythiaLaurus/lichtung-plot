@@ -47,15 +47,20 @@ def test_publication_spec_presets_and_validation() -> None:
     assert (custom.preset, custom.columns, custom.width_mm, custom.max_height_mm) == ("custom", None, 105.0, None)
 
     for spec in (n1, n2, c1, c2, custom, PublicationSpec.science(2)):
-        assert (spec.dpi, spec.raster_width_px, spec.transparent, spec.matte) == (300.0, None, False, None)
+        density = 450.0 if spec.preset in ("nature", "chi") else 300.0
+        assert (spec.dpi, spec.raster_width_px, spec.transparent, spec.matte) == (density, None, False, None)
         assert spec.copy_with() == spec.copy_with(raster_width_px=None) == spec
     fixed = n1.copy_with(raster_width_px=1051)
     assert (fixed.dpi, fixed.raster_width_px) == (None, 1051)
     assert fixed == fixed.copy_with(dpi=None) == n1.copy_with(dpi=None, raster_width_px=1051)
-    assert fixed.copy_with(dpi=300) == n1
+    assert fixed.copy_with(dpi=450) == n1
+    assert fixed.copy_with(dpi=300) == n1.copy_with(dpi=300) != n1
     disabled = n1.copy_with(dpi=None, raster_width_px=None)
     assert n1.copy_with(dpi=None) == disabled == fixed.copy_with(raster_width_px=None)
     assert disabled.dpi is disabled.raster_width_px is None
+    for spec in (n1, n1.copy_with(dpi=300), fixed, disabled):
+        backed = spec.copy_with(transparent=True, matte=lp.Color(0, 0, 0))
+        assert (backed.dpi, backed.raster_width_px) == (spec.dpi, spec.raster_width_px)
     assert len({n1, fixed, disabled, n1.copy_with(dpi=300.5)}) == 4
     backed = fixed.copy_with(transparent=True, matte=lp.Color(1, 2, 3))
     assert backed.transparent is True and backed.matte == OpaqueColor(1, 2, 3)
@@ -157,8 +162,29 @@ def test_reuse_a_published_scatter_at_half_size_and_recheck_the_raster(tmp_path)
     target = PublicationSpec.nature(1)
     dpi = blank.publication_report(target)
     fixed = blank.publication_report(target.copy_with(raster_width_px=1051))
-    assert (dpi.sample_width_px, dpi.sample_height_px) == (1051, 673)
+    assert (dpi.spec.dpi, dpi.sample_width_px, dpi.sample_height_px) == (450, 1577, 1010)
+    for spec in (target.copy_with(dpi=300), PublicationSpec.custom(89)):
+        report = blank.publication_report(spec)
+        assert (report.spec.dpi, report.sample_width_px, report.sample_height_px) == (300, 1051, 673)
     assert (fixed.sample_width_px, fixed.sample_height_px) == (1051, 674)
+    assert dpi.min_raster_dpi is fixed.min_raster_dpi is None
+    # A bitmap as wide as the rounded grid can still fall short at final size.
+    for spec, pixels, severity, prefix in (
+        (PublicationSpec.nature(2), 3242, "advisory", "449.982"),
+        (PublicationSpec.science(1), 673, "warning", "299.898"),
+    ):
+        sheet = lp.Drawing().size(spec.width_mm, 5, unit="mm").render()
+        bitmap = ImageAsset.from_png_bytes(lp.Drawing().size(pixels, 100).encode("png", scale=1))
+        placed = sheet.compose([
+            Placement(bitmap, box=Rect(0, 0, sheet.width, sheet.height), fit="fill")
+        ]).output
+        report = placed.publication_report(spec)
+        assert report.sample_width_px == pixels
+        assert report.min_raster_dpi == pytest.approx(pixels * 25.4 / spec.width_mm, abs=1e-9)
+        finding, = (f for f in report.findings if f.check == "raster_resolution")
+        assert finding.measured == report.min_raster_dpi and finding.severity == severity
+        assert prefix in finding.message
+        assert placed.publication_report(spec.copy_with(dpi=600)).min_raster_dpi == report.min_raster_dpi
     solid = blank.publication_report(transparent.copy_with(matte=OpaqueColor(7, 8, 9)))
     assert solid.non_opaque_pixel_count == 0 and solid.max_pixel_contrast == 1.0
     assert any(f.check == "mark_contrast" and f.unit == "ratio" and f.measured == 1.0
@@ -179,6 +205,8 @@ def test_reuse_a_published_scatter_at_half_size_and_recheck_the_raster(tmp_path)
     assert chi_rep.min_text_pt is not None
     assert chi_rep.min_raster_dpi is not None
     assert not chi_rep.has_warnings
+    assert any(f.check == "raster_resolution" and f.severity == "advisory" and "TAPS" in f.message
+               for f in chi_rep.findings)
 
     # Nested half-size transform scales markers down and raises raster effective DPI.
     parent = lp.Drawing().size(science.width_mm, 80.0, unit="mm").render()

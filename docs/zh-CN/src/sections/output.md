@@ -323,8 +323,8 @@ SVG 导出在文件名末尾补上 `.svg`，PNG 补上 `.png`，除非最终文�
 单栏 3.42 in（86.868 mm）和双栏 7 in（177.8 mm）。其他出版社的栏宽可用
 `PublicationSpec.custom(105.0)` 按毫米指定。按最终尺寸排版时，把
 `spec.width_mm` 传给 `size(..., unit="mm")`。Nature 和 Science 会按各自惯例
-检查文字、面板标签、线宽、点径或栅格分辨率；CHI 和自定义宽度只报告测量值、
-字体提示和检查局限，不施加特定刊物的尺寸阈值。这些预设与规则只辅助复核，不能
+检查文字、面板标签、线宽、点径或栅格分辨率；CHI 和自定义宽度不设强制字号阈值。
+这些预设与规则只辅助复核，不能
 代替刊物当前的作者须知。
 
 `Output.publication_report(spec)` 按目标宽度检查一个冻结的 `Output`，不会
@@ -337,13 +337,23 @@ SVG 导出在文件名末尾补上 `.svg`，PNG 补上 `.png`，除非最终文�
 检查时，`scale=0.486`，文字只剩 3.10 pt，低于 Nature 对普通文字 5–7 pt 的
 范围。需要单栏图时，请按 89 mm 重新排版。
 
-默认按**成品宽度**和 300 DPI 对冻结页面采样一次。Rust 中可用
-`spec.dpi(600.0)?` 改变印刷密度，或用 `spec.raster_width_px(750)?`
+默认按**成品宽度**对冻结页面采样一次。Nature 主图和 CHI 默认 450 DPI，
+Science 和自定义宽度默认 300 DPI。CHI 优先使用矢量图，位图至少 300 PPI。
+ACM TAPS 建议高于 300 PPI，因此本库为 CHI 选择 450 DPI 采样。
+Rust 中可用 `spec.dpi(300.0)?` 改变印刷密度，或用 `spec.raster_width_px(750)?`
 指定设备像素宽度。`spec.without_sampling()` 跳过栅格化及相应设备限制。
 用 `report.sample_width_px()` 和 `report.sample_height_px()` 读取实际像素尺寸。
-例如，成品为 89 × 57 mm 时，300 DPI 得到 1051 × 673 像素；若固定宽度为
+例如，成品为 89 × 57 mm 时，Nature 单栏默认得到 1577 × 1010 像素；
+显式指定 300 DPI 或用自定义宽度的默认设置时得到 1051 × 673 像素；若固定宽度为
 1051 像素，高度按比例向上取整，得到 1051 × 674 像素。采样设置不改变
-内嵌位图的有效分辨率。
+主题、导出设置或内嵌位图的有效分辨率。
+
+`min_raster_dpi` 按最终放置尺寸计算固定位图中最低的每英寸像素数（PPI），
+关闭采样时也会检查。Nature 主图低于 300 PPI 时，若为照片请核对照片最低要求；
+达到 300 但不足 450 PPI 时，请核对主图导出清单。Extended Data 另有规定。
+Science 低于 300 PPI 时给出警告；CHI 在 300 PPI 及以下给出建议。例如，
+183 mm 宽的图按 450 DPI 采样为 3242 像素宽，但同宽放置的 3242 像素位图
+只有约 449.9825 PPI。
 
 用 `spec.transparent(true)` 移除原生纸色，用 `spec.matte(Some(color))`
 在采样图像下铺不透明底色。若仍有像素需要背景，报告会统计其数量，
@@ -351,7 +361,7 @@ SVG 导出在文件名末尾补上 `.svg`，PNG 补上 `.png`，除非最终文�
 若低于 3:1，请复核细节与背景的对比度。高比值也可能来自彼此无关的像素，
 仍需结合周围内容检查文字和各个标记。
 
-Python 中可用 `spec.copy_with(dpi=600)`，也可用
+Python 中可用 `spec.copy_with(dpi=300)`，也可用
 `spec.copy_with(raster_width_px=750, transparent=True, matte=color)` 设置
 像素宽度和不透明底色。将返回的新规格传给 `page.publication_report`，
 读取 `report.sample_width_px`、`report.sample_height_px`、

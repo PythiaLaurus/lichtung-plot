@@ -57,6 +57,7 @@ pub(super) fn evaluate(spec: PublicationSpec, obs: &Observations) -> Vec<Publica
         PublicationPreset::Science => evaluate_science(obs, &mut findings),
         PublicationPreset::Chi | PublicationPreset::Custom => {}
     }
+    evaluate_raster(spec.preset(), obs, &mut findings);
     evaluate_common(spec.preset(), obs, &mut findings);
     findings
 }
@@ -244,21 +245,35 @@ fn evaluate_science(obs: &Observations, findings: &mut Vec<PublicationFinding>) 
             );
         }
     }
+}
 
-    if let Some(min_dpi) = obs.min_raster_dpi {
-        if min_dpi < 300.0 - BOUND_EPS {
-            push(
-                findings,
-                PublicationSeverity::Warning,
-                PublicationCheck::RasterResolution,
-                Some(min_dpi),
-                Some("dpi"),
-                format!(
-                    "lowest effective embedded raster resolution is {min_dpi:.1} dpi, below Science 300 dpi guidance"
-                ),
-            );
-        }
-    }
+fn evaluate_raster(
+    preset: PublicationPreset,
+    obs: &Observations,
+    findings: &mut Vec<PublicationFinding>,
+) {
+    let Some(ppi) = obs.min_raster_dpi else {
+        return;
+    };
+    let (severity, guidance) = match preset {
+        PublicationPreset::Nature if ppi < 300.0 => (PublicationSeverity::Advisory,
+            "If this is a photograph, check Nature's 300 PPI minimum. Use a higher-resolution source or reduce its placed size."),
+        PublicationPreset::Nature if ppi < 450.0 => (PublicationSeverity::Advisory,
+            "Check the source against Nature's 450 DPI main-figure image export checklist. Use editable vectors where possible."),
+        PublicationPreset::Science if ppi < 300.0 => (PublicationSeverity::Warning,
+            "Science calls for 300 PPI at final size. Use a higher-resolution source or reduce its placed size."),
+        PublicationPreset::Chi if ppi <= 300.0 => (PublicationSeverity::Advisory,
+            "ACM TAPS recommends more than 300 PPI. CHI prefers vectors and specifies at least 300 PPI for raster alternatives."),
+        _ => return,
+    };
+    push(
+        findings,
+        severity,
+        PublicationCheck::RasterResolution,
+        Some(ppi),
+        Some("dpi"),
+        format!("Lowest effective embedded raster resolution: {ppi} PPI. {guidance}"),
+    );
 }
 
 fn evaluate_panel_tags(

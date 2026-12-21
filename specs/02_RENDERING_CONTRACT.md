@@ -1792,8 +1792,10 @@ determinable, reliable native scatter marker point bounds, native font
 embedding and subsetting counts, and structured `PublicationFinding` records
 classified as `Warning`, `Advisory`, or `Limitation`.
 
-Reports default to one full-page sample at 300 DPI at the final physical
-width, keeping native paper and applying no matte. `dpi(f64)` accepts a
+Reports default to one full-page sample at the final physical width, keeping
+native paper and applying no matte. `PublicationSpec` alone selects the initial
+DPI: 450 for Nature main figures and CHI, 300 for Science and custom widths.
+These defaults do not affect `Theme`, ordinary exports or mixed `raster_dpi`. `dpi(f64)` accepts a
 positive finite density and `raster_width_px(u32)` accepts a positive device
 width; either replaces the previous request. `without_sampling()` skips
 raster conversion and its device limits. `transparent(bool)` removes native
@@ -1813,8 +1815,9 @@ or `None`. Report measurements have the same names as their Rust accessors.
 DPI sampling uses the exact represented target length (inches for CHI,
 millimeters otherwise), DPI and source aspect ratio before rounding each
 axis to nearest pixel, ties upward. Fixed width rounds the proportional
-height up. Thus a 178 by 114 mm page at 89 mm yields 1051 by 673 at 300 DPI,
-or 1051 by 674 for an explicit width of 1051 pixels. Neither mode changes
+height up. Thus a 178 by 114 mm page at 89 mm yields 1577 by 1010
+at the Nature default, 1051 by 673 at explicit 300 DPI or the custom default,
+and 1051 by 674 for an explicit width of 1051 pixels. Neither mode changes
 embedded raster DPI measurements. The raster device converts the frozen
 scene once within the report's operation. Cancellation, parser limits,
 invalid device dimensions and other conversion failures propagate normally.
@@ -1850,6 +1853,27 @@ minimum stroke, 6 pt symbol guidance, 300 dpi embedded raster guidance). CHI
 and `custom` apply no mandatory figure font thresholds. Preflight findings
 assist manual review and never certify publisher, typographic, or font-licence
 compliance.
+
+A whole-page sampling grid never contributes to `min_raster_dpi`. Apply the
+following rules to unrounded effective pixels per inch of fixed assets at
+final placement, even without sampling. For example, 3242 pixels across
+183 mm give about 449.9825 PPI and 673 across 57 mm give about 299.8982 PPI.
+Keep the measurement in `measured` (unit `dpi`) and avoid rounding it up
+to the threshold in the message.
+
+- Nature main figures: below 300 PPI advise checking the photographic minimum
+  if applicable. From 300 up to 450 PPI (exclusive), advise checking the
+  [image export checklist](https://research-figure-guide.nature.com/figures/preparing-figures-our-specifications/).
+  The [photograph guidance](https://www.nature.com/nature/for-authors/final-submission)
+  gives 300–600 DPI. Prefer editable vectors; [Extended Data](https://research-figure-guide.nature.com/figures/building-and-exporting-figure-panels/)
+  has separate rules outside this preset.
+- [Science](https://www.science.org/content/page/instructions-preparing-revised-manuscript):
+  warn below 300 PPI at final size.
+- [CHI](https://chi2027.acm.org/publication-ready-author-instructions/) prefers
+  vectors and accepts a raster alternative at 300 PPI or above. Advise at or
+  below 300 PPI because [ACM TAPS](https://authors.acm.org/proceedings/production-information/taps-image-specifications)
+  recommends more than 300. The library chooses 450 DPI for sampling; CHI
+  imposes no such threshold. Custom widths have no preset raster threshold.
 
 ### Photoshop pixel layers
 
