@@ -486,7 +486,12 @@ fn binding_values_for_panel(panel: &PlotRegistrationBuild<'_>) -> Vec<String> {
             values.extend(marks.hue_levels().map(str::to_owned));
         }
         Some(PreparedFamily::Interaction(marks)) => {
-            values.extend(marks.color_keys().map(str::to_owned));
+            let mut seen = HashSet::new();
+            for key in marks.color_keys() {
+                if seen.insert(key) {
+                    values.push(key.to_owned());
+                }
+            }
         }
         _ => {}
     }
