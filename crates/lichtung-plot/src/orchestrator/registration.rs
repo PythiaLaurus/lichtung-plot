@@ -294,7 +294,13 @@ impl EffectiveScaleOverrides {
                     .as_ref()
                     .or_else(|| source.continuous_color_scale_spec())
                     .unwrap_or(&default);
-                if selection.has_gradient() || theme.color_scales().sequential_is_explicit() {
+                let theme_is_explicit = match selection.kind() {
+                    crate::scales::ContinuousScaleKind::Diverging => {
+                        theme.color_scales().diverging_is_explicit()
+                    }
+                    _ => theme.color_scales().sequential_is_explicit(),
+                };
+                if selection.has_gradient() || theme_is_explicit {
                     continue;
                 }
                 let Some(point_use) = crate::scales::color_plan::authored_point_use(

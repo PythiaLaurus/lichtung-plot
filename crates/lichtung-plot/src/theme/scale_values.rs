@@ -274,14 +274,6 @@ pub(crate) enum ContinuousColorRole {
     Area,
 }
 
-/// Small point marks need a built-in ramp that stays visible on white paper.
-const MARK_SEQUENTIAL_TRUNCATION: f64 = 0.65;
-pub(crate) const MARK_DIVERGING_STOPS: [ColorStop; 3] = [
-    ColorStop::builtin(0.0, OpaqueColor::rgb(12, 60, 120)),
-    ColorStop::builtin(0.5, OpaqueColor::rgb(112, 112, 112)),
-    ColorStop::builtin(1.0, OpaqueColor::rgb(166, 30, 30)),
-];
-
 // Native OKLab / ReduceChroma, θ = τi/16, L = .60 + .05 cos(θ - 2.3),
 // a = .115 cos(θ), b = .115 sin(θ). Repeat the first RGB8 stop at 1.
 pub(super) const CYCLIC_DEFAULT_STOPS: [ColorStop; 17] = [
@@ -1210,7 +1202,7 @@ impl ColorScales {
         if self.sequential_is_explicit() || role == ContinuousColorRole::Area {
             return Ok(self.sequential.clone());
         }
-        self.sequential.truncated(MARK_SEQUENTIAL_TRUNCATION, 1.0)
+        super::ordered_color::default_point_sequential()
     }
 
     pub(crate) fn resolved_diverging(
@@ -1220,7 +1212,7 @@ impl ColorScales {
         if self.diverging_is_explicit() || role == ContinuousColorRole::Area {
             return Ok(self.diverging.clone());
         }
-        DivergingGradient::new(MARK_DIVERGING_STOPS)
+        super::ordered_color::default_point_diverging()
     }
 }
 
@@ -1650,6 +1642,16 @@ impl ContinuousColorScale {
             &mut self.selection
         else {
             unreachable!("ordered selection only admits sequential and binned mappings")
+        };
+        *slot = Some(gradient);
+        self
+    }
+
+    /// Replace only the gradient of a validated diverging mapping, preserving
+    /// its center, domain, and normalization without re-entering callbacks.
+    pub(crate) fn with_diverging_gradient(mut self, gradient: DivergingGradient) -> Self {
+        let ContinuousSelection::Diverging { gradient: slot, .. } = &mut self.selection else {
+            unreachable!("diverging selection requires a diverging mapping")
         };
         *slot = Some(gradient);
         self

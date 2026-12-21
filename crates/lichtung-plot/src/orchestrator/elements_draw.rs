@@ -9947,8 +9947,11 @@ impl PreparedRowColors {
                     let sel = match selection {
                         Some((scale, true)) => scale.clone(),
                         Some((scale, false)) => scale.resolved_in(theme.color_scales())?,
-                        None => crate::theme::ContinuousColorScale::sequential(None, None)?
-                            .resolved_in(theme.color_scales())?,
+                        None => match layer.and_then(|l| l.continuous_color_scale.as_ref()) {
+                            Some(scale) => scale.resolved_in(theme.color_scales())?,
+                            None => crate::theme::ContinuousColorScale::sequential(None, None)?
+                                .resolved_in(theme.color_scales())?,
+                        },
                     };
                     let active_finite: Vec<f64> = (0..values.len())
                         .filter(|&i| row_mask.is_none_or(|m| m.get(i).copied().unwrap_or(false)))

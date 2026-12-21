@@ -702,24 +702,25 @@ Omitted continuous gradients resolve by consumer role against the owning
 ColorScales. `Point` roles (numeric Scatter `point_color`, Beeswarm, numeric
 point layers/channels, and their attached guides) substitute contrast-safe
 built-ins only while the sequential or diverging role flag is false: sequential
-truncates the built-in ramp to `[0.65, 1]` in its declared space
-(`0:#58749F -> 1:#08306B`), and diverging is
-`0:(12,60,120), 0.5:(112,112,112), 1:(166,30,30)` with an opaque achromatic
-neutral at exactly 0.5. The built-in point sequential and diverging ramps keep
-at least 4.7:1 contrast against white. Distinguishability is only a finite-sample
-statement: the two sequential endpoints and the three diverging stop colors are
-pairwise distinct under simulated protan/deutan/tritan at severity 1 and
-grayscale observation; arbitrary close continuous-gradient values are not
-guaranteed distinguishable after quantized output. `Area` roles (Heatmap cells,
-PixelData scalar/component grids, and standalone colorbars) retain the ColorScales
-values and therefore the original `#F7FBFF -> #08306B` and
-`#3182BD -> #F7F7F7 -> #DE2D26` ranges. Scale-supplied explicit gradients and
-explicit ColorScales role settings bypass built-in role substitution verbatim for
-both roles, including values identical to a built-in default; normalization,
-domain, unit, extremes and alpha range remain unchanged. Continuous color applies
-to the numeric point/fill channels above; Line strokes expose numeric
-`line_width` (WidthScale) and `line_alpha` channels, not a continuous color
-gradient.
+uses the OKLCH-derived light-paper point ramp
+`0:(29,157,175), 0.5:(0,104,164), 1:(42,50,104)` (`#1D9DAF -> #0068A4 -> #2A3268`),
+and diverging uses `0:(11,41,120), 0.5:(96,96,96), 1:(210,105,31)`
+(`#0B2978 -> #606060 -> #D2691F`) with an exact opaque achromatic neutral at
+`0.5` and opposite-sign wing lightness offsets from neutral, rather than
+truncating the built-in area sequential ramp at `0.65`. Both built-in point
+ramps are interpolated in OKLab and keep at least 3:1 contrast against white
+across normalized samples, with distinct branches under normal, simulated
+protan/deutan/tritan (`0.5` and `1.0`) and grayscale observation; arbitrary
+close continuous-gradient values are not guaranteed distinguishable after
+quantized output. `Area` roles (Heatmap cells, PixelData scalar/component
+grids, and standalone colorbars) retain the ColorScales values and therefore
+the original `#F7FBFF -> #08306B` and `#3182BD -> #F7F7F7 -> #DE2D26` ranges.
+Scale-supplied explicit gradients and explicit ColorScales role settings bypass
+built-in role substitution and mounted selection verbatim for both roles,
+including values identical to a built-in default; normalization, domain, unit,
+extremes and alpha range remain unchanged. Continuous color applies to the
+numeric point/fill channels above; Line strokes expose numeric `line_width`
+(WidthScale) and `line_alpha` channels, not a continuous color gradient.
 
 ContinuousColorScale sequential/diverging factories own kind, optional matching
 gradient, optional ColorDomain and finite diverging center. ColorDomain is finite
@@ -755,15 +756,19 @@ Marks, guides and Heatmap contrast consume the same final-domain mapping and
 the same role-resolved gradient selection: point marks agree with their
 attached guides, and Heatmap cells agree with their attached guides. Shared
 compatibility compares resolved mappings. Same-role built-in defaults remain
-compatible. For inherited sequential and binned color, evaluate one mapping
-against the known point backgrounds and opacity across the shared group.
-Compare the weaker of linear and encoded-sRGB contrast, capping the benefit at
-3:1, then compare ordered color separation across normalized samples or actual
-bins. Area-only mappings keep the inherited area gradient. Unknown conditions
-provide no contrast evidence. Install the same selected mapping for marks and
-the shared guide, including Heatmap cells. Differing explicit scale or theme
-gradients remain incompatible. Shared compatibility/domain installation is
-preparation before labels/contrast/fonts, not feedback or a merge of already
+compatible. For inherited sequential, binned and diverging color, evaluate one
+mapping on normalized `t in [0, 1]` (never invoking user normalization
+callbacks) against the known point backgrounds and opacity across the local
+mount or shared `Full` group. Compare the weaker of linear and encoded-sRGB
+contrast, capping the benefit at 3:1, then rank ordered step separation for
+sequential/binned scales or cross-wing/wing-to-center separation across normal,
+6 CVD (`0.5`/`1.0`) and grayscale observers plus within-wing step separation,
+lightness span and per-half monotonicity around the exact `0.5` neutral center
+for diverging scales. Area-only mappings keep the inherited area gradient.
+Unknown conditions provide no contrast evidence. Install the same selected
+mapping for marks and the shared guide, including Heatmap cells. Differing
+explicit scale or theme gradients remain incompatible. Shared
+compatibility/domain installation is preparation before labels/contrast/fonts, not feedback or a merge of already
 projected local stops. The gradient's source stops are opaque. Apply the
 scale's own `alpha_range` at the original normalized fraction to obtain each
 RGBA paint. Guides never borrow point/cell alpha. Exact source identity and

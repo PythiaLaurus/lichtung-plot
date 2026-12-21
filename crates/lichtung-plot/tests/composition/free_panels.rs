@@ -1209,7 +1209,7 @@ fn scientific_placement_primary_rows_keep_their_family_on_both_paths() -> lichtu
         .collect();
     assert_eq!(
         fills,
-        ["#58749F", "#446392", "#08306B", "#58749F", "#446392", "#08306B"]
+        ["#1D9DAF", "#0B83AA", "#2A3268", "#1D9DAF", "#0B83AA", "#2A3268"]
     );
     let page = page.edit_elements(
         [left.row_id(904), right.row_id(904)],
