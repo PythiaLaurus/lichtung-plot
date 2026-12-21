@@ -6,6 +6,10 @@
 use super::{numbers, Document, Gradient, Name, Ref, SpreadMode};
 use crate::{data::source::reserve_source, Color, Error, Result};
 
+// Native cancellation is checked per stop; host interrupt hooks are polled
+// once per block to keep high-frequency callback boundaries cheap.
+const CHECKPOINT_STRIDE: usize = 256;
+
 struct Piece {
     end: f64,
     function: Ref,
@@ -27,13 +31,17 @@ impl Gradient<'_> {
         reserve_source(&mut intervals, capacity)?;
         let mut previous = (base[0], self.stops[0].color());
         let final_stop = (base[1], self.stops[self.stops.len() - 1].color());
-        for (offset, color) in self
+        for (index, (offset, color)) in self
             .stops
             .iter()
             .map(|s| (s.offset(), s.color()))
             .chain([final_stop])
+            .enumerate()
         {
-            crate::operation::checkpoint()?;
+            if index.is_multiple_of(CHECKPOINT_STRIDE) {
+                crate::operation::checkpoint()?;
+            }
+            crate::operation::check()?;
             if offset < previous.0 {
                 return Err(Error::Render("unordered PDF gradient stops".into()));
             }
@@ -59,8 +67,12 @@ impl Gradient<'_> {
         // input on odd reflected periods, including negative ones.
         let mut repeats = Vec::new();
         let mut index = domain[0];
+        let mut period = 0usize;
         while index < domain[1] {
-            crate::operation::checkpoint()?;
+            if period.is_multiple_of(CHECKPOINT_STRIDE) {
+                crate::operation::checkpoint()?;
+            }
+            crate::operation::check()?;
             if repeats.len() == repeats.capacity() {
                 let additional = repeats.len().max(1);
                 reserve_source(&mut repeats, additional)?;
@@ -73,6 +85,7 @@ impl Gradient<'_> {
                 domain: [0., 1.],
                 reverse,
             });
+            period += 1;
         }
         stitch(doc, domain, &repeats)
     }
@@ -104,8 +117,11 @@ fn stitch(doc: &mut Document, domain: [f64; 2], pieces: &[Piece]) -> Result<Ref>
         let mut groups = Vec::new();
         reserve_source(&mut groups, chunks)?;
         let mut start = domain[0];
-        for chunk in pieces.chunks(super::MAX_STITCHED_FUNCTIONS) {
-            crate::operation::checkpoint()?;
+        for (index, chunk) in pieces.chunks(super::MAX_STITCHED_FUNCTIONS).enumerate() {
+            if index.is_multiple_of(CHECKPOINT_STRIDE) {
+                crate::operation::checkpoint()?;
+            }
+            crate::operation::check()?;
             let end = chunk[chunk.len() - 1].end;
             let function = stitch(doc, [start, end], chunk)?;
             groups.push(Piece {
@@ -129,15 +145,21 @@ fn stitch(doc: &mut Document, domain: [f64; 2], pieces: &[Piece]) -> Result<Ref>
     f.functions(pieces.iter().map(|piece| piece.function));
     {
         let mut bounds = f.insert(Name(b"Bounds")).array();
-        for piece in &pieces[..pieces.len() - 1] {
-            crate::operation::checkpoint()?;
+        for (index, piece) in pieces[..pieces.len() - 1].iter().enumerate() {
+            if index.is_multiple_of(CHECKPOINT_STRIDE) {
+                crate::operation::checkpoint()?;
+            }
+            crate::operation::check()?;
             bounds.items(numbers([piece.end])?);
         }
     }
     {
         let mut encode = f.insert(Name(b"Encode")).array();
-        for piece in pieces {
-            crate::operation::checkpoint()?;
+        for (index, piece) in pieces.iter().enumerate() {
+            if index.is_multiple_of(CHECKPOINT_STRIDE) {
+                crate::operation::checkpoint()?;
+            }
+            crate::operation::check()?;
             let pair = if piece.reverse {
                 [piece.domain[1], piece.domain[0]]
             } else {
