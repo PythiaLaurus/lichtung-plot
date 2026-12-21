@@ -274,6 +274,102 @@ impl PlotDescription {
         }
     }
 
+    fn restore_local_scale_input(&mut self, original: &Self, key: &ScaleRef) -> Result<()> {
+        match key.slot() {
+            LayerSlot::Primary => {
+                let payload = self.payload_mut();
+                match key.channel() {
+                    super::Channel::PointSize => {
+                        if let Some(declaration) = original.payload.point_size.clone() {
+                            payload.point_size = Some(declaration);
+                        }
+                    }
+                    super::Channel::LineWidth => {
+                        if let Some(declaration) = original.payload.line_width.clone() {
+                            payload.line_width = Some(declaration);
+                        }
+                    }
+                    super::Channel::PointColor | super::Channel::FillColor => {
+                        payload
+                            .point_color
+                            .clone_from(&original.payload.point_color);
+                        payload
+                            .continuous_color_scale
+                            .clone_from(&original.payload.continuous_color_scale);
+                        match (original.input_ref(), Arc::make_mut(&mut payload.input)) {
+                            (
+                                super::PlotInput::Heatmap { fill: source, .. },
+                                super::PlotInput::Heatmap { fill, .. },
+                            ) => fill.clone_from(source),
+                            (
+                                super::PlotInput::Beeswarm { color: source, .. },
+                                super::PlotInput::Beeswarm { color, .. },
+                            ) => color.clone_from(source),
+                            _ => {}
+                        }
+                    }
+                    channel => {
+                        if let Some((_, target)) = super::ALPHAS
+                            .iter()
+                            .find(|(candidate, _)| *candidate == channel)
+                        {
+                            payload
+                                .alpha
+                                .set(*target, original.payload.alpha.get(*target).clone());
+                        }
+                    }
+                }
+            }
+            LayerSlot::Added(id) => {
+                let Some(original_entry) = original
+                    .payload
+                    .added_layers
+                    .iter()
+                    .find(|entry| entry.slot == id)
+                else {
+                    return Ok(());
+                };
+                let Some(entry) = self
+                    .payload_mut()
+                    .added_layers
+                    .iter_mut()
+                    .find(|entry| entry.slot == id)
+                else {
+                    return Ok(());
+                };
+                match (&mut entry.content, &original_entry.content) {
+                    (AddedLayerContent::Authored(layer), AddedLayerContent::Authored(original)) => {
+                        match key.channel() {
+                            super::Channel::PointColor => {
+                                layer.point_color.clone_from(&original.point_color);
+                                layer
+                                    .continuous_color_scale
+                                    .clone_from(&original.continuous_color_scale);
+                            }
+                            super::Channel::PointSize => {
+                                layer.point_size.clone_from(&original.point_size);
+                            }
+                            super::Channel::LineWidth => {
+                                layer.line_width.clone_from(&original.line_width);
+                            }
+                            _ => {}
+                        }
+                    }
+                    (
+                        AddedLayerContent::Scientific(layer),
+                        AddedLayerContent::Scientific(original),
+                    ) => {
+                        layer
+                            .source
+                            .restore_local_scale_input(&original.source, &super::primary(key))?;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn prepare_facet_scales(
         &self,
         copy: &mut Option<Box<Self>>,
@@ -321,9 +417,13 @@ impl PlotDescription {
                 (!computed_primary.is_empty()).then_some(computed_primary.as_slice())
             }
         };
+        let mut views = Vec::new();
         for panel in panels {
             crate::operation::check()?;
-            let mut local = self.clone();
+            // Start from the root-prepared copy so untouched root scale
+            // columns and metadata are shared by value identity, not copied
+            // once per local color view.
+            let mut local = copy.as_deref().unwrap_or(self).clone();
             let payload = local.payload_mut();
             payload
                 .scale_targets
@@ -346,6 +446,10 @@ impl PlotDescription {
                     .effective_unit_for_with(key, values, preselected)?
                     .ok_or_else(|| Error::Data("facet scale requires a source unit".into()))?;
                 let root = key.relocated(PanelPath::root(), key.slot());
+                // A root target on the same channel is overridden by this
+                // local target; restore its original source state before the
+                // single conversion to the local physical unit.
+                local.restore_local_scale_input(self, &root)?;
                 if let Some(slots) = &slots {
                     local.restrict_scale(&root, slots)?;
                 }
@@ -356,10 +460,14 @@ impl PlotDescription {
                 )?;
             }
             let view = local.prepare_scales()?;
-            copy.get_or_insert_with(|| Box::new(self.clone()))
-                .payload_mut()
-                .facet_scale_views
-                .push((panel.clone(), view.map_or(local, |v| *v)));
+            crate::data::source::reserve_source(&mut views, 1)?;
+            views.push((panel, view.map_or(local, |v| *v)));
+        }
+        if !views.is_empty() {
+            let root = copy.get_or_insert_with(|| Box::new(self.clone()));
+            let views_slot = &mut root.payload_mut().facet_scale_views;
+            crate::data::source::reserve_source(views_slot, views.len())?;
+            views_slot.extend(views);
         }
         Ok(())
     }

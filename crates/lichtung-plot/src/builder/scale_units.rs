@@ -640,28 +640,17 @@ impl PlotDescription {
 
     /// Detach only when a representation or physical setting needs conversion.
     pub(crate) fn measured_scale_copy(&self) -> Result<Option<Box<Self>>> {
-        self.measured_scales_with(None)
+        self.measured_scales(None)
     }
 
     pub(crate) fn measured_scale_copy_with_primary(
         &self,
         primary_rows: Option<&FacetRowSlots>,
     ) -> Result<Option<Box<Self>>> {
-        self.measured_scales_with_primary(None, primary_rows)
+        self.measured_scales(primary_rows)
     }
 
-    pub(crate) fn measured_scales_with(
-        &self,
-        axes: Option<[Option<&Unit>; 2]>,
-    ) -> Result<Option<Box<Self>>> {
-        self.measured_scales_with_primary(axes, None)
-    }
-
-    fn measured_scales_with_primary(
-        &self,
-        _axes: Option<[Option<&Unit>; 2]>,
-        primary_rows: Option<&FacetRowSlots>,
-    ) -> Result<Option<Box<Self>>> {
+    fn measured_scales(&self, primary_rows: Option<&FacetRowSlots>) -> Result<Option<Box<Self>>> {
         let targets = self.shared_scale_targets()?;
         let mut staged;
         let source = if targets.is_empty() {

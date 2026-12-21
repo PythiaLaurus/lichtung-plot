@@ -660,7 +660,7 @@ impl PlotDescription {
                 copy = Some(plot);
             }
             let source = copy.as_deref().unwrap_or(self);
-            if let Some(prepared) = source.measured_scales_with(Some(shared))? {
+            if let Some(prepared) = source.measured_scale_copy()? {
                 copy = Some(prepared);
             }
             self.finish_measured_owner(&mut copy)?;
