@@ -1692,6 +1692,59 @@ impl ContinuousColorScale {
         self.validate()?;
         Ok(self)
     }
+    /// Install generated component stops without re-validating the scalar
+    /// domain (which may evaluate an authored normalization).
+    pub(crate) fn with_component_stops(
+        mut self,
+        stops: impl IntoIterator<Item = ColorStop>,
+    ) -> Result<Self> {
+        let cyclic = self.kind() == ContinuousScaleKind::Cyclic;
+        match &mut self.selection {
+            ContinuousSelection::Diverging { gradient, .. } => {
+                *gradient = Some(DivergingGradient::with_options(
+                    stops,
+                    ColorSpace::Srgb,
+                    HueDirection::Shorter,
+                    GamutPolicy::ClipRgb,
+                )?);
+            }
+            ContinuousSelection::Sequential(gradient)
+            | ContinuousSelection::Binned(gradient)
+            | ContinuousSelection::Cyclic(gradient) => {
+                *gradient = Some(SequentialGradient::with_options(
+                    stops,
+                    ColorSpace::Srgb,
+                    HueDirection::Shorter,
+                    GamutPolicy::ClipRgb,
+                    cyclic,
+                )?);
+            }
+        }
+        Ok(self)
+    }
+
+    /// Materialize only the authored Theme fallback for mounted compatibility
+    /// checks. No color or normalization evaluation takes place here.
+    pub(crate) fn apply_component_theme_lock(&mut self, owner: &ColorScales) {
+        match &mut self.selection {
+            ContinuousSelection::Diverging { gradient, .. } => {
+                if gradient.is_none() && owner.diverging_is_explicit() {
+                    *gradient = Some(owner.get_diverging().clone());
+                }
+            }
+            ContinuousSelection::Sequential(gradient) | ContinuousSelection::Binned(gradient) => {
+                if gradient.is_none() && owner.sequential_is_explicit() {
+                    *gradient = Some(owner.get_sequential().clone());
+                }
+            }
+            ContinuousSelection::Cyclic(gradient) => {
+                if gradient.is_none() && owner.sequential_is_explicit() {
+                    *gradient = Some(owner.get_sequential().clone().with_cyclic(true));
+                }
+            }
+        }
+    }
+
     /// Replace the optional sequential gradient; reject a diverging selection.
     pub fn sequential_gradient(mut self, value: Option<SequentialGradient>) -> Result<Self> {
         match &mut self.selection {

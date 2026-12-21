@@ -758,11 +758,7 @@ impl PixelData {
                 }
                 let slices: Vec<&[Option<f64>]> = components.iter().map(Vec::as_slice).collect();
                 let domains = scale.train_domains(&slices)?;
-                let resolved = scale.prepare_for(
-                    &domains,
-                    Some(theme.color_scales()),
-                    crate::theme::ContinuousColorRole::Area,
-                )?;
+                let resolved = scale.prepare(&domains, Some(theme.color_scales()))?;
                 let (_, _, mut rgba) = allocate_rgba8_buffer(width, height)?;
                 let mut tuple = vec![None; components.len()];
                 for idx in 0..cell_count {

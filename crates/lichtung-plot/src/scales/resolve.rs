@@ -328,11 +328,11 @@ fn color_channel_to_descriptor(
                 }
             }
             let n = values.first().map_or(0, crate::NumericValues::len);
-            let get = |idx: usize, row| values[idx].get(row).flatten();
             let bounds = if let Some(selected) = rows {
-                scale.joint_bounds(selected.iter().copied().filter(|&row| row < n), get)?
+                scale
+                    .joint_numeric_bounds(values, selected.iter().copied().filter(|&row| row < n))?
             } else {
-                scale.joint_bounds(0..n, get)?
+                scale.joint_numeric_bounds(values, 0..n)?
             };
             if let Some(idx) = component {
                 let (domain, explicit) = scale.component_domain(idx, bounds[idx])?;
@@ -760,9 +760,12 @@ pub(crate) fn resolve_mounted_continuous(
     plot: &PlotDescription,
     theme: &crate::theme::ResolvedTheme,
 ) -> Result<()> {
-    let ScaleDescriptor::ContinuousColor { scale, .. } = &mut member.descriptor else {
+    if !matches!(
+        member.descriptor,
+        ScaleDescriptor::ContinuousColor { .. } | ScaleDescriptor::ComponentColorFull { .. }
+    ) {
         return Ok(());
-    };
+    }
     let local = plot
         .payload
         .panel_themes
@@ -771,25 +774,37 @@ pub(crate) fn resolve_mounted_continuous(
         .transpose()?;
     let theme = local.as_ref().unwrap_or(theme);
     let plot = plot.scale_view(&member.scoped_key.0);
-    let role = if member.key.1 == ScaleChannel::FillColor {
-        crate::theme::ContinuousColorRole::Area
-    } else {
-        crate::theme::ContinuousColorRole::Point
-    };
-    if let LayerSlot::Added(slot) = member.key.0 {
-        if let Some(crate::builder::AddedLayerContent::Scientific(layer)) = plot
+    let layer = match member.key.0 {
+        LayerSlot::Added(slot) => plot
             .added_layers_spec()
             .iter()
             .find(|entry| entry.slot == slot)
-            .map(|entry| &entry.content)
-        {
-            let appearance =
-                crate::orchestrator::scientific_overlay::resolve_overlay_appearance(layer, theme)?;
-            *scale = scale.resolved_for(appearance.color_scales(), role)?;
-            return Ok(());
+            .and_then(|entry| match &entry.content {
+                crate::builder::AddedLayerContent::Scientific(layer) => Some(layer),
+                crate::builder::AddedLayerContent::Authored(_) => None,
+            }),
+        LayerSlot::Primary => None,
+    };
+    let overlay = layer
+        .map(|layer| {
+            crate::orchestrator::scientific_overlay::resolve_overlay_appearance(layer, theme)
+        })
+        .transpose()?;
+    let color_scales = overlay.as_ref().unwrap_or(theme).color_scales();
+    match &mut member.descriptor {
+        ScaleDescriptor::ContinuousColor { scale, .. } => {
+            let role = if member.key.1 == ScaleChannel::FillColor {
+                crate::theme::ContinuousColorRole::Area
+            } else {
+                crate::theme::ContinuousColorRole::Point
+            };
+            *scale = scale.resolved_for(color_scales, role)?;
         }
+        ScaleDescriptor::ComponentColorFull { scale, .. } => {
+            scale.apply_theme_locks(color_scales);
+        }
+        _ => unreachable!("validated numeric color descriptor"),
     }
-    *scale = scale.resolved_for(theme.color_scales(), role)?;
     Ok(())
 }
 
