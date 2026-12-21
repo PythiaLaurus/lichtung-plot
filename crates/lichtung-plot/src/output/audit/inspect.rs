@@ -355,21 +355,45 @@ fn classify_stroke_clip(
     }
 }
 
-fn path_subpath_stats(path: &PublicationPath) -> (usize, bool) {
+// Frozen page traversal holds no preparation locks. Poll the host by block
+// and retain cheap token checks between host calls.
+fn poll_geometry(index: usize) -> Result<()> {
+    if index.is_multiple_of(256) {
+        crate::operation::checkpoint()
+    } else {
+        crate::operation::check()
+    }
+}
+
+fn path_subpath_stats(path: &PublicationPath) -> Result<(usize, bool)> {
     let mut moves = 0usize;
     let mut closed = false;
-    for verb in path.verbs() {
+    for (index, verb) in path.verbs().enumerate() {
+        if index > 0 {
+            poll_geometry(index)?;
+        }
         match verb {
             PathVerb::MoveTo(..) => moves += 1,
             PathVerb::Close => closed = true,
             _ => {}
         }
     }
-    (moves, closed)
+    Ok((moves, closed))
 }
 
-fn same_path(a: &PublicationPath, b: &PublicationPath) -> bool {
-    a.verbs().len() == b.verbs().len() && a.verbs().eq(b.verbs())
+fn same_path(a: &PublicationPath, b: &PublicationPath) -> Result<bool> {
+    if a.verbs().len() != b.verbs().len() {
+        return Ok(false);
+    }
+    for (index, (left, right)) in a.verbs().zip(b.verbs()).enumerate() {
+        if index > 0 {
+            poll_geometry(index)?;
+        }
+        if left != right {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn geometry_for(page: &PublicationPage, spec: PublicationSpec) -> (f64, f64, f64, f64) {
@@ -432,7 +456,7 @@ pub(super) fn inspect(output: &Output, spec: PublicationSpec) -> Result<Observat
     let mut last_visible_fill: Option<PublicationPath> = None;
 
     for (index, item) in page.items().enumerate() {
-        crate::operation::check()?;
+        poll_geometry(index)?;
         match item {
             PublicationItem::PushTransform(matrix) => {
                 scopes.push((transform, visible, masks.len()));
@@ -480,8 +504,10 @@ pub(super) fn inspect(output: &Output, spec: PublicationSpec) -> Result<Observat
                 let mut run_max_css = 0.0_f64;
                 let mut run_anisotropic = false;
 
-                for glyph in glyphs {
-                    crate::operation::check()?;
+                for (i, glyph) in glyphs.iter().enumerate() {
+                    if i > 0 {
+                        poll_geometry(i)?;
+                    }
                     if glyph.outline.verbs().len() == 0 {
                         continue;
                     }
@@ -603,7 +629,7 @@ pub(super) fn inspect(output: &Output, spec: PublicationSpec) -> Result<Observat
                         final_pt_per_css_px,
                     );
                 } else {
-                    let (moves, _) = path_subpath_stats(path);
+                    let (moves, _) = path_subpath_stats(path)?;
                     if rule == FillRule::EvenOdd || moves > 1 {
                         obs.flags.set(InspectionFlags::HOLLOW_FILL_PATH);
                     }
@@ -635,7 +661,7 @@ pub(super) fn inspect(output: &Output, spec: PublicationSpec) -> Result<Observat
             {
                 let paired_fill = last_visible_fill
                     .as_ref()
-                    .is_some_and(|prev| same_path(prev, path));
+                    .map_or(Ok(false), |prev| same_path(prev, path))?;
                 last_visible_fill = None;
 
                 let (s_max, _) = singular_values(transform);
@@ -666,7 +692,7 @@ pub(super) fn inspect(output: &Output, spec: PublicationSpec) -> Result<Observat
                         final_pt_per_css_px,
                     );
                 } else if !paired_fill {
-                    let (_, closed) = path_subpath_stats(path);
+                    let (_, closed) = path_subpath_stats(path)?;
                     let role = page
                         .item_node(index)
                         .and_then(|id| page.accessibility().node(id))

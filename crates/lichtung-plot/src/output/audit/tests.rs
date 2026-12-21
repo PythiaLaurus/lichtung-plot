@@ -4,7 +4,7 @@ use crate::coordinates::{DataClip, Transform2D};
 use crate::elements::Path2D;
 use crate::layout::{Rect, SizeUnit};
 use crate::scales::SizeScale;
-use crate::style::{FillRule, OpaqueColor};
+use crate::style::FillRule;
 use crate::text::{FontFamily, FontStack, GenericFontFamily, TextWeight};
 use crate::theme::TextTheme;
 use crate::{Color, Element, NumericValues, Plot, Result, Text};
@@ -373,11 +373,8 @@ fn principal_scales_follow_rotation_and_shear() {
 }
 
 #[test]
-fn samples_use_final_width_and_exact_source_aspect_before_device_rounding() -> Result<()> {
-    use crate::render::svg_backend::PNG_TARGET_PLAN_CALLS;
-    let page = Plot::drawing()
-        .size_with_unit(178., 114., SizeUnit::Millimeter)?
-        .render()?;
+fn final_dimensions_round_exact_source_aspect_at_requested_width() -> Result<()> {
+    let size = crate::layout::RootSize::with_unit(178., 114., SizeUnit::Millimeter)?;
     let spec = PublicationSpec::nature(1)?;
     for (request, width, height) in [
         (spec, 1051, 673),
@@ -387,117 +384,47 @@ fn samples_use_final_width_and_exact_source_aspect_before_device_rounding() -> R
         (spec.dpi(63.5)?, 223, 143),
         (spec.dpi(63.5_f64.next_down())?, 222, 142),
     ] {
-        let before = PNG_TARGET_PLAN_CALLS.get();
-        let report = page.publication_report(request)?;
-        assert_eq!(report.spec(), request);
-        assert_eq!(report.sample_width_px(), Some(width));
-        assert_eq!(report.sample_height_px(), Some(height));
-        assert_eq!(PNG_TARGET_PLAN_CALLS.get(), before + 1);
-        assert_close(report.scale(), 0.5, 0.);
+        assert_eq!(sample::dimensions(size, request)?, Some((width, height)));
     }
     // Seven inches give an exact tie; represented 3.42 inches times 25
     // is just below 85.5, even though binary64 multiplication rounds to 85.5.
     for (columns, dpi, width) in [(1, 25., 85), (2, 12.5, 88)] {
-        let report = page.publication_report(PublicationSpec::chi(columns)?.dpi(dpi)?)?;
-        assert_eq!(report.sample_width_px(), Some(width));
+        let request = PublicationSpec::chi(columns)?.dpi(dpi)?;
+        assert_eq!(sample::dimensions(size, request)?.unwrap().0, width);
     }
-    let before = PNG_TARGET_PLAN_CALLS.get();
-    let report = page.publication_report(spec.without_sampling())?;
-    assert_eq!(PNG_TARGET_PLAN_CALLS.get(), before);
-    assert_eq!(report.sample_width_px(), None);
-    assert_eq!(report.sample_height_px(), None);
-    assert_eq!(report.non_opaque_pixel_count(), None);
-    assert_eq!(report.max_pixel_contrast(), None);
-    assert_close(report.final_height_mm(), 57., 0.);
+    assert_eq!(sample::dimensions(size, spec.without_sampling())?, None);
     Ok(())
 }
 
 #[test]
-fn sample_contrast_depends_on_actual_paper_matte_and_pixel_coverage() -> Result<()> {
-    let page = Plot::drawing()
-        .size(100, 100)
-        .add(
-            Element::path(Path2D::rect(20., 20., 50., 50.)?)
-                .transform(Transform2D::figure_px())
-                .fill_paint(Color::rgb(0, 0, 0))
-                .no_stroke(),
-        )?
-        .render()?;
-    let spec = PublicationSpec::custom(89.)?.raster_width_px(100)?;
-    let transparent = spec.transparent(true);
-    let black = Some(OpaqueColor::rgb(0, 0, 0));
-    let white = Some(OpaqueColor::rgb(255, 255, 255));
-    let unknown = page.publication_report(transparent)?;
-    assert_eq!(unknown.non_opaque_pixel_count(), Some(7500));
-    assert_eq!(unknown.max_pixel_contrast(), None);
-    assert!(unknown
-        .findings()
-        .iter()
-        .any(|f| f.check() == PublicationCheck::MarkContrast
-            && f.severity() == PublicationSeverity::Limitation));
-    let invisible = page.publication_report(transparent.matte(black))?;
-    assert_eq!(invisible.non_opaque_pixel_count(), Some(0));
-    assert_eq!(invisible.max_pixel_contrast(), Some(1.));
-    assert!(invisible
-        .findings()
-        .iter()
-        .any(|f| f.check() == PublicationCheck::MarkContrast
-            && f.severity() == PublicationSeverity::Advisory
-            && f.measured() == Some(1.)
-            && f.unit() == Some("ratio")));
-    let visible = page.publication_report(transparent.matte(white))?;
-    assert_eq!(visible.max_pixel_contrast(), Some(21.));
-    assert!(!visible
-        .findings()
-        .iter()
-        .any(|f| f.check() == PublicationCheck::MarkContrast));
-    assert_eq!(
-        page.publication_report(spec.matte(black))?
-            .max_pixel_contrast(),
-        Some(21.)
+fn rgba_contrast_tracks_linear_luminance_and_residual_alpha_across_blocks() {
+    let mut stats = sample::PixelStats::default();
+    stats.observe(&[[0, 0, 0, 255]; 2]);
+    let black = stats.summary(2, 1);
+    assert_eq!(black.max_contrast, Some(1.));
+    let mut findings = Vec::new();
+    rules::evaluate_sample(black, &mut findings);
+    assert_eq!(findings[0].severity(), PublicationSeverity::Advisory);
+    assert_eq!(findings[0].measured(), Some(1.));
+    assert_eq!(findings[0].unit(), Some("ratio"));
+    stats.observe(&[[128, 128, 128, 255]]);
+    assert_close(
+        stats.summary(3, 1).max_contrast.unwrap(),
+        5.317_210_002_277_984,
+        1e-12,
     );
-    Ok(())
-}
-
-#[test]
-fn sample_device_limits_and_cancellation_leave_the_frozen_page_reusable() -> Result<()> {
-    use crate::errors::{BudgetResource, DiagnosticKind, OperationPhase};
-    use crate::operation::CancelToken;
-    use crate::Error;
-    let page = Plot::drawing().size(100, 100).render()?;
-    let spec = PublicationSpec::custom(89.)?;
-    for (width, expected) in [
-        (32769, BudgetResource::RasterDimension),
-        (10001, BudgetResource::Pixels),
-    ] {
-        assert!(matches!(
-            page.publication_report(spec.raster_width_px(width)?),
-            Err(Error::Render(d)) if matches!(d.kind(), DiagnosticKind::BudgetExceeded { resource, .. } if *resource == expected)
-        ));
-    }
-    for dpi in [0.01, f64::MAX] {
-        assert!(matches!(
-            page.publication_report(spec.dpi(dpi)?),
-            Err(Error::Render(_))
-        ));
-    }
-    let token = CancelToken::new();
-    let before = crate::scene::PNG_TARGET_VALIDATION_CALLS.get();
-    let options = OperationOptions::default()
-        .cancellation(token.clone())
-        .with_interrupt_check(move |phase| {
-            if phase == OperationPhase::Write
-                && crate::scene::PNG_TARGET_VALIDATION_CALLS.get() > before
-            {
-                token.cancel();
-            }
-            Ok(())
-        });
-    let small = spec.raster_width_px(50)?;
-    assert!(matches!(
-        page.publication_report_with_operation(small, &options),
-        Err(Error::Cancelled)
-    ));
-    assert_eq!(page.publication_report(small)?.sample_width_px(), Some(50));
-    Ok(())
+    stats.observe(&[[255, 255, 255, 255]]);
+    let clear = stats.summary(4, 1);
+    assert_eq!(clear.max_contrast, Some(21.));
+    assert_eq!(clear.non_opaque, 0);
+    findings.clear();
+    rules::evaluate_sample(clear, &mut findings);
+    assert!(findings.is_empty());
+    stats.observe(&[[0, 0, 0, 254], [255, 255, 255, 0], [1, 2, 3, 255]]);
+    let unknown = stats.summary(7, 1);
+    assert_eq!(unknown.non_opaque, 2);
+    assert_eq!(unknown.max_contrast, None);
+    rules::evaluate_sample(unknown, &mut findings);
+    assert_eq!(findings[0].severity(), PublicationSeverity::Limitation);
+    assert_eq!(findings[0].check(), PublicationCheck::MarkContrast);
 }

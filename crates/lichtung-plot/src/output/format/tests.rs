@@ -255,6 +255,8 @@ fn strict_distinguishes_vector_assets_unused_definitions_live_uses_and_tiles() -
 
 #[test]
 fn invalid_or_excessive_sampling_fails_only_the_request() -> Result<()> {
+    use crate::errors::{BudgetResource, DiagnosticKind};
+    use crate::Error;
     for dpi in [-1., 0., f64::NAN, f64::INFINITY] {
         assert!(Format::svg().raster_dpi(dpi).validate().is_err());
     }
@@ -273,6 +275,28 @@ fn invalid_or_excessive_sampling_fails_only_the_request() -> Result<()> {
     let mut writer = Vec::new();
     assert!(out.write_to(&mut writer, high.clone()).is_err());
     assert!(writer.is_empty());
+    // The same frozen strip must survive rejected whole-page sampling requests.
+    let spec = crate::output::PublicationSpec::custom(89.)?;
+    for (width, expected) in [
+        (32769, BudgetResource::RasterDimension),
+        (15000, BudgetResource::Pixels),
+    ] {
+        assert!(matches!(
+            out.publication_report(spec.raster_width_px(width)?),
+            Err(Error::Render(d)) if matches!(d.kind(), DiagnosticKind::BudgetExceeded { resource, .. } if *resource == expected)
+        ));
+    }
+    for dpi in [0.01, f64::MAX] {
+        assert!(matches!(
+            out.publication_report(spec.dpi(dpi)?),
+            Err(Error::Render(_))
+        ));
+    }
+    assert_eq!(
+        out.publication_report(spec.raster_width_px(96)?)?
+            .sample_height_px(),
+        Some(48)
+    );
     assert_eq!(dims(&pngs(&out.encode(Format::svg())?)[0]), (300, 150));
     let vector = Drawing::new()
         .size(120, 96)

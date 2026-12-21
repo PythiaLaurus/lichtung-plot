@@ -87,6 +87,10 @@ fn malformed_exact_tick_sources_fail_before_font_discovery_and_backend_begin() {
     reason = "one chained terminal exercise keeps Plot, Canvas, Scene, SVG, and PNG evidence together"
 )]
 fn chained_terminals_reuse_one_canonical_scene_and_plan_each_png() {
+    use crate::errors::OperationPhase;
+    use crate::operation::{CancelToken, OperationOptions};
+    use crate::render::svg_backend::PNG_TARGET_PLAN_CALLS;
+    use crate::Error;
     FINAL_PLOT_RENDER_CALLS.with(|calls| calls.set(0));
     crate::scene::SCENE_CONSTRUCTION_CALLS.with(|calls| calls.set(0));
     crate::scene::PNG_TARGET_VALIDATION_CALLS.with(|calls| calls.set(0));
@@ -188,6 +192,41 @@ fn chained_terminals_reuse_one_canonical_scene_and_plan_each_png() {
         "terminal outlining must not discover or shape fonts"
     );
     assert!(font_after_outline_counts.2 > font_terminal_counts.2);
+
+    // Reports share that scene. Only requested samples plan a device, and
+    // interruption after validation must leave the same scene usable.
+    let spec = crate::output::PublicationSpec::custom(89.).unwrap();
+    let plans = PNG_TARGET_PLAN_CALLS.get();
+    let skipped = output.publication_report(spec.without_sampling()).unwrap();
+    assert_eq!(skipped.sample_width_px(), None);
+    assert_eq!(skipped.sample_height_px(), None);
+    assert_eq!(skipped.non_opaque_pixel_count(), None);
+    assert_eq!(skipped.max_pixel_contrast(), None);
+    assert_eq!(PNG_TARGET_PLAN_CALLS.get(), plans);
+    let token = CancelToken::new();
+    let before = crate::scene::PNG_TARGET_VALIDATION_CALLS.get();
+    let options = OperationOptions::default()
+        .cancellation(token.clone())
+        .with_interrupt_check(move |phase| {
+            if phase == OperationPhase::Write
+                && crate::scene::PNG_TARGET_VALIDATION_CALLS.get() > before
+            {
+                token.cancel();
+            }
+            Ok(())
+        });
+    let small = spec.raster_width_px(50).unwrap();
+    assert!(matches!(
+        output.publication_report_with_operation(small, &options),
+        Err(Error::Cancelled)
+    ));
+    assert_eq!(
+        output.publication_report(small).unwrap().sample_width_px(),
+        Some(50)
+    );
+    assert_eq!(PNG_TARGET_PLAN_CALLS.get(), plans + 2);
+    assert_eq!(crate::scene::SCENE_CONSTRUCTION_CALLS.get(), 1);
+    assert_eq!(FINAL_PLOT_RENDER_CALLS.get(), 1);
 
     crate::canvas::CANVAS_SCENE_RENDER_CALLS.with(|calls| calls.set(0));
     crate::scene::SCENE_CONSTRUCTION_CALLS.with(|calls| calls.set(0));
