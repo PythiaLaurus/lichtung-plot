@@ -765,9 +765,11 @@ impl PlotRegistration<'_> {
         let encoding = registered.source.alpha_inputs().get(target);
         if !encoding.is_theme() && encoding.get_fixed().is_none() {
             (None, Some(guide_alpha), true)
+        } else if let Some(fixed) = encoding.get_fixed() {
+            // Discrete guides mirror explicit fixed alpha (`decorations/legend/source.rs`).
+            (Some(fixed), Some(fixed), false)
         } else {
-            let mark = encoding.get_fixed().unwrap_or(theme_mark_alpha);
-            (Some(mark), Some(guide_alpha), false)
+            (Some(theme_mark_alpha), Some(guide_alpha), false)
         }
     }
 

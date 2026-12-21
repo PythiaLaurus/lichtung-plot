@@ -18,6 +18,7 @@ const MAX_FULL_PAIRWISE_CATEGORIES: usize = 64;
 const WEAK_NORMAL_CVD_OKLAB: f64 = 0.05;
 const WEAK_GRAYSCALE_OKLAB: f64 = 0.03;
 const GUIDE_MATCH_OKLAB_TOL: f64 = 0.04;
+const CATEGORICAL_SAME_BG_MAX_SHIFT: f64 = 0.20;
 
 #[derive(Debug)]
 struct Observers {
@@ -684,8 +685,14 @@ fn compare_guide_samples(
 
     match &summary.kind {
         FrozenColorKind::Categorical { colors, .. } => {
-            for &c in colors {
-                check_color(Color::from(c))?;
+            if mark_bg.encoded_rgb8() == guide_bg.encoded_rgb8() {
+                compare_categorical_guide_same_backdrop(
+                    summary, colors, mark_bg, guide_bg, &mut stats,
+                )?;
+            } else {
+                for &c in colors {
+                    check_color(Color::from(c))?;
+                }
             }
         }
         FrozenColorKind::Binned { bins } => {
@@ -717,6 +724,81 @@ fn compare_guide_samples(
         }
     }
     Ok(stats)
+}
+
+fn compare_categorical_guide_same_backdrop(
+    summary: &FrozenColorSummary,
+    colors: &[crate::style::OpaqueColor],
+    mark_bg: Background,
+    guide_bg: Background,
+    stats: &mut GuideMatchSampleStats,
+) -> Result<()> {
+    // Ordinary categorical point legends intentionally use opaque keys while
+    // default scatter points stay slightly translucent for overplotting. On a
+    // shared backdrop, flag only shifts that risk confusion with another
+    // category key or exceed the large-shift cap.
+    let mut mark_labs = Vec::new();
+    let mut guide_labs = Vec::new();
+    crate::layout::fit::reserve_growth(
+        &mut mark_labs,
+        colors.len(),
+        "categorical guide match mark samples",
+    )?;
+    crate::layout::fit::reserve_growth(
+        &mut guide_labs,
+        colors.len(),
+        "categorical guide match key samples",
+    )?;
+    for &c in colors {
+        crate::operation::check()?;
+        let color = Color::from(c);
+        let mark_paint = match summary.mark_alpha {
+            Some(alpha) => color.with_alpha(alpha),
+            None => color,
+        };
+        let guide_paint = match summary.guide_alpha {
+            Some(alpha) => color.with_alpha(alpha),
+            None => color,
+        };
+        let m_rgb = mark_bg.with_cover(mark_paint).encoded_rgb8();
+        let g_rgb = guide_bg.with_cover(guide_paint).encoded_rgb8();
+        mark_labs.push((m_rgb, Oklab::from_rgb((m_rgb[0], m_rgb[1], m_rgb[2]))?));
+        guide_labs.push((g_rgb, Oklab::from_rgb((g_rgb[0], g_rgb[1], g_rgb[2]))?));
+    }
+    let check_cross = colors.len() <= MAX_FULL_PAIRWISE_CATEGORIES;
+    if !check_cross {
+        stats.partial = true;
+    }
+    for i in 0..colors.len() {
+        crate::operation::check()?;
+        let (m_rgb, m_lab) = mark_labs[i];
+        let (g_rgb, g_lab) = guide_labs[i];
+        let shift = if m_rgb == g_rgb {
+            0.0
+        } else {
+            oklab_distance(m_lab, g_lab)
+        };
+        stats.checked += 1;
+        if shift > stats.max_shift {
+            stats.max_shift = shift;
+        }
+        if shift <= GUIDE_MATCH_OKLAB_TOL {
+            continue;
+        }
+        let mut mismatched = shift > CATEGORICAL_SAME_BG_MAX_SHIFT;
+        if !mismatched && check_cross {
+            for (j, &(_, other_lab)) in guide_labs.iter().enumerate() {
+                if j != i && shift >= 0.5 * oklab_distance(m_lab, other_lab) {
+                    mismatched = true;
+                    break;
+                }
+            }
+        }
+        if mismatched {
+            stats.affected += 1;
+        }
+    }
+    Ok(())
 }
 
 #[derive(Default)]
