@@ -1118,14 +1118,23 @@ fn shared_y_ticks_use_raw_positions_in_the_group_window() -> crate::Result<()> {
         .output()
         .layout_report()?
         .rect(&RectRef::plot_area(&path))?;
-    let y = frame.project_in(&path, (1., 100.))?.unwrap().1;
-    let label = frame
-        .output()
-        .text_metrics_in(&path, TextTarget::tick_label(AxisRef::Y, 1))?
-        .page_logical_bounds()
-        .unwrap();
-    assert!((y - area.top() - area.height() / 2.).abs() < 0.01);
-    assert!((label.top() + label.height() / 2. - y).abs() < 0.01);
+    for (index, (value, expected)) in [
+        (10., area.top() + area.height()),
+        (100., area.top() + area.height() / 2.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let y = frame.project_in(&path, (1., value))?.unwrap().1;
+        assert!((y - expected).abs() < 0.01);
+        let ink = frame
+            .output()
+            .text_metrics_in(&path, TextTarget::tick_label(AxisRef::Y, index))?
+            .page_ink_bounds()
+            .unwrap();
+        // Default unrotated tick labels center their painted ink on the tick.
+        assert!((ink.top() + ink.height() / 2. - y).abs() < 0.01);
+    }
     Ok(())
 }
 
