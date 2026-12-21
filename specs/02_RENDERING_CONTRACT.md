@@ -1787,7 +1787,7 @@ inspects the frozen `PublicationPage` and its retained resources without
 repeating layout, shaping or scientific callbacks. It returns
 a typed `PublicationReport` containing proportional final height, linear scale
 factor, final-size text point bounds (overall, classified ordinary text, and
-panel tags), stroke point bounds, effective DPI of fixed embedded rasters where
+panel tags), stroke point bounds, effective PPI of fixed embedded rasters where
 determinable, reliable native scatter marker point bounds, native font
 embedding and subsetting counts, and structured `PublicationFinding` records
 classified as `Warning`, `Advisory`, or `Limitation`.
@@ -1818,7 +1818,7 @@ axis to nearest pixel, ties upward. Fixed width rounds the proportional
 height up. Thus a 178 by 114 mm page at 89 mm yields 1577 by 1010
 at the Nature default, 1051 by 673 at explicit 300 DPI or the custom default,
 and 1051 by 674 for an explicit width of 1051 pixels. Neither mode changes
-embedded raster DPI measurements. The raster device converts the frozen
+embedded raster PPI measurements. The raster device converts the frozen
 scene once within the report's operation. Cancellation, parser limits,
 invalid device dimensions and other conversion failures propagate normally.
 
@@ -1849,7 +1849,7 @@ and zero measured mark counts distinguish missing evidence from passing checks. 
 heuristics cover Nature (170 mm max height, 5-7 pt ordinary text with 8 pt bold
 lowercase panel-tag exceptions, 0.25-1 pt strokes) and Science (5 pt minimum
 text, ~7 pt ordinary text guidance, 10 pt bold uppercase panel tags, 0.5 pt
-minimum stroke, 6 pt symbol guidance, 300 dpi embedded raster guidance). CHI
+minimum stroke, 6 pt symbol guidance, 300 PPI embedded raster guidance). CHI
 and `custom` apply no mandatory figure font thresholds. Preflight findings
 assist manual review and never certify publisher, typographic, or font-licence
 compliance.
@@ -1858,8 +1858,13 @@ A whole-page sampling grid never contributes to `min_raster_dpi`. Apply the
 following rules to unrounded effective pixels per inch of fixed assets at
 final placement, even without sampling. For example, 3242 pixels across
 183 mm give about 449.9825 PPI and 673 across 57 mm give about 299.8982 PPI.
-Keep the measurement in `measured` (unit `dpi`) and avoid rounding it up
-to the threshold in the message.
+Unit conversion, placement transforms and scaling can give slightly different
+binary64 results for equivalent geometry. For comparisons only, treat a value
+within `8 × f64::EPSILON × target` of 300 or 450 PPI as equal to that target
+(about 9 or 14 ULP, respectively). Messages may show the equal target. Keep
+the original values in `min_raster_dpi`, `max_raster_dpi` and the finding's
+`measured` (unit `ppi`). Show enough precision to distinguish measurements
+outside this tolerance from the threshold.
 
 - Nature main figures: below 300 PPI advise checking the photographic minimum
   if applicable. From 300 up to 450 PPI (exclusive), advise checking the

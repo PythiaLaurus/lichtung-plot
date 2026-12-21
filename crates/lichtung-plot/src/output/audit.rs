@@ -60,7 +60,7 @@ pub enum PublicationCheck {
     MarkerSize,
     /// Contrast available to marks in the sampled image.
     MarkContrast,
-    /// Embedded raster image effective resolution in DPI.
+    /// Embedded raster image effective resolution in PPI.
     RasterResolution,
     /// Native font embedding or external SVG font availability.
     FontEmbedding,
@@ -128,7 +128,7 @@ impl PublicationFinding {
         self.measured
     }
 
-    /// Unit of [`Self::measured`] (`"mm"`, `"pt"`, `"dpi"` or `"ratio"`), when applicable.
+    /// Unit of [`Self::measured`] (`"mm"`, `"pt"`, `"ppi"` or `"ratio"`), when applicable.
     #[must_use]
     pub const fn unit(&self) -> Option<&'static str> {
         self.unit
@@ -315,7 +315,7 @@ impl PublicationReport {
         self.stroke_count
     }
 
-    /// Lowest effective DPI among fixed raster placements at the target size.
+    /// Lowest effective PPI among fixed raster placements at the target size.
     /// Each placement contributes the lower of its horizontal and vertical
     /// pixels per inch, independent of whole-page sampling and export DPI.
     /// Returns `None` when no placement could be measured.
@@ -324,14 +324,14 @@ impl PublicationReport {
         self.min_raster_dpi
     }
 
-    /// Highest of the per-placement effective DPI values defined by [`Self::min_raster_dpi`].
+    /// Highest of the per-placement effective PPI values defined by [`Self::min_raster_dpi`].
     /// Returns `None` when no placement could be measured.
     #[must_use]
     pub const fn max_raster_dpi(&self) -> Option<f64> {
         self.max_raster_dpi
     }
 
-    /// Number of visible embedded fixed raster placements with known effective DPI.
+    /// Number of visible embedded fixed raster placements with known effective PPI.
     #[must_use]
     pub const fn raster_image_count(&self) -> usize {
         self.raster_image_count

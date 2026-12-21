@@ -252,9 +252,16 @@ fn evaluate_raster(
     obs: &Observations,
     findings: &mut Vec<PublicationFinding>,
 ) {
-    let Some(ppi) = obs.min_raster_dpi else {
+    let Some(measured) = obs.min_raster_dpi else {
         return;
     };
+    // Unit conversion, transformed extents and final scaling each round.
+    // Allow 8 relative epsilons (about 9 ULP at 300 and 14 at 450) only
+    // when comparing with a boundary. Keep the original measurement.
+    let ppi = [300., 450.]
+        .into_iter()
+        .find(|&target| (measured - target).abs() <= 8. * f64::EPSILON * target)
+        .unwrap_or(measured);
     let (severity, guidance) = match preset {
         PublicationPreset::Nature if ppi < 300.0 => (PublicationSeverity::Advisory,
             "If this is a photograph, check Nature's 300 PPI minimum. Use a higher-resolution source or reduce its placed size."),
@@ -270,8 +277,8 @@ fn evaluate_raster(
         findings,
         severity,
         PublicationCheck::RasterResolution,
-        Some(ppi),
-        Some("dpi"),
+        Some(measured),
+        Some("ppi"),
         format!("Lowest effective embedded raster resolution: {ppi} PPI. {guidance}"),
     );
 }
@@ -595,7 +602,7 @@ fn evaluate_limitations(obs: &Observations, findings: &mut Vec<PublicationFindin
             None,
             None,
             format!(
-                "{} embedded raster image(s) did not yield determinable effective DPI",
+                "{} embedded raster image(s) did not yield determinable effective PPI",
                 obs.unknown_raster_count
             ),
         );

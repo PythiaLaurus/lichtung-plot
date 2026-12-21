@@ -236,6 +236,57 @@ fn fixed_raster_guidance_depends_on_preset_and_placement_only() -> Result<()> {
 }
 
 #[test]
+fn raster_thresholds_absorb_placement_roundoff_but_preserve_measurements() -> Result<()> {
+    let nature = PublicationSpec::nature(1)?;
+    let science = PublicationSpec::science(1)?;
+    let chi = PublicationSpec::chi(2)?;
+    let checklist = Some("checklist");
+    let taps = Some("TAPS");
+    // Last representable offsets inside the relative tolerance, in ULP.
+    for (spec, target, edge, below, equal, above) in [
+        (science, 300_f64, 9., Some("Science"), None, None),
+        (chi, 300., 9., taps, taps, None),
+        (nature, 300., 9., Some("photograph"), checklist, checklist),
+        (nature, 450., 14., checklist, None, None),
+    ] {
+        let ulp = target.next_up() - target;
+        for (offset, expected) in [
+            (-edge - 1., below),
+            (-edge, equal),
+            (-1., equal),
+            (0., equal),
+            (1., equal),
+            (edge, equal),
+            (edge + 1., above),
+        ] {
+            let measured = target + offset * ulp;
+            let obs = inspect::Observations {
+                min_raster_dpi: Some(measured),
+                ..Default::default()
+            };
+            let findings = rules::evaluate(spec, &obs);
+            let mut raster = findings
+                .iter()
+                .filter(|f| f.check() == PublicationCheck::RasterResolution);
+            if let Some(hint) = expected {
+                let finding = raster.next().unwrap();
+                assert!(finding.message().contains(hint), "{}", finding.message());
+                assert_eq!(finding.unit(), Some("ppi"));
+                assert_eq!(finding.measured(), Some(measured));
+                let shown = if offset.abs() <= edge {
+                    target
+                } else {
+                    measured
+                };
+                assert!(finding.message().contains(&format!("{shown} PPI.")));
+            }
+            assert!(raster.next().is_none(), "{spec:?} at {measured}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn nested_transforms_scale_measurements_and_flag_anisotropy() -> Result<()> {
     let spec = PublicationSpec::nature(2)?; // 183 mm
     let child = Plot::scatter(

@@ -301,10 +301,20 @@ fn summary(
         )?;
     }
     match r.min_raster_dpi() {
-        Some(ppi) => writeln!(
-            stdout,
-            "Minimum effective embedded bitmap resolution: {ppi} PPI"
-        )?,
+        Some(ppi) => {
+            // Hide placement roundoff at integral PPI in human-readable
+            // summaries, within the same tolerance as the raster guidance.
+            let nearest = ppi.round();
+            let value = if (ppi - nearest).abs() <= 8. * f64::EPSILON * nearest {
+                nearest
+            } else {
+                ppi
+            };
+            writeln!(
+                stdout,
+                "Minimum effective embedded bitmap resolution: {value} PPI"
+            )?;
+        }
         None => writeln!(
             stdout,
             "Minimum effective embedded bitmap resolution: unavailable"
@@ -326,12 +336,12 @@ fn summary(
         if finding.check() == PublicationCheck::MarkContrast {
             write!(stdout, " (whole page)")?;
         }
-        if let Some(value) = finding.measured() {
-            if finding.check() == PublicationCheck::RasterResolution {
-                write!(stdout, " {value} PPI")?;
-            } else {
-                write!(stdout, " {value:.4} {}", finding.unit().unwrap_or(""))?;
-            }
+        // The raster message already includes the effective PPI.
+        if let Some(value) = finding
+            .measured()
+            .filter(|_| finding.check() != PublicationCheck::RasterResolution)
+        {
+            write!(stdout, " {value:.4} {}", finding.unit().unwrap_or(""))?;
         }
         writeln!(stdout, ": {}", finding.message())?;
     }

@@ -1677,18 +1677,21 @@ pattern tiles, unknown text roles or external SVGs. Findings have
 `severity` (`"warning"`, `"advisory"` or `"limitation"`), `check` (covering
 height, text size, panel tags, math, strokes, markers, raster resolution, font
 embedding, transforms, clipping, path classification, unknown roles, whole-page
-pixel contrast and external SVGs), optional `measured` and `unit` (mm, pt, dpi
+pixel contrast and external SVGs), optional `measured` and `unit` (mm, pt, ppi
 or ratio), and `message`;
 `has_warnings` and `has_limitations` summarize them. Nature and
 Science apply preset heuristics (Nature: 170 mm height, 5–7 pt ordinary text,
 8 pt bold lowercase tags, 0.25–1 pt strokes; Science: 5 pt minimum text, 10 pt
-bold uppercase tags, 0.5 pt minimum stroke, 6 pt markers and 300 dpi rasters);
+bold uppercase tags, 0.5 pt minimum stroke, 6 pt markers and 300 PPI rasters);
 Nature advises checking photographs below 300 PPI where applicable and
 the main-figure export checklist from 300 to under 450 PPI. CHI accepts
 300 PPI raster alternatives to vectors; ACM TAPS recommends more than 300.
 The library uses 450 DPI for CHI sampling and advises at or below 300 PPI.
 `min_raster_dpi` depends only on fixed images at final placement and remains
-available without sampling. Custom widths impose no publisher thresholds. Absent measurements
+available without sampling. Fixed raster findings use `unit="ppi"`.
+Threshold comparisons allow for floating-point roundoff in placement;
+`measured`, `min_raster_dpi` and `max_raster_dpi` retain the original values.
+Custom widths impose no publisher thresholds. Absent measurements
 and zero measured mark counts indicate missing evidence. Findings assist
 human review and do not certify publisher, typographic or font-licence compliance.
 

@@ -413,6 +413,8 @@ under 450 PPI review the main-figure image export checklist. Extended Data
 has separate requirements. Science warns below 300 PPI. CHI gives an
 advisory at or below 300 PPI. A 3242-pixel image across 183 mm gives
 449.9825 PPI even though the 450 DPI sampling grid is 3242 pixels wide.
+Raster findings use `unit="ppi"` and retain the original measurement.
+Threshold checks allow for floating-point roundoff in placement.
 
 Use `spec.transparent(true)` to remove native paper and `spec.matte(Some(color))`
 to place an opaque color behind the sampled page. If any pixels still need
