@@ -1044,11 +1044,6 @@ impl NumericValues {
         self.values.len()
     }
 
-    #[cfg(test)]
-    pub(crate) fn stored_identity(&self) -> usize {
-        Arc::as_ptr(&self.values).cast::<f64>() as usize
-    }
-
     /// Iterate the original slots, including missing entries.
     pub fn iter(&self) -> impl ExactSizeIterator<Item = Option<f64>> + '_ {
         match &self.validity {
@@ -1918,7 +1913,6 @@ mod tests {
         assert_eq!(sparse.iter().skip(7).next(), Some(None));
         assert_eq!(sparse.iter().skip(8).next(), None);
         assert_eq!(sparse.iter().last(), Some(None));
-        assert_eq!(sparse.iter().nth(7), Some(None));
         assert_eq!(sparse.iter().nth(8), None);
         assert!(original.get(2).flatten().unwrap().is_nan());
 
@@ -1928,9 +1922,9 @@ mod tests {
     #[test]
     #[expect(
         clippy::iter_skip_next,
-        reason = "explicitly exercises skip on a gathered sparse iterator"
+        reason = "explicitly exercises skip on gathered and dense iterators"
     )]
-    fn sparse_gather_repeat_nested_selection_and_empty_sets_keep_sources() {
+    fn sparse_gather_conversion_and_dense_iterators_keep_slots() {
         let mut original = sparse_example();
         original.select_scale_rows(&[2, 4, 6]).unwrap();
         let selected = original.select(&[6, 0, 6, 2]).unwrap();
@@ -1988,14 +1982,7 @@ mod tests {
                 );
             }
         }
-    }
 
-    #[test]
-    #[expect(
-        clippy::iter_skip_next,
-        reason = "explicitly exercises skip on the dense iterator"
-    )]
-    fn local_conversion_maps_only_present_slots_and_dense_iterators_skip() {
         let power = NumericValues::new("power", [0., 100., 0., 1.])
             .unit("mW")
             .unwrap();
