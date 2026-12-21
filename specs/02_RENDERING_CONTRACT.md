@@ -1997,8 +1997,9 @@ priority; conflicting windows, units or categorical key order require
 separate domains. Pool temporal observations in integer coordinates before
 projection. Train corresponding aesthetic mappings by panel, layer slot and concrete channel
 using the native scale-group rules, including original categorical keys
-and explicit color domains. Independent facet series keep their original
-panel keys. Row partitions use their parent plot's mapping policy. Each
+and explicit color domains. Joint mapping training includes each configured
+frame's native shared colorbar relationships. Independent facet series keep
+their original panel keys. Row partitions use their parent plot's mapping policy. Each
 snapshot retains its own theme.
 
 Independent secondary axes match by panel path, physical side and index

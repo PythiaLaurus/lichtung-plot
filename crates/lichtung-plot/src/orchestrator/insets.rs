@@ -528,23 +528,27 @@ fn prepare_child_registration<'src>(
         &composition,
         None,
     )?;
-    let reconciled = if source.scale_groups_spec().is_empty() {
-        crate::scales::resolve::ReconciledScales::default()
-    } else {
-        crate::scales::resolve::reconcile_scale_groups(source.scale_groups_spec(), |sref| {
-            crate::scales::resolve::resolve_plot_scale(source, sref).map(|r| (0, r))
-        })?
-    };
     {
         let panel = &mut registry.panels[id.slot];
         let local_panel = panel.scope.local_panel_path();
+        // Only the child's own declarations participate; its axis links and
+        // the enclosing frame's training belong to other scopes.
+        let reconciled = crate::plots::shared_x::prepared::reconcile_independent_scales(
+            source,
+            &panel.appearance,
+            id.slot,
+        )?;
         panel.scope.scales =
             crate::orchestrator::registration::EffectiveScaleOverrides::from_reconciled(
                 &reconciled,
-                0,
+                id.slot,
                 &local_panel,
                 source,
             );
+        panel
+            .scope
+            .scales
+            .install_local_continuous(source, &panel.appearance)?;
         crate::orchestrator::scientific_overlay::prepare_panel_scientific_overlays(
             panel, resources,
         )?;

@@ -176,11 +176,17 @@ fn automatic_size_and_canvas_groups_are_coordinated_across_occurrences() -> Resu
 
 #[test]
 fn shared_color_guides_run_once_and_frozen_outputs_never_retrain() -> Result<()> {
+    use crate::guides::CanvasLegendPolicy;
     let calls = Arc::new(AtomicUsize::new(0));
+    let shared_calls = Arc::new(AtomicUsize::new(0));
+    let shared_count = Arc::clone(&shared_calls);
     let count = calls.clone();
     let format = NumericFormat::default().set_function(move |context| {
         assert_eq!(context.domain().unwrap().data_limits(), Some((1., 9.)));
         count.fetch_add(1, Ordering::SeqCst);
+        if context.owner().is_shared() {
+            shared_count.fetch_add(1, Ordering::SeqCst);
+        }
         context.format_builtin()
     });
     let heatmap = |values: [f64; 2]| -> Result<_> {
@@ -189,24 +195,34 @@ fn shared_color_guides_run_once_and_frozen_outputs_never_retrain() -> Result<()>
             CategoryValues::new("row", ["r", "r"])?,
             NumericValues::new("color", values),
         )
-        .size(640, 420)
         .color_label_format(format.clone()))
     };
+    let canvas = |policy, a, b| {
+        crate::Canvas::grid(1, 2)?
+            .size(1100, 480)
+            .legend_policy(policy)
+            .panel(0, 0, heatmap(a)?)?
+            .panel(0, 1, heatmap(b)?)
+    };
     let frames = Frames::from_figures([
-        (heatmap([1., 4.])?, JAN),
-        (heatmap([9., 4.])?.title("B"), FEB),
+        (canvas(CanvasLegendPolicy::Shared, [1., 4.], [4., 5.])?, JAN),
+        (
+            canvas(CanvasLegendPolicy::PerPlot, [6., 4.], [4., 9.])?,
+            FEB,
+        ),
     ])?;
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     let preparations = || crate::plots::shared_x::AXIS_PREPARATIONS.with(std::cell::Cell::get);
     let before = preparations();
     let rendered = frames.render()?;
-    assert_eq!(preparations() - before, 2);
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(preparations() - before, 4);
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    assert_eq!(shared_calls.load(Ordering::SeqCst), 1);
     // Both cells occupy the interior of the panel at one and three quarters.
     // Read the frozen RGBA bytes, including the common observation at 4.
-    let colors = |frame: &TimedOutput| -> Result<_> {
+    let colors = |frame: &TimedOutput, column| -> Result<_> {
         let pixels = frame.output().pixels()?;
-        let panel = projection(frame, PanelPath::root()).panel_box();
+        let panel = projection(frame, (0, column)).panel_box();
         let center = |fraction: f64| {
             let x = panel.x0 + fraction * panel.width();
             let y = f64::from(pixels.height()) - panel.y0.midpoint(panel.y1);
@@ -217,19 +233,22 @@ fn shared_color_guides_run_once_and_frozen_outputs_never_retrain() -> Result<()>
         };
         Ok([center(0.25), center(0.75)])
     };
-    let [low, middle] = colors(&rendered[0])?;
-    let [high, same] = colors(&rendered[1])?;
-    assert_eq!(middle, same);
+    let [low, middle] = colors(&rendered[0], 0)?;
+    let [shared, _] = colors(&rendered[0], 1)?;
+    let [_, next_left] = colors(&rendered[1], 0)?;
+    let [next_right, high] = colors(&rendered[1], 1)?;
+    assert_eq!([shared, next_left, next_right], [middle; 3]);
     assert_ne!(low, high);
     assert_ne!(middle, low);
     assert_ne!(middle, high);
     let frozen = Frames::from_outputs(rendered.clone()).render()?;
-    assert_eq!(preparations() - before, 2);
+    assert_eq!(preparations() - before, 4);
     for (a, b) in frozen.iter().zip(&rendered) {
         assert!(std::ptr::eq(a.output().scene(), b.output().scene()));
         assert_eq!(a.duration(), b.duration());
     }
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    assert_eq!(shared_calls.load(Ordering::SeqCst), 1);
     let out = frozen[0].output();
     assert!(TimedOutput::new(out.clone(), Duration::ZERO).is_err());
     assert!(Frames::from_outputs([
@@ -249,7 +268,8 @@ fn shared_color_guides_run_once_and_frozen_outputs_never_retrain() -> Result<()>
             .len(),
         3
     );
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    assert_eq!(shared_calls.load(Ordering::SeqCst), 1);
     Ok(())
 }
 

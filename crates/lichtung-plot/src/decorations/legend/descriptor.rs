@@ -3,7 +3,7 @@
 
 use crate::data::category::RawField;
 use crate::numeric::{format::NumericFormat, set::FormattedSet};
-use crate::theme::{Color, ColorStop, ColorbarPaint, ContinuousColorScale};
+use crate::theme::{Color, ColorbarPaint, ContinuousColorScale};
 use crate::Error;
 use std::sync::Arc;
 
@@ -22,42 +22,32 @@ pub(crate) struct ContinuousSemantics {
     pub format: Option<Arc<NumericFormat>>,
 }
 
-#[derive(Debug, Clone)]
 pub(crate) struct ContinuousContributor<'v> {
-    pub field: RawField,
-    pub title: crate::Text,
-    pub selection: ContinuousColorScale,
-    pub samples: Vec<f64>,
-    pub missing: Option<MissingKey>,
-    pub domain: (f64, f64),
-    pub exact: bool,
-    pub format: Option<Arc<NumericFormat>>,
-    pub channel: Option<crate::scales::ScaleChannel>,
-    pub numeric: crate::numeric::source::NumericBinding<'v>,
-    pub raw_windows: [Option<&'v crate::layout::RawWindow>; 2],
+    field: RawField,
+    title: crate::Text,
+    semantics: ContinuousSemantics,
+    numeric: crate::numeric::source::NumericBinding<'v>,
+    samples: ContinuousSamples<'v>,
 }
 
-impl PartialEq for ContinuousContributor<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        self.field == other.field
-            && self.title == other.title
-            && self.selection == other.selection
-            && self.samples == other.samples
-            && self.missing == other.missing
-            && self.domain == other.domain
-            && self.exact == other.exact
-            && self.format == other.format
-            && self
-                .numeric
-                .operation
-                .same_operation(other.numeric.operation)
-            && self.numeric.owner == other.numeric.owner
-            && self
-                .raw_windows
-                .map(|window| window.map(|window| (window.lower.to_bits(), window.upper.to_bits())))
-                == other.raw_windows.map(|window| {
-                    window.map(|window| (window.lower.to_bits(), window.upper.to_bits()))
-                })
+enum ContinuousSamples<'v> {
+    Heatmap(&'v crate::plots::heatmap::HeatmapData),
+    Beeswarm(&'v crate::plots::beeswarm::PreparedBeeswarm),
+}
+
+impl ContinuousSamples<'_> {
+    fn values(&self) -> impl Iterator<Item = f64> + '_ {
+        let (area, point) = match self {
+            Self::Heatmap(marks) => (Some(*marks), None),
+            Self::Beeswarm(marks) => (None, Some(*marks)),
+        };
+        area.into_iter()
+            .flat_map(crate::plots::heatmap::HeatmapData::guide_samples)
+            .chain(
+                point
+                    .into_iter()
+                    .flat_map(crate::plots::beeswarm::PreparedBeeswarm::guide_samples),
+            )
     }
 }
 
@@ -106,7 +96,6 @@ impl PendingContinuous {
 pub(crate) enum SharedTicksMaterialization {
     Immediate,
     Deferred,
-    Suppressed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -245,8 +234,7 @@ impl ContinuousDescriptor {
             .prepared_domain(&[], "standalone colorbar")?
             .as_pair();
         let center = selection.get_center();
-        let paint =
-            crate::theme::ContinuousColors::selected(domain, &selection)?.guide_paint(&[])?;
+        let paint = crate::theme::ContinuousColors::selected(domain, &selection)?.guide_paint([])?;
         let owner = owner_spec.numeric_owner("colorbar", section)?;
         let binding = owner_spec.numeric_binding(operation, &owner);
         let ticks = domain_presentation_for_selection(
@@ -283,267 +271,118 @@ impl<'v> ContinuousContributor<'v> {
         input: &'v crate::orchestrator::registration::PlotRegistrationBuild<'_>,
         numeric: crate::numeric::source::NumericBinding<'v>,
     ) -> Result<Option<Self>, Error> {
+        use crate::orchestrator::registration::PreparedFamily;
         let plot = input.source;
         let Some(field) = plot.color_guide_field() else {
             return Ok(None);
         };
-        let (title, semantics, samples) = match plot.kind() {
-            crate::plots::PlotKind::Heatmap => {
-                let marks = input
-                    .family
-                    .as_ref()
-                    .and_then(|family| match family {
-                        crate::orchestrator::registration::PreparedFamily::Heatmap(marks) => {
-                            Some(marks)
-                        }
-                        _ => None,
-                    })
-                    .ok_or_else(|| {
-                        Error::Render("shared Heatmap guide has no prepared input".into())
-                    })?;
-                let semantics = marks.guide_semantics(&input.appearance)?;
-                (
-                    marks.color_label.try_copy()?,
-                    semantics,
-                    marks.guide_samples()?,
-                )
-            }
-            crate::plots::PlotKind::Beeswarm => {
-                let marks = input
-                    .family
-                    .as_ref()
-                    .and_then(|family| match family {
-                        crate::orchestrator::registration::PreparedFamily::Beeswarm(marks) => {
-                            Some(marks)
-                        }
-                        _ => None,
-                    })
-                    .ok_or_else(|| {
-                        Error::Render("shared Beeswarm guide has no prepared input".into())
-                    })?;
-                let semantics = marks.continuous_semantics()?;
-                (
-                    marks.color_label()?.try_copy()?,
-                    semantics,
-                    marks.guide_samples()?,
-                )
-            }
+        let (title, semantics, samples) = match &input.family {
+            Some(PreparedFamily::Heatmap(marks)) => (
+                marks.color_label.try_copy()?,
+                marks.guide_semantics(&input.appearance)?,
+                ContinuousSamples::Heatmap(marks),
+            ),
+            Some(PreparedFamily::Beeswarm(marks)) => (
+                marks.color_label()?.try_copy()?,
+                marks.continuous_semantics()?,
+                ContinuousSamples::Beeswarm(marks),
+            ),
             _ => return Ok(None),
-        };
-        if ![semantics.domain.0, semantics.domain.1]
-            .into_iter()
-            .all(f64::is_finite)
-            || semantics.domain.0 > semantics.domain.1
-        {
-            return Err(Error::Data(
-                "continuous guide domain is not finite and ordered".into(),
-            ));
-        }
-        let exact = semantics.selection.get_domain().is_some();
-        let channel = match plot.kind() {
-            crate::plots::PlotKind::Heatmap => Some(crate::scales::ScaleChannel::FillColor),
-            crate::plots::PlotKind::Beeswarm => Some(crate::scales::ScaleChannel::PointColor),
-            _ => None,
         };
         Ok(Some(Self {
             field,
             title,
-            selection: semantics.selection,
-            samples,
-            missing: semantics.missing,
-            domain: semantics.domain,
-            exact,
-            format: semantics.format,
-            channel,
+            semantics,
             numeric,
-            raw_windows: [0, 1].map(|side| {
-                input
-                    .axes
-                    .as_ref()
-                    .expect("prepared continuous axes")
-                    .axis(input.source, side)
-                    .raw_window()
-            }),
+            samples,
         }))
     }
 }
 
-fn same_mapping(a: &ContinuousColorScale, b: &ContinuousColorScale) -> Result<bool, Error> {
-    Ok(a.without_domain().without_resolved_default()
-        == b.without_domain().without_resolved_default()
-        && same_stops(a.stops()?, b.stops()?))
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "one pass merges and validates continuous guide contributors before final shared formatting"
-)]
-pub(crate) fn merge_continuous<'v>(
+/// Materialize one shared guide from the already installed mapping. Its
+/// original scientific source owners are bound when the guide enters a panel.
+pub(crate) fn prepare_shared_continuous(
     root: &crate::orchestrator::registration::RootIdentity,
     operation: &crate::font::canonical::OperationContext,
-    contributors: impl IntoIterator<Item = ContinuousContributor<'v>>,
+    contributors: &[ContinuousContributor<'_>],
     ticks_mode: SharedTicksMaterialization,
     canvas_occurrence: Option<usize>,
 ) -> Result<Option<ContinuousDescriptor>, Error> {
-    let mut combined: Option<ContinuousDescriptor> = None;
-    let mut automatic = None;
-    let mut samples = Vec::new();
-    let mut numeric_owner: Option<crate::numeric::context::OwnerInfo> = None;
-    // Resolve inherited palettes independently of explicit gradients. Check
-    // the latter against the final palette once, regardless of panel order.
-    let mut inherited: Option<ContinuousColorScale> = None;
-    let mut explicit: Option<ContinuousColorScale> = None;
-    let incompatible = || {
-        Error::Data(
-        "shared continuous guide contributors have incompatible identity, title, scale, numeric format, or missing block".into(),
-    )
+    let Some(first) = contributors.first() else {
+        return Ok(None);
     };
-    for contributor in contributors {
-        let selection = &contributor.selection;
-        let role = selection.resolved_default_role();
-        let group = if role.is_some() {
-            &mut inherited
-        } else {
-            &mut explicit
-        };
-        match group {
-            Some(previous) if previous.same_builtin_default_definition(selection) => {
-                if role == Some(crate::theme::ContinuousColorRole::Point) {
-                    previous.clone_from(selection);
-                }
-            }
-            Some(previous) if !same_mapping(previous, selection)? => return Err(incompatible()),
-            Some(_) => {}
-            slot @ None => *slot = Some(selection.clone()),
+    let mut owner = first.numeric.owner.try_copy()?;
+    let mut exact = None;
+    let selection = first.semantics.selection.without_domain();
+    for contribution in contributors {
+        let semantics = &contribution.semantics;
+        if first.field != contribution.field
+            || first.title != contribution.title
+            || first.semantics.missing != semantics.missing
+            || first.semantics.format != semantics.format
+        {
+            return Err(incompatible_continuous_guide());
         }
-        if let Some(owner) = &mut numeric_owner {
-            if owner.kind != contributor.numeric.owner.kind {
-                owner.kind = None;
-            }
-        } else {
-            numeric_owner = Some(contributor.numeric.owner.try_copy()?);
-        }
-        if let Some(existing) = &mut combined {
-            let same_center = match (existing.center, contributor.selection.get_center()) {
-                (None, None) => true,
-                (Some(a), Some(b)) => a.to_bits() == b.to_bits(),
-                _ => false,
-            };
-            let (field, title) = existing.mapping()?;
-            if field != &contributor.field
-                || title.as_ref() != &contributor.title
-                || !same_center
-                || existing.missing != contributor.missing
-                || existing.format != contributor.format
-            {
-                return Err(incompatible());
-            }
-            if existing.channel != contributor.channel {
-                existing.channel = None;
-            }
-            if contributor.exact {
-                if existing.exact && existing.domain != contributor.domain {
-                    return Err(Error::Data(
-                        "shared continuous guide exact domains disagree".into(),
-                    ));
-                }
-                existing.domain = contributor.domain;
-                existing.exact = true;
-            } else {
-                automatic = Some(automatic.map_or(
-                    contributor.domain,
-                    |(low, high): (f64, f64)| {
-                        (
-                            low.min(contributor.domain.0),
-                            high.max(contributor.domain.1),
-                        )
-                    },
-                ));
-                if !existing.exact {
-                    existing.domain = (
-                        existing.domain.0.min(contributor.domain.0),
-                        existing.domain.1.max(contributor.domain.1),
-                    );
-                }
-            }
-        } else {
-            if !contributor.exact {
-                automatic = Some(contributor.domain);
-            }
-            combined = Some(ContinuousDescriptor {
-                mapping: Some((
-                    contributor.field,
-                    crate::data::source::source_arc(contributor.title)?,
-                )),
-                center: contributor.selection.get_center(),
-                selection: contributor.selection,
-                paint: ColorbarPaint::Gradient(Arc::default()),
-                missing: contributor.missing,
-                domain: contributor.domain,
-                exact: contributor.exact,
-                format: contributor.format,
-                ticks: Arc::default(),
-                channel: contributor.channel,
-                sources: Arc::default(),
-                pending: None,
-            });
-        }
-        crate::data::source::reserve_source(&mut samples, contributor.samples.len())?;
-        samples.extend_from_slice(&contributor.samples);
-    }
-    if let (Some(existing), Some((low, high))) = (&combined, automatic) {
-        if existing.exact && (low < existing.domain.0 || high > existing.domain.1) {
-            return Err(Error::Data(
-                "shared continuous guide exact domain excludes an automatic contributor".into(),
+        if selection != semantics.selection.without_domain()
+            || first.semantics.domain != semantics.domain
+        {
+            return Err(Error::Render(
+                "shared continuous guide members did not receive their common mapping".into(),
             ));
         }
-    }
-    if let Some(existing) = &mut combined {
-        if let Some(default) = inherited {
-            if let Some(authored) = explicit {
-                if !same_mapping(&default, &authored)? {
-                    return Err(incompatible());
-                }
-            }
-            existing.selection = default;
+        if semantics.selection.get_domain().is_some() {
+            exact = Some(&semantics.selection);
         }
-        let owner = numeric_owner
-            .as_mut()
-            .ok_or_else(|| Error::Render("shared guide source identity missing".into()))?;
-        finish_shared(
-            root,
-            operation,
-            existing,
-            &samples,
-            owner,
-            ticks_mode,
-            canvas_occurrence,
-        )?;
+        if owner.kind != contribution.numeric.owner.kind {
+            owner.kind = None;
+        }
     }
-    Ok(combined)
+    let selection = exact.cloned().unwrap_or(selection);
+    let domain = first.semantics.domain;
+    let paint = crate::theme::ContinuousColors::selected(domain, &selection)?
+        .guide_paint(contributors.iter().flat_map(|c| c.samples.values()))?;
+    let mut descriptor = ContinuousDescriptor {
+        mapping: Some((
+            first.field.clone(),
+            crate::data::source::source_arc(first.title.try_copy()?)?,
+        )),
+        center: selection.get_center(),
+        selection,
+        paint,
+        missing: first.semantics.missing.clone(),
+        domain,
+        exact: exact.is_some(),
+        format: first.semantics.format.clone(),
+        ticks: Arc::default(),
+        channel: None,
+        sources: Arc::default(),
+        pending: None,
+    };
+    finish_shared(
+        root,
+        operation,
+        &mut descriptor,
+        &mut owner,
+        ticks_mode,
+        canvas_occurrence,
+    )?;
+    Ok(Some(descriptor))
+}
+
+pub(crate) fn incompatible_continuous_guide() -> Error {
+    Error::Data(
+        "shared continuous guide contributors have incompatible identity, title, scale, numeric format, or missing block".into(),
+    )
 }
 
 fn finish_shared(
     root: &crate::orchestrator::registration::RootIdentity,
     operation: &crate::font::canonical::OperationContext,
     existing: &mut ContinuousDescriptor,
-    samples: &[f64],
     owner: &mut crate::numeric::context::OwnerInfo,
     ticks_mode: SharedTicksMaterialization,
     canvas_occurrence: Option<usize>,
 ) -> crate::Result<()> {
-    existing.selection = existing.selection.clone().domain(
-        existing
-            .exact
-            .then(|| crate::theme::ColorDomain::exact(existing.domain.0, existing.domain.1))
-            .transpose()?,
-    )?;
-    existing.paint =
-        crate::theme::ContinuousColors::selected(existing.domain, &existing.selection)?
-            .guide_paint(samples)?;
-    if ticks_mode == SharedTicksMaterialization::Suppressed {
-        return Ok(());
-    }
     owner.shared = true;
     owner.canvas = None;
     owner.free_panel = None;
@@ -595,18 +434,6 @@ fn finish_shared(
     )?;
     existing.pending = None;
     Ok(())
-}
-
-fn same_stops(left: &[ColorStop], right: &[ColorStop]) -> bool {
-    if left.len() != right.len() {
-        return false;
-    }
-    for (left, right) in left.iter().zip(right) {
-        if left.offset().to_bits() != right.offset().to_bits() || left.color() != right.color() {
-            return false;
-        }
-    }
-    true
 }
 
 pub(crate) fn same_value(left: f64, right: f64) -> bool {

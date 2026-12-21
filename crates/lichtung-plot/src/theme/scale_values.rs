@@ -1593,6 +1593,13 @@ impl ContinuousColorScale {
         cloned
     }
 
+    /// Install the common definition after graph compatibility was checked,
+    /// retaining this member's declared scientific domain and unit reference.
+    pub(crate) fn use_mapping(&mut self, common: &Self) {
+        self.selection.clone_from(&common.selection);
+        self.resolved_default = common.resolved_default;
+    }
+
     pub(crate) fn without_resolved_default(&self) -> Self {
         let mut cloned = self.clone();
         cloned.resolved_default = None;

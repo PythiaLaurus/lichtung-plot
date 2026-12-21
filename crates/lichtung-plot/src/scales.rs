@@ -29,6 +29,7 @@ impl From<NumericValues> for ColorSource {
 }
 
 pub(crate) mod channels;
+pub(crate) mod color_plan;
 pub(crate) mod components;
 pub(crate) mod resolve;
 

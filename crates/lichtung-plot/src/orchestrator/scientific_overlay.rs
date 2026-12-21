@@ -979,7 +979,7 @@ fn prepare_overlay_registration<'src>(
     source.validate_value_alignment()?;
     source.validate_channel_configuration(source.kind())?;
     source.configured_source_rows()?;
-    let scope = build_overlay_scope(
+    let mut scope = build_overlay_scope(
         host_scope,
         host_secondary_temporal,
         sci,
@@ -987,6 +987,7 @@ fn prepare_overlay_registration<'src>(
         source,
         rows,
     )?;
+    scope.scales.install_local_continuous(source, &appearance)?;
     let row_source = crate::data::source::RowSourceContext::new(source, &scope, operation);
     row_source.check(source, &scope, operation)?;
     let mut policy = PlotScopePolicy::for_source(source, None);
@@ -1075,6 +1076,7 @@ fn prepare_overlay_registration<'src>(
         &panel.appearance,
         &[],
         operation,
+        None,
     )?;
     let family = panel
         .family

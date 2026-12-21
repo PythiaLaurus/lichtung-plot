@@ -24,9 +24,6 @@ pub(crate) struct PreparedBeeswarm {
 #[derive(Debug)]
 struct PreparedColor {
     colors: Vec<crate::Color>,
-    // The prepared occurrence's effective point role also owns RGB-only
-    // samples if its shared scale is installed later.
-    lookup_rgb_alpha: Option<f64>,
     selection: crate::theme::ContinuousColorScale,
     scale: crate::theme::ContinuousColors,
     colorbar: crate::theme::ColorbarPaint,
@@ -248,7 +245,14 @@ pub(crate) fn prepare(
             .then_with(|| a.3.source_row.cmp(&b.3.source_row))
     })?;
     let mapped = if let Some(colors) = colors {
-        let selection = chart.continuous_selection_in(appearance.color_scales())?;
+        let selection = data.scales().continuous_selection(
+            chart,
+            appearance.color_scales(),
+            crate::scales::ScaleChannel::PointColor,
+        )?;
+        for &value in &colors {
+            selection.get_normalization().validate_input(value)?;
+        }
         let color_range = if let Some(shared) = data
             .scales()
             .numeric_domain(
@@ -309,24 +313,22 @@ pub(crate) fn prepare(
             None
         };
         let scale = crate::theme::ContinuousColors::selected(color_range, &selection)?;
-        let samples = crate::data::source::collect_source(
-            rows.iter()
-                .map(|row| Ok(row.2.expect("mapped color value"))),
-        )?;
-        let colorbar = scale.guide_paint(&samples)?;
+        let samples = || rows.iter().map(|row| row.2.expect("mapped color value"));
+        let colorbar = if local_colorbar && !suppress_colorbar {
+            scale.guide_paint(samples())?
+        } else {
+            crate::theme::ColorbarPaint::Gradient(std::sync::Arc::default())
+        };
         let lookup_rgb_alpha = appearance
             .marks
             .get_points()
             .get_primary()
             .lookup_rgb_alpha();
         let colors = crate::data::source::collect_source(
-            samples
-                .iter()
-                .map(|&value| scale.color_with_rgb_alpha(Some(value), lookup_rgb_alpha)),
+            samples().map(|value| scale.color_with_rgb_alpha(Some(value), lookup_rgb_alpha)),
         )?;
         Some(PreparedColor {
             colors,
-            lookup_rgb_alpha,
             values,
             pending,
             format,
@@ -380,32 +382,8 @@ impl PreparedBeeswarm {
         Ok(())
     }
 
-    pub(crate) fn guide_samples(&self) -> Result<Vec<f64>, Error> {
-        crate::data::source::collect_source(self.rows.iter().filter_map(|row| row.2.map(Ok)))
-    }
-
-    pub(crate) fn install_shared_domain(
-        &mut self,
-        descriptor: &crate::decorations::legend::descriptor::ContinuousDescriptor,
-    ) -> Result<(), Error> {
-        let mapped = self.mapped.as_mut().ok_or_else(|| {
-            Error::Render("unmapped Beeswarm cannot receive a continuous color domain".into())
-        })?;
-        let values = Some(descriptor.ticks.clone());
-        let scale =
-            crate::theme::ContinuousColors::selected(descriptor.domain, &descriptor.selection)?;
-        mapped.values = values;
-        mapped.pending.clone_from(&descriptor.pending);
-        mapped.selection = descriptor.selection.clone();
-        mapped.scale = scale;
-        mapped.colorbar = descriptor.paint.clone();
-        for (color, row) in mapped.colors.iter_mut().zip(&self.rows) {
-            *color = mapped.scale.color_with_rgb_alpha(
-                Some(row.2.expect("mapped color value")),
-                mapped.lookup_rgb_alpha,
-            )?;
-        }
-        Ok(())
+    pub(crate) fn guide_samples(&self) -> impl Iterator<Item = f64> + '_ {
+        self.rows.iter().filter_map(|row| row.2)
     }
 
     pub(crate) fn continuous_semantics(

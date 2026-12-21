@@ -241,7 +241,7 @@ impl FacetMount<'_> {
     }
 }
 
-fn panel_appearance(
+pub(crate) fn panel_appearance(
     source: &PlotDescription,
     parent: &crate::theme::ResolvedTheme,
     explicit: Option<&crate::Theme>,
@@ -285,6 +285,14 @@ pub(crate) fn visit_frame_rows(
     Ok(())
 }
 
+pub(crate) fn measured_facet_source<'a>(
+    source: &'a PlotDescription,
+    key: Option<&crate::layout::FacetCell>,
+) -> &'a PlotDescription {
+    key.and_then(|key| source.payload.measured_facets.get(key))
+        .unwrap_or(source)
+}
+
 pub(crate) fn prepare_facet_scopes<'src>(
     source: &'src crate::builder::PlotDescription,
     builder: &mut super::registration::PlotRegistryBuilder<'src>,
@@ -320,10 +328,7 @@ pub(crate) fn prepare_facet_scopes<'src>(
     )?;
     let mut themes = source.payload.panel_themes.facets()?;
     for (slot, (grid_slot, cell, rows)) in panels.into_iter().enumerate() {
-        let source = rows
-            .original_cell(source)
-            .and_then(|key| source.payload.measured_facets.get(&key))
-            .unwrap_or(source);
+        let source = measured_facet_source(source, rows.original_cell(source).as_ref());
         let render_name = data::render_scope(source, &rows)?;
         let scope = super::registration::Scope::new(
             source,

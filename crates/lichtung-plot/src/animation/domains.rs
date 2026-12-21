@@ -183,9 +183,10 @@ impl Channels {
             let members = &mut self.groups[group.index].1;
             let channel = scale.key.1.as_str();
             if let Some((_, (_, previous))) = members.first() {
-                resolve::check_full_pair_compat(&previous.descriptor, &scale.descriptor).map_err(
-                    |e| e.with_prefix(&format!("{channel} from frame index {}", group.first)),
-                )?;
+                resolve::check_mounted_full_pair_compat(&previous.descriptor, &scale.descriptor)
+                    .map_err(|e| {
+                        e.with_prefix(&format!("{channel} from frame index {}", group.first))
+                    })?;
             }
             if let Some((bounds, true)) = scale.descriptor.scalar_domain() {
                 if let Some((prior, other)) = group.window {
@@ -248,6 +249,7 @@ pub(super) fn train(sources: &[RootSource<'_>]) -> Result<Vec<FrameTraining>> {
     let mut channels = Channels::default();
     let mut mounts = Vec::new();
     let mut explicit = Vec::new();
+    let mut guides = Vec::new();
     let mut offset = 0;
     for (index, source) in sources.iter().enumerate() {
         crate::operation::checkpoint()?;
@@ -263,11 +265,20 @@ pub(super) fn train(sources: &[RootSource<'_>]) -> Result<Vec<FrameTraining>> {
             index,
             (|| match source {
                 RootSource::Plot(plot) => {
+                    let start = explicit.len();
                     push_plot_groups(&mut explicit, plot, offset)?;
-                    add(offset, PanelPath::root(), plot, &plot.resolve_theme()?)?;
+                    let theme = plot.resolve_theme()?;
+                    for (_, members) in &mut explicit[start..] {
+                        for (_, (_, member)) in members {
+                            resolve::resolve_mounted_continuous(member, plot, &theme)?;
+                        }
+                    }
+                    add(offset, PanelPath::root(), plot, &theme)?;
                     Ok(offset + 1)
                 }
-                RootSource::Canvas(canvas) => frame_sources(canvas, offset, &mut explicit, add),
+                RootSource::Canvas(canvas) => {
+                    frame_sources(canvas, offset, &mut explicit, &mut guides, add)
+                }
             })(),
         )?;
         mounts.push(frame);
@@ -275,7 +286,7 @@ pub(super) fn train(sources: &[RootSource<'_>]) -> Result<Vec<FrameTraining>> {
     channels.groups.retain(|(_, members)| members.len() > 1);
     channels.groups.extend(explicit);
     let scales = Arc::new(
-        resolve::reconcile_resolved_groups(channels.groups).map_err(|e| {
+        resolve::reconcile_mounted_groups(channels.groups, guides).map_err(|e| {
             e.with_prefix(&format!("shared mappings of frames 0..{}", sources.len()))
         })?,
     );

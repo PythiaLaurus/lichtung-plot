@@ -88,23 +88,26 @@ impl ContinuousColorScale {
             self.get_normalization().validate_domain(domain.as_pair())?;
             return Ok(domain.clone());
         }
-        let (minimum, maximum) = crate::data::min_max(values.iter().copied(), family)?;
+        let bounds = crate::data::min_max(values.iter().copied(), family)?;
+        self.automatic_domain(bounds, family)
+    }
+
+    pub(crate) fn automatic_domain(
+        &self,
+        bounds: (f64, f64),
+        family: &str,
+    ) -> Result<ColorDomain, Error> {
+        let (minimum, maximum) = bounds;
+        self.get_normalization().validate_input(minimum)?;
+        self.get_normalization().validate_input(maximum)?;
         let Some(center) = self.get_center() else {
             let dom = ColorDomain::exact(minimum, maximum)?;
             self.get_normalization().validate_domain(dom.as_pair())?;
             return Ok(dom);
         };
-        let mut radius = 0.0_f64;
-        for value in values {
-            let distance = if *value >= center {
-                *value - center
-            } else {
-                center - *value
-            };
-            if !distance.is_finite() {
-                return Err(Error::Data(format!("{family}: cannot form a finite symmetric diverging domain around center {center}; set explicit color limits containing the center").into()));
-            }
-            radius = radius.max(distance);
+        let radius = (minimum - center).abs().max((maximum - center).abs());
+        if !radius.is_finite() {
+            return Err(Error::Data(format!("{family}: cannot form a finite symmetric diverging domain around center {center}; set explicit color limits containing the center").into()));
         }
         if radius == 0.0 {
             let dom = ColorDomain::exact(center, center)?;
@@ -641,7 +644,10 @@ impl ContinuousColors {
         Ok(None)
     }
 
-    pub(crate) fn guide_paint(&self, observed: &[f64]) -> Result<ColorbarPaint, Error> {
+    pub(crate) fn guide_paint(
+        &self,
+        observed: impl IntoIterator<Item = f64>,
+    ) -> Result<ColorbarPaint, Error> {
         use crate::data::source::source_arc;
         if let Some(blocks) =
             self.guide_bins(|low, high, value| Ok((low, high, self.color_rgba(Some(value))?)))?
@@ -658,7 +664,7 @@ impl ContinuousColors {
     fn required_guide_stops(
         &self,
         span: (f64, f64),
-        observed: &[f64],
+        observed: impl IntoIterator<Item = f64>,
     ) -> Result<Vec<(i64, GradientStop)>, Error> {
         use crate::render::coordinates::{CanonicalCoordinate, CoordinatePrecision};
 
@@ -687,7 +693,7 @@ impl ContinuousColors {
         if span.1 < 1.0 {
             push_req(span.1, self.normalized_color(None, span.1)?)?;
         }
-        for &value in observed {
+        for value in observed {
             if let NormalizedSample::Fraction(position) =
                 self.normalization.normalize(self.domain(), Some(value))?
             {
@@ -719,7 +725,10 @@ impl ContinuousColors {
         Ok(selected)
     }
 
-    fn guide_stops(&self, observed: &[f64]) -> Result<Vec<GradientStop>, Error> {
+    fn guide_stops(
+        &self,
+        observed: impl IntoIterator<Item = f64>,
+    ) -> Result<Vec<GradientStop>, Error> {
         let domain = self.domain();
         let span = self.normalization.guide_span(domain)?;
         if domain.0.total_cmp(&domain.1).is_eq() {

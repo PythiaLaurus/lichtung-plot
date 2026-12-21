@@ -57,6 +57,10 @@ pub(crate) struct EffectiveScaleOverrides {
         crate::scales::resolve::SharedScaleKey,
         std::sync::Arc<crate::scales::CategoricalColorScale>,
     >,
+    pub(crate) continuous_scales: std::collections::HashMap<
+        crate::scales::resolve::SharedScaleKey,
+        std::sync::Arc<crate::scales::ContinuousColorScale>,
+    >,
     pub(crate) color_formats: std::collections::HashMap<
         crate::scales::resolve::SharedScaleKey,
         std::sync::Arc<crate::numeric::format::NumericFormat>,
@@ -144,6 +148,64 @@ impl EffectiveScaleOverrides {
             })
     }
 
+    pub(crate) fn continuous_scale(
+        &self,
+        slot: crate::elements::LayerSlot,
+        channel: crate::scales::ScaleChannel,
+    ) -> Option<&crate::scales::ContinuousColorScale> {
+        self.continuous_scales
+            .get(&(slot, channel, None))
+            .map(std::sync::Arc::as_ref)
+    }
+
+    pub(crate) fn continuous_selection(
+        &self,
+        source: &PlotDescription,
+        owner: &crate::theme::ColorScales,
+        channel: crate::scales::ScaleChannel,
+    ) -> Result<crate::scales::ContinuousColorScale, Error> {
+        self.continuous_scale(crate::elements::LayerSlot::Primary, channel)
+            .map_or_else(
+                || source.continuous_selection_in(owner),
+                |scale| Ok(scale.clone()),
+            )
+    }
+
+    /// Install the unconstrained primary candidate at the same boundary as
+    /// coordinated selections, including native layers on a borrowed projection.
+    pub(crate) fn install_local_continuous(
+        &mut self,
+        source: &PlotDescription,
+        theme: &crate::theme::ResolvedTheme,
+    ) -> Result<(), Error> {
+        use crate::{
+            elements::LayerSlot,
+            plots::PlotKind,
+            scales::{ColorChannel, ScaleChannel},
+        };
+        let channel = match source.kind() {
+            PlotKind::Heatmap => ScaleChannel::FillColor,
+            PlotKind::Beeswarm if source.color_col().is_some() => ScaleChannel::PointColor,
+            PlotKind::Scatter
+                if matches!(
+                    source.point_color_spec(),
+                    Some(ColorChannel::Numeric { .. })
+                ) =>
+            {
+                ScaleChannel::PointColor
+            }
+            _ => return Ok(()),
+        };
+        if let std::collections::hash_map::Entry::Vacant(slot) =
+            self.continuous_scales
+                .entry((LayerSlot::Primary, channel, None))
+        {
+            let selection = source.continuous_selection_in(theme.color_scales())?;
+            slot.insert(std::sync::Arc::new(selection));
+        }
+        Ok(())
+    }
+
     #[must_use]
     pub(crate) fn color_format(
         &self,
@@ -191,6 +253,14 @@ impl EffectiveScaleOverrides {
                     }
                 }
             }
+            if let Some(entries) = reconciled.continuous_scales.get(&panel_idx) {
+                for ((panel, slot, ch, comp), scale) in entries {
+                    if panel == target {
+                        out.continuous_scales
+                            .insert((*slot, *ch, *comp), std::sync::Arc::clone(scale));
+                    }
+                }
+            }
             host_source.collect_normalized_color_formats_for_panel(target, &mut out.color_formats);
         };
         apply_panel(&root);
@@ -224,6 +294,12 @@ impl EffectiveScaleOverrides {
         for ((slot, ch, comp), scale) in &self.categorical_scales {
             if *slot == target {
                 out.categorical_scales
+                    .insert((primary, *ch, *comp), std::sync::Arc::clone(scale));
+            }
+        }
+        for ((slot, ch, comp), scale) in &self.continuous_scales {
+            if *slot == target {
+                out.continuous_scales
                     .insert((primary, *ch, *comp), std::sync::Arc::clone(scale));
             }
         }
@@ -690,7 +766,7 @@ impl<'src> PlotRegistrationBuild<'src> {
         operation: &crate::font::canonical::OperationContext,
         scales: &crate::scales::resolve::ReconciledScales,
         occurrence: usize,
-    ) {
+    ) -> Result<(), Error> {
         self.scope.scales = EffectiveScaleOverrides::from_reconciled(
             scales,
             occurrence,
@@ -700,12 +776,16 @@ impl<'src> PlotRegistrationBuild<'src> {
         if let Some(frame) = &operation.frame {
             frame.install(self);
         }
+        self.scope
+            .scales
+            .install_local_continuous(self.source, &self.appearance)?;
         if let Some(binding) = self.categorical.as_mut() {
             binding.install_shared(
                 self.scope.scales.primary_categorical_scale_arc().cloned(),
                 self.scope.scales.primary_categorical_order().cloned(),
             );
         }
+        Ok(())
     }
 
     pub(crate) fn has_canvas_axis(&self) -> bool {

@@ -4,7 +4,8 @@ mod measurements;
 use super::{Canvas, CanvasNodeMeta};
 use crate::layout::{fit, PanelPath};
 use crate::scales::resolve::{
-    resolve_plot_scale, resolve_plot_scale_in_panel, ReconciledScales, ResolvedPlotScale,
+    reconcile_mounted_groups, resolve_mounted_continuous, resolve_plot_scale,
+    resolve_plot_scale_in_panel, ReconciledScales, ResolvedPlotScale, ResolvedScaleGroup,
 };
 use crate::scales::{CategoricalColorScale, ScaleGroup, ScaleRef};
 use crate::Error;
@@ -113,15 +114,6 @@ pub(super) struct CanvasTreeScalePlan {
 }
 
 impl CanvasTreeScalePlan {
-    fn prepare<T: ScaleTopology>(topology: &T) -> Result<Self, Error> {
-        let node_bases = node_bases(topology)?;
-        let reconciled = reconcile_tree_scale_groups(topology, &node_bases, None)?;
-        Ok(Self {
-            reconciled,
-            node_bases,
-        })
-    }
-
     fn occurrence_id(&self, level: usize, local_index: usize) -> Result<usize, Error> {
         let base = *self
             .node_bases
@@ -134,21 +126,55 @@ impl CanvasTreeScalePlan {
 
 pub(super) enum CanvasScalePlan {
     Local(Vec<ReconciledScales>),
-    Tree(CanvasTreeScalePlan),
+    Tree(Box<CanvasTreeScalePlan>),
 }
 
 impl CanvasScalePlan {
-    pub(super) fn prepare(nodes: &[CanvasNodeMeta<'_>]) -> Result<Self, Error> {
+    pub(super) fn prepare(
+        nodes: &[CanvasNodeMeta<'_>],
+        appearances: &[Vec<Option<crate::theme::ResolvedTheme>>],
+        trained: bool,
+    ) -> Result<Self, Error> {
         let topology = RenderScaleTopology::new(nodes);
         if scale_groups_need_tree(&topology, None)? {
-            return Ok(Self::Tree(CanvasTreeScalePlan::prepare(&topology)?));
+            let node_bases = node_bases(&topology)?;
+            let mut groups = Vec::new();
+            collect_tree_scale_groups(&topology, &node_bases, None, &mut groups)?;
+            let reconciled = if trained {
+                crate::scales::resolve::reconcile_resolved_groups(groups)?
+            } else {
+                let mut guides = Vec::new();
+                for ((node, &base), themes) in nodes.iter().zip(&node_bases).zip(appearances) {
+                    collect_shared_colorbars(node.canvas, base, themes, &mut guides)?;
+                }
+                resolve_tree_mappings(&mut groups, nodes, &node_bases, appearances)?;
+                reconcile_mounted_groups(groups, guides)?
+            };
+            return Ok(Self::Tree(Box::new(CanvasTreeScalePlan {
+                reconciled,
+                node_bases,
+            })));
         }
         let mut plans = Vec::new();
         fit::reserve(&mut plans, topology.len(), "Canvas local scale plans")?;
-        for node in 0..topology.len() {
+        for (node, themes) in nodes.iter().zip(appearances) {
             crate::operation::check()?;
-            let canvas = topology.canvas(node);
-            plans.push(reconcile_local_scale_groups(canvas, &canvas.scale_groups)?);
+            let canvas = node.canvas;
+            let mut groups = local_scale_groups(canvas, &canvas.scale_groups)?;
+            let reconciled = if trained {
+                crate::scales::resolve::reconcile_resolved_groups(groups)?
+            } else {
+                let mut guides = Vec::new();
+                collect_shared_colorbars(canvas, 0, themes, &mut guides)?;
+                resolve_group_mappings(&mut groups, |index| {
+                    (
+                        canvas.placements.plot(index).expect("local scale mount"),
+                        themes[index].as_ref().expect("local scale appearance"),
+                    )
+                })?;
+                reconcile_mounted_groups(groups, guides)?
+            };
+            plans.push(reconciled);
         }
         Ok(Self::Local(plans))
     }
@@ -489,6 +515,14 @@ pub(super) fn reconcile_local_scale_groups(
     canvas: &Canvas,
     canvas_groups: &[ScaleGroup],
 ) -> Result<ReconciledScales, Error> {
+    let combined = local_scale_groups(canvas, canvas_groups)?;
+    crate::scales::resolve::reconcile_resolved_groups(combined)
+}
+
+fn local_scale_groups(
+    canvas: &Canvas,
+    canvas_groups: &[ScaleGroup],
+) -> Result<Vec<ResolvedScaleGroup>, Error> {
     let mut combined = Vec::new();
     for (index, plot) in canvas.placements.plots().enumerate() {
         crate::operation::check()?;
@@ -500,11 +534,169 @@ pub(super) fn reconcile_local_scale_groups(
     push_resolved_groups(&mut combined, canvas_groups, |member| {
         resolve_local_canvas_scale_ref(canvas, member)
     })?;
-    if combined.is_empty() {
-        Ok(ReconciledScales::default())
-    } else {
-        crate::scales::resolve::reconcile_resolved_groups(combined)
+    Ok(combined)
+}
+
+fn resolve_group_mappings<'a>(
+    groups: &mut [ResolvedScaleGroup],
+    mount: impl Fn(
+        usize,
+    ) -> (
+        &'a crate::builder::PlotDescription,
+        &'a crate::theme::ResolvedTheme,
+    ),
+) -> Result<(), Error> {
+    for (_, members) in groups {
+        for (_, (occurrence, member)) in members {
+            crate::operation::check()?;
+            let (source, theme) = mount(*occurrence);
+            resolve_mounted_continuous(member, source, theme)?;
+        }
     }
+    Ok(())
+}
+
+fn resolve_tree_mappings(
+    groups: &mut [ResolvedScaleGroup],
+    nodes: &[CanvasNodeMeta<'_>],
+    bases: &[usize],
+    appearances: &[Vec<Option<crate::theme::ResolvedTheme>>],
+) -> Result<(), Error> {
+    resolve_group_mappings(groups, |occurrence| {
+        let node = bases.partition_point(|&base| base <= occurrence) - 1;
+        let index = occurrence - bases[node];
+        (
+            nodes[node]
+                .canvas
+                .placements
+                .plot(index)
+                .expect("tree scale mount"),
+            appearances[node][index]
+                .as_ref()
+                .expect("tree scale appearance"),
+        )
+    })
+}
+
+fn collect_shared_colorbars(
+    canvas: &Canvas,
+    base: usize,
+    themes: &[Option<crate::theme::ResolvedTheme>],
+    guides: &mut Vec<ResolvedScaleGroup>,
+) -> Result<(), Error> {
+    if !canvas.has_shared_continuous_guide() {
+        return Ok(());
+    }
+    let mut members = Vec::new();
+    let mut identity = None;
+    for (index, plot) in canvas.placements.plots().enumerate() {
+        crate::operation::check()?;
+        let Some(plot) = plot.filter(|plot| Canvas::contributes_continuous_guide(plot)) else {
+            continue;
+        };
+        let theme = themes[index].as_ref().expect("continuous guide mount");
+        let channel = if plot.kind() == crate::spec::PlotKind::Heatmap {
+            crate::scales::ScaleChannel::FillColor
+        } else {
+            crate::scales::ScaleChannel::PointColor
+        };
+        let mut include = |facet: Option<&crate::layout::FacetCell>,
+                           rows: Option<&[usize]>|
+         -> Result<(), Error> {
+            let path = facet.map_or_else(PanelPath::root, |cell| {
+                PanelPath::root().facet(cell.clone())
+            });
+            let local =
+                crate::orchestrator::facets::measured_facet_source(plot, facet).scale_view(&path);
+            let mut member =
+                crate::scales::resolve::native_colorbar_member(local, &path, rows, channel)?;
+            let reference = ScaleRef::at(path, crate::elements::LayerSlot::Primary, channel);
+            resolve_mounted_continuous(&mut member, plot, theme)?;
+            include_colorbar_identity(canvas, local, theme, &member, rows, &mut identity)?;
+            fit::reserve_growth(&mut members, 1, "shared colorbar mounts")?;
+            members.push((reference, (base + index, member)));
+            Ok(())
+        };
+        if plot.has_facets() {
+            crate::orchestrator::facets::visit_frame_rows(plot, |rows, cell| {
+                include(Some(cell), rows.selected().map(|(slots, _)| slots))
+            })?;
+        } else {
+            include(None, None)?;
+        }
+    }
+    if !members.is_empty() {
+        fit::reserve_growth(guides, 1, "shared colorbars")?;
+        guides.push((crate::scales::ScaleShare::Full, members));
+    }
+    Ok(())
+}
+
+#[derive(PartialEq)]
+struct ContinuousGuideIdentity {
+    field: crate::data::category::RawField,
+    title: crate::Text,
+    format: Option<std::sync::Arc<crate::NumericFormat>>,
+    missing: Option<crate::decorations::legend::descriptor::MissingKey>,
+}
+
+fn include_colorbar_identity(
+    canvas: &Canvas,
+    source: &crate::builder::PlotDescription,
+    theme: &crate::theme::ResolvedTheme,
+    member: &ResolvedPlotScale,
+    rows: Option<&[usize]>,
+    identity: &mut Option<ContinuousGuideIdentity>,
+) -> Result<(), Error> {
+    use crate::decorations::legend::descriptor::incompatible_continuous_guide;
+    use crate::scales::resolve::ScaleDescriptor;
+    let ScaleDescriptor::ContinuousColor { scale, .. } = &member.descriptor else {
+        return Err(incompatible_continuous_guide());
+    };
+    let field = source
+        .color_guide_field()
+        .ok_or_else(incompatible_continuous_guide)?;
+    let mut policy = crate::orchestrator::registration::PlotScopePolicy::for_source(source, None);
+    canvas.configure_mounted_guides(source, &mut policy);
+    let title = source.prepare_color_label(canvas.labels.as_ref().map(|_| &policy.labels))?;
+    let mut formats = std::collections::HashMap::new();
+    let root = PanelPath::root();
+    source.collect_normalized_color_formats_for_panel(&root, &mut formats);
+    if member.scoped_key.0 != root {
+        source.collect_normalized_color_formats_for_panel(&member.scoped_key.0, &mut formats);
+    }
+    let missing = if source.kind() == crate::spec::PlotKind::Heatmap {
+        let local = source
+            .payload
+            .panel_themes
+            .get(&member.scoped_key.0)
+            .map(|explicit| {
+                crate::orchestrator::facets::panel_appearance(source, theme, Some(explicit))
+            })
+            .transpose()?;
+        crate::plots::heatmap::shared_missing_key(
+            source,
+            rows,
+            scale,
+            local.as_ref().unwrap_or(theme),
+        )?
+    } else {
+        None
+    };
+    let current = ContinuousGuideIdentity {
+        field,
+        title,
+        format: formats.remove(&member.key),
+        missing,
+    };
+    if identity
+        .as_ref()
+        .is_some_and(|previous| previous != &current)
+    {
+        return Err(incompatible_continuous_guide());
+    }
+    identity.get_or_insert(current);
+    Ok(())
 }
 
 /// Give each native plot a unique scale occurrence across all frames while
@@ -512,7 +704,8 @@ pub(super) fn reconcile_local_scale_groups(
 pub(crate) fn frame_sources(
     canvas: &Canvas,
     base: usize,
-    groups: &mut Vec<crate::scales::resolve::ResolvedScaleGroup>,
+    groups: &mut Vec<ResolvedScaleGroup>,
+    guides: &mut Vec<ResolvedScaleGroup>,
     mut visit: impl FnMut(
         usize,
         PanelPath,
@@ -528,21 +721,27 @@ pub(crate) fn frame_sources(
             .checked_add(base)
             .ok_or_else(|| Error::Data("frame occurrence count overflowed".into()))?;
     }
+    let start = groups.len();
     collect_tree_scale_groups(&topology, &bases, None, groups)?;
-    for (node, start) in nodes.iter().zip(&bases) {
-        let placements = &node.canvas.placements;
-        let (_, appearances) = super::resolve_appearances(
+    let appearances = crate::data::source::collect_source(nodes.iter().map(|node| {
+        super::resolve_appearances(
             node.effective_theme,
-            placements,
+            &node.canvas.placements,
             &node.canvas.guide_text_layouts,
-        )?;
+        )
+        .map(|(_, plots)| plots)
+    }))?;
+    resolve_tree_mappings(&mut groups[start..], &nodes, &bases, &appearances)?;
+    for ((node, start), themes) in nodes.iter().zip(&bases).zip(&appearances) {
+        let placements = &node.canvas.placements;
+        collect_shared_colorbars(node.canvas, *start, themes, guides)?;
         for (slot, plot) in placements.plots().enumerate() {
             if let Some(plot) = plot {
                 visit(
                     *start + slot,
                     placements.owner_path_prefixed(&node.prefix_path, slot),
                     plot,
-                    appearances[slot].as_ref().expect("mounted plot appearance"),
+                    themes[slot].as_ref().expect("mounted plot appearance"),
                 )?;
             }
         }

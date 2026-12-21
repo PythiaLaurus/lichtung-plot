@@ -129,13 +129,7 @@ impl HeatmapData {
         let domain = self.color.domain();
         let missing = self
             .has_missing
-            .then(|| -> Result<_, Error> {
-                Ok(crate::decorations::legend::descriptor::MissingKey {
-                    fill: self.missing_cell_fill(theme),
-                    outline: theme.marks.get_cells().get_missing_key_outline().cloned(),
-                    label: crate::data::source::copy_source_string("Missing")?,
-                })
-            })
+            .then(|| missing_key(self.missing_cell_fill(theme), theme))
             .transpose()?;
         Ok(
             crate::decorations::legend::descriptor::ContinuousSemantics {
@@ -147,37 +141,8 @@ impl HeatmapData {
         )
     }
 
-    pub(crate) fn guide_samples(&self) -> Result<Vec<f64>, Error> {
-        Self::present_samples(&self.cells)
-    }
-
-    fn present_samples(cells: &[Option<f64>]) -> Result<Vec<f64>, Error> {
-        crate::data::source::collect_source(cells.iter().flatten().copied().map(Ok))
-    }
-
-    pub(crate) fn install_shared_domain(
-        &mut self,
-        descriptor: &crate::decorations::legend::descriptor::ContinuousDescriptor,
-    ) -> Result<(), Error> {
-        let color = PreparedHeatmapColor::resolve(
-            ResolvedColorDomain {
-                minimum: descriptor.domain.0,
-                maximum: descriptor.domain.1,
-                center: descriptor.center,
-            },
-            descriptor.selection.clone(),
-        )?;
-        let fills = crate::data::source::collect_source(
-            self.cells
-                .iter()
-                .map(|value| value.map(|v| color.scale.color_rgba(Some(v))).transpose()),
-        )?;
-        self.color = color;
-        self.fills = fills;
-        self.colorbar = descriptor.paint.clone();
-        self.colorbar_values = Some(descriptor.ticks.clone());
-        self.pending_colorbar.clone_from(&descriptor.pending);
-        Ok(())
+    pub(crate) fn guide_samples(&self) -> impl Iterator<Item = f64> + '_ {
+        self.cells.iter().flatten().copied()
     }
 
     pub(crate) fn guide_descriptor(
@@ -1729,6 +1694,92 @@ fn category_levels(
     }
 }
 
+/// Missing blocks are guide compatibility, so discover them before preparation
+/// can format any colorbar. A valid grid has one row per admitted cell; a
+/// missing observation or fewer rows than active cells needs the missing key.
+pub(crate) fn shared_missing_key(
+    source: &PlotDescription,
+    rows: Option<&[usize]>,
+    selection: &ContinuousColorScale,
+    theme: &crate::theme::ResolvedTheme,
+) -> Result<Option<crate::decorations::legend::descriptor::MissingKey>, Error> {
+    use crate::data::DataColumn;
+    use std::collections::{HashMap, HashSet};
+
+    let values = source
+        .input_ref()
+        .continuous_color()
+        .expect("native Heatmap colors");
+    let selected = || {
+        (0..rows.map_or(values.len(), <[usize]>::len)).map(|row| rows.map_or(row, |rows| rows[row]))
+    };
+    let has_null = selected().any(|row| values.get(row).flatten().is_none());
+    if !has_null {
+        let shape = source.heatmap_layout_spec();
+        let triangular = shape != HeatmapLayout::Cartesian;
+        let mut normalized = HashMap::new();
+        let mut categories = [HashSet::new(), HashSet::new()];
+        for (side, column) in [source.x_col(), source.y_col()].into_iter().enumerate() {
+            let Some(DataColumn::Category(column)) =
+                column.and_then(|column| source.data_column(column))
+            else {
+                return Err(Error::Data(
+                    "heatmap axes require categorical inputs".into(),
+                ));
+            };
+            for row in selected() {
+                crate::operation::check()?;
+                let value = column
+                    .get(row)
+                    .flatten()
+                    .ok_or_else(|| Error::Data("heatmap category cannot be missing".into()))?;
+                let level = if let Some(level) = normalized.get(value) {
+                    std::sync::Arc::clone(level)
+                } else {
+                    let level =
+                        std::sync::Arc::new(crate::data::source::normalize_source_string(value)?);
+                    normalized.insert(value, std::sync::Arc::clone(&level));
+                    level
+                };
+                categories[if triangular { 0 } else { side }].insert(level);
+            }
+        }
+        let [x, y] = categories.each_ref().map(HashSet::len);
+        let expected = match shape {
+            HeatmapLayout::Cartesian => x.saturating_mul(y),
+            HeatmapLayout::LowerTriangle { diagonal }
+            | HeatmapLayout::UpperTriangle { diagonal } => {
+                x.saturating_mul(if diagonal {
+                    x.saturating_add(1)
+                } else {
+                    x.saturating_sub(1)
+                }) / 2
+            }
+        };
+        if rows.map_or(values.len(), <[usize]>::len) >= expected {
+            return Ok(None);
+        }
+    }
+    Ok(Some(missing_key(
+        selection
+            .get_extremes()
+            .missing
+            .unwrap_or_else(|| theme.marks.get_cells().get_missing_fill()),
+        theme,
+    )?))
+}
+
+fn missing_key(
+    fill: crate::Color,
+    theme: &crate::theme::ResolvedTheme,
+) -> Result<crate::decorations::legend::descriptor::MissingKey, Error> {
+    Ok(crate::decorations::legend::descriptor::MissingKey {
+        fill,
+        outline: theme.marks.get_cells().get_missing_key_outline().cloned(),
+        label: crate::data::source::copy_source_string("Missing")?,
+    })
+}
+
 pub(crate) fn prepare(
     chart: &crate::builder::PlotDescription,
     data: crate::data::PlotData<'_, '_>,
@@ -1849,7 +1900,10 @@ pub(crate) fn prepare(
     let mut finite = Vec::new();
     crate::data::source::reserve_source(&mut finite, fills.len())?;
 
-    finite.extend(fills.iter().flatten().copied());
+    for value in fills.iter().flatten().copied() {
+        selection.get_normalization().validate_input(value)?;
+        finite.push(value);
+    }
     let shared_domain = data
         .scales()
         .numeric_domain(
@@ -1997,9 +2051,11 @@ pub(crate) fn prepare(
     } else {
         None
     };
-    let colorbar = color
-        .scale
-        .guide_paint(&HeatmapData::present_samples(&cells)?)?;
+    let colorbar = if local_colorbar && !suppress_colorbar {
+        color.scale.guide_paint(cells.iter().flatten().copied())?
+    } else {
+        crate::theme::ColorbarPaint::Gradient(std::sync::Arc::default())
+    };
     let prepared = HeatmapData {
         slots,
         x_len: x_levels.len(),

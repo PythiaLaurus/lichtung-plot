@@ -300,9 +300,7 @@ fn cell_alpha_retains_original_members_through_normalized_order_and_missing_grid
     assert_eq!(
         prepared
             .guide_samples()
-            .unwrap()
-            .iter()
-            .map(|value| value.to_bits())
+            .map(f64::to_bits)
             .collect::<Vec<_>>(),
         [-1.0_f64, 0.0, 1.0].map(f64::to_bits)
     );

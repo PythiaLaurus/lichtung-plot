@@ -834,7 +834,9 @@ mod tests {
     use super::{Normalization, NormalizedSample};
 
     #[test]
-    fn symlog_rejects_folded_wings_even_on_direct_variants() {
+    fn invalid_log_parameters_are_rejected_by_normalizers_and_color_scales() {
+        use crate::scales::{ColorLut, ComponentColorScale, ContinuousColorScale};
+
         // With base 1/2 the outer branch maps 2 to 1 + log_(1/2)(2) = 0,
         // the same value as the origin. No inverse can recover both.
         let folded = Normalization::SymLog {
@@ -849,6 +851,31 @@ mod tests {
         assert!(folded.validate_input(0.0).is_err());
         for base in [f64::NAN, f64::INFINITY, -2.0, 0.0, 0.5, 1.0] {
             assert!(Normalization::symlog(1.0, 1.0, base).is_err());
+        }
+        for invalid in [
+            folded,
+            Normalization::SymLog {
+                linthresh: 0.,
+                linscale: 1.,
+                base: 2.,
+            },
+            Normalization::SymLog {
+                linthresh: 1.,
+                linscale: -1.,
+                base: 2.,
+            },
+            Normalization::Log { base: 1. },
+        ] {
+            assert!(invalid.validate_input(1.).is_err());
+            assert!(ContinuousColorScale::sequential(None, None)
+                .unwrap()
+                .normalization(invalid.clone())
+                .is_err());
+            let lut = ColorLut::from_rgb8(1, 1, &[0, 0, 0]).unwrap();
+            assert!(ComponentColorScale::table(lut)
+                .unwrap()
+                .table_normalizations([Normalization::Linear, invalid])
+                .is_err());
         }
     }
 
@@ -876,39 +903,6 @@ mod tests {
                 panic!("in-domain symlog value");
             };
             assert!((norm.inverse(domain, t).unwrap() - x).abs() < 1e-12);
-        }
-    }
-
-    #[test]
-    fn implicit_color_domains_validate_log_parameters_at_declaration() {
-        use crate::scales::{ColorLut, ComponentColorScale, ContinuousColorScale};
-        for invalid in [
-            Normalization::SymLog {
-                linthresh: 1.,
-                linscale: 1.,
-                base: 0.5,
-            },
-            Normalization::SymLog {
-                linthresh: 0.,
-                linscale: 1.,
-                base: 2.,
-            },
-            Normalization::SymLog {
-                linthresh: 1.,
-                linscale: -1.,
-                base: 2.,
-            },
-            Normalization::Log { base: 1. },
-        ] {
-            assert!(ContinuousColorScale::sequential(None, None)
-                .unwrap()
-                .normalization(invalid.clone())
-                .is_err());
-            let lut = ColorLut::from_rgb8(1, 1, &[0, 0, 0]).unwrap();
-            assert!(ComponentColorScale::table(lut)
-                .unwrap()
-                .table_normalizations([Normalization::Linear, invalid])
-                .is_err());
         }
     }
 

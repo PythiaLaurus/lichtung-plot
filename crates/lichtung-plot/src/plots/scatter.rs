@@ -474,7 +474,11 @@ impl PreparedScatter {
         }
         let resolved_numeric_color = match color_channel {
             Some(crate::scales::ColorChannel::Numeric { values, .. }) => {
-                let selection = chart.continuous_selection_in(theme.color_scales())?;
+                let selection = scope_scales.continuous_selection(
+                    chart,
+                    theme.color_scales(),
+                    crate::scales::ScaleChannel::PointColor,
+                )?;
                 for v in values.iter().flatten() {
                     selection.get_normalization().validate_input(v)?;
                 }

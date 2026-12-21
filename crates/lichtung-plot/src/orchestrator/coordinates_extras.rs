@@ -3613,7 +3613,11 @@ fn emit_channel_guides(
                     concrete,
                     None,
                 ) {
-                    let selection = host.continuous_selection_in(theme.color_scales())?;
+                    let selection = host_registered.scope.scales.continuous_selection(
+                        host,
+                        theme.color_scales(),
+                        concrete,
+                    )?;
                     let dom = resolve_numeric_color_domain(
                         host,
                         Some(&host_registered.scope.scales),
@@ -3817,7 +3821,8 @@ fn emit_plot_source_channel_guides(
     }
 
     if let Some(ColorChannel::Numeric { values, unit }) = source.point_color_spec() {
-        let selection = source.continuous_selection_in(theme.color_scales())?;
+        let selection =
+            scales.continuous_selection(source, theme.color_scales(), ScaleChannel::PointColor)?;
         let domain = resolve_numeric_color_domain(
             source,
             Some(scales),
@@ -3866,7 +3871,8 @@ fn emit_plot_source_channel_guides(
                 } else {
                     ScaleChannel::PointColor
                 };
-                let selection = source.continuous_selection_in(theme.color_scales())?;
+                let selection =
+                    scales.continuous_selection(source, theme.color_scales(), concrete)?;
                 let domain = resolve_numeric_color_domain(
                     source,
                     Some(scales),
@@ -4076,14 +4082,20 @@ fn emit_authored_layer_channel_guides(
     if let Some(ch) = layer.point_color.as_ref() {
         match ch {
             ColorChannel::Numeric { values, unit } => {
-                let selection = match layer
-                    .continuous_color_scale
-                    .as_ref()
-                    .or_else(|| host.continuous_color_scale_spec())
+                let selection = if let Some(scale) =
+                    host_scales.continuous_scale(slot, ScaleChannel::PointColor)
                 {
-                    Some(s) => s.resolved_in(theme.color_scales())?,
-                    None => crate::theme::ContinuousColorScale::sequential(None, None)?
-                        .resolved_in(theme.color_scales())?,
+                    scale.clone()
+                } else {
+                    match layer
+                        .continuous_color_scale
+                        .as_ref()
+                        .or_else(|| host.continuous_color_scale_spec())
+                    {
+                        Some(scale) => scale.resolved_in(theme.color_scales())?,
+                        None => crate::theme::ContinuousColorScale::sequential(None, None)?
+                            .resolved_in(theme.color_scales())?,
+                    }
                 };
                 let domain = resolve_numeric_color_domain(
                     host,
@@ -4378,7 +4390,7 @@ fn emit_numeric_colorbar_block(
             fill,
         ));
     };
-    match resolved_color.guide_paint(&[])? {
+    match resolved_color.guide_paint([])? {
         crate::theme::ColorbarPaint::Bins(blocks) => {
             for &(f0, f1, paint) in blocks.iter() {
                 block(f0, f1, FillStyle::tile(paint));
@@ -4971,7 +4983,7 @@ fn emit_component_color_block(
             }
             // Use the same projected stop and boundary positions as a
             // standalone colorbar, including cropped domains and alpha.
-            match rc.guide_paint(&[])? {
+            match rc.guide_paint([])? {
                 crate::theme::ColorbarPaint::Gradient(stops) => {
                     let rect = PixelRect::new(base_x, base_x + bar_w, cy - bar_h, cy);
                     let middle = cy - 0.5 * bar_h;

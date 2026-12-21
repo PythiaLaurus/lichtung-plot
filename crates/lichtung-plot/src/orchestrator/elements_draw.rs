@@ -9782,9 +9782,12 @@ impl<'a> AuthoredLayerScaleContext<'a> {
             shared_line_width_domain,
             shared_component_domains,
             shared_categorical_order,
-            continuous_color_scale: layer
-                .continuous_color_scale
-                .clone()
+            continuous_color_scale: scope_scales
+                .and_then(|scales| {
+                    scales.continuous_scale(layer_slot, crate::scales::ScaleChannel::PointColor)
+                })
+                .cloned()
+                .or_else(|| layer.continuous_color_scale.clone())
                 .or_else(|| source.continuous_color_scale_spec().cloned()),
             categorical_color_scale,
             source,

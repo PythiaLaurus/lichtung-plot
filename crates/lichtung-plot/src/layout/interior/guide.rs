@@ -486,6 +486,7 @@ pub(crate) fn prepare_guide_contribution(
     appearance: &crate::theme::ResolvedTheme,
     scientific_overlays: &[crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'_>],
     operation: &crate::font::canonical::OperationContext,
+    shared_continuous: Option<&crate::decorations::legend::descriptor::ContinuousDescriptor>,
 ) -> Result<GuideContribution, Error> {
     let alpha = alpha_sources(source, scope, family, axes, appearance)?;
     let content = source.legend_content_spec();
@@ -532,7 +533,18 @@ pub(crate) fn prepare_guide_contribution(
             operation,
             &mut keys,
         )?;
-        let continuous = continuous_source(source, scope, family, appearance)?;
+        let continuous = if let Some(mut descriptor) = shared_continuous.cloned() {
+            let channel = if source.kind() == PlotKind::Heatmap {
+                crate::scales::ScaleChannel::FillColor
+            } else {
+                crate::scales::ScaleChannel::PointColor
+            };
+            descriptor.channel = Some(channel);
+            bind_continuous_source(scope, &mut descriptor, channel)?;
+            Some(crate::data::source::source_arc(descriptor)?)
+        } else {
+            continuous_source(source, scope, family, appearance)?
+        };
         let facet_shared_alpha =
             source.has_facets() && !matches!(source.kind(), PlotKind::Heatmap | PlotKind::Beeswarm);
         let defer_local_alpha = policy.discrete_guide_use
@@ -791,7 +803,11 @@ pub(crate) fn prepare_discrete_guides(
     registered: &mut [PlotRegistrationBuild<'_>],
     resources: &crate::font::canonical::OperationContext,
     facet_theme: Option<&crate::theme::ResolvedTheme>,
-    canvas_owner: Option<(&crate::canvas::Placements, usize)>,
+    canvas_owner: Option<(
+        &crate::canvas::Placements,
+        usize,
+        Option<&crate::decorations::legend::descriptor::ContinuousDescriptor>,
+    )>,
 ) -> Result<Option<std::sync::Arc<PreparedGuide>>, Error> {
     let mut panels = Vec::new();
     crate::data::source::reserve_source(&mut panels, registered.len())?;
@@ -808,6 +824,7 @@ pub(crate) fn prepare_discrete_guides(
             &panel.appearance,
             &panel.scientific_overlays,
             resources,
+            canvas_owner.and_then(|(_, _, continuous)| continuous),
         )?);
     }
     let order = parent_guide_order(
@@ -840,7 +857,7 @@ pub(crate) fn prepare_discrete_guides(
         &order,
         resources,
         facet_theme,
-        canvas_owner,
+        canvas_owner.map(|(placements, slot, _)| (placements, slot)),
     )?;
     for (registered, guide) in registered.iter_mut().zip(panels) {
         registered.guide = Some(guide);
@@ -985,18 +1002,27 @@ pub(crate) fn continuous_source(
     };
     if let Some(descriptor) = &mut descriptor {
         if let Some(channel) = descriptor.channel {
-            let mut sources = Vec::new();
-            crate::data::source::reserve_source(&mut sources, 1)?;
-            sources.push(
-                crate::decorations::legend::descriptor::ContinuousGuideSource {
-                    owner: scope.address.clone(),
-                    channel,
-                },
-            );
-            descriptor.sources = crate::decorations::legend::discrete::shared_slice(sources)?;
+            bind_continuous_source(scope, descriptor, channel)?;
         }
     }
     descriptor.map(crate::data::source::source_arc).transpose()
+}
+
+fn bind_continuous_source(
+    scope: &Scope,
+    descriptor: &mut crate::decorations::legend::descriptor::ContinuousDescriptor,
+    channel: crate::scales::ScaleChannel,
+) -> Result<(), Error> {
+    let mut sources = Vec::new();
+    crate::data::source::reserve_source(&mut sources, 1)?;
+    sources.push(
+        crate::decorations::legend::descriptor::ContinuousGuideSource {
+            owner: scope.address.clone(),
+            channel,
+        },
+    );
+    descriptor.sources = crate::decorations::legend::discrete::shared_slice(sources)?;
+    Ok(())
 }
 
 pub(crate) fn alpha_sources(

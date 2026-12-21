@@ -1166,8 +1166,16 @@ fn plot_floating_target_protects_only_its_nested_scientific_frame() -> lichtung_
 #[test]
 fn scientific_placement_primary_rows_keep_their_family_on_both_paths() -> lichtung_plot::Result<()>
 {
-    use lichtung_plot::{data::SourceRows, elements::ElementEdit};
-    let plot = scatter().source_rows(SourceRows::new([71, 904, 28])?);
+    use lichtung_plot::{
+        data::SourceRows, elements::ElementEdit, guides::LegendPolicy, output::Format,
+    };
+    let plot = scatter()
+        .point_color(ColorChannel::numeric(NumericValues::new(
+            "signal",
+            [0., 5., 20.],
+        )))
+        .legend(LegendPolicy::Hidden)
+        .source_rows(SourceRows::new([71, 904, 28])?);
     let snapshot = plot.read_element(&plot.element_ref(LayerSlot::Primary)?)?;
     let base = plot.size(400, 300).render()?;
     let page = Canvas::free()
@@ -1192,6 +1200,17 @@ fn scientific_placement_primary_rows_keep_their_family_on_both_paths() -> lichtu
         .replace_element(&right, Element::point())
         .is_err());
     let old = page.render()?;
+    let data = old.encode(Format::svg().preserve_text(true))?;
+    let doc = roxmltree::Document::parse(std::str::from_utf8(data.as_ref()).unwrap()).unwrap();
+    let fills: Vec<_> = doc
+        .descendants()
+        .filter(|node| node.has_tag_name("circle"))
+        .map(|node| node.attribute("fill").unwrap())
+        .collect();
+    assert_eq!(
+        fills,
+        ["#58749F", "#446392", "#08306B", "#58749F", "#446392", "#08306B"]
+    );
     let page = page.edit_elements(
         [left.row_id(904), right.row_id(904)],
         ElementEdit::point_size(12.)?,

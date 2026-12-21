@@ -5661,6 +5661,27 @@ impl Canvas {
         })
     }
 
+    fn has_shared_continuous_guide(&self) -> bool {
+        if self.legend_policy != CanvasLegendPolicy::Shared {
+            return false;
+        }
+        if !self.legend_content.is_replace() {
+            return true;
+        }
+        let mut needs_colorbar = false;
+        self.legend_content.visit_native_refs(&mut |reference| {
+            needs_colorbar |= reference.kind() == crate::guides::LegendGroupKind::Colorbar;
+        });
+        needs_colorbar
+    }
+
+    fn contributes_continuous_guide(source: &crate::builder::PlotDescription) -> bool {
+        source.payload.primary_present
+            && matches!(source.kind(), PlotKind::Heatmap | PlotKind::Beeswarm)
+            && source.color_dimension_key().is_some()
+            && source.legend_policy_spec() != crate::guides::LegendPolicy::Hidden
+    }
+
     fn continuous_shared_contributors<'v>(
         &self,
         registry: &'v crate::orchestrator::registration::PlotRegistryBuilder<'_>,
@@ -5672,9 +5693,7 @@ impl Canvas {
         for (index, plot) in self.placements.plots().enumerate() {
             crate::operation::check()?;
             let Some(plot) = plot else { continue };
-            if plot.color_dimension_key().is_none()
-                || plot.legend_policy_spec() == crate::guides::LegendPolicy::Hidden
-            {
+            if !Self::contributes_continuous_guide(plot) {
                 continue;
             }
             let panels = &registry.panels[Self::guide_slots(slots[index].as_ref())?];
@@ -5703,29 +5722,6 @@ impl Canvas {
         Ok(contributors)
     }
 
-    fn validate_continuous_shared_guide(
-        &self,
-        registry: &crate::orchestrator::registration::PlotRegistryBuilder<'_>,
-        slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
-        operation: &crate::font::canonical::OperationContext,
-        level: usize,
-    ) -> Result<(), Error> {
-        if self.legend_policy != CanvasLegendPolicy::Shared
-            || self.placements.plots().flatten().next().is_none()
-        {
-            return Ok(());
-        }
-        let contributors = self.continuous_shared_contributors(registry, slots, operation)?;
-        let _ = crate::decorations::legend::descriptor::merge_continuous(
-            &operation.root_identity(),
-            operation,
-            contributors,
-            crate::decorations::legend::descriptor::SharedTicksMaterialization::Suppressed,
-            Some(level),
-        )?;
-        Ok(())
-    }
-
     fn prepare_continuous_shared_guide(
         &self,
         registry: &crate::orchestrator::registration::PlotRegistryBuilder<'_>,
@@ -5733,71 +5729,22 @@ impl Canvas {
         operation: &crate::font::canonical::OperationContext,
         level: usize,
     ) -> Result<Option<crate::decorations::legend::descriptor::ContinuousDescriptor>, Error> {
-        if self.legend_policy != CanvasLegendPolicy::Shared {
+        if !self.has_shared_continuous_guide() {
             return Ok(None);
         }
-        if self.placements.plots().flatten().next().is_none() {
-            return Ok(None);
-        }
-
         let contributors = self.continuous_shared_contributors(registry, slots, operation)?;
-        let ticks_mode = if self.legend_content.is_replace() {
-            if self.legend_content.has_native_refs() {
-                crate::decorations::legend::descriptor::SharedTicksMaterialization::Deferred
-            } else {
-                crate::decorations::legend::descriptor::SharedTicksMaterialization::Suppressed
-            }
-        } else if self.legend_content.has_edits() {
+        let ticks_mode = if self.legend_content.is_replace() || self.legend_content.has_edits() {
             crate::decorations::legend::descriptor::SharedTicksMaterialization::Deferred
         } else {
             crate::decorations::legend::descriptor::SharedTicksMaterialization::Immediate
         };
-        crate::decorations::legend::descriptor::merge_continuous(
+        crate::decorations::legend::descriptor::prepare_shared_continuous(
             &operation.root_identity(),
             operation,
-            contributors,
+            &contributors,
             ticks_mode,
             Some(level),
         )
-    }
-
-    fn install_shared_continuous_domain(
-        &self,
-        registry: &mut crate::orchestrator::registration::PlotRegistryBuilder<'_>,
-        slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
-        descriptor: &crate::decorations::legend::descriptor::ContinuousDescriptor,
-    ) -> Result<(), Error> {
-        for (index, plot) in self.placements.plots().enumerate() {
-            let Some(plot) = plot else { continue };
-            if plot.color_dimension_key().is_none()
-                || plot.legend_policy_spec() == crate::guides::LegendPolicy::Hidden
-            {
-                continue;
-            }
-            for registered in &mut registry.panels[Self::guide_slots(slots[index].as_ref())?] {
-                crate::operation::check()?;
-                match plot.kind() {
-                    PlotKind::Heatmap => {
-                        if let Some(crate::orchestrator::registration::PreparedFamily::Heatmap(
-                            marks,
-                        )) = &mut registered.family
-                        {
-                            marks.install_shared_domain(descriptor)?;
-                        }
-                    }
-                    PlotKind::Beeswarm => {
-                        if let Some(crate::orchestrator::registration::PreparedFamily::Beeswarm(
-                            marks,
-                        )) = &mut registered.family
-                        {
-                            marks.install_shared_domain(descriptor)?;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        Ok(())
     }
 
     /// Coordinate scientific categorical color identities before fonts,
@@ -5914,6 +5861,7 @@ impl Canvas {
         resources: &crate::font::canonical::OperationContext,
         level: usize,
     ) -> Result<Option<Arc<PreparedGuide>>, Error> {
+        let continuous = self.prepare_continuous_shared_guide(registry, slots, resources, level)?;
         let mut contributions = Vec::new();
         crate::data::source::reserve_source(&mut contributions, self.placements.len())?;
         for (index, plot) in self.placements.plots().enumerate() {
@@ -5933,7 +5881,13 @@ impl Canvas {
                 panels,
                 resources,
                 facet.map(|grid| grid.appearance.as_ref()),
-                Some((&self.placements, index)),
+                Some((
+                    &self.placements,
+                    index,
+                    Self::contributes_continuous_guide(source)
+                        .then_some(continuous.as_ref())
+                        .flatten(),
+                )),
             )?;
             if self.legend_policy == CanvasLegendPolicy::Shared {
                 if let Some(descriptor) = &root_guide {
@@ -6316,7 +6270,7 @@ impl Canvas {
                 .expect("Canvas level");
             let index = panel.scope.canvas_slot.expect("Canvas placement");
             let (scales, occurrence) = scale_plan.node_scales(level, index)?;
-            panel.install_scales(resources, scales, occurrence);
+            panel.install_scales(resources, scales, occurrence)?;
             crate::orchestrator::scientific_overlay::prepare_panel_scientific_overlays(
                 panel, resources,
             )?;
@@ -6501,10 +6455,6 @@ impl Canvas {
         level: usize,
     ) -> Result<Option<Arc<PreparedGuide>>, Error> {
         self.prepare_color_domains(registry, slots)?;
-        let continuous = self.prepare_continuous_shared_guide(registry, slots, operation, level)?;
-        if let Some(descriptor) = &continuous {
-            self.install_shared_continuous_domain(registry, slots, descriptor)?;
-        }
         self.prepare_discrete_guides(registry, slots, root, prefix_path, operation, level)
     }
 
@@ -6742,7 +6692,11 @@ impl Canvas {
         for node in nodes.iter().skip(1) {
             node.canvas.validate_structure_local()?;
         }
-        let mut scale_plan = scale::CanvasScalePlan::prepare(nodes)?;
+        let mut scale_plan = scale::CanvasScalePlan::prepare(
+            nodes,
+            &appearances,
+            stage.operation().frame.is_some(),
+        )?;
         scale_plan.resolve_categorical_defaults(&appearances)?;
         let mut registry = crate::orchestrator::registration::PlotRegistryBuilder::new(
             stage.operation().root_identity(),
@@ -6945,15 +6899,6 @@ impl Canvas {
                         .transpose()?;
                 }
             }
-        }
-        for (index, node) in nodes.iter().enumerate() {
-            crate::operation::check()?;
-            node.canvas.validate_continuous_shared_guide(
-                &registry,
-                &topologies[index].slots,
-                &operation,
-                index,
-            )?;
         }
         for (index, node) in nodes.iter().enumerate() {
             crate::operation::check()?;

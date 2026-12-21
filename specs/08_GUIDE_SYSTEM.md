@@ -1277,7 +1277,13 @@ title, full role-resolved semantic gradient, diverging center, missing block,
 exact/automatic domain provenance and effective numeric policy. Shared requires
 exact compatibility of all except automatic envelopes: union finite automatic
 lo/hi; if any exact domain exists, all exact domains agree and contain every
-automatic envelope. Same-role built-in point or area defaults resolve
+automatic contributor envelope. A common colorbar also requires the same
+effective physical representation, even when the title omits units.
+Its contributors join the existing Full mapping and numeric domain constraints
+before any guide or mark paint is prepared. Domain-only receivers get the
+common scientific interval in their own units and keep their own mapping.
+Only native scientific colorbar sources form this relationship.
+Same-role built-in point or area defaults resolve
 identically; mixed built-in point/area contributors resolve both marks and the
 shared guide to the point-contrast mapping. Differing explicit mappings remain
 incompatible. Generate one final label set and install final-domain mapping

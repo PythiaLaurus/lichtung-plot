@@ -258,10 +258,13 @@ fn prepare_category_pair(
 }
 
 fn continuous_selection(
-    source: &PlotDescription,
-    appearance: &crate::theme::ResolvedTheme,
+    panel: &PlotRegistrationBuild<'_>,
 ) -> Result<crate::theme::ContinuousColorScale, Error> {
-    source.continuous_selection_in(appearance.color_scales())
+    panel.scope.scales.continuous_selection(
+        panel.source,
+        panel.appearance.color_scales(),
+        crate::scales::ScaleChannel::FillColor,
+    )
 }
 
 impl crate::orchestrator::registration::BaseAxisRef<'_> {
@@ -406,7 +409,7 @@ pub(crate) fn prepare_plot_registration(
             let (marks, levels) = crate::plots::heatmap::prepare(
                 source,
                 data,
-                continuous_selection(source, &panel.appearance)?,
+                continuous_selection(panel)?,
                 numeric,
                 panel.policy.continuous_materialization,
             )?;
@@ -837,6 +840,22 @@ pub(crate) fn prepare_plot<'src>(
     Ok((registry, composition))
 }
 
+/// Resolve one independent Plot's declarations against its mounted appearance.
+pub(crate) fn reconcile_independent_scales(
+    source: &PlotDescription,
+    appearance: &crate::theme::ResolvedTheme,
+    occurrence: usize,
+) -> Result<crate::scales::resolve::ReconciledScales, Error> {
+    let mut groups = Vec::new();
+    crate::canvas::scale::push_plot_groups(&mut groups, source, occurrence)?;
+    for (_, members) in &mut groups {
+        for (_, (_, member)) in members {
+            crate::scales::resolve::resolve_mounted_continuous(member, source, appearance)?;
+        }
+    }
+    crate::scales::resolve::reconcile_mounted_groups(groups, Vec::new())
+}
+
 /// A standalone or inset Plot owns one independent set of scale groups.
 pub(crate) fn prepare_independent(
     source: &PlotDescription,
@@ -850,13 +869,7 @@ pub(crate) fn prepare_independent(
         composition,
         resources.frame.as_deref(),
     )?;
-    let mut reconciled_scales = if source.scale_groups_spec().is_empty() {
-        crate::scales::resolve::ReconciledScales::default()
-    } else {
-        crate::scales::resolve::reconcile_scale_groups(source.scale_groups_spec(), |sref| {
-            crate::scales::resolve::resolve_plot_scale(source, sref).map(|r| (0, r))
-        })?
-    };
+    let mut reconciled_scales = reconcile_independent_scales(source, appearance, 0)?;
     reconciled_scales.resolve_categorical_defaults(|_| {
         Some(crate::theme::CategoricalColorScale::from_palette(
             appearance.color_scales().get_qualitative().clone(),
@@ -888,7 +901,7 @@ pub(crate) fn prepare_registered(
             panel.row_source =
                 crate::data::source::RowSourceContext::new(panel.source, &panel.scope, resources);
         }
-        panel.install_scales(resources, scales, occurrence);
+        panel.install_scales(resources, scales, occurrence)?;
         crate::scales::resolve::install_facet_channels(panel.source, &mut panel.scope)?;
         crate::orchestrator::scientific_overlay::prepare_panel_scientific_overlays(
             panel, resources,
@@ -1130,7 +1143,7 @@ pub(crate) fn prepare_registered(
                     let (marks, levels) = crate::plots::heatmap::prepare(
                         source,
                         data,
-                        continuous_selection(source, &panel.appearance)?,
+                        continuous_selection(panel)?,
                         panel
                             .scope
                             .numeric_binding(source, &panel.row_source, resources)?,
