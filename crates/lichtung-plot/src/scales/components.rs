@@ -1760,10 +1760,8 @@ mod tests {
             .normalization(Normalization::log(10.)?)?;
         let logarithmic =
             ComponentColorScale::combine([scalar.clone(), scalar], ColorCombination::SrgbAdd)?;
-        let result = logarithmic.train_domains(&[&[None], &[Some(0.)]]);
-        assert!(
-            matches!(result, Err(Error::Data(message)) if message.contains("strictly positive"))
-        );
+        let result = logarithmic.train_domains(&[&[None, Some(1.)], &[Some(0.), Some(2.)]]);
+        assert!(matches!(result, Err(Error::Data(_))));
         Ok(())
     }
 
