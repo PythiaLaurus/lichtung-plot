@@ -1642,6 +1642,19 @@ impl ContinuousColorScale {
         self.resolved_default = common.resolved_default;
     }
 
+    /// Replace only the gradient of a validated ordered mapping. The candidate
+    /// is already a valid gradient; the scientific normalization and domain
+    /// were checked before selection and must not be revalidated by the edit.
+    pub(crate) fn with_ordered_gradient(mut self, gradient: SequentialGradient) -> Self {
+        let (ContinuousSelection::Sequential(slot) | ContinuousSelection::Binned(slot)) =
+            &mut self.selection
+        else {
+            unreachable!("ordered selection only admits sequential and binned mappings")
+        };
+        *slot = Some(gradient);
+        self
+    }
+
     pub(crate) fn without_resolved_default(&self) -> Self {
         let mut cloned = self.clone();
         cloned.resolved_default = None;

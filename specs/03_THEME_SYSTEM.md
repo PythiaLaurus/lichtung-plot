@@ -755,8 +755,12 @@ Marks, guides and Heatmap contrast consume the same final-domain mapping and
 the same role-resolved gradient selection: point marks agree with their
 attached guides, and Heatmap cells agree with their attached guides. Shared
 compatibility compares resolved mappings. Same-role built-in defaults remain
-compatible; a shared group mixing built-in point and area defaults resolves to
-one point-contrast mapping and installs that same selection for both marks and
+compatible. For inherited sequential and binned color, evaluate one mapping
+against the known point backgrounds and opacity across the shared group.
+Compare the weaker of linear and encoded-sRGB contrast, capping the benefit at
+3:1, then compare ordered color separation across normalized samples or actual
+bins. Area-only mappings keep the inherited area gradient. Unknown conditions
+provide no contrast evidence. Install the same selected mapping for marks and
 the shared guide, including Heatmap cells. Differing explicit scale or theme
 gradients remain incompatible. Shared compatibility/domain installation is
 preparation before labels/contrast/fonts, not feedback or a merge of already

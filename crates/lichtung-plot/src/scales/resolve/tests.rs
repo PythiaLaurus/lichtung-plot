@@ -31,6 +31,7 @@ fn member(
                     scale: selection.clone(),
                     unit: Some(Unit::parse(unit)?),
                 },
+                ordered_point_use: None,
             },
         ),
     ))

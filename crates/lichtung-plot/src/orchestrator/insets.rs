@@ -465,6 +465,9 @@ fn child_appearance(
         }
         None => parent.clone(),
     };
+    // The inset can cover parent marks as well as paper. Only its own
+    // opaque panel establishes a background before it is placed.
+    theme.ordered_under_panel = Some(crate::Color::TRANSPARENT);
     theme.text_layouts = source.text_layouts().clone();
     theme.apply_text_defaults(source.kind());
     Ok(theme)
@@ -545,10 +548,11 @@ fn prepare_child_registration<'src>(
                 &local_panel,
                 source,
             );
-        panel
-            .scope
-            .scales
-            .install_local_continuous(source, &panel.appearance)?;
+        panel.scope.scales.install_local_continuous(
+            source,
+            &panel.appearance,
+            Some(&panel.appearance),
+        )?;
         crate::orchestrator::scientific_overlay::prepare_panel_scientific_overlays(
             panel, resources,
         )?;

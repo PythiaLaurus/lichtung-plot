@@ -969,6 +969,7 @@ fn prepare_overlay_registration<'src>(
     sci: &'src ScientificLayer,
     target_panels: Vec<PanelPath>,
     appearance: ResolvedTheme,
+    destination: Option<&ResolvedTheme>,
     rows: RowSelection,
     operation: &OperationContext,
     background: Option<crate::theme::CategoricalBackgrounds>,
@@ -989,7 +990,9 @@ fn prepare_overlay_registration<'src>(
         source,
         rows,
     )?;
-    scope.scales.install_local_continuous(source, &appearance)?;
+    scope
+        .scales
+        .install_local_continuous(source, &appearance, destination)?;
     let row_source = crate::data::source::RowSourceContext::new(source, &scope, operation);
     row_source.check(source, &scope, operation)?;
     let mut policy = PlotScopePolicy::for_source(source, None);
@@ -1175,6 +1178,9 @@ pub(crate) fn prepare_panel_scientific_overlays(
             && crate::orchestrator::registration::channel_guides_visible(panel)
             && !matches!(entry.content.layer_key(), crate::elements::LayerKey::Hidden)
             && sci.source.legend_policy_spec() != crate::guides::LegendPolicy::Hidden;
+        let destination = (panel.source.kind() != PlotKind::Heatmap
+            && panel.source.payload.element_overrides.is_empty())
+        .then_some(&panel.appearance);
         let prepared = prepare_overlay_registration(
             entry.slot,
             &panel.scope,
@@ -1182,6 +1188,7 @@ pub(crate) fn prepare_panel_scientific_overlays(
             sci,
             target_panels,
             appearance,
+            destination,
             rows,
             operation,
             background,
@@ -1946,6 +1953,8 @@ pub(crate) fn prepare_standalone_scientific_layer<'src>(
         sci,
         vec![PanelPath::root()],
         appearance,
+        // The frozen supplier establishes coordinates, not the destination's paper.
+        None,
         rows,
         operation,
         None,

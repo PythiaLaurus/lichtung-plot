@@ -38,6 +38,9 @@ pub(crate) struct ResolvedTheme {
     appearance: Theme,
     /// An explicit Plot inside Canvas composes over the Canvas owner's surface.
     pub(crate) canvas_surface_override: Option<Color>,
+    /// Structural paper below the mounted panel for ordered color selection.
+    /// A transparent override marks a placement whose underlay is unknown.
+    pub(crate) ordered_under_panel: Option<Color>,
 }
 
 impl std::ops::Deref for ResolvedTheme {
@@ -418,6 +421,7 @@ impl ResolvedTheme {
             appearance,
             text_layouts: crate::text::roles::TextRoles::default(),
             canvas_surface_override: None,
+            ordered_under_panel: None,
         })
     }
 
@@ -430,6 +434,7 @@ impl ResolvedTheme {
         self.color_scales == other.color_scales
             && self.surfaces == other.surfaces
             && self.canvas_surface_override == other.canvas_surface_override
+            && self.ordered_under_panel == other.ordered_under_panel
             && self.marks == other.marks
             && self.annotations == other.annotations
     }

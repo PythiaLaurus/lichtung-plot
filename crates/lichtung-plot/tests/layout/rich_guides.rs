@@ -1636,9 +1636,9 @@ fn publish_mixed_heatmap_and_beeswarm_from_a_saved_theme() -> Result<()> {
                 .sequential(base.color_scales().get_sequential().clone())?,
         )
         .build()?;
-    for (name, theme, low, alpha) in [
-        ("inherited", base, "#58749F", 1.0),
-        ("explicit", explicit, "#F7FBFF", authored_alpha),
+    for (name, theme, low, high, alpha) in [
+        ("inherited", base, "#1D9DAF", "#2A3268", 1.0),
+        ("explicit", explicit, "#F7FBFF", "#08306B", authored_alpha),
     ] {
         let path = dir.path().join(format!("{name}.toml"));
         theme.recipe(&path)?;
@@ -1659,7 +1659,7 @@ fn publish_mixed_heatmap_and_beeswarm_from_a_saved_theme() -> Result<()> {
                 .count(),
             1
         );
-        for color in [low, "#08306B"] {
+        for color in [low, high] {
             for (tag, attr) in [
                 ("polygon", "fill"),
                 ("circle", "fill"),

@@ -145,6 +145,7 @@ pub(crate) struct ResolvedPlotScale {
     pub(crate) key: SharedScaleKey,
     pub(crate) scoped_key: ScopedScaleKey,
     pub(crate) descriptor: ScaleDescriptor,
+    pub(crate) ordered_point_use: Option<crate::theme::ordered_color::OrderedPointUse>,
 }
 
 fn default_continuous_scale() -> ContinuousColorScale {
@@ -228,6 +229,7 @@ pub(crate) fn native_colorbar_member(
         key: (LayerSlot::Primary, channel, None),
         scoped_key: (path.clone(), LayerSlot::Primary, channel, None),
         descriptor: continuous_descriptor(values, None, rows, selection)?,
+        ordered_point_use: None,
     })
 }
 
@@ -760,6 +762,8 @@ pub(crate) fn resolve_mounted_continuous(
     plot: &PlotDescription,
     theme: &crate::theme::ResolvedTheme,
 ) -> Result<()> {
+    use crate::builder::AddedLayerContent;
+
     if !matches!(
         member.descriptor,
         ScaleDescriptor::ContinuousColor { .. } | ScaleDescriptor::ComponentColorFull { .. }
@@ -774,23 +778,20 @@ pub(crate) fn resolve_mounted_continuous(
         .transpose()?;
     let theme = local.as_ref().unwrap_or(theme);
     let plot = plot.scale_view(&member.scoped_key.0);
-    let layer = match member.key.0 {
+    let content = match member.key.0 {
         LayerSlot::Added(slot) => plot
             .added_layers_spec()
             .iter()
             .find(|entry| entry.slot == slot)
-            .and_then(|entry| match &entry.content {
-                crate::builder::AddedLayerContent::Scientific(layer) => Some(layer),
-                crate::builder::AddedLayerContent::Authored(_) => None,
-            }),
+            .map(|entry| &entry.content),
         LayerSlot::Primary => None,
     };
-    let overlay = layer
-        .map(|layer| {
-            crate::orchestrator::scientific_overlay::resolve_overlay_appearance(layer, theme)
-        })
-        .transpose()?;
-    let color_scales = overlay.as_ref().unwrap_or(theme).color_scales();
+    let overlay = if let Some(AddedLayerContent::Scientific(layer)) = content {
+        Some(crate::orchestrator::scientific_overlay::resolve_overlay_appearance(layer, theme)?)
+    } else {
+        None
+    };
+    let appearance = overlay.as_ref().unwrap_or(theme);
     match &mut member.descriptor {
         ScaleDescriptor::ContinuousColor { scale, .. } => {
             let role = if member.key.1 == ScaleChannel::FillColor {
@@ -798,10 +799,32 @@ pub(crate) fn resolve_mounted_continuous(
             } else {
                 crate::theme::ContinuousColorRole::Point
             };
-            *scale = scale.resolved_for(color_scales, role)?;
+            *scale = scale.resolved_for(appearance.color_scales(), role)?;
+            member.ordered_point_use = match content {
+                Some(AddedLayerContent::Scientific(layer)) => {
+                    let destination = (plot.kind() != PlotKind::Heatmap
+                        && plot.payload.element_overrides.is_empty())
+                    .then_some(theme);
+                    super::color_plan::native_point_use(
+                        scale,
+                        &layer.source,
+                        appearance,
+                        destination,
+                    )
+                }
+                Some(AddedLayerContent::Authored(layer))
+                    if scale.resolved_default_role() == Some(role) =>
+                {
+                    super::color_plan::authored_point_use(scale, plot, layer, Some(theme))
+                }
+                None if member.key.0 == LayerSlot::Primary => {
+                    super::color_plan::native_point_use(scale, plot, theme, Some(theme))
+                }
+                _ => None,
+            };
         }
         ScaleDescriptor::ComponentColorFull { scale, .. } => {
-            scale.apply_theme_locks(color_scales);
+            scale.apply_theme_locks(appearance.color_scales());
         }
         _ => unreachable!("validated numeric color descriptor"),
     }
@@ -848,6 +871,7 @@ pub(crate) fn frame_scales(
                 key: (slot, channel, None),
                 scoped_key: (root.clone(), slot, channel, None),
                 descriptor,
+                ordered_point_use: None,
             };
             resolve_mounted_continuous(&mut member, desc, theme)?;
             scales.push(member);
@@ -951,6 +975,7 @@ pub(crate) fn resolve_plot_scale_in_panel(
                 key: (slot, concrete, comp),
                 scoped_key: (local_panel.clone(), slot, concrete, comp),
                 descriptor,
+                ordered_point_use: None,
             })
         }
         _ => {
@@ -1465,7 +1490,7 @@ fn reconcile_groups(
                 if mounted || (share == ScaleShare::Full && scale.has_gradient()) {
                     continuous
                         .entry(gkey.clone())
-                        .or_insert_with(|| scale.clone());
+                        .or_insert_with(|| (scale.clone(), res.ordered_point_use));
                 }
             }
             resolved_members.push((gkey, res.descriptor));
@@ -1650,15 +1675,18 @@ fn reconcile_groups(
         let mut mappings = HashMap::<usize, super::color_plan::ContinuousMapping>::new();
         if mounted {
             for (i, key) in full_keys.iter().enumerate() {
-                if let Some(scale) = continuous.get(key) {
-                    mappings.entry(dsu.find(i)).or_default().include(scale)?;
+                if let Some((scale, point_use)) = continuous.get(key) {
+                    mappings
+                        .entry(dsu.find(i))
+                        .or_default()
+                        .include(scale, *point_use)?;
                 }
             }
         } else {
             let mut declared = HashMap::new();
             for (i, key) in full_keys.iter().enumerate() {
                 crate::operation::check()?;
-                if let Some(scale) = continuous.remove(key) {
+                if let Some((scale, _)) = continuous.remove(key) {
                     // An inherited member can connect two explicit declarations.
                     // Validate the known gradients even through that bridge.
                     let group = dsu.find(i);
@@ -1681,6 +1709,7 @@ fn reconcile_groups(
                 continuous
                     .get_mut(&gkey)
                     .expect("continuous Full member")
+                    .0
                     .use_mapping(scale);
             }
             insert_panel_value(&mut out.full_groups, gkey.0, gkey.1, group)?;
@@ -1747,7 +1776,7 @@ fn reconcile_groups(
                     crate::operation::check()?;
                     let gkey = scalar_keys[idx].clone();
                     let local = translate_domain(resolved, reference, scalar_units[idx].as_ref())?;
-                    if let Some(scale) = continuous.get(&gkey) {
+                    if let Some((scale, _)) = continuous.get(&gkey) {
                         crate::theme::ContinuousColors::selected(local, scale)?;
                     }
                     insert_panel_value(&mut out.numeric_domains, gkey.0, gkey.1, local)?;
@@ -1756,7 +1785,7 @@ fn reconcile_groups(
         }
     }
 
-    for ((occurrence, key), scale) in continuous {
+    for ((occurrence, key), (scale, _)) in continuous {
         if out
             .full_groups
             .get(&occurrence)

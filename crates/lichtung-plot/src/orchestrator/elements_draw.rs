@@ -9744,6 +9744,7 @@ struct AuthoredLayerScaleContext<'a> {
     shared_component_domains: Vec<Option<(f64, f64)>>,
     categorical_colors: Option<std::sync::Arc<CategoryColors>>,
     continuous_color_scale: Option<crate::theme::ContinuousColorScale>,
+    continuous_color_scale_resolved: bool,
 }
 
 #[derive(Default)]
@@ -9826,6 +9827,11 @@ impl<'a> AuthoredLayerScaleContext<'a> {
                 s.categorical_colors(layer_slot, crate::scales::ScaleChannel::PointColor, None)
             })
             .cloned();
+        let mounted_color_scale = scope_scales
+            .and_then(|scales| {
+                scales.continuous_scale(layer_slot, crate::scales::ScaleChannel::PointColor)
+            })
+            .cloned();
         Self {
             guide_geometry: std::cell::RefCell::new(None),
             shared_size_domain,
@@ -9833,11 +9839,8 @@ impl<'a> AuthoredLayerScaleContext<'a> {
             shared_line_width_domain,
             shared_component_domains,
             categorical_colors,
-            continuous_color_scale: scope_scales
-                .and_then(|scales| {
-                    scales.continuous_scale(layer_slot, crate::scales::ScaleChannel::PointColor)
-                })
-                .cloned()
+            continuous_color_scale_resolved: mounted_color_scale.is_some(),
+            continuous_color_scale: mounted_color_scale
                 .or_else(|| layer.continuous_color_scale.clone())
                 .or_else(|| source.continuous_color_scale_spec().cloned()),
             source,
@@ -9935,12 +9938,15 @@ impl PreparedRowColors {
                     return Ok(Self::PerRow(cols.iter().copied().map(Some).collect()));
                 }
                 ColorChannel::Numeric { values, .. } => {
-                    let sel_raw = scales
-                        .and_then(|s| s.continuous_color_scale.clone())
-                        .map(|s| s.resolved_in(theme.color_scales()))
-                        .transpose()?;
-                    let sel = match sel_raw {
-                        Some(s) => s,
+                    let selection = scales.and_then(|scope| {
+                        scope
+                            .continuous_color_scale
+                            .as_ref()
+                            .map(|scale| (scale, scope.continuous_color_scale_resolved))
+                    });
+                    let sel = match selection {
+                        Some((scale, true)) => scale.clone(),
+                        Some((scale, false)) => scale.resolved_in(theme.color_scales())?,
                         None => crate::theme::ContinuousColorScale::sequential(None, None)?
                             .resolved_in(theme.color_scales())?,
                     };

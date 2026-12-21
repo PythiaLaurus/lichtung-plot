@@ -224,22 +224,69 @@ impl EffectiveScaleOverrides {
         }
     }
 
-    /// Install the unconstrained primary candidate at the same boundary as
+    /// Install unconstrained continuous selections at the same boundary as
     /// coordinated selections, including native layers on a borrowed projection.
     pub(crate) fn install_local_continuous(
         &mut self,
         source: &PlotDescription,
         theme: &crate::theme::ResolvedTheme,
+        destination: Option<&crate::theme::ResolvedTheme>,
     ) -> Result<(), Error> {
-        let Some(channel) = Self::native_numeric_color_channel(source) else {
-            return Ok(());
+        use crate::{
+            elements::LayerSlot,
+            scales::{ColorChannel, ScaleChannel},
         };
-        if let std::collections::hash_map::Entry::Vacant(slot) =
-            self.continuous_scales
-                .entry((crate::elements::LayerSlot::Primary, channel, None))
-        {
-            let selection = source.continuous_selection_in(theme.color_scales())?;
-            slot.insert(std::sync::Arc::new(selection));
+        if let Some(channel) = Self::native_numeric_color_channel(source) {
+            if let std::collections::hash_map::Entry::Vacant(slot) =
+                self.continuous_scales
+                    .entry((LayerSlot::Primary, channel, None))
+            {
+                let selection = source.continuous_selection_in(theme.color_scales())?;
+                let point_use = crate::scales::color_plan::native_point_use(
+                    &selection,
+                    source,
+                    theme,
+                    destination,
+                );
+                let selection = crate::scales::color_plan::choose_local(selection, point_use)?;
+                slot.insert(std::sync::Arc::new(selection));
+            }
+        }
+        for entry in source.added_layers_spec() {
+            crate::operation::check()?;
+            let Some(layer) = entry.as_authored().filter(|layer| layer.visible) else {
+                continue;
+            };
+            if !matches!(layer.point_color, Some(ColorChannel::Numeric { .. })) {
+                continue;
+            }
+            if let std::collections::hash_map::Entry::Vacant(slot) = self.continuous_scales.entry((
+                LayerSlot::Added(entry.slot),
+                ScaleChannel::PointColor,
+                None,
+            )) {
+                let default = crate::scales::ContinuousColorScale::sequential(None, None)?;
+                let selection = layer
+                    .continuous_color_scale
+                    .as_ref()
+                    .or_else(|| source.continuous_color_scale_spec())
+                    .unwrap_or(&default);
+                if selection.has_gradient() || theme.color_scales().sequential_is_explicit() {
+                    continue;
+                }
+                let Some(point_use) = crate::scales::color_plan::authored_point_use(
+                    selection,
+                    source,
+                    layer,
+                    destination,
+                ) else {
+                    continue;
+                };
+                let selection = selection.resolved_in(theme.color_scales())?;
+                let selection =
+                    crate::scales::color_plan::choose_local(selection, Some(point_use))?;
+                slot.insert(std::sync::Arc::new(selection));
+            }
         }
         Ok(())
     }
@@ -950,9 +997,11 @@ impl<'src> PlotRegistrationBuild<'src> {
         if let Some(frame) = &operation.frame {
             frame.install(self);
         }
-        self.scope
-            .scales
-            .install_local_continuous(self.source, &self.appearance)?;
+        self.scope.scales.install_local_continuous(
+            self.source,
+            &self.appearance,
+            Some(&self.appearance),
+        )?;
         if let Some(binding) = self.categorical.as_mut() {
             binding.install_shared(
                 self.scope.scales.primary_categorical_scale_arc().cloned(),

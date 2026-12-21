@@ -353,11 +353,7 @@ impl Background {
     }
 
     pub(super) fn mark(self, color: OpaqueColor, alpha: f64) -> Result<Self, Error> {
-        let paint = Color::from(color).alpha(alpha)?;
-        Ok(match alpha {
-            1.0 => Self::solid(paint),
-            _ => self.over(paint),
-        })
+        Ok(self.with_cover(Color::from(color).alpha(alpha)?))
     }
 
     pub(super) fn position_accent(

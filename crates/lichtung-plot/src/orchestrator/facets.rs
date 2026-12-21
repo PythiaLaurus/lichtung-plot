@@ -251,6 +251,9 @@ pub(crate) fn panel_appearance(
     };
     let mut resolved = theme.resolve()?;
     resolved.canvas_surface_override = Some(parent.surfaces.canvas_root);
+    resolved.ordered_under_panel = parent
+        .ordered_under_panel
+        .or(parent.canvas_surface_override);
     resolved.text_layouts = source.text_layouts().clone();
     resolved.apply_text_defaults(source.kind());
     Ok(resolved)
