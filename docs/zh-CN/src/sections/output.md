@@ -375,10 +375,12 @@ Python 中可用 `spec.copy_with(dpi=300)`，也可用
 `report.non_opaque_pixel_count` 和 `report.max_pixel_contrast` 属性。
 用 `spec.copy_with(dpi=None, raster_width_px=None)` 关闭采样后，这四项均为 `None`。
 
-通过 `report.local_coverage("text_contrast")`、`"mark_contrast"` 或
-`"mark_visibility"` 查看已测量、部分测量、未知及未采样的绘制实例数。
-局部发现的 `finding.site` 给出归属和代表位置，坐标为 CSS 像素。对比值只描述
-采样位置可用的轮廓或内部像素，不评价标记尚未采样的部分，也不保证可读性。
+通过 `report.local_coverage(...)` 传入 `"text_contrast"`、`"mark_contrast"`、
+`"mark_visibility"`、`"color_scale"`、`"color_separation"` 或 `"guide_match"`，
+可查看已测量、部分测量、未知及未采样的实例或作用域数。局部像素发现的 `finding.site`
+给出归属和代表位置（CSS 像素）；静态色标发现（`color_scale`、`color_separation`、
+`guide_match`）的 `finding.scale_scope` 给出面板、图层与通道。对比值只描述采样
+位置可用的轮廓或内部像素，不评价未采样部分，也不保证可读性或刊物合规。
 
 **从命令行检查配方**
 

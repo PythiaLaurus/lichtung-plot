@@ -86,7 +86,10 @@
   for differences in Arabic ligatures, line breaks and degree signs.
 - Adjust `Theme` for paper, screen, presentations or posters with `for_reading`.
   Check the frozen figure at a target width with `Output.publication_report`
-  in Python or `Output::publication_report` in Rust. Use `lichtung-plot
+  in Python or `Output::publication_report` in Rust (preset default whole-page
+  sampling density: 450 DPI for Nature/CHI, 300 DPI for Science/custom; local
+  and static coverage across `text_contrast`, `mark_contrast`, `mark_visibility`,
+  `color_scale`, `color_separation` and `guide_match`). Use `lichtung-plot
   publication-report response.toml --preset nature --columns 1` to inspect a
   recipe without publishing its images. The
   [reading sizes example](bindings/python/examples/reading_sizes.py) compares
@@ -99,9 +102,12 @@
 
 ### Changed
 
-- Numeric points and their colorbars use darker default gradients on white.
-  Heatmaps keep the full range unless they share a colorbar with points.
-  An explicitly supplied gradient is preserved.
+- Automatic sequential, diverging, cyclic and categorical color scales are
+  selected for their mounted role and resolved panel surface, with opaque
+  default RGB numeric lookup points, paired line-and-band colors, automatic
+  unused auxiliary point shapes and line patterns when grayscale or CVD
+  separation is close, and single-accent default colors for position-encoded
+  bars. Explicitly supplied gradients, palettes and overrides are preserved.
 - Automatic heatmap sizing accounts for each visible column label and
   for rotated row labels. Fixed widths still require distinguishable labels.
 - Rotated legend titles use their projected width. Combined color keys

@@ -177,19 +177,28 @@ endpoints 0 and 1, and diverging scales also need a 0.5 neutral stop. Built-in
 ColorScales sequential gradients use `#F7FBFF → #08306B` and diverging uses
 `#3182BD → #F7F7F7 → #DE2D26`.
 
-On white backgrounds the built-in point gradients start darker so small marks
-stand out. Scatter plots, beeswarms and numeric point layers use
-`#58749F → #08306B` for sequential data and `#0C3C78 → #707070 → #A61E1E` for
-diverging data. Heatmaps, pixel grids and standalone colorbars keep the full
-area gradients above. A shared colorbar for points and cells uses the point
-gradient for both. Explicit gradients take precedence and must agree across
-a shared scale.
+Automatic continuous and categorical color scales are chosen for their mounted
+role and resolved panel surface (light or dark, point/line or area, or mixed
+shared scope). Built-in OKLab-interpolated candidates for sequential, diverging
+and cyclic scales are selected for surface contrast, grayscale separation and
+simulated color-vision deficiency (protan, deutan and tritan), while preserving
+the full area gradient on standalone heatmaps and keeping diverging neutral
+stops exact at `0.5`. Default numeric scatter and beeswarm points with RGB-only
+scales paint opaque so marks match their colorbar without translucent blending
+shifts; explicit point alpha overrides and RGBA color mappings keep their
+declared alpha.
 
-For opaque points on white, each gradient had at least 4.7:1 contrast in a
-sample of 257 evenly spaced values. The two ends and midpoint of each gradient
-also gave different colors in grayscale and in protan, deutan and tritan
-simulations at full severity. Nearby values can still look alike. Check the
-actual points if you change the background, opacity or gradient.
+Categorical scatter points and curves assign unused auxiliary point shapes
+(`circle`, `square`, `triangle_up`, `diamond`, `triangle_down`) or line
+patterns when colors are close under grayscale or CVD simulation, unless the
+channel is already occupied by `point_size`, an explicit shape/pattern or
+`group`. Line-plus-band plots pair curves and bands for visible separation, and
+single-series position-encoded bars use one accent color rather than cycling
+unrelated category hues. Explicit gradients, palettes and overrides take
+precedence and must agree across a shared scale. Nearby values or many
+categories in grayscale can still look alike; inspect the rendered output with
+`publication_report` and `simulate_cvd` after changing backgrounds, opacity or
+palettes.
 
 To use the area gradient for points, pass it to the scale or set it explicitly
 on the theme’s `ColorScales`. In Python, `copy_with` keeps the defaults for

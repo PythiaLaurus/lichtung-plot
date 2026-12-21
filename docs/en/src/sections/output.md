@@ -438,12 +438,15 @@ opaque color. Pass the returned spec to `page.publication_report`. Read
 and `report.max_pixel_contrast` as properties. All four are `None` when you
 skip sampling with `spec.copy_with(dpi=None, raster_width_px=None)`.
 
-Use `report.local_coverage("text_contrast")`, `"mark_contrast"` or
-`"mark_visibility"` for measured, partially measured, unknown and disabled
-occurrence counts. For a local finding, `finding.site` locates the owner
-and the representative CSS-pixel position. A ratio describes the sampled
-site, using the available outline or interior pixels; it does not grade
-unsampled parts of a mark or certify legibility.
+Use `report.local_coverage(...)` with `"text_contrast"`, `"mark_contrast"`,
+`"mark_visibility"`, `"color_scale"`, `"color_separation"` or `"guide_match"`
+for measured, partially measured, unknown and disabled counts. For a pixel
+local finding, `finding.site` locates the owner and representative CSS-pixel
+position; for a static scale finding (`color_scale`, `color_separation`,
+`guide_match`), `finding.scale_scope` locates the panel, layer and channel.
+Sampled ratios describe the measured sites using available outline or interior
+pixels; they do not grade unsampled parts of a mark or certify legibility or
+journal compliance.
 
 **Inspect a recipe from the command line**
 
