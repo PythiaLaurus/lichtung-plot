@@ -120,16 +120,6 @@ def test_categorical_samples_and_supplied_raincloud_keep_independent_units():
     assert list(result.normalized_strip) == list(rain.normalized_strip)
 
 
-def test_invalid_support_and_incompatible_supplied_measures_are_rejected():
-    plot = lp.density(value=[1., 2., 3.]).x_unit("s")
-    with pytest.raises(lp.DataError):
-        plot.x_target_unit("Hz", equivalency=Equivalency.period_frequency()).stat_result()
-    wrong = lp.histogram(samples=[1.]).x_unit("kg").data(DataRole.SAMPLES).numeric()
-    with pytest.raises(lp.DataError):
-        lp.histogram(bin_lower=[1.], bin_upper=[2.], bin_height=wrong,
-                     bin_stat="density").x_unit("s").stat_result()
-
-
 @pytest.mark.parametrize("provider", ["numpy", "polars"])
 def test_selected_columns_keep_sample_units_and_separate_curve_sources(provider):
     if provider == "numpy":

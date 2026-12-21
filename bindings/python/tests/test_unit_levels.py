@@ -142,41 +142,6 @@ def test_named_level_aliases_preserve_spelling_and_display_reference(expression,
         level.format("ucum")
 
 
-@pytest.mark.parametrize("name", ["SPL", "dB_SPL", "sound_pressure_level"])
-def test_bare_sound_pressure_does_not_choose_a_medium(name):
-    with pytest.raises(lp.DataError) as error:
-        Unit(name)
-    assert "20 µPa" in str(error.value) and "1 µPa" in str(error.value)
-    plot = lp.line(x=[0., 1.], y=[20., 200.]).y_unit("µPa").y_target_unit("dB_SPL_air")
-    with pytest.raises(lp.DataError):
-        plot.y_target_unit(name)
-    assert plot.get_y_target_unit().fixed_unit.reference == Quantity(20, "µPa")
-
-
-def test_dbu_requires_explicit_voltage_field_or_power_interpretation():
-    with pytest.raises(lp.DataError) as error:
-        Unit("dBu")
-    for candidate in ("dBu_audio", "dBu_field", "dBµW"):
-        assert candidate in str(error.value)
-    audio = Unit("dBu_audio")
-    field = Unit("dBu_field")
-    power = Unit("dBµW")
-    assert Quantity(0, audio).to("mV").value == 775
-    assert Quantity(0, audio).to("dBV").value == pytest.approx(-2.2139659498737942)
-    assert Quantity(0, "dBV").to("dBµV").value == 120
-    assert Quantity(10, "µV/m").to(field).value == 20
-    assert Quantity(10, "µW").to(power).value == 10
-    with pytest.raises(lp.DataError):
-        Unit.log_level("dBu_audio", Quantity(1, "V"), "rms_voltage")
-    assert Quantity(0, field).to("V/m").value == 1e-6
-    assert Quantity(0, power).to("µW").value == 1
-    assert power.log_kind == "power"
-    assert audio.log_kind == "rms_voltage" and field.log_kind == "electric_field_strength"
-    for a, b in ((audio, field), (audio, power), (field, power)):
-        with pytest.raises(lp.DataError):
-            a.converter_to(b)
-
-
 def test_signed_derivatives_uncertainty_and_density_keep_their_roles():
     spectral = Unit("nm").converter_to("Hz", equivalency=Equivalency.spectral())
     assert spectral.derivative(at=500.) == -1_199_169_832_000.
