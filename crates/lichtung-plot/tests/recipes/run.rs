@@ -1,8 +1,12 @@
 use lichtung_plot::{
     composition::ImageAsset,
     layout::{Insets, Length, Rect, RectRef},
-    output::{ExportRegion, Format, PngSizing},
-    recipe::{Bindings, OutputDeclaration, Recipe, RunAction, RunOptions, RunResult},
+    operation::{CancelToken, OperationOptions},
+    output::{ExportRegion, Format, PngSizing, PublicationSpec},
+    recipe::{
+        Bindings, OutputDeclaration, PublicationOccurrence, Recipe, RunAction, RunOptions,
+        RunResult,
+    },
     NumericValues,
 };
 
@@ -228,6 +232,30 @@ pad=0
         .unwrap_err()
         .to_string()
         .contains("explicit action"));
+    let spec = PublicationSpec::custom(89.)
+        .unwrap()
+        .raster_width_px(70)
+        .unwrap();
+    let token = CancelToken::new();
+    let interrupted = OperationOptions::default()
+        .cancellation(token.clone())
+        .with_interrupt_check(move |phase| {
+            if phase == lichtung_plot::errors::OperationPhase::Write {
+                token.cancel();
+            }
+            Ok(())
+        });
+    assert!(matches!(
+        recipe.publication_reports(spec, &Bindings::new(), &interrupted),
+        Err(lichtung_plot::Error::Cancelled)
+    ));
+    let reports = recipe
+        .publication_reports(spec, &Bindings::new(), &OperationOptions::default())
+        .unwrap();
+    assert_eq!(reports[0].0, PublicationOccurrence::Image);
+    assert_eq!(reports[0].1.sample_height_px(), Some(50));
+    assert!(!original.join("layout.json").exists());
+    assert!(!original.join("figure.svg").exists());
     let copy = other.join("copy.toml");
     recipe.write(&copy).unwrap();
     let loaded = Recipe::read(&copy).unwrap();
@@ -392,6 +420,22 @@ pages_options={device="pdf",metadata={title="Weather"}}
     let RecipeDocument::Pages(book) = recipe.build_document().unwrap() else {
         panic!("expected book")
     };
+    let spec = PublicationSpec::science(1).unwrap().without_sampling();
+    let reports = recipe
+        .publication_reports(spec, &Bindings::new(), &OperationOptions::default())
+        .unwrap();
+    assert_eq!(reports.len(), 3);
+    for (index, name) in [Some("1"), Some("detail"), None].into_iter().enumerate() {
+        assert_eq!(
+            reports[index].0,
+            PublicationOccurrence::Page {
+                index,
+                name: name.map(str::to_owned)
+            }
+        );
+    }
+    assert_eq!(reports[0].1, reports[2].1);
+    assert!(!path.join("report.pdf").exists());
     let destination = path.join("draft.tif");
     assert!(matches!(
         recipe
@@ -481,6 +525,8 @@ animation_options={device="apng",loop_count=3}
         panic!("expected configured frames")
     };
     let frozen = frames.render().unwrap();
+    compare_frame_reports(&recipe, &frozen);
+    assert!(!path.join("days.png").exists());
     let RunResult::Layout(first) = recipe.run_with(layout()).unwrap() else {
         panic!("expected shared layout")
     };
@@ -500,4 +546,34 @@ animation_options={device="apng",loop_count=3}
             .unwrap()
             .as_ref()
     );
+}
+
+fn compare_frame_reports(recipe: &Recipe, frames: &[lichtung_plot::animation::TimedOutput]) {
+    let spec = PublicationSpec::custom(89.)
+        .unwrap()
+        .raster_width_px(64)
+        .unwrap();
+    let reports = recipe
+        .publication_reports(spec, &Bindings::new(), &OperationOptions::default())
+        .unwrap();
+    assert_eq!(reports.len(), frames.len());
+    for (index, frame) in frames.iter().enumerate() {
+        assert_eq!(
+            reports[index].0,
+            PublicationOccurrence::Frame {
+                index,
+                name: Some(["1", "second"][index].into()),
+                duration: frame.duration()
+            }
+        );
+        assert_eq!(
+            reports[index].1,
+            frame.output().publication_report(spec).unwrap()
+        );
+    }
+    let too_large = spec.raster_width_px(32769).unwrap();
+    let err = recipe
+        .publication_reports(too_large, &Bindings::new(), &OperationOptions::default())
+        .unwrap_err();
+    assert!(err.to_string().contains("frame index 0"), "{err}");
 }

@@ -46,7 +46,9 @@ pub use bindings::{
 pub use composition::RecipeDocument;
 pub use declaration::{BindingRequirement, BindingValueType};
 pub use figure::RecipeFigure;
-pub use run::{LayoutTarget, OutputDeclaration, RunAction, RunOptions, RunResult};
+pub use run::{
+    LayoutTarget, OutputDeclaration, PublicationOccurrence, RunAction, RunOptions, RunResult,
+};
 pub use source::{BindingSource, BindingSourceInput};
 pub use style::StyleSource;
 

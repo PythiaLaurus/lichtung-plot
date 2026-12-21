@@ -34,6 +34,11 @@ pub struct Output {
 }
 
 impl Output {
+    #[cfg(test)]
+    pub(crate) fn weak_scene(&self) -> std::sync::Weak<RenderedScene> {
+        Arc::downgrade(&self.scene)
+    }
+
     pub(crate) fn scene(&self) -> &RenderedScene {
         &self.scene
     }

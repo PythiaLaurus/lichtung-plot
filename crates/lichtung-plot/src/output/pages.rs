@@ -323,14 +323,21 @@ impl Pages {
     }
 
     pub(super) fn freeze(&self) -> Result<Vec<Output>> {
-        self.pages
-            .iter()
-            .enumerate()
-            .map(|(index, page)| {
-                operation::checkpoint()?;
-                at_page(index, page.freeze())
-            })
-            .collect()
+        self.map_pages(|_, _, page| Ok(page))
+    }
+
+    pub(crate) fn map_pages<T>(
+        &self,
+        mut consume: impl FnMut(usize, Option<&str>, Output) -> Result<T>,
+    ) -> Result<Vec<T>> {
+        crate::data::source::collect_source(self.pages.iter().enumerate().map(|(index, page)| {
+            operation::checkpoint()?;
+            at_page(
+                index,
+                page.freeze()
+                    .and_then(|output| consume(index, page.name(), output)),
+            )
+        }))
     }
 }
 
@@ -363,7 +370,20 @@ mod tests {
         ])?;
         assert_eq!(CANVAS_SCENE_RENDER_CALLS.get(), before);
         let changed = plot.size(800, 600);
+        let mut previous = std::sync::Weak::new();
+        let spec = crate::output::PublicationSpec::custom(89.)?.without_sampling();
+        let reports = pages.map_pages(|i, _, page| {
+            assert!(previous.upgrade().is_none());
+            // The last two occurrences are supplied frozen and remain owned by the caller.
+            if i < 5 {
+                previous = page.weak_scene();
+            }
+            page.publication_report_inner(spec)
+        })?;
         let rendered = pages.render()?;
+        for (page, report) in rendered.iter().zip(reports) {
+            assert_eq!(report, page.publication_report(spec)?);
+        }
         assert_eq!(
             rendered.iter().map(Output::width).collect::<Vec<_>>(),
             [640., 320., 640., 700., 600., 320., 320.]

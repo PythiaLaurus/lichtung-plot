@@ -302,7 +302,7 @@ impl Blueprint {
             let mut frames = Frames::new().domains(timing.domains).layout(timing.layout);
             for (snapshot, duration) in snapshots.into_iter().zip(timing.durations) {
                 let item = FrameItem::from_figure(&snapshot, duration)?;
-                frames.append(snapshot.name, item)?;
+                frames.append_validated(snapshot.name, item)?;
             }
             return Ok(RecipeDocument::Frames(frames));
         }
@@ -333,20 +333,6 @@ impl Recipe {
         self.evaluate(bindings, Request::Collection)?
             .collection
             .ok_or_else(|| invalid("expected an ordered collection"))
-    }
-
-    pub(super) fn pages_inner(&self, bindings: &Bindings<'_>) -> Result<Pages> {
-        match self.collection_inner(bindings)? {
-            RecipeDocument::Pages(pages) => Ok(pages),
-            _ => Err(invalid("expected a pages document")),
-        }
-    }
-
-    pub(super) fn frames_inner(&self, bindings: &Bindings<'_>) -> Result<Frames> {
-        match self.collection_inner(bindings)? {
-            RecipeDocument::Frames(frames) => Ok(frames),
-            _ => Err(invalid("expected a frames document")),
-        }
     }
 
     pub(crate) fn item_layout_report(
@@ -621,6 +607,31 @@ title={runs=[{formula={binding="formula"},alt="asset"}]}
         let outputs = copy.render()?;
         assert!(std::ptr::eq(out.scene(), outputs[1].scene()));
         assert_eq!(SCENE_CONSTRUCTION_CALLS.get(), before + 2);
+
+        // Only the two configured pages need a new scene; every occurrence
+        // needs its own sample. Cancellation on page one must stop page two.
+        let spec = crate::output::PublicationSpec::custom(89.)?.raster_width_px(64)?;
+        let planned = crate::scene::PNG_TARGET_VALIDATION_CALLS.get();
+        let cancel = operation::CancelToken::new();
+        let options = OperationOptions::default()
+            .cancellation(cancel.clone())
+            .with_interrupt_check(move |_| {
+                if crate::scene::PNG_TARGET_VALIDATION_CALLS.get() > planned {
+                    cancel.cancel();
+                }
+                Ok(())
+            });
+        assert!(matches!(
+            recipe.publication_reports(spec, [(name, &out)], &options),
+            Err(crate::Error::Cancelled)
+        ));
+        assert_eq!(SCENE_CONSTRUCTION_CALLS.get(), before + 3);
+        assert_eq!(crate::scene::PNG_TARGET_VALIDATION_CALLS.get(), planned + 1);
+        let reports =
+            recipe.publication_reports(spec, [(name, &out)], &OperationOptions::default())?;
+        assert_eq!(reports.len(), 3);
+        assert_eq!(SCENE_CONSTRUCTION_CALLS.get(), before + 5);
+        assert_eq!(crate::scene::PNG_TARGET_VALIDATION_CALLS.get(), planned + 4);
         Ok(())
     }
 }

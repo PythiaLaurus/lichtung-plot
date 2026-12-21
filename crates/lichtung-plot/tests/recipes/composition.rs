@@ -119,7 +119,25 @@ fit="contain"
         .unwrap()
         .bind("badge", &photo)
         .unwrap();
+    let spec = lichtung_plot::output::PublicationSpec::custom(89.)
+        .unwrap()
+        .without_sampling();
+    let options = lichtung_plot::operation::OperationOptions::default();
+    assert!(recipe
+        .publication_reports(spec, [("badge", &photo)], &options)
+        .is_err());
     let plan = recipe.composition_with(&supplied).unwrap();
+    assert_eq!(
+        recipe
+            .publication_reports(spec, &supplied, &options)
+            .unwrap()[0]
+            .1,
+        plan.compose()
+            .unwrap()
+            .output()
+            .publication_report(spec)
+            .unwrap()
+    );
     assert!(plan.compose().unwrap().layout_report().is_ok());
     let content = std::fs::read_to_string(&path)
         .unwrap()
@@ -132,6 +150,15 @@ fit="contain"
         .compose()
         .is_err());
     assert!(flat.build_with([("obs", &data)]).is_ok());
+    let content = std::fs::read_to_string(&path).unwrap();
+    let independent = content.split("[[placements]]").next().unwrap();
+    std::fs::write(&path, independent).unwrap();
+    let recipe = Recipe::read(&path).unwrap();
+    assert!(recipe.check_with([("badge", &photo)]).is_err());
+    let reports = recipe
+        .publication_reports(spec, [("badge", &photo)], &options)
+        .unwrap();
+    assert!((reports[0].1.final_height_mm() - 44.5).abs() < 1e-10);
 }
 
 #[test]

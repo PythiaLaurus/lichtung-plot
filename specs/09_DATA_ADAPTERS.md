@@ -3416,6 +3416,20 @@ direct image tile for a bitmap or local vector paths for an element tile.
 Visible mixed image and path children, child clips, effects and unconverted
 text in an element tile fail during preparation.
 
+`Recipe::publication_reports(spec, bindings, options)` selects the same
+complete product as an image, pages or animation run, without executing
+`[output]`, expanding its destinations or requiring a full `check`. It returns
+ordered pairs of `PublicationOccurrence` and `PublicationReport`. An image
+uses the declared composition base and steps when present, otherwise the
+native root. Themes, styles and placement lists without a base cannot supply
+an image. Pages and frames retain zero-based occurrence indices, optional
+names and exact frame durations before encoding. Validate names as a set
+during declaration decoding; batch reconstruction need not scan earlier names.
+Prepare shared domains and fixed layout before freezing configured frames.
+Inspect and release each newly frozen output before freezing the next, under
+one cancellation scope. Already bound scenes, source dependencies, shared
+preparation and retained report records have their own lifetimes.
+
 Named scenes in `[sources.<name>]` contain one content declaration or
 a base with placements. A `drawn` selector or a `text_outline` path refers
 to one such scene or to the explicitly declared `"base"` before the

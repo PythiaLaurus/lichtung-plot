@@ -109,7 +109,18 @@ fn fixed_layout_reserves_prose_and_shared_axes_cover_both_frames() -> Result<()>
         .subtitle("More observations")
         .y_tick_format(NumericFormat::default().prefix("distance: ")?);
     let frames = Frames::from_figures([(&jan, JAN), (&feb, FEB)])?;
+    let mut previous = std::sync::Weak::new();
+    let spec = crate::output::PublicationSpec::custom(89.)?.without_sampling();
+    let reports = frames.map_frames(|_, _, frame| {
+        assert!(previous.upgrade().is_none());
+        previous = frame.output().weak_scene();
+        frame.output().publication_report_inner(spec)
+    })?;
+    assert!(previous.upgrade().is_none());
     let rendered = frames.clone().render()?;
+    for (frame, report) in rendered.iter().zip(reports) {
+        assert_eq!(report, frame.output().publication_report(spec)?);
+    }
     assert_eq!(
         rendered
             .iter()

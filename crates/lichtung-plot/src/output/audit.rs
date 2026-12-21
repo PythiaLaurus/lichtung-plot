@@ -426,45 +426,51 @@ impl Output {
         spec: PublicationSpec,
         options: &OperationOptions,
     ) -> Result<PublicationReport> {
-        crate::operation::run(options, || {
-            let obs = inspect::inspect(self, spec)?;
-            let mut findings = rules::evaluate(spec, &obs);
-            let sample = sample::inspect(self, spec)?;
-            if let Some(summary) = sample {
-                rules::evaluate_sample(summary, &mut findings);
-            }
-            crate::operation::checkpoint()?;
-            Ok(PublicationReport {
-                spec,
-                sample,
-                source_width_mm: obs.source_width_mm,
-                source_height_mm: obs.source_height_mm,
-                final_height_mm: obs.final_height_mm,
-                scale: obs.scale,
-                min_text_pt: obs.min_text_pt,
-                max_text_pt: obs.max_text_pt,
-                text_run_count: obs.text_run_count,
-                ordinary_text_min_pt: obs.ordinary_text_min_pt,
-                ordinary_text_max_pt: obs.ordinary_text_max_pt,
-                panel_tag_min_pt: obs.panel_tag_min_pt,
-                panel_tag_max_pt: obs.panel_tag_max_pt,
-                panel_tag_count: obs.panel_tags.len(),
-                math_run_count: obs.math_run_count,
-                min_stroke_pt: obs.min_stroke_pt,
-                max_stroke_pt: obs.max_stroke_pt,
-                stroke_count: obs.stroke_count,
-                min_raster_dpi: obs.min_raster_dpi,
-                max_raster_dpi: obs.max_raster_dpi,
-                raster_image_count: obs.raster_image_count,
-                external_svg_count: obs.external_svg_count,
-                min_marker_pt: obs.min_marker_pt,
-                max_marker_pt: obs.max_marker_pt,
-                marker_count: obs.marker_count,
-                font_count: obs.font_count,
-                embeddable_font_count: obs.embeddable_font_count,
-                subsettable_font_count: obs.subsettable_font_count,
-                findings,
-            })
+        crate::operation::run(options, || self.publication_report_inner(spec))
+    }
+
+    pub(crate) fn publication_report_inner(
+        &self,
+        spec: PublicationSpec,
+    ) -> Result<PublicationReport> {
+        crate::operation::phase(crate::errors::OperationPhase::Check)?;
+        let obs = inspect::inspect(self, spec)?;
+        let mut findings = rules::evaluate(spec, &obs);
+        let sample = sample::inspect(self, spec)?;
+        if let Some(summary) = sample {
+            rules::evaluate_sample(summary, &mut findings);
+        }
+        crate::operation::checkpoint()?;
+        Ok(PublicationReport {
+            spec,
+            sample,
+            source_width_mm: obs.source_width_mm,
+            source_height_mm: obs.source_height_mm,
+            final_height_mm: obs.final_height_mm,
+            scale: obs.scale,
+            min_text_pt: obs.min_text_pt,
+            max_text_pt: obs.max_text_pt,
+            text_run_count: obs.text_run_count,
+            ordinary_text_min_pt: obs.ordinary_text_min_pt,
+            ordinary_text_max_pt: obs.ordinary_text_max_pt,
+            panel_tag_min_pt: obs.panel_tag_min_pt,
+            panel_tag_max_pt: obs.panel_tag_max_pt,
+            panel_tag_count: obs.panel_tags.len(),
+            math_run_count: obs.math_run_count,
+            min_stroke_pt: obs.min_stroke_pt,
+            max_stroke_pt: obs.max_stroke_pt,
+            stroke_count: obs.stroke_count,
+            min_raster_dpi: obs.min_raster_dpi,
+            max_raster_dpi: obs.max_raster_dpi,
+            raster_image_count: obs.raster_image_count,
+            external_svg_count: obs.external_svg_count,
+            min_marker_pt: obs.min_marker_pt,
+            max_marker_pt: obs.max_marker_pt,
+            marker_count: obs.marker_count,
+            font_count: obs.font_count,
+            embeddable_font_count: obs.embeddable_font_count,
+            subsettable_font_count: obs.subsettable_font_count,
+            findings,
         })
     }
 }

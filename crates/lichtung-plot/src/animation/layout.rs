@@ -20,11 +20,12 @@ use std::collections::HashMap;
 
 type Plan = MeasuredLayout<MeasuredOwnedPlan>;
 
-pub(super) fn render(
+pub(super) fn map_frames<T>(
     sources: &[RootSource<'_>],
     domains: FrameDomains,
     layout: FrameLayout,
-) -> Result<Vec<Output>> {
+    mut consume: impl FnMut(usize, Output) -> Result<T>,
+) -> Result<Vec<T>> {
     orchestrator::RenderStack::NativeRoot.check()?;
     let data = super::measurements::prepare(sources, domains)?;
     let roots = crate::data::source::collect_source(data.iter().map(|root| Ok(root.source())))?;
@@ -83,14 +84,13 @@ pub(super) fn render(
         )?);
     }
     coordinate(&mut jobs, &roots, &mut plans, fixed, axes.as_ref())?;
-    jobs.into_iter()
-        .zip(roots)
-        .zip(plans)
-        .enumerate()
-        .map(|(index, ((job, root), plan))| {
-            at_frame(index, orchestrator::freeze_frame(job, root, plan))
-        })
-        .collect()
+    crate::data::source::collect_source(jobs.into_iter().zip(roots).zip(plans).enumerate().map(
+        |(index, ((job, root), plan))| {
+            crate::operation::checkpoint()?;
+            let output = at_frame(index, orchestrator::freeze_frame(job, root, plan))?;
+            consume(index, output)
+        },
+    ))
 }
 
 fn matrix_tracks(plots: &mut [&mut [PlotRegistration<'_>]], fixed: bool) -> Result<()> {

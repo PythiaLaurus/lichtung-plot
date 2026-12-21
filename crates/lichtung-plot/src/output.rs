@@ -62,7 +62,7 @@ pub use pdf::PdfText;
 pub use pixels::{PixelBuffer, PixelFormat, PixelOptions, PixelTarget, RowOrder};
 #[doc(hidden)]
 pub use publication::unconfirmed_stream_write;
-pub(crate) use publication::{save_inner, write_stream};
+pub(crate) use publication::{save_inner, write_stream, Source as ImageSource};
 pub(crate) use region::RegionPlan;
 pub use region::{ExportRegion, PointFrame, RegionTarget};
 pub use video::{

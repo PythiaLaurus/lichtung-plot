@@ -339,7 +339,7 @@ impl Frames {
             at_frame(self.len(), FrameItem::from_figure(figure, duration))?,
         )
     }
-    pub(crate) fn append(&mut self, name: Option<String>, item: FrameItem) -> Result<()> {
+    fn append(&mut self, name: Option<String>, item: FrameItem) -> Result<()> {
         if let Some(name) = &name {
             if name.trim().is_empty()
                 || self
@@ -352,6 +352,11 @@ impl Frames {
                 ));
             }
         }
+        self.append_validated(name, item)
+    }
+
+    // Recipe blueprints already validate the entire name set in one pass.
+    pub(crate) fn append_validated(&mut self, name: Option<String>, item: FrameItem) -> Result<()> {
         let total = at_frame(
             self.len(),
             self.total
@@ -425,6 +430,13 @@ impl Frames {
         operation::run(options, || self.freeze())
     }
     pub(crate) fn freeze(&self) -> Result<Vec<TimedOutput>> {
+        self.map_frames(|_, _, frame| Ok(frame))
+    }
+
+    pub(crate) fn map_frames<T>(
+        &self,
+        mut consume: impl FnMut(usize, Option<&str>, TimedOutput) -> Result<T>,
+    ) -> Result<Vec<T>> {
         if self.is_empty() {
             return Err(Error::Data("render requires at least one frame".into()));
         }
@@ -438,42 +450,33 @@ impl Frames {
             })
             .collect::<Vec<_>>();
         let joint = self.domains == FrameDomains::Shared || self.layout == FrameLayout::Fixed;
+        let mut visit = |index: usize, output| {
+            let entry = &self.items[index];
+            let frame = TimedOutput {
+                output,
+                duration: entry.item.duration(),
+            };
+            at_frame(index, consume(index, entry.name.as_deref(), frame))
+        };
         if joint && !configured.is_empty() {
             if configured.len() != self.len() {
                 return Err(Error::Data("mixed configured and frozen frames require per-frame domains and layout; prepare configurations together first to retain sharing".into()));
             }
             if configured.len() > 1 {
-                let scenes = layout::render(&configured, self.domains, self.layout)?;
-                return Ok(scenes
-                    .into_iter()
-                    .zip(&self.items)
-                    .map(|(output, entry)| TimedOutput {
-                        output,
-                        duration: entry.item.duration(),
-                    })
-                    .collect());
+                return layout::map_frames(&configured, self.domains, self.layout, visit);
             }
         }
-        self.items
-            .iter()
-            .enumerate()
-            .map(|(index, entry)| {
-                operation::checkpoint()?;
-                match &entry.item {
-                    FrameItem::Output(output) => Ok(output.clone()),
-                    FrameItem::Configured(frame) => {
-                        let output = Output::new(at_frame(
-                            index,
-                            crate::orchestrator::render_scene(frame.root()),
-                        )?);
-                        Ok(TimedOutput {
-                            output,
-                            duration: frame.duration(),
-                        })
-                    }
-                }
-            })
-            .collect()
+        crate::data::source::collect_source(self.items.iter().enumerate().map(|(index, entry)| {
+            operation::checkpoint()?;
+            let output = match &entry.item {
+                FrameItem::Output(frame) => frame.output.clone(),
+                FrameItem::Configured(frame) => Output::new(at_frame(
+                    index,
+                    crate::orchestrator::render_scene(frame.root()),
+                )?),
+            };
+            visit(index, output)
+        }))
     }
 }
 
