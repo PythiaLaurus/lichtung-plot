@@ -3,7 +3,8 @@
 Run with an installed binding, Pillow, Playwright, PyMuPDF and pypdfium2.
 Supply a trusted local gallery and Chromium executable. JSON goes to stdout;
 all diagnostic changes to SVGs are in memory. Requires the examples' original
-inputs, ordering and SVG geometry. These are measurements, not vision tests.
+inputs, ordering and SVG geometry. Standalone target widths are browser
+display sizes, not native DPI renders. These are measurements, not vision tests.
 """
 
 import argparse
@@ -36,6 +37,10 @@ from PIL import Image
 from playwright.sync_api import sync_playwright
 
 BLACK, WHITE = (0, 0, 0), (255, 255, 255)
+RECEIVER_BINS = [0, 1, 1, 2, 2, 2]
+TEMPERATURES = [15, 17, 20, 22, 19]
+# Independent controls for an 89 mm figure. Browser measurements only use widths.
+DPI_WIDTHS = {300: 1051, 450: 1577}
 
 
 @cache
@@ -88,6 +93,18 @@ def uri(svg):
 def original(page, svg):
     page.goto(uri(svg))
     return image(page.screenshot())
+
+
+def native_sizes():
+    """Measure PNG dimensions on a physical page, independently of browser layout."""
+    out = lp.Drawing().size(89, 57, unit="mm").render()
+    return {
+        str(dpi): {
+            "by_dpi": image(out.encode("png", dpi=dpi)).size,
+            "by_width": image(out.encode("png", width=width)).size,
+        }
+        for dpi, width in DPI_WIDTHS.items()
+    }
 
 
 def heatmap(page, paper):
@@ -268,12 +285,18 @@ def distinctions(colors):
     for mode in modes:
         paints = palette.simulate_cvd(mode).colors if mode else palette.colors
         values = [(c.red, c.green, c.blue) for c in paints]
-        pairs = combinations(range(len(values)), 2)
+        pairs = list(combinations(range(len(values)), 2))
         d, i, j = min((math.dist(lab(values[i]), lab(values[j])), i, j) for i, j in pairs)
         name = mode.mode if mode else "normal"
         if mode and mode.severity is not None:
             name += f"_{mode.severity}"
-        result[name] = {"delta": d, "pair": [i + 1, j + 1], "colors": [values[i], values[j]]}
+        result[name] = {
+            "delta": d,
+            "pair": [i + 1, j + 1],
+            "colors": [values[i], values[j]],
+            "pairs": len(pairs),
+            "duplicates": [[a + 1, b + 1] for a, b in pairs if values[a] == values[b]],
+        }
     return result
 
 
@@ -363,7 +386,7 @@ def coverage(root, im, bare, origin, scale):
             if math.hypot(i + 0.5 - x, j + 0.5 - y) <= r
         ]
         core = [(i, j) for i, j in disk if math.hypot(i + 0.5 - x, j + 0.5 - y) <= inner]
-        sample = tuple(round(median(c)) for c in zip(*(im.getpixel(p) for p in core)))
+        sample = tuple(round(median(c)) for c in zip(*(im.getpixel(p) for p in core))) if core else None
         result.append(
             {
                 "median_rgb": sample,
@@ -408,62 +431,117 @@ def traces(root, im, bare, origin, scale):
     return results
 
 
-def paired(browser, directory, figures, width=None, dpr=1, *, print_width=False):
+def point_tasks(name, rows):
+    """Keep unmeasurable and ambiguous tasks in their original denominators."""
+    counts = {"correct": 0, "wrong": 0, "empty": 0, "tied": 0}
+    if name == "B03":
+        # Darkening sequential color on white; compare all ten pairs.
+        samples = [row["median_rgb"] for row in rows]
+        for i, j in combinations(range(len(TEMPERATURES)), 2):
+            if samples[i] is None or samples[j] is None:
+                counts["empty"] += 1
+                continue
+            order = (ratio(samples[i]) - ratio(samples[j])) * (TEMPERATURES[i] - TEMPERATURES[j])
+            if order == 0:
+                counts["tied"] += 1
+            else:
+                counts["correct" if order > 0 else "wrong"] += 1
+        total = math.comb(len(TEMPERATURES), 2)
+    else:
+        for row, expected in zip(rows, RECEIVER_BINS, strict=True):
+            hits = row["bins"]
+            if row["median_rgb"] is None:
+                counts["empty"] += 1
+            elif not hits:
+                raise ValueError(f"{name}: no receiver key")
+            elif len(hits) > 1:
+                counts["tied"] += 1
+            else:
+                counts["correct" if hits == [expected] else "wrong"] += 1
+        total = len(RECEIVER_BINS)
+    return {"total": total, **counts}
+
+
+def paired(browser, directory, figures, *, viewport_width=None, dpr=1, target_width_px=None):
+    """Compare one registered gallery layout or standalone SVGs at a chosen pixel width."""
+    if target_width_px is not None:
+        if type(target_width_px) is not int or target_width_px <= 0:
+            raise ValueError("Expected a positive integer target width in pixels")
+        if viewport_width is not None or dpr != 1:
+            raise ValueError("Standalone pixel widths require DPR 1 and no gallery viewport")
     page = browser.new_page(
-        offline=True, viewport={"width": width or 1600, "height": 1200}, device_scale_factor=dpr
+        offline=True,
+        viewport={"width": viewport_width or 1600, "height": 1200},
+        device_scale_factor=dpr,
     )
-    if width:
+    if viewport_width is not None:
         page.goto((directory / "index.html").as_uri())
     results = {}
-    for name in ("A05", "B02", "B03", "B04"):
+    for name, count in (("A05", 3), ("B02", 6), ("B03", 5), ("B04", 6)):
         svg = figures[name]
         root = ET.fromstring(svg)
+        w, h = float(root.get("width")), float(root.get("height"))
         tag = "polyline" if name == "A05" else "circle"
-        if width:
+        items = marks(root, tag)
+        if len(items) != count:
+            raise ValueError(f"{name}: check mark shapes and counts before measuring")
+        if name in ("B02", "B04") and len(root.findall(".//{*}polygon")) != 3:
+            raise ValueError(f"{name}: expected three receiver keys")
+        if viewport_width is not None:
             img = page.locator(f"#{name} img")
-            img.scroll_into_view_if_needed()
             img.evaluate("i => i.decode()")
-            box = img.bounding_box()
-            origin = (box["x"] * dpr, box["y"] * dpr)
-            scale = box["width"] * dpr / float(root.get("width"))
-            im = image(page.screenshot())
-            for item in marks(root, tag):
+            # Minimal scrolling can clip a fractional last row at the viewport edge.
+            img.evaluate("i => i.scrollIntoView({block:'center', behavior:'instant'})")
+        else:
+            if target_width_px is not None:
+                # Allow room for a fractional last row and verify the actual box below.
+                page.set_viewport_size(
+                    {
+                        "width": target_width_px + 2,
+                        "height": math.ceil(target_width_px * h / w) + 2,
+                    }
+                )
+            page.goto(uri(svg))
+            img = page.locator("svg")
+            if target_width_px is not None:
+                img.evaluate(
+                    "(s, w) => {s.style.width = w + 'px'; s.style.height = 'auto'}", target_width_px
+                )
+        box = img.bounding_box()
+        origin = (box["x"] * dpr, box["y"] * dpr)
+        size = (box["width"] * dpr, box["height"] * dpr)
+        scale = size[0] / w
+        if target_width_px is not None and size[0] != target_width_px:
+            raise ValueError(f"{name}: requested {target_width_px}px, got {size[0]}px")
+        im = image(page.screenshot())
+        if abs(size[1] - scale * h) > 0.1 or any(
+            start < 0 or start + extent > limit
+            for start, extent, limit in zip(origin, size, im.size, strict=True)
+        ):
+            raise ValueError(
+                f"{name}: unexpected aspect or cropped image {box} in {im.size} at DPR {dpr}"
+            )
+        if viewport_width is not None:
+            for item in items:
                 item.set("visibility", "hidden")
             img.evaluate("async (i, src) => {i.src=src; await i.decode()}", uri(ET.tostring(root)))
-            if img.bounding_box() != box:
-                raise ValueError("Page moved during paired measurement")
         else:
-            origin = (0, 0)
-            scale = 1051 / float(root.get("width")) if print_width else 1
-            im = original(page, svg)
-            if print_width:
-                page.locator("svg").evaluate("s => {s.style.width='1051px';s.style.height='auto'}")
-                box = page.locator("svg").bounding_box()
-                if abs(box["height"] - scale * float(root.get("height"))) > 0.1:
-                    raise ValueError("Unexpected SVG aspect ratio")
-                im = image(page.screenshot())
             page.locator(f"g[clip-path] {tag}").evaluate_all(
                 "items => items.forEach(i => i.style.visibility='hidden')"
             )
         bare = image(page.screenshot())
-        expected = {"A05": 3, "B02": 6, "B03": 5, "B04": 6}
-        if len(marks(root, tag)) != expected[name]:
-            raise ValueError(f"{name}: check mark shapes and counts before measuring")
+        if img.bounding_box() != box or bare.size != im.size:
+            raise ValueError(f"{name}: geometry changed during paired measurement")
         measure = traces if name == "A05" else coverage
         results[name] = {
             "origin": origin,
+            "display_px": size,
+            "screenshot_px": im.size,
             "scale": scale,
             "rows": measure(root, im, bare, origin, scale),
         }
-        if name == "B03":
-            # A darkening sequential scale is expected on the example's white paper.
-            samples = [tuple(row["median_rgb"]) for row in results[name]["rows"]]
-            truth = [15, 17, 20, 22, 19]
-            results[name]["ordered_pairs"] = sum(
-                bool(samples[i] and samples[j])
-                and (ratio(samples[i]) - ratio(samples[j])) * (truth[i] - truth[j]) > 0
-                for i, j in combinations(range(len(samples)), 2)
-            )
+        if name != "A05":
+            results[name]["tasks"] = point_tasks(name, results[name]["rows"])
     page.close()
     return results
 
@@ -473,7 +551,7 @@ def bins(page, svg):
     im = original(page, svg)
     dots = marks(root)
     keys = sorted(root.findall(".//{*}polygon"), key=lambda p: -center(p)[1])
-    expected = [0, 1, 1, 2, 2, 2]
+    expected = RECEIVER_BINS
     if len(keys) != 3 or len(dots) != len(expected):
         raise ValueError("Unexpected receiver geometry")
     colors = [pixel(im, center(k)) for k in keys]
@@ -515,13 +593,18 @@ def gallery(browser, page, directory):
         "B02": bins(page, files["B02"]),
         "temperatures": distinctions(temps),
         "temperature_ratio": ratio(temps[2], temps[4]),
-        "B03": inverse(page, files["B03"], [0, 1.5, 3, 5, 8], [0, 2 / 7, 5 / 7, 1, 4 / 7]),
+        "B03": inverse(page, files["B03"], [0, 1.5, 3, 5, 8], [(t - 15) / 7 for t in TEMPERATURES]),
         "B04": bins(page, files["B04"]),
         "C13": {"colors": colors, "distances": distinctions(colors)},
         "original": paired(browser, directory, files),
-        "width_1051": paired(browser, directory, files, print_width=True),
+        **{
+            f"width_{px}": paired(browser, directory, files, target_width_px=px)
+            for px in DPI_WIDTHS.values()
+        },
         "previews": {
-            f"{w}@{d}": paired(browser, directory, files, w, d) for w in (375, 1280) for d in (1, 2)
+            f"{w}@{d}": paired(browser, directory, files, viewport_width=w, dpr=d)
+            for w in (375, 1280)
+            for d in (1, 2)
         },
     }
 
@@ -539,6 +622,7 @@ def main():
             "chromium": browser.version,
             "python": platform.python_version(),
             "packages": {k: version(k) for k in ("pillow", "playwright", "pymupdf", "pypdfium2")},
+            "native_png_89x57_mm": native_sizes(),
             "white": heatmap(page, WHITE),
             "black": heatmap(page, BLACK),
             "points": native_points(page),
