@@ -83,6 +83,18 @@ impl Base {
         Some(result)
     }
 
+    /// An omitted base keeps the parent; a preset selects a complete outline.
+    /// A reading alone replaces the parent with just a pen width.
+    pub(super) fn outline_schema(shape: serde_json::Value, payload: &[&str]) -> serde_json::Value {
+        grammar::with(
+            shape,
+            grammar::any_of([
+                serde_json::json!({"properties": {"base": grammar::required(&["preset"])}}),
+                grammar::required(payload),
+            ]),
+        )
+    }
+
     pub(super) fn schema<T: Component>(ctx: &mut Schema) -> serde_json::Value {
         let roles =
             || grammar::choices(&T::ROLES.iter().map(|(_, name)| *name).collect::<Vec<_>>());

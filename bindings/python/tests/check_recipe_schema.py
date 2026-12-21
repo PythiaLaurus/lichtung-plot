@@ -95,6 +95,9 @@ elements=[{kind="path_text",text="O",transform="figure_px",guide={path={commands
         '[frames]\ndomains="shared"\nlayout="fixed"\ntransition="cut"\n'
         'items=[{name="1",use="day",duration="0.20s"},{name="2",use="day",duration="0.35s"}]\n'
     )
+    cell = '[theme.marks.cells]\ncell_outline='
+    band = '[theme.marks.fills.bands.line_band]\noutline='
+    density = '[theme.marks.fills.densities.marginal_density]\noutline='
     return [
         ("outline-marker", outline, True, True, True),
         ("outline-element", element_outline, True, True, True),
@@ -138,6 +141,30 @@ elements=[{kind="path_text",text="O",transform="figure_px",guide={path={commands
         ("theme-invalid-role", '[theme.marks.fills.bands.line_band]\nbase={preset="nature",role="series_line"}\n', False, False, False),
         ("theme-size-without-reading", '[theme.marks.data_lines.path_line]\nbase={preset="nature",role="series_line",size_role="path_line"}\n', False, False, False),
         ("theme-internal-source", '[theme.color_scales]\nqualitative_explicit=false\n', False, False, False),
+        ("theme-pen-missing-color", cell + '{base={reading="paper"}}\n', False, False, False),
+        ("theme-pen-width-only", cell + '{base={reading="paper"},width=1.2}\n', False, False, False),
+        ("theme-pen-color", cell + '{base={reading="paper"},color="#18508C"}\n', True, True, True),
+        ("theme-pen-color-width", cell + '{base={reading="paper"},color="#18508C",width=1.2}\n',
+         True, True, True),
+        ("theme-pen-missing-alpha", band + '{kind="mapped",base={reading="paper"}}\n',
+         False, False, False),
+        ("theme-pen-missing-kind", density + '{base={reading="paper"},alpha=0.6}\n',
+         False, False, False),
+        ("theme-pen-mapped-width-only", density + '{kind="mapped",base={reading="paper"},width=1.2}\n',
+         False, False, False),
+        ("theme-pen-mapped-alpha", band + '{kind="mapped",base={reading="paper"},alpha=0.6}\n',
+         True, True, True),
+        ("theme-pen-mapped-width", band + '{kind="mapped",base={reading="paper"},alpha=0.6,width=1.2}\n',
+         True, True, True),
+        ("theme-pen-fixed-stroke", band + '{kind="fixed",stroke={base={reading="paper"}}}\n',
+         False, False, False),
+        ("theme-pen-preset-color", cell + '{base={preset="nature",role="box_body",reading="paper"}}\n',
+         True, True, True),
+        ("theme-pen-preset-mapped", band + '{base={preset="chi",role="matrix_density",reading="paper"}}\n',
+         True, True, True),
+        ("theme-pen-inherited-color", '[theme.marks.cells]\nmissing_key_outline={width=1.2}\n',
+         True, True, True),
+        ("theme-pen-inherited-mapped", density + '{width=1.2}\n', True, True, True),
         ("theme-override", '[theme.typography.root.title]\nfont_size=19.5\n', True, True, True),
         ("typed-prose", NAMED + LINE.replace('y="rain"', 'y="rain_mm"') + r'''
 title={runs=[{plain="H",style={font_style="italic",color="#18508C"}},{subscript="2"},{math='\ratio{1}{2}',macros={'\ratio'='\frac{#1}{#2}'},display=true}]}

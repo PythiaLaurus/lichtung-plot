@@ -19011,6 +19011,27 @@
                 },
                 {
                   "additionalProperties": false,
+                  "allOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "properties": {
+                            "base": {
+                              "required": [
+                                "preset"
+                              ]
+                            }
+                          }
+                        },
+                        {
+                          "required": [
+                            "kind",
+                            "alpha"
+                          ]
+                        }
+                      ]
+                    }
+                  ],
                   "properties": {
                     "alpha": {
                       "$ref": "#/$defs/f64"
@@ -19544,6 +19565,26 @@
     },
     "Inherited_OutlineTheme": {
       "additionalProperties": false,
+      "allOf": [
+        {
+          "anyOf": [
+            {
+              "properties": {
+                "base": {
+                  "required": [
+                    "preset"
+                  ]
+                }
+              }
+            },
+            {
+              "required": [
+                "color"
+              ]
+            }
+          ]
+        }
+      ],
       "properties": {
         "base": {
           "additionalProperties": false,

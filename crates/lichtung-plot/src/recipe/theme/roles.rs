@@ -106,6 +106,8 @@ macro_rules! role {
         }
     };
     (@component) => {};
+    (@schema $shape:ident, pen) => { Base::outline_schema($shape, &["color"]) };
+    (@schema $shape:ident, $($kind:ident)?) => { $shape };
     (@construct $fields:ident, $base:ident, $spec:ident, pen; $($rest:tt)*) => {
         if let Some((width, source)) = $spec.and_then(Base::pen).filter(|_| $base.is_none() && !$fields.contains_key("width")) {
             let mut value = Self::new(field($fields, "color", None)?, width)?;
@@ -150,8 +152,9 @@ macro_rules! role {
             }
             fn schema_with_default(ctx: &mut Schema) -> serde_json::Value {
                 ctx.named(&format!("Inherited<{}>",std::any::type_name::<Self>()), |ctx|{
-                    grammar::object([("base", Base::schema::<Self>(ctx)),
-                        $((stringify!($key), inherited_getter!(ctx,Self::$get,$mode)),)+], &[])
+                    let shape = grammar::object([("base", Base::schema::<Self>(ctx)),
+                        $((stringify!($key), inherited_getter!(ctx,Self::$get,$mode)),)+], &[]);
+                    role!(@schema shape, $($kind)?)
                 })
             }
             fn decode(item: &Item, base: Option<Self>) -> Result<Self> {

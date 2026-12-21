@@ -565,6 +565,11 @@ const OUTLINE_MAPPED: &[grammar::Field] = &[
     grammar::optional::<f64>("width"),
     grammar::optional::<f64>("alpha"),
 ];
+
+fn mapped_outline_schema(ctx: &mut Schema) -> serde_json::Value {
+    Base::outline_schema(grammar::record(ctx, OUTLINE_MAPPED), &["kind", "alpha"])
+}
+
 impl Codec for DataOutlineTheme {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::one_of([
@@ -573,10 +578,10 @@ impl Codec for DataOutlineTheme {
                 grammar::required(&["kind", "stroke"]),
             ),
             grammar::with(
-                grammar::record(ctx, OUTLINE_MAPPED),
+                mapped_outline_schema(ctx),
                 grammar::any_of([
                     grammar::required(&["kind", "width", "alpha"]),
-                    grammar::required(&["kind", "base"]),
+                    grammar::required(&["base"]),
                 ]),
             ),
         ])
@@ -590,7 +595,7 @@ impl Codec for DataOutlineTheme {
                 ],
                 &[],
             ),
-            grammar::record(ctx, OUTLINE_MAPPED),
+            mapped_outline_schema(ctx),
         ])
     }
 

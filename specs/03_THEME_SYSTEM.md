@@ -857,9 +857,11 @@ would lose its source. `base.preset` selects a native preset and
 `base.role` names the original role when multiple roles share the type.
 `base.reading` selects reading dimensions. A resized line can additionally
 name `base.size_role` when a move preceded the size change. An outline
-width alone can inherit the common pen from `{reading="paper"}` without
-inheriting any preset color. An optional outline table, even `{}`, sets
-presence and inherits omitted payload fields if a base exists.
+with `base = {reading="paper"}` inherits only the common pen width, replacing
+any parent outline. Supply `color` on a fixed stroke, or `kind = "mapped"`
+and `alpha` on a mapped outline, even when overriding `width`. With a preset
+and role or an inherited parent outline, an optional outline table, even
+`{}`, sets presence and inherits omitted payload fields.
 
 ```toml
 recipe_version = "0.7.0"
