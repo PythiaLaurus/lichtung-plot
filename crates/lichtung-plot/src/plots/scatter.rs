@@ -497,12 +497,7 @@ impl PreparedScatter {
         };
         let resolved_component_color = match color_channel {
             Some(crate::scales::ColorChannel::Components { values, scale, .. }) => {
-                let raw_cols: Vec<Vec<Option<f64>>> = values
-                    .iter()
-                    .map(|col| (0..col.len()).map(|i| col.get(i).flatten()).collect())
-                    .collect();
-                let slices: Vec<&[Option<f64>]> = raw_cols.iter().map(Vec::as_slice).collect();
-                let mut domains = scale.train_domains(&slices)?;
+                let mut domains = scale.train_numeric_domains(values, 0..row_count)?;
                 for (idx, dom) in domains.iter_mut().enumerate() {
                     if let Some(shared) = scope_scales
                         .numeric_domain(
@@ -551,6 +546,12 @@ impl PreparedScatter {
             .transpose()?;
         let mut point_records = Vec::new();
         let track_records = has_overrides || capture_records;
+        let mut component_tuple = match color_channel {
+            Some(crate::scales::ColorChannel::Components { values, .. }) => {
+                vec![None; values.len()]
+            }
+            _ => Vec::new(),
+        };
         for group_index in order {
             let group = &self.groups[group_index];
             let color = if let Some(label) = &group.label {
@@ -684,19 +685,18 @@ impl PreparedScatter {
                             scale: comp_spec,
                             ..
                         } => {
-                            let tuple: Vec<Option<f64>> = values
-                                .iter()
-                                .map(|col| col.get(point.row).flatten())
-                                .collect();
-                            if tuple.iter().any(Option::is_none)
-                                && comp_spec.get_missing().is_none()
-                            {
+                            let mut complete = true;
+                            for (value, column) in component_tuple.iter_mut().zip(values) {
+                                *value = column.get(point.row).flatten();
+                                complete &= value.is_some();
+                            }
+                            if !complete && comp_spec.get_missing().is_none() {
                                 continue;
                             }
                             let scale = resolved_component_color
                                 .as_ref()
                                 .expect("resolved component color scale");
-                            pt_style.color = scale.color(&tuple)?;
+                            pt_style.color = scale.color(&component_tuple)?;
                         }
                     }
                 }

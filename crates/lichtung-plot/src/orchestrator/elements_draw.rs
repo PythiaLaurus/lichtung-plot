@@ -9985,19 +9985,11 @@ impl PreparedRowColors {
                 }
                 ColorChannel::Components { values, scale, .. } => {
                     let n = values.first().map_or(0, crate::NumericValues::len);
-                    let raw_cols: Vec<Vec<Option<f64>>> = values
-                        .iter()
-                        .map(|col| {
-                            (0..col.len())
-                                .filter(|&i| {
-                                    row_mask.is_none_or(|m| m.get(i).copied().unwrap_or(false))
-                                })
-                                .map(|i| col.get(i).flatten())
-                                .collect()
-                        })
-                        .collect();
-                    let slices: Vec<&[Option<f64>]> = raw_cols.iter().map(Vec::as_slice).collect();
-                    let mut domains = if slices.first().is_some_and(|s| s.is_empty()) {
+                    let selected = (0..n).filter(|&row| {
+                        row_mask.is_none_or(|mask| mask.get(row).copied().unwrap_or(false))
+                    });
+                    let mut rows = selected.peekable();
+                    let mut domains = if rows.peek().is_none() {
                         (0..scale.arity())
                             .map(|i| {
                                 scale
@@ -10013,7 +10005,7 @@ impl PreparedRowColors {
                             })
                             .collect()
                     } else {
-                        scale.train_domains(&slices)?
+                        scale.train_numeric_domains(values, rows)?
                     };
                     if let Some(ctx) = scales {
                         for (i, slot) in domains.iter_mut().enumerate() {
@@ -10026,14 +10018,16 @@ impl PreparedRowColors {
                     let mut out = Vec::with_capacity(n);
                     let mut tuple = vec![None; values.len()];
                     for row in 0..n {
-                        if row_mask.is_some_and(|m| !m.get(row).copied().unwrap_or(false)) {
+                        if row_mask.is_some_and(|mask| !mask.get(row).copied().unwrap_or(false)) {
                             out.push(None);
                             continue;
                         }
-                        for (c_idx, col) in values.iter().enumerate() {
-                            tuple[c_idx] = col.get(row).flatten();
+                        let mut complete = true;
+                        for (value, column) in tuple.iter_mut().zip(values) {
+                            *value = column.get(row).flatten();
+                            complete &= value.is_some();
                         }
-                        if tuple.iter().any(Option::is_none) && scale.get_missing().is_none() {
+                        if !complete && scale.get_missing().is_none() {
                             out.push(None);
                         } else {
                             out.push(Some(resolved.color(&tuple)?));

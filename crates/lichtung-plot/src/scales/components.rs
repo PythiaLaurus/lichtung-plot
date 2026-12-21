@@ -952,64 +952,99 @@ impl ComponentColorScale {
                 ));
             }
         }
-        // First validate every present value across every component against finiteness
-        // and the component's normalization math domain (non-positive log is an error!).
-        for (idx, col) in columns.iter().enumerate() {
-            let norm = self
-                .get_component_normalization(idx)
-                .expect("validated arity");
-            for &entry in *col {
-                if let Some(v) = entry {
-                    norm.validate_input(v)?;
-                }
+        self.finish_training(self.joint_bounds(0..len, |idx, row| columns[idx][row])?)
+    }
+
+    /// The numeric channels already hold the selected, unit-converted views.
+    /// Read those views directly, applying an optional original row selection.
+    pub(crate) fn train_numeric_domains(
+        &self,
+        columns: &[crate::NumericValues],
+        rows: impl IntoIterator<Item = usize>,
+    ) -> Result<Vec<(f64, f64)>> {
+        self.finish_training(self.joint_bounds(rows, |idx, row| columns[idx].get(row).flatten())?)
+    }
+
+    pub(crate) fn joint_bounds(
+        &self,
+        rows: impl IntoIterator<Item = usize>,
+        mut get: impl FnMut(usize, usize) -> Option<f64>,
+    ) -> Result<Vec<(f64, f64)>> {
+        let arity = self.arity();
+        let normalizations: Vec<_> = (0..arity)
+            .map(|idx| {
+                self.get_component_normalization(idx)
+                    .expect("validated arity")
+            })
+            .collect();
+        let mut tuple = vec![0.0; arity];
+        let mut bounds = vec![(f64::INFINITY, f64::NEG_INFINITY); arity];
+        for (index, row) in rows.into_iter().enumerate() {
+            if index % 4096 == 0 {
+                crate::operation::checkpoint()?;
             }
-        }
-        let mut mins = vec![f64::INFINITY; arity];
-        let mut maxs = vec![f64::NEG_INFINITY; arity];
-        for row in 0..len {
-            let mut all_present = true;
-            for col in columns {
-                if col[row].is_none() {
-                    all_present = false;
-                    break;
-                }
-            }
-            if !all_present {
-                continue;
-            }
-            for (idx, col) in columns.iter().enumerate() {
-                let v = col[row].expect("checked present");
-                mins[idx] = mins[idx].min(v);
-                maxs[idx] = maxs[idx].max(v);
-            }
-        }
-        let mut out = Vec::with_capacity(arity);
-        let combine_scales = self.get_scales();
-        for idx in 0..arity {
-            let dom = if let Some(explicit) = self.get_component_domain(idx) {
-                explicit.as_pair()
-            } else if mins[idx].is_finite() && maxs[idx].is_finite() {
-                if let Some(member) = combine_scales.and_then(|list| list.get(idx)) {
-                    member
-                        .prepared_domain(&[mins[idx], maxs[idx]], &format!("component[{idx}]"))?
-                        .as_pair()
+            let mut complete = true;
+            for (idx, (value, normalization)) in tuple.iter_mut().zip(&normalizations).enumerate() {
+                if let Some(present) = get(idx, row) {
+                    normalization.validate_input(present)?;
+                    *value = present;
                 } else {
-                    (mins[idx], maxs[idx])
+                    complete = false;
                 }
-            } else {
-                return Err(Error::Data(
-                    format!(
-                        "component {idx} has no jointly valid observations to train an automatic domain; provide explicit component domain limits"
-                    )
-                    .into(),
-                ));
-            };
-            self.get_component_normalization(idx)
-                .expect("validated arity")
-                .validate_domain(dom)?;
-            out.push(dom);
+            }
+            if complete {
+                for (&value, (low, high)) in tuple.iter().zip(&mut bounds) {
+                    *low = low.min(value);
+                    *high = high.max(value);
+                }
+            }
         }
-        Ok(out)
+        Ok(bounds)
+    }
+
+    /// Return a domain declaration or trained bounds. Leave an empty
+    /// automatic domain pending so a shared contributor can supply it.
+    pub(crate) fn component_domain(
+        &self,
+        index: usize,
+        bounds: (f64, f64),
+    ) -> Result<(Option<(f64, f64)>, bool)> {
+        if let Some(explicit) = self.get_component_domain(index) {
+            return Ok((Some(explicit.as_pair()), true));
+        }
+        if !bounds.0.is_finite() {
+            return Ok((None, false));
+        }
+        let domain = if let Some(scales) = self.get_scales() {
+            scales[index]
+                .automatic_domain(bounds, &format!("component[{index}]"))?
+                .as_pair()
+        } else {
+            bounds
+        };
+        Ok((Some(domain), false))
+    }
+
+    fn finish_training(&self, bounds: Vec<(f64, f64)>) -> Result<Vec<(f64, f64)>> {
+        bounds
+            .into_iter()
+            .enumerate()
+            .map(|(idx, bounds)| {
+                let (domain, _) = self.component_domain(idx, bounds)?;
+                let domain = domain.ok_or_else(|| {
+                    Error::Data(
+                        format!(
+                            "component {idx} has no jointly valid observations to train an automatic domain; provide explicit component domain limits"
+                        )
+                        .into(),
+                    )
+                })?;
+                self.get_component_normalization(idx)
+                    .expect("validated arity")
+                    .validate_domain(domain)?;
+                Ok(domain)
+            })
+            .collect()
     }
 }
 
@@ -1311,5 +1346,48 @@ fn sample_lut(
                 gamut,
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn joint_bounds_read_every_selected_value_once() -> Result<()> {
+        for n in [128, 256] {
+            for m in [2, 4, 8] {
+                let scale = ComponentColorScale::combine(
+                    vec![ContinuousColorScale::sequential(None, None)?; m],
+                    ColorCombination::SrgbAdd,
+                )?;
+                for incomplete in [false, true] {
+                    let mut visits = 0;
+                    let bounds = scale.joint_bounds(1..n, |column, row| {
+                        visits += 1;
+                        if incomplete && row < n - 1 && column == row % m {
+                            return None;
+                        }
+                        Some(f64::from(u32::try_from(row + column).unwrap()))
+                    })?;
+                    assert_eq!(visits, (n - 1) * m);
+                    for (index, (low, high)) in bounds.into_iter().enumerate() {
+                        let first = if incomplete { n - 1 } else { 1 };
+                        assert!(
+                            (low - f64::from(u32::try_from(first + index).unwrap())).abs() < 0.1
+                        );
+                        assert!(
+                            (high - f64::from(u32::try_from(n - 1 + index).unwrap())).abs() < 0.1
+                        );
+                    }
+                }
+            }
+        }
+        let scalar = ContinuousColorScale::sequential(None, None)?
+            .normalization(Normalization::log(10.0)?)?;
+        let scale =
+            ComponentColorScale::combine([scalar.clone(), scalar], ColorCombination::SrgbAdd)?;
+        assert!(scale.train_domains(&[&[None], &[Some(0.0)]]).is_err());
+        Ok(())
     }
 }

@@ -4060,12 +4060,7 @@ fn emit_plot_source_channel_guides(
     }
 
     if let Some(ColorChannel::Components { values, scale, .. }) = source.point_color_spec() {
-        let raw_cols: Vec<Vec<Option<f64>>> = values
-            .iter()
-            .map(|col| (0..col.len()).map(|i| col.get(i).flatten()).collect())
-            .collect();
-        let slices: Vec<&[Option<f64>]> = raw_cols.iter().map(Vec::as_slice).collect();
-        let mut domains = scale.train_domains(&slices)?;
+        let mut domains = scale.train_numeric_domains(values, 0..values[0].len())?;
         for (idx, dom) in domains.iter_mut().enumerate() {
             if let Some(shared) = scales
                 .numeric_domain(primary, ScaleChannel::PointColor, Some(idx))
@@ -4295,12 +4290,7 @@ fn emit_authored_layer_channel_guides(
                 }
             }
             ColorChannel::Components { values, scale, .. } => {
-                let raw_cols: Vec<Vec<Option<f64>>> = values
-                    .iter()
-                    .map(|col| (0..col.len()).map(|i| col.get(i).flatten()).collect())
-                    .collect();
-                let slices: Vec<&[Option<f64>]> = raw_cols.iter().map(Vec::as_slice).collect();
-                let mut domains = scale.train_domains(&slices)?;
+                let mut domains = scale.train_numeric_domains(values, 0..values[0].len())?;
                 for (idx, dom) in domains.iter_mut().enumerate() {
                     if let Some(shared) =
                         host_scales.numeric_domain(slot, ScaleChannel::PointColor, Some(idx))

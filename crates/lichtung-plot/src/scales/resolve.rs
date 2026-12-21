@@ -317,33 +317,6 @@ fn color_channel_to_descriptor(
         }
         ColorChannel::Components { values, scale, .. } => {
             let arity = scale.arity();
-            let joint_bounds = |idx: usize| -> Option<(f64, f64)> {
-                let n = values.first().map_or(0, crate::NumericValues::len);
-                let mut lo = f64::INFINITY;
-                let mut hi = f64::NEG_INFINITY;
-                let mut visit = |row: usize| {
-                    if values
-                        .iter()
-                        .all(|col| col.get(row).flatten().is_some_and(f64::is_finite))
-                    {
-                        let v = values[idx].get(row).flatten().expect("jointly valid");
-                        lo = lo.min(v);
-                        hi = hi.max(v);
-                    }
-                };
-                if let Some(selected) = rows {
-                    for &row in selected {
-                        if row < n {
-                            visit(row);
-                        }
-                    }
-                } else {
-                    for row in 0..n {
-                        visit(row);
-                    }
-                }
-                (lo.is_finite() && hi.is_finite()).then_some((lo, hi))
-            };
             if let Some(idx) = component {
                 if idx >= arity {
                     return Err(Error::Data(
@@ -353,20 +326,16 @@ fn color_channel_to_descriptor(
                         .into(),
                     ));
                 }
-                let (domain, explicit) = if let Some(dom) = scale.get_component_domain(idx) {
-                    (Some(dom.as_pair()), true)
-                } else {
-                    let raw = joint_bounds(idx);
-                    let sym = match (raw, scale.get_scales().and_then(|list| list.get(idx))) {
-                        (Some((lo, hi)), Some(member)) => Some(
-                            member
-                                .prepared_domain(&[lo, hi], &format!("component[{idx}]"))?
-                                .as_pair(),
-                        ),
-                        (other, _) => other,
-                    };
-                    (sym, false)
-                };
+            }
+            let n = values.first().map_or(0, crate::NumericValues::len);
+            let get = |idx: usize, row| values[idx].get(row).flatten();
+            let bounds = if let Some(selected) = rows {
+                scale.joint_bounds(selected.iter().copied().filter(|&row| row < n), get)?
+            } else {
+                scale.joint_bounds(0..n, get)?
+            };
+            if let Some(idx) = component {
+                let (domain, explicit) = scale.component_domain(idx, bounds[idx])?;
                 let normalization = scale
                     .get_component_normalization(idx)
                     .cloned()
@@ -381,23 +350,10 @@ fn color_channel_to_descriptor(
             } else {
                 let mut domains = Vec::with_capacity(arity);
                 let mut explicits = Vec::with_capacity(arity);
-                for idx in 0..arity {
-                    if let Some(dom) = scale.get_component_domain(idx) {
-                        domains.push(Some(dom.as_pair()));
-                        explicits.push(true);
-                    } else {
-                        let raw = joint_bounds(idx);
-                        let sym = match (raw, scale.get_scales().and_then(|list| list.get(idx))) {
-                            (Some((lo, hi)), Some(member)) => Some(
-                                member
-                                    .prepared_domain(&[lo, hi], &format!("component[{idx}]"))?
-                                    .as_pair(),
-                            ),
-                            (other, _) => other,
-                        };
-                        domains.push(sym);
-                        explicits.push(false);
-                    }
+                for (idx, bounds) in bounds.into_iter().enumerate() {
+                    let (domain, explicit) = scale.component_domain(idx, bounds)?;
+                    domains.push(domain);
+                    explicits.push(explicit);
                 }
                 Ok(Some(ScaleDescriptor::ComponentColorFull {
                     scale: scale.clone(),
