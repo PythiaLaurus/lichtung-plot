@@ -1613,6 +1613,14 @@ default and an independent graphics state for each isolated group. It keeps axia
 and radial gradients as native shadings. Object-relative gradients derive
 from the unstroked bounds; user-space gradients retain the original axes.
 A colour jump uses adjacent intervals with distinct limits at a shared stop.
+Keep every stop boundary and jump, including single trailing intervals and
+reflected periods. Dense stop sequences use nested Type 3 stitching functions
+with at most 256 sub-functions per function; every `/Functions`, `/Bounds` and
+`/Encode` array stays within the 8191-entry PDF limit. Each `/Encode` pair
+maps to the exact raw domain endpoints of its sub-function at binary64
+precision, and the colour and alpha shadings keep identical groupings and
+boundaries. Reject genuinely unrepresentable operands and unsupported
+spread-period ranges before writing bytes.
 Variable opacity uses a separate grayscale soft mask. Hatches and tile paints
 use a native repeating pattern with its own resources and cell clip.
 Element opacity applies once to the union of its fill and stroke. Group

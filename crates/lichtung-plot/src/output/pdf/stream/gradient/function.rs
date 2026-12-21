@@ -4,14 +4,27 @@
     reason = "domain endpoints and period indices are exact integers"
 )]
 use super::{numbers, Document, Gradient, Name, Ref, SpreadMode};
-use crate::{Color, Error, Result};
+use crate::{data::source::reserve_source, Color, Error, Result};
+
+struct Piece {
+    end: f64,
+    function: Ref,
+    domain: [f64; 2],
+    reverse: bool,
+}
 
 impl Gradient<'_> {
     pub(super) fn function(&self, doc: &mut Document, alpha: bool) -> Result<Ref> {
         let domain = self.geometry.domain;
         let pad = self.spread == SpreadMode::Pad;
         let base = if pad { domain } else { [0., 1.] };
+        let capacity = self
+            .stops
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| Error::Render("PDF gradient stop count overflow".into()))?;
         let mut intervals = Vec::new();
+        reserve_source(&mut intervals, capacity)?;
         let mut previous = (base[0], self.stops[0].color());
         let final_stop = (base[1], self.stops[self.stops.len() - 1].color());
         for (offset, color) in self
@@ -20,7 +33,7 @@ impl Gradient<'_> {
             .map(|s| (s.offset(), s.color()))
             .chain([final_stop])
         {
-            crate::operation::check()?;
+            crate::operation::checkpoint()?;
             if offset < previous.0 {
                 return Err(Error::Render("unordered PDF gradient stops".into()));
             }
@@ -28,11 +41,13 @@ impl Gradient<'_> {
             // the last colour starts the next. Never emit a zero-length
             // interval or shift the stop to simulate a hard edge.
             if offset > previous.0 {
-                if intervals.len() == usize::from(super::MAX_INTERVALS) {
-                    return Err(Error::Render("too many PDF gradient stop intervals".into()));
-                }
                 let segment = ramp(doc, previous.1, color, alpha)?;
-                intervals.push((offset, segment, false));
+                intervals.push(Piece {
+                    end: offset,
+                    function: segment,
+                    domain: [0., 1.],
+                    reverse: false,
+                });
             }
             previous = (offset, color);
         }
@@ -45,9 +60,19 @@ impl Gradient<'_> {
         let mut repeats = Vec::new();
         let mut index = domain[0];
         while index < domain[1] {
+            crate::operation::checkpoint()?;
+            if repeats.len() == repeats.capacity() {
+                let additional = repeats.len().max(1);
+                reserve_source(&mut repeats, additional)?;
+            }
             let reverse = self.spread == SpreadMode::Reflect && index.rem_euclid(2.) == 1.;
             index += 1.;
-            repeats.push((index, cycle, reverse));
+            repeats.push(Piece {
+                end: index,
+                function: cycle,
+                domain: [0., 1.],
+                reverse,
+            });
         }
         stitch(doc, domain, &repeats)
     }
@@ -69,26 +94,57 @@ fn ramp(doc: &mut Document, from: Color, to: Color, alpha: bool) -> Result<Ref> 
     Ok(id)
 }
 
-fn stitch(doc: &mut Document, domain: [f64; 2], segments: &[(f64, Ref, bool)]) -> Result<Ref> {
-    if let [(_, id, false)] = segments {
-        if domain == [0., 1.] {
-            return Ok(*id);
+fn stitch(doc: &mut Document, domain: [f64; 2], pieces: &[Piece]) -> Result<Ref> {
+    let domain = numbers(domain)?;
+    if pieces.is_empty() {
+        return Err(Error::Render("PDF gradient has no stitch intervals".into()));
+    }
+    if pieces.len() > super::MAX_STITCHED_FUNCTIONS {
+        let chunks = pieces.len().div_ceil(super::MAX_STITCHED_FUNCTIONS);
+        let mut groups = Vec::new();
+        reserve_source(&mut groups, chunks)?;
+        let mut start = domain[0];
+        for chunk in pieces.chunks(super::MAX_STITCHED_FUNCTIONS) {
+            crate::operation::checkpoint()?;
+            let end = chunk[chunk.len() - 1].end;
+            let function = stitch(doc, [start, end], chunk)?;
+            groups.push(Piece {
+                end,
+                function,
+                domain: [start, end],
+                reverse: false,
+            });
+            start = end;
+        }
+        return stitch(doc, domain, &groups);
+    }
+    if let [piece] = pieces {
+        if !piece.reverse && piece.domain == domain && piece.end == domain[1] {
+            return Ok(piece.function);
         }
     }
     let id = doc.id()?;
     let mut f = doc.pdf.stitching_function(id);
     f.insert(Name(b"Domain")).array().items(domain);
-    f.functions(segments.iter().map(|s| s.1));
+    f.functions(pieces.iter().map(|piece| piece.function));
     {
         let mut bounds = f.insert(Name(b"Bounds")).array();
-        for &(end, _, _) in &segments[..segments.len() - 1] {
-            bounds.items(numbers([end])?);
+        for piece in &pieces[..pieces.len() - 1] {
+            crate::operation::checkpoint()?;
+            bounds.items(numbers([piece.end])?);
         }
     }
-    f.encode(
-        segments
-            .iter()
-            .flat_map(|s| if s.2 { [1., 0.] } else { [0., 1.] }),
-    );
+    {
+        let mut encode = f.insert(Name(b"Encode")).array();
+        for piece in pieces {
+            crate::operation::checkpoint()?;
+            let pair = if piece.reverse {
+                [piece.domain[1], piece.domain[0]]
+            } else {
+                piece.domain
+            };
+            encode.items(numbers(pair)?);
+        }
+    }
     Ok(id)
 }
