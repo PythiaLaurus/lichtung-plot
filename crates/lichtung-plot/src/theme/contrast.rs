@@ -331,6 +331,14 @@ impl Background {
         }
     }
 
+    pub(crate) fn with_cover(self, color: Color) -> Self {
+        if color.get_alpha() >= 1.0 {
+            Self::solid(color)
+        } else {
+            self.over(color)
+        }
+    }
+
     /// Compare both structural compositing models; report encoded visible RGB8
     /// separately, for observation of the resolved paint.
     pub(super) fn mark_sample(
@@ -344,7 +352,7 @@ impl Background {
         Ok((background.contrast_with(ink.luminances()), visible))
     }
 
-    fn mark(self, color: OpaqueColor, alpha: f64) -> Result<Self, Error> {
+    pub(super) fn mark(self, color: OpaqueColor, alpha: f64) -> Result<Self, Error> {
         let paint = Color::from(color).alpha(alpha)?;
         Ok(match alpha {
             1.0 => Self::solid(paint),

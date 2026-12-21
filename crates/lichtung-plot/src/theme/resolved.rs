@@ -488,17 +488,10 @@ impl ResolvedTheme {
         let Some(alpha) = alpha.filter(|_| self.marks.origins.accents.is_some()) else {
             return Ok(original);
         };
-        self.structural_background()
-            .position_accent(original, alpha)
-    }
-
-    pub(crate) fn structural_background(&self) -> super::contrast::Background {
-        super::contrast::Background::surface(
-            self.annotations.get_planning_backdrop(),
-            self.canvas_surface_override
-                .unwrap_or(self.surfaces.get_canvas_root()),
-            self.surfaces.get_plot_panel(),
-        )
+        match self.categorical_backgrounds() {
+            Some(backgrounds) => backgrounds.surface.position_accent(original, alpha),
+            None => Ok(original),
+        }
     }
 
     /// The independent channel key is drawn outside the panel, on the canvas.

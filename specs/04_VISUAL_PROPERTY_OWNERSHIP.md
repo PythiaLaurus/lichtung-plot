@@ -52,6 +52,14 @@ paint and its separate color key read the same prepared mapping. This does
 not reselect authored palettes or shared Domain/Full mappings, and does
 not change the owner or value of point alpha.
 
+The same automatic selection can serve independent Scatter hue, ordinary Line
+hue, and grouped or stacked bar fill. A Line and its same-color band keep one
+mapping; preparation compares the line against both the panel and the
+composited band. An unknown physical background or varying paint alpha keeps
+the existing mapping. Visible keys contribute their own structural contrast
+conditions. These are contrast screens, not substitutes for measured interior
+coverage or reader tasks.
+
 ## Scope And Precedence
 
 Resolve complete appearance first: explicit Plot Theme, otherwise the effective

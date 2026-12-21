@@ -207,23 +207,101 @@ pub(crate) struct CategoricalBackgrounds {
     pub(crate) key: Option<Background>,
 }
 
+/// The meaning and nominal size of the paint are part of the palette key.
+/// These dimensions do not establish that a mark has enough device pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum CategoricalUse {
+    Point {
+        alpha: f64,
+        radius: f64,
+    },
+    Area {
+        alpha: f64,
+        legend_alpha: f64,
+        breadth: f64,
+    },
+    Line {
+        alpha: f64,
+        width: f64,
+        band_alpha: Option<f64>,
+        marker: Option<(f64, f64)>,
+        legend_alpha: f64,
+        legend_band_alpha: Option<f64>,
+    },
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct CategoricalConditions {
     pub(crate) backgrounds: CategoricalBackgrounds,
-    pub(crate) alpha: f64,
-    // Nominal marker size participates in cache identity even though contrast
-    // alone does not certify enough interior pixels at that size.
-    pub(crate) radius: f64,
+    pub(crate) alternate_key: Option<Background>,
+    pub(crate) usage: CategoricalUse,
 }
 
 impl CategoricalConditions {
     fn sample(self, color: OpaqueColor) -> Result<(f64, [u8; 3])> {
-        let (mut ratio, pixel) = self.backgrounds.surface.mark_sample(color, self.alpha)?;
-        if let Some(key) = self.backgrounds.key {
-            // The independent color key is neutral with respect to point alpha.
-            ratio = ratio.min(key.mark_sample(color, 1.0)?.0);
+        let surface = self.backgrounds.surface;
+        let (mut ratio, pixel) = match self.usage {
+            CategoricalUse::Point { alpha, .. } | CategoricalUse::Area { alpha, .. } => {
+                surface.mark_sample(color, alpha)?
+            }
+            CategoricalUse::Line {
+                alpha,
+                band_alpha,
+                marker,
+                ..
+            } => Self::line_sample(surface, color, alpha, band_alpha, marker.map(|m| m.0))?,
+        };
+        for key in [self.backgrounds.key, self.alternate_key]
+            .into_iter()
+            .flatten()
+        {
+            let key_ratio = match self.usage {
+                CategoricalUse::Point { .. } => key.mark_sample(color, 1.0)?.0,
+                CategoricalUse::Area { legend_alpha, .. } => {
+                    key.mark_sample(color, legend_alpha)?.0
+                }
+                CategoricalUse::Line {
+                    legend_alpha,
+                    legend_band_alpha,
+                    marker,
+                    ..
+                } => {
+                    Self::line_sample(
+                        key,
+                        color,
+                        legend_alpha,
+                        legend_band_alpha,
+                        marker.map(|_| 1.0),
+                    )?
+                    .0
+                }
+            };
+            ratio = ratio.min(key_ratio);
         }
         Ok((ratio, pixel))
+    }
+
+    fn line_sample(
+        background: Background,
+        color: OpaqueColor,
+        alpha: f64,
+        band_alpha: Option<f64>,
+        marker_alpha: Option<f64>,
+    ) -> Result<(f64, [u8; 3])> {
+        let (outside, _) = background.mark_sample(color, alpha)?;
+        let local = if let Some(band_alpha) = band_alpha {
+            background.mark(color, band_alpha)?
+        } else {
+            background
+        };
+        let (inside, visible) = local.mark_sample(color, alpha)?;
+        let mut minimum = outside.min(inside);
+        if let Some(alpha) = marker_alpha {
+            minimum = minimum
+                .min(background.mark_sample(color, alpha)?.0)
+                .min(local.mark_sample(color, alpha)?.0);
+        }
+        Ok((minimum, visible))
     }
 }
 
@@ -420,8 +498,11 @@ mod tests {
                     surface,
                     key: Some(surface),
                 },
-                alpha: 1.0,
-                radius: 3.0,
+                alternate_key: None,
+                usage: CategoricalUse::Point {
+                    alpha: 1.0,
+                    radius: 3.0,
+                },
             };
             let small = select(seeds, 2, conditions, &operation)?;
             let full = select(seeds, 12, conditions, &operation)?;
@@ -450,6 +531,24 @@ mod tests {
                 before.pool.comparisons
             );
         }
+        let white = Color::rgb(255, 255, 255);
+        let surface = Background::known_surface(white, white).unwrap();
+        let original = OpaqueColor::rgb(212, 119, 88);
+        let conditions = CategoricalConditions {
+            backgrounds: CategoricalBackgrounds { surface, key: None },
+            alternate_key: None,
+            usage: CategoricalUse::Line {
+                alpha: 1.0,
+                width: 1.8,
+                band_alpha: Some(46.0 / 255.0),
+                marker: None,
+                legend_alpha: 1.0,
+                legend_band_alpha: Some(46.0 / 255.0),
+            },
+        };
+        assert!(surface.mark_sample(original, 1.0)?.0 > TARGET);
+        assert!(conditions.sample(original)?.0 < TARGET);
+        assert!(conditions.sample(OpaqueColor::rgb(192, 101, 70))?.0 > TARGET);
         assert_eq!(
             operation
                 .palette_cache
