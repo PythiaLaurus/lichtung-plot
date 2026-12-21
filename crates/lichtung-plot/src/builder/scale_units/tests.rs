@@ -463,7 +463,10 @@ fn authored_layer_target_does_not_change_the_host_and_retires_with_the_slot() ->
 
 #[test]
 fn component_units_convert_only_the_addressed_axis_and_roundtrip() -> Result<()> {
-    use crate::scales::{ColorLut, ComponentColorScale};
+    use crate::{
+        layout::{FacetScales, FacetSpec},
+        scales::{ColorLut, ComponentColorScale},
+    };
     let colors = [(0, 0), (255, 0), (0, 255), (255, 255)].map(|(r, g)| crate::Color::rgb(r, g, 0));
     let scale = ComponentColorScale::table(ColorLut::new(2, 2, colors)?)?
         .table_domains([Some(ColorDomain::exact(0., 20.)?), None])?;
@@ -493,6 +496,51 @@ fn component_units_convert_only_the_addressed_axis_and_roundtrip() -> Result<()>
     assert_eq!(rebound.get_scale(&a), Some((0., 2.)));
     assert_eq!(rebound.get_scale_unit(&b)?.unwrap().expression(), "g");
     rebound.render()?;
+
+    // Local component order must not erase earlier component slot restrictions.
+    for order in [[0usize, 1], [1, 0]] {
+        let scale =
+            ComponentColorScale::table(ColorLut::new(2, 2, [crate::Color::rgb(0, 0, 0); 4])?)?;
+        let channel = ColorChannel::components(
+            [
+                crate::NumericValues::new("power", [10., 0., 100., 0.]).unit("mW")?,
+                crate::NumericValues::new("mass", [1000., 500., 2000., 0.]).unit("g")?,
+            ],
+            scale,
+        )?
+        .component_units([Some("mW"), Some("g")])?;
+        let mut local = Plot::scatter(
+            crate::NumericValues::new("x", [0., 1., 2., 3.]),
+            crate::NumericValues::new("y", [1., 3., 4., 2.]),
+        )
+        .point_color(channel)
+        .facet(
+            FacetSpec::column(crate::CategoryValues::new("site", ["a", "b", "a", "b"])?)
+                .scales(FacetScales::FreeY),
+        );
+        for component in order {
+            let key = ScaleRef::at(
+                PanelPath::root().facet("a"),
+                LayerSlot::Primary,
+                Channel::Color,
+            )
+            .component(component);
+            local = local.scale_target_unit(&key, if component == 0 { "dBm" } else { "kg" })?;
+        }
+        let measured = local.description.measured_copy()?.unwrap();
+        let view = measured.scale_view(&PanelPath::root().facet("a"));
+        let ColorChannel::Components { values, .. } = view.point_color_spec().unwrap() else {
+            panic!()
+        };
+        assert_eq!(values[0].get(0), Some(Some(10.)));
+        assert_eq!(values[0].get(1), Some(None));
+        assert!((values[0].get(2).flatten().unwrap() - 20.).abs() < 1e-12);
+        assert_eq!(values[0].get(3), Some(None));
+        assert_eq!(values[1].get(0), Some(Some(1.)));
+        assert_eq!(values[1].get(1), Some(None));
+        assert_eq!(values[1].get(2), Some(Some(2.)));
+        assert_eq!(values[1].get(3), Some(None));
+    }
     Ok(())
 }
 
