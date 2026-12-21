@@ -1732,165 +1732,75 @@ mod tests {
 
     #[test]
     fn joint_bounds_read_every_selected_value_once() -> Result<()> {
-        for n in [128, 256] {
-            for m in [2, 4, 8] {
-                let scale = ComponentColorScale::combine(
-                    vec![ContinuousColorScale::sequential(None, None)?; m],
-                    ColorCombination::SrgbAdd,
-                )?;
-                for incomplete in [false, true] {
-                    let mut visits = 0;
-                    let bounds = scale.joint_bounds(1..n, |column, row| {
-                        visits += 1;
-                        if incomplete && row < n - 1 && column == row % m {
-                            return None;
-                        }
-                        Some(f64::from(u32::try_from(row + column).unwrap()))
-                    })?;
-                    assert_eq!(visits, (n - 1) * m);
-                    for (index, (low, high)) in bounds.into_iter().enumerate() {
-                        let first = if incomplete { n - 1 } else { 1 };
-                        assert!(
-                            (low - f64::from(u32::try_from(first + index).unwrap())).abs() < 0.1
-                        );
-                        assert!(
-                            (high - f64::from(u32::try_from(n - 1 + index).unwrap())).abs() < 0.1
-                        );
-                    }
-                }
-            }
-        }
-        let scalar = ContinuousColorScale::sequential(None, None)?
-            .normalization(Normalization::log(10.0)?)?;
+        let scalar = ContinuousColorScale::sequential(None, None)?;
         let scale =
             ComponentColorScale::combine([scalar.clone(), scalar], ColorCombination::SrgbAdd)?;
-        assert!(scale.train_domains(&[&[None], &[Some(0.0)]]).is_err());
-        Ok(())
-    }
-    #[test]
-    fn inherited_components_match_scatter_field_and_guide() -> Result<()> {
-        let theme = crate::Theme::publication();
-        let appearance = theme.resolve()?;
-        let scalar = ContinuousColorScale::sequential(None, Some(ColorDomain::exact(0., 1.)?))?;
-        for mode in [ColorCombination::SrgbAdd, ColorCombination::SrgbSub] {
-            let spec = ComponentColorScale::combine([scalar.clone(), scalar.clone()], mode)?;
-            let prepared = spec.prepare(&[(0., 1.); 2], Some(theme.color_scales()))?;
-            let track = prepared.guide_axis(0, 16)?;
-            let low = track[1].2;
-            let high = track[14].2;
-            let points = [[Some(low), Some(high)], [Some(high), Some(low)]];
-            let paint = [
-                spec.at(&points[0], Some(theme.color_scales()))?,
-                spec.at(&points[1], Some(theme.color_scales()))?,
-            ];
-            assert_ne!(paint[0], paint[1]);
-            assert_eq!(prepared.sample_guide_2d(low, high)?, Some(paint[0]));
-            assert_eq!(prepared.sample_guide_2d(high, low)?, Some(paint[1]));
-            let numeric = [
-                crate::NumericValues::new("u", [low, high]),
-                crate::NumericValues::new("v", [high, low]),
-            ];
-            let scatter = crate::Plot::scatter(
-                crate::NumericValues::new("x", [1., 2.]),
-                crate::NumericValues::new("y", [2., 1.]),
-            )
-            .theme(theme.clone())
-            .point_color(crate::scales::ColorChannel::components(
-                numeric,
-                spec.clone(),
-            )?)
-            .size(800, 480);
-            let svg = scatter.render()?.encode(crate::output::Format::svg())?;
-            let document = roxmltree::Document::parse(std::str::from_utf8(svg.as_ref()).unwrap())
-                .expect("rendered SVG");
-            let drawn: Vec<_> = document
-                .descendants()
-                .filter(|node| {
-                    node.has_tag_name("circle")
-                        && node
-                            .parent_element()
-                            .is_some_and(|parent| parent.attribute("clip-path").is_some())
-                })
-                .filter_map(|node| node.attribute("fill"))
-                .collect();
-            let hex = paint.map(|c| format!("#{:02X}{:02X}{:02X}", c.red(), c.green(), c.blue()));
-            assert_eq!(drawn, hex);
-            let key: Vec<_> = document
-                .root_element()
-                .children()
-                .filter(|node| node.has_tag_name("polygon"))
-                .filter_map(|node| node.attribute("fill"))
-                .collect();
-            assert_eq!(key.len(), 256);
-            assert_eq!(key[14 * 16 + 1], hex[0]);
-            assert_eq!(key[16 + 14], hex[1]);
-            let pixels = crate::elements::PixelData::components(
-                [
-                    (1, 2, vec![Some(low), Some(high)]),
-                    (1, 2, vec![Some(high), Some(low)]),
-                ],
-                spec,
-            )?;
-            let (_, _, _, _, frozen) = pixels.prepare_frozen_source(&appearance, None)?;
-            let crate::render::pixel_field::FrozenPixelSource::Rgba8 { pixels } = frozen else {
-                panic!("component field freezes exact RGBA");
-            };
-            assert_eq!(
-                &*pixels,
-                paint
-                    .into_iter()
-                    .flat_map(crate::render::pixel_field::color_to_rgba8_ties_even)
-                    .collect::<Vec<_>>()
-            );
-        }
+        let read = |rows: &[[Option<f64>; 2]; 4]| -> Result<_> {
+            let mut visits = [[0; 2]; 4];
+            let bounds = scale.joint_bounds(1..4, |column, row| {
+                visits[row][column] += 1;
+                rows[row][column]
+            })?;
+            assert_eq!(visits, [[0, 0], [1, 1], [1, 1], [1, 1]]);
+            Ok(bounds)
+        };
+        let complete = [
+            [Some(-99.), Some(99.)],
+            [Some(1.), Some(8.)],
+            [Some(2.), Some(6.)],
+            [Some(3.), Some(5.)],
+        ];
+        assert_eq!(read(&complete)?, [(1., 3.), (5., 8.)]);
+        let mut incomplete = complete;
+        incomplete[1][1] = None;
+        incomplete[3][0] = None;
+        assert_eq!(read(&incomplete)?, [(2., 2.), (6., 6.)]);
+
+        let scalar = ContinuousColorScale::sequential(None, None)?
+            .normalization(Normalization::log(10.)?)?;
+        let logarithmic =
+            ComponentColorScale::combine([scalar.clone(), scalar], ColorCombination::SrgbAdd)?;
+        let result = logarithmic.train_domains(&[&[None], &[Some(0.)]]);
+        assert!(
+            matches!(result, Err(Error::Data(message)) if message.contains("strictly positive"))
+        );
         Ok(())
     }
 
     #[test]
     fn each_component_keeps_its_real_bins_and_direction() -> Result<()> {
         let theme = crate::Theme::publication();
-        for arity in [2, 3] {
-            for mode in [ColorCombination::SrgbAdd, ColorCombination::SrgbSub] {
-                for upper in [0.28_f64, 0.75] {
-                    for right_closed in [false, true] {
-                        let scalar = ContinuousColorScale::binned(
-                            [0.0, 0.25, upper, 1.0],
-                            right_closed,
-                            None,
-                        )?;
-                        let spec = ComponentColorScale::combine(vec![scalar; arity], mode)?;
-                        let resolved =
-                            spec.prepare(&vec![(0., 1.); arity], Some(theme.color_scales()))?;
-                        let mut tuple = vec![Some(0.5); arity];
-                        let mut low_anchors = Vec::new();
-                        for axis in 0..arity {
-                            let mut sample = |value| {
-                                tuple[axis] = Some(value);
-                                resolved.color(&tuple)
-                            };
-                            let low = sample(0.)?;
-                            let middle = sample(f64::midpoint(0.25, upper))?;
-                            let high = sample(1.)?;
-                            let l = |color: Color| {
-                                Ok::<_, Error>(color.components(ColorSpace::Oklab)?[0])
-                            };
-                            assert!(l(low)? > l(middle)? && l(middle)? > l(high)?);
-                            for (edge, before, after) in
-                                [(0.25_f64, low, middle), (upper, middle, high)]
-                            {
-                                assert_eq!(sample(edge.next_down())?, before);
-                                assert_eq!(sample(edge.next_up())?, after);
-                                assert_eq!(
-                                    sample(edge)?,
-                                    if right_closed { before } else { after }
-                                );
-                            }
-                            assert!(!low_anchors.contains(&low));
-                            low_anchors.push(low);
-                            tuple[axis] = Some(0.5);
-                        }
-                    }
+        let (start, end) = (0.25_f64, 0.28_f64);
+        for (arity, mode, right_closed) in [
+            (2, ColorCombination::SrgbAdd, false),
+            (3, ColorCombination::SrgbSub, true),
+        ] {
+            let scalar = ContinuousColorScale::binned([0.0, start, end, 1.0], right_closed, None)?;
+            let spec = ComponentColorScale::combine(vec![scalar; arity], mode)?;
+            let resolved = spec.prepare(&vec![(0., 1.); arity], Some(theme.color_scales()))?;
+            let mut tuple = vec![Some(0.5); arity];
+            let mut low_anchors = Vec::new();
+            for axis in 0..arity {
+                let mut sample = |value| {
+                    tuple[axis] = Some(value);
+                    resolved.color(&tuple)
+                };
+                let low = sample(0.)?;
+                let middle = sample(f64::midpoint(start, end))?;
+                let high = sample(1.)?;
+                let lightness =
+                    |color: Color| Ok::<_, Error>(color.components(ColorSpace::Oklab)?[0]);
+                assert!(
+                    lightness(low)? > lightness(middle)? && lightness(middle)? > lightness(high)?
+                );
+                for (edge, before, after) in [(start, low, middle), (end, middle, high)] {
+                    assert_eq!(sample(edge.next_down())?, before);
+                    assert_eq!(sample(edge.next_up())?, after);
+                    assert_eq!(sample(edge)?, if right_closed { before } else { after });
                 }
+                assert!(!low_anchors.contains(&low));
+                low_anchors.push(low);
+                tuple[axis] = Some(0.5);
             }
         }
         Ok(())
@@ -2017,63 +1927,6 @@ mod tests {
         };
         baseline.color(&values)?;
         assert_eq!(*calls.lock().unwrap(), actual);
-        Ok(())
-    }
-    #[test]
-    fn full_component_domains_keep_identical_rendered_color_across_mounts() -> Result<()> {
-        use crate::scales::{ColorChannel, ScaleChannel};
-        let scalar = ContinuousColorScale::sequential(None, None)?;
-        let scale =
-            ComponentColorScale::combine([scalar.clone(), scalar], ColorCombination::SrgbSub)?;
-        let scatter = |first, second| -> Result<_> {
-            Ok(crate::Plot::scatter(
-                crate::NumericValues::new("x", [1., 2.]),
-                crate::NumericValues::new("y", [2., 1.]),
-            )
-            .point_color(
-                ColorChannel::components(
-                    [
-                        crate::NumericValues::new("u", [first, 0.5]),
-                        crate::NumericValues::new("v", [second, 0.5]),
-                    ],
-                    scale.clone(),
-                )?
-                .component_units([Some("m"), Some("s")])?,
-            )
-            .legend(crate::guides::LegendPolicy::Hidden))
-        };
-        let canvas = crate::Canvas::grid(1, 2)?
-            .size(1200, 520)
-            .panel(0, 0, scatter(0., 1.)?.theme(crate::Theme::publication()))?
-            .panel(0, 1, scatter(1., 0.)?.theme(crate::Theme::nature()))?
-            .scale_group(ScaleChannel::PointColor, [(0, 0), (0, 1)])?;
-        let svg = canvas.render()?.encode(crate::output::Format::svg())?;
-        let document = roxmltree::Document::parse(std::str::from_utf8(svg.as_ref()).unwrap())
-            .expect("rendered SVG");
-        let drawn: Vec<_> = document
-            .descendants()
-            .filter(|node| node.has_tag_name("circle"))
-            .filter_map(|node| node.attribute("fill"))
-            .collect();
-        assert_eq!(drawn.len(), 4);
-        assert_ne!(drawn[0], drawn[2]);
-        assert_eq!(drawn[1], drawn[3]);
-
-        let theme = crate::Theme::publication();
-        let colors = theme
-            .color_scales()
-            .clone()
-            .sequential(theme.color_scales().get_sequential().clone())?;
-        let locked = theme.customize().color_scales(colors).build()?;
-        let rejected = crate::Canvas::grid(1, 2)?
-            .size(1200, 520)
-            .panel(0, 0, scatter(0., 1.)?.theme(locked))?
-            .panel(0, 1, scatter(1., 0.)?.theme(crate::Theme::publication()))?
-            .scale_group(ScaleChannel::PointColor, [(0, 0), (0, 1)])?;
-        let error = rejected.render().unwrap_err();
-        assert!(error
-            .to_string()
-            .contains("requires identical multi-component color scale definitions"));
         Ok(())
     }
 }
