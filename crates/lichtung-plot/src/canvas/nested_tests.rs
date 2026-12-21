@@ -1254,7 +1254,8 @@ fn nested_canvas_scale_groups_prepare_and_isolate_each_level() -> crate::Result<
     let left = child([[50.0, 0.0, 50.0], [50.0, 100.0, 50.0]])?;
     let right = child([[2000.0, 1000.0, 2000.0], [2000.0, 3000.0, 2000.0]])?;
     let root = Canvas::grid(2, 2)?
-        .size(900, 560)
+        // Leave room for four lower-row plot areas, their axes, and visible color guides.
+        .size(1600, 640)
         .panel(0, 0, plot([10100.0, 10000.0, 10100.0]))?
         .panel(0, 1, plot([10100.0, 10200.0, 10100.0]))?
         .subgrid(1, 0, left)?
