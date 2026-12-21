@@ -186,9 +186,12 @@ precedence. A resolved appearance never writes back to the declaration.
 ## Paint And Geometry
 
 Each final fill, stroke, text, bracket, outline and gradient stop has one RGBA
-paint. Opaque mapped RGB receives its owning role alpha once. Exact `Color`
-replaces complete RGBA; a separately admitted alpha instruction replaces that
-alpha afterward in either setter order. Never multiply alpha or apply an enclosing
+paint. Mapped RGB receives its owning role alpha once. For numeric Scatter and
+Beeswarm lookups, RGB-only samples default to opaque unless the role alpha was
+authored. A declared alpha range or exact under/over/missing color in those
+lookups supplies complete RGBA, as do component color results and direct `Color`
+values. A separately admitted alpha instruction replaces that alpha afterward in
+either setter order. Never multiply alpha or apply an enclosing
 SVG group opacity as a second paint route. Independent fill/stroke/outline paints
 remain independent. Structural `None` is absence; zero width or transparent paint
 must not stand in for an absent component.

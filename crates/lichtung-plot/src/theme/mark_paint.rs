@@ -294,6 +294,14 @@ sourced_component!(
 );
 
 impl PointTheme {
+    /// Only an authored role can override the default opaque RGB lookup paint.
+    pub(crate) fn lookup_rgb_alpha(&self) -> Option<f64> {
+        self.origins
+            .fill_alpha
+            .is_none()
+            .then(|| self.get_fill_alpha())
+    }
+
     pub(crate) fn backend_style(
         &self,
         rgb: (u8, u8, u8),

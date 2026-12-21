@@ -408,6 +408,7 @@ impl PreparedScatter {
         });
         let fixed_size = chart.point_size_fixed_spec();
         let color_channel = chart.point_color_spec();
+        let lookup_rgb_alpha = theme.marks.get_points().get_primary().lookup_rgb_alpha();
         let row_count = chart
             .x_col()
             .and_then(|c| chart.data_column(c))
@@ -687,18 +688,10 @@ impl PreparedScatter {
                             let scale = resolved_numeric_color
                                 .as_ref()
                                 .expect("resolved numeric color scale");
-                            match val {
-                                None => {
-                                    if let Some(miss) = scale.missing_color() {
-                                        pt_style.color = miss;
-                                    } else {
-                                        continue;
-                                    }
-                                }
-                                Some(cv) => {
-                                    pt_style.color = scale.color_rgba(Some(cv))?;
-                                }
+                            if val.is_none() && scale.missing_color().is_none() {
+                                continue;
                             }
+                            pt_style.color = scale.color_with_rgb_alpha(val, lookup_rgb_alpha)?;
                         }
                         crate::scales::ColorChannel::Categorical(cats) => {
                             let key = cats.key_at(point.row).or_else(|| {

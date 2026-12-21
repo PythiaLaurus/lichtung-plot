@@ -10,7 +10,7 @@
 use crate::alpha::{marks::ObservationAlpha, AlphaTarget, AlphaUnitKind};
 use crate::builder::PlotDescription;
 use crate::layout::{PhysicalTextAlignment, PixelRect};
-use crate::render::backend::{with_clip, Backend, LineStyle, Point2D};
+use crate::render::backend::{with_clip, Backend, LineStyle, Point2D, PointStyle};
 use crate::spec::{PlotMeasureContext, PlotRenderResult};
 use crate::Error;
 
@@ -24,6 +24,9 @@ pub(crate) struct PreparedBeeswarm {
 #[derive(Debug)]
 struct PreparedColor {
     colors: Vec<crate::Color>,
+    // The prepared occurrence's effective point role also owns RGB-only
+    // samples if its shared scale is installed later.
+    lookup_rgb_alpha: Option<f64>,
     selection: crate::theme::ContinuousColorScale,
     scale: crate::theme::ContinuousColors,
     colorbar: crate::theme::ColorbarPaint,
@@ -311,11 +314,19 @@ pub(crate) fn prepare(
                 .map(|row| Ok(row.2.expect("mapped color value"))),
         )?;
         let colorbar = scale.guide_paint(&samples)?;
+        let lookup_rgb_alpha = appearance
+            .marks
+            .get_points()
+            .get_primary()
+            .lookup_rgb_alpha();
         let colors = crate::data::source::collect_source(
-            samples.iter().map(|&value| scale.color_rgba(Some(value))),
+            samples
+                .iter()
+                .map(|&value| scale.color_with_rgb_alpha(Some(value), lookup_rgb_alpha)),
         )?;
         Some(PreparedColor {
             colors,
+            lookup_rgb_alpha,
             values,
             pending,
             format,
@@ -338,6 +349,19 @@ pub(crate) fn prepare(
 }
 
 impl PreparedBeeswarm {
+    fn observation_style(
+        &self,
+        base: &PointStyle,
+        index: usize,
+        alpha: ObservationAlpha,
+    ) -> PointStyle {
+        let mut style = base.clone();
+        if let Some(mapped) = &self.mapped {
+            style.color = mapped.colors[index];
+        }
+        alpha.point(style)
+    }
+
     pub(crate) fn alpha_guide(
         &self,
         chart: &crate::builder::PlotDescription,
@@ -376,9 +400,10 @@ impl PreparedBeeswarm {
         mapped.scale = scale;
         mapped.colorbar = descriptor.paint.clone();
         for (color, row) in mapped.colors.iter_mut().zip(&self.rows) {
-            *color = mapped
-                .scale
-                .color_rgba(Some(row.2.expect("mapped color value")))?;
+            *color = mapped.scale.color_with_rgb_alpha(
+                Some(row.2.expect("mapped color value")),
+                mapped.lookup_rgb_alpha,
+            )?;
         }
         Ok(())
     }
@@ -668,6 +693,7 @@ pub(crate) fn measure(
     } else {
         (0, 0, 0)
     };
+    let base_style = point_style(chart, theme, default_rgb);
     let points = crate::data::source::collect_source(
         packed
             .points
@@ -675,21 +701,13 @@ pub(crate) fn measure(
             .zip(&prepared.rows)
             .enumerate()
             .map(|(index, (point, row))| {
-                let mapped_color = prepared.mapped.as_ref().map(|mapped| mapped.colors[index]);
-                let rgb = mapped_color.map_or(default_rgb, |c| (c.red(), c.green(), c.blue()));
                 let band = bands[point.category];
                 let middle =
                     crate::layout::kernel::nearest_spatial_quanta(f64::midpoint(band.0, band.1))?;
                 let y = middle
                     .checked_add(point.offset)
                     .ok_or_else(|| Error::Render("Beeswarm arranged point overflow".into()))?;
-                let mut style = row.3.point(point_style(chart, theme, rgb));
-                if let Some(rgba) = mapped_color {
-                    if row.3.value.is_none() && (rgba.get_alpha() - 1.0).abs() > 0.0 {
-                        let next = (style.color.get_alpha() * rgba.get_alpha()).clamp(0.0, 1.0);
-                        style.color = style.color.with_alpha(next);
-                    }
-                }
+                let style = prepared.observation_style(&base_style, index, row.3);
                 Ok((
                     Point2D::new(quanta_pixels(point.x), quanta_pixels(y)),
                     style,
@@ -819,6 +837,7 @@ pub(crate) fn measure_overlay_marks(
     } else {
         (0, 0, 0)
     };
+    let base_style = point_style(chart, theme, default_rgb);
     let ref_x = x_range.0;
     let centers: Vec<f64> = (0..levels.len())
         .map(|k| {
@@ -834,20 +853,12 @@ pub(crate) fn measure_overlay_marks(
             .zip(&prepared.rows)
             .enumerate()
             .map(|(index, (point, row))| {
-                let mapped_color = prepared.mapped.as_ref().map(|mapped| mapped.colors[index]);
-                let rgb = mapped_color.map_or(default_rgb, |c| (c.red(), c.green(), c.blue()));
                 let center_y = centers.get(point.category).copied().unwrap_or(panel.y0);
                 let middle = crate::layout::kernel::nearest_spatial_quanta(center_y)?;
                 let y = middle
                     .checked_add(point.offset)
                     .ok_or_else(|| Error::Render("Beeswarm arranged point overflow".into()))?;
-                let mut style = row.3.point(point_style(chart, theme, rgb));
-                if let Some(rgba) = mapped_color {
-                    if row.3.value.is_none() && (rgba.get_alpha() - 1.0).abs() > 0.0 {
-                        let next = (style.color.get_alpha() * rgba.get_alpha()).clamp(0.0, 1.0);
-                        style.color = style.color.with_alpha(next);
-                    }
-                }
+                let style = prepared.observation_style(&base_style, index, row.3);
                 Ok((
                     Point2D::new(quanta_pixels(point.x), quanta_pixels(y)),
                     style,

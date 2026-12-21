@@ -567,24 +567,38 @@ impl ContinuousColors {
     /// Evaluate the complete RGBA color for an optional scalar observation,
     /// validating normalization math domain and applying `under` / `over` / `missing` overrides.
     pub(crate) fn color_rgba(&self, value: Option<f64>) -> Result<Color, Error> {
-        match self.normalization.normalize(self.domain(), value)? {
-            NormalizedSample::Missing => Ok(self.extremes.missing.unwrap_or(Color::TRANSPARENT)),
+        self.color_with_rgb_alpha(value, None)
+    }
+
+    /// Use an authored point-role alpha only for RGB-only scale samples.
+    /// Evaluate the normalization once, including for a custom mapping.
+    pub(crate) fn color_with_rgb_alpha(
+        &self,
+        value: Option<f64>,
+        rgb_alpha: Option<f64>,
+    ) -> Result<Color, Error> {
+        let color = match self.normalization.normalize(self.domain(), value)? {
+            NormalizedSample::Missing => {
+                return Ok(self.extremes.missing.unwrap_or(Color::TRANSPARENT));
+            }
             NormalizedSample::Under => {
-                if let Some(c) = self.extremes.under {
-                    Ok(c)
-                } else {
-                    self.apply_alpha(self.gradient.at(0.0)?, 0.0)
+                if let Some(color) = self.extremes.under {
+                    return Ok(color);
                 }
+                self.apply_alpha(self.gradient.at(0.0)?, 0.0)
             }
             NormalizedSample::Over => {
-                if let Some(c) = self.extremes.over {
-                    Ok(c)
-                } else {
-                    self.apply_alpha(self.gradient.at(1.0)?, 1.0)
+                if let Some(color) = self.extremes.over {
+                    return Ok(color);
                 }
+                self.apply_alpha(self.gradient.at(1.0)?, 1.0)
             }
             NormalizedSample::Fraction(fraction) => self.normalized_color(value, fraction),
-        }
+        }?;
+        Ok(match (self.alpha_range, rgb_alpha) {
+            (None, Some(alpha)) => color.with_alpha(alpha),
+            _ => color,
+        })
     }
 
     fn normalized_color(&self, value: Option<f64>, fraction: f64) -> Result<Color, Error> {
@@ -831,4 +845,90 @@ fn reserve<T>(values: &mut Vec<T>, count: usize) -> Result<(), Error> {
     values
         .try_reserve_exact(count)
         .map_err(|_| Error::Render("cannot reserve resolved color map".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::Theme;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn point_lookup_uses_authored_role_alpha_only_for_rgb() -> crate::Result<()> {
+        let theme = Theme::publication();
+        let role = theme.marks().get_points().get_primary();
+        let same = role.clone().fill_alpha(role.get_fill_alpha())?;
+        let transparent = role.clone().fill_alpha(0.0)?;
+        let opaque = role.clone().fill_alpha(1.0)?;
+        let gradient = SequentialGradient::blend(
+            [OpaqueColor::rgb(180, 20, 40), OpaqueColor::rgb(20, 80, 180)],
+            ColorSpace::Oklab,
+        )?;
+        let red = Color::rgb(180, 20, 40);
+        let under = Color::rgb(17, 91, 202);
+        let over = Color::rgba(3, 4, 5, 0.0)?;
+        let missing = Color::rgba(71, 101, 201, 0.4)?;
+        let base = ContinuousColorScale::sequential(Some(gradient), None)?;
+        let scale = ContinuousColors::selected((0.0, 1.0), &base)?;
+        assert_eq!(role.lookup_rgb_alpha(), None);
+        assert_eq!(opaque.lookup_rgb_alpha(), Some(1.0));
+        assert_eq!(
+            scale.color_with_rgb_alpha(Some(0.0), role.lookup_rgb_alpha())?,
+            red
+        );
+        assert_eq!(
+            scale.color_with_rgb_alpha(Some(0.0), same.lookup_rgb_alpha())?,
+            red.alpha(role.get_fill_alpha())?
+        );
+        // Outside the domain without an override uses the endpoint's RGB policy.
+        assert_eq!(
+            scale.color_with_rgb_alpha(Some(-1.0), transparent.lookup_rgb_alpha())?,
+            red.alpha(0.0)?
+        );
+        assert_eq!(scale.color_rgba(Some(0.0))?, red);
+
+        let extremes = ColorExtremes {
+            under: Some(under),
+            over: Some(over),
+            missing: Some(missing),
+        };
+        let scale = ContinuousColors::selected((0.0, 1.0), &base.clone().extremes(extremes))?;
+        for (sample, expected) in [(Some(-1.0), under), (Some(2.0), over), (None, missing)] {
+            assert_eq!(scale.color_with_rgb_alpha(sample, Some(0.37))?, expected);
+        }
+        let complete = base.alpha_range(Some((1.0, 1.0)))?;
+        let scale = ContinuousColors::selected((0.0, 1.0), &complete)?;
+        assert_eq!(scale.color_with_rgb_alpha(Some(0.0), Some(0.37))?, red);
+        Ok(())
+    }
+
+    #[test]
+    fn point_lookup_does_not_resample_custom_normalization() -> crate::Result<()> {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = Arc::clone(&calls);
+        let normalization = Normalization::function(
+            move |value| {
+                observed.fetch_add(1, Ordering::Relaxed);
+                Ok(value)
+            },
+            Ok,
+        );
+        let gradient = SequentialGradient::blend(
+            [OpaqueColor::rgb(180, 20, 40), OpaqueColor::rgb(20, 80, 180)],
+            ColorSpace::Oklab,
+        )?;
+        let selection =
+            ContinuousColorScale::sequential(Some(gradient), None)?.normalization(normalization)?;
+        let scale = ContinuousColors::selected((0.0, 1.0), &selection)?;
+        calls.store(0, Ordering::Relaxed);
+        let spectral = scale.color_rgba(Some(0.25))?;
+        // One normalization evaluates the two bounds and the sample.
+        assert_eq!(calls.swap(0, Ordering::Relaxed), 3);
+        assert_eq!(
+            scale.color_with_rgb_alpha(Some(0.25), Some(0.37))?,
+            spectral.alpha(0.37)?
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
+        Ok(())
+    }
 }

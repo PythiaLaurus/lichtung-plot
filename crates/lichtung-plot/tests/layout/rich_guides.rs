@@ -1619,18 +1619,26 @@ fn publish_mixed_heatmap_and_beeswarm_from_a_saved_theme() -> Result<()> {
         NumericValues::new("signal", [0., 1., 0., 1.]),
     );
     let base = Theme::publication();
+    let marks = base.marks();
+    let point_roles = marks.get_points();
+    let primary = point_roles.get_primary();
+    let authored_alpha = primary.get_fill_alpha();
+    let authored_points = point_roles
+        .clone()
+        .primary(primary.clone().fill_alpha(authored_alpha)?)?;
     let explicit = base
         .clone()
         .customize()
+        .marks(marks.clone().points(authored_points)?)
         .color_scales(
             base.color_scales()
                 .clone()
                 .sequential(base.color_scales().get_sequential().clone())?,
         )
         .build()?;
-    for (name, theme, low) in [
-        ("inherited", base, "#58749F"),
-        ("explicit", explicit, "#F7FBFF"),
+    for (name, theme, low, alpha) in [
+        ("inherited", base, "#58749F", 1.0),
+        ("explicit", explicit, "#F7FBFF", authored_alpha),
     ] {
         let path = dir.path().join(format!("{name}.toml"));
         theme.recipe(&path)?;
@@ -1657,11 +1665,18 @@ fn publish_mixed_heatmap_and_beeswarm_from_a_saved_theme() -> Result<()> {
                 ("circle", "fill"),
                 ("stop", "stop-color"),
             ] {
-                assert!(
-                    doc.descendants()
-                        .any(|n| n.has_tag_name(tag) && n.attribute(attr) == Some(color)),
-                    "{name}: {tag} {color}"
-                );
+                let node = doc
+                    .descendants()
+                    .find(|n| n.has_tag_name(tag) && n.attribute(attr) == Some(color))
+                    .unwrap_or_else(|| panic!("{name}: {tag} {color}"));
+                if tag == "circle" {
+                    let fill_alpha = node
+                        .attribute("fill-opacity")
+                        .unwrap_or("1")
+                        .parse::<f64>()
+                        .unwrap();
+                    assert_eq!(fill_alpha.to_bits(), alpha.to_bits(), "{name}: {color}");
+                }
             }
         }
     }
