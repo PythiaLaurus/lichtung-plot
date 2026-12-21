@@ -377,6 +377,7 @@ impl PreparedScatter {
         binding: &crate::orchestrator::registration::CategoricalBinding,
         projection: &crate::layout::Projection,
         theme: &crate::text::TextRequestContext<'_, '_>,
+        bare_surface: Option<&crate::theme::ResolvedTheme>,
         data: crate::data::PlotData<'_, '_>,
         has_overrides: bool,
         capture_records: bool,
@@ -552,6 +553,19 @@ impl PreparedScatter {
             }
             _ => Vec::new(),
         };
+        let check_outline_omission = matches!(
+            color_channel,
+            Some(crate::scales::ColorChannel::Numeric { .. })
+        ) && chart.payload.point_outline_visible
+            && matches!(
+                chart.point_outline_stroke_spec(),
+                crate::style::StyleOverride::Inherited
+            )
+            && chart.primary_path_effects_spec().is_empty()
+            && theme.erodes_small_point_on_matching_background(bare_surface, 1)?;
+        let mut outline_disks: Vec<(f64, f64, f64)> = Vec::new();
+        let mut min_visible_radius: Option<u32> = None;
+        let mut outline_omission_blocked = false;
         for group_index in order {
             let group = &self.groups[group_index];
             let color = if let Some(label) = &group.label {
@@ -837,6 +851,63 @@ impl PreparedScatter {
                         effects,
                     });
                 }
+                if check_outline_omission && !outline_omission_blocked {
+                    min_visible_radius =
+                        Some(min_visible_radius.map_or(resolved_style.radius, |prev| {
+                            prev.min(resolved_style.radius)
+                        }));
+                    let (px, py, active_r, active_shape, active_stroke_w, has_effects) =
+                        if let Some(rec) = track_records.then(|| point_records.last()).flatten() {
+                            let stroke_w = match &rec.outline_override {
+                                crate::style::StyleOverride::Set(st) => {
+                                    if st.is_invisible() {
+                                        0.0
+                                    } else {
+                                        st.get_width()
+                                    }
+                                }
+                                crate::style::StyleOverride::Disabled => 0.0,
+                                crate::style::StyleOverride::Inherited => {
+                                    rec.default_outline.map_or(0.0, |(_, w)| w)
+                                }
+                            };
+                            (
+                                rec.px,
+                                rec.py,
+                                rec.radius,
+                                &rec.shape,
+                                stroke_w,
+                                !rec.effects.is_empty(),
+                            )
+                        } else {
+                            let stroke_w = resolved_style
+                                .outline
+                                .as_ref()
+                                .and_then(|o| o.width_for_radius(resolved_style.radius).ok())
+                                .map_or(
+                                    0.0,
+                                    crate::render::coordinates::CanonicalCoordinate::value,
+                                );
+                            (
+                                x,
+                                y,
+                                f64::from(resolved_style.radius),
+                                &resolved_style.shape,
+                                stroke_w,
+                                false,
+                            )
+                        };
+                    if has_effects {
+                        outline_omission_blocked = true;
+                    } else if let Some(outer_r) =
+                        marker_outer_radius(active_shape, active_r, active_stroke_w)
+                    {
+                        crate::data::source::reserve_source(&mut outline_disks, 1)?;
+                        outline_disks.push((px, py, outer_r));
+                    } else {
+                        outline_omission_blocked = true;
+                    }
+                }
                 let row_gk = crate::elements::ops::primary_row_group_key(chart, point.row);
                 let meta = ScatterPointMeta::row(point.row, row_id)
                     .with_group(row_gk)
@@ -848,6 +919,22 @@ impl PreparedScatter {
                 } else if let Some(last) = point_meta.last_mut() {
                     last.push(meta);
                 }
+            }
+        }
+        if check_outline_omission
+            && !outline_omission_blocked
+            && min_visible_radius.is_some_and(|min_r| {
+                theme
+                    .erodes_small_point_on_matching_background(bare_surface, min_r)
+                    .unwrap_or(false)
+            })
+            && all_marker_bounds_disjoint(&outline_disks)?
+        {
+            for (_, style) in &mut groups {
+                style.outline = None;
+            }
+            for rec in &mut point_records {
+                rec.default_outline = None;
             }
         }
         Ok((
@@ -862,6 +949,75 @@ impl PreparedScatter {
             point_records,
         ))
     }
+}
+
+fn marker_outer_radius(
+    shape: &crate::style::PointShape,
+    radius: f64,
+    stroke_width: f64,
+) -> Option<f64> {
+    if !radius.is_finite() || radius <= 0.0 || !stroke_width.is_finite() || stroke_width < 0.0 {
+        return None;
+    }
+    let half = 0.5 * stroke_width;
+    match shape {
+        crate::style::PointShape::Circle => Some(radius + half),
+        crate::style::PointShape::Square => Some((radius + half) * std::f64::consts::SQRT_2),
+        crate::style::PointShape::Diamond => Some(radius + half * std::f64::consts::SQRT_2),
+        crate::style::PointShape::TriangleUp | crate::style::PointShape::TriangleDown => {
+            Some(radius + stroke_width)
+        }
+        crate::style::PointShape::Path(_) => None,
+    }
+}
+
+fn ordered_f64(value: f64) -> u64 {
+    let bits = value.to_bits();
+    if bits >> 63 != 0 {
+        !bits
+    } else {
+        bits ^ (1_u64 << 63)
+    }
+}
+
+/// Prove marker separation with a sweep over conservative ink bounds.
+/// Reserve a coordinate quantum for rounding of the projected centers
+/// and paths. Active vertical intervals are disjoint until a collision
+/// is found, so each insertion only needs its two neighbors.
+fn all_marker_bounds_disjoint(disks: &[(f64, f64, f64)]) -> Result<bool, Error> {
+    if disks.len() <= 1 {
+        return Ok(true);
+    }
+    let quantum = crate::render::coordinates::CanonicalCoordinate::from_quanta(1).value();
+    let left = |i: usize| disks[i].0 - disks[i].2 - quantum;
+    let right = |i: usize| disks[i].0 + disks[i].2 + quantum;
+    let top = |i: usize| disks[i].1 - disks[i].2 - quantum;
+    let bottom = |i: usize| disks[i].1 + disks[i].2 + quantum;
+    let mut left_order = crate::data::source::collect_source((0..disks.len()).map(Ok))?;
+    let mut right_order = crate::data::source::collect_source((0..disks.len()).map(Ok))?;
+    crate::data::source::sort_source_by(&mut left_order, |&a, &b| left(a).total_cmp(&left(b)))?;
+    crate::data::source::sort_source_by(&mut right_order, |&a, &b| right(a).total_cmp(&right(b)))?;
+
+    let key = |i: usize| (ordered_f64(top(i)), i);
+    let mut active = std::collections::BTreeSet::new();
+    let mut expired = 0;
+    for i in left_order {
+        crate::operation::check()?;
+        while let Some(&j) = right_order.get(expired).filter(|&&j| right(j) < left(i)) {
+            active.remove(&key(j));
+            expired += 1;
+        }
+        let current = key(i);
+        let above = active.range(..current).next_back();
+        let below = active.range(current..).next();
+        if above.is_some_and(|&(_, j)| bottom(j) >= top(i))
+            || below.is_some_and(|&(_, j)| top(j) <= bottom(i))
+        {
+            return Ok(false);
+        }
+        active.insert(current);
+    }
+    Ok(true)
 }
 
 impl ScatterPayload {
@@ -948,6 +1104,21 @@ pub(crate) fn measure_marks(
     request: &crate::text::TextRequestContext<'_, '_>,
     layout: &crate::layout::Layout,
 ) -> Result<MeasuredCoordinateMarks, crate::layout::fit::PlanError> {
+    let bare_surface = chart
+        .is_first_paint_layer(crate::elements::LayerSlot::Primary)
+        .then_some(&**request);
+    measure_overlay_marks(chart, context, request, layout, bare_surface)
+}
+
+/// Measure Scatter marks on a host or standalone surface; `bare_surface` is
+/// `Some` only when no earlier layer paints between that surface and these marks.
+pub(crate) fn measure_overlay_marks(
+    chart: &PlotDescription,
+    context: &PlotMeasureContext<'_, '_>,
+    request: &crate::text::TextRequestContext<'_, '_>,
+    layout: &crate::layout::Layout,
+    bare_surface: Option<&crate::theme::ResolvedTheme>,
+) -> Result<MeasuredCoordinateMarks, crate::layout::fit::PlanError> {
     let theme = request;
     let prepared = (match context.family()? {
         crate::orchestrator::registration::FamilyRef::Scatter(marks) => Some(marks),
@@ -994,6 +1165,7 @@ pub(crate) fn measure_marks(
             .expect("prepared color binding"),
         &layout.projection,
         theme,
+        bare_surface,
         data,
         has_overrides,
         need_vector,

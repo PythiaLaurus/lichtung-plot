@@ -2901,6 +2901,14 @@ impl PlotDescription {
         &self.payload.layer_draw_order
     }
 
+    /// True when no other data or added layer is painted between the panel
+    /// surface and `slot`.
+    pub(crate) fn is_first_paint_layer(&self, slot: crate::elements::LayerSlot) -> bool {
+        let order = self.layer_draw_order_spec();
+        order.first() == Some(&slot)
+            || (order.is_empty() && slot == crate::elements::LayerSlot::Primary)
+    }
+
     pub(crate) fn prune_source_row_overrides(&mut self, rows: Option<&SourceRows>) {
         if self.payload.element_overrides.is_empty() {
             return;

@@ -135,6 +135,46 @@ fn quanta_pixels(value: i64) -> f64 {
     value as f64 / 1024.0
 }
 
+fn has_beeswarm_outline_or_geometry_override(chart: &PlotDescription) -> bool {
+    chart.payload.element_overrides.values().any(|rec| {
+        !matches!(rec.point_outline, crate::style::StyleOverride::Inherited)
+            || rec.edge_color.is_some()
+            || rec.edge_width.is_some()
+            || rec.edge_alpha.is_some()
+            || rec.point_size.is_some()
+            || matches!(rec.point_shape, Some(crate::style::PointShape::Path(_)))
+            || rec.path_effects.is_some()
+            || rec.placement_offset.is_some()
+    })
+}
+
+fn should_omit_numeric_outline(
+    chart: &PlotDescription,
+    prepared: &PreparedBeeswarm,
+    theme: &crate::theme::ResolvedTheme,
+    bare_surface: Option<&crate::theme::ResolvedTheme>,
+) -> Result<bool, Error> {
+    if prepared.mapped.is_none()
+        || !chart.payload.point_outline_visible
+        || !matches!(
+            chart.point_outline_stroke_spec(),
+            crate::style::StyleOverride::Inherited
+        )
+        || !chart.primary_path_effects_spec().is_empty()
+        || matches!(
+            theme.marks.get_points().get_primary().get_shape(),
+            crate::style::PointShape::Path(_)
+        )
+        || has_beeswarm_outline_or_geometry_override(chart)
+    {
+        return Ok(false);
+    }
+    theme.erodes_small_point_on_matching_background(
+        bare_surface,
+        theme.marks.get_points().get_radii().get_beeswarm(),
+    )
+}
+
 fn point_style(
     chart: &PlotDescription,
     theme: &crate::theme::ResolvedTheme,
@@ -671,7 +711,13 @@ pub(crate) fn measure(
     } else {
         (0, 0, 0)
     };
-    let base_style = point_style(chart, theme, default_rgb);
+    let mut base_style = point_style(chart, theme, default_rgb);
+    let bare_surface = chart
+        .is_first_paint_layer(crate::elements::LayerSlot::Primary)
+        .then_some(&**theme);
+    if should_omit_numeric_outline(chart, prepared, theme, bare_surface)? {
+        base_style.outline = None;
+    }
     let points = crate::data::source::collect_source(
         packed
             .points
@@ -782,6 +828,7 @@ pub(crate) fn measure_overlay_marks(
     levels: &[String],
     projection: &crate::layout::Projection,
     request: &crate::text::TextRequestContext<'_, '_>,
+    bare_surface: Option<&crate::theme::ResolvedTheme>,
 ) -> Result<std::sync::Arc<crate::layout::interior::SelectedMarkPlan>, crate::layout::fit::PlanError>
 {
     let theme = request;
@@ -815,7 +862,10 @@ pub(crate) fn measure_overlay_marks(
     } else {
         (0, 0, 0)
     };
-    let base_style = point_style(chart, theme, default_rgb);
+    let mut base_style = point_style(chart, theme, default_rgb);
+    if should_omit_numeric_outline(chart, prepared, theme, bare_surface)? {
+        base_style.outline = None;
+    }
     let ref_x = x_range.0;
     let centers: Vec<f64> = (0..levels.len())
         .map(|k| {

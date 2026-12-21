@@ -24,7 +24,7 @@ pub(crate) struct OrderedPointUse {
 impl OrderedPointUse {
     pub(crate) fn known(destination: &ResolvedTheme, alpha: (f64, f64)) -> Option<Self> {
         let canvas = destination
-            .ordered_under_panel
+            .panel_underlay
             .or(destination.canvas_surface_override)
             .unwrap_or(destination.surfaces.get_canvas_root());
         let panel = destination.surfaces.get_plot_panel();

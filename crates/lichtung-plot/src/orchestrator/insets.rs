@@ -467,7 +467,7 @@ fn child_appearance(
     };
     // The inset can cover parent marks as well as paper. Only its own
     // opaque panel establishes a background before it is placed.
-    theme.ordered_under_panel = Some(crate::Color::TRANSPARENT);
+    theme.panel_underlay = Some(crate::Color::TRANSPARENT);
     theme.text_layouts = source.text_layouts().clone();
     theme.apply_text_defaults(source.kind());
     Ok(theme)

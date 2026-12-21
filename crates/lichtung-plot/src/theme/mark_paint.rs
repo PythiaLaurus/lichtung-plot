@@ -302,6 +302,15 @@ impl PointTheme {
             .then(|| self.get_fill_alpha())
     }
 
+    /// Inherited preset outline whose presence, paint and width ratio were
+    /// all left automatic (not authored, even at equal values).
+    pub(crate) fn inherited_outline(&self) -> Option<&PointOutlineTheme> {
+        self.origins.outline?;
+        let outline = self.get_outline()?;
+        (outline.origins.color.is_some() && outline.origins.width_ratio.is_some())
+            .then_some(outline)
+    }
+
     pub(crate) fn backend_style(
         &self,
         rgb: (u8, u8, u8),

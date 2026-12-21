@@ -216,8 +216,16 @@ Beeswarm lookups, RGB-only samples default to opaque unless the role alpha was
 authored. A declared alpha range or exact under/over/missing color in those
 lookups supplies complete RGBA, as do component color results and direct `Color`
 values. A separately admitted alpha instruction replaces that alpha afterward in
-either setter order. Never multiply alpha or apply an enclosing
-SVG group opacity as a second paint route. Independent fill/stroke/outline paints
+either setter order. In those numeric Scatter and Beeswarm lookups (including
+scientific mounts painted directly over a known bare host surface), an
+inherited primary point outline whose RGB matches the known opaque structural
+panel surface and whose resolved minimum-radius stroke width is strictly below
+1 CSS px is omitted uniformly when mark separation is established and no
+custom path shape or path effect is active. Scatter uses conservative ink
+bounds; Beeswarm keeps its existing packing geometry. Authored outline and
+edge styles, point sizes, independent alpha and guide keys remain unchanged.
+Never multiply alpha or apply an enclosing SVG group opacity as a second paint
+route. Independent fill/stroke/outline paints
 remain independent. Structural `None` is absence; zero width or transparent paint
 must not stand in for an absent component.
 

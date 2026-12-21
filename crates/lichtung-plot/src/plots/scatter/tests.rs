@@ -191,3 +191,56 @@ fn reversed_auto_axis_preserves_the_outer_stroke_of_a_mapped_point() -> crate::R
     assert!(hits.iter().any(|hit| hit.panel() == &path));
     Ok(())
 }
+
+#[test]
+fn disjoint_marker_bounds_detect_overlap_and_preserve_isolated_sets() -> crate::Result<()> {
+    use crate::style::PointShape;
+
+    assert!(all_marker_bounds_disjoint(&[])?);
+    assert!(all_marker_bounds_disjoint(&[(10.0, 20.0, 3.15)])?);
+    // Disjoint across mixed sizes and vertical alignment.
+    assert!(all_marker_bounds_disjoint(&[
+        (10.0, 0.0, 3.15),
+        (10.0, 20.0, 12.6),
+        (40.0, 20.0, 3.15),
+    ])?);
+    // Touching or overlapping (including coincident) must return false.
+    assert!(!all_marker_bounds_disjoint(&[
+        (10.0, 10.0, 3.15),
+        (16.3, 10.0, 3.15),
+    ])?);
+    assert!(!all_marker_bounds_disjoint(&[
+        (10.0, 10.0, 3.15),
+        (13.0, 10.0, 3.15),
+    ])?);
+    assert!(!all_marker_bounds_disjoint(&[
+        (10.0, 10.0, 3.15),
+        (10.0, 10.0, 3.15),
+    ])?);
+    assert!(!all_marker_bounds_disjoint(&[
+        (0.0, 0.0, 3.15),
+        (10.0, 0.0, 12.6),
+    ])?);
+    // Intersecting bounds do not prove separation even when the disks miss.
+    assert!(!all_marker_bounds_disjoint(&[
+        (0.0, 0.0, 3.15),
+        (5.25, 5.25, 3.15),
+    ])?);
+    // Built-in shapes yield positive circumradii; custom Path blocks omission.
+    for shape in [
+        PointShape::Circle,
+        PointShape::Square,
+        PointShape::Diamond,
+        PointShape::TriangleUp,
+        PointShape::TriangleDown,
+    ] {
+        assert!(marker_outer_radius(&shape, 3.0, 0.3).is_some_and(|r| r >= 3.15));
+    }
+    assert!(marker_outer_radius(
+        &PointShape::Path(Box::new(crate::elements::Path2D::new())),
+        3.0,
+        0.3,
+    )
+    .is_none());
+    Ok(())
+}

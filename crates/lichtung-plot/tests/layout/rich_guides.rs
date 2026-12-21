@@ -1636,9 +1636,32 @@ fn publish_mixed_heatmap_and_beeswarm_from_a_saved_theme() -> Result<()> {
                 .sequential(base.color_scales().get_sequential().clone())?,
         )
         .build()?;
-    for (name, theme, low, high, alpha) in [
-        ("inherited", base, "#1D9DAF", "#2A3268", 1.0),
-        ("explicit", explicit, "#F7FBFF", "#08306B", authored_alpha),
+    let authored_outline_points = point_roles
+        .clone()
+        .primary(primary.clone().outline(primary.get_outline().cloned())?)?;
+    let authored_outline = base
+        .clone()
+        .customize()
+        .marks(marks.clone().points(authored_outline_points)?)
+        .build()?;
+    for (name, theme, low, high, alpha, expected_stroke) in [
+        ("inherited", &base, "#1D9DAF", "#2A3268", 1.0, None),
+        (
+            "explicit",
+            &explicit,
+            "#F7FBFF",
+            "#08306B",
+            authored_alpha,
+            None,
+        ),
+        (
+            "authored_outline",
+            &authored_outline,
+            "#1D9DAF",
+            "#2A3268",
+            1.0,
+            Some("#FFFFFF"),
+        ),
     ] {
         let path = dir.path().join(format!("{name}.toml"));
         theme.recipe(&path)?;
@@ -1676,6 +1699,7 @@ fn publish_mixed_heatmap_and_beeswarm_from_a_saved_theme() -> Result<()> {
                         .parse::<f64>()
                         .unwrap();
                     assert_eq!(fill_alpha.to_bits(), alpha.to_bits(), "{name}: {color}");
+                    assert_eq!(node.attribute("stroke"), expected_stroke, "{name}: {color}");
                 }
             }
         }

@@ -38,9 +38,9 @@ pub(crate) struct ResolvedTheme {
     appearance: Theme,
     /// An explicit Plot inside Canvas composes over the Canvas owner's surface.
     pub(crate) canvas_surface_override: Option<Color>,
-    /// Structural paper below the mounted panel for ordered color selection.
+    /// Structural paper immediately below the mounted panel.
     /// A transparent override marks a placement whose underlay is unknown.
-    pub(crate) ordered_under_panel: Option<Color>,
+    pub(crate) panel_underlay: Option<Color>,
 }
 
 impl std::ops::Deref for ResolvedTheme {
@@ -421,7 +421,7 @@ impl ResolvedTheme {
             appearance,
             text_layouts: crate::text::roles::TextRoles::default(),
             canvas_surface_override: None,
-            ordered_under_panel: None,
+            panel_underlay: None,
         })
     }
 
@@ -434,7 +434,7 @@ impl ResolvedTheme {
         self.color_scales == other.color_scales
             && self.surfaces == other.surfaces
             && self.canvas_surface_override == other.canvas_surface_override
-            && self.ordered_under_panel == other.ordered_under_panel
+            && self.panel_underlay == other.panel_underlay
             && self.marks == other.marks
             && self.annotations == other.annotations
     }
@@ -486,6 +486,64 @@ impl ResolvedTheme {
             }
         }
         Ok(true)
+    }
+
+    /// Exact opaque RGB of the painted structural panel surface, or `None`
+    /// when transparency leaves the final exhibition backdrop unknown or mixed.
+    pub(crate) fn known_panel_background(&self) -> Option<OpaqueColor> {
+        let panel = self.surfaces.get_plot_panel();
+        if panel.get_alpha() >= 1.0 {
+            return Some(OpaqueColor::rgb(panel.red(), panel.green(), panel.blue()));
+        }
+        let canvas = self
+            .panel_underlay
+            .or(self.canvas_surface_override)
+            .unwrap_or(self.surfaces.get_canvas_root());
+        if canvas.get_alpha() < 1.0 {
+            return None;
+        }
+        if panel.get_alpha() <= 0.0
+            || (panel.red() == canvas.red()
+                && panel.green() == canvas.green()
+                && panel.blue() == canvas.blue())
+        {
+            Some(OpaqueColor::rgb(
+                canvas.red(),
+                canvas.green(),
+                canvas.blue(),
+            ))
+        } else {
+            None
+        }
+    }
+
+    /// Whether an inherited primary point outline matches the known opaque
+    /// panel surface and resolves to a strictly sub-pixel (< 1 CSS px) stroke
+    /// at `min_radius`.
+    pub(crate) fn erodes_small_point_on_matching_background(
+        &self,
+        destination: Option<&Self>,
+        min_radius: u32,
+    ) -> Result<bool, Error> {
+        const ONE_CSS_PX_QUANTA: i64 = 1024;
+        if min_radius == 0 {
+            return Ok(false);
+        }
+        let Some(outline) = self.marks.get_points().get_primary().inherited_outline() else {
+            return Ok(false);
+        };
+        let paint = outline.get_color();
+        if paint.get_alpha() <= 0.0 {
+            return Ok(false);
+        }
+        let Some(bg) = destination.and_then(Self::known_panel_background) else {
+            return Ok(false);
+        };
+        if (paint.red(), paint.green(), paint.blue()) != bg.as_rgb() {
+            return Ok(false);
+        }
+        let width = outline.backend_style().width_for_radius(min_radius)?;
+        Ok(width.units() < ONE_CSS_PX_QUANTA)
     }
 
     pub(crate) fn position_accent(&self, alpha: Option<f64>) -> Result<OpaqueColor, Error> {
@@ -1915,5 +1973,111 @@ mod tests {
         assert!(marked.shares_payload(&measure("A\u{301}")));
         assert_eq!(crate::font::canonical::planning_counts(), counts);
         assert_eq!(theme.text.queries.lock().unwrap().entries.len(), 2);
+    }
+
+    #[test]
+    fn small_point_outline_omission_checks_provenance_surface_and_stroke_width() -> crate::Result<()>
+    {
+        let resolved = Theme::publication().resolve()?;
+        assert!(resolved.erodes_small_point_on_matching_background(Some(&resolved), 3)?);
+        assert!(!resolved.erodes_small_point_on_matching_background(Some(&resolved), 10)?);
+        // Borderless Science stays untouched.
+        let science = Theme::science().resolve()?;
+        assert!(!science.erodes_small_point_on_matching_background(Some(&science), 3)?);
+
+        // Authored same-value outline presence or leaves block omission.
+        let base = Theme::publication();
+        let marks = base.marks();
+        let points = marks.get_points();
+        let primary = points.get_primary();
+        let same_outline = primary.get_outline().unwrap().clone();
+        let authored_presence = base
+            .clone()
+            .customize()
+            .marks(
+                marks.clone().points(
+                    points
+                        .clone()
+                        .primary(primary.clone().outline(Some(same_outline.clone()))?)?,
+                )?,
+            )
+            .build()?
+            .resolve()?;
+        assert!(!authored_presence
+            .erodes_small_point_on_matching_background(Some(&authored_presence), 3)?);
+        let authored_color =
+            base.clone()
+                .customize()
+                .marks(
+                    marks
+                        .clone()
+                        .points(points.clone().primary(primary.clone().outline(Some(
+                            same_outline.clone().color(same_outline.get_color())?,
+                        ))?)?)?,
+                )
+                .build()?
+                .resolve()?;
+        assert!(
+            !authored_color.erodes_small_point_on_matching_background(Some(&authored_color), 3)?
+        );
+        let authored_ratio = base
+            .clone()
+            .customize()
+            .marks(
+                marks.clone().points(
+                    points.clone().primary(
+                        primary.clone().outline(Some(
+                            same_outline
+                                .clone()
+                                .width_ratio(same_outline.get_width_ratio().clone())?,
+                        ))?,
+                    )?,
+                )?,
+            )
+            .build()?
+            .resolve()?;
+        assert!(
+            !authored_ratio.erodes_small_point_on_matching_background(Some(&authored_ratio), 3)?
+        );
+
+        // Non-matching (dark, off-white) and unknown (transparent, even with
+        // default white planning backdrop) surfaces keep the outline.
+        let dark = Color::rgb(23, 32, 43);
+        let off_white = Color::rgb(250, 250, 247);
+        for surfaces in [
+            SurfaceTheme::new(dark, dark)?,
+            SurfaceTheme::new(off_white, off_white)?,
+            SurfaceTheme::new(Color::TRANSPARENT, Color::TRANSPARENT)?,
+            SurfaceTheme::new(Color::rgb(255, 255, 255), Color::rgba(23, 32, 43, 0.5)?)?,
+        ] {
+            let resolved = base
+                .clone()
+                .customize()
+                .surfaces(surfaces)
+                .build()?
+                .resolve()?;
+            assert!(!resolved.erodes_small_point_on_matching_background(Some(&resolved), 3)?);
+        }
+
+        // Transparent panel inherits opaque canvas surface (including override).
+        let mut transparent_panel = base
+            .clone()
+            .customize()
+            .surfaces(SurfaceTheme::new(
+                Color::rgb(255, 255, 255),
+                Color::TRANSPARENT,
+            )?)
+            .build()?
+            .resolve()?;
+        assert!(transparent_panel
+            .erodes_small_point_on_matching_background(Some(&transparent_panel), 3)?);
+        transparent_panel.panel_underlay = Some(Color::TRANSPARENT);
+        assert!(!transparent_panel
+            .erodes_small_point_on_matching_background(Some(&transparent_panel), 3)?);
+        transparent_panel.panel_underlay = None;
+        transparent_panel.canvas_surface_override = Some(dark);
+        assert!(!transparent_panel
+            .erodes_small_point_on_matching_background(Some(&transparent_panel), 3)?);
+        Ok(())
     }
 }

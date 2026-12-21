@@ -1703,9 +1703,18 @@ fn measure_registered_marks(
     context: &PlotMeasureContext<'_, '_>,
     layout: &Layout,
     destination: &ResolvedTheme,
+    bare_surface: Option<&ResolvedTheme>,
 ) -> std::result::Result<Arc<SelectedMarkPlan>, PlanError> {
     let source = registered.source;
     match source.kind() {
+        PlotKind::Scatter => crate::plots::scatter::measure_overlay_marks(
+            source,
+            context,
+            request,
+            layout,
+            bare_surface,
+        )
+        .map(|m| m.marks),
         PlotKind::Beeswarm => {
             let PreparedFamily::Beeswarm(ref prepared) = registered.family else {
                 return Err(Error::Render("Beeswarm overlay preparation missing".into()).into());
@@ -1716,7 +1725,12 @@ fn measure_registered_marks(
                 .ok_or_else(|| Error::Render("Beeswarm overlay categories missing".into()))?
                 .raw;
             crate::plots::beeswarm::measure_overlay_marks(
-                source, prepared, levels, projection, request,
+                source,
+                prepared,
+                levels,
+                projection,
+                request,
+                bare_surface,
             )
         }
         PlotKind::Heatmap => {
@@ -1863,6 +1877,9 @@ pub(crate) fn measure_scientific_layer(
         guides: SUPPRESSED_GUIDES,
         fit_scope: host_context.fit_scope,
     };
+    let bare_surface = host_source
+        .is_first_paint_layer(LayerSlot::Added(entry_slot))
+        .then_some(&host_context.registered.appearance);
     let marks_res = measure_registered_marks(
         registered,
         &overlay_proj,
@@ -1870,6 +1887,7 @@ pub(crate) fn measure_scientific_layer(
         &ov_ctx,
         &ov_layout,
         &host_context.registered.appearance,
+        bare_surface,
     );
     let marks = marks_res.map_err(PlanError::into_error)?;
 
@@ -2068,6 +2086,7 @@ pub(crate) fn measure_standalone_scientific_layer(
         &ov_context,
         &ov_layout,
         &registered.appearance,
+        None,
     );
     let marks = marks_res.map_err(PlanError::into_error)?;
     let primary_context = PrimaryRenderContext {
