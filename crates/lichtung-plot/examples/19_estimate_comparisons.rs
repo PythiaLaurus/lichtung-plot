@@ -83,9 +83,9 @@ fn main() -> lichtung_plot::Result<()> {
         titers.clone(),
         DumbbellEndpoints::new(
             "Before hold",
-            Color::hex("#7772A5")?,
+            Color::hex("#7A3A8A")?,
             "After hold",
-            Color::hex("#207F83")?,
+            Color::hex("#005A8F")?,
         )?,
     )
     .labels(Labels::raw())
@@ -113,9 +113,9 @@ fn main() -> lichtung_plot::Result<()> {
     // Horizontal bars place the first category at the bottom. Reverse their
     // display order while keeping the category colors used by panel D.
     let medium_colors = CategoricalColorMap::new([
-        ("Low carbon".into(), OpaqueColor::hex("#207F83")?),
-        ("Reference".into(), OpaqueColor::hex("#D47758")?),
-        ("Enriched".into(), OpaqueColor::hex("#7772A5")?),
+        ("Low carbon".into(), OpaqueColor::hex("#005A8F")?),
+        ("Reference".into(), OpaqueColor::hex("#B84A00")?),
+        ("Enriched".into(), OpaqueColor::hex("#007655")?),
     ])?;
     let change = Plot::horizontal_bar(
         media,
