@@ -1044,6 +1044,11 @@ impl NumericValues {
         self.values.len()
     }
 
+    #[cfg(test)]
+    pub(crate) fn stored_identity(&self) -> usize {
+        Arc::as_ptr(&self.values).cast::<f64>() as usize
+    }
+
     /// Iterate the original slots, including missing entries.
     pub fn iter(&self) -> impl ExactSizeIterator<Item = Option<f64>> + '_ {
         match &self.validity {

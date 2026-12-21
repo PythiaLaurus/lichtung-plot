@@ -792,6 +792,615 @@ fn mixed_component_binding_reinterprets_only_the_explicit_column() -> Result<()>
     Ok(())
 }
 
+fn check_local_axis_views(
+    plot: &Plot<crate::kind::Scatter>,
+    a: &ScaleRef,
+    b: &ScaleRef,
+) -> Result<()> {
+    // A free axis and a local color scale must select the same original
+    // rows, including when the axis edit belongs to a non-leading panel.
+    use crate::{
+        coordinates::{AxisOptions, AxisRef},
+        elements::ViewTarget,
+        layout::{FacetScales, FacetSpec},
+        CategoryValues,
+    };
+    for site in ["a", "b"] {
+        let local = plot
+            .clone()
+            .facet(
+                FacetSpec::column(CategoryValues::new("site", ["b", "a", "b", "a"])?)
+                    .column_order(["a", "b"])?
+                    .scales(FacetScales::FreeY),
+            )
+            .y_unit("m")?
+            .axis_in(
+                ViewTarget::facet(site),
+                AxisRef::Y,
+                AxisOptions::new().target_unit("cm")?,
+            )?
+            .scale_target_unit(a, "mm")?
+            .scale_target_unit(b, "cm")?;
+        let measured = local.description.measured_copy()?.unwrap();
+        assert_eq!(measured.payload.facet_scale_views.len(), 2);
+        for (key, expected) in [
+            ("a", [None, Some(1.), None, Some(2.)]),
+            ("b", [Some(200.), None, Some(400.), None]),
+        ] {
+            let panel = &measured.payload.measured_facets[&crate::layout::FacetCell::single(key)];
+            assert!(panel.payload.facet_scale_views.is_empty());
+            let colors = panel.scalar_color().unwrap();
+            assert_eq!(colors.stored_measurements(), 2);
+            assert!(colors.iter().eq(expected));
+            assert!(colors
+                .select(&[3, 0, 3])?
+                .iter()
+                .eq([expected[3], expected[0], expected[3]]));
+        }
+        let out = local.render()?;
+        for (key, y) in [("a", 3.), ("b", 1.)] {
+            let panel = out
+                .scene()
+                .drawn_registry()
+                .unwrap()
+                .panel_projection(&PanelPath::root().facet(key))?;
+            let (lo, hi) = panel.projection.0.y_range();
+            let value = if key == site { y * 100. } else { y };
+            assert!(lo <= value && value <= hi);
+        }
+    }
+    Ok(())
+}
+
+fn unique_stored_columns<'a>(
+    columns: impl IntoIterator<Item = &'a NumericValues>,
+    exclude: &[usize],
+) -> (usize, usize) {
+    let mut seen: Vec<(usize, usize)> = Vec::new();
+    for column in columns {
+        let identity = column.stored_identity();
+        if exclude.contains(&identity) || seen.iter().any(|(known, _)| *known == identity) {
+            continue;
+        }
+        seen.push((identity, column.stored_measurements()));
+    }
+    (seen.len(), seen.iter().map(|(_, length)| *length).sum())
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    clippy::cast_precision_loss,
+    reason = "counts and renders the complete 128/256-row facet matrix with exact stored slots"
+)]
+fn facet_local_unit_matrix_avoids_cartesian_columns_and_renders_original_rows() -> Result<()> {
+    use crate::{
+        coordinates::{AxisOptions, AxisRef},
+        elements::ViewTarget,
+        layout::{FacetScales, FacetSpec},
+        CategoryValues,
+    };
+    let run_case = |label: &str,
+                    n: usize,
+                    f: usize,
+                    axis_on: bool,
+                    axis_site: &str,
+                    color_sites: &[&str],
+                    reverse: bool|
+     -> Result<()> {
+        let sites: Vec<String> = (0..f).map(|index| format!("s{index}")).collect();
+        let mut x = Vec::new();
+        let mut y = Vec::new();
+        let mut power = Vec::new();
+        let mut facet = Vec::new();
+        for i in 0..n {
+            x.push((i / f) as f64);
+            y.push((i % 16) as f64);
+            power.push(1. + (i % 17) as f64);
+            facet.push(format!("s{}", i % f));
+        }
+        let order: Vec<String> = if reverse {
+            sites.iter().rev().cloned().collect()
+        } else {
+            sites.clone()
+        };
+        let (width, height) = if f > 4 { (3600, 760) } else { (2600, 680) };
+        let mut plot = Plot::scatter(
+            NumericValues::new("x", x),
+            NumericValues::new("temperature", y).unit("°C")?,
+        )
+        .point_color(ColorChannel::numeric(
+            NumericValues::new("power", power).unit("m")?,
+        ))
+        .facet(
+            FacetSpec::column(CategoryValues::new("site", facet)?)
+                .column_order(order)?
+                .scales(FacetScales::FreeY),
+        )
+        .size(width, height);
+        for site in color_sites {
+            let key = ScaleRef::at(
+                PanelPath::root().facet(*site),
+                LayerSlot::Primary,
+                Channel::Color,
+            );
+            plot = plot.scale_target_unit(&key, "cm")?;
+        }
+        if axis_on {
+            plot = plot.axis_in(
+                ViewTarget::facet(axis_site),
+                AxisRef::Y,
+                AxisOptions::new().target_unit("°F")?,
+            )?;
+        }
+
+        let original_color = plot.description.scalar_color().unwrap().stored_identity();
+        let original_y = plot.description.measurement(1).unwrap().stored_identity();
+        let measured = plot.description.measured_copy()?.unwrap();
+        let mut color_columns = Vec::new();
+        if let Some(column) = measured.scalar_color() {
+            color_columns.push(column);
+        }
+        color_columns.extend(
+            measured
+                .payload
+                .facet_scale_views
+                .iter()
+                .filter_map(|(_, view)| view.scalar_color()),
+        );
+        for panel in measured.payload.measured_facets.values() {
+            if let Some(column) = panel.scalar_color() {
+                color_columns.push(column);
+            }
+            color_columns.extend(
+                panel
+                    .payload
+                    .facet_scale_views
+                    .iter()
+                    .filter_map(|(_, view)| view.scalar_color()),
+            );
+        }
+        let color_count = unique_stored_columns(color_columns, &[original_color]);
+        let rows_per_panel = n / f;
+        assert_eq!(
+            color_count,
+            (color_sites.len(), color_sites.len() * rows_per_panel),
+            "{label}: sparse local color columns"
+        );
+
+        let mut axis_columns = Vec::new();
+        if let Some(column) = measured.measurement(1) {
+            axis_columns.push(column);
+        }
+        axis_columns.extend(
+            measured
+                .payload
+                .facet_scale_views
+                .iter()
+                .filter_map(|(_, view)| view.measurement(1)),
+        );
+        for panel in measured.payload.measured_facets.values() {
+            if let Some(column) = panel.measurement(1) {
+                axis_columns.push(column);
+            }
+        }
+        let axis_count = unique_stored_columns(axis_columns, &[original_y]);
+        let expected_axis = if axis_on { (f, n) } else { (0, 0) };
+        assert_eq!(axis_count, expected_axis, "{label}: local axis columns");
+
+        for (site_index, site) in sites.iter().enumerate() {
+            let path = PanelPath::root().facet(site.as_str());
+            let targeted = color_sites.contains(&site.as_str());
+            let unit = if targeted { "cm" } else { "m" };
+            let scale = if targeted { 100. } else { 1. };
+            let view = measured.scale_view(&path);
+            let view_color = view.scalar_color().unwrap();
+            assert_eq!(view_color.get_unit().unwrap().expression(), unit);
+            if targeted {
+                assert_eq!(view_color.stored_measurements(), rows_per_panel);
+            }
+            let panel = measured
+                .payload
+                .measured_facets
+                .get(&crate::layout::FacetCell::single(site.as_str()));
+            if let Some(panel) = panel {
+                assert_eq!(
+                    panel
+                        .scalar_color()
+                        .unwrap()
+                        .get_unit()
+                        .unwrap()
+                        .expression(),
+                    unit
+                );
+            }
+            for i in 0..n {
+                if i % f == site_index {
+                    let expected = (1. + (i % 17) as f64) * scale;
+                    let actual = view_color.get(i).flatten().unwrap();
+                    assert!(
+                        (actual - expected).abs() < 1e-12,
+                        "{label} {site} row {i}: {actual} != {expected}"
+                    );
+                    assert_eq!(view_color.source_slot(i), Some(i));
+                    if let Some(panel) = panel {
+                        let actual = panel.scalar_color().unwrap().get(i).flatten().unwrap();
+                        assert!((actual - expected).abs() < 1e-12);
+                        assert_eq!(panel.scalar_color().unwrap().source_slot(i), Some(i));
+                    }
+                } else if targeted {
+                    assert_eq!(view_color.get(i), Some(None));
+                    if let Some(panel) = panel {
+                        assert_eq!(panel.scalar_color().unwrap().get(i), Some(None));
+                    }
+                }
+            }
+            let Some(panel) = panel else { continue };
+            let expected_slots: Vec<usize> = (0..n).filter(|i| i % f == site_index).collect();
+            assert_eq!(
+                panel.payload.measurement_rows[1].as_deref(),
+                Some(expected_slots.as_slice())
+            );
+            let panel_y = panel.measurement(1).unwrap();
+            assert_eq!(panel_y.stored_measurements(), rows_per_panel);
+            for i in 0..n {
+                if i % f == site_index {
+                    let raw = (i % 16) as f64;
+                    let expected = if axis_on && site == axis_site {
+                        raw * 9. / 5. + 32.
+                    } else {
+                        raw
+                    };
+                    let actual = panel_y.get(i).flatten().unwrap();
+                    assert!(
+                        (actual - expected).abs() < 1e-12,
+                        "{label} {site} y row {i}: {actual} != {expected}"
+                    );
+                    assert_eq!(panel_y.source_slot(i), Some(i));
+                } else {
+                    assert_eq!(panel_y.get(i), Some(None));
+                }
+            }
+        }
+
+        let output = plot.render().map_err(|error| error.with_prefix(label))?;
+        for (site_index, site) in sites.iter().enumerate() {
+            let panel = output
+                .scene()
+                .drawn_registry()
+                .unwrap()
+                .panel_projection(&PanelPath::root().facet(site.as_str()))?;
+            let (lo, hi) = panel.projection.0.y_range();
+            assert!(lo <= hi);
+            for i in (site_index..n).step_by(f) {
+                let raw = (i % 16) as f64;
+                let expected = if axis_on && site == axis_site {
+                    raw * 9. / 5. + 32.
+                } else {
+                    raw
+                };
+                assert!(
+                    lo <= expected && expected <= hi,
+                    "{label} {site}: {expected} outside {lo}..{hi}"
+                );
+            }
+            if axis_on && site == axis_site {
+                assert!(hi > 30., "{label}: converted panel range {lo}..{hi}");
+            } else {
+                assert!(hi <= 20., "{label}: untouched panel range {lo}..{hi}");
+            }
+            let measurement = panel.metadata.measurement(&AxisRef::Y).unwrap();
+            let expected_unit = if axis_on && site == axis_site {
+                "°F"
+            } else {
+                "°C"
+            };
+            assert_eq!(
+                measurement.effective.expression(),
+                expected_unit,
+                "{label} {site}: frozen y unit"
+            );
+        }
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join(format!("{label}.svg"));
+        output.svg_preserve_text(&path)?;
+        let text = std::fs::read_to_string(path)?;
+        let labels: Vec<&str> = text.lines().filter(|line| line.contains("power")).collect();
+        if !color_sites.is_empty() {
+            assert!(
+                text.contains("power (cm)"),
+                "{label}: missing cm title; {labels:?}"
+            );
+            if color_sites.len() < f {
+                assert!(
+                    text.contains("power (m)"),
+                    "{label}: missing m title; {labels:?}"
+                );
+            }
+        }
+        Ok(())
+    };
+
+    run_case(
+        "128x4-axis-all-colors",
+        128,
+        4,
+        true,
+        "s0",
+        &["s0", "s1", "s2", "s3"],
+        false,
+    )?;
+    run_case(
+        "128x4-nonleading-one-color",
+        128,
+        4,
+        true,
+        "s1",
+        &["s2"],
+        false,
+    )?;
+    run_case(
+        "128x4-no-local-axis",
+        128,
+        4,
+        false,
+        "",
+        &["s0", "s1", "s2", "s3"],
+        false,
+    )?;
+    run_case("128x4-axis-only", 128, 4, true, "s3", &[], false)?;
+    let all_eight = ["s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7"];
+    run_case(
+        "128x8-axis-all-colors",
+        128,
+        8,
+        true,
+        "s7",
+        &all_eight,
+        false,
+    )?;
+    run_case(
+        "256x8-axis-all-colors",
+        256,
+        8,
+        true,
+        "s3",
+        &all_eight,
+        false,
+    )?;
+    run_case(
+        "128x4-reversed-few-targets",
+        128,
+        4,
+        true,
+        "s1",
+        &["s3", "s1"],
+        true,
+    )?;
+    Ok(())
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "checks complete-root sharing, local axis views and Canvas mounts together"
+)]
+fn facet_shared_domain_resolves_complete_root_with_local_axis_and_canvas() -> Result<()> {
+    use crate::{
+        coordinates::{AxisOptions, AxisRef},
+        elements::ViewTarget,
+        layout::{FacetScales, FacetSpec},
+        scales::ScaleShare,
+        Canvas, CategoryValues,
+    };
+    let plot = Plot::scatter(
+        NumericValues::new("x", [0., 1., 2., 3.]),
+        NumericValues::new("y", [1., 3., 4., 2.]),
+    )
+    .point_color(
+        ColorChannel::numeric(NumericValues::new("length", [2., 0.001, 4., 0.002])).unit("m")?,
+    )
+    .facet(
+        FacetSpec::column(CategoryValues::new("site", ["b", "a", "b", "a"])?)
+            .column_order(["a", "b"])?
+            .scales(FacetScales::FreeY),
+    )
+    .y_unit("m")?
+    .size(1400, 540);
+    let at = |site: &str| {
+        ScaleRef::at(
+            PanelPath::root().facet(site),
+            LayerSlot::Primary,
+            Channel::Color,
+        )
+    };
+    let a = at("a");
+    let b = at("b");
+    let local = plot
+        .clone()
+        .axis_in(
+            ViewTarget::facet("b"),
+            AxisRef::Y,
+            AxisOptions::new().target_unit("cm")?,
+        )?
+        .scale_target_unit(&a, "mm")?
+        .scale_target_unit(&b, "cm")?
+        .scale_group_with(ScaleShare::Domain, [a.clone(), b.clone()])?;
+    assert_eq!(local.get_scale(&a), Some((1., 4000.)));
+    assert_eq!(local.get_scale(&b), Some((0.1, 400.)));
+    let measured = local.description.measured_copy()?.unwrap();
+    for (site, unit, expected) in [
+        ("a", "mm", [None, Some(1.), None, Some(2.)]),
+        ("b", "cm", [Some(200.), None, Some(400.), None]),
+    ] {
+        let view = measured.scale_view(&PanelPath::root().facet(site));
+        let colors = view.scalar_color().unwrap();
+        assert_eq!(colors.get_unit().unwrap().expression(), unit);
+        assert_eq!(colors.stored_measurements(), 2);
+        assert!(colors.iter().eq(expected));
+        let panel = measured
+            .payload
+            .measured_facets
+            .get(&crate::layout::FacetCell::single(site))
+            .expect("local axis panel");
+        let panel_colors = panel.scalar_color().unwrap();
+        assert_eq!(panel_colors.get_unit().unwrap().expression(), unit);
+        assert!(panel_colors.iter().eq(expected));
+    }
+
+    let output = local.render()?;
+    let registry = output.scene().drawn_registry().unwrap();
+    let panel_a = registry.panel_projection(&PanelPath::root().facet("a"))?;
+    let panel_b = registry.panel_projection(&PanelPath::root().facet("b"))?;
+    for value in [2., 3.] {
+        let (lo, hi) = panel_a.projection.0.y_range();
+        assert!(lo <= value && value <= hi, "a: {value} outside {lo}..{hi}");
+    }
+    for value in [100., 400.] {
+        let (lo, hi) = panel_b.projection.0.y_range();
+        assert!(lo <= value && value <= hi, "b: {value} outside {lo}..{hi}");
+    }
+    assert!(panel_b.projection.0.y_range().1 > 50.);
+    assert_eq!(
+        panel_a
+            .metadata
+            .measurement(&AxisRef::Y)
+            .unwrap()
+            .effective
+            .expression(),
+        "m"
+    );
+    assert_eq!(
+        panel_b
+            .metadata
+            .measurement(&AxisRef::Y)
+            .unwrap()
+            .effective
+            .expression(),
+        "cm"
+    );
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("shared-local.svg");
+    output.svg_preserve_text(&file)?;
+    let text = std::fs::read_to_string(file)?;
+    assert!(
+        text.contains("length (mm)") && text.contains("length (cm)"),
+        "expected both shared group display units"
+    );
+
+    let ungrouped = plot
+        .clone()
+        .axis_in(
+            ViewTarget::facet("b"),
+            AxisRef::Y,
+            AxisOptions::new().target_unit("cm")?,
+        )?
+        .scale_target_unit(&a, "mm")?
+        .scale_target_unit(&b, "cm")?;
+    let mounted = |site: &str| {
+        ScaleRef::at(
+            PanelPath::root().panel(0, 0).facet(site),
+            LayerSlot::Primary,
+            Channel::Color,
+        )
+    };
+    let canvas = Canvas::grid(1, 1)?
+        .panel(0, 0, ungrouped)?
+        .size(1500, 600)
+        .scale_group_with(ScaleShare::Domain, [mounted("a"), mounted("b")])?;
+    assert_eq!(canvas.get_scale(&mounted("a")), Some((1., 4000.)));
+    assert_eq!(canvas.get_scale(&mounted("b")), Some((0.1, 400.)));
+    let canvas_output = canvas.render()?;
+    let canvas_registry = canvas_output.scene().drawn_registry().unwrap();
+    for (site, unit, values) in [("a", "m", [2., 3.]), ("b", "cm", [100., 400.])] {
+        let panel = canvas_registry.panel_projection(&PanelPath::root().panel(0, 0).facet(site))?;
+        let (lo, hi) = panel.projection.0.y_range();
+        for value in values {
+            assert!(
+                lo <= value && value <= hi,
+                "{site}: {value} outside {lo}..{hi}"
+            );
+        }
+        assert_eq!(
+            panel
+                .metadata
+                .measurement(&AxisRef::Y)
+                .unwrap()
+                .effective
+                .expression(),
+            unit
+        );
+    }
+    let local_canvas = Canvas::grid(1, 1)?.panel(0, 0, local)?.size(1500, 600);
+    let mounted_a = ScaleRef::at(
+        PanelPath::root().panel(0, 0).facet("a"),
+        LayerSlot::Primary,
+        Channel::Color,
+    );
+    assert_eq!(local_canvas.get_scale(&mounted_a), Some((1., 4000.)));
+    local_canvas.render()?;
+    Ok(())
+}
+
+#[test]
+fn facet_local_log_scales_skip_outside_zeros_and_keep_missing_values() -> Result<()> {
+    use crate::{layout::FacetSpec, CategoryValues};
+    let power = NumericValues::nullable(
+        "power",
+        [
+            Some(0.),
+            Some(100.),
+            Some(0.),
+            Some(1.),
+            Some(0.),
+            None,
+            Some(0.),
+            Some(1000.),
+        ],
+    )
+    .unit("mW")?;
+    let plot = Plot::scatter(
+        NumericValues::new("x", [0., 1., 2., 3., 4., 5., 6., 7.]),
+        NumericValues::new("y", [1., 2., 3., 4., 5., 6., 7., 8.]),
+    )
+    .point_color(ColorChannel::numeric(power))
+    .facet(FacetSpec::column(CategoryValues::new(
+        "site",
+        ["a", "b", "a", "b", "a", "b", "a", "b"],
+    )?))
+    .size(1400, 560);
+    let key = ScaleRef::at(
+        PanelPath::root().facet("b"),
+        LayerSlot::Primary,
+        Channel::Color,
+    );
+    let local = plot.scale_target_unit(&key, "dBm")?;
+    let measured = local.description.measured_copy()?.unwrap();
+    let view_b = measured.scale_view(&PanelPath::root().facet("b"));
+    let colors = view_b.scalar_color().unwrap();
+    assert_eq!(colors.get_unit().unwrap().expression(), "dBm");
+    assert_eq!(colors.stored_measurements(), 3);
+    assert_eq!(colors.get(0), Some(None));
+    assert_eq!(colors.get(1), Some(Some(20.)));
+    assert_eq!(colors.get(2), Some(None));
+    assert!((colors.get(3).flatten().unwrap()).abs() < 1e-12);
+    assert_eq!(colors.get(4), Some(None));
+    assert_eq!(colors.get(5), Some(None));
+    assert_eq!(colors.get(6), Some(None));
+    assert!((colors.get(7).flatten().unwrap() - 30.).abs() < 1e-12);
+    assert_eq!(colors.source_slot(7), Some(7));
+    assert_eq!(colors.is_valid(5), Some(false));
+    assert_eq!(colors.is_valid(7), Some(true));
+    // Untargeted panel keeps its original zeros and source units.
+    let view_a = measured.scale_view(&PanelPath::root().facet("a"));
+    let source = view_a.scalar_color().unwrap();
+    assert_eq!(source.get_unit().unwrap().expression(), "mW");
+    assert_eq!(source.get(0), Some(Some(0.)));
+    assert_eq!(source.get(1), Some(Some(100.)));
+    local.render()?;
+    Ok(())
+}
+
 #[test]
 fn facet_targets_respect_original_keys_and_shared_scale_ownership() -> Result<()> {
     use crate::{layout::FacetSpec, scales::ScaleShare, Canvas, CategoryValues};
@@ -816,6 +1425,7 @@ fn facet_targets_respect_original_keys_and_shared_scale_ownership() -> Result<()
     };
     let a = at("a");
     let b = at("b");
+    check_local_axis_views(&plot, &a, &b)?;
     let independent = plot
         .clone()
         .scale_target_unit(&a, UnitTarget::automatic())?;
