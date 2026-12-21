@@ -259,6 +259,7 @@ fn column_track_specs<'a>(
             }
         }
     }
+    let contrast = theme.text_contrast()?;
     for (index, (source, fill)) in prepared
         .value_labels
         .iter()
@@ -271,7 +272,7 @@ fn column_track_specs<'a>(
         let fill = prepared
             .resolved_cell_fill(index, theme.marks.get_cells().get_fill_alpha())
             .expect("prepared finite cell");
-        let appearance = theme.contrasting_text(fill)?;
+        let appearance = contrast.select(fill);
         let widths = crate::layout::fit::intrinsic_widths(
             theme,
             source,
@@ -1167,6 +1168,7 @@ pub(crate) fn heatmap_minima(
             .filter(|(_, label)| label.is_some())
             .map(|(index, _)| Ok(index)),
     )?;
+    let contrast = theme.text_contrast()?;
     for (index, (source, _fill)) in prepared
         .value_labels
         .iter()
@@ -1177,7 +1179,7 @@ pub(crate) fn heatmap_minima(
         let fill = prepared
             .resolved_cell_fill(index, theme.marks.get_cells().get_fill_alpha())
             .expect("prepared finite cell");
-        let appearance = theme.contrasting_text(fill)?;
+        let appearance = contrast.select(fill);
         let appearance =
             crate::text::TextAppearance::from(appearance).layout(theme.text_layouts.value.as_ref());
         if !appearance.includes(index, &eligible) {
@@ -1217,7 +1219,7 @@ pub(crate) fn heatmap_minima(
         Ok(next)
     })?;
     minimum.0 = minimum.0.max(total_columns);
-    let default = theme.contrasting_text(prepared.missing_cell_fill(theme.theme))?;
+    let default = contrast.select(prepared.missing_cell_fill(theme.theme));
     let eligible = crate::data::source::collect_source(
         prepared
             .null_row_annotations
@@ -2854,6 +2856,7 @@ fn measure_annotations(
         .map_err(|_| Error::Render("heatmap row plans allocation failed".into()))?;
     plans.values.resize(prepared.cells.len(), None);
     plans.rows.resize(prepared.null_row_annotations.len(), None);
+    let contrast = theme.text_contrast()?;
     if chart.heatmap_annotations_spec() {
         let eligible = crate::data::source::collect_source(
             prepared
@@ -2882,7 +2885,7 @@ fn measure_annotations(
             };
             let geometry = theme.annotations.get_cells();
             assigned_theme.trial.padding = Some(geometry.get_value_padding());
-            let appearance = assigned_theme.contrasting_text(fill)?;
+            let appearance = contrast.select(fill);
             let owner = prepared.value_owners[index]
                 .as_deref()
                 .ok_or_else(|| Error::Render("heatmap value owner missing".into()))?;
@@ -2916,16 +2919,14 @@ fn measure_annotations(
             .filter(|(_, label)| label.is_some())
             .map(|(index, _)| Ok(index)),
     )?;
+    let default =
+        crate::text::TextAppearance::from(contrast.select(prepared.missing_cell_fill(theme.theme)))
+            .layout(theme.text_layouts.null_row.as_ref());
     for (y_index, annotation) in prepared.null_row_annotations.iter().enumerate() {
         let Some(annotation) = annotation else {
             continue;
         };
-        let appearance = annotation.appearance(
-            crate::text::TextAppearance::from(
-                theme.contrasting_text(prepared.missing_cell_fill(theme.theme))?,
-            )
-            .layout(theme.text_layouts.null_row.as_ref()),
-        );
+        let appearance = annotation.appearance(default);
         let assigned_appearance = theme.theme.clone();
         let mut assigned_theme = crate::text::TextRequestContext {
             theme: &assigned_appearance,

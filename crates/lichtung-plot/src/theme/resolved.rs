@@ -483,17 +483,14 @@ impl ResolvedTheme {
         Ok(true)
     }
 
-    /// Select a complete text role over one final variable-fill paint before
-    /// font preparation, using owner-local panel/root surfaces and backdrop.
-    pub(crate) fn contrasting_text(&self, fill: Color) -> Result<&TextTheme, Error> {
-        super::contrast::select(
-            fill,
-            self.surfaces.get_plot_panel(),
+    /// Prepare complete text candidates over the owner-local panel and actual canvas.
+    pub(crate) fn text_contrast(&self) -> Result<super::contrast::TextContrast<'_>, Error> {
+        super::contrast::TextContrast::new(
+            self.typography.get_annotations().get_contrast(),
+            self.annotations.get_planning_backdrop(),
             self.canvas_surface_override
                 .unwrap_or(self.surfaces.get_canvas_root()),
-            self.annotations.get_planning_backdrop().into(),
-            self.typography.get_annotations().get_contrast().get_light(),
-            self.typography.get_annotations().get_contrast().get_dark(),
+            self.surfaces.get_plot_panel(),
         )
     }
 }

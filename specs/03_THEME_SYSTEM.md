@@ -770,14 +770,18 @@ Shared compatibility are defined in the guide system.
 General custom-theme construction does not enforce a universal contrast threshold.
 For renderer-selected text over fills, select the complete light/dark candidate
 using actual final fill RGBA, panel surface, Canvas surface and opaque planning
-backdrop. The backdrop affects selection only and is never painted.
+backdrop. Use the actual Canvas surface override where present, and include each
+painted surface at most once. Text directly on the panel has no extra fill.
+The backdrop affects selection only and is never painted.
 
 Use the checked-in 256-entry sRGB-to-linear binary64 table in
 `crates/lichtung-plot/src/theme/contrast.rs`, whose values correspond to nearest-even evaluation of
 `(c/255)/12.92` for channels0..10, otherwise `((c/255+0.055)/1.055)^2.4` with its
 defined binary64 operand order. No runtime platform pow determines the table.
-Starting with opaque backdrop, composite Canvas, panel and fill back-to-front,
-per channel in r/g/b order:
+Starting with the opaque backdrop, composite Canvas, panel and fill back-to-front
+in linear light and separately in encoded sRGB, per channel in r/g/b order. An
+opaque top surface needs only the table lookup; both models agree there. Both
+models use source-over:
 
 ```text
 one_minus_a = 1-a
@@ -787,11 +791,14 @@ destination = source_term+destination_term
 ```
 
 Each named operation rounds binary64 nearest-even without fused substitution.
-Luminance is `0.2126*r+0.7152*g+0.0722*b` in that order; contrast is
-`(max(l1,l2)+0.05)/(min(l1,l2)+0.05)`. Greater contrast wins; exact-bit tie selects
-dark. Resolve before font census so only the selected complete role supplies
-metrics. Transparent output cannot guarantee contrast on an unknown viewer
-background.
+Decode the final encoded sRGB channels before computing linear luminance, without
+quantizing the composite to RGB8. Luminance is `0.2126*r+0.7152*g+0.0722*b` in
+that order; contrast is `(max(l1,l2)+0.05)/(min(l1,l2)+0.05)`. For each candidate,
+take the lower contrast of the two models. The higher of these scores wins; an
+exact tie selects dark.
+Resolve before font census so only the selected complete role supplies metrics.
+The choice does not ensure a threshold across both models or guarantee contrast
+on an unknown viewer background.
 
 ## Observing Resolved Colors
 

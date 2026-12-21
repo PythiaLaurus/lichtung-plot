@@ -7,14 +7,14 @@ use crate::layout::interior::preference::panel;
 use crate::orchestrator::registration::{PlotRegistration, PreparedFamily};
 use crate::render::backend::PlacedText;
 use crate::spec::PlotMeasureContext;
-use crate::{plots::PlotKind, theme::TextTheme, Error, Result, Text};
+use crate::{plots::PlotKind, theme::TextTheme, Color, Error, Result, Text};
 
 fn role<'a>(
     plot: &PlotDescription,
     theme: &'a crate::text::TextRequestContext<'_, '_>,
 ) -> Result<&'a TextTheme> {
     match plot.kind() {
-        PlotKind::Heatmap => theme.contrasting_text(theme.surfaces.get_plot_panel()),
+        PlotKind::Heatmap => Ok(theme.text_contrast()?.select(Color::TRANSPARENT)),
         PlotKind::Waterfall => Ok(&theme.typography.annotations.waterfall_total),
         _ => Ok(&theme.typography.annotations.estimate_detail),
     }

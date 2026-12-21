@@ -11,7 +11,7 @@ use crate::font::canonical::{
 use crate::layout::kernel::ComponentAddress;
 #[cfg(test)]
 use crate::theme::TextTheme;
-use crate::{plots::PlotKind, text::TextWeight, Error};
+use crate::{plots::PlotKind, text::TextWeight, Color, Error};
 use std::sync::Arc;
 
 const SCALAR_MAP_WORDS: usize = 0x11_0000 / u64::BITS as usize;
@@ -1357,13 +1357,14 @@ fn push_deferred_plot_requirements(
             else {
                 continue;
             };
+            let contrast = theme.text_contrast()?;
             if let Some(text) = marks.numeric_explanation() {
                 push_annotation(
                     requirements,
                     &body_address,
                     &mut body_index,
                     text,
-                    theme.contrasting_text(theme.surfaces.get_plot_panel())?,
+                    contrast.select(Color::TRANSPARENT),
                     prepared_stage.as_deref_mut(),
                 )?;
             }
@@ -1375,10 +1376,9 @@ fn push_deferred_plot_requirements(
             for (index, label, fill) in
                 marks.annotation_labels(theme.marks.get_cells().get_fill_alpha())
             {
-                if !crate::text::TextAppearance::from(theme.contrasting_text(fill)?)
-                    .layout(theme.text_layouts.value.as_ref())
-                    .includes(index, &eligible)
-                {
+                let appearance = crate::text::TextAppearance::from(contrast.select(fill))
+                    .layout(theme.text_layouts.value.as_ref());
+                if !appearance.includes(index, &eligible) {
                     continue;
                 }
                 push_deferred_body(
@@ -1387,8 +1387,7 @@ fn push_deferred_plot_requirements(
                     &mut body_index,
                     label,
                     &[],
-                    crate::text::TextAppearance::from(theme.contrasting_text(fill)?)
-                        .layout(theme.text_layouts.value.as_ref()),
+                    appearance,
                     prepared_stage.as_deref_mut(),
                 )?;
             }
@@ -1397,7 +1396,7 @@ fn push_deferred_plot_requirements(
                 &body_address,
                 &mut body_index,
                 marks,
-                &registered.appearance,
+                theme,
                 prepared_stage.as_deref_mut(),
             )?;
         }
@@ -1480,11 +1479,16 @@ fn push_null_rows(
 ) -> Result<(), Error> {
     let eligible =
         crate::data::source::collect_source(marks.null_row_sources().map(|(index, _)| Ok(index)))?;
+    if eligible.is_empty() {
+        return Ok(());
+    }
+    let role = crate::text::TextAppearance::from(
+        theme
+            .text_contrast()?
+            .select(marks.missing_cell_fill(theme)),
+    )
+    .layout(theme.text_layouts.null_row.as_ref());
     for (index, annotation) in marks.null_row_sources() {
-        let role = crate::text::TextAppearance::from(
-            theme.contrasting_text(marks.missing_cell_fill(theme))?,
-        )
-        .layout(theme.text_layouts.null_row.as_ref());
         if annotation.appearance(role).includes(index, &eligible) {
             push_annotation(
                 requirements,
