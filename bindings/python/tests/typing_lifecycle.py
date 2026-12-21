@@ -1569,11 +1569,12 @@ def publication_page_contract(output: Output) -> None:
         assert_type(finding.severity, Literal["warning", "advisory", "limitation"])
         assert_type(finding.check, Literal[
             "height", "text_size", "panel_tag", "math_text", "stroke_width", "marker_size",
-            "text_contrast", "mark_contrast", "mark_visibility", "color_scale", "raster_resolution", "font_embedding", "transform", "clipping",
-            "path_classification", "unknown_role", "external_svg",
+            "text_contrast", "mark_contrast", "mark_visibility", "color_scale",
+            "color_separation", "guide_match", "raster_resolution", "font_embedding",
+            "transform", "clipping", "path_classification", "unknown_role", "external_svg",
         ])
         assert_type(finding.measured, float | None)
-        assert_type(finding.unit, Literal["mm", "pt", "ppi", "ratio"] | None)
+        assert_type(finding.unit, Literal["mm", "pt", "ppi", "ratio", "oklab"] | None)
         assert_type(finding.message, str)
         assert_type(finding.affected, int | None)
         assert_type(finding.checked, int | None)

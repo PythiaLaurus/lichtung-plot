@@ -92,7 +92,14 @@ image="declared.svg"
     assert printed["spec"]["dpi"] == spec.dpi == 450
     assert printed["sample_width_px"] == native.sample_width_px
     assert printed["sample_height_px"] == native.sample_height_px
-    assert printed["coverage"]["local_checks"]["text_contrast"] == "not_performed"
+    local = printed["coverage"]["local_checks"]
+    assert local["text_contrast"]["measured"] == native.local_coverage("text_contrast").measured
+    assert local["mark_contrast"]["measured"] == native.local_coverage("mark_contrast").measured
+    assert local["mark_visibility"]["measured"] == native.local_coverage("mark_visibility").measured
+    assert local["color_scale"]["measured"] == native.local_coverage("color_scale").measured
+    assert local["color_separation"]["measured"] == native.local_coverage("color_separation").measured
+    assert local["guide_match"]["measured"] == native.local_coverage("guide_match").measured
+    assert local["source_values"] == "not_performed"
     assert printed["max_pixel_contrast"] == native.max_pixel_contrast
     assert not invoke(*cmd, "--raster-width-px", 32769, succeeds=False).stdout
     report = recipe.run(action="layout")

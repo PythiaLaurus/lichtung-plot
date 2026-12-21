@@ -286,7 +286,7 @@ def test_reuse_a_published_scatter_at_half_size_and_recheck_the_raster(tmp_path)
 
 
 def _check_static_color_separation_and_guide_match() -> None:
-    from lichtung_plot.scales import AlphaEncoding, CategoricalColorScale, QualitativePalette
+    from lichtung_plot.scales import Alpha, CategoricalColorScale, QualitativePalette
 
     spec = PublicationSpec.custom(89).copy_with(dpi=None, raster_width_px=None)
     same = OpaqueColor(0, 114, 178)
@@ -312,7 +312,7 @@ def _check_static_color_separation_and_guide_match() -> None:
     num_report = (
         lp.scatter(x=[1.0, 2.0, 3.0], y=[1.0, 2.0, 1.5])
         .point_color(numeric=[0.0, 0.5, 1.0])
-        .point_alpha(AlphaEncoding.fixed(209.0 / 255.0))
+        .point_alpha(Alpha.fixed(209.0 / 255.0))
         .render()
         .publication_report(spec)
     )
