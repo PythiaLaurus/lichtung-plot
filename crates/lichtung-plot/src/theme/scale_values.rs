@@ -1144,111 +1144,28 @@ impl DivergingGradient {
     }
 }
 
-/// Complete default qualitative, sequential and diverging mappings of one theme.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ColorScales {
-    qualitative: QualitativePalette,
-    sequential: SequentialGradient,
-    diverging: DivergingGradient,
-    sequential_explicit: bool,
-    diverging_explicit: bool,
-}
+super::component::sourced_component!(
+    /// Complete default qualitative, sequential and diverging mappings of one theme.
+    ColorScales, ScaleOrigins {
+        borrow qualitative: QualitativePalette => get_qualitative,
+        borrow sequential: SequentialGradient => get_sequential,
+        borrow diverging: DivergingGradient => get_diverging,
+    } validate |_value| {}
+);
 
 impl ColorScales {
-    /// Construct three complete validated mappings with explicit sequential and
-    /// diverging role settings.
-    pub fn new(
-        qualitative: QualitativePalette,
-        sequential: SequentialGradient,
-        diverging: DivergingGradient,
-    ) -> Result<Self> {
-        Ok(Self::from_parts(
-            qualitative,
-            sequential,
-            diverging,
-            true,
-            true,
-        ))
-    }
-
-    pub(crate) fn builtin(
-        qualitative: QualitativePalette,
-        sequential: SequentialGradient,
-        diverging: DivergingGradient,
-    ) -> Self {
-        Self::from_parts(qualitative, sequential, diverging, false, false)
-    }
-
-    pub(crate) fn from_parts(
-        qualitative: QualitativePalette,
-        sequential: SequentialGradient,
-        diverging: DivergingGradient,
-        sequential_explicit: bool,
-        diverging_explicit: bool,
-    ) -> Self {
-        Self {
-            qualitative,
-            sequential,
-            diverging,
-            sequential_explicit,
-            diverging_explicit,
-        }
-    }
-
-    /// Borrow the default categorical palette, independent of mark accents.
-    pub fn get_qualitative(&self) -> &QualitativePalette {
-        &self.qualitative
-    }
-    /// Borrow the default sequential gradient.
-    pub fn get_sequential(&self) -> &SequentialGradient {
-        &self.sequential
-    }
-    /// Borrow the default diverging gradient.
-    pub fn get_diverging(&self) -> &DivergingGradient {
-        &self.diverging
-    }
     pub(crate) const fn sequential_is_explicit(&self) -> bool {
-        self.sequential_explicit
+        self.origins.sequential.is_none()
     }
     pub(crate) const fn diverging_is_explicit(&self) -> bool {
-        self.diverging_explicit
-    }
-    /// Replace only the complete default categorical palette.
-    pub fn qualitative(self, value: QualitativePalette) -> Result<Self> {
-        Ok(Self::from_parts(
-            value,
-            self.sequential,
-            self.diverging,
-            self.sequential_explicit,
-            self.diverging_explicit,
-        ))
-    }
-    /// Replace only the complete default sequential gradient.
-    pub fn sequential(self, value: SequentialGradient) -> Result<Self> {
-        Ok(Self::from_parts(
-            self.qualitative,
-            value,
-            self.diverging,
-            true,
-            self.diverging_explicit,
-        ))
-    }
-    /// Replace only the complete default diverging gradient.
-    pub fn diverging(self, value: DivergingGradient) -> Result<Self> {
-        Ok(Self::from_parts(
-            self.qualitative,
-            self.sequential,
-            value,
-            self.sequential_explicit,
-            true,
-        ))
+        self.origins.diverging.is_none()
     }
 
     pub(crate) fn resolved_sequential(
         &self,
         role: ContinuousColorRole,
     ) -> Result<SequentialGradient> {
-        if self.sequential_explicit || role == ContinuousColorRole::Area {
+        if self.sequential_is_explicit() || role == ContinuousColorRole::Area {
             return Ok(self.sequential.clone());
         }
         self.sequential.truncated(MARK_SEQUENTIAL_TRUNCATION, 1.0)
@@ -1258,7 +1175,7 @@ impl ColorScales {
         &self,
         role: ContinuousColorRole,
     ) -> Result<DivergingGradient> {
-        if self.diverging_explicit || role == ContinuousColorRole::Area {
+        if self.diverging_is_explicit() || role == ContinuousColorRole::Area {
             return Ok(self.diverging.clone());
         }
         DivergingGradient::new(MARK_DIVERGING_STOPS)

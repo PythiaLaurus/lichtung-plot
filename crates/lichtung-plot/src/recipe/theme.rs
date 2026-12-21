@@ -557,34 +557,14 @@ record!(SurfaceTheme {canvas_root=>get_canvas_root[copy],plot_panel=>get_plot_pa
 
 const OUTLINE_FIXED: &[grammar::Field] = &[
     grammar::custom("kind", false, |_| grammar::literal("fixed")),
-    grammar::optional::<SolidStrokeTheme>("stroke"),
+    grammar::optional::<OutlineTheme>("stroke"),
 ];
 const OUTLINE_MAPPED: &[grammar::Field] = &[
+    grammar::custom("base", false, Base::schema::<DataOutlineTheme>),
     grammar::custom("kind", false, |_| grammar::literal("mapped")),
     grammar::optional::<f64>("width"),
     grammar::optional::<f64>("alpha"),
 ];
-impl Encode for DataOutlineTheme {
-    fn encode(&self) -> Value {
-        let mut value = InlineTable::new();
-        if let Some(outline) = self.fixed_stroke() {
-            value.insert("kind", Value::from("fixed"));
-            value.insert("stroke", outline.encode());
-        } else {
-            value.insert("kind", Value::from("mapped"));
-            value.insert(
-                "width",
-                self.mapped_width().expect("mapped outline").encode(),
-            );
-            value.insert(
-                "alpha",
-                self.mapped_alpha().expect("mapped outline").encode(),
-            );
-        }
-        value.into()
-    }
-}
-
 impl Codec for DataOutlineTheme {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::one_of([
@@ -594,7 +574,10 @@ impl Codec for DataOutlineTheme {
             ),
             grammar::with(
                 grammar::record(ctx, OUTLINE_MAPPED),
-                grammar::required(&["kind", "width", "alpha"]),
+                grammar::any_of([
+                    grammar::required(&["kind", "width", "alpha"]),
+                    grammar::required(&["kind", "base"]),
+                ]),
             ),
         ])
     }
@@ -603,7 +586,7 @@ impl Codec for DataOutlineTheme {
             grammar::object(
                 [
                     ("kind", grammar::literal("fixed")),
-                    ("stroke", SolidStrokeTheme::schema_with_default(ctx)),
+                    ("stroke", OutlineTheme::schema_with_default(ctx)),
                 ],
                 &[],
             ),
@@ -612,7 +595,13 @@ impl Codec for DataOutlineTheme {
     }
 
     fn decode(item: &Item, base: Option<Self>) -> Result<Self> {
-        let all = table(item, &["kind", "stroke", "width", "alpha"])?;
+        let all = table(item, &["kind", "stroke", "width", "alpha", "base"])?;
+        let spec = all.get("base").map(Base::decode::<Self>).transpose()?;
+        let base = if let Some(spec) = spec {
+            spec.select::<Self>()?
+        } else {
+            base
+        };
         let kind = if let Some(kind) = all.get("kind") {
             String::decode(kind, None)?
         } else if let Some(base) = &base {
@@ -636,10 +625,28 @@ impl Codec for DataOutlineTheme {
             }
             "mapped" => {
                 let fields = grammar::record_fields(item, OUTLINE_MAPPED)?;
-                Self::mapped(
-                    field(fields, "width", base.as_ref().and_then(Self::mapped_width))?,
-                    field(fields, "alpha", base.as_ref().and_then(Self::mapped_alpha))?,
-                )
+                let width = fields
+                    .get("width")
+                    .map(|v| f32::decode(v, None))
+                    .transpose()?;
+                let alpha = fields
+                    .get("alpha")
+                    .map(|v| f64::decode(v, None))
+                    .transpose()?;
+                if let Some(mapped) = base.filter(|v| v.mapped_width().is_some()) {
+                    return mapped.copy_with_mapped(width, alpha);
+                }
+                let pen = spec.and_then(Base::pen);
+                let mut mapped = Self::mapped(
+                    width
+                        .or(pen.map(|p| p.0))
+                        .ok_or_else(|| invalid("missing mapped width"))?,
+                    alpha.ok_or_else(|| invalid("missing mapped alpha"))?,
+                )?;
+                if width.is_none() {
+                    mapped.width_source = pen.map(|p| p.1);
+                }
+                Ok(mapped)
             }
             _ => Err(invalid("data outline kind must be fixed or mapped")),
         }
@@ -1076,122 +1083,6 @@ record!(CompositionTheme {
     facet_strip => get_facet_strip [borrow],
 });
 
-record!(SizedPointTheme {
-    appearance => get_appearance [borrow],
-    radius => get_radius [copy],
-});
-
-record!(SupplementalPointTheme {
-    radius => get_radius [copy],
-    fill_alpha => get_fill_alpha [copy],
-});
-
-record!(PointRadii {
-    scatter => get_scatter [copy],
-    path => get_path [copy],
-    trajectory => get_trajectory [copy],
-    regression => get_regression [copy],
-    qq => get_qq [copy],
-    marginal => get_marginal [copy],
-    matrix => get_matrix [copy],
-    interval_estimate => get_interval_estimate [copy],
-    dumbbell => get_dumbbell [copy],
-    interaction => get_interaction [copy],
-    beeswarm => get_beeswarm [copy],
-    box_flier => get_box_flier [copy],
-});
-
-record!(PointRoles {
-    primary => get_primary [borrow],
-    raw_overlay => get_raw_overlay [borrow],
-    mandatory_strip => get_mandatory_strip [borrow],
-    radii => get_radii [borrow],
-    supplemental => get_supplemental [borrow],
-});
-
-record!(BodyFillRoles {
-    bar_body => get_bar_body [borrow],
-    box_body => get_box_body [borrow],
-    violin_body => get_violin_body [borrow],
-    inner_summary => get_inner_summary [borrow],
-    histogram_bin => get_histogram_bin [borrow],
-    waterfall_bar => get_waterfall_bar [borrow],
-});
-
-record!(BandFillRoles {
-    line_band => get_line_band [borrow],
-    regression_band => get_regression_band [borrow],
-});
-
-record!(DensityFillRoles {
-    density_area => get_density_area [borrow],
-    marginal_density => get_marginal_density [borrow],
-    matrix_density => get_matrix_density [borrow],
-});
-
-record!(FillRoles {
-    bodies => get_bodies [borrow],
-    bands => get_bands [borrow],
-    densities => get_densities [borrow],
-});
-
-record!(try DataLineRoles {
-    series_line => get_series_line [borrow],
-    path_line => get_path_line [borrow],
-    density_line => get_density_line [borrow],
-    interaction_interval => get_interaction_interval [borrow],
-    interaction_connector => get_interaction_connector [borrow],
-});
-
-record!(NeutralPaintRoles {
-    path => get_path [copy],
-    box_flier => get_box_flier [copy],
-});
-
-record!(try ReferenceStrokeRoles {
-    bar_zero => get_bar_zero [borrow],
-    waterfall_reference => get_waterfall_reference [borrow],
-    beeswarm_reference => get_beeswarm_reference [borrow],
-    point_interval_reference => get_point_interval_reference [borrow],
-    estimate_reference => get_estimate_reference [borrow],
-    qq_reference => get_qq_reference [borrow],
-});
-
-record!(try ConnectorStrokeRoles {
-    waterfall_connector => get_waterfall_connector [borrow],
-    dumbbell_connector => get_dumbbell_connector [borrow],
-});
-
-record!(try SummaryStrokeRoles {
-    uncertainty => get_uncertainty [borrow],
-    summary => get_summary [borrow],
-    estimate_interval => get_estimate_interval [borrow],
-    median => get_median [borrow],
-});
-
-record!(try CurveStrokeRoles {
-    histogram_curve => get_histogram_curve [borrow],
-    histogram_rug => get_histogram_rug [borrow],
-    regression_fit => get_regression_fit [borrow],
-});
-
-record!(try StrokeRoles {
-    references => get_references [borrow],
-    connectors => get_connectors [borrow],
-    summaries => get_summaries [borrow],
-    curves => get_curves [borrow],
-});
-
-record!(try CellMarkRoles {
-    fill_alpha => get_fill_alpha [copy],
-    cell_outline => get_cell_outline [optional],
-    missing_fill => get_missing_fill [copy],
-    missing_row_outline => get_missing_row_outline [optional],
-    missing_key_outline => get_missing_key_outline [optional],
-    missing_cross => get_missing_cross [borrow],
-    missing_cross_inset => get_missing_cross_inset [borrow],
-});
-
 record!(CategoryMarkGeometry {
     vertical_body_breadth => get_vertical_body_breadth [borrow],
     horizontal_body_breadth => get_horizontal_body_breadth [borrow],
@@ -1207,17 +1098,6 @@ record!(MarkExtentTheme {
     sampled_rug_height => get_sampled_rug_height [borrow],
     marginal_density_fraction => get_marginal_density_fraction [borrow],
     matrix_density_fraction => get_matrix_density_fraction [borrow],
-});
-
-record!(try MarkTheme {
-    accents => get_accents [borrow],
-    points => get_points [borrow],
-    fills => get_fills [borrow],
-    data_lines => get_data_lines [borrow],
-    neutral_paints => get_neutral_paints [borrow],
-    strokes => get_strokes [borrow],
-    cells => get_cells [borrow],
-    extents => get_extents [borrow],
 });
 
 record!(SignificanceGeometry {
@@ -1266,166 +1146,24 @@ record!(try AnnotationTheme {
     label_leader => get_label_leader [borrow],
 });
 
-record!(try StrokeTheme {
-    color => get_color [copy],
-    width => get_width [copy],
-    pattern => get_pattern [copy],
-});
-
 record!(SolidStrokeTheme {
     color => get_color [copy],
     width => get_width [copy],
 });
 
-record!(OutlineTheme {
-    color => get_color [copy],
-    width => get_width [copy],
-});
-
-record!(PointOutlineTheme {
-    color => get_color [copy],
-    width_ratio => get_width_ratio [borrow],
-});
-
-record!(DataFillTheme {
-    fill_alpha => get_fill_alpha [copy],
-    outline => get_outline [optional],
-});
-
-record!(FixedFillTheme {
-    color => get_color [copy],
-    outline => get_outline [optional],
-});
-
-record!(PointTheme {
-    fill_alpha => get_fill_alpha [copy],
-    shape => get_shape [copy],
-    outline => get_outline [optional],
-});
-
-record!(try DataLineTheme {
-    width => get_width [copy],
-    alpha => get_alpha [copy],
-    pattern => get_pattern [copy],
-});
-
-const COLOR_SCALES_FIELDS: &[grammar::Field] = &[
-    grammar::mandatory::<QualitativePalette>("qualitative"),
-    grammar::mandatory::<SequentialGradient>("sequential"),
-    grammar::mandatory::<DivergingGradient>("diverging"),
-];
-
-impl Encode for ColorScales {
-    fn encode(&self) -> Value {
-        let mut record = InlineTable::new();
-        record.insert("qualitative", self.get_qualitative().encode());
-        // An omitted field inherits the preset's role-specific defaults.
-        if self.sequential_is_explicit() {
-            record.insert("sequential", self.get_sequential().encode());
-        }
-        if self.diverging_is_explicit() {
-            record.insert("diverging", self.get_diverging().encode());
-        }
-        record.into()
-    }
-}
-
-impl Codec for ColorScales {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::record(ctx, COLOR_SCALES_FIELDS)
-    }
-
-    fn schema_with_default(ctx: &mut Schema) -> serde_json::Value {
-        ctx.named(
-            &format!("Inherited<{}>", std::any::type_name::<Self>()),
-            |ctx| {
-                grammar::object(
-                    [
-                        (
-                            "qualitative",
-                            grammar::inherited_borrowed(ctx, Self::get_qualitative),
-                        ),
-                        (
-                            "sequential",
-                            grammar::inherited_borrowed(ctx, Self::get_sequential),
-                        ),
-                        (
-                            "diverging",
-                            grammar::inherited_borrowed(ctx, Self::get_diverging),
-                        ),
-                    ],
-                    &[],
-                )
-            },
-        )
-    }
-
-    fn decode(item: &Item, base: Option<Self>) -> Result<Self> {
-        let fields = grammar::record_fields(item, COLOR_SCALES_FIELDS)?;
-        let base_ref = base.as_ref();
-        let qualitative = field(
-            fields,
-            "qualitative",
-            base_ref.map(|value| value.get_qualitative().clone()),
-        )?;
-        let sequential_explicit = fields.get("sequential").is_some()
-            || base_ref.is_some_and(ColorScales::sequential_is_explicit);
-        let diverging_explicit = fields.get("diverging").is_some()
-            || base_ref.is_some_and(ColorScales::diverging_is_explicit);
-        let sequential = field(
-            fields,
-            "sequential",
-            base_ref.map(|value| value.get_sequential().clone()),
-        )?;
-        let diverging = field(
-            fields,
-            "diverging",
-            base_ref.map(|value| value.get_diverging().clone()),
-        )?;
-        Ok(Self::from_parts(
-            qualitative,
-            sequential,
-            diverging,
-            sequential_explicit,
-            diverging_explicit,
-        ))
-    }
-}
-
-// The author can start from any actual built-in Theme, including a
-// complete custom value expressed as a matching preset plus all fields.
-type Preset = (&'static str, fn() -> Theme);
-const PRESETS: [Preset; 4] = [
-    ("publication", Theme::publication),
-    ("nature", Theme::nature),
-    ("science", Theme::science),
-    ("chi", Theme::chi),
-];
-
-fn same_theme(left: &Theme, right: &Theme) -> bool {
-    left == right
-        && left
-            .typography()
-            .roles()
-            .into_iter()
-            .zip(right.typography().roles())
-            .all(|(left, right)| {
-                left.get_stack()
-                    .families()
-                    .iter()
-                    .map(FontFamily::selection)
-                    .eq(right
-                        .get_stack()
-                        .families()
-                        .iter()
-                        .map(FontFamily::selection))
-            })
-}
+mod base;
+mod roles;
+use crate::theme::{
+    origin::{Preset, Source},
+    ReadingContext,
+};
+use base::{Base, Component};
+choice!(Preset { Publication => "publication", Nature => "nature", Science => "science", Chi => "chi" });
+choice!(ReadingContext { Paper => "paper", Screen => "screen", Presentation => "presentation", Poster => "poster" });
 
 const THEME_FIELDS: &[grammar::Field] = &[
-    grammar::custom("preset", false, |_| {
-        grammar::choices(&PRESETS.iter().map(|(name, _)| *name).collect::<Vec<_>>())
-    }),
+    grammar::optional::<Preset>("preset"),
+    grammar::optional::<ReadingContext>("reading"),
     grammar::custom("surfaces", false, SurfaceTheme::schema_with_default),
     grammar::custom("typography", false, TypographyTheme::schema_with_default),
     grammar::custom("axes", false, AxisTheme::schema_with_default),
@@ -1439,32 +1177,69 @@ const THEME_FIELDS: &[grammar::Field] = &[
 impl TryEncode for Theme {
     fn try_encode(&self, mut writer: Writer<'_>) -> Result<Value> {
         let mut value = InlineTable::new();
-        if let Some((name, _)) = PRESETS
-            .iter()
-            .find(|(_, preset)| same_theme(self, &preset()))
-        {
-            value.insert("preset", Value::from(*name));
-        } else {
-            // Every component, including both annotation roles, is encoded
-            // below, so any preset can provide the construction baseline.
-            value.insert("preset", Value::from("publication"));
+        value.insert("preset", self.preset.encode());
+        let mut initial = self.preset.theme();
+        if let Some(reading) = self.reading {
+            value.insert("reading", reading.encode());
+            initial = initial.for_reading(reading)?;
+        }
+        if self.surfaces() != initial.surfaces() {
             value.insert("surfaces", self.surfaces().encode());
+        }
+        // Font equality can ignore literal spelling and generic-family case.
+        if self.typography() != initial.typography()
+            || self
+                .typography()
+                .roles()
+                .into_iter()
+                .zip(initial.typography().roles())
+                .any(|(left, right)| {
+                    !left
+                        .get_stack()
+                        .families()
+                        .iter()
+                        .map(FontFamily::selection)
+                        .eq(right
+                            .get_stack()
+                            .families()
+                            .iter()
+                            .map(FontFamily::selection))
+                })
+        {
             value.insert("typography", self.typography().encode());
+        }
+        if self.axes() != initial.axes() {
             value.insert(
                 "axes",
                 self.axes().encode_field(writer.as_deref_mut(), "axes")?,
             );
+        }
+        if self.legend() != initial.legend() {
             value.insert("legend", self.legend().encode());
+        }
+        if self.composition() != initial.composition() {
             value.insert("composition", self.composition().encode());
+        }
+        if self.marks() != initial.marks() {
             value.insert(
                 "marks",
-                self.marks().encode_field(writer.as_deref_mut(), "marks")?,
+                self.marks()
+                    .relative(Some(initial.marks()), writer.as_deref_mut())
+                    .map_err(|e| e.with_prefix("marks"))?,
             );
+        }
+        if self.annotations() != initial.annotations() {
             value.insert(
                 "annotations",
                 self.annotations().encode_field(writer, "annotations")?,
             );
-            value.insert("color_scales", self.color_scales().encode());
+        }
+        if self.color_scales() != initial.color_scales() {
+            value.insert(
+                "color_scales",
+                self.color_scales()
+                    .relative(Some(initial.color_scales()), None)?,
+            );
         }
         Ok(value.into())
     }
@@ -1477,26 +1252,36 @@ impl Codec for Theme {
 
     fn decode(item: &Item, base: Option<Self>) -> Result<Self> {
         let fields = grammar::record_fields(item, THEME_FIELDS)?;
-        let initial = if let Some(preset) = fields.get("preset") {
+        let mut initial = if let Some(preset) = fields.get("preset") {
             let name = String::decode(preset, None)?;
-            let (_, constructor) = PRESETS
-                .iter()
-                .find(|(value, _)| *value == name)
-                .ok_or_else(|| invalid(format!("unknown theme preset {name:?}")))?;
-            constructor()
+            Preset::decode(preset, None)
+                .map_err(|_| invalid(format!("unknown theme preset {name:?}")))?
+                .theme()
         } else {
             base.unwrap_or_else(Theme::publication)
         };
-        Self::new(
-            field(fields, "surfaces", Some(initial.surfaces().clone()))?,
-            field(fields, "typography", Some(initial.typography().clone()))?,
-            field(fields, "axes", Some(initial.axes().clone()))?,
-            field(fields, "legend", Some(initial.legend().clone()))?,
-            field(fields, "composition", Some(initial.composition().clone()))?,
-            field(fields, "marks", Some(initial.marks().clone()))?,
-            field(fields, "annotations", Some(initial.annotations().clone()))?,
-            field(fields, "color_scales", Some(initial.color_scales().clone()))?,
-        )
+        if let Some(reading) = fields.get("reading") {
+            initial = initial.for_reading(ReadingContext::decode(reading, None)?)?;
+        }
+        macro_rules! apply {
+            ($($key:ident),+) => {$(
+                if let Some(item) = fields.get(stringify!($key)) {
+                    initial.$key = Codec::decode(item, Some(initial.$key)).map_err(|e| e.with_prefix(stringify!($key)))?;
+                }
+            )+};
+        }
+        apply!(
+            surfaces,
+            typography,
+            axes,
+            legend,
+            composition,
+            marks,
+            annotations,
+            color_scales
+        );
+        initial.validate()?;
+        Ok(initial)
     }
 }
 

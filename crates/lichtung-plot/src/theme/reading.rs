@@ -3,7 +3,7 @@ use super::{StrokeTheme, Theme};
 use crate::Result;
 
 /// Select a reading distance independently of palette and output dimensions.
-/// Apply before fine-grained size overrides. No context is retained in a recipe.
+/// Apply before fine-grained size overrides. Recipes preserve the source of automatic sizes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadingContext {
     /// Compact text for a figure laid out directly at its printed dimensions.
@@ -19,7 +19,7 @@ pub enum ReadingContext {
 impl ReadingContext {
     // Nominal scale relative to desktop tick text. Absolute assignments ensure
     // switching contexts or reapplying one never compounds previous scaling.
-    pub(super) fn sizes(self) -> Sizes {
+    pub(crate) fn sizes(self) -> Sizes {
         match self {
             Self::Paper => Sizes {
                 tick: 8.5,
@@ -65,7 +65,7 @@ impl ReadingContext {
     }
 }
 
-pub(super) struct Sizes {
+pub(crate) struct Sizes {
     pub tick: f64,
     pub small: f64,
     pub heading: f64,
@@ -82,6 +82,7 @@ impl Theme {
     /// follows its owning text role; explicit pixel spacing stays fixed.
     pub fn for_reading(&self, context: ReadingContext) -> Result<Self> {
         let mut theme = self.clone();
+        theme.reading = Some(context);
         theme.apply_sizes(&context.sizes())?;
         Ok(theme)
     }
@@ -138,7 +139,7 @@ impl Theme {
         if let Some(grid) = &mut self.axes.grid {
             set_width(grid, pen * 0.6)?;
         }
-        self.marks.apply_sizes(sizes)?;
+        self.marks.apply_sizes(sizes, self.preset, self.reading)?;
         self.annotations.apply_sizes(sizes)?;
         self.validate()
     }

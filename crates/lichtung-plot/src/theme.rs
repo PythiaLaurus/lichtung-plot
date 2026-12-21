@@ -13,6 +13,7 @@ pub(crate) mod mark;
 mod mark_paint;
 pub(crate) mod named_colors;
 pub(crate) mod normalization;
+pub(crate) mod origin;
 pub(crate) mod paint;
 mod reading;
 mod resolved;

@@ -5,6 +5,7 @@ use crate::style::LinePattern;
 use crate::{style::PointShape, Error, Result};
 
 use super::{color_from_rgb, Color, RelativeSpacing};
+use super::{component::sourced_component, origin::Source};
 
 fn validate_width(width: f32) -> Result<()> {
     if width.is_finite() && width > 0.0 {
@@ -16,108 +17,69 @@ fn validate_width(width: f32) -> Result<()> {
     }
 }
 
-// Solid outlines and solid bracket strokes share scalar validation, not roles.
-macro_rules! solid_paint {
-    ($name:ident, $documentation:literal) => {
-        #[doc = $documentation]
-        #[derive(Debug, Clone, PartialEq)]
-        pub struct $name {
-            pub(crate) paint: Color,
-            pub(crate) width: f32,
-        }
-
-        impl $name {
-            /// Construct a complete paint and positive finite CSS stroke width.
-            pub fn new(color: Color, width: f32) -> Result<Self> {
-                let value = Self {
-                    paint: color,
-                    width,
-                };
-                value.validate()?;
-                Ok(value)
-            }
-
-            pub(crate) fn validate(&self) -> Result<()> {
-                validate_width(self.get_width())
-            }
-
-            /// Inspect the complete stroke paint.
-            pub fn get_color(&self) -> Color {
-                self.paint
-            }
-            /// Inspect the positive width in CSS pixels.
-            pub fn get_width(&self) -> f32 {
-                self.width
-            }
-
-            /// Replace only the complete stroke paint.
-            pub fn color(self, color: Color) -> Result<Self> {
-                Self::new(color, self.width)
-            }
-
-            /// Replace only the positive CSS width.
-            pub fn width(self, width: f32) -> Result<Self> {
-                Self::new(self.paint, width)
-            }
-        }
-    };
-}
-
-solid_paint!(
-    SolidStrokeTheme,
-    "Complete solid bracket stroke; its topology has no pattern edit."
-);
-solid_paint!(
-    OutlineTheme,
-    "Complete independent outline paint and positive CSS width."
-);
-
-/// Complete stroke with the renderer's one closed dash vocabulary.
+/// Complete solid bracket stroke; its topology has no pattern edit.
 #[derive(Debug, Clone, PartialEq)]
-pub struct StrokeTheme {
+pub struct SolidStrokeTheme {
     pub(crate) paint: Color,
     pub(crate) width: f32,
-    pub(crate) pattern: LinePattern,
 }
 
-impl StrokeTheme {
-    pub(crate) fn validate(&self) -> Result<()> {
-        validate_width(self.get_width())
-    }
-    /// Construct a complete stroke with positive finite CSS width and a closed pattern.
-    pub fn new(color: Color, width: f32, pattern: LinePattern) -> Result<Self> {
-        validate_width(width)?;
-        Ok(Self {
+impl SolidStrokeTheme {
+    /// Construct a complete paint and positive finite CSS stroke width.
+    pub fn new(color: Color, width: f32) -> Result<Self> {
+        let value = Self {
             paint: color,
             width,
-            pattern,
-        })
+        };
+        value.validate()?;
+        Ok(value)
+    }
+
+    pub(crate) fn validate(&self) -> Result<()> {
+        validate_width(self.get_width())
     }
 
     /// Inspect the complete stroke paint.
     pub fn get_color(&self) -> Color {
         self.paint
     }
-    /// Inspect the positive CSS width.
+    /// Inspect the positive width in CSS pixels.
     pub fn get_width(&self) -> f32 {
         self.width
-    }
-    /// Inspect the stroke pattern.
-    pub fn get_pattern(&self) -> LinePattern {
-        self.pattern.clone()
     }
 
     /// Replace only the complete stroke paint.
     pub fn color(self, color: Color) -> Result<Self> {
-        Self::new(color, self.width, self.pattern)
+        Self::new(color, self.width)
     }
+
     /// Replace only the positive CSS width.
     pub fn width(self, width: f32) -> Result<Self> {
-        Self::new(self.paint, width, self.pattern)
+        Self::new(self.paint, width)
     }
-    /// Replace only the closed stroke pattern.
-    pub fn pattern(self, pattern: LinePattern) -> Result<Self> {
-        Self::new(self.paint, self.width, pattern)
+}
+
+sourced_component!(
+    /// Complete independent outline paint and positive CSS width.
+    OutlineTheme, OutlineOrigins {
+        copy color: Color => get_color,
+        copy width: f32 => get_width,
+    } validate |value| { validate_width(value.width)?; }
+);
+
+sourced_component!(
+    /// Complete stroke with the renderer's one closed dash vocabulary.
+    StrokeTheme, StrokeOrigins {
+        copy color: Color => get_color,
+        copy width: f32 => get_width,
+        cloned pattern: LinePattern => get_pattern,
+    } validate |value| { validate_width(value.width)?; }
+);
+
+impl StrokeTheme {
+    pub(crate) fn inherit_width(&mut self, other: &Self) {
+        self.width = other.width;
+        self.origins.width = other.origins.width;
     }
 
     pub(crate) fn backend_style(&self) -> LineStyle {
@@ -129,51 +91,21 @@ impl StrokeTheme {
     }
 }
 
-/// A point outline owns one exact relationship to the selected point radius.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PointOutlineTheme {
-    pub(crate) color: Color,
-    pub(crate) width_ratio: RelativeSpacing,
-}
+sourced_component!(
+    /// A point outline owns one exact relationship to the selected point radius.
+    PointOutlineTheme, PointOutlineOrigins {
+        copy color: Color => get_color,
+        borrow width_ratio: RelativeSpacing => get_width_ratio,
+    } validate |value| {
+        if value.width_ratio.is_zero() {
+            return Err(Error::Data("point outline width ratio must be positive".into()));
+        }
+    }
+);
+
+impl Eq for PointOutlineTheme {}
 
 impl PointOutlineTheme {
-    /// Construct independent outline paint and a positive radius-relative width.
-    pub fn new(color: Color, width_ratio: RelativeSpacing) -> Result<Self> {
-        if width_ratio.is_zero() {
-            return Err(Error::Data(
-                "point outline width ratio must be positive".into(),
-            ));
-        }
-        Ok(Self { color, width_ratio })
-    }
-
-    fn validate(&self) -> Result<()> {
-        if self.width_ratio.is_zero() {
-            Err(Error::Data(
-                "point outline width ratio must be positive".into(),
-            ))
-        } else {
-            Ok(())
-        }
-    }
-
-    /// Inspect the independent outline paint.
-    pub fn get_color(&self) -> Color {
-        self.color
-    }
-    /// Borrow the exact positive width-to-radius ratio.
-    pub fn get_width_ratio(&self) -> &RelativeSpacing {
-        &self.width_ratio
-    }
-    /// Replace only the independent outline paint.
-    pub fn color(self, color: Color) -> Result<Self> {
-        Self::new(color, self.width_ratio)
-    }
-    /// Replace only the positive radius-relative width.
-    pub fn width_ratio(self, width_ratio: RelativeSpacing) -> Result<Self> {
-        Self::new(self.color, width_ratio)
-    }
-
     pub(crate) fn publication() -> Result<Self> {
         Self::new(Color::rgb(255, 255, 255), RelativeSpacing::new(0.1)?)
     }
@@ -191,6 +123,8 @@ impl PointOutlineTheme {
 #[derive(Debug, Clone, PartialEq)]
 pub struct DataOutlineTheme {
     choice: DataOutline,
+    pub(crate) width_source: Option<Source>,
+    pub(crate) alpha_source: Option<Source>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -200,16 +134,51 @@ enum DataOutline {
 }
 
 impl DataOutlineTheme {
-    pub(super) fn resized(&self, width: f32) -> Result<Self> {
-        match &self.choice {
-            DataOutline::Fixed(stroke) => Ok(Self::fixed(stroke.clone().width(width)?)),
-            DataOutline::Mapped { alpha, .. } => Self::mapped(width, *alpha),
+    pub(super) fn inherit(&mut self, source: Source) {
+        match &mut self.choice {
+            DataOutline::Fixed(stroke) => stroke.inherit(source),
+            DataOutline::Mapped { .. } => {
+                self.width_source = Some(source);
+                self.alpha_source = Some(source);
+            }
         }
+    }
+
+    pub(super) fn resize(&mut self, width: f32, source: Option<Source>) {
+        match &mut self.choice {
+            DataOutline::Fixed(stroke) => {
+                stroke.width = width;
+                stroke.origins.width = source;
+            }
+            DataOutline::Mapped { width: w, .. } => {
+                *w = width;
+                self.width_source = source;
+            }
+        }
+    }
+
+    /// Edit only supplied mapped outline fields. A fixed outline has no mapped payload.
+    pub fn copy_with_mapped(mut self, width: Option<f32>, alpha: Option<f64>) -> Result<Self> {
+        let DataOutline::Mapped { width: w, alpha: a } = &mut self.choice else {
+            return Err(Error::Data("fixed outline has no mapped payload".into()));
+        };
+        if let Some(width) = width {
+            *w = width;
+            self.width_source = None;
+        }
+        if let Some(alpha) = alpha {
+            *a = crate::alpha::validated_alpha(alpha)?;
+            self.alpha_source = None;
+        }
+        self.validate()?;
+        Ok(self)
     }
 
     /// Select a complete independent fixed outline.
     pub fn fixed(stroke: OutlineTheme) -> Self {
         Self {
+            width_source: None,
+            alpha_source: None,
             choice: DataOutline::Fixed(stroke),
         }
     }
@@ -218,6 +187,8 @@ impl DataOutlineTheme {
     pub fn mapped(width: f32, alpha: f64) -> Result<Self> {
         validate_width(width)?;
         Ok(Self {
+            width_source: None,
+            alpha_source: None,
             choice: DataOutline::Mapped {
                 width,
                 alpha: crate::alpha::validated_alpha(alpha)?,
@@ -266,45 +237,17 @@ impl DataOutlineTheme {
     }
 }
 
-/// Mapped fill alpha and a structural optional outline.
-#[derive(Debug, Clone, PartialEq)]
-pub struct DataFillTheme {
-    pub(crate) fill_alpha: f64,
-    pub(crate) outline: Option<DataOutlineTheme>,
-}
+sourced_component!(
+    /// Mapped fill alpha and a structural optional outline.
+    DataFillTheme, FillOrigins {
+        alpha fill_alpha: f64 => get_fill_alpha,
+        optional outline: DataOutlineTheme => get_outline,
+    } validate |value| {
+        if let Some(outline) = value.get_outline() { outline.validate()?; }
+    }
+);
 
 impl DataFillTheme {
-    pub(crate) fn validate(&self) -> Result<()> {
-        if let Some(outline) = self.get_outline() {
-            outline.validate()?;
-        }
-        Ok(())
-    }
-    /// Construct mapped fill alpha and its independently owned optional outline.
-    pub fn new(fill_alpha: f64, outline: Option<DataOutlineTheme>) -> Result<Self> {
-        let value = Self {
-            fill_alpha: crate::alpha::validated_alpha(fill_alpha)?,
-            outline,
-        };
-        value.validate()?;
-        Ok(value)
-    }
-    /// Inspect fill alpha, including transparent and opaque endpoints.
-    pub fn get_fill_alpha(&self) -> f64 {
-        self.fill_alpha
-    }
-    /// Borrow the optional independent outline.
-    pub fn get_outline(&self) -> Option<&DataOutlineTheme> {
-        self.outline.as_ref()
-    }
-    /// Replace only fill alpha.
-    pub fn fill_alpha(self, fill_alpha: f64) -> Result<Self> {
-        Self::new(fill_alpha, self.outline)
-    }
-    /// Replace the complete optional outline without changing fill alpha.
-    pub fn outline(self, outline: Option<DataOutlineTheme>) -> Result<Self> {
-        Self::new(self.fill_alpha, outline)
-    }
     pub(crate) fn backend_style(&self, rgb: (u8, u8, u8)) -> FillStyle {
         let color = color_from_rgb(rgb);
         let (stroke, width) = self
@@ -314,45 +257,17 @@ impl DataFillTheme {
     }
 }
 
-/// Complete fixed fill paint and an independent structural optional outline.
-#[derive(Debug, Clone, PartialEq)]
-pub struct FixedFillTheme {
-    pub(crate) paint: Color,
-    pub(crate) outline: Option<OutlineTheme>,
-}
+sourced_component!(
+    /// Complete fixed fill paint and an independent structural optional outline.
+    FixedFillTheme, FixedFillOrigins {
+        copy color: Color => get_color,
+        optional outline: OutlineTheme => get_outline,
+    } validate |value| {
+        if let Some(outline) = value.get_outline() { outline.validate()?; }
+    }
+);
 
 impl FixedFillTheme {
-    pub(crate) fn validate(&self) -> Result<()> {
-        if let Some(outline) = self.get_outline() {
-            outline.validate()?;
-        }
-        Ok(())
-    }
-    /// Construct complete fixed fill and independent optional outline paints.
-    pub fn new(color: Color, outline: Option<OutlineTheme>) -> Result<Self> {
-        let value = Self {
-            paint: color,
-            outline,
-        };
-        value.validate()?;
-        Ok(value)
-    }
-    /// Inspect the complete fill paint.
-    pub fn get_color(&self) -> Color {
-        self.paint
-    }
-    /// Borrow the optional independent outline.
-    pub fn get_outline(&self) -> Option<&OutlineTheme> {
-        self.outline.as_ref()
-    }
-    /// Replace only the complete fill paint.
-    pub fn color(self, color: Color) -> Result<Self> {
-        Self::new(color, self.outline)
-    }
-    /// Replace the complete optional outline without changing fill paint.
-    pub fn outline(self, outline: Option<OutlineTheme>) -> Result<Self> {
-        Self::new(self.paint, outline)
-    }
     pub(crate) fn backend_style(&self) -> FillStyle {
         self.get_outline().map_or_else(
             || FillStyle::new(self.get_color(), Color::TRANSPARENT, 0.0),
@@ -367,59 +282,18 @@ impl OutlineTheme {
     }
 }
 
-/// Shared point appearance before selecting its final integral radius.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PointTheme {
-    pub(crate) fill_alpha: f64,
-    pub(crate) shape: PointShape,
-    pub(crate) outline: Option<PointOutlineTheme>,
-}
+sourced_component!(
+    /// Shared point appearance before selecting its final integral radius.
+    PointTheme, PointOrigins {
+        alpha fill_alpha: f64 => get_fill_alpha,
+        cloned shape: PointShape => get_shape,
+        optional outline: PointOutlineTheme => get_outline,
+    } validate |value| {
+        if let Some(outline) = value.get_outline() { outline.validate()?; }
+    }
+);
 
 impl PointTheme {
-    pub(crate) fn validate(&self) -> Result<()> {
-        if let Some(outline) = self.get_outline() {
-            outline.validate()?;
-        }
-        Ok(())
-    }
-    /// Construct mapped fill alpha, closed shape and an independent optional outline.
-    pub fn new(
-        fill_alpha: f64,
-        shape: PointShape,
-        outline: Option<PointOutlineTheme>,
-    ) -> Result<Self> {
-        let value = Self {
-            fill_alpha: crate::alpha::validated_alpha(fill_alpha)?,
-            shape,
-            outline,
-        };
-        value.validate()?;
-        Ok(value)
-    }
-    /// Inspect the mapped point fill alpha.
-    pub fn get_fill_alpha(&self) -> f64 {
-        self.fill_alpha
-    }
-    /// Inspect the point shape.
-    pub fn get_shape(&self) -> PointShape {
-        self.shape.clone()
-    }
-    /// Borrow the optional independent outline.
-    pub fn get_outline(&self) -> Option<&PointOutlineTheme> {
-        self.outline.as_ref()
-    }
-    /// Replace only mapped fill alpha.
-    pub fn fill_alpha(self, fill_alpha: f64) -> Result<Self> {
-        Self::new(fill_alpha, self.shape, self.outline)
-    }
-    /// Replace only the closed point shape.
-    pub fn shape(self, shape: PointShape) -> Result<Self> {
-        Self::new(self.fill_alpha, shape, self.outline)
-    }
-    /// Replace the optional independent outline without changing fill or shape.
-    pub fn outline(self, outline: Option<PointOutlineTheme>) -> Result<Self> {
-        Self::new(self.fill_alpha, self.shape, outline)
-    }
     pub(crate) fn backend_style(
         &self,
         rgb: (u8, u8, u8),
@@ -438,52 +312,21 @@ impl PointTheme {
     }
 }
 
-/// Data-colored line with one independent alpha and the closed pattern input.
-#[derive(Debug, Clone, PartialEq)]
-pub struct DataLineTheme {
-    pub(crate) width: f32,
-    pub(crate) alpha: f64,
-    pub(crate) pattern: LinePattern,
-}
+sourced_component!(
+    /// Data-colored line with one independent alpha and the closed pattern input.
+    DataLineTheme, LineOrigins {
+        copy width: f32 => get_width,
+        alpha alpha: f64 => get_alpha,
+        cloned pattern: LinePattern => get_pattern,
+    } validate |value| { validate_width(value.width)?; }
+);
 
 impl DataLineTheme {
-    pub(crate) fn validate(&self) -> Result<()> {
-        validate_width(self.get_width())
+    pub(crate) fn inherit_width(&mut self, other: &Self) {
+        self.width = other.width;
+        self.origins.width = other.origins.width;
     }
-    /// Construct positive finite CSS width, mapped alpha coefficient and a closed pattern.
-    pub fn new(width: f32, alpha: f64, pattern: LinePattern) -> Result<Self> {
-        let value = Self {
-            width,
-            alpha: crate::alpha::validated_alpha(alpha)?,
-            pattern,
-        };
-        value.validate()?;
-        Ok(value)
-    }
-    /// Inspect the positive CSS width.
-    pub fn get_width(&self) -> f32 {
-        self.width
-    }
-    /// Inspect mapped stroke alpha.
-    pub fn get_alpha(&self) -> f64 {
-        self.alpha
-    }
-    /// Inspect the stroke pattern.
-    pub fn get_pattern(&self) -> LinePattern {
-        self.pattern.clone()
-    }
-    /// Replace only the positive CSS width.
-    pub fn width(self, width: f32) -> Result<Self> {
-        Self::new(width, self.alpha, self.pattern)
-    }
-    /// Replace only mapped stroke alpha.
-    pub fn alpha(self, alpha: f64) -> Result<Self> {
-        Self::new(self.width, alpha, self.pattern)
-    }
-    /// Replace only the closed stroke pattern.
-    pub fn pattern(self, pattern: LinePattern) -> Result<Self> {
-        Self::new(self.width, self.alpha, pattern)
-    }
+
     pub(crate) fn backend_style(&self, rgb: (u8, u8, u8)) -> LineStyle {
         LineStyle {
             color: color_from_rgb(rgb).with_alpha(self.get_alpha()),

@@ -18705,6 +18705,21 @@
     "Inherited_CellMarkRoles": {
       "additionalProperties": false,
       "properties": {
+        "base": {
+          "additionalProperties": false,
+          "properties": {
+            "preset": {
+              "$ref": "#/$defs/Preset"
+            },
+            "reading": {
+              "$ref": "#/$defs/ReadingContext"
+            }
+          },
+          "required": [
+            "preset"
+          ],
+          "type": "object"
+        },
         "cell_outline": {
           "anyOf": [
             {
@@ -18754,6 +18769,18 @@
     "Inherited_ColorScales": {
       "additionalProperties": false,
       "properties": {
+        "base": {
+          "additionalProperties": false,
+          "properties": {
+            "preset": {
+              "$ref": "#/$defs/Preset"
+            }
+          },
+          "required": [
+            "preset"
+          ],
+          "type": "object"
+        },
         "diverging": {
           "additionalProperties": false,
           "properties": {
@@ -18929,6 +18956,36 @@
     "Inherited_DataFillTheme": {
       "additionalProperties": false,
       "properties": {
+        "base": {
+          "additionalProperties": false,
+          "properties": {
+            "preset": {
+              "$ref": "#/$defs/Preset"
+            },
+            "reading": {
+              "$ref": "#/$defs/ReadingContext"
+            },
+            "role": {
+              "enum": [
+                "bar_body",
+                "box_body",
+                "violin_body",
+                "histogram_bin",
+                "waterfall_bar",
+                "line_band",
+                "regression_band",
+                "density_area",
+                "marginal_density",
+                "matrix_density"
+              ]
+            }
+          },
+          "required": [
+            "preset",
+            "role"
+          ],
+          "type": "object"
+        },
         "fill_alpha": {
           "$ref": "#/$defs/f64"
         },
@@ -18946,7 +19003,7 @@
                       "const": "fixed"
                     },
                     "stroke": {
-                      "$ref": "#/$defs/Inherited_SolidStrokeTheme"
+                      "$ref": "#/$defs/Inherited_OutlineTheme"
                     }
                   },
                   "required": [],
@@ -18957,6 +19014,51 @@
                   "properties": {
                     "alpha": {
                       "$ref": "#/$defs/f64"
+                    },
+                    "base": {
+                      "additionalProperties": false,
+                      "allOf": [
+                        {
+                          "anyOf": [
+                            {
+                              "required": [
+                                "preset"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "reading"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "dependentRequired": {
+                            "preset": [
+                              "role"
+                            ],
+                            "role": [
+                              "preset"
+                            ]
+                          }
+                        }
+                      ],
+                      "properties": {
+                        "preset": {
+                          "$ref": "#/$defs/Preset"
+                        },
+                        "reading": {
+                          "$ref": "#/$defs/ReadingContext"
+                        },
+                        "role": {
+                          "enum": [
+                            "marginal_density",
+                            "matrix_density"
+                          ]
+                        }
+                      },
+                      "required": [],
+                      "type": "object"
                     },
                     "kind": {
                       "const": "mapped"
@@ -19003,6 +19105,50 @@
       "properties": {
         "alpha": {
           "$ref": "#/$defs/f64"
+        },
+        "base": {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "dependentRequired": {
+                "size_role": [
+                  "reading",
+                  "preset"
+                ]
+              }
+            }
+          ],
+          "properties": {
+            "preset": {
+              "$ref": "#/$defs/Preset"
+            },
+            "reading": {
+              "$ref": "#/$defs/ReadingContext"
+            },
+            "role": {
+              "enum": [
+                "series_line",
+                "path_line",
+                "density_line",
+                "interaction_interval",
+                "interaction_connector"
+              ]
+            },
+            "size_role": {
+              "enum": [
+                "series_line",
+                "path_line",
+                "density_line",
+                "interaction_interval",
+                "interaction_connector"
+              ]
+            }
+          },
+          "required": [
+            "preset",
+            "role"
+          ],
+          "type": "object"
         },
         "pattern": {
           "$ref": "#/$defs/LinePattern"
@@ -19078,6 +19224,21 @@
     "Inherited_FixedFillTheme": {
       "additionalProperties": false,
       "properties": {
+        "base": {
+          "additionalProperties": false,
+          "properties": {
+            "preset": {
+              "$ref": "#/$defs/Preset"
+            },
+            "reading": {
+              "$ref": "#/$defs/ReadingContext"
+            }
+          },
+          "required": [
+            "preset"
+          ],
+          "type": "object"
+        },
         "color": {
           "$ref": "#/$defs/Color"
         },
@@ -19316,6 +19477,21 @@
         "accents": {
           "$ref": "#/$defs/AccentPalette"
         },
+        "base": {
+          "additionalProperties": false,
+          "properties": {
+            "preset": {
+              "$ref": "#/$defs/Preset"
+            },
+            "reading": {
+              "$ref": "#/$defs/ReadingContext"
+            }
+          },
+          "required": [
+            "preset"
+          ],
+          "type": "object"
+        },
         "cells": {
           "$ref": "#/$defs/Inherited_CellMarkRoles"
         },
@@ -19344,6 +19520,18 @@
     "Inherited_NeutralPaintRoles": {
       "additionalProperties": false,
       "properties": {
+        "base": {
+          "additionalProperties": false,
+          "properties": {
+            "preset": {
+              "$ref": "#/$defs/Preset"
+            }
+          },
+          "required": [
+            "preset"
+          ],
+          "type": "object"
+        },
         "box_flier": {
           "$ref": "#/$defs/OpaqueColor"
         },
@@ -19357,6 +19545,53 @@
     "Inherited_OutlineTheme": {
       "additionalProperties": false,
       "properties": {
+        "base": {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "anyOf": [
+                {
+                  "required": [
+                    "preset"
+                  ]
+                },
+                {
+                  "required": [
+                    "reading"
+                  ]
+                }
+              ]
+            },
+            {
+              "dependentRequired": {
+                "preset": [
+                  "role"
+                ],
+                "role": [
+                  "preset"
+                ]
+              }
+            }
+          ],
+          "properties": {
+            "preset": {
+              "$ref": "#/$defs/Preset"
+            },
+            "reading": {
+              "$ref": "#/$defs/ReadingContext"
+            },
+            "role": {
+              "enum": [
+                "box_body",
+                "violin_body",
+                "inner_summary",
+                "missing_key_outline"
+              ]
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
         "color": {
           "$ref": "#/$defs/Color"
         },
@@ -19370,6 +19605,26 @@
     "Inherited_PointOutlineTheme": {
       "additionalProperties": false,
       "properties": {
+        "base": {
+          "additionalProperties": false,
+          "properties": {
+            "preset": {
+              "$ref": "#/$defs/Preset"
+            },
+            "role": {
+              "enum": [
+                "primary",
+                "raw_overlay",
+                "mandatory_strip"
+              ]
+            }
+          },
+          "required": [
+            "preset",
+            "role"
+          ],
+          "type": "object"
+        },
         "color": {
           "$ref": "#/$defs/Color"
         },
@@ -19383,6 +19638,21 @@
     "Inherited_PointRadii": {
       "additionalProperties": false,
       "properties": {
+        "base": {
+          "additionalProperties": false,
+          "properties": {
+            "preset": {
+              "$ref": "#/$defs/Preset"
+            },
+            "reading": {
+              "$ref": "#/$defs/ReadingContext"
+            }
+          },
+          "required": [
+            "preset"
+          ],
+          "type": "object"
+        },
         "beeswarm": {
           "$ref": "#/$defs/u32"
         },
@@ -19448,6 +19718,26 @@
     "Inherited_PointTheme": {
       "additionalProperties": false,
       "properties": {
+        "base": {
+          "additionalProperties": false,
+          "properties": {
+            "preset": {
+              "$ref": "#/$defs/Preset"
+            },
+            "role": {
+              "enum": [
+                "primary",
+                "raw_overlay",
+                "mandatory_strip"
+              ]
+            }
+          },
+          "required": [
+            "preset",
+            "role"
+          ],
+          "type": "object"
+        },
         "fill_alpha": {
           "$ref": "#/$defs/f64"
         },
@@ -19559,6 +19849,28 @@
         "appearance": {
           "$ref": "#/$defs/Inherited_PointTheme"
         },
+        "base": {
+          "additionalProperties": false,
+          "properties": {
+            "preset": {
+              "$ref": "#/$defs/Preset"
+            },
+            "reading": {
+              "$ref": "#/$defs/ReadingContext"
+            },
+            "role": {
+              "enum": [
+                "raw_overlay",
+                "mandatory_strip"
+              ]
+            }
+          },
+          "required": [
+            "preset",
+            "role"
+          ],
+          "type": "object"
+        },
         "radius": {
           "$ref": "#/$defs/u32"
         }
@@ -19601,6 +19913,72 @@
     "Inherited_StrokeTheme": {
       "additionalProperties": false,
       "properties": {
+        "base": {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "dependentRequired": {
+                "size_role": [
+                  "reading",
+                  "preset"
+                ]
+              }
+            }
+          ],
+          "properties": {
+            "preset": {
+              "$ref": "#/$defs/Preset"
+            },
+            "reading": {
+              "$ref": "#/$defs/ReadingContext"
+            },
+            "role": {
+              "enum": [
+                "bar_zero",
+                "waterfall_reference",
+                "beeswarm_reference",
+                "point_interval_reference",
+                "estimate_reference",
+                "qq_reference",
+                "waterfall_connector",
+                "dumbbell_connector",
+                "uncertainty",
+                "summary",
+                "estimate_interval",
+                "median",
+                "histogram_curve",
+                "histogram_rug",
+                "regression_fit",
+                "missing_cross"
+              ]
+            },
+            "size_role": {
+              "enum": [
+                "bar_zero",
+                "waterfall_reference",
+                "beeswarm_reference",
+                "point_interval_reference",
+                "estimate_reference",
+                "qq_reference",
+                "waterfall_connector",
+                "dumbbell_connector",
+                "uncertainty",
+                "summary",
+                "estimate_interval",
+                "median",
+                "histogram_curve",
+                "histogram_rug",
+                "regression_fit",
+                "missing_cross"
+              ]
+            }
+          },
+          "required": [
+            "preset",
+            "role"
+          ],
+          "type": "object"
+        },
         "color": {
           "$ref": "#/$defs/Color"
         },
@@ -19636,6 +20014,21 @@
     "Inherited_SupplementalPointTheme": {
       "additionalProperties": false,
       "properties": {
+        "base": {
+          "additionalProperties": false,
+          "properties": {
+            "preset": {
+              "$ref": "#/$defs/Preset"
+            },
+            "reading": {
+              "$ref": "#/$defs/ReadingContext"
+            }
+          },
+          "required": [
+            "preset"
+          ],
+          "type": "object"
+        },
         "fill_alpha": {
           "$ref": "#/$defs/f64"
         },
@@ -28575,20 +28968,24 @@
       ]
     },
     "OutlineTheme": {
-      "additionalProperties": false,
-      "properties": {
-        "color": {
-          "$ref": "#/$defs/Color"
-        },
-        "width": {
-          "$ref": "#/$defs/f32"
+      "$ref": "#/$defs/Inherited_OutlineTheme",
+      "allOf": [
+        {
+          "anyOf": [
+            {
+              "required": [
+                "base"
+              ]
+            },
+            {
+              "required": [
+                "color",
+                "width"
+              ]
+            }
+          ]
         }
-      },
-      "required": [
-        "color",
-        "width"
-      ],
-      "type": "object"
+      ]
     },
     "Padding": {
       "anyOf": [
@@ -71974,20 +72371,24 @@
       "type": "array"
     },
     "PointOutlineTheme": {
-      "additionalProperties": false,
-      "properties": {
-        "color": {
-          "$ref": "#/$defs/Color"
-        },
-        "width_ratio": {
-          "$ref": "#/$defs/RelativeSpacing"
+      "$ref": "#/$defs/Inherited_PointOutlineTheme",
+      "allOf": [
+        {
+          "anyOf": [
+            {
+              "required": [
+                "base"
+              ]
+            },
+            {
+              "required": [
+                "color",
+                "width_ratio"
+              ]
+            }
+          ]
         }
-      },
-      "required": [
-        "color",
-        "width_ratio"
-      ],
-      "type": "object"
+      ]
     },
     "PointShape": {
       "anyOf": [
@@ -72062,6 +72463,14 @@
       "enum": [
         "bt709",
         "srgb"
+      ]
+    },
+    "Preset": {
+      "enum": [
+        "publication",
+        "nature",
+        "science",
+        "chi"
       ]
     },
     "PrintText": {
@@ -72299,6 +72708,14 @@
         "hidden",
         "points",
         "jittered"
+      ]
+    },
+    "ReadingContext": {
+      "enum": [
+        "paper",
+        "screen",
+        "presentation",
+        "poster"
       ]
     },
     "ReadingDirection": {
@@ -77331,12 +77748,10 @@
           "$ref": "#/$defs/Inherited_MarkTheme"
         },
         "preset": {
-          "enum": [
-            "publication",
-            "nature",
-            "science",
-            "chi"
-          ]
+          "$ref": "#/$defs/Preset"
+        },
+        "reading": {
+          "$ref": "#/$defs/ReadingContext"
         },
         "surfaces": {
           "$ref": "#/$defs/Inherited_SurfaceTheme"

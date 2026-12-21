@@ -133,6 +133,11 @@ elements=[{kind="path_text",text="O",transform="figure_px",guide={path={commands
         ("style-path-binding", '[plot]\nscope="style"\nkind="scatter"\ntheme={preset="chi"}\n'
          'point_shape_override={path={binding="symbol"}}\n', False, False, False),
         ("theme-preset", '[theme]\npreset="nature"\n[theme.axes]\ngrid=false\n', True, True, True),
+        ("theme-moved-band", '[theme]\npreset="nature"\nreading="paper"\n[theme.marks.fills.bands.regression_band]\nbase={preset="nature",role="line_band"}\noutline=false\n', True, True, True),
+        ("theme-moved-line", '[theme.marks.data_lines.path_line]\nbase={preset="chi",role="series_line",reading="paper",size_role="path_line"}\n', True, True, True),
+        ("theme-invalid-role", '[theme.marks.fills.bands.line_band]\nbase={preset="nature",role="series_line"}\n', False, False, False),
+        ("theme-size-without-reading", '[theme.marks.data_lines.path_line]\nbase={preset="nature",role="series_line",size_role="path_line"}\n', False, False, False),
+        ("theme-internal-source", '[theme.color_scales]\nqualitative_explicit=false\n', False, False, False),
         ("theme-override", '[theme.typography.root.title]\nfont_size=19.5\n', True, True, True),
         ("typed-prose", NAMED + LINE.replace('y="rain"', 'y="rain_mm"') + r'''
 title={runs=[{plain="H",style={font_style="italic",color="#18508C"}},{subscript="2"},{math='\ratio{1}{2}',macros={'\ratio'='\frac{#1}{#2}'},display=true}]}

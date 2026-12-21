@@ -172,6 +172,17 @@ Ordinary point legend keys use opaque fill paint by default, independent of the
 mark point fill_alpha, while explicit authored Color alpha, fixed point alpha and
 data-bound alpha sections keep their own semantics.
 
+## Automatic mark properties
+
+The [theme declaration](03_THEME_SYSTEM.md#automatic-and-authored-fields)
+owns automatic permission for individual leaves. Changing a line's width
+keeps its pattern and alpha sources. Disabling an outline keeps it absent;
+editing its color leaves the width source intact. Reading contexts replace
+only their designated dimensions. Automatic radius permission applies to
+unbound sizes. A data size scale, an authored point size or shape, explicit
+layer or element appearance, and independent alpha retain their existing
+precedence. A resolved appearance never writes back to the declaration.
+
 ## Paint And Geometry
 
 Each final fill, stroke, text, bracket, outline and gradient stop has one RGBA

@@ -42,7 +42,7 @@ use crate::spec::{PlotKind, PlotMeasureContext};
 use crate::stats::ScientificResultEntry;
 use crate::style::{BlendMode, Isolation};
 use crate::text::TextRequestContext;
-use crate::theme::{AccentColors, AccentPalette, MarkTheme, OpaqueColor, ResolvedTheme};
+use crate::theme::{AccentColors, AccentPalette, OpaqueColor, ResolvedTheme};
 use crate::{Error, Result};
 
 #[cfg(test)]
@@ -253,18 +253,7 @@ pub(crate) fn resolve_overlay_appearance(
                 let (r, g, b) = resolved.color((i + sci.color_offset) % count)?;
                 rotated.push(OpaqueColor::rgb(r, g, b));
             }
-            let new_palette = AccentPalette::new(rotated)?;
-            let m = &appearance.marks;
-            appearance.marks = MarkTheme::new(
-                new_palette,
-                m.get_points().clone(),
-                m.get_fills().clone(),
-                m.get_data_lines().clone(),
-                m.get_neutral_paints().clone(),
-                m.get_strokes().clone(),
-                m.get_cells().clone(),
-                m.get_extents().clone(),
-            )?;
+            appearance.set_rotated_accents(AccentPalette::new(rotated)?);
         }
     }
     Ok(appearance)

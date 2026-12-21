@@ -421,6 +421,11 @@ impl ResolvedTheme {
         })
     }
 
+    /// Rotation changes the local slot order without authoring a palette.
+    pub(crate) fn set_rotated_accents(&mut self, accents: AccentPalette) {
+        self.appearance.marks.accents = accents;
+    }
+
     fn non_text_eq(&self, other: &Self) -> bool {
         self.color_scales == other.color_scales
             && self.surfaces == other.surfaces
@@ -1399,11 +1404,11 @@ fn resolved_theme(
     let foreground_paint = color_from_rgb(foreground);
     let muted_paint = color_from_rgb(MUTED_TEXT);
     let opaque = |&(r, g, b): &(u8, u8, u8)| OpaqueColor::rgb(r, g, b);
-    let color_scales = ColorScales::builtin(
+    let color_scales = ColorScales::new(
         QualitativePalette::extendable(colors.iter().map(opaque))?,
         SequentialGradient::new(crate::theme::HEATMAP_SEQUENTIAL_STOPS)?,
         DivergingGradient::new(crate::theme::HEATMAP_DIVERGING_STOPS)?,
-    );
+    )?;
     let accents = AccentPalette::new(colors.iter().map(opaque))?;
     let stroke = |width, pattern| StrokeTheme::new(foreground_paint, width, pattern);
     let text = |paint, font_size: u32, line_height| {
@@ -1417,6 +1422,8 @@ fn resolved_theme(
     };
 
     let value = Theme {
+        preset: super::origin::Preset::Publication,
+        reading: None,
         color_scales,
         surfaces: SurfaceTheme::new(Color::rgb(255, 255, 255), Color::rgb(255, 255, 255))?,
         typography: TypographyTheme::new(
@@ -1494,16 +1501,8 @@ fn resolved_theme(
             axis_title_font_size,
         )?,
     };
-    Theme::new(
-        value.surfaces,
-        value.typography,
-        value.axes,
-        value.legend,
-        value.composition,
-        value.marks,
-        value.annotations,
-        value.color_scales,
-    )
+    value.validate()?;
+    Ok(value)
 }
 
 fn plus_six_line_height(font_size: u32) -> f64 {
@@ -1653,7 +1652,8 @@ mod tests {
     #[test]
     fn preset_palettes_keep_primary_points_distinct_on_white() -> crate::Result<()> {
         use crate::scales::{contrast_ratio, CvdSpec};
-        for theme in [Theme::nature(), Theme::science(), Theme::chi()] {
+        for build in [Theme::nature, Theme::science, Theme::chi] {
+            let theme = build();
             let colors = theme.color_scales().get_qualitative().colors();
             assert_eq!(theme.marks().get_accents().seeds(), colors);
             let opacity = theme.marks().get_points().get_primary().get_fill_alpha();

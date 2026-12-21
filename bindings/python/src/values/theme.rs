@@ -118,10 +118,36 @@ macro_rules! theme_record {
     (@extract $value:expr, [$($kind:ident)+]) => { record_extract!($($kind)+, $value) };
     (@constructor $native:path, $custom:ident) => { $custom };
     (@constructor $native:path,) => { <$native>::new };
+    (@copy batch, $original:expr, $py:ident, $native:path, , {
+        $($field:ident $get:ident [$($kind:ident)+] $($reader_fn:path)?),+
+    }) => {{
+        $(
+            let $field = &$field.into_bound($py);
+            let $field = if is_omitted($field) {
+                None
+            } else {
+                Some(theme_record!(@extract $field, [$($kind)+] $(, $reader_fn)?))
+            };
+        )+
+        $original.clone().copy_with($($field),+).map_err(native_error)?
+    }};
+    (@copy , $original:expr, $py:ident, $native:path, $($custom:ident)?, {
+        $($field:ident $get:ident [$($kind:ident)+] $($reader_fn:path)?),+
+    }) => {{
+        $(
+            let $field = &$field.into_bound($py);
+            let $field = if is_omitted($field) {
+                record_retain!($($kind)+, $original.$get())
+            } else {
+                theme_record!(@extract $field, [$($kind)+] $(, $reader_fn)?)
+            };
+        )+
+        theme_record!(@constructor $native, $($custom)?)($($field),+).map_err(native_error)?
+    }};
     ($wrapper:ident, $name:literal, $native:path, $module:literal, {
         $($(#[from_py_with = $reader_fn:path])? $field:ident: $input:ty $(= $default:tt)? =>
             $get:ident ($output:ty) [$($kind:ident)+]),+ $(,)?
-    } $(using $custom:ident)? $(default $extra:ident: $ty:ident => $reader:ident)?) => {
+    } $(edit $edit:ident)? $(using $custom:ident)? $(default $extra:ident: $ty:ident => $reader:ident)?) => {
         #[pyclass(name = $name, module = $module, frozen, eq, skip_from_py_object)]
         #[derive(Clone, PartialEq)]
         pub(crate) struct $wrapper {
@@ -167,15 +193,9 @@ macro_rules! theme_record {
                 reason = "complete native record fields are independently omissible"
             )]
             fn copy_with(&self, py: Python<'_>, $($field: Py<PyAny>),+ $(, $extra: Py<PyAny>)?) -> PyResult<Self> {
-                $(
-                    let $field = &$field.into_bound(py);
-                    let $field = if is_omitted($field) {
-                        record_retain!($($kind)+, self.native.$get())
-                    } else {
-                        theme_record!(@extract $field, [$($kind)+] $(, $reader_fn)?)
-                    };
-                )+
-                let native = theme_record!(@constructor $native, $($custom)?)($($field),+).map_err(native_error)?;
+                let native = theme_record!(@copy $($edit)?, self.native, py, $native, $($custom)?, {
+                    $($field $get [$($kind)+] $($reader_fn)?),+
+                });
                 $(
                     let value = $extra.into_bound(py);
                     let native = native.$extra(if is_omitted(&value) {

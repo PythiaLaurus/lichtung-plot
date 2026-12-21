@@ -1625,6 +1625,14 @@ space, singleton and cap; exact ticks and category-label selection remain
 separate instructions. Nonportable position and numeric formatting
 callbacks fail extraction at their actual field, before replacing a file.
 
+Full and Style use the same [theme grammar](03_THEME_SYSTEM.md#portable-theme-declarations)
+for every theme slot, including nested panels. Rebinding data retains the
+preset, reading context, component bases and supplied fields. The native
+reader treats supplied leaves as explicit even if an earlier writer happened
+to emit preset values. Python `copy_with` forwards the supplied edits to
+the native component together; an omitted keyword retains the previous
+source and an optional `None` clears the component.
+
 #### Full Text Declarations
 
 Full recipes use one Text grammar in memory and in TOML. It applies to

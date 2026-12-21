@@ -1347,12 +1347,14 @@ raise `ValueError`. It keeps palette, typefaces, weights, patterns, visible fram
 sides and optional mark visibility unchanged. Contexts assign absolute sizes,
 so reapplying or switching never compounds them; later role edits take
 precedence, font-relative spacing follows its resized role while fixed pixel
-spacing stays fixed, and recipes store the resulting typed values without a
-reading-context field.
+spacing stays fixed. Recipes record the reading context and subsequent edits.
+See [Portable Theme declarations](../../specs/03_THEME_SYSTEM.md#portable-theme-declarations).
 
 Theme values are immutable. Derive a leaf with `copy_with` and replace it
-in each parent. Omitted fields keep their values; `None` clears an optional
-field. For example, to add a legend frame and heatmap cell outlines:
+in each parent. Omitted fields keep their values and sources. Supplying
+a mark property, palette or gradient fixes it even when it matches the
+preset. `None` disables an optional field. For example, to add a legend
+frame and heatmap cell outlines:
 
 ```python
 from lichtung_plot import Color, Theme

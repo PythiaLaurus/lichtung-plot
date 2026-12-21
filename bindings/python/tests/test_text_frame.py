@@ -56,6 +56,15 @@ def test_complete_theme_role_metrics_readback():
     assert slides.for_reading("paper") == paper
     assert paper.typography.annotations.panel_tag != paper.typography.annotations.panel_text
     assert slides.get_recipe().theme() == slides
+    point = paper.marks.points.primary
+    assert point.copy_with() == point
+    assert point.copy_with(fill_alpha=point.fill_alpha) != point
+    no_edge = point.copy_with(outline=None)
+    assert no_edge.outline is None
+    assert no_edge != no_edge.copy_with(shape=point.shape)
+    points = paper.marks.points.copy_with(primary=no_edge)
+    edited = paper.copy_with(marks=paper.marks.copy_with(points=points))
+    assert edited.get_recipe().theme() == edited
     roles = paper.typography.annotations
     notes = AnnotationTextRoles(
         significance_label=roles.significance_label, estimate_detail=roles.estimate_detail,

@@ -12,8 +12,10 @@ tick generation or guide composition. Those concerns retain their owners in
 `Theme::new` consumes eight complete components in order: surfaces, typography,
 axes, legend, composition, marks, annotations and color_scales. Corresponding
 readonly getters borrow those components. `publication()`, `nature()`, `science()`
-and `chi()` return ordinary complete validated values, without retained selector
-identity. No public resolved-theme snapshot or backend style record is exposed.
+and `chi()` return complete validated values. Each retains its declaration
+preset for reconstruction. `Theme::new` uses Publication as the encoding
+baseline and keeps each supplied component's own sources. No public
+resolved-theme snapshot or backend style record is exposed.
 
 `Theme::customize()` clones a complete working copy; `ThemeBuilder::new(Theme)`
 consumes one. Builder `get_component()` readers borrow working components,
@@ -46,8 +48,8 @@ outward. `LegendSpacing::new` initializes `section_gap` to 1.5 legend-label em.
 `AnnotationTextRoles::new` copies `panel_text` into `panel_tag` once. Each of
 these settings can be changed independently. No string-keyed map or partially
 valid record is admitted. Values implement Clone/Debug/PartialEq, and Eq where normalized storage
-permits it. Complete Theme equality excludes operation context, fonts discovered
-at render time and caches.
+permits it. Complete Theme equality includes the declaration sources described below.
+It excludes operation context, fonts discovered at render time and caches.
 
 Each editable field `property` has one consuming `property(value)` edit and its
 paired `get_property()` reader, including macro-generated mark and annotation
@@ -292,8 +294,9 @@ a complete immutable theme. It assigns absolute sizes before measurement,
 leaving the canvas size, data encodings, fonts, weights, patterns, colors and
 visibility unchanged. Repeated selection never compounds sizes. Further
 per-role edits take precedence. Font-relative layout lengths follow their
-resized owner; fixed lengths remain fixed. A recipe carries the resulting
-typed values, with no extra context-dependent rendering state.
+resized owner; fixed lengths remain fixed. The recipe records the reading
+context as a construction input. It replaces previous radius and pen edits
+at the roles it sizes, preserving the other fields and their sources.
 
 | Context | Heading | Axis title | Ticks | Legend entry | Panel tag | Pen | Scatter radius | Tick length |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -306,6 +309,29 @@ Sizes are CSS pixels at layout time. Reading presets apply to all text
 roles, axes and major mark dimensions (including data lines, points, fill
 outlines, references, summaries, bracket strokes and highlights). Explicit
 layer overrides and physical output dimensions remain independent.
+
+### Automatic and authored fields
+
+Preset mark accents, the three color scales, point appearances and radii,
+data lines, fills and bands, neutral paints, mark strokes, cell fills and
+outlines retain their source per editable leaf. A preset field can be
+selected automatically. Supplying a scalar, color, palette, gradient,
+shape, pattern or optional presence explicitly fixes that field, even
+when the value equals the preset. Explicit absence fixes the component
+off. A supplied outline fixes its presence; its own color and width
+retain their independent sources. Mapped outlines retain width and alpha
+separately. A complete child component carries its sources across roles
+and presets. For example, using the line band as the regression band
+retains the line band's 46/255 coefficient and its automatic status.
+
+A consuming setter changes just its field. On components with sourced
+leaves, Rust `copy_with` takes the constructor fields in order, each
+wrapped in `Option`: `None` keeps the original and `Some(None)` disables
+an optional field. `DataOutlineTheme::copy_with_mapped` edits width and
+alpha together on a mapped outline. Python `copy_with` keeps omitted
+keywords and uses `None` to disable an optional field. The native value
+validates the combined edit. Reading a getter leaves the declaration intact.
+These sources do not change the rendering defaults listed below.
 
 ## Compound Paint And Mark Components
 
@@ -658,21 +684,19 @@ on both sides. Extra ordered stops are valid. No sorting, repair, epsilon merge,
 transparent stop or arbitrary count cap occurs. `neutral()` derives from 0.5.
 Interpolation is the fixed first-party OKLab model in `crates/lichtung-plot/src/theme/color.rs`.
 
-ColorScales owns qualitative, sequential and diverging values plus explicit
-sequential/diverging role-setting flags. Every built-in sequential sequence is
+ColorScales owns qualitative, sequential and diverging values and their
+independent sources. Every built-in sequential sequence is
 `0:#F7FBFF -> 1:#08306B`; diverging is
 `0:(49,130,189), 0.5:(247,247,247), 1:(222,45,38)`. Built-in qualitative/independent
 accent seeds are constructed in `crates/lichtung-plot/src/theme/resolved.rs`, with stable exact prefixes.
 Its consuming `qualitative(value)`, `sequential(value)` and `diverging(value)` edits
 pair with borrowed `get_qualitative()`, `get_sequential()` and `get_diverging()`
 readers. Read-only palette/stop/domain inspection retains its bare names.
-Built-in presets construct ColorScales with both role flags false;
-`ColorScales::new`, `sequential(value)` and `diverging(value)` set their supplied
-role flag true even when the gradient value equals a built-in default;
-`qualitative(value)` preserves both flags. Recipe declarations omit inherited gradient fields. A supplied gradient is
-always explicit, including one identical to the preset’s area gradient.
-Python `ColorScales.copy_with` preserves omitted role flags, marks supplied
-fields explicit, and its constructor marks sequential/diverging explicit.
+`ColorScales::new` and its Python constructor make all three mappings
+explicit. Each setter and each supplied `copy_with` field makes just that
+mapping explicit, including a gradient equal to the preset area gradient.
+Recipes omit inherited mappings. Mark accents are independent of the
+qualitative mapping even when the same colors are supplied to both.
 
 Omitted continuous gradients resolve by consumer role against the owning
 ColorScales. `Point` roles (numeric Scatter `point_color`, Beeswarm, numeric
@@ -816,13 +840,41 @@ the independent `[theme]` value. The grammar begins with
 discovers fonts or captures a construction context.
 
 `theme.preset` chooses one complete native built-in (`publication`, `nature`,
-`science`, `chi`; absent means Publication). Named native component fields
-replace that initial value. Each complete validated role group is constructed
+`science`, `chi`; absent means Publication). Optional `theme.reading`
+applies `paper`, `screen`, `presentation` or `poster` before any edits.
+Named native component fields replace that initial value. Each complete
+validated role group is constructed
 once with all its actual fields, so a coordinated override need not pass an
 intermediate invalid sibling configuration. Unknown fields and incompatible
 values are errors. An explicitly disabled optional component is `false`;
 omission retains the initial component. All complete values round-trip through
-the same native constructors. Opaque colors use `"#RRGGBB"`; nonopaque paint
+the same native constructors.
+
+For fields with automatic sources, an omitted field inherits from its
+parent and slot. A supplied leaf is explicit, regardless of value. A
+transplanted component can select its own `base` when those defaults
+would lose its source. `base.preset` selects a native preset and
+`base.role` names the original role when multiple roles share the type.
+`base.reading` selects reading dimensions. A resized line can additionally
+name `base.size_role` when a move preceded the size change. An outline
+width alone can inherit the common pen from `{reading="paper"}` without
+inheriting any preset color. An optional outline table, even `{}`, sets
+presence and inherits omitted payload fields if a base exists.
+
+```toml
+recipe_version = "0.7.0"
+[theme]
+preset = "nature"
+reading = "paper"
+[theme.marks.fills.bands.regression_band]
+base = { preset = "nature", role = "line_band" }
+[theme.marks.data_lines.series_line]
+width = 2.25
+[theme.marks.points.primary]
+outline = false
+```
+
+Opaque colors use `"#RRGGBB"`; nonopaque paint
 uses `{rgb="#RRGGBB", alpha=...}` with the actual binary64 coefficient.
 `"#RRGGBBAA"` input retains AA/255 semantics. Directional lengths carry exactly
 one of `em`, `px`, `short_side`; dimensionless ratios can use an explicit
