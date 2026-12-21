@@ -6,7 +6,7 @@
 
 mod inspect;
 mod local;
-mod rules;
+pub(super) mod rules;
 mod sample;
 mod spec;
 #[cfg(test)]
@@ -65,6 +65,8 @@ pub enum PublicationCheck {
     MarkContrast,
     /// Evidence of visible or hidden ink at frozen paint occurrences.
     MarkVisibility,
+    /// Static evidence of numeric color mappings in the frozen figure.
+    ColorScale,
     /// Embedded raster image effective resolution in PPI.
     RasterResolution,
     /// Native font embedding or external SVG font availability.
@@ -95,6 +97,7 @@ impl PublicationCheck {
             Self::TextContrast => "text_contrast",
             Self::MarkContrast => "mark_contrast",
             Self::MarkVisibility => "mark_visibility",
+            Self::ColorScale => "color_scale",
             Self::RasterResolution => "raster_resolution",
             Self::FontEmbedding => "font_embedding",
             Self::Transform => "transform",
@@ -125,15 +128,47 @@ pub struct PublicationSite {
     pub position_css_px: (f64, f64),
 }
 
-/// Coverage of a local appearance check. Occurrence counts partition its candidates.
+/// The source mapping owner of a static color-scale finding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicationScaleScope {
+    /// Panel of the selected mapping, relative to the native figure.
+    pub panel: crate::layout::PanelPath,
+    /// Actual layer slot in the panel, when present.
+    pub layer: Option<crate::elements::LayerSlot>,
+    /// Aesthetic channel using the mapping.
+    pub channel: crate::scales::ScaleChannel,
+    /// Nearest placement ordinal, local to its enclosing figure.
+    pub placement: Option<usize>,
+    /// Accessibility node of the enclosing figure or placement in this page.
+    pub owner: Option<usize>,
+}
+
+#[derive(Debug)]
+pub(crate) struct FrozenColorScale {
+    pub(crate) panel: crate::layout::PanelPath,
+    pub(crate) layer: Option<crate::elements::LayerSlot>,
+    pub(crate) channel: crate::scales::ScaleChannel,
+    pub(crate) evidence: ScaleEvidence,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum ScaleEvidence {
+    Periodic { open: bool },
+    Binned { equal: usize, checked: usize },
+    Missing,
+    Custom,
+    Unsupported,
+}
+/// Coverage of a local appearance check. Counts partition its candidates.
+/// For color scales the candidates are mapping occurrences, not pixel sites.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct PublicationCoverage {
-    /// Occurrences with at least one attributed pixel site.
+    /// Occurrences with attributed pixel sites or measured static source evidence.
     pub measured: usize,
     /// Measured occurrences with at least one attempted but unattributed site.
     /// This is a subset of `measured`.
     pub partial: usize,
-    /// Occurrences with no attributed site despite enabled sampling.
+    /// Occurrences with insufficient evidence for the check.
     pub unknown: usize,
     /// Occurrences for which sampling was disabled.
     pub disabled: usize,
@@ -156,6 +191,7 @@ pub struct PublicationFinding {
     unit: Option<&'static str>,
     message: String,
     site: Option<PublicationSite>,
+    scale_scope: Option<Box<PublicationScaleScope>>,
     local_counts: Option<(usize, usize)>,
     reason: Option<&'static str>,
 }
@@ -191,19 +227,25 @@ impl PublicationFinding {
         self.site.as_ref()
     }
 
+    /// Source owner of a static numeric mapping finding, when known.
+    #[must_use]
+    pub fn scale_scope(&self) -> Option<&PublicationScaleScope> {
+        self.scale_scope.as_deref()
+    }
+
     /// Stable identifier of the local condition, if applicable.
     #[must_use]
     pub const fn reason(&self) -> Option<&'static str> {
         self.reason
     }
 
-    /// Affected paint occurrences in the finding's owner group.
+    /// Affected occurrences or source comparisons in the finding's group.
     #[must_use]
     pub fn affected(&self) -> Option<usize> {
         self.local_counts.map(|(affected, _)| affected)
     }
 
-    /// Occurrences in that owner group considered for this finding's condition.
+    /// Occurrences or source comparisons considered for this finding's condition.
     #[must_use]
     pub fn checked(&self) -> Option<usize> {
         self.local_counts.map(|(_, checked)| checked)
@@ -228,6 +270,7 @@ pub struct PublicationReport {
     spec: PublicationSpec,
     sample: Option<sample::Summary>,
     local: [PublicationCoverage; 3],
+    color_scales: PublicationCoverage,
     source_width_mm: f64,
     source_height_mm: f64,
     final_height_mm: f64,
@@ -287,7 +330,7 @@ impl PublicationReport {
         self.sample.and_then(|s| s.max_contrast)
     }
 
-    /// Evidence coverage for text contrast, mark contrast, or mark visibility.
+    /// Evidence coverage for local appearance and static numeric color checks.
     /// The mark contrast coverage describes local measurements only.
     #[must_use]
     pub fn local_coverage(&self, check: PublicationCheck) -> Option<PublicationCoverage> {
@@ -295,6 +338,7 @@ impl PublicationReport {
             PublicationCheck::TextContrast => 0,
             PublicationCheck::MarkContrast => 1,
             PublicationCheck::MarkVisibility => 2,
+            PublicationCheck::ColorScale => return Some(self.color_scales),
             _ => return None,
         };
         Some(self.local[index])
@@ -523,8 +567,9 @@ impl Output {
         spec: PublicationSpec,
     ) -> Result<PublicationReport> {
         crate::operation::phase(crate::errors::OperationPhase::Check)?;
-        let obs = inspect::inspect(self, spec)?;
+        let mut obs = inspect::inspect(self, spec)?;
         let mut findings = rules::evaluate(spec, &obs);
+        findings.append(&mut obs.color_scales.findings);
         let (sample, local) = sample::inspect(self, spec, &obs.local, &mut findings)?;
         if let Some(summary) = sample {
             rules::evaluate_sample(summary, &mut findings);
@@ -534,6 +579,7 @@ impl Output {
             spec,
             sample,
             local,
+            color_scales: obs.color_scales.coverage,
             source_width_mm: obs.source_width_mm,
             source_height_mm: obs.source_height_mm,
             final_height_mm: obs.final_height_mm,

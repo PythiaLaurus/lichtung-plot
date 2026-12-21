@@ -48,6 +48,12 @@ impl Output {
         self.device_page(false)
     }
 
+    pub(super) fn audit_device_page(
+        &self,
+    ) -> Result<(PublicationPage, super::audit::rules::ColorScaleReview)> {
+        build::Builder::default().finish_audit(self)
+    }
+
     pub(super) fn embedded_device_page(&self, transparent: bool) -> Result<PublicationPage> {
         let mut builder = build::Builder::default();
         builder.transparent = transparent;

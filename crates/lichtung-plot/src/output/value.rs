@@ -48,6 +48,16 @@ impl Output {
         }
     }
 
+    pub(crate) fn with_color_scale(
+        mut self,
+        mapping: crate::output::audit::FrozenColorScale,
+    ) -> Self {
+        Arc::get_mut(&mut self.scene)
+            .expect("standalone output has not been shared")
+            .color_scales = Some(Arc::from([mapping]));
+        self
+    }
+
     /// Frozen canonical scene width in CSS pixels.
     ///
     /// This is the SVG root width, independent of PNG raster sizing. Inspecting

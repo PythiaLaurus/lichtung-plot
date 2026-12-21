@@ -851,6 +851,26 @@ impl SequentialGradient {
         )
     }
 
+    /// Read the declared stops as scalar consumers do when building their
+    /// effective ramp. The caller supplies a finite fraction in [0, 1].
+    pub(crate) fn source_stop_color(&self, fraction: f64) -> Result<OpaqueColor> {
+        let position = if self.cyclic && fraction >= 1.0 {
+            0.0
+        } else {
+            fraction
+        };
+        let upper = self.stops.partition_point(|stop| stop.offset() < position);
+        let lower = upper.saturating_sub(1);
+        eval_stops(
+            &self.stops[lower..=upper],
+            position,
+            self.space,
+            self.hue_direction,
+            self.gamut,
+            false,
+        )
+    }
+
     /// Sample `n >= 1` colors into a fixed [`QualitativePalette`] (`22`).
     /// Non-cyclic gradients include both endpoints (`n == 1` returns midpoint `0.5`);
     /// cyclic gradients sample half-open `[0, 1)` without repeating the endpoint.

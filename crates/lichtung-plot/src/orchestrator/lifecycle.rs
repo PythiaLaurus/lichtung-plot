@@ -258,6 +258,10 @@ fn replay_scene(
     Ok((scene, results, collector))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "captures winning scopes alongside existing frozen projections and paint"
+)]
 pub(crate) fn capture_selected(
     root: &Root<'_>,
     mut plan: MeasuredOwnedPlan,
@@ -284,8 +288,15 @@ pub(crate) fn capture_selected(
         let placements = plot.source.floating_components_spec();
         has_placements |= !placements.is_empty();
     }
-    let (winning_panels, projection_index) =
-        capture_winning_panel_projections(root, &plan, has_placements)?;
+    let legends = crate::canvas::captured_legends(root, &plan)?.map(std::sync::Arc::new);
+    let mut color_scales = Vec::new();
+    let (winning_panels, projection_index) = capture_winning_panel_projections(
+        root,
+        &plan,
+        has_placements,
+        legends.as_deref(),
+        &mut color_scales,
+    )?;
     {
         let mut guard = root
             .operation
@@ -293,6 +304,7 @@ pub(crate) fn capture_selected(
             .lock()
             .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?;
         guard.set_panels(std::sync::Arc::clone(&winning_panels));
+        guard.color_scales = color_scales;
     }
     let provisional_report = if has_placements {
         Some(crate::layout::LayoutReport::capture(root, &plan, &[])?)
@@ -305,7 +317,6 @@ pub(crate) fn capture_selected(
     } else {
         None
     };
-    let legends = crate::canvas::captured_legends(root, &plan)?.map(std::sync::Arc::new);
     let placement_context = crate::canvas::CanvasPlacementContext::new(
         provisional_report.as_ref(),
         &winning_panels,
@@ -313,13 +324,12 @@ pub(crate) fn capture_selected(
         retained_fonts.as_ref(),
         &root.floating_guides,
     );
-    let texts = crate::text::target::LayoutTexts::new(root.legend_destinations()?);
     let mut replay = capture_calls(
         plan.size,
         verifier,
         stage,
         retained_fonts.clone(),
-        texts,
+        crate::text::target::LayoutTexts::new(root.legend_destinations()?),
         legends,
         |backend| {
             let (width, height) = plan.size.layout_dimensions()?;
@@ -362,6 +372,15 @@ pub(crate) fn capture_selected(
         },
     )?;
     replay.semantics.declarations(root)?;
+    let color_scales = std::mem::take(
+        &mut root
+            .operation
+            .drawn_collector
+            .lock()
+            .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?
+            .color_scales,
+    );
+    replay.color_scales = (!color_scales.is_empty()).then(|| color_scales.into());
     Ok(replay)
 }
 
@@ -373,6 +392,8 @@ fn capture_winning_panel_projections(
     root: &Root<'_>,
     plan: &MeasuredOwnedPlan,
     build_projection_index: bool,
+    legends: Option<&crate::decorations::legend::CapturedLegends>,
+    color_scales: &mut Vec<crate::output::audit::FrozenColorScale>,
 ) -> Result<
     (
         std::sync::Arc<[crate::elements::drawn::CapturedPanelProjection]>,
@@ -409,6 +430,7 @@ fn capture_winning_panel_projections(
     let mut panel_levels = build_projection_index.then(Vec::new);
     let mut push_plot = |level_id: usize, plot: &MeasuredPlotPlan| -> Result<(), Error> {
         let registered = root.plot(&plot.plot_id)?;
+        registered.capture_color_scales(&plot.panel_path, legends, color_scales)?;
         let root_id = || panel_root_id(registered, &plot.result);
         match plot.result.marks.as_deref().map(|marks| &marks.payload) {
             Some(MarkPayload::Matrix(mp)) => {
@@ -1747,11 +1769,21 @@ pub(super) fn place_trained_panel(
                 None,
                 &root.floating_guides,
             );
-            root.operation
-                .drawn_collector
-                .lock()
-                .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?
-                .placement_size = Some((width, height));
+            {
+                let mut drawn = root
+                    .operation
+                    .drawn_collector
+                    .lock()
+                    .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?;
+                drawn.placement_size = Some((width, height));
+                if let MeasuredRootContent::Single { plot, .. } = &plan.content {
+                    root.plot(&plot.plot_id)?.capture_color_scales(
+                        &plot.panel_path,
+                        None,
+                        &mut drawn.color_scales,
+                    )?;
+                }
+            }
             capture.complete(
                 &root.operation,
                 Some(&verifier),

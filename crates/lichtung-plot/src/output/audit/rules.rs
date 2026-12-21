@@ -2,7 +2,95 @@
 
 use super::inspect::{BoldStatus, InspectionFlags, Observations};
 use super::spec::{PublicationPreset, PublicationSpec};
-use super::{PublicationCheck, PublicationFinding, PublicationSeverity};
+use super::{
+    FrozenColorScale, PublicationCheck, PublicationCoverage, PublicationFinding,
+    PublicationScaleScope, PublicationSeverity, ScaleEvidence,
+};
+
+#[derive(Debug, Default)]
+pub(in crate::output) struct ColorScaleReview {
+    pub(in crate::output) coverage: PublicationCoverage,
+    pub(in crate::output) findings: Vec<PublicationFinding>,
+}
+
+impl ColorScaleReview {
+    pub(in crate::output) fn mapping(
+        &mut self,
+        mapping: &FrozenColorScale,
+        placement: Option<usize>,
+        owner: Option<usize>,
+    ) -> crate::Result<()> {
+        use ScaleEvidence::{Binned, Custom, Missing, Periodic, Unsupported};
+
+        let (reason, message, counts) = match mapping.evidence {
+            Periodic { open } => {
+                self.coverage.measured += 1;
+                if !open {
+                    return Ok(());
+                }
+                ("open_periodic_seam", "The source colors approaching the two sides of the period differ. Use matching endpoint colors and alpha for a closed seam.", Some((1, 1)))
+            }
+            Binned { equal, checked } => {
+                self.coverage.measured += 1;
+                if equal == 0 {
+                    return Ok(());
+                }
+                ("identical_adjacent_bins", "Adjacent bins have exactly the same source color. Give neighboring bins distinct source colors or revise the boundaries.", Some((equal, checked)))
+            }
+            Missing => ("missing_source_mapping", "No effective numeric color mapping was frozen for this channel.", None),
+            Custom => ("custom_normalization", "The source mapping uses a custom normalization. Its behavior is unknown to this static check.", None),
+            Unsupported => ("unsupported_source_mapping", "This check only covers periodic seam closure and exact adjacent bin colors. It does not assess sequential, diverging or combined color mappings.", None),
+        };
+        if counts.is_none() {
+            self.coverage.unknown += 1;
+        }
+        crate::layout::fit::reserve_growth(&mut self.findings, 1, "color scale findings")?;
+        self.findings.push(PublicationFinding {
+            severity: if counts.is_some() {
+                PublicationSeverity::Advisory
+            } else {
+                PublicationSeverity::Limitation
+            },
+            check: PublicationCheck::ColorScale,
+            measured: None,
+            unit: None,
+            message: message.into(),
+            site: None,
+            scale_scope: Some(Box::new(PublicationScaleScope {
+                panel: mapping.panel.clone(),
+                layer: mapping.layer,
+                channel: mapping.channel,
+                placement,
+                owner,
+            })),
+            local_counts: counts.or(Some((1, 1))),
+            reason: Some(reason),
+        });
+        Ok(())
+    }
+
+    pub(super) fn assets_without_source(&mut self, count: usize) -> crate::Result<()> {
+        if count == 0 {
+            return Ok(());
+        }
+        self.coverage.unknown += count;
+        crate::layout::fit::reserve_growth(&mut self.findings, 1, "color scale findings")?;
+        self.findings.push(PublicationFinding {
+            severity: PublicationSeverity::Limitation,
+            check: PublicationCheck::ColorScale,
+            measured: None,
+            unit: None,
+            message:
+                "No effective source numeric color mapping is available for these embedded assets."
+                    .into(),
+            site: None,
+            scale_scope: None,
+            local_counts: Some((count, count)),
+            reason: Some("asset_without_source_mapping"),
+        });
+        Ok(())
+    }
+}
 
 const BOUND_EPS: f64 = 1e-3;
 const TARGET_PT_TOL: f64 = 0.05;
@@ -22,6 +110,7 @@ fn push(
         unit,
         message,
         site: None,
+        scale_scope: None,
         local_counts: None,
         reason: None,
     });

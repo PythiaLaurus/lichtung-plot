@@ -202,6 +202,28 @@ impl EffectiveScaleOverrides {
             )
     }
 
+    fn native_numeric_color_channel(
+        source: &PlotDescription,
+    ) -> Option<crate::scales::ScaleChannel> {
+        use crate::{
+            plots::PlotKind,
+            scales::{ColorChannel, ScaleChannel},
+        };
+        match source.kind() {
+            PlotKind::Heatmap => Some(ScaleChannel::FillColor),
+            PlotKind::Beeswarm if source.color_col().is_some() => Some(ScaleChannel::PointColor),
+            PlotKind::Scatter
+                if matches!(
+                    source.point_color_spec(),
+                    Some(ColorChannel::Numeric { .. })
+                ) =>
+            {
+                Some(ScaleChannel::PointColor)
+            }
+            _ => None,
+        }
+    }
+
     /// Install the unconstrained primary candidate at the same boundary as
     /// coordinated selections, including native layers on a borrowed projection.
     pub(crate) fn install_local_continuous(
@@ -209,27 +231,12 @@ impl EffectiveScaleOverrides {
         source: &PlotDescription,
         theme: &crate::theme::ResolvedTheme,
     ) -> Result<(), Error> {
-        use crate::{
-            elements::LayerSlot,
-            plots::PlotKind,
-            scales::{ColorChannel, ScaleChannel},
-        };
-        let channel = match source.kind() {
-            PlotKind::Heatmap => ScaleChannel::FillColor,
-            PlotKind::Beeswarm if source.color_col().is_some() => ScaleChannel::PointColor,
-            PlotKind::Scatter
-                if matches!(
-                    source.point_color_spec(),
-                    Some(ColorChannel::Numeric { .. })
-                ) =>
-            {
-                ScaleChannel::PointColor
-            }
-            _ => return Ok(()),
+        let Some(channel) = Self::native_numeric_color_channel(source) else {
+            return Ok(());
         };
         if let std::collections::hash_map::Entry::Vacant(slot) =
             self.continuous_scales
-                .entry((LayerSlot::Primary, channel, None))
+                .entry((crate::elements::LayerSlot::Primary, channel, None))
         {
             let selection = source.continuous_selection_in(theme.color_scales())?;
             slot.insert(std::sync::Arc::new(selection));
@@ -514,6 +521,136 @@ pub(crate) struct PlotRegistration<'src> {
     /// Frozen content-provider axes have fixed domains; measurement must not
     /// treat their unset source windows as automatic expansion opportunities.
     pub(crate) fixed_raw_windows: Option<[crate::layout::RawWindow; 2]>,
+}
+
+impl PlotRegistration<'_> {
+    pub(crate) fn capture_color_scales(
+        &self,
+        panel: &crate::layout::PanelPath,
+        legends: Option<&crate::decorations::legend::CapturedLegends>,
+        summary: &mut Vec<crate::output::audit::FrozenColorScale>,
+    ) -> Result<(), Error> {
+        use crate::{
+            builder::AddedLayerContent,
+            elements::LayerSlot,
+            output::audit::{FrozenColorScale, ScaleEvidence},
+            scales::{ColorChannel, ScaleChannel},
+        };
+
+        let mut push = |layer, channel, evidence| {
+            crate::layout::fit::reserve_growth(summary, 1, "frozen color scale summaries")?;
+            summary.push(FrozenColorScale {
+                panel: panel.clone(),
+                layer: self.source.layer_mount(layer).layer_slot(),
+                channel,
+                evidence,
+            });
+            Ok::<_, Error>(())
+        };
+        let numeric_channel = |source: &PlotDescription| {
+            EffectiveScaleOverrides::native_numeric_color_channel(source).or_else(|| {
+                matches!(
+                    source.point_color_spec(),
+                    Some(ColorChannel::Numeric { .. } | ColorChannel::Components { .. })
+                )
+                .then_some(ScaleChannel::PointColor)
+            })
+        };
+        let legend = legends
+            .map(|legends| legends.panel(panel))
+            .transpose()?
+            .flatten();
+        let evidence = |registered: &Self, layer, channel| {
+            let Some(selected) = registered.scope.scales.continuous_scale(layer, channel) else {
+                return Ok(
+                    if matches!(
+                        registered.source.point_color_spec(),
+                        Some(ColorChannel::Components { .. })
+                    ) {
+                        ScaleEvidence::Unsupported
+                    } else {
+                        ScaleEvidence::Missing
+                    },
+                );
+            };
+            let paint = Self::captured_bin_paint(legend, selected, channel);
+            crate::theme::ContinuousColors::source_evidence(selected, paint)
+        };
+        if self.source.primary_visible_spec() {
+            if let Some(channel) = numeric_channel(self.source) {
+                push(
+                    LayerSlot::Primary,
+                    channel,
+                    evidence(self, LayerSlot::Primary, channel)?,
+                )?;
+            }
+        }
+        for overlay in self
+            .scientific_overlays
+            .iter()
+            .filter_map(super::scientific_overlay::ScientificOverlaySlot::prepared)
+        {
+            crate::operation::check()?;
+            let registered = &overlay.registration;
+            if overlay.target_panels.contains(panel)
+                && overlay.has_visible_target(self)
+                && registered.source.primary_visible_spec()
+            {
+                if let Some(channel) = numeric_channel(registered.source) {
+                    push(
+                        LayerSlot::Added(overlay.slot),
+                        channel,
+                        evidence(registered, LayerSlot::Primary, channel)?,
+                    )?;
+                }
+            }
+        }
+        let local_panel = self.scope.local_panel_path();
+        let facet = self.scope.numeric_owner.original_facet.as_ref();
+        for entry in self.source.added_layers_spec() {
+            crate::operation::check()?;
+            if let AddedLayerContent::Authored(layer) = &entry.content {
+                if layer.visible && layer.matches_destination(self.source, facet, &local_panel) {
+                    let evidence = match layer.point_color {
+                        Some(ColorChannel::Numeric { .. }) => {
+                            evidence(self, LayerSlot::Added(entry.slot), ScaleChannel::PointColor)?
+                        }
+                        Some(ColorChannel::Components { .. }) => ScaleEvidence::Unsupported,
+                        _ => continue,
+                    };
+                    push(
+                        LayerSlot::Added(entry.slot),
+                        ScaleChannel::PointColor,
+                        evidence,
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn captured_bin_paint<'a>(
+        legend: Option<&'a crate::decorations::legend::FrozenLegend>,
+        selection: &crate::theme::ContinuousColorScale,
+        channel: crate::scales::ScaleChannel,
+    ) -> Option<&'a crate::theme::ColorbarPaint> {
+        use crate::decorations::legend::discrete::GuideSectionBody;
+        // Detachment substitutes linear normalization for a callback. Only
+        // reuse exact, data-only bin paint for the very same selection.
+        if !matches!(
+            selection.get_normalization(),
+            crate::theme::Normalization::Binned { .. }
+        ) {
+            return None;
+        }
+        legend?.descriptor.sections.iter().find_map(|section| {
+            let GuideSectionBody::ContinuousColor(guide) = &section.body else {
+                return None;
+            };
+            (guide.channel == Some(channel) && guide.selection == *selection)
+                .then_some(&guide.paint)
+        })
+    }
 }
 
 #[derive(Debug)]

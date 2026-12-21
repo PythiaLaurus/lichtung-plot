@@ -2703,9 +2703,26 @@ fn prepare_standalone_projected_layer(
             let verifier = crate::font::canonical::SealedTextVerifier::new(
                 prepared.text.prepared_font_environment()?,
             );
+            let mut color_scales = Vec::new();
+            let panel = capture
+                .as_ref()
+                .map_or(&draw.owner, |capture| capture.active_panel);
+            prepared
+                .overlay
+                .registration
+                .capture_color_scales(panel, None, &mut color_scales)?;
             if let Some(capture) = capture.as_mut() {
                 let mut draw = draw;
                 draw.mount(capture, &prepared.operation);
+                for mapping in &mut color_scales {
+                    mapping.layer = draw.primary_context.mount.layer_slot();
+                }
+                prepared
+                    .operation
+                    .drawn_collector
+                    .lock()
+                    .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?
+                    .color_scales = color_scales;
                 return capture.complete(
                     &prepared.operation,
                     Some(&verifier),
@@ -2715,7 +2732,7 @@ fn prepare_standalone_projected_layer(
                     |backend| draw.draw(backend, None),
                 );
             }
-            let scene = if let Some(pick) = &prepared.operation.pick_collector {
+            let mut scene = if let Some(pick) = &prepared.operation.pick_collector {
                 // Capture the selected scientific emission once. Replay only sealed
                 // calls, including the very same per-mark owners, to each backend.
                 let calls = crate::orchestrator::capture_calls(
@@ -2761,6 +2778,7 @@ fn prepare_standalone_projected_layer(
                 )?;
                 crate::scene::RenderedScene::new(size, backend.into_output())?
             };
+            scene.color_scales = (!color_scales.is_empty()).then(|| color_scales.into());
             Ok(StandaloneOutput::Frozen(FixedSource::frozen(
                 crate::Output::new(scene),
             )))
@@ -3148,7 +3166,17 @@ fn prepare_standalone_authored_layer(
                     (bounds, (bounds.rect.left(), bounds.rect.top()))
                 }
             };
+            let mapping = authored_color_scale_declaration(layer, capture.as_ref());
             if let Some(capture) = capture.as_mut() {
+                if let Some(mapping) = mapping {
+                    prepared
+                        .operation
+                        .drawn_collector
+                        .lock()
+                        .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?
+                        .color_scales
+                        .push(mapping);
+                }
                 let verifier = prepared
                     .census
                     .as_ref()
@@ -3185,6 +3213,11 @@ fn prepare_standalone_authored_layer(
                 sealed_fonts.as_ref(),
                 pick.as_deref_mut(),
             )?;
+            let out = if let Some(mapping) = mapping {
+                out.with_color_scale(mapping)
+            } else {
+                out
+            };
             Ok(StandaloneOutput::Frozen(
                 FixedSource::frozen_with_local_origin(out, local_origin),
             ))
@@ -3194,6 +3227,32 @@ fn prepare_standalone_authored_layer(
         *target = local;
     }
     Ok(frozen.plan().clone())
+}
+
+fn authored_color_scale_declaration(
+    layer: &AuthoredLayer,
+    capture: Option<&PanelCapture<'_>>,
+) -> Option<crate::output::audit::FrozenColorScale> {
+    use crate::output::audit::{FrozenColorScale, ScaleEvidence};
+    use crate::scales::{ColorChannel, ScaleChannel};
+    let evidence = match layer.point_color {
+        Some(ColorChannel::Numeric { .. }) => ScaleEvidence::Missing,
+        Some(ColorChannel::Components { .. }) => ScaleEvidence::Unsupported,
+        _ => return None,
+    };
+    Some(FrozenColorScale {
+        panel: capture.map_or_else(crate::layout::PanelPath::root, |capture| {
+            capture.active_panel.clone()
+        }),
+        layer: capture.and_then(|capture| {
+            capture
+                .host
+                .layer_mount(LayerSlot::Added(capture.host.added_layers_spec()[0].slot))
+                .layer_slot()
+        }),
+        channel: ScaleChannel::PointColor,
+        evidence,
+    })
 }
 
 pub(crate) fn replay_added_ops(

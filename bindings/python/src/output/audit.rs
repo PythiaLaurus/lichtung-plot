@@ -267,6 +267,49 @@ impl PyPublicationSite {
     }
 }
 
+/// Source mapping scope of a static color-scale finding.
+#[pyclass(
+    name = "PublicationScaleScope",
+    module = "lichtung_plot.output",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq, Eq)]
+struct PyPublicationScaleScope(native::PublicationScaleScope);
+
+#[pymethods]
+impl PyPublicationScaleScope {
+    #[getter]
+    fn panel(&self) -> PyPanelPath {
+        PyPanelPath {
+            native: self.0.panel.clone(),
+        }
+    }
+
+    #[getter]
+    fn layer(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.0
+            .layer
+            .map(|slot| layer_slot_object(py, slot))
+            .transpose()
+    }
+
+    #[getter]
+    fn channel(&self) -> &'static str {
+        self.0.channel.as_str()
+    }
+
+    #[getter]
+    fn placement(&self) -> Option<usize> {
+        self.0.placement
+    }
+
+    #[getter]
+    fn owner(&self) -> Option<usize> {
+        self.0.owner
+    }
+}
 /// Occurrence and site counts for one local appearance check.
 #[pyclass(
     name = "PublicationCoverage",
@@ -365,6 +408,11 @@ impl PyPublicationFinding {
     }
 
     #[getter]
+    fn scale_scope(&self) -> Option<PyPublicationScaleScope> {
+        self.0.scale_scope().cloned().map(PyPublicationScaleScope)
+    }
+
+    #[getter]
     fn affected(&self) -> Option<usize> {
         self.0.affected()
     }
@@ -431,7 +479,7 @@ impl PyPublicationReport {
         self.0.max_pixel_contrast()
     }
 
-    /// Coverage for text_contrast, mark_contrast or mark_visibility.
+    /// Coverage for text_contrast, mark_contrast, mark_visibility or color_scale.
     /// Other check identifiers have no local coverage.
     fn local_coverage(&self, check: &str) -> Option<PyPublicationCoverage> {
         use native::PublicationCheck;
@@ -439,6 +487,7 @@ impl PyPublicationReport {
             "text_contrast" => PublicationCheck::TextContrast,
             "mark_contrast" => PublicationCheck::MarkContrast,
             "mark_visibility" => PublicationCheck::MarkVisibility,
+            "color_scale" => PublicationCheck::ColorScale,
             _ => return None,
         };
         self.0.local_coverage(check).map(PyPublicationCoverage)
@@ -613,5 +662,6 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyPublicationReport>()?;
     module.add_class::<PyPublicationSite>()?;
     module.add_class::<PyPublicationCoverage>()?;
+    module.add_class::<PyPublicationScaleScope>()?;
     module.add_class::<PyPublicationFinding>()
 }

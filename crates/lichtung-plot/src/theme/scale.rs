@@ -437,6 +437,69 @@ pub(crate) enum ColorbarPaint {
 }
 
 impl ContinuousColors {
+    /// Inspect only normalized source paint. No domain lookup or normalization
+    /// evaluation is needed, even for one-sided limits at a periodic seam.
+    pub(crate) fn source_evidence(
+        selection: &ContinuousColorScale,
+        guide: Option<&ColorbarPaint>,
+    ) -> Result<crate::output::audit::ScaleEvidence, Error> {
+        use crate::output::audit::ScaleEvidence;
+
+        let normalization = selection.get_normalization();
+        if !normalization.is_portable() {
+            return Ok(ScaleEvidence::Custom);
+        }
+        if !selection.has_gradient() {
+            return Ok(ScaleEvidence::Missing);
+        }
+        let Some(gradient) = selection.get_sequential_gradient() else {
+            return Ok(ScaleEvidence::Unsupported);
+        };
+        let alpha = selection.get_alpha_range();
+        match normalization {
+            Normalization::Binned { boundaries, .. } => {
+                if boundaries.len() < 2 {
+                    return Ok(ScaleEvidence::Missing);
+                }
+                let bins = boundaries.len() - 1;
+                let mut previous = None;
+                let mut equal = 0;
+                let blocks = match guide {
+                    Some(ColorbarPaint::Bins(blocks)) if blocks.len() == bins => Some(blocks),
+                    _ => None,
+                };
+                for bin in 0..bins {
+                    crate::operation::check()?;
+                    let color = if let Some(blocks) = blocks {
+                        blocks[bin].2
+                    } else {
+                        let fraction = super::normalization::bin_fraction(bin, bins);
+                        let Ok(rgb) = gradient.source_stop_color(fraction) else {
+                            return Ok(ScaleEvidence::Missing);
+                        };
+                        Self::source_alpha(alpha, rgb, fraction)?
+                    };
+                    equal += usize::from(previous == Some(color));
+                    previous = Some(color);
+                }
+                Ok(ScaleEvidence::Binned {
+                    equal,
+                    checked: bins - 1,
+                })
+            }
+            _ if matches!(normalization, Normalization::Cyclic { .. }) || gradient.is_cyclic() => {
+                // At the seam the normalized paint wraps to the first control.
+                // Its left limit approaches the last control and last alpha.
+                let stops = gradient.stops();
+                let first = Self::source_alpha(alpha, stops[0].color(), 0.0)?;
+                let last = Self::source_alpha(alpha, stops[stops.len() - 1].color(), 1.0)?;
+                Ok(ScaleEvidence::Periodic {
+                    open: first != last,
+                })
+            }
+            _ => Ok(ScaleEvidence::Unsupported),
+        }
+    }
     pub(crate) fn same(&self, other: &Self) -> bool {
         if self.domain != other.domain
             || self.neutral != other.neutral
@@ -667,7 +730,15 @@ impl ContinuousColors {
     }
 
     fn apply_alpha(&self, rgb: OpaqueColor, fraction: f64) -> Result<Color, Error> {
-        let Some((a0, a1)) = self.alpha_range else {
+        Self::source_alpha(self.alpha_range, rgb, fraction)
+    }
+
+    fn source_alpha(
+        range: Option<(f64, f64)>,
+        rgb: OpaqueColor,
+        fraction: f64,
+    ) -> Result<Color, Error> {
+        let Some((a0, a1)) = range else {
             return Ok(rgb.into());
         };
         let a = if fraction >= 1.0 {

@@ -218,6 +218,23 @@ fn record(report: &PublicationReport) -> Value {
                 value["reason"] = json!(f.reason());
                 value["affected"] = json!(f.affected());
                 value["checked"] = json!(f.checked());
+            } else if f.check() == PublicationCheck::ColorScale {
+                value["scope"] = json!("static");
+                value["reason"] = json!(f.reason());
+                value["affected"] = json!(f.affected());
+                value["checked"] = json!(f.checked());
+                if let Some(scope) = f.scale_scope() {
+                    let layer = match scope.layer {
+                        Some(LayerSlot::Primary) => json!("primary"),
+                        Some(LayerSlot::Added(index)) => json!(index),
+                        _ => Value::Null,
+                    };
+                    value["scale_scope"] = json!({
+                        "owner": scope.owner, "panel": format!("{:?}", scope.panel),
+                        "channel": scope.channel.as_str(), "layer": layer,
+                        "placement": scope.placement
+                    });
+                }
             } else if f.check() == PublicationCheck::MarkContrast {
                 value["scope"] = json!("whole_page");
             }
@@ -245,7 +262,8 @@ fn record(report: &PublicationReport) -> Value {
                 "mark_contrast": local_coverage(report, PublicationCheck::MarkContrast),
                 "mark_visibility": local_coverage(report, PublicationCheck::MarkVisibility),
                 "source_values": "not_performed", "color_separation": "not_performed",
-                "guide_match": "not_performed", "color_scale": "not_performed"
+                "guide_match": "not_performed",
+                "color_scale": local_coverage(report, PublicationCheck::ColorScale)
             }
         },
         "findings": findings,
@@ -370,7 +388,18 @@ fn summary(
             counts.invisible, counts.measured_sites, counts.attempted_sites, counts.weak_sites
         )?;
     }
-    writeln!(stdout, "Local checks not performed: source values, color separation, guide matching and color scales.")?;
+    let scales = r
+        .local_coverage(PublicationCheck::ColorScale)
+        .expect("static color scale check");
+    writeln!(
+        stdout,
+        "Static color_scale: {} measured, {} unknown.",
+        scales.measured, scales.unknown
+    )?;
+    writeln!(
+        stdout,
+        "Local checks not performed: source values, color separation and guide matching."
+    )?;
     writeln!(stdout, "Findings: {}", r.findings().len())?;
     for finding in r.findings() {
         write_finding(stdout, finding)?;
@@ -411,6 +440,21 @@ fn write_finding(stdout: &mut dyn Write, finding: &PublicationFinding) -> Result
         }
         if let Some((affected, checked)) = finding.affected().zip(finding.checked()) {
             write!(stdout, ", {affected}/{checked} affected")?;
+        }
+        write!(stdout, ")")?;
+    } else if let Some(scope) = finding.scale_scope() {
+        write!(
+            stdout,
+            " ({:?}, layer {:?}, {}",
+            scope.panel,
+            scope.layer,
+            scope.channel.as_str()
+        )?;
+        if let Some(placement) = scope.placement {
+            write!(stdout, ", placement {placement}")?;
+        }
+        if let Some((affected, checked)) = finding.affected().zip(finding.checked()) {
+            write!(stdout, "; {affected}/{checked} affected")?;
         }
         write!(stdout, ")")?;
     } else if finding.check() == PublicationCheck::MarkContrast {

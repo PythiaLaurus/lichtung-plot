@@ -1673,6 +1673,12 @@ For a local finding, `finding.site` is a `PublicationSite` with `item`,
 `position_css_px`, and the optional accessibility `owner`, `panel`
 (a `PanelPath`), `role`, `layer` and `placement`. `reason` identifies the
 condition; `affected` and `checked` count occurrences in that owner group.
+
+`report.local_coverage("color_scale")` counts numeric mapping occurrences
+with static source evidence or unknown coverage, even if sampling is off.
+It checks periodic seams and exact adjacent bin colors. A `color_scale`
+finding uses `finding.scale_scope` for the panel, layer, channel, nearest
+placement and figure owner where known. The check has no pixel sites.
 The representative position may describe clipped or unresolved geometry
 rather than a sampled pixel. Whole-page bounds and unrelated findings have
 no local site.

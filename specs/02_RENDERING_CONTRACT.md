@@ -1872,6 +1872,21 @@ not imply a panel or layer. Counts cover paint occurrences and measured
 sites, not source rows or full mark areas. Empty findings and incomplete
 coverage are not a pass.
 
+`color_scale` is a source check that also runs without sampling. The
+accepted native panels retain a callback-free summary per numeric mapping
+scope, independent of whether a key is drawn. It checks the one-sided source
+RGBA limits of a periodic mapping and exact source RGBA equality of adjacent
+resolved bins. A measured mapping only establishes those tests; it does not
+assess perceptual separation, monotonicity, diverging wings, composition of
+color channels, guide agreement or original data values. Unsupported or
+custom mappings and eligible declarations or external assets without
+effective source evidence count as unknown. Style-only paint is not a
+numeric mapping. Repeated placements share the summary and count separately.
+Findings identify the actual panel, layer, channel and placement where known,
+without inventing a mark or pixel site. For these findings, affected and
+checked counts refer to the seam or adjacent bin pairs, or to scopes with
+missing evidence; the coverage denominator counts mapping occurrences or
+assets without source information.
 Native scatter markers retain their identity when emitted as vector paths.
 Each marker, including an outline-only marker, contributes the larger of its
 two unoutlined bounding-box dimensions once. Use the original non-transparent

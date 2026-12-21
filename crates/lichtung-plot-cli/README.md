@@ -111,8 +111,10 @@ embedded bitmaps at final size. Check `findings` and `coverage` even on exit
 0. Black axes on white can give a whole-page upper bound of 21:1 while the
 points are nearly invisible. Check the counts in `coverage.local_checks`.
 Local findings have `scope="local"` and a `site`, separate from the
-whole-page upper bound. Source values, color separation, guide matching
-and color scale checks are not performed.
+whole-page upper bound. `color_scale` checks periodic source color seams and
+exact equality between adjacent bin colors, even with `--no-sampling`.
+These findings use `scope="static"` and include `scale_scope` when the source
+owner is known. Source values, color separation and guide matching are not performed.
 For pages or frames, inspect each entry of `reports` in order. Each includes
 an `occurrence` with a zero-based index, optional name and, for frames, exact
 duration. Text output numbers pages and frames from one.

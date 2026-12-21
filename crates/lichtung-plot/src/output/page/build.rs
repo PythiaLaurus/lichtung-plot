@@ -47,6 +47,8 @@ pub(super) struct Builder {
     layer: Option<Arc<str>>,
     depth: usize,
     root_clip: Option<PublicationPath>,
+    color_scales: Option<crate::output::audit::rules::ColorScaleReview>,
+    placement_ordinal: Option<usize>,
     implicit_clips: usize,
     pub(super) next_text_id: usize,
     pub(super) next_mark: MarkOrigin,
@@ -61,22 +63,47 @@ pub(super) fn rect_path(rect: Rect) -> Result<PublicationPath> {
 }
 
 impl Builder {
-    pub(super) fn finish(mut self, output: &Output) -> Result<PublicationPage> {
+    pub(super) fn finish(self, output: &Output) -> Result<PublicationPage> {
+        self.build(output).map(|(page, _)| page)
+    }
+
+    pub(super) fn finish_audit(
+        mut self,
+        output: &Output,
+    ) -> Result<(
+        PublicationPage,
+        crate::output::audit::rules::ColorScaleReview,
+    )> {
+        self.color_scales = Some(crate::output::audit::rules::ColorScaleReview::default());
+        self.build(output)
+            .map(|(page, review)| (page, review.expect("audit review enabled")))
+    }
+
+    fn build(
+        mut self,
+        output: &Output,
+    ) -> Result<(
+        PublicationPage,
+        Option<crate::output::audit::rules::ColorScaleReview>,
+    )> {
         self.root_clip = Some(rect_path(output.scene().viewport()?)?);
         self.base = Some(0);
         self.output(output)?;
         if self.depth != 0 {
             return Err(Error::Render("unbalanced publication page".into()));
         }
-        Ok(PublicationPage(Arc::new(Page {
-            size: (output.width(), output.height()),
-            physical: output.physical_size(),
-            items: self.items,
-            accessibility: output.accessibility().clone(),
-            fonts: self.fonts,
-            images: self.images,
-            description: self.description,
-        })))
+        Ok((
+            PublicationPage(Arc::new(Page {
+                size: (output.width(), output.height()),
+                physical: output.physical_size(),
+                items: self.items,
+                accessibility: output.accessibility().clone(),
+                fonts: self.fonts,
+                images: self.images,
+                description: self.description,
+            })),
+            self.color_scales,
+        ))
     }
 
     pub(super) fn push(&mut self, op: Op) -> Result<()> {
@@ -184,6 +211,12 @@ impl Builder {
         inserts: &[(usize, &FrozenPlacement)],
         extent: Option<Rect>,
     ) -> Result<()> {
+        if let Some(review) = &mut self.color_scales {
+            for mapping in output.scene().color_scales.as_deref().unwrap_or_default() {
+                crate::operation::check()?;
+                review.mapping(mapping, self.placement_ordinal, self.base)?;
+            }
+        }
         let source = output.scene().native_outline_source()?;
         let fonts = source.fonts();
         let mut inserts = inserts.iter().peekable();
@@ -237,7 +270,9 @@ impl Builder {
             .base
             .zip(self.report.as_ref().and_then(|r| r.placement(index)))
             .map(|(a, b)| a + b);
+        let parent_placement = self.placement_ordinal.replace(index);
         self.fixed(&item.content)?;
+        self.placement_ordinal = parent_placement;
         self.layer = previous;
         if clip != extent {
             self.push(Op::Pop)?;

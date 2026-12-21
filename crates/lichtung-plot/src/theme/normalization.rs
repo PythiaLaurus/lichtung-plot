@@ -202,6 +202,15 @@ pub(crate) enum NormalizedSample {
     Missing,
 }
 
+#[expect(clippy::cast_precision_loss, reason = "discrete bin index")]
+pub(super) fn bin_fraction(bin: usize, bins: usize) -> f64 {
+    if bins == 1 {
+        0.5
+    } else {
+        bin as f64 / (bins - 1) as f64
+    }
+}
+
 impl Normalization {
     /// Standard linear normalization.
     #[must_use]
@@ -605,13 +614,7 @@ impl Normalization {
                         pos.saturating_sub(1).min(n_bins - 1)
                     }
                 };
-                #[expect(clippy::cast_precision_loss, reason = "discrete bin index")]
-                let frac = if n_bins == 1 {
-                    0.5
-                } else {
-                    bin as f64 / (n_bins - 1) as f64
-                };
-                Ok(NormalizedSample::Fraction(frac))
+                Ok(NormalizedSample::Fraction(bin_fraction(bin, n_bins)))
             }
             Self::ControlPoints { values, positions } => {
                 let first = values[0];

@@ -580,3 +580,73 @@ fn rgba_contrast_tracks_linear_luminance_and_residual_alpha_across_blocks() {
     assert_eq!(findings[0].severity(), PublicationSeverity::Limitation);
     assert_eq!(findings[0].check(), PublicationCheck::MarkContrast);
 }
+
+#[test]
+fn static_color_scale_checks_limits_and_exact_bin_paint() -> Result<()> {
+    use crate::theme::{
+        ColorSpace, ContinuousColorScale, ContinuousColors, Normalization, OpaqueColor,
+        SequentialGradient,
+    };
+    use ScaleEvidence::{Binned, Custom, Periodic};
+
+    let red = OpaqueColor::rgb(180, 20, 40);
+    let blue = OpaqueColor::rgb(20, 80, 180);
+    let ramp = SequentialGradient::blend([red, blue], ColorSpace::Oklab)?;
+    let open = ContinuousColorScale::cyclic(10., 5., Some(ramp.clone()))?;
+    assert_eq!(open.map_value(Some(10.))?, open.map_value(Some(15.))?);
+    assert!(matches!(
+        ContinuousColors::source_evidence(&open, None)?,
+        Periodic { open: true }
+    ));
+
+    let wrapped = ContinuousColorScale::sequential(Some(ramp.clone().with_cyclic(true)), None)?;
+    assert!(matches!(
+        ContinuousColors::source_evidence(&wrapped, None)?,
+        Periodic { open: true }
+    ));
+
+    let loop_ramp = SequentialGradient::blend([red, blue, red], ColorSpace::Oklab)?;
+    let closed = ContinuousColorScale::sequential(Some(loop_ramp), None)?
+        .normalization(Normalization::cyclic(10., 5.)?)?;
+    assert!(matches!(
+        ContinuousColors::source_evidence(&closed, None)?,
+        Periodic { open: false }
+    ));
+    let alpha_seam = closed.alpha_range(Some((0.5, 1.)))?;
+    assert!(matches!(
+        ContinuousColors::source_evidence(&alpha_seam, None)?,
+        Periodic { open: true }
+    ));
+
+    let bins = ContinuousColorScale::binned(
+        [0., 1., 2., 3.],
+        true,
+        Some(SequentialGradient::blend(
+            [red, red, blue],
+            ColorSpace::Oklab,
+        )?),
+    )?;
+    for paint in [
+        None,
+        Some(ContinuousColors::selected((0., 3.), &bins)?.guide_paint([])?),
+    ] {
+        assert!(matches!(
+            ContinuousColors::source_evidence(&bins, paint.as_ref())?,
+            Binned {
+                equal: 1,
+                checked: 2
+            }
+        ));
+    }
+    let custom = ContinuousColorScale::sequential(Some(ramp), None)?.normalization(
+        Normalization::function(
+            |_| panic!("static audit called forward"),
+            |_| panic!("static audit called inverse"),
+        ),
+    )?;
+    assert!(matches!(
+        ContinuousColors::source_evidence(&custom, None)?,
+        Custom
+    ));
+    Ok(())
+}

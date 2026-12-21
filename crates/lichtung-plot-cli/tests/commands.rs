@@ -1067,6 +1067,7 @@ fn publication_report_checks_final_size_before_publishing_the_response_curve() {
     ]);
     let r: Value = serde_json::from_str(&transparent).unwrap();
     check_transparent_publication_record(&r);
+    check_static_color_scale_record(root);
     assert_eq!(std::fs::read(&svg).unwrap(), before);
     std::fs::remove_file(csv).unwrap();
     failure(
@@ -1081,11 +1082,85 @@ fn publication_report_checks_final_size_before_publishing_the_response_curve() {
     );
 }
 
+fn check_static_color_scale_record(root: &Path) {
+    use lichtung_plot::recipe::BindingSource;
+
+    let scale_recipe = root.join("scale.toml");
+    let data = fixture(root, "phase.csv", "x,y,phase\n0,1,0\n1,2,1\n2,1,2\n");
+    let ramp = lichtung_plot::scales::SequentialGradient::blend(
+        [
+            lichtung_plot::style::OpaqueColor::rgb(160, 30, 50),
+            lichtung_plot::style::OpaqueColor::rgb(30, 70, 150),
+        ],
+        lichtung_plot::scales::ColorSpace::Oklab,
+    )
+    .unwrap();
+    let mut recipe = lichtung_plot::Plot::scatter(
+        lichtung_plot::NumericValues::new("x", [0., 1., 2.]),
+        lichtung_plot::NumericValues::new("y", [1., 2., 1.]),
+    )
+    .point_color(lichtung_plot::scales::ColorChannel::numeric(
+        lichtung_plot::NumericValues::new("phase", [0., 1., 2.]),
+    ))
+    .continuous_color_scale(
+        lichtung_plot::scales::ContinuousColorScale::cyclic(0., 3., Some(ramp)).unwrap(),
+    )
+    .get_recipe()
+    .unwrap();
+    let bindings: Vec<_> = recipe
+        .bindings()
+        .iter()
+        .map(|binding| binding.name().to_owned())
+        .collect();
+    assert_eq!(bindings.len(), 3, "{bindings:?}");
+    recipe
+        .add_binding("data", BindingSource::file(data))
+        .unwrap();
+    for name in bindings {
+        let column = if matches!(name.as_str(), "x" | "y") {
+            &name
+        } else {
+            "phase"
+        };
+        recipe
+            .set_binding_source(&name, BindingSource::binding("data").key(column))
+            .unwrap();
+    }
+    recipe.write(&scale_recipe).unwrap();
+    let output = success(&[
+        "publication-report",
+        path(&scale_recipe),
+        "--width-mm",
+        "89",
+        "--no-sampling",
+        "--json",
+    ]);
+    let scale: Value = serde_json::from_slice(&output).unwrap();
+    assert!(scale["sample_width_px"].is_null());
+    assert_eq!(
+        scale["coverage"]["local_checks"]["color_scale"]["measured"],
+        1
+    );
+    let finding = scale["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["check"] == "color_scale")
+        .unwrap();
+    assert_eq!(finding["scope"], "static");
+    assert_eq!(finding["reason"], "open_periodic_seam");
+    assert_eq!(finding["scale_scope"]["channel"], "point_color");
+    assert_eq!(finding["scale_scope"]["layer"], "primary");
+    assert!(finding["site"].is_null());
+}
+
 fn check_transparent_publication_record(r: &Value) {
     assert_eq!(r["coverage"]["max_pixel_contrast"], "unknown_background");
     let coverage = &r["coverage"]["local_checks"];
     assert!(coverage["mark_contrast"]["unknown"].as_u64().unwrap() > 0);
-    assert_eq!(coverage["color_scale"], "not_performed");
+    assert_eq!(coverage["color_scale"]["measured"], 0);
+    assert_eq!(coverage["color_scale"]["unknown"], 0);
+    assert_eq!(coverage["color_scale"]["attempted_sites"], 0);
     assert!(r["findings"].as_array().unwrap().iter().any(|f| {
         f["check"] == "mark_contrast"
             && f["scope"] == "local"

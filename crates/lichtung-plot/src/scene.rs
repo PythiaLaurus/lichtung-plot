@@ -37,6 +37,7 @@ pub(crate) struct RenderedScene {
     fragment_ink: Option<Box<crate::elements::drawn::FragmentInk>>,
     drawn_registry: Option<Arc<crate::elements::drawn::DrawnRegistry>>,
     captured_legends: Option<Arc<crate::decorations::legend::CapturedLegends>>,
+    pub(crate) color_scales: Option<Arc<[crate::output::audit::FrozenColorScale]>>,
 }
 
 impl fmt::Debug for RenderedScene {
@@ -57,6 +58,7 @@ impl fmt::Debug for RenderedScene {
             .field("has_fragment_ink", &self.fragment_ink.is_some())
             .field("has_drawn_registry", &self.drawn_registry.is_some())
             .field("has_captured_legends", &self.captured_legends.is_some())
+            .field("has_color_scales", &self.color_scales.is_some())
             .finish()
     }
 }
@@ -95,6 +97,7 @@ impl RenderedScene {
             fragment_ink: None,
             drawn_registry: None,
             captured_legends: None,
+            color_scales: plan.and_then(|plan| plan.color_scales.clone()),
         })
     }
 

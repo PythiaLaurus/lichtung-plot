@@ -741,6 +741,7 @@ impl Review {
                 severity, check, measured, unit: measured.map(|_| "ratio"),
                 message: if measured.is_some() { format!("{message} Threshold: {threshold}:1.") } else { message.into() },
                 site: Some(scene.site(&scene.marks[witness.mark], witness.point)?),
+                scale_scope: None,
                 local_counts: Some((count.affected, checked)),
                 reason: Some(reason),
             });

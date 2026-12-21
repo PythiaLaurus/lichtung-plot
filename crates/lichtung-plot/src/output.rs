@@ -1,7 +1,7 @@
 //! Publication options.
 
 pub(crate) mod accessibility;
-mod audit;
+pub(crate) mod audit;
 pub(crate) mod delivery;
 mod device;
 mod format;
@@ -38,7 +38,8 @@ pub use accessibility::{
 };
 pub use audit::{
     PublicationCheck, PublicationCoverage, PublicationFinding, PublicationPreset,
-    PublicationReport, PublicationSeverity, PublicationSite, PublicationSpec,
+    PublicationReport, PublicationScaleScope, PublicationSeverity, PublicationSite,
+    PublicationSpec,
 };
 pub use delivery::ArchiveOptions;
 pub use device::{
