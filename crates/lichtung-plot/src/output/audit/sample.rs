@@ -6,7 +6,7 @@ use crate::output::{PixelOptions, PngSizing};
 use crate::theme::contrast::{contrast, linear_channel, luminance};
 use crate::{operation, Output, Result};
 
-use super::PublicationSpec;
+use super::{local, PublicationCoverage, PublicationFinding, PublicationSpec};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Summary {
@@ -30,7 +30,12 @@ pub(super) fn dimensions(size: RootSize, spec: PublicationSpec) -> Result<Option
     }
 }
 
-pub(super) fn inspect(output: &Output, spec: PublicationSpec) -> Result<Option<Summary>> {
+pub(super) fn inspect(
+    output: &Output,
+    spec: PublicationSpec,
+    local_scene: &local::Scene,
+    findings: &mut Vec<PublicationFinding>,
+) -> Result<(Option<Summary>, [PublicationCoverage; 3])> {
     let scene = output.scene();
     let mut options = PixelOptions::default().transparent(spec.get_transparent());
     if let Some(matte) = spec.get_matte() {
@@ -39,7 +44,7 @@ pub(super) fn inspect(output: &Output, spec: PublicationSpec) -> Result<Option<S
     // Supply exact dimensions to the existing target validator. Calling the
     // public pixel API here would install a separate operation scope.
     let Some(dimensions) = dimensions(scene.size(), spec)? else {
-        return Ok(None);
+        return Ok((None, local::review(local_scene, None, spec, findings)?));
     };
     operation::phase(OperationPhase::Write)?;
     let pixels = scene.pixels(&options, Some(dimensions))?;
@@ -49,7 +54,8 @@ pub(super) fn inspect(output: &Output, spec: PublicationSpec) -> Result<Option<S
         operation::checkpoint()?;
         stats.observe(block);
     }
-    Ok(Some(stats.summary(pixels.width(), pixels.height())))
+    let local = local::review(local_scene, Some(&pixels), spec, findings)?;
+    Ok((Some(stats.summary(pixels.width(), pixels.height())), local))
 }
 
 #[derive(Default)]

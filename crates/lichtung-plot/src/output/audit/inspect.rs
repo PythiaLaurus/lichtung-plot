@@ -15,7 +15,7 @@ use crate::render::ink::geometry::{close_for_fill, intersect_fill, masked_rectan
 use crate::style::{FillRule, LineCap};
 use crate::{Output, Result};
 
-use super::spec::PublicationSpec;
+use super::{local, spec::PublicationSpec};
 
 const MM_PER_INCH: f64 = 25.4;
 const CSS_PX_PER_INCH: f64 = 96.0;
@@ -91,6 +91,7 @@ impl PanelTagObservation {
 
 #[derive(Debug, Default)]
 pub(super) struct Observations {
+    pub(super) local: local::Scene,
     pub(super) source_width_mm: f64,
     pub(super) source_height_mm: f64,
     pub(super) final_height_mm: f64,
@@ -213,7 +214,7 @@ fn paint_is_visible(paint: &PublicationPaint) -> bool {
     clippy::float_cmp,
     reason = "fast axis-aligned rectangle check for clip paths"
 )]
-fn exact_axis_aligned_rect(path: &BezPath, rule: FillRule) -> Option<KRect> {
+pub(super) fn exact_axis_aligned_rect(path: &BezPath, rule: FillRule) -> Option<KRect> {
     if rule != FillRule::NonZero {
         return None;
     }
@@ -234,7 +235,7 @@ fn exact_axis_aligned_rect(path: &BezPath, rule: FillRule) -> Option<KRect> {
     Some(KRect::new(min_x, min_y, max_x, max_y))
 }
 
-fn intersect_krect(a: KRect, b: KRect) -> Option<KRect> {
+pub(super) fn intersect_krect(a: KRect, b: KRect) -> Option<KRect> {
     let x0 = a.x0.max(b.x0);
     let y0 = a.y0.max(b.y0);
     let x1 = a.x1.min(b.x1);
@@ -242,7 +243,7 @@ fn intersect_krect(a: KRect, b: KRect) -> Option<KRect> {
     (x0 < x1 && y0 < y1).then_some(KRect::new(x0, y0, x1, y1))
 }
 
-fn contains_krect(outer: KRect, inner: KRect) -> bool {
+pub(super) fn contains_krect(outer: KRect, inner: KRect) -> bool {
     inner.x0 >= outer.x0 - CLIP_EPS
         && inner.y0 >= outer.y0 - CLIP_EPS
         && inner.x1 <= outer.x1 + CLIP_EPS
@@ -308,18 +309,28 @@ fn classify_bbox_clip(
     }
 }
 
+fn stroke_padding(path: &BezPath, style: &PublicationStroke, sigma_max: f64) -> f64 {
+    let corner = if matches!(path.elements(), [PathEl::MoveTo(_), PathEl::LineTo(_)]) {
+        if style.cap == LineCap::Square {
+            std::f64::consts::SQRT_2
+        } else {
+            1.0
+        }
+    } else {
+        style.miter_limit.max(1.5)
+    };
+    0.5 * style.width * sigma_max * corner
+}
+
 fn classify_stroke_clip(
-    path: &PublicationPath,
+    path: &BezPath,
     style: &PublicationStroke,
     transform: Affine,
-    sigma_max: f64,
+    bbox: KRect,
     viewport: Rect,
     viewport_box: KRect,
     masks: &[ActiveClip],
 ) -> Result<ClipStatus> {
-    let transformed = transform * path.curves();
-    let pad = 0.5 * style.width * sigma_max * style.miter_limit.max(1.5);
-    let bbox = transformed.bounding_box().inflate(pad, pad);
     let Some(clip_box) = effective_clip_bbox(viewport_box, masks) else {
         return Ok(ClipStatus::ClippedOut);
     };
@@ -331,7 +342,7 @@ fn classify_stroke_clip(
     }
     let clip_paths: Vec<ClipPath> = masks.iter().map(|m| m.clip.clone()).collect();
     let pen = crate::render::ink::stroke_outline(
-        path.curves().iter(),
+        path.iter(),
         style.width,
         style.cap,
         style.join,
@@ -430,6 +441,7 @@ fn geometry_for(page: &PublicationPage, spec: PublicationSpec) -> (f64, f64, f64
 )]
 pub(super) fn inspect(output: &Output, spec: PublicationSpec) -> Result<Observations> {
     let page = output.publication_page()?;
+    let sampled = spec.get_dpi().is_some() || spec.get_raster_width_px().is_some();
     let (page_w, page_h) = page.size_css_px();
     let viewport = Rect::new(0.0, 0.0, page_w, page_h)?;
     let viewport_box = KRect::new(0.0, 0.0, page_w, page_h);
@@ -439,6 +451,7 @@ pub(super) fn inspect(output: &Output, spec: PublicationSpec) -> Result<Observat
     let final_in_per_css_px = scale / CSS_PX_PER_INCH;
 
     let mut obs = Observations {
+        local: local::Scene::new(page.accessibility().clone(), viewport_box),
         source_width_mm,
         source_height_mm,
         final_height_mm,
@@ -450,29 +463,41 @@ pub(super) fn inspect(output: &Output, spec: PublicationSpec) -> Result<Observat
     let mut transform = Affine::IDENTITY;
     let mut visible = true;
     let mut masks: Vec<ActiveClip> = Vec::new();
-    let mut scopes: Vec<(Affine, bool, usize)> = Vec::new();
+    let mut scopes = Vec::new();
+    let mut group = false;
+    let mut rect_clip = Some(viewport_box);
     let mut seen_fonts: HashSet<FaceIdentity> = HashSet::new();
     let mut raster_dims_cache: HashMap<*const u8, Option<(u32, u32)>> = HashMap::new();
     let mut last_visible_fill: Option<PublicationPath> = None;
 
     for (index, item) in page.items().enumerate() {
         poll_geometry(index)?;
+        let site = local::Occurrence {
+            index,
+            node: page.item_node(index),
+            group,
+            rect_clip,
+        };
         match item {
             PublicationItem::PushTransform(matrix) => {
-                scopes.push((transform, visible, masks.len()));
+                scopes.push((transform, visible, masks.len(), group, rect_clip));
                 transform *= Affine::new(matrix.coeffs());
                 last_visible_fill = None;
             }
             PublicationItem::PushGroup { opacity, .. } => {
-                scopes.push((transform, visible, masks.len()));
+                scopes.push((transform, visible, masks.len(), group, rect_clip));
                 visible &= opacity > 0.0;
+                group = true;
                 last_visible_fill = None;
             }
             PublicationItem::PushClip { path, rule } => {
-                scopes.push((transform, visible, masks.len()));
+                scopes.push((transform, visible, masks.len(), group, rect_clip));
                 let mapped = transform * close_for_fill(&path.curves());
                 let bbox = mapped.bounding_box();
                 let exact_rect = exact_axis_aligned_rect(&mapped, rule);
+                rect_clip = rect_clip
+                    .zip(exact_rect)
+                    .and_then(|(a, b)| intersect_krect(a, b));
                 masks.push(ActiveClip {
                     clip: ClipPath { path: mapped, rule },
                     bbox,
@@ -481,11 +506,13 @@ pub(super) fn inspect(output: &Output, spec: PublicationSpec) -> Result<Observat
                 last_visible_fill = None;
             }
             PublicationItem::Pop => {
-                let (prev_tf, prev_vis, prev_masks) =
+                let (prev_tf, prev_vis, prev_masks, prev_group, prev_rect) =
                     scopes.pop().expect("balanced frozen publication page");
                 transform = prev_tf;
                 visible = prev_vis;
                 masks.truncate(prev_masks);
+                group = prev_group;
+                rect_clip = prev_rect;
                 last_visible_fill = None;
             }
             PublicationItem::GlyphRun {
@@ -533,6 +560,15 @@ pub(super) fn inspect(output: &Output, spec: PublicationSpec) -> Result<Observat
                     continue;
                 };
                 let clip_status = classify_bbox_clip(bbox, viewport, viewport_box, &masks)?;
+                obs.local.push(
+                    site,
+                    Some(local::Class::Text),
+                    bbox,
+                    clip_status == ClipStatus::ClippedOut,
+                    None,
+                    (sampled && !construction_part).then_some(local::Profile::Box),
+                    false,
+                )?;
                 if clip_status == ClipStatus::ClippedOut {
                     continue;
                 }
@@ -608,13 +644,54 @@ pub(super) fn inspect(output: &Output, spec: PublicationSpec) -> Result<Observat
             PublicationItem::Fill {
                 path, paint, rule, ..
             } if visible && paint_is_visible(paint) && path.verbs().len() > 0 => {
-                if page.item_is_surface(index) {
+                let surface = page.item_is_surface(index);
+                if surface && spec.get_transparent() {
                     last_visible_fill = None;
                     continue;
                 }
                 let shape = transform * close_for_fill(&path.curves());
                 let clip_status = classify_fill_clip(&shape, rule, viewport, viewport_box, &masks)?;
-                if clip_status == ClipStatus::ClippedOut {
+                let marker = page.item_marker_size(index).is_some();
+                let solid = matches!(paint, PublicationPaint::Solid(_));
+                // Area fills provide local ground; marker and authored shape ink can also
+                // be a subject of review. Structural paper is never a subject.
+                let role = site
+                    .node
+                    .and_then(|id| page.accessibility().node(id))
+                    .map(crate::output::AccessibilityNode::role);
+                let scientific = matches!(
+                    role,
+                    Some(AccessibilityRole::Series | AccessibilityRole::Overlay)
+                );
+                let class = (!surface
+                    && (marker || scientific || exact_axis_aligned_rect(&shape, rule).is_none()))
+                .then_some(local::Class::Mark);
+                let bounds = shape.bounding_box();
+                let profile = (sampled
+                    && solid
+                    && class.is_some()
+                    && !group
+                    && site.rect_clip.is_some()
+                    && clip_status != ClipStatus::ClippedOut)
+                    .then(|| local::Profile::fill(&shape, bounds, rule, marker));
+                let flat = if site.rect_clip.is_some()
+                    && !group
+                    && clip_status != ClipStatus::ClippedOut
+                {
+                    local::Flat::from_fill(shape, rule, paint, sampled)
+                } else {
+                    None
+                };
+                obs.local.push(
+                    site,
+                    class,
+                    bounds,
+                    clip_status == ClipStatus::ClippedOut,
+                    flat,
+                    profile,
+                    marker,
+                )?;
+                if surface || clip_status == ClipStatus::ClippedOut {
                     last_visible_fill = None;
                     continue;
                 }
@@ -665,14 +742,36 @@ pub(super) fn inspect(output: &Output, spec: PublicationSpec) -> Result<Observat
                 last_visible_fill = None;
 
                 let (s_max, _) = singular_values(transform);
+                let path_curves = path.curves();
+                let centerline = transform * &path_curves;
+                let padding = stroke_padding(&centerline, style, s_max);
+                let stroke_bounds = centerline.bounding_box().inflate(padding, padding);
                 let clip_status = classify_stroke_clip(
-                    path,
+                    &path_curves,
                     style,
                     transform,
-                    s_max,
+                    stroke_bounds,
                     viewport,
                     viewport_box,
                     &masks,
+                )?;
+                let profile = if sampled
+                    && !group
+                    && clip_status != ClipStatus::ClippedOut
+                    && style.dashes.is_empty()
+                    && matches!(paint, PublicationPaint::Solid(_))
+                {
+                    Some(local::Profile::pen(centerline, padding))
+                } else {
+                    None
+                };
+                obs.local.stroke(
+                    site,
+                    stroke_bounds,
+                    clip_status == ClipStatus::ClippedOut,
+                    profile,
+                    paired_fill,
+                    page.item_marker_size(index).is_some(),
                 )?;
                 if clip_status == ClipStatus::ClippedOut {
                     continue;
@@ -716,7 +815,24 @@ pub(super) fn inspect(output: &Output, spec: PublicationSpec) -> Result<Observat
             {
                 last_visible_fill = None;
                 let clip_paths: Vec<ClipPath> = masks.iter().map(|m| m.clip.clone()).collect();
-                if masked_rectangle(rect, transform, viewport, &clip_paths)? == InkExtent::Empty {
+                let clipped =
+                    masked_rectangle(rect, transform, viewport, &clip_paths)? == InkExtent::Empty;
+                let bbox = transform.transform_rect_bbox(KRect::new(
+                    rect.left(),
+                    rect.top(),
+                    rect.left() + rect.width(),
+                    rect.top() + rect.height(),
+                ));
+                obs.local.push(
+                    site,
+                    Some(local::Class::Mark),
+                    bbox,
+                    clipped,
+                    None,
+                    None,
+                    false,
+                )?;
+                if clipped {
                     continue;
                 }
 

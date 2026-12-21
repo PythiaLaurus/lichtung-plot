@@ -1615,8 +1615,8 @@ widths 3.42 in (86.868 mm) and 7 in (177.8 mm);
 `columns` (`None` for custom), `width_mm`, `width_in` and `max_height_mm`; use
 `spec.width_mm` with `.size(width, height, unit="mm")` to lay out directly at
 final size. Invalid column counts or widths raise `DataError`. `PublicationSpec`,
-`PublicationReport` and `PublicationFinding` are exported from
-`lichtung_plot.output`.
+`PublicationReport`, `PublicationFinding`, `PublicationCoverage` and
+`PublicationSite` are exported from `lichtung_plot.output`.
 
 ```python
 from lichtung_plot import scatter
@@ -1659,6 +1659,24 @@ ratio between the darkest and lightest pixels. A value below 3:1 gives a
 If any pixel needs a backdrop, the ratio is `None` and the report gives a
 limitation. When sampling is disabled, all four properties are `None`.
 
+Use `report.local_coverage(check)` with `"text_contrast"`, `"mark_contrast"`
+or `"mark_visibility"` for occurrence counts (`measured`, `unknown`,
+`disabled`, `invisible`), the `partial` subset of measured occurrences, and
+`attempted_sites`, `measured_sites` and `weak_sites`. Other checks return
+`None`. These are local observations of finished pixels, including outlines
+or interiors where supported; unsampled or unattributed regions remain
+unchecked. Turning off sampling still allows static clipping and overpaint
+findings. The 4.5:1 text and 3:1 mark screens are review thresholds, not
+certification.
+
+For a local finding, `finding.site` is a `PublicationSite` with `item`,
+`position_css_px`, and the optional accessibility `owner`, `panel`
+(a `PanelPath`), `role`, `layer` and `placement`. `reason` identifies the
+condition; `affected` and `checked` count occurrences in that owner group.
+The representative position may describe clipped or unresolved geometry
+rather than a sampled pixel. Whole-page bounds and unrelated findings have
+no local site.
+
 The report evaluates the frozen page scaled proportionally to the target width
 without changing it. It exposes `spec`, `source_width_mm`, `source_height_mm`,
 `final_height_mm`, `scale`, text bounds (`min_text_pt`, `max_text_pt`,
@@ -1679,7 +1697,7 @@ pattern tiles, unknown text roles or external SVGs. Findings have
 `severity` (`"warning"`, `"advisory"` or `"limitation"`), `check` (covering
 height, text size, panel tags, math, strokes, markers, raster resolution, font
 embedding, transforms, clipping, path classification, unknown roles, whole-page
-pixel contrast and external SVGs), optional `measured` and `unit` (mm, pt, ppi
+and local contrast, visibility and external SVGs), optional `measured` and `unit` (mm, pt, ppi
 or ratio), and `message`;
 `has_warnings` and `has_limitations` summarize them. Nature and
 Science apply preset heuristics (Nature: 170 mm height, 5–7 pt ordinary text,

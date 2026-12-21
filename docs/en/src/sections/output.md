@@ -437,6 +437,13 @@ opaque color. Pass the returned spec to `page.publication_report`. Read
 and `report.max_pixel_contrast` as properties. All four are `None` when you
 skip sampling with `spec.copy_with(dpi=None, raster_width_px=None)`.
 
+Use `report.local_coverage("text_contrast")`, `"mark_contrast"` or
+`"mark_visibility"` for measured, partially measured, unknown and disabled
+occurrence counts. For a local finding, `finding.site` locates the owner
+and the representative CSS-pixel position. A ratio describes the sampled
+site, using the available outline or interior pixels; it does not grade
+unsampled parts of a mark or certify legibility.
+
 **Inspect a recipe from the command line**
 
 Run these commands from `crates/lichtung-plot-cli/examples/response` or the
@@ -457,13 +464,16 @@ first at the preset's 450 DPI and then at 300 DPI. `--width-mm 89` selects
 custom sizing with no publisher rules and defaults to 300 DPI. A fixed
 750-pixel grid can model a 375 CSS pixel image on a 2× display. Add
 `--transparent --matte '#FFFFFF'` to replace native paper with white.
-`--no-sampling` skips the grid and retains static measurements.
+`--no-sampling` skips the grid and retains static measurements, including provable clipping and overpaint.
 
 The shell redirects JSON to `report.json`. Read `spec.dpi`, `sample_width_px`
 and `sample_height_px` for the selected grid. `min_raster_dpi` measures
 embedded bitmaps at final size. Check `findings` and `coverage` even on exit
 0. Black axes on white can give a whole-page upper bound of 21:1 while the
-points are nearly invisible. `coverage.local_checks` lists unperformed checks.
+points are nearly invisible. Check the counts in `coverage.local_checks`.
+Local findings have `scope="local"` and a `site`, separate from the
+whole-page upper bound. Source values, color separation, guide matching
+and color scale checks are not performed.
 For pages or frames, inspect each entry of `reports` in order. Each includes
 an `occurrence` with a zero-based index, optional name and, for frames, exact
 duration. Text output numbers pages and frames from one.

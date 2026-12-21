@@ -3,6 +3,7 @@ use crate::composition::{ImageAsset, ObjectFit, Placement};
 use crate::coordinates::{DataClip, Transform2D};
 use crate::elements::Path2D;
 use crate::layout::{Rect, SizeUnit};
+use crate::render::svg_backend::PNG_TARGET_PLAN_CALLS;
 use crate::scales::SizeScale;
 use crate::style::FillRule;
 use crate::text::{FontFamily, FontStack, GenericFontFamily, TextWeight};
@@ -419,7 +420,32 @@ fn preflight_distinguishes_visible_ink_from_unsupported_or_clipped_content() -> 
         )?
         .render()?
         .compose([Placement::at(&svg, (200., 20.))?])?;
+    let before = PNG_TARGET_PLAN_CALLS.get();
     let report = page.output().publication_report(spec)?;
+    assert_eq!(PNG_TARGET_PLAN_CALLS.get(), before + 1);
+    let disabled = page.output().publication_report(spec.without_sampling())?;
+    assert_eq!(PNG_TARGET_PLAN_CALLS.get(), before + 1);
+    let coverage = disabled
+        .local_coverage(PublicationCheck::MarkVisibility)
+        .unwrap();
+    assert!(coverage.invisible >= 1 && coverage.disabled >= 1);
+    assert_eq!(coverage.attempted_sites, 0);
+    assert!(disabled
+        .findings()
+        .iter()
+        .any(|finding| finding.reason() == Some("clipped_out")
+            && finding.site().is_some_and(|site| site.panel.is_some())
+            && finding
+                .affected()
+                .zip(finding.checked())
+                .is_some_and(|(affected, checked)| (1..=checked).contains(&affected))));
+    assert!(
+        report
+            .local_coverage(PublicationCheck::MarkVisibility)
+            .unwrap()
+            .unknown
+            >= 1
+    );
     assert!(report.math_run_count() > 0);
     assert_close(report.ordinary_text_min_pt().unwrap(), 6., 0.01);
     assert_close(report.ordinary_text_max_pt().unwrap(), 6., 0.01);

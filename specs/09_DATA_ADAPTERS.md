@@ -3873,8 +3873,8 @@ operation. Exit 0 indicates report generation even when warnings are present.
 Parameter and execution failures write diagnostics to stderr and exit 1.
 
 Text lists the preset and dimensions, sampling request and actual grid, the
-whole-page contrast upper bound or its absence, effective bitmap PPI, unperformed
-local checks and findings. Human-readable page and frame numbers start at one.
+whole-page contrast upper bound or its absence, effective bitmap PPI, local
+coverage and findings. Human-readable page and frame numbers start at one.
 `--json` emits one object with `spec` (including `preset`, nullable `columns`
 and `dpi`), the report's snake_case measurements, `findings` and `coverage`.
 A collection always wraps these objects in `reports` in occurrence order.
@@ -3883,10 +3883,20 @@ Each has `occurrence.kind` (`page` or `frame`), zero-based `index`, nullable
 
 `coverage.whole_page_sampling` is `performed` or `disabled`.
 `coverage.max_pixel_contrast` is `whole_page_upper_bound`, `unknown_background`
-or `not_sampled`. Current `mark_contrast` findings carry `scope="whole_page"`.
-`coverage.local_checks` marks text and mark contrast, visibility, separation,
-guide matching and color scales `not_performed`; no local pass or count can
-be inferred from the page bound or the absence of findings.
+or `not_sampled`. Findings based on that bound use `scope="whole_page"`.
+Findings with a local site use `scope="local"` and include `reason`,
+`affected` and `checked` occurrence counts, and a `site` with an item index,
+CSS-pixel position, optional owner, panel display string, role, layer
+(`"primary"` or a zero-based added slot), and placement index. A local site
+may represent static geometry rather than a pixel sample.
+
+Under `coverage.local_checks`, the `text_contrast`, `mark_contrast` and
+`mark_visibility` objects expose the native `measured`, `partial`, `unknown`,
+`disabled`, `invisible`, `attempted_sites`, `measured_sites` and `weak_sites`
+counts. `--no-sampling` retains static visibility findings and marks
+unmeasured candidate occurrences as `disabled`. Source values, color
+separation, guide matching and color scales remain `not_performed`. No
+local pass can be inferred from the page bound or the absence of findings.
 
 Composition accepts exactly one `--at X Y` or
 `--box LEFT TOP WIDTH HEIGHT` per overlay. Point placement admits its own

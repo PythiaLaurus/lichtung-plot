@@ -375,6 +375,11 @@ Python 中可用 `spec.copy_with(dpi=300)`，也可用
 `report.non_opaque_pixel_count` 和 `report.max_pixel_contrast` 属性。
 用 `spec.copy_with(dpi=None, raster_width_px=None)` 关闭采样后，这四项均为 `None`。
 
+通过 `report.local_coverage("text_contrast")`、`"mark_contrast"` 或
+`"mark_visibility"` 查看已测量、部分测量、未知及未采样的绘制实例数。
+局部发现的 `finding.site` 给出归属和代表位置，坐标为 CSS 像素。对比值只描述
+采样位置可用的轮廓或内部像素，不评价标记尚未采样的部分，也不保证可读性。
+
 **从命令行检查配方**
 
 在 `crates/lichtung-plot-cli/examples/response` 或同时包含 `response.toml`
@@ -393,13 +398,15 @@ lichtung-plot publication-report response.toml --width-mm 89 --json > report.jso
 300 DPI。`--width-mm 89` 按自定义宽度检查，默认 300 DPI，不引入期刊要求。
 网页上的图若宽 375 CSS 像素，设备像素比为 2，可按 750 像素宽采样。
 加上 `--transparent --matte '#FFFFFF'` 可将原生纸色换成白底。
-`--no-sampling` 跳过整页采样，保留静态测量。
+`--no-sampling` 跳过整页采样，保留静态测量，包括可证实的裁空和完全遮挡。
 
 最后一行由 shell 将 JSON 重定向到 `report.json`。`spec.dpi`、`sample_width_px`
 和 `sample_height_px` 给出选定的采样密度和实际网格；`min_raster_dpi` 衡量
 内嵌位图在成品尺寸下的分辨率。退出码 0 只表示成功生成报告，还要检查
 `findings` 和 `coverage`。例如，白底黑轴即可使整页对比度上界达到 21:1，
-数据点仍可能难以辨认。`coverage.local_checks` 列出尚未执行的局部检查。
+数据点仍可能难以辨认。请查看 `coverage.local_checks` 中的覆盖计数。
+局部发现标记为 `scope="local"` 并带有 `site`，与整页上界分开。
+源值、色距、图例匹配和色标检查尚未执行。
 多页和动画的报告按顺序放在 `reports` 数组中，每项的 `occurrence` 给出从零开始的
 索引、可选名称和帧的精确时长。文字版页号和帧号从一开始。
 

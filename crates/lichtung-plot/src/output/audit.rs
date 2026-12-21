@@ -5,6 +5,7 @@
 //! review and never certify publisher, typographic or font-licence compliance.
 
 mod inspect;
+mod local;
 mod rules;
 mod sample;
 mod spec;
@@ -58,8 +59,12 @@ pub enum PublicationCheck {
     StrokeWidth,
     /// Reliably identified scatter/point marker size.
     MarkerSize,
-    /// Contrast available to marks in the sampled image.
+    /// Contrast at measured native text sites.
+    TextContrast,
+    /// Contrast at measured mark sites, or the page-wide upper bound.
     MarkContrast,
+    /// Evidence of visible or hidden ink at frozen paint occurrences.
+    MarkVisibility,
     /// Embedded raster image effective resolution in PPI.
     RasterResolution,
     /// Native font embedding or external SVG font availability.
@@ -87,7 +92,9 @@ impl PublicationCheck {
             Self::MathText => "math_text",
             Self::StrokeWidth => "stroke_width",
             Self::MarkerSize => "marker_size",
+            Self::TextContrast => "text_contrast",
             Self::MarkContrast => "mark_contrast",
+            Self::MarkVisibility => "mark_visibility",
             Self::RasterResolution => "raster_resolution",
             Self::FontEmbedding => "font_embedding",
             Self::Transform => "transform",
@@ -99,6 +106,47 @@ impl PublicationCheck {
     }
 }
 
+/// Representative paint occurrence and site of a local finding.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PublicationSite {
+    /// Panel of the frozen accessibility owner, when available.
+    pub panel: Option<crate::layout::PanelPath>,
+    /// Role of that owner, when available.
+    pub role: Option<super::AccessibilityRole>,
+    /// Actual layer slot of the frozen accessibility owner, when available.
+    pub layer: Option<crate::elements::LayerSlot>,
+    /// Nearest composition placement ordinal, local to its parent figure.
+    pub placement: Option<usize>,
+    /// Index of the accessibility owner occurrence in this page, when known.
+    pub owner: Option<usize>,
+    /// Zero-based item index in the full frozen publication page.
+    pub item: usize,
+    /// Site in top-down CSS pixels. For static findings, the bounds center.
+    pub position_css_px: (f64, f64),
+}
+
+/// Coverage of a local appearance check. Occurrence counts partition its candidates.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PublicationCoverage {
+    /// Occurrences with at least one attributed pixel site.
+    pub measured: usize,
+    /// Measured occurrences with at least one attempted but unattributed site.
+    /// This is a subset of `measured`.
+    pub partial: usize,
+    /// Occurrences with no attributed site despite enabled sampling.
+    pub unknown: usize,
+    /// Occurrences for which sampling was disabled.
+    pub disabled: usize,
+    /// Occurrences proved invisible by clipping or opaque overpaint.
+    pub invisible: usize,
+    /// Local sites attempted.
+    pub attempted_sites: usize,
+    /// Sites with comparable sampled witnesses.
+    pub measured_sites: usize,
+    /// Measured sites below the engineering threshold (contrast checks only).
+    pub weak_sites: usize,
+}
+
 /// One structured finding produced by final-size preflight review.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PublicationFinding {
@@ -107,6 +155,9 @@ pub struct PublicationFinding {
     measured: Option<f64>,
     unit: Option<&'static str>,
     message: String,
+    site: Option<PublicationSite>,
+    local_counts: Option<(usize, usize)>,
+    reason: Option<&'static str>,
 }
 
 impl PublicationFinding {
@@ -134,6 +185,30 @@ impl PublicationFinding {
         self.unit
     }
 
+    /// Representative measured or geometric site for a local finding.
+    #[must_use]
+    pub const fn site(&self) -> Option<&PublicationSite> {
+        self.site.as_ref()
+    }
+
+    /// Stable identifier of the local condition, if applicable.
+    #[must_use]
+    pub const fn reason(&self) -> Option<&'static str> {
+        self.reason
+    }
+
+    /// Affected paint occurrences in the finding's owner group.
+    #[must_use]
+    pub fn affected(&self) -> Option<usize> {
+        self.local_counts.map(|(affected, _)| affected)
+    }
+
+    /// Occurrences in that owner group considered for this finding's condition.
+    #[must_use]
+    pub fn checked(&self) -> Option<usize> {
+        self.local_counts.map(|(_, checked)| checked)
+    }
+
     /// Concrete human-readable review explanation.
     #[must_use]
     pub fn message(&self) -> &str {
@@ -152,6 +227,7 @@ impl PublicationFinding {
 pub struct PublicationReport {
     spec: PublicationSpec,
     sample: Option<sample::Summary>,
+    local: [PublicationCoverage; 3],
     source_width_mm: f64,
     source_height_mm: f64,
     final_height_mm: f64,
@@ -209,6 +285,19 @@ impl PublicationReport {
     /// This upper bound cannot establish local contrast or mark visibility.
     pub fn max_pixel_contrast(&self) -> Option<f64> {
         self.sample.and_then(|s| s.max_contrast)
+    }
+
+    /// Evidence coverage for text contrast, mark contrast, or mark visibility.
+    /// The mark contrast coverage describes local measurements only.
+    #[must_use]
+    pub fn local_coverage(&self, check: PublicationCheck) -> Option<PublicationCoverage> {
+        let index = match check {
+            PublicationCheck::TextContrast => 0,
+            PublicationCheck::MarkContrast => 1,
+            PublicationCheck::MarkVisibility => 2,
+            _ => return None,
+        };
+        Some(self.local[index])
     }
 
     /// Source page width in millimeters before scaling to the target [`PublicationSpec::width_mm`].
@@ -436,7 +525,7 @@ impl Output {
         crate::operation::phase(crate::errors::OperationPhase::Check)?;
         let obs = inspect::inspect(self, spec)?;
         let mut findings = rules::evaluate(spec, &obs);
-        let sample = sample::inspect(self, spec)?;
+        let (sample, local) = sample::inspect(self, spec, &obs.local, &mut findings)?;
         if let Some(summary) = sample {
             rules::evaluate_sample(summary, &mut findings);
         }
@@ -444,6 +533,7 @@ impl Output {
         Ok(PublicationReport {
             spec,
             sample,
+            local,
             source_width_mm: obs.source_width_mm,
             source_height_mm: obs.source_height_mm,
             final_height_mm: obs.final_height_mm,

@@ -6,10 +6,12 @@ import pytest
 import lichtung_plot as lp
 from lichtung_plot.composition import ImageAsset, Placement
 from lichtung_plot.errors import CancelledError, DiagnosticKind
-from lichtung_plot.layout import Rect
+from lichtung_plot.layout import PanelPath, Rect
 from lichtung_plot.operation import CancelToken
 from lichtung_plot.output import (
+    PublicationCoverage,
     PublicationFinding,
+    PublicationSite,
     PublicationSpec,
 )
 from lichtung_plot.scales import SizeScale
@@ -153,11 +155,26 @@ def test_reuse_a_published_scatter_at_half_size_and_recheck_the_raster(tmp_path)
     assert disabled.non_opaque_pixel_count is disabled.max_pixel_contrast is None
     assert disabled.min_raster_dpi == sci_rep.min_raster_dpi
     assert disabled.marker_count == sci_rep.marker_count
+    local = disabled.local_coverage("mark_visibility")
+    assert isinstance(local, PublicationCoverage)
+    assert local.disabled > 0
+    assert local.measured == local.unknown == local.attempted_sites == 0
+    assert sci_rep.local_coverage("raster_resolution") is None
     transparent = science.copy_with(transparent=True, raster_width_px=121)
     unknown = composed.publication_report(transparent)
     assert unknown.non_opaque_pixel_count > 0 and unknown.max_pixel_contrast is None
     assert any(f.check == "mark_contrast" and f.severity == "limitation" for f in unknown.findings)
     assert unknown.min_raster_dpi == sci_rep.min_raster_dpi
+    coverage = unknown.local_coverage("mark_contrast")
+    assert isinstance(coverage, PublicationCoverage) and coverage.unknown > 0
+    findings = [f for f in unknown.findings if f.check == "mark_contrast"]
+    assert any(f.site is None for f in findings)
+    local = [f for f in findings if f.site is not None]
+    assert all(isinstance(f.site, PublicationSite) and f.affected <= f.checked for f in local)
+    assert any(
+        f.site is not None and isinstance(f.site.panel, PanelPath) and f.site.placement == 0
+        for f in unknown.findings if f.check == "mark_visibility"
+    )
     blank = lp.Drawing().size(178, 114, unit="mm").render()
     target = PublicationSpec.nature(1)
     dpi = blank.publication_report(target)
@@ -226,3 +243,30 @@ def test_reuse_a_published_scatter_at_half_size_and_recheck_the_raster(tmp_path)
     assert page.find(".//{*}image") is not None
     nested.pdf(tmp_path / "panel.pdf", text="embedded")
     assert (tmp_path / "panel.pdf").read_bytes().startswith(b"%PDF-")
+
+    # Equal pixels distinguish an isolated, geometrically present point from
+    # a point whose appearance the report could not attribute.
+    coverage_by_ink = []
+    for channel, expected in [(255, 1.0), (220, 1.3713058806), (0, None)]:
+        point_report = (
+            lp.scatter(x=[1.177, 2.377], y=[1.311, 2.171])
+            .theme(lp.Theme.publication()).size(480, 320)
+            .x_limits(0., 3.).y_limits(0., 3.)
+            .point_color(lp.Color(channel, channel, channel))
+            .point_shape("circle").legend("hidden").render()
+            .publication_report(PublicationSpec.custom(89).copy_with(raster_width_px=480))
+        )
+        coverage = point_report.local_coverage("mark_contrast")
+        assert coverage is not None
+        coverage_by_ink.append((coverage.measured, coverage.unknown, coverage.partial, coverage.measured_sites))
+        series_findings = [f for f in point_report.findings if f.site and f.site.role == "series"]
+        weakest = [f for f in series_findings if f.reason == "weak_contrast"]
+        assert not any(f.reason == "unknown_attribution" for f in series_findings)
+        assert any(f.reason == "no_sampled_separation" for f in series_findings) == (channel == 255)
+        if expected is None:
+            assert not weakest
+        else:
+            assert len(weakest) == 1
+            assert (weakest[0].affected, weakest[0].checked) == (2, 2)
+            assert weakest[0].measured == pytest.approx(expected, abs=1e-8)
+    assert coverage_by_ink[0] == coverage_by_ink[1] == coverage_by_ink[2]

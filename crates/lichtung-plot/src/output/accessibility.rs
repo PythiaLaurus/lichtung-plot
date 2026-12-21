@@ -64,6 +64,37 @@ pub enum AccessibilityRole {
     Cell,
 }
 
+impl AccessibilityRole {
+    /// Stable lowercase role identifier.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Figure => "figure",
+            Self::Panel => "panel",
+            Self::Heading => "heading",
+            Self::Subtitle => "subtitle",
+            Self::Caption => "caption",
+            Self::Header => "header",
+            Self::Axis => "axis",
+            Self::AxisTitle => "axis_title",
+            Self::Tick => "tick",
+            Self::Guide => "guide",
+            Self::GuideTitle => "guide_title",
+            Self::GuideEntry => "guide_entry",
+            Self::Explanation => "explanation",
+            Self::Series => "series",
+            Self::Overlay => "overlay",
+            Self::Annotation => "annotation",
+            Self::Text => "text",
+            Self::Image => "image",
+            Self::Table => "table",
+            Self::ColumnHeader => "column_header",
+            Self::RowHeader => "row_header",
+            Self::Cell => "cell",
+        }
+    }
+}
+
 /// Reason that an occurrence has no complete logical reading of its own.
 /// An enclosing author description may still cover this occurrence.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

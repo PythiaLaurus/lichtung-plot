@@ -1810,7 +1810,7 @@ and a keyword-only `copy_with`. Omitted fields retain their settings. A new
 density or width replaces the current mode; two non-`None` requests conflict.
 `None` clears the named mode if active, so passing both as `None` always
 disables sampling. Matte input follows `pixels`, with readback as `OpaqueColor`
-or `None`. Report measurements have the same names as their Rust accessors.
+or `None`. Report measurements exposed in Python use the names of their Rust accessors.
 
 DPI sampling uses the exact represented target length (inches for CHI,
 millimeters otherwise), DPI and source aspect ratio before rounding each
@@ -1824,12 +1824,51 @@ invalid device dimensions and other conversion failures propagate normally.
 
 `sample_width_px`, `sample_height_px` and `non_opaque_pixel_count` are absent
 when sampling is disabled. Otherwise inspect the entire straight RGBA8 grid.
-If any alpha is below 255, report a `mark_contrast` limitation and leave
-`max_pixel_contrast` absent because the backdrop is unknown. For an opaque
-grid, report `(max(Y) + 0.05) / (min(Y) + 0.05)` over all pixels using linear
-sRGB relative luminance Y. A result below 3:1 raises a `mark_contrast`
-advisory with unit `ratio`. This page-wide upper bound cannot establish
-local contrast, visibility or which observation produced a pixel.
+If any alpha is below 255, report a whole-page `mark_contrast` limitation and
+leave `max_pixel_contrast` absent. For an opaque grid the upper bound is
+`(max(Y) + 0.05) / (min(Y) + 0.05)` over all pixels using linear sRGB relative
+luminance Y. A bound below 3:1 raises a whole-page advisory with unit `ratio`.
+The bound cannot establish local contrast, visibility or pixel ownership.
+A locally proven opaque background may support local readings despite
+transparency elsewhere on the page.
+
+Rust reports local `text_contrast`, `mark_contrast`, and `mark_visibility`
+using the same frozen paint order and one finished RGBA8 buffer. Evaluate
+native glyph runs and mark paint occurrences (including paired native marker
+fill and outline) at bounded device sites. A compact native point uses a
+central stripe rather than treating its antialiased tips as weak core ink.
+Structural paper and standalone rectangular backdrops are not contrast
+subjects; they can be evidence of ground or overpaint. At a measured site,
+the stripe and neighboring pixel must share a proven flat ground, with no
+unresolved paint contribution. An opaque fill or a matte can provide that
+ground. Earlier translucent solid fills, including straight-edged bands,
+can preserve that proof when they cover the entire site. The strongest
+available ratio within the stripe describes that site, including partial
+pixel coverage. A large solid rectangle can be measured at a local edge,
+without a claim about its middle. A good site does not clear a weak site
+elsewhere on the same occurrence. Use 4.5:1 for text
+and 3:1 for other marks as engineering review screens, separately from
+publication presets and without certifying legibility or compliance.
+
+Geometrically disjoint clips and independently opaque overpaint can prove
+invisibility even without sampling. Optical separation can be absent or weak
+at sampled sites without implying geometric invisibility. Equal foreground
+and ground samples justify a 1:1 local reading only when geometry also
+establishes ink at that site, for example in the proven interior of a
+solid fill. A blank sample within a bounding box is not evidence of ink.
+Group effects, unresolved overlaps, external assets, unsupported geometry,
+unknown backgrounds and exhausted local query budgets limit attribution. Neither
+a nominal ink color nor RGB equality proves ownership. Local coverage
+partitions occurrences into measured, unknown, disabled and geometrically
+invisible, with a partial subset of measured occurrences having at least
+one unattributed attempted site. It also counts attempted, measured and
+weak sites. Local findings aggregate by accessibility owner occurrence and
+condition; each has affected and checked occurrence counts and a
+representative paint item and CSS position. Panel, layer, role and nearest
+placement come from the frozen accessibility tree. An unknown owner does
+not imply a panel or layer. Counts cover paint occurrences and measured
+sites, not source rows or full mark areas. Empty findings and incomplete
+coverage are not a pass.
 
 Native scatter markers retain their identity when emitted as vector paths.
 Each marker, including an outline-only marker, contributes the larger of its
@@ -1838,8 +1877,8 @@ normal pass, otherwise the first non-transparent replacement at the original
 position or, failing that, the first non-transparent offset replacement. Apply
 clipping to that contour. Additional passes and shadows do not add markers.
 
-Inspection respects nested transforms and active clipping: invisible and
-completely clipped-out marks are excluded, while non-uniform or sheared
+Size and resource inspection respects nested transforms and active clipping:
+invisible and completely clipped-out marks are excluded, while non-uniform or sheared
 transforms, partial clipping, mathematical runs and assembled glyph
 constructions, hollow or compound filled paths, stroked-only closed series
 contours, pattern tiles, unknown semantic text roles, deferred pixel fields,

@@ -3,7 +3,10 @@
 use lichtung_plot::output::{self as native, PublicationSpec};
 use pyo3::{exceptions::PyOverflowError, prelude::*, types::PyTuple};
 
-use crate::values::{is_omitted, omitted, PyOpaqueColor};
+use crate::values::{
+    data::access::{layer_slot_object, PyPanelPath},
+    is_omitted, omitted, PyOpaqueColor,
+};
 use crate::{data_error, native_error};
 
 fn number<'a, 'py, T: FromPyObject<'a, 'py>>(
@@ -212,6 +215,112 @@ impl PyPublicationSpec {
     }
 }
 
+/// A representative occurrence and CSS-pixel site from a local finding.
+#[pyclass(
+    name = "PublicationSite",
+    module = "lichtung_plot.output",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq)]
+struct PyPublicationSite(native::PublicationSite);
+
+#[pymethods]
+impl PyPublicationSite {
+    #[getter]
+    fn panel(&self) -> Option<PyPanelPath> {
+        self.0.panel.clone().map(|native| PyPanelPath { native })
+    }
+
+    #[getter]
+    fn role(&self) -> Option<&'static str> {
+        self.0.role.map(native::AccessibilityRole::as_str)
+    }
+
+    #[getter]
+    fn layer(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.0
+            .layer
+            .map(|slot| layer_slot_object(py, slot))
+            .transpose()
+    }
+
+    #[getter]
+    fn placement(&self) -> Option<usize> {
+        self.0.placement
+    }
+
+    #[getter]
+    fn owner(&self) -> Option<usize> {
+        self.0.owner
+    }
+
+    #[getter]
+    fn item(&self) -> usize {
+        self.0.item
+    }
+
+    #[getter]
+    fn position_css_px(&self) -> (f64, f64) {
+        self.0.position_css_px
+    }
+}
+
+/// Occurrence and site counts for one local appearance check.
+#[pyclass(
+    name = "PublicationCoverage",
+    module = "lichtung_plot.output",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq, Eq)]
+struct PyPublicationCoverage(native::PublicationCoverage);
+
+#[pymethods]
+impl PyPublicationCoverage {
+    #[getter]
+    fn measured(&self) -> usize {
+        self.0.measured
+    }
+
+    #[getter]
+    fn partial(&self) -> usize {
+        self.0.partial
+    }
+
+    #[getter]
+    fn unknown(&self) -> usize {
+        self.0.unknown
+    }
+
+    #[getter]
+    fn disabled(&self) -> usize {
+        self.0.disabled
+    }
+
+    #[getter]
+    fn invisible(&self) -> usize {
+        self.0.invisible
+    }
+
+    #[getter]
+    fn attempted_sites(&self) -> usize {
+        self.0.attempted_sites
+    }
+
+    #[getter]
+    fn measured_sites(&self) -> usize {
+        self.0.measured_sites
+    }
+
+    #[getter]
+    fn weak_sites(&self) -> usize {
+        self.0.weak_sites
+    }
+}
+
 /// One structured finding from frozen final-size preflight review.
 #[pyclass(
     name = "PublicationFinding",
@@ -248,6 +357,26 @@ impl PyPublicationFinding {
     #[getter]
     fn message(&self) -> &str {
         self.0.message()
+    }
+
+    #[getter]
+    fn site(&self) -> Option<PyPublicationSite> {
+        self.0.site().cloned().map(PyPublicationSite)
+    }
+
+    #[getter]
+    fn affected(&self) -> Option<usize> {
+        self.0.affected()
+    }
+
+    #[getter]
+    fn checked(&self) -> Option<usize> {
+        self.0.checked()
+    }
+
+    #[getter]
+    fn reason(&self) -> Option<&'static str> {
+        self.0.reason()
     }
 
     fn __repr__(&self) -> String {
@@ -300,6 +429,19 @@ impl PyPublicationReport {
     #[getter]
     fn max_pixel_contrast(&self) -> Option<f64> {
         self.0.max_pixel_contrast()
+    }
+
+    /// Coverage for text_contrast, mark_contrast or mark_visibility.
+    /// Other check identifiers have no local coverage.
+    fn local_coverage(&self, check: &str) -> Option<PyPublicationCoverage> {
+        use native::PublicationCheck;
+        let check = match check {
+            "text_contrast" => PublicationCheck::TextContrast,
+            "mark_contrast" => PublicationCheck::MarkContrast,
+            "mark_visibility" => PublicationCheck::MarkVisibility,
+            _ => return None,
+        };
+        self.0.local_coverage(check).map(PyPublicationCoverage)
     }
 
     #[getter]
@@ -469,5 +611,7 @@ impl PyPublicationReport {
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyPublicationSpec>()?;
     module.add_class::<PyPublicationReport>()?;
+    module.add_class::<PyPublicationSite>()?;
+    module.add_class::<PyPublicationCoverage>()?;
     module.add_class::<PyPublicationFinding>()
 }

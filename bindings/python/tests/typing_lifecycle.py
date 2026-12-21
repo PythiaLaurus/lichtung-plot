@@ -16,7 +16,7 @@ from lichtung_plot.coordinates import (
 )
 from lichtung_plot.data import BooleanValues, CategoryValues, DataRole, DataRoleInfo, DataValue, Date, Duration, EstimateStatusBinding, IntegerValues, LocalTimestamp, NativeDataValue, NumericValues, PanelData, RawKey, RawKeyValues, TextValues, TimeValues, Timestamp
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
-from lichtung_plot.elements import BracketSpec, ConnectorSpec, CurveShape, DrawnElement, ElementInfo, ElementProperties, ElementRef, Geometry2D, Hit, MultiPolygon, Path2D, PathText, PickFrame, PickedElement, PlotTextAnnotation, Polygon, SignificanceLayout
+from lichtung_plot.elements import BracketSpec, ConnectorSpec, CurveShape, DrawnElement, ElementInfo, ElementProperties, ElementRef, Geometry2D, Hit, LayerSlot, MultiPolygon, Path2D, PathText, PickFrame, PickedElement, PlotTextAnnotation, Polygon, SignificanceLayout
 from lichtung_plot.formatting import NumericExplanation, NumericOperand
 from lichtung_plot.guides import (
     GuideHit, Legend, LegendAnchor, LegendContent, LegendEdit, LegendEntry, LegendGroup,
@@ -26,7 +26,7 @@ from lichtung_plot.operation import CancelToken
 from lichtung_plot.animation import ConfiguredFrame, Frames, TimedOutput
 from lichtung_plot.output import (
     DocumentMetadata, Pages, PathVerb, PdfBookmark, PixelBuffer,
-    PublicationFinding, PublicationItem, PublicationPage,
+    PublicationCoverage, PublicationFinding, PublicationItem, PublicationPage, PublicationSite,
     PublicationReport, PublicationSpec,
 )
 from lichtung_plot.scales import AlphaMapping, ColorDomain, ContinuousColorScale, ScaleChannel, ScaleRef
@@ -1528,6 +1528,13 @@ def publication_page_contract(output: Output) -> None:
     assert_type(report.sample_height_px, int | None)
     assert_type(report.non_opaque_pixel_count, int | None)
     assert_type(report.max_pixel_contrast, float | None)
+    coverage = report.local_coverage("text_contrast")
+    assert_type(coverage, PublicationCoverage | None)
+    if coverage:
+        assert_type(coverage.measured, int)
+        assert_type(coverage.partial, int)
+        assert_type(coverage.unknown, int)
+        assert_type(coverage.disabled, int)
     assert_type(report.source_width_mm, float)
     assert_type(report.source_height_mm, float)
     assert_type(report.final_height_mm, float)
@@ -1562,12 +1569,22 @@ def publication_page_contract(output: Output) -> None:
         assert_type(finding.severity, Literal["warning", "advisory", "limitation"])
         assert_type(finding.check, Literal[
             "height", "text_size", "panel_tag", "math_text", "stroke_width", "marker_size",
-            "mark_contrast", "raster_resolution", "font_embedding", "transform", "clipping",
+            "text_contrast", "mark_contrast", "mark_visibility", "raster_resolution", "font_embedding", "transform", "clipping",
             "path_classification", "unknown_role", "external_svg",
         ])
         assert_type(finding.measured, float | None)
-        assert_type(finding.unit, Literal["mm", "pt", "dpi", "ratio"] | None)
+        assert_type(finding.unit, Literal["mm", "pt", "ppi", "ratio"] | None)
         assert_type(finding.message, str)
+        assert_type(finding.affected, int | None)
+        assert_type(finding.checked, int | None)
+        assert_type(finding.reason, str | None)
+        site = finding.site
+        assert_type(site, PublicationSite | None)
+        if site:
+            assert_type(site.panel, PanelPath | None)
+            assert_type(site.layer, LayerSlot | int | None)
+            assert_type(site.placement, int | None)
+            assert_type(site.position_css_px, tuple[float, float])
     report.scale = 1.0  # type: ignore[misc]
     spec.width_mm = 90.0  # type: ignore[misc]
 

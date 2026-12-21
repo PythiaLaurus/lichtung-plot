@@ -1020,7 +1020,8 @@ fn publication_report_checks_final_size_before_publishing_the_response_curve() {
     };
     let text = report(&["--preset", "nature", "--columns", "1"]);
     assert!(text.contains("450 DPI") && text.contains("1577 ×"));
-    assert!(text.contains("upper bound") && text.contains("Local checks not performed"));
+    assert!(text.contains("upper bound") && text.contains("Local text_contrast:"));
+    assert!(text.contains("(local item ") && text.contains(" affected)"));
     check_publication_grids(&report);
     let disabled = report(&[
         "--preset",
@@ -1033,6 +1034,10 @@ fn publication_report_checks_final_size_before_publishing_the_response_curve() {
     let r: Value = serde_json::from_str(&disabled).unwrap();
     assert!(r["spec"]["dpi"].is_null() && r["sample_width_px"].is_null());
     assert_eq!(r["coverage"]["whole_page_sampling"], "disabled");
+    let local = &r["coverage"]["local_checks"]["text_contrast"];
+    assert!(local["disabled"].as_u64().unwrap() > 0);
+    assert_eq!(local["measured"], 0);
+    assert_eq!(local["unknown"], 0);
     assert!(r["text_run_count"].as_u64().unwrap() > 0);
     let fixed = report(&[
         "--width-mm",
@@ -1061,12 +1066,7 @@ fn publication_report_checks_final_size_before_publishing_the_response_curve() {
         "--json",
     ]);
     let r: Value = serde_json::from_str(&transparent).unwrap();
-    assert_eq!(r["coverage"]["max_pixel_contrast"], "unknown_background");
-    assert!(r["findings"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|f| f["severity"] == "limitation" && f["scope"] == "whole_page"));
+    check_transparent_publication_record(&r);
     assert_eq!(std::fs::read(&svg).unwrap(), before);
     std::fs::remove_file(csv).unwrap();
     failure(
@@ -1079,6 +1079,27 @@ fn publication_report_checks_final_size_before_publishing_the_response_curve() {
         ],
         "response.csv",
     );
+}
+
+fn check_transparent_publication_record(r: &Value) {
+    assert_eq!(r["coverage"]["max_pixel_contrast"], "unknown_background");
+    let coverage = &r["coverage"]["local_checks"];
+    assert!(coverage["mark_contrast"]["unknown"].as_u64().unwrap() > 0);
+    assert_eq!(coverage["color_scale"], "not_performed");
+    assert!(r["findings"].as_array().unwrap().iter().any(|f| {
+        f["check"] == "mark_contrast"
+            && f["scope"] == "local"
+            && f["site"]["position_css_px"]
+                .as_array()
+                .is_some_and(|position| position.len() == 2)
+            && f["reason"].is_string()
+            && f["affected"].as_u64().unwrap() <= f["checked"].as_u64().unwrap()
+    }));
+    assert!(r["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|f| f["severity"] == "limitation" && f["scope"] == "whole_page"));
 }
 
 #[test]
@@ -1132,12 +1153,17 @@ size={width=178,height=114}
             assert_eq!(item["occurrence"]["kind"], kind.trim_end_matches('s'));
             assert_eq!(item["sample_width_px"], 1577);
             assert_eq!(item["sample_height_px"], 1010);
+            assert_eq!(
+                item["coverage"]["local_checks"]["mark_visibility"]["measured"],
+                0
+            );
             assert!(item["findings"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .any(|f| f["severity"] == "advisory"
                     && f["check"] == "mark_contrast"
+                    && f["scope"] == "whole_page"
                     && f["measured"] == 1.0));
         }
         assert_eq!(reports[0]["occurrence"]["name"], "1");
@@ -1198,10 +1224,9 @@ fn check_publication_grids(report: &impl Fn(&[&str]) -> String) {
             r["coverage"]["max_pixel_contrast"],
             "whole_page_upper_bound"
         );
-        assert_eq!(
-            r["coverage"]["local_checks"]["mark_contrast"],
-            "not_performed"
-        );
+        let local = &r["coverage"]["local_checks"]["mark_contrast"];
+        assert!(local["measured"].as_u64().unwrap() > 0);
+        assert_eq!(local["disabled"], 0);
         assert!(r["findings"].is_array());
     }
 }

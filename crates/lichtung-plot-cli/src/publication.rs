@@ -5,8 +5,11 @@ use super::{
     context, recipes, usage, Result,
 };
 use lichtung_plot::{
+    elements::LayerSlot,
     operation::OperationOptions,
-    output::{PublicationCheck, PublicationReport, PublicationSpec},
+    output::{
+        PublicationCheck, PublicationFinding, PublicationReport, PublicationSite, PublicationSpec,
+    },
     recipe::{Bindings, PublicationOccurrence},
     style::OpaqueColor,
 };
@@ -29,13 +32,13 @@ and run to execute an action.
                                figures and CHI 450, Science and custom 300.
                                CHI's 450 is a library choice.
   --raster-width-px PX         Sample the whole page at a fixed device width.
-  --no-sampling                Skip pixels; retain geometry and embedded PPI.
+  --no-sampling                Skip pixels; retain geometry, static visibility and embedded PPI.
   --transparent                Remove native paper before sampling.
   --matte '#RRGGBB'            Place a solid color behind the page.
   --json                       Print machine-readable measurements and findings.
 
 Sampling never raises the effective PPI of embedded bitmaps. Whole-page
-contrast is an upper bound. Local contrast and visibility are unchecked.
+contrast is an upper bound. Local findings describe sampled sites or static visibility.
 Exit 0 means the report was generated, even if it includes warnings.
 
 Examples (from the response example directory):
@@ -165,6 +168,37 @@ fn matte(spec: PublicationSpec) -> Option<String> {
         .map(|c| format!("#{:02X}{:02X}{:02X}", c.red(), c.green(), c.blue()))
 }
 
+const LOCAL_CHECKS: [PublicationCheck; 3] = [
+    PublicationCheck::TextContrast,
+    PublicationCheck::MarkContrast,
+    PublicationCheck::MarkVisibility,
+];
+
+fn local_coverage(report: &PublicationReport, check: PublicationCheck) -> Value {
+    let c = report
+        .local_coverage(check)
+        .expect("local appearance check");
+    json!({
+        "measured": c.measured, "partial": c.partial, "unknown": c.unknown,
+        "disabled": c.disabled, "invisible": c.invisible, "attempted_sites": c.attempted_sites,
+        "measured_sites": c.measured_sites, "weak_sites": c.weak_sites
+    })
+}
+
+fn site_record(site: &PublicationSite) -> Value {
+    let layer = match site.layer {
+        Some(LayerSlot::Primary) => json!("primary"),
+        Some(LayerSlot::Added(index)) => json!(index),
+        _ => Value::Null,
+    };
+    json!({
+        "item": site.item, "position_css_px": site.position_css_px,
+        "owner": site.owner, "panel": site.panel.as_ref().map(|panel| format!("{panel:?}")),
+        "role": site.role.map(lichtung_plot::output::AccessibilityRole::as_str),
+        "layer": layer, "placement": site.placement
+    })
+}
+
 fn record(report: &PublicationReport) -> Value {
     let spec = report.spec();
     let findings = report
@@ -178,7 +212,13 @@ fn record(report: &PublicationReport) -> Value {
                 "unit": f.unit(),
                 "message": f.message()
             });
-            if f.check() == PublicationCheck::MarkContrast {
+            if let Some(site) = f.site() {
+                value["scope"] = json!("local");
+                value["site"] = site_record(site);
+                value["reason"] = json!(f.reason());
+                value["affected"] = json!(f.affected());
+                value["checked"] = json!(f.checked());
+            } else if f.check() == PublicationCheck::MarkContrast {
                 value["scope"] = json!("whole_page");
             }
             value
@@ -201,8 +241,10 @@ fn record(report: &PublicationReport) -> Value {
             "whole_page_sampling": if sampled { "performed" } else { "disabled" },
             "max_pixel_contrast": bound,
             "local_checks": {
-                "text_contrast": "not_performed", "mark_contrast": "not_performed",
-                "mark_visibility": "not_performed", "color_separation": "not_performed",
+                "text_contrast": local_coverage(report, PublicationCheck::TextContrast),
+                "mark_contrast": local_coverage(report, PublicationCheck::MarkContrast),
+                "mark_visibility": local_coverage(report, PublicationCheck::MarkVisibility),
+                "source_values": "not_performed", "color_separation": "not_performed",
                 "guide_match": "not_performed", "color_scale": "not_performed"
             }
         },
@@ -320,31 +362,68 @@ fn summary(
             "Minimum effective embedded bitmap resolution: unavailable"
         )?,
     }
-    writeln!(
-        stdout,
-        "Local checks not performed: text and mark contrast, visibility, \
-         color separation, guide matching and color scales."
-    )?;
+    for check in LOCAL_CHECKS {
+        let counts = r.local_coverage(check).expect("local appearance check");
+        writeln!(stdout,
+            "Local {}: {} measured ({} partial), {} unknown, {} not sampled, {} statically invisible; {}/{} attributable sites, {} weak.",
+            check.as_str(), counts.measured, counts.partial, counts.unknown, counts.disabled,
+            counts.invisible, counts.measured_sites, counts.attempted_sites, counts.weak_sites
+        )?;
+    }
+    writeln!(stdout, "Local checks not performed: source values, color separation, guide matching and color scales.")?;
     writeln!(stdout, "Findings: {}", r.findings().len())?;
     for finding in r.findings() {
+        write_finding(stdout, finding)?;
+    }
+    Ok(())
+}
+
+fn write_finding(stdout: &mut dyn Write, finding: &PublicationFinding) -> Result<()> {
+    write!(
+        stdout,
+        "  {} [{}]",
+        finding.severity().as_str(),
+        finding.check().as_str()
+    )?;
+    if let Some(site) = finding.site() {
         write!(
             stdout,
-            "  {} [{}]",
-            finding.severity().as_str(),
-            finding.check().as_str()
+            " (local item {} at {:.2}, {:.2} CSS px",
+            site.item, site.position_css_px.0, site.position_css_px.1
         )?;
-        if finding.check() == PublicationCheck::MarkContrast {
-            write!(stdout, " (whole page)")?;
+        if let Some(panel) = &site.panel {
+            write!(stdout, ", {panel:?}")?;
         }
-        // The raster message already includes the effective PPI.
-        if let Some(value) = finding
-            .measured()
-            .filter(|_| finding.check() != PublicationCheck::RasterResolution)
-        {
-            write!(stdout, " {value:.4} {}", finding.unit().unwrap_or(""))?;
+        if let Some(role) = site.role {
+            write!(stdout, ", {}", role.as_str())?;
         }
-        writeln!(stdout, ": {}", finding.message())?;
+        if let Some(owner) = site.owner {
+            write!(stdout, ", owner {owner}")?;
+        }
+        if let Some(layer) = site.layer {
+            write!(stdout, ", layer {layer:?}")?;
+        }
+        if let Some(placement) = site.placement {
+            write!(stdout, ", placement {placement}")?;
+        }
+        if let Some(reason) = finding.reason() {
+            write!(stdout, "; {reason}")?;
+        }
+        if let Some((affected, checked)) = finding.affected().zip(finding.checked()) {
+            write!(stdout, ", {affected}/{checked} affected")?;
+        }
+        write!(stdout, ")")?;
+    } else if finding.check() == PublicationCheck::MarkContrast {
+        write!(stdout, " (whole page)")?;
     }
+    // The raster message already includes the effective PPI.
+    if let Some(value) = finding
+        .measured()
+        .filter(|_| finding.check() != PublicationCheck::RasterResolution)
+    {
+        write!(stdout, " {value:.4} {}", finding.unit().unwrap_or(""))?;
+    }
+    writeln!(stdout, ": {}", finding.message())?;
     Ok(())
 }
 
