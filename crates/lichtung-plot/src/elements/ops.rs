@@ -6822,23 +6822,38 @@ pub(crate) fn authored_row_override(
     layer: Option<&AuthoredLayer>,
     row_idx: usize,
 ) -> Option<LocalEditRecord> {
+    authored_row_override_with_marker_id(overrides, panel, el_id, layer, row_idx, None)
+}
+
+pub(crate) fn authored_row_override_with_marker_id(
+    overrides: &HashMap<OverrideKey, LocalEditRecord>,
+    panel: Option<&PanelPath>,
+    el_id: &InstanceId,
+    layer: Option<&AuthoredLayer>,
+    row_idx: usize,
+    marker_row_id: Option<usize>,
+) -> Option<LocalEditRecord> {
     if overrides.is_empty() {
         return None;
     }
     let layer_id = layer.map(|l| &l.id);
-    let row_id = layer
+    let layer_row_id = layer
         .and_then(|l| l.source_rows.as_ref())
         .and_then(|sr| sr.get(row_idx));
-    let group_key = layer.and_then(|l| authored_row_group_key(l, row_idx));
+    let group = layer
+        .and_then(|l| authored_row_group_key(l, row_idx))
+        .map(ElementSelection::Group);
     let mut merged = LocalEditRecord::default();
-    let selections = [
-        group_key.map(ElementSelection::Group),
-        Some(ElementSelection::RowSlot(row_idx)),
-        row_id.map(ElementSelection::RowId),
-    ];
     for instance in layer_id.into_iter().chain(std::iter::once(el_id)) {
+        let row_id = if instance == el_id {
+            marker_row_id.or(layer_row_id)
+        } else {
+            layer_row_id.or(marker_row_id)
+        };
+        let row = ElementSelection::RowSlot(row_idx);
+        let row_id = row_id.map(ElementSelection::RowId);
         for occurrence in std::iter::once(None).chain(panel.map(Some)) {
-            for selection in selections.iter().flatten() {
+            for selection in group.iter().chain([&row]).chain(row_id.iter()) {
                 if let Some(rec) = overrides.get(&OverrideKey {
                     instance: instance.clone(),
                     occurrence: occurrence.cloned(),

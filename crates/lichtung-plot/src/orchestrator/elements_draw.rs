@@ -3317,6 +3317,20 @@ pub(crate) fn replay_tagged_draw_ops(
     Ok(())
 }
 
+fn member_point_alpha(record: &crate::elements::model::LocalEditRecord) -> Option<f64> {
+    record
+        .point_alpha
+        .as_ref()
+        .or(record.fill_alpha.as_ref())
+        .and_then(crate::alpha::AlphaEncoding::get_fixed)
+}
+
+fn replace_solid_alpha(fill: &mut Option<CanonicalSvgPaint>, alpha: Option<f64>) {
+    if let (Some(CanonicalSvgPaint::Solid(color)), Some(alpha)) = (fill, alpha) {
+        *color = color.with_alpha(alpha);
+    }
+}
+
 fn apply_fill_fields(
     fill: &mut StyleOverride<Paint>,
     rec: &crate::elements::model::LocalEditRecord,
@@ -3440,6 +3454,14 @@ fn apply_authored_element_override(
         }
     }
     apply_authored_record(el, &rec, theme);
+    if matches!(
+        el.kind,
+        ElementKind::Point { .. } | ElementKind::Markers { .. }
+    ) {
+        if let Some(alpha) = &rec.point_alpha {
+            el.inherit_point_alpha(alpha);
+        }
+    }
 }
 
 /// Resolve only the edited leaf, against the actual theme of this operation.
@@ -3581,25 +3603,13 @@ fn apply_authored_record(
                 *slot = StyleOverride::Set(st);
             }
         }
-        // Apply fill / point_color / point_alpha subfields onto `el.fill`.
-        let is_point = matches!(
+        // Color can replace a declaration's paint; alpha waits for the final fill.
+        if matches!(
             el.kind,
             ElementKind::Point { .. } | ElementKind::Markers { .. }
-        );
-        if is_point {
+        ) {
             if let Some(c) = rec.point_color.as_ref().and_then(ColorChannel::fixed_color) {
                 el.fill = StyleOverride::Set(Paint::Solid(c));
-            }
-            if let Some(a) = rec
-                .point_alpha
-                .as_ref()
-                .and_then(crate::alpha::AlphaEncoding::get_fixed)
-            {
-                let base = match &el.fill {
-                    StyleOverride::Set(p) => p.as_solid().unwrap_or(Color::rgb(49, 104, 142)),
-                    _ => Color::rgb(49, 104, 142),
-                };
-                el.fill = StyleOverride::Set(Paint::Solid(base.with_alpha(a)));
             }
         }
         apply_fill_fields(&mut el.fill, rec);
@@ -4593,6 +4603,7 @@ fn emit_leaf_captured(
         operation,
         custom_ordinal,
         in_local_symbol,
+        None,
         Some(&mut recorder),
         Some(&mut inner_bounds),
         ops,
@@ -5210,6 +5221,7 @@ fn emit_authored_layer(
             false,
             None,
             None,
+            None,
             ops,
         )?;
     }
@@ -5379,6 +5391,7 @@ fn emit_element(
     operation: Option<&crate::font::canonical::OperationContext>,
     custom_ordinal: &mut usize,
     in_local_symbol: bool,
+    stamp_alpha: Option<f64>,
     member_recorder: Option<&mut crate::elements::drawn_store::MemberSpanRecorder>,
     mut inner_bounds: Option<&mut Option<(usize, usize)>>,
     ops: &mut Vec<DrawOp>,
@@ -5402,6 +5415,7 @@ fn emit_element(
             operation,
             custom_ordinal,
             in_local_symbol,
+            stamp_alpha,
             member_recorder,
             inner_bounds,
             ops,
@@ -5493,6 +5507,7 @@ fn emit_element(
                 operation,
                 custom_ordinal,
                 top.child_in_local,
+                stamp_alpha,
                 None,
                 None,
                 ops,
@@ -5541,12 +5556,17 @@ fn emit_leaf_element(
     operation: Option<&crate::font::canonical::OperationContext>,
     custom_ordinal: &mut usize,
     in_local_symbol: bool,
+    stamp_alpha: Option<f64>,
     mut member_recorder: Option<&mut crate::elements::drawn_store::MemberSpanRecorder>,
     inner_bounds: Option<&mut Option<(usize, usize)>>,
     ops: &mut Vec<DrawOp>,
 ) -> Result<()> {
     let resolved = local_leaf(el, theme);
     let el = resolved.as_ref();
+    let point_alpha = el
+        .local_record()
+        .and_then(|record| record.point_alpha.as_ref())
+        .and_then(crate::alpha::AlphaEncoding::get_fixed);
     if el.visible == Some(false) {
         return Ok(());
     }
@@ -5756,6 +5776,7 @@ fn emit_leaf_element(
                     )),
                     StyleOverride::Disabled | StyleOverride::Inherited => None,
                 };
+                replace_solid_alpha(&mut base_fill, point_alpha);
                 let mut row_stroke = outline.clone();
                 if let Some(mov) = &member_ov {
                     if let Some(c) = mov
@@ -5766,16 +5787,7 @@ fn emit_leaf_element(
                     {
                         base_fill = Some(CanonicalSvgPaint::Solid(c));
                     }
-                    if let Some(a) = mov
-                        .point_alpha
-                        .as_ref()
-                        .or(mov.fill_alpha.as_ref())
-                        .and_then(crate::alpha::AlphaEncoding::get_fixed)
-                    {
-                        if let Some(CanonicalSvgPaint::Solid(ref mut c)) = base_fill {
-                            *c = c.with_alpha(a.clamp(0.0, 1.0));
-                        }
-                    }
+                    replace_solid_alpha(&mut base_fill, member_point_alpha(mov));
                     if !matches!(mov.point_outline, StyleOverride::Inherited) {
                         row_stroke =
                             resolve_style_stroke(&mov.point_outline, None, &eff_tf, frame, theme)?;
@@ -5812,15 +5824,16 @@ fn emit_leaf_element(
                             }
                         }
                     }
-                    if let Some(op) = mov.opacity {
-                        let f = op.clamp(0.0, 1.0);
-                        if let Some(CanonicalSvgPaint::Solid(ref mut c)) = base_fill {
-                            *c = c.with_alpha((c.get_alpha() * f).clamp(0.0, 1.0));
-                        }
-                        if let Some(ref mut st) = row_stroke {
-                            if let CanonicalSvgPaint::Solid(ref mut c) = st.paint {
-                                *c = c.with_alpha((c.get_alpha() * f).clamp(0.0, 1.0));
-                            }
+                }
+                replace_solid_alpha(&mut base_fill, stamp_alpha);
+                if let Some(opacity) = member_ov.as_ref().and_then(|edit| edit.opacity) {
+                    let factor = opacity.clamp(0.0, 1.0);
+                    if let Some(CanonicalSvgPaint::Solid(ref mut color)) = base_fill {
+                        *color = color.with_alpha((color.get_alpha() * factor).clamp(0.0, 1.0));
+                    }
+                    if let Some(ref mut stroke) = row_stroke {
+                        if let CanonicalSvgPaint::Solid(ref mut color) = stroke.paint {
+                            *color = color.with_alpha((color.get_alpha() * factor).clamp(0.0, 1.0));
                         }
                     }
                 }
@@ -6240,6 +6253,24 @@ fn emit_leaf_element(
                     super::RenderStack::ElementExpansion.check()?;
                     checked_stack = true;
                 }
+                let marker_row_id = source_rows.as_ref().and_then(|rows| rows.get(i));
+                let member = layer_scales.and_then(|ctx| {
+                    let members = &ctx.lines.members;
+                    crate::elements::ops::authored_row_override_with_marker_id(
+                        &members.member_overrides,
+                        members.occurrence.as_ref(),
+                        &el.id,
+                        layer,
+                        i,
+                        marker_row_id,
+                    )
+                });
+                let alpha = member
+                    .as_ref()
+                    .or_else(|| el.local_row(i))
+                    .and_then(member_point_alpha)
+                    .or(point_alpha)
+                    .or(stamp_alpha);
                 emit_element(
                     symbol,
                     None,
@@ -6255,13 +6286,13 @@ fn emit_leaf_element(
                     operation,
                     custom_ordinal,
                     true,
+                    alpha,
                     None,
                     None,
                     ops,
                 )?;
                 let m_end = ops.len();
                 if let Some(rec) = member_recorder.as_deref_mut() {
-                    let marker_row_id = source_rows.as_ref().and_then(|sr| sr.get(i));
                     let mut meta = authored_row_meta(layer, i).unwrap_or_else(|| {
                         crate::elements::drawn_store::ScatterPointMeta::row(i, marker_row_id)
                     });
@@ -6305,6 +6336,7 @@ fn emit_leaf_element(
                             operation,
                             custom_ordinal,
                             in_local_symbol,
+                            stamp_alpha,
                             None,
                             None,
                             ops,
@@ -6437,6 +6469,15 @@ fn emit_leaf_element(
                     }
                 }
             }
+        }
+    }
+
+    // A stamped geometric symbol uses its own paint, with only its solid
+    // fill alpha replaced. Point shapes have already applied their edits
+    // before deriving marker effects.
+    if stamp_alpha.is_some() && !matches!(el.kind, ElementKind::Point { .. }) {
+        for shape in &mut shapes {
+            replace_solid_alpha(&mut shape.base_fill, stamp_alpha);
         }
     }
 
@@ -10029,4 +10070,38 @@ fn categorical_colors(
             palette.get(idx).copied().flatten()
         })
         .collect()
+}
+
+#[cfg(test)]
+mod point_fill_tests {
+    use super::{replace_solid_alpha, CanonicalSvgPaint, Color};
+
+    #[test]
+    fn point_alpha_replaces_only_present_solid_fill() -> crate::Result<()> {
+        let color = Color::rgba(71, 101, 201, 0.4)?;
+        let mut fill = Some(CanonicalSvgPaint::Solid(color));
+        replace_solid_alpha(&mut fill, Some(0.0));
+        assert!(matches!(fill, Some(CanonicalSvgPaint::Solid(actual))
+            if actual == color.with_alpha(0.0)));
+
+        let mut absent = None;
+        replace_solid_alpha(&mut absent, Some(0.45));
+        assert!(absent.is_none());
+
+        let mut hatch = Some(CanonicalSvgPaint::Hatch {
+            angle: 0.0,
+            spacing: 4.0,
+            width: 1.0,
+            color,
+            background: None,
+            origin: (0.0, 0.0),
+            transform: None,
+        });
+        replace_solid_alpha(&mut hatch, Some(0.45));
+        assert!(
+            matches!(hatch, Some(CanonicalSvgPaint::Hatch { color: actual, .. })
+            if actual == color)
+        );
+        Ok(())
+    }
 }
