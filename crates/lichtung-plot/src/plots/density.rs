@@ -149,7 +149,7 @@ impl PreparedDensity {
         binding: &crate::orchestrator::registration::CategoricalBinding,
         theme: &crate::theme::ResolvedTheme,
         resources: &crate::font::canonical::OperationContext,
-    ) -> Result<(CategoryColors, AccentColors), Error> {
+    ) -> Result<(std::sync::Arc<CategoryColors>, AccentColors), Error> {
         let keys = if let Some(global) = binding.parent.as_deref() {
             crate::data::source::collect_source(
                 global.values().map(crate::data::source::copy_source_string),

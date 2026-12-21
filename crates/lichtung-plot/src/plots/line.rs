@@ -458,7 +458,7 @@ impl PreparedLine {
         binding: &crate::orchestrator::registration::CategoricalBinding,
         theme: &crate::theme::ResolvedTheme,
         resources: &crate::font::canonical::OperationContext,
-    ) -> Result<(CategoryColors, AccentColors), Error> {
+    ) -> Result<(std::sync::Arc<CategoryColors>, AccentColors), Error> {
         let map = binding.resolve(binding.values(), theme, resources)?;
         let slots = self
             .primary_accent_slots

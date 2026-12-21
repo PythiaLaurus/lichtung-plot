@@ -222,7 +222,7 @@ impl PreparedInteraction {
         binding: &crate::orchestrator::registration::CategoricalBinding,
         theme: &crate::theme::ResolvedTheme,
         operation: &crate::font::canonical::OperationContext,
-    ) -> Result<CategoryColors, Error> {
+    ) -> Result<std::sync::Arc<CategoryColors>, Error> {
         let keys = if let Some(levels) = binding.parent.as_deref() {
             crate::data::source::collect_source(
                 levels.values().map(crate::data::source::copy_source_string),

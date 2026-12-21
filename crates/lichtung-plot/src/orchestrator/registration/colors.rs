@@ -1,10 +1,19 @@
 //! Occurrence-local color inputs are independent of scientific and guide order.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::builder::PlotDescription;
-use crate::data::category::{CategoryDomain, CategoryKey, RawCategory, RawField};
-use crate::{plots::PlotKind, scales::CategoricalColorScale, Error};
+use crate::builder::{AddedLayerContent, PlotDescription};
+use crate::data::category::{CategoryDomain, RawField};
+use crate::data::RawKey;
+use crate::elements::LayerSlot;
+use crate::font::canonical::OperationContext;
+use crate::plots::PlotKind;
+use crate::scales::{CategoricalColorScale, ColorChannel, ScaleChannel};
+use crate::theme::{CategoryColors, ResolvedTheme};
+use crate::{Error, Result};
+
+use super::{PlotRegistrationBuild, PreparedFamily};
 
 #[derive(Debug)]
 pub(crate) enum CategoricalDomainSource {
@@ -20,6 +29,50 @@ enum CategoricalColorSource {
     Theme,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum CategoryRows<'a> {
+    All,
+    Slots(&'a [usize]),
+    Mask(&'a [bool]),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct LocalCategoryEntry {
+    pub(crate) token: String,
+    pub(crate) key: RawKey,
+    pub(crate) slot: usize,
+}
+
+#[derive(Debug)]
+pub(crate) struct PreparedCategoryChannel {
+    colors: Arc<CategoryColors>,
+    entries: Vec<LocalCategoryEntry>,
+    labels: Vec<String>,
+}
+
+impl PreparedCategoryChannel {
+    pub(crate) fn colors_arc(&self) -> &Arc<CategoryColors> {
+        &self.colors
+    }
+
+    pub(crate) fn entries(&self) -> &[LocalCategoryEntry] {
+        &self.entries
+    }
+
+    pub(crate) fn labels(&self) -> &[String] {
+        &self.labels
+    }
+
+    pub(crate) fn dedup_signature(&self) -> String {
+        format!(
+            "{}|{:?}|{:?}",
+            self.colors.mapping_signature(),
+            self.entries,
+            self.labels
+        )
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct CategoricalBinding {
     pub(crate) local: CategoricalDomainSource,
@@ -29,6 +82,7 @@ pub(crate) struct CategoricalBinding {
     selection: CategoricalColorSource,
     shared: Option<std::sync::Arc<CategoricalColorScale>>,
     shared_order: Option<std::sync::Arc<Vec<crate::data::RawKey>>>,
+    resolved: Option<Arc<CategoryColors>>,
 }
 
 impl CategoricalBinding {
@@ -100,6 +154,7 @@ impl CategoricalBinding {
             selection,
             shared: None,
             shared_order: None,
+            resolved: None,
         })
     }
 
@@ -116,7 +171,7 @@ impl CategoricalBinding {
         }
     }
 
-    pub(crate) fn set_local_hues(&mut self, hues: Vec<String>) -> Result<(), Error> {
+    pub(crate) fn set_local_hues(&mut self, hues: Vec<String>) -> Result<()> {
         if !hues.is_empty() || matches!(self.local, CategoricalDomainSource::Observed) {
             self.local = CategoricalDomainSource::Prepared(crate::data::source::source_arc(
                 self.domain(hues)?,
@@ -131,10 +186,7 @@ impl CategoricalBinding {
             .is_some_and(|s| s.key_for_level(level).is_some())
     }
 
-    fn domain(
-        &self,
-        levels: impl IntoIterator<Item = impl AsRef<str>>,
-    ) -> Result<CategoryDomain, Error> {
+    fn domain(&self, levels: impl IntoIterator<Item = impl AsRef<str>>) -> Result<CategoryDomain> {
         let mut levels = levels.into_iter().peekable();
         if levels.peek().is_none() {
             return Ok(CategoryDomain {
@@ -152,7 +204,7 @@ impl CategoricalBinding {
     pub(crate) fn set_local_keys(
         &mut self,
         ordered: Vec<crate::data::category::CategoryKey>,
-    ) -> Result<(), Error> {
+    ) -> Result<()> {
         self.local =
             CategoricalDomainSource::Prepared(crate::data::source::source_arc(CategoryDomain {
                 ordered,
@@ -198,56 +250,800 @@ impl CategoricalBinding {
             .chain(self.local_values().filter(|_| self.parent.is_none()))
     }
 
+    pub(crate) fn resolved_slot_for_token(&self, token: &str) -> Option<usize> {
+        self.resolved
+            .as_ref()
+            .and_then(|colors| colors.index_of_token(token))
+    }
+
     pub(crate) fn resolve<'a>(
         &self,
         values: impl Iterator<Item = &'a str> + Clone,
-        theme: &crate::theme::ResolvedTheme,
-        operation: &crate::font::canonical::OperationContext,
-    ) -> Result<crate::theme::CategoryColors, Error> {
+        theme: &ResolvedTheme,
+        operation: &OperationContext,
+    ) -> Result<Arc<CategoryColors>> {
+        if let Some(colors) = &self.resolved {
+            return Ok(Arc::clone(colors));
+        }
+        self.resolve_for(values, theme, operation)
+    }
+
+    pub(crate) fn resolve_for<'a>(
+        &self,
+        values: impl Iterator<Item = &'a str> + Clone,
+        theme: &ResolvedTheme,
+        operation: &OperationContext,
+    ) -> Result<Arc<CategoryColors>> {
         let palette = theme.color_scales.get_qualitative();
         let selection = self.shared.as_deref().or(match &self.selection {
             CategoricalColorSource::Explicit(selection) => Some(selection),
             CategoricalColorSource::Theme => None,
         });
-        if let Some(order) = &self.shared_order {
-            if let Some(domain) = self.shared_domain(order.as_slice())? {
-                return crate::theme::CategoryColors::resolve_domain(
-                    &domain, palette, selection, operation,
-                );
-            }
-        }
-        if let Some(domain) = &self.parent {
-            crate::theme::CategoryColors::resolve_domain(domain, palette, selection, operation)
-        } else {
-            crate::theme::CategoryColors::resolve_domain(
-                &self.domain(values)?,
-                palette,
-                selection,
-                operation,
-            )
-        }
+        let (domain, active) = self.resolve_domain_and_active(values)?;
+        Ok(Arc::new(CategoryColors::resolve_domain_active(
+            &domain,
+            active.as_ref(),
+            palette,
+            selection,
+            operation,
+        )?))
     }
 
-    fn shared_domain(
+    fn resolve_domain_and_active<'a>(
         &self,
-        order: &[crate::data::RawKey],
-    ) -> Result<Option<CategoryDomain>, Error> {
-        let (Some(field), Some(_)) = (&self.field, &self.source) else {
+        values: impl Iterator<Item = &'a str> + Clone,
+    ) -> Result<(CategoryDomain, Option<HashSet<RawKey>>)> {
+        if let Some(order) = &self.shared_order {
+            if let Some(resolved) = self.shared_domain(order.as_slice(), values.clone())? {
+                return Ok(resolved);
+            }
+            let active = self.prepared_active_keys()?;
+            if let Some(parent) = &self.parent {
+                return Ok(((**parent).clone(), active));
+            }
+            return Ok((self.local_or_values_domain(values)?, active));
+        }
+        if let Some(parent) = &self.parent {
+            return Ok(((**parent).clone(), None));
+        }
+        Ok((self.local_or_values_domain(values)?, None))
+    }
+
+    fn prepared_active_keys(&self) -> Result<Option<HashSet<RawKey>>> {
+        if self.shared.is_some() {
+            return Ok(None);
+        }
+        let CategoricalDomainSource::Prepared(domain) = &self.local else {
             return Ok(None);
         };
-        let mut ordered = Vec::new();
-        crate::data::source::reserve_source(&mut ordered, order.len())?;
-        for key in order {
-            crate::operation::check()?;
-            let crate::data::RawKey::String(value) = key else {
-                return Ok(None);
+        let mut keys = HashSet::new();
+        keys.try_reserve(domain.ordered.len())
+            .map_err(|_| Error::Render("cannot reserve local categorical keys".into()))?;
+        for key in &domain.ordered {
+            keys.insert(key.raw_key().clone());
+        }
+        Ok(Some(keys))
+    }
+
+    fn local_or_values_domain<'a>(
+        &self,
+        values: impl Iterator<Item = &'a str> + Clone,
+    ) -> Result<CategoryDomain> {
+        if let CategoricalDomainSource::Prepared(domain) = &self.local {
+            return Ok((**domain).clone());
+        }
+        self.domain(values)
+    }
+
+    /// Project one shared order onto actual local tokens and return the local
+    /// active keys for Domain sharing; Full sharing still requires the union.
+    fn shared_domain<'a>(
+        &self,
+        order: &[RawKey],
+        values: impl Iterator<Item = &'a str> + Clone,
+    ) -> Result<Option<(CategoryDomain, Option<HashSet<RawKey>>)>> {
+        let (Some(field), Some(source)) = (&self.field, &self.source) else {
+            return Ok(None);
+        };
+        let base = CategoryDomain::from_raw_order(field, order)?;
+        if let CategoricalDomainSource::Prepared(local) = &self.local {
+            let projected = base.project_for_tokens(
+                field,
+                local.ordered.iter().map(|key| (key.raw_key(), key.token())),
+            )?;
+            let active = if self.shared.is_some() {
+                None
+            } else {
+                Some(
+                    local
+                        .ordered
+                        .iter()
+                        .map(|key| key.raw_key().clone())
+                        .collect(),
+                )
             };
-            let token = crate::data::category::shared_text(value.as_str())?;
-            ordered.push(CategoryKey::from_raw(
-                field.clone(),
-                RawCategory::from_key(token, key.clone()),
+            return Ok(Some((projected, active)));
+        }
+        let local_values: Vec<&'a str> = values.collect();
+        if local_values.is_empty() {
+            return Ok(Some((base.project_for(field, source)?, None)));
+        }
+        let keys = source.level_keys()?;
+        let mut key_by_level = HashMap::new();
+        key_by_level
+            .try_reserve(source.levels().len())
+            .map_err(|_| Error::Render("cannot reserve categorical level index".into()))?;
+        for (level, key) in source.levels().iter().zip(keys.iter()) {
+            key_by_level.insert(level.as_str(), key);
+        }
+        let mut projected_pairs = Vec::new();
+        crate::data::source::reserve_source(&mut projected_pairs, local_values.len())?;
+        let mut active = if self.shared.is_some() {
+            None
+        } else {
+            Some(HashSet::new())
+        };
+        let mut mapped = true;
+        for token in local_values {
+            let Some(key) = key_by_level.get(token) else {
+                mapped = false;
+                break;
+            };
+            if let Some(active) = &mut active {
+                crate::operation::check()?;
+                active.insert((*key).clone());
+            }
+            projected_pairs.push((*key, token));
+        }
+        if !mapped || projected_pairs.is_empty() {
+            return Ok(Some((base.project_for(field, source)?, None)));
+        }
+        let projected = base.project_for_tokens(field, projected_pairs)?;
+        Ok(Some((projected, active)))
+    }
+}
+
+fn should_prepare_binding(panel: &PlotRegistrationBuild<'_>, binding: &CategoricalBinding) -> bool {
+    if binding.resolved.is_some() || panel.source.colors_by_sign() {
+        return false;
+    }
+    if binding.shared_order.is_none()
+        && binding.parent.is_none()
+        && matches!(binding.local, CategoricalDomainSource::Observed)
+        && binding.field.is_none()
+        && panel.family.as_ref().is_none_or(|family| {
+            !matches!(
+                family,
+                PreparedFamily::Scatter(_)
+                    | PreparedFamily::Density(_)
+                    | PreparedFamily::Interaction(_)
+            )
+        })
+    {
+        return false;
+    }
+    true
+}
+
+fn binding_values_for_panel(panel: &PlotRegistrationBuild<'_>) -> Vec<String> {
+    let Some(binding) = panel.categorical.as_ref() else {
+        return Vec::new();
+    };
+    if binding.parent.is_some()
+        || matches!(binding.local, CategoricalDomainSource::Prepared(_))
+        || (binding.shared_order.is_some() && binding.shared.is_some())
+    {
+        return Vec::new();
+    }
+    if let Some(axes) = panel.axes.as_ref() {
+        if let Some(categories) = binding.axis_categories(axes) {
+            let has_added = !panel.source.added_layers_spec().is_empty();
+            return categories
+                .iter()
+                .filter(|category| !has_added || binding.has_source_level(category))
+                .cloned()
+                .collect();
+        }
+        if matches!(
+            binding.local,
+            CategoricalDomainSource::DistributionFacetCategories
+        ) {
+            let categories = &axes
+                .categories(0)
+                .expect("prepared distribution categories")
+                .raw;
+            let has_added = !panel.source.added_layers_spec().is_empty();
+            return categories
+                .iter()
+                .filter(|category| !has_added || binding.has_source_level(category))
+                .cloned()
+                .collect();
+        }
+    }
+    let mut values = Vec::new();
+    match panel.family.as_ref() {
+        Some(PreparedFamily::Scatter(marks)) => {
+            values.extend(marks.hue_levels().map(str::to_owned));
+        }
+        Some(PreparedFamily::Density(marks)) => {
+            values.extend(marks.hue_levels().map(str::to_owned));
+        }
+        Some(PreparedFamily::Interaction(marks)) => {
+            values.extend(marks.color_keys().map(str::to_owned));
+        }
+        _ => {}
+    }
+    values
+}
+
+struct LocalCategoryMembers {
+    values: Vec<(RawKey, String)>,
+    keys: HashSet<RawKey>,
+}
+
+fn visit_category_rows(
+    rows: CategoryRows<'_>,
+    len: usize,
+    mut visit: impl FnMut(usize) -> Result<()>,
+) -> Result<()> {
+    match rows {
+        CategoryRows::All => {
+            for row in 0..len {
+                visit(row)?;
+            }
+        }
+        CategoryRows::Slots(slots) => {
+            for &row in slots {
+                visit(row)?;
+            }
+        }
+        CategoryRows::Mask(mask) => {
+            for (row, keep) in mask.iter().enumerate() {
+                if *keep {
+                    visit(row)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn collect_local_category_members(
+    source: &PlotDescription,
+    cats: &crate::CategoryValues,
+    rows: CategoryRows<'_>,
+) -> Result<LocalCategoryMembers> {
+    let mut values = Vec::new();
+    let mut keys = HashSet::new();
+    visit_category_rows(rows, cats.len(), |row| {
+        crate::operation::check()?;
+        let Some(token) = cats.get(row).flatten() else {
+            return Ok(());
+        };
+        let key = cats
+            .key_at(row)
+            .or_else(|| Some(source.resolve_level_key(Some(cats), token)));
+        let Some(key) = key else {
+            return Err(Error::Render(
+                "categorical value has no original key".into(),
+            ));
+        };
+        if keys.insert(key.clone()) {
+            crate::data::source::reserve_source(&mut values, 1)?;
+            values.push((key, token.to_owned()));
+        }
+        Ok(())
+    })?;
+    Ok(LocalCategoryMembers { values, keys })
+}
+
+fn first_seen_raw_keys(
+    source: &PlotDescription,
+    cats: &crate::CategoryValues,
+    rows: CategoryRows<'_>,
+) -> Result<Vec<RawKey>> {
+    Ok(collect_local_category_members(source, cats, rows)?
+        .values
+        .into_iter()
+        .map(|(key, _)| key)
+        .collect())
+}
+
+pub(crate) fn local_category_count(
+    source: &PlotDescription,
+    cats: &crate::CategoryValues,
+    rows: CategoryRows<'_>,
+) -> Result<usize> {
+    Ok(first_seen_raw_keys(source, cats, rows)?.len())
+}
+
+#[cfg(test)]
+pub(crate) fn local_category_entries(
+    source: &PlotDescription,
+    cats: &crate::CategoryValues,
+    colors: &CategoryColors,
+    rows: CategoryRows<'_>,
+) -> Result<Vec<LocalCategoryEntry>> {
+    let members = collect_local_category_members(source, cats, rows)?;
+    let mut entries: Vec<LocalCategoryEntry> = Vec::new();
+    crate::data::source::reserve_source(&mut entries, members.values.len())?;
+    for (key, token) in members.values {
+        let slot = colors.index_of_key(&key).ok_or_else(|| {
+            Error::Render(
+                format!("categorical color domain is missing used raw key {key:?}").into(),
+            )
+        })?;
+        entries.push(LocalCategoryEntry { token, key, slot });
+    }
+    crate::data::source::sort_source_by(&mut entries, |left, right| left.slot.cmp(&right.slot))?;
+    Ok(entries)
+}
+
+pub(crate) fn resolve_channel_category_labels(
+    source: &PlotDescription,
+    entries: &[LocalCategoryEntry],
+) -> Result<Vec<String>> {
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
+    let labels = source.get_labels();
+    let displays: Vec<Option<String>> = entries
+        .iter()
+        .map(|entry| {
+            labels
+                .source_explicit_display(&entry.token, &entry.key)
+                .map(str::to_owned)
+        })
+        .collect();
+    let refs: Vec<(&str, &RawKey, Option<&str>, bool)> = entries
+        .iter()
+        .zip(displays.iter())
+        .map(|(entry, display)| (entry.token.as_str(), &entry.key, display.as_deref(), true))
+        .collect();
+    labels.resolve_key_domain("point color legend", &refs)
+}
+
+fn primary_category_rows<'a>(panel: &'a PlotRegistrationBuild<'_>) -> CategoryRows<'a> {
+    panel
+        .scope
+        .rows
+        .selected()
+        .map_or(CategoryRows::All, |(slots, _)| CategoryRows::Slots(slots))
+}
+
+fn prepare_category_channel(
+    panel: &PlotRegistrationBuild<'_>,
+    slot: LayerSlot,
+    cats: &crate::CategoryValues,
+    rows: CategoryRows<'_>,
+    layer_scale: Option<&CategoricalColorScale>,
+    labels_needed: bool,
+    operation: &OperationContext,
+) -> Result<Arc<PreparedCategoryChannel>> {
+    let field = cats.raw_field();
+    let members = collect_local_category_members(panel.source, cats, rows)?;
+    let shared_order = panel
+        .scope
+        .scales
+        .categorical_order(slot, ScaleChannel::PointColor, None);
+    let is_full = panel
+        .scope
+        .scales
+        .full_group(slot, ScaleChannel::PointColor, None)
+        .is_some();
+    let order: Vec<RawKey> = match shared_order {
+        Some(order) => order.to_vec(),
+        None => members.values.iter().map(|(key, _)| key.clone()).collect(),
+    };
+    let base = CategoryDomain::from_raw_order(&field, &order)?;
+    let projected = base.project_for_tokens(
+        &field,
+        members
+            .values
+            .iter()
+            .map(|(key, token)| (key, token.as_str())),
+    )?;
+    let colors = {
+        let active = (shared_order.is_some() && !is_full).then_some(&members.keys);
+        let selected = panel
+            .scope
+            .scales
+            .categorical_scale(slot, ScaleChannel::PointColor, None)
+            .or(layer_scale)
+            .or_else(|| panel.source.categorical_color_scale_spec());
+        CategoryColors::resolve_domain_active(
+            &projected,
+            active,
+            panel.appearance.color_scales().get_qualitative(),
+            selected,
+            operation,
+        )?
+    };
+    let mut entries = Vec::new();
+    let mut labels = Vec::new();
+    if labels_needed {
+        crate::data::source::reserve_source(&mut entries, members.values.len())?;
+        for (key, token) in members.values {
+            let slot = colors.index_of_key(&key).ok_or_else(|| {
+                Error::Render(
+                    format!("categorical color domain is missing used raw key {key:?}").into(),
+                )
+            })?;
+            entries.push(LocalCategoryEntry { token, key, slot });
+        }
+        crate::data::source::sort_source_by(&mut entries, |left, right| {
+            left.slot.cmp(&right.slot)
+        })?;
+        labels = resolve_channel_category_labels(panel.source, &entries)?;
+    }
+    Ok(Arc::new(PreparedCategoryChannel {
+        colors: Arc::new(colors),
+        entries,
+        labels,
+    }))
+}
+
+fn prepare_binding_colors(
+    panel: &PlotRegistrationBuild<'_>,
+    operation: &OperationContext,
+) -> Result<Option<Arc<CategoryColors>>> {
+    let Some(binding) = panel.categorical.as_ref() else {
+        return Ok(None);
+    };
+    if !should_prepare_binding(panel, binding) {
+        return Ok(None);
+    }
+    let values = binding_values_for_panel(panel);
+    Ok(Some(binding.resolve_for(
+        values.iter().map(String::as_str),
+        &panel.appearance,
+        operation,
+    )?))
+}
+
+fn channel_guides_visible(panel: &PlotRegistrationBuild<'_>) -> bool {
+    panel.source.legend_policy_spec() != crate::guides::LegendPolicy::Hidden
+        && !matches!(
+            panel.policy.discrete_guide_use,
+            crate::decorations::legend::discrete::scoped::GuideUse::Hidden
+        )
+}
+
+pub(crate) fn prepare_panel_categorical_colors(
+    panel: &mut PlotRegistrationBuild<'_>,
+    operation: &OperationContext,
+) -> Result<()> {
+    let binding_colors = prepare_binding_colors(panel, operation)?;
+    let mut channels = Vec::new();
+    let source = panel.source;
+    let guides_visible = channel_guides_visible(panel);
+    if source.payload.primary_present
+        && panel
+            .scope
+            .scales
+            .categorical_channel(LayerSlot::Primary, ScaleChannel::PointColor, None)
+            .is_none()
+    {
+        if let Some(ColorChannel::Categorical(cats)) = source.point_color_spec() {
+            let rows = primary_category_rows(panel);
+            channels.push((
+                LayerSlot::Primary,
+                prepare_category_channel(
+                    panel,
+                    LayerSlot::Primary,
+                    cats,
+                    rows,
+                    None,
+                    guides_visible,
+                    operation,
+                )?,
             ));
         }
-        Ok(Some(CategoryDomain { ordered }))
+    }
+    let facet_cell = panel.scope.numeric_owner.original_facet.as_ref();
+    let panel_path = panel.scope.local_panel_path();
+    for entry in source.added_layers_spec() {
+        let AddedLayerContent::Authored(layer) = &entry.content else {
+            continue;
+        };
+        let layer_guide_visible = guides_visible
+            && entry.content.visible()
+            && !matches!(entry.content.layer_key(), crate::elements::LayerKey::Hidden)
+            && entry
+                .content
+                .facet_target()
+                .is_none_or(|target| target.matches_panel(facet_cell, &panel_path));
+        let (cats, labels_needed, layer_scale) = match &layer.point_color {
+            Some(ColorChannel::Categorical(cats)) => (
+                cats,
+                layer_guide_visible,
+                layer.categorical_color_scale.as_ref(),
+            ),
+            Some(_) => continue,
+            None => match layer.hue.as_ref() {
+                Some(cats) => (cats, false, layer.categorical_color_scale.as_ref()),
+                None => continue,
+            },
+        };
+        let slot = LayerSlot::Added(entry.slot);
+        if panel
+            .scope
+            .scales
+            .categorical_channel(slot, ScaleChannel::PointColor, None)
+            .is_some()
+        {
+            continue;
+        }
+        let mask = layer.row_mask(facet_cell);
+        let rows = mask
+            .as_deref()
+            .map_or(CategoryRows::All, CategoryRows::Mask);
+        channels.push((
+            slot,
+            prepare_category_channel(
+                panel,
+                slot,
+                cats,
+                rows,
+                layer_scale,
+                labels_needed,
+                operation,
+            )?,
+        ));
+    }
+    if let (Some(colors), Some(binding)) = (binding_colors, panel.categorical.as_mut()) {
+        if binding.resolved.is_none() {
+            binding.resolved = Some(colors);
+        }
+    }
+    for (slot, channel) in channels {
+        panel.scope.scales.insert_categorical_channel(
+            slot,
+            ScaleChannel::PointColor,
+            None,
+            channel,
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::category::RawField;
+    use crate::scales::{CategoricalColorMap, CategoricalColorScale, QualitativePalette};
+    use crate::style::OpaqueColor;
+    use crate::{CategoryValues, NumericValues, Plot, Result};
+    use std::collections::HashSet;
+
+    fn field() -> RawField {
+        RawField::from_shared(Arc::from("cat"))
+    }
+
+    fn scale_map(entries: &[(&str, (u8, u8, u8))]) -> Result<CategoricalColorScale> {
+        Ok(CategoricalColorScale::from_map(CategoricalColorMap::new(
+            entries.iter().map(|(key, color)| {
+                (
+                    (*key).to_owned(),
+                    OpaqueColor::rgb(color.0, color.1, color.2),
+                )
+            }),
+        )?))
+    }
+
+    fn palette() -> Result<QualitativePalette> {
+        QualitativePalette::extendable([OpaqueColor::rgb(1, 2, 3)])
+    }
+
+    #[test]
+    fn local_category_entries_keep_first_seen_raw_order_and_shared_slots() -> Result<()> {
+        let source = Plot::scatter(
+            NumericValues::new("x", [1., 2., 3.]),
+            NumericValues::new("y", [1., 2., 3.]),
+        );
+        let cats = CategoryValues::new("cat", ["B", "A", "B"])?;
+        let domain = CategoryDomain::from_raw_order(
+            &field(),
+            &[RawKey::from("C"), RawKey::from("A"), RawKey::from("B")],
+        )?;
+        let colors = CategoryColors::resolve_domain(
+            &domain,
+            &QualitativePalette::fixed([
+                OpaqueColor::rgb(1, 2, 3),
+                OpaqueColor::rgb(4, 5, 6),
+                OpaqueColor::rgb(7, 8, 9),
+            ])?,
+            None,
+            &OperationContext::new(),
+        )?;
+        let entries = local_category_entries(
+            source.description(),
+            &cats,
+            &colors,
+            CategoryRows::Mask(&[true, false, true]),
+        )?;
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].token, "B");
+        assert_eq!(entries[0].key, RawKey::from("B"));
+        assert_eq!(entries[0].slot, 2);
+        assert_eq!(
+            local_category_count(source.description(), &cats, CategoryRows::All)?,
+            2
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn domain_projection_keeps_absent_slots_without_requiring_their_map_entries() -> Result<()> {
+        let field = field();
+        let base = CategoryDomain::from_raw_order(
+            &field,
+            &[RawKey::from("A"), RawKey::from("B"), RawKey::from("C")],
+        )?;
+        let local_a = [
+            (RawKey::from("A"), "local_a"),
+            (RawKey::from("B"), "local_b"),
+        ];
+        let projected_a =
+            base.project_for_tokens(&field, local_a.iter().map(|(key, token)| (key, *token)))?;
+        let active_a: HashSet<RawKey> =
+            [RawKey::from("A"), RawKey::from("B")].into_iter().collect();
+        let colors_a = CategoryColors::resolve_domain_active(
+            &projected_a,
+            Some(&active_a),
+            &palette()?,
+            Some(&scale_map(&[("A", (200, 30, 40)), ("B", (20, 90, 200))])?),
+            &OperationContext::new(),
+        )?;
+        assert_eq!(colors_a.index_of_key(&RawKey::from("A")), Some(0));
+        assert_eq!(colors_a.index_of_key(&RawKey::from("B")), Some(1));
+        assert_eq!(colors_a.index_of_key(&RawKey::from("C")), Some(2));
+        assert_eq!(colors_a.index_of_token("local_a"), Some(0));
+        assert_eq!(colors_a.index_of_token("local_b"), Some(1));
+        assert_eq!(colors_a.color_at(0)?, (200, 30, 40));
+        assert_eq!(colors_a.color_at(1)?, (20, 90, 200));
+        assert!(colors_a.color_at(2).is_err());
+        let tokens_a: Vec<_> = projected_a.values().collect();
+        assert_ne!(tokens_a[2], "local_a");
+        assert_ne!(tokens_a[2], "local_b");
+
+        let local_b = [
+            (RawKey::from("B"), "local_b2"),
+            (RawKey::from("C"), "local_c"),
+        ];
+        let projected_b =
+            base.project_for_tokens(&field, local_b.iter().map(|(key, token)| (key, *token)))?;
+        let active_b: HashSet<RawKey> =
+            [RawKey::from("B"), RawKey::from("C")].into_iter().collect();
+        let colors_b = CategoryColors::resolve_domain_active(
+            &projected_b,
+            Some(&active_b),
+            &palette()?,
+            Some(&scale_map(&[("B", (30, 180, 70)), ("C", (122, 60, 200))])?),
+            &OperationContext::new(),
+        )?;
+        assert_eq!(colors_b.index_of_key(&RawKey::from("A")), Some(0));
+        assert_eq!(colors_b.index_of_key(&RawKey::from("B")), Some(1));
+        assert_eq!(colors_b.index_of_key(&RawKey::from("C")), Some(2));
+        assert!(colors_b.color_at(0).is_err());
+        assert_eq!(colors_b.color_at(1)?, (30, 180, 70));
+        assert_eq!(colors_b.color_at(2)?, (122, 60, 200));
+        assert_ne!(colors_a.color_at(1)?, colors_b.color_at(1)?);
+        let tokens_b: Vec<_> = projected_b.values().collect();
+        assert_ne!(tokens_b[0], "local_b2");
+        assert_ne!(tokens_b[0], "local_c");
+        Ok(())
+    }
+
+    #[test]
+    fn domain_maps_require_local_members_and_full_requires_the_union() -> Result<()> {
+        let field = field();
+        let base = CategoryDomain::from_raw_order(
+            &field,
+            &[RawKey::from("A"), RawKey::from("B"), RawKey::from("C")],
+        )?;
+        let local = [
+            (RawKey::from("A"), "local_a"),
+            (RawKey::from("B"), "local_b"),
+        ];
+        let projected =
+            base.project_for_tokens(&field, local.iter().map(|(key, token)| (key, *token)))?;
+        let active: HashSet<RawKey> = [RawKey::from("A"), RawKey::from("B")].into_iter().collect();
+        let missing_local = CategoryColors::resolve_domain_active(
+            &projected,
+            Some(&active),
+            &palette()?,
+            Some(&scale_map(&[("A", (200, 30, 40))])?),
+            &OperationContext::new(),
+        )
+        .expect_err("domain must require a map entry for a local actual key");
+        assert!(
+            missing_local
+                .to_string()
+                .contains("categorical color map has no color for used raw key String(\"B\")"),
+            "{missing_local}"
+        );
+
+        let missing_union = CategoryColors::resolve_domain_active(
+            &base,
+            None,
+            &palette()?,
+            Some(&scale_map(&[("A", (200, 30, 40)), ("B", (20, 90, 200))])?),
+            &OperationContext::new(),
+        )
+        .expect_err("full sharing must require the active union");
+        assert!(
+            missing_union
+                .to_string()
+                .contains("categorical color map has no color for used raw key String(\"C\")"),
+            "{missing_union}"
+        );
+
+        let complete = CategoryColors::resolve_domain_active(
+            &base,
+            None,
+            &palette()?,
+            Some(&scale_map(&[
+                ("A", (200, 30, 40)),
+                ("B", (20, 90, 200)),
+                ("C", (122, 60, 200)),
+            ])?),
+            &OperationContext::new(),
+        )?;
+        assert_eq!(complete.color_at(2)?, (122, 60, 200));
+        Ok(())
+    }
+
+    #[test]
+    fn token_index_matches_first_identity_and_avoids_absent_marker_collisions() -> Result<()> {
+        let field = field();
+        let base = CategoryDomain::from_raw_order(
+            &field,
+            &[RawKey::from("A"), RawKey::from("B"), RawKey::from("C")],
+        )?;
+        let local = [
+            (RawKey::from("A"), "C"),
+            (RawKey::from("B"), "__lichtung_unused_color_2"),
+        ];
+        let projected =
+            base.project_for_tokens(&field, local.iter().map(|(key, token)| (key, *token)))?;
+        let tokens: Vec<_> = projected.values().collect();
+        assert_eq!(tokens[0], "C");
+        assert_eq!(tokens[1], "__lichtung_unused_color_2");
+        assert_ne!(tokens[2], "C");
+        assert_ne!(tokens[2], "__lichtung_unused_color_2");
+        let active: HashSet<RawKey> = [RawKey::from("A"), RawKey::from("B")].into_iter().collect();
+        let colors = CategoryColors::resolve_domain_active(
+            &projected,
+            Some(&active),
+            &palette()?,
+            Some(&scale_map(&[("A", (200, 30, 40)), ("B", (20, 90, 200))])?),
+            &OperationContext::new(),
+        )?;
+        assert_eq!(colors.index_of_token("C"), Some(0));
+        assert_eq!(colors.index_of_token("__lichtung_unused_color_2"), Some(1));
+        assert_eq!(colors.color("C")?, (200, 30, 40));
+        assert_eq!(colors.color("__lichtung_unused_color_2")?, (20, 90, 200));
+        assert!(colors.color_at(2).is_err());
+        assert_eq!(colors.index_of_token(tokens[2]), Some(2));
+        assert!(colors.color(tokens[2]).is_err());
+
+        let duplicate_base =
+            CategoryDomain::from_raw_order(&field, &[RawKey::from("A"), RawKey::from("B")])?;
+        let duplicate = duplicate_base.project_for_tokens(
+            &field,
+            [(&RawKey::from("A"), "dup"), (&RawKey::from("B"), "dup")],
+        )?;
+        let duplicate_colors = CategoryColors::resolve_domain(
+            &duplicate,
+            &QualitativePalette::fixed([OpaqueColor::rgb(1, 2, 3), OpaqueColor::rgb(4, 5, 6)])?,
+            None,
+            &OperationContext::new(),
+        )?;
+        assert_eq!(duplicate_colors.index_of_token("dup"), Some(0));
+        assert_eq!(duplicate_colors.color("dup")?, (1, 2, 3));
+        assert_eq!(duplicate_colors.index_of_key(&RawKey::from("B")), Some(1));
+        assert_eq!(duplicate_colors.color_at(1)?, (4, 5, 6));
+        Ok(())
     }
 }

@@ -162,13 +162,14 @@ fn first_seen_keys(
     labels: &crate::formatting::Labels,
 ) -> Vec<crate::data::RawKey> {
     let mut order = Vec::new();
+    let mut seen = HashSet::new();
     let mut push = |i: usize| {
         if let Some(key) = cv.key_at(i).or_else(|| {
             cv.get(i)
                 .flatten()
                 .and_then(|raw| labels.captured_identity(raw).map(|(k, _)| k.clone()))
         }) {
-            if !order.contains(&key) {
+            if seen.insert(key.clone()) {
                 order.push(key);
             }
         }

@@ -11,7 +11,10 @@ pub(crate) use axes::{
     PreparedAxes, PreparedAxesOwner, PreparedAxisSource, PreparedCategorySource, PrimaryInput,
     SharedUnit,
 };
-pub(crate) use colors::{CategoricalBinding, CategoricalDomainSource};
+pub(crate) use colors::{
+    local_category_count, prepare_panel_categorical_colors, CategoricalBinding,
+    CategoricalDomainSource, CategoryRows, LocalCategoryEntry, PreparedCategoryChannel,
+};
 pub(crate) use policy::{
     ContinuousMaterialization, FacetEdges, GutterOwner, LinkedAxis, PlotScopePolicy,
 };
@@ -61,6 +64,10 @@ pub(crate) struct EffectiveScaleOverrides {
         crate::scales::resolve::SharedScaleKey,
         std::sync::Arc<crate::scales::ContinuousColorScale>,
     >,
+    pub(crate) categorical_channels: std::collections::HashMap<
+        crate::scales::resolve::SharedScaleKey,
+        std::sync::Arc<PreparedCategoryChannel>,
+    >,
     pub(crate) color_formats: std::collections::HashMap<
         crate::scales::resolve::SharedScaleKey,
         std::sync::Arc<crate::numeric::format::NumericFormat>,
@@ -93,16 +100,6 @@ impl EffectiveScaleOverrides {
     }
 
     #[must_use]
-    pub(crate) fn categorical_order_arc(
-        &self,
-        slot: crate::elements::LayerSlot,
-        channel: crate::scales::ScaleChannel,
-        component: Option<usize>,
-    ) -> Option<&std::sync::Arc<Vec<crate::data::RawKey>>> {
-        self.categorical_orders.get(&(slot, channel, component))
-    }
-
-    #[must_use]
     pub(crate) fn full_group(
         &self,
         slot: crate::elements::LayerSlot,
@@ -122,6 +119,39 @@ impl EffectiveScaleOverrides {
         self.categorical_scales
             .get(&(slot, channel, component))
             .map(std::sync::Arc::as_ref)
+    }
+
+    #[must_use]
+    pub(crate) fn categorical_channel(
+        &self,
+        slot: crate::elements::LayerSlot,
+        channel: crate::scales::ScaleChannel,
+        component: Option<usize>,
+    ) -> Option<&std::sync::Arc<PreparedCategoryChannel>> {
+        self.categorical_channels.get(&(slot, channel, component))
+    }
+
+    #[must_use]
+    pub(crate) fn categorical_colors(
+        &self,
+        slot: crate::elements::LayerSlot,
+        channel: crate::scales::ScaleChannel,
+        component: Option<usize>,
+    ) -> Option<&std::sync::Arc<crate::theme::CategoryColors>> {
+        self.categorical_channels
+            .get(&(slot, channel, component))
+            .map(|channel| channel.colors_arc())
+    }
+
+    pub(crate) fn insert_categorical_channel(
+        &mut self,
+        slot: crate::elements::LayerSlot,
+        channel: crate::scales::ScaleChannel,
+        component: Option<usize>,
+        prepared: std::sync::Arc<PreparedCategoryChannel>,
+    ) {
+        self.categorical_channels
+            .insert((slot, channel, component), prepared);
     }
 
     #[must_use]
@@ -301,6 +331,12 @@ impl EffectiveScaleOverrides {
             if *slot == target {
                 out.continuous_scales
                     .insert((primary, *ch, *comp), std::sync::Arc::clone(scale));
+            }
+        }
+        for ((slot, ch, comp), channel) in &self.categorical_channels {
+            if *slot == target {
+                out.categorical_channels
+                    .insert((primary, *ch, *comp), std::sync::Arc::clone(channel));
             }
         }
         child_source.collect_normalized_color_formats_for_panel(

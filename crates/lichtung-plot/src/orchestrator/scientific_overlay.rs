@@ -1065,6 +1065,7 @@ fn prepare_overlay_registration<'src>(
     let raw_bounds = extract_raw_bounds(source, &panel);
     prepare_panel_axes(&mut panel, false)?;
     finish_panel(&mut panel, operation)?;
+    crate::orchestrator::registration::prepare_panel_categorical_colors(&mut panel, operation)?;
     let guide = crate::layout::interior::guide::prepare_guide_contribution(
         source,
         &panel.scope,

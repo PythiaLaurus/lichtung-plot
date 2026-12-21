@@ -251,12 +251,7 @@ pub(crate) fn check_plot_with_axes(
     let operation = crate::font::canonical::OperationContext::new();
     let (mut registry, composition) =
         crate::plots::shared_x::prepare_plot(source, &operation, &appearance)?;
-    crate::layout::interior::guide::validate_categorical_scale(
-        source,
-        &registry.panels,
-        &appearance,
-        None,
-    )?;
+    crate::layout::interior::guide::validate_categorical_scale(&mut registry.panels, &operation)?;
     let parent_count = registry.panels.len();
     let mut insets = crate::orchestrator::insets::PreparedInsets::default();
     if source.has_scientific_children() {

@@ -5760,12 +5760,14 @@ impl Canvas {
         )>,
         Error,
     > {
-        use crate::data::category::{CategoryDomain, CategoryKey};
+        use crate::data::category::CategoryDomain;
         if self.legend_policy != CanvasLegendPolicy::Shared {
             return Ok(Vec::new());
         }
         let mut groups: Vec<(_, CategoryDomain)> = Vec::new();
+        let mut seen_groups: Vec<std::collections::HashSet<crate::data::RawKey>> = Vec::new();
         crate::data::source::reserve_source(&mut groups, self.placements.len())?;
+        crate::data::source::reserve_source(&mut seen_groups, self.placements.len())?;
         for (index, plot) in self.placements.plots().enumerate() {
             let Some(plot) = plot else { continue };
             let Some(field) = plot.categorical_color_field() else {
@@ -5777,8 +5779,8 @@ impl Canvas {
             let panels = &registry.panels[Self::guide_slots(slots[index].as_ref())?];
             let group_index =
                 crate::data::source::source_position(&groups, |(other, _)| *other == field);
-            let domain = if let Some(group_index) = group_index {
-                &mut groups[group_index].1
+            let (domain, seen) = if let Some(group_index) = group_index {
+                (&mut groups[group_index].1, &mut seen_groups[group_index])
             } else {
                 groups.push((
                     field.clone(),
@@ -5786,7 +5788,11 @@ impl Canvas {
                         ordered: Vec::new(),
                     },
                 ));
-                &mut groups.last_mut().expect("new guide field").1
+                seen_groups.push(std::collections::HashSet::new());
+                (
+                    &mut groups.last_mut().expect("new guide field").1,
+                    seen_groups.last_mut().expect("new guide key index"),
+                )
             };
             let observed;
             let levels = if let Some(domain) = panels[0]
@@ -5800,9 +5806,9 @@ impl Canvas {
                 observed = crate::layout::interior::guide::observed_color_levels(plot, panels)?;
                 crate::data::category::CategoryOrderRef::Raw(&observed)
             };
-            for level in levels.values() {
-                let key = CategoryKey::from_raw(field.clone(), values.raw_category(level)?);
-                if !domain.ordered.contains(&key) {
+            let additions = CategoryDomain::from_source(&field, levels.values(), values)?;
+            for key in additions.ordered {
+                if seen.insert(key.raw_key().clone()) {
                     crate::data::source::reserve_source(&mut domain.ordered, 1)?;
                     domain.ordered.push(key);
                 }
@@ -5836,16 +5842,6 @@ impl Canvas {
                     }
                 }
             }
-            let global_hues = panels[0]
-                .categorical
-                .as_ref()
-                .and_then(|binding| binding.parent.as_deref());
-            crate::layout::interior::guide::validate_categorical_scale(
-                plot,
-                panels,
-                &panels[0].appearance,
-                global_hues,
-            )?;
         }
         Ok(())
     }
@@ -6874,12 +6870,6 @@ impl Canvas {
             if node.canvas.legend_policy == CanvasLegendPolicy::Shared {
                 crate::orchestrator::facets::prepare_parent_orders(source, panels)?;
             } else {
-                crate::layout::interior::guide::validate_categorical_scale(
-                    source,
-                    panels,
-                    &appearance,
-                    None,
-                )?;
                 let guide = crate::orchestrator::prepare_discrete_guide(
                     source,
                     &appearance,

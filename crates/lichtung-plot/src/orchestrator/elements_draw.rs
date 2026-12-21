@@ -54,7 +54,7 @@ use crate::style::{
     PaintSpace, PathEffect, PointShape, Stroke, StrokeSpace, StyleOverride, TileSource,
 };
 use crate::text::TextRequestContext;
-use crate::theme::ResolvedTheme;
+use crate::theme::{CategoryColors, ResolvedTheme};
 use crate::{Color, Error, Result};
 use std::rc::Rc;
 
@@ -9683,9 +9683,8 @@ struct AuthoredLayerScaleContext<'a> {
     shared_color_domain: Option<(f64, f64)>,
     shared_line_width_domain: Option<(f64, f64)>,
     shared_component_domains: Vec<Option<(f64, f64)>>,
-    shared_categorical_order: Option<std::sync::Arc<Vec<RawKey>>>,
+    categorical_colors: Option<std::sync::Arc<CategoryColors>>,
     continuous_color_scale: Option<crate::theme::ContinuousColorScale>,
-    categorical_color_scale: Option<crate::theme::CategoricalColorScale>,
 }
 
 #[derive(Default)]
@@ -9763,25 +9762,18 @@ impl<'a> AuthoredLayerScaleContext<'a> {
                     })
             })
             .collect();
-        let shared_categorical_order = scope_scales
+        let categorical_colors = scope_scales
             .and_then(|s| {
-                s.categorical_order_arc(layer_slot, crate::scales::ScaleChannel::PointColor, None)
+                s.categorical_colors(layer_slot, crate::scales::ScaleChannel::PointColor, None)
             })
             .cloned();
-        let categorical_color_scale = scope_scales
-            .and_then(|s| {
-                s.categorical_scale(layer_slot, crate::scales::ScaleChannel::PointColor, None)
-            })
-            .cloned()
-            .or_else(|| layer.categorical_color_scale.clone())
-            .or_else(|| source.categorical_color_scale_spec().cloned());
         Self {
             guide_geometry: std::cell::RefCell::new(None),
             shared_size_domain,
             shared_color_domain,
             shared_line_width_domain,
             shared_component_domains,
-            shared_categorical_order,
+            categorical_colors,
             continuous_color_scale: scope_scales
                 .and_then(|scales| {
                     scales.continuous_scale(layer_slot, crate::scales::ScaleChannel::PointColor)
@@ -9789,7 +9781,6 @@ impl<'a> AuthoredLayerScaleContext<'a> {
                 .cloned()
                 .or_else(|| layer.continuous_color_scale.clone())
                 .or_else(|| source.continuous_color_scale_spec().cloned()),
-            categorical_color_scale,
             source,
             owner,
             lines,
@@ -9929,12 +9920,9 @@ impl PreparedRowColors {
                 ColorChannel::Categorical(cats) => {
                     return Ok(Self::PerRow(categorical_colors(
                         cats,
-                        scales.and_then(|s| s.categorical_color_scale.as_ref()),
-                        scales
-                            .and_then(|s| s.shared_categorical_order.as_ref())
-                            .map(|order| order.as_slice()),
-                        theme,
-                    )));
+                        scales.and_then(|s| s.categorical_colors.as_deref()),
+                        row_mask,
+                    )?));
                 }
                 ColorChannel::Components { values, scale, .. } => {
                     let n = values.first().map_or(0, crate::NumericValues::len);
@@ -9999,12 +9987,9 @@ impl PreparedRowColors {
         if let Some(hue) = layer.and_then(|l| l.hue.as_ref()) {
             return Ok(Self::PerRow(categorical_colors(
                 hue,
-                scales.and_then(|s| s.categorical_color_scale.as_ref()),
-                scales
-                    .and_then(|s| s.shared_categorical_order.as_ref())
-                    .map(|order| order.as_slice()),
-                theme,
-            )));
+                scales.and_then(|s| s.categorical_colors.as_deref()),
+                row_mask,
+            )?));
         }
         Ok(Self::None)
     }
@@ -10020,59 +10005,28 @@ impl PreparedRowColors {
 
 fn categorical_colors(
     cats: &crate::CategoryValues,
-    explicit: Option<&crate::theme::CategoricalColorScale>,
-    shared_order: Option<&[RawKey]>,
-    theme: &ResolvedTheme,
-) -> Vec<Option<Color>> {
-    let mut seen: Vec<(RawKey, Option<String>)> = Vec::new();
-    if let Some(order) = shared_order {
-        for k in order {
-            if !seen.iter().any(|(existing, _)| existing == k) {
-                let label = match k {
-                    RawKey::String(s) => Some(s.clone()),
-                    _ => None,
-                };
-                seen.push((k.clone(), label));
-            }
+    colors: Option<&CategoryColors>,
+    row_mask: Option<&[bool]>,
+) -> Result<Vec<Option<Color>>> {
+    let colors = colors.ok_or_else(|| {
+        Error::Render("authored layer categorical color mapping was not prepared".into())
+    })?;
+    let mut out = Vec::new();
+    crate::data::source::reserve_source(&mut out, cats.len())?;
+    for row in 0..cats.len() {
+        crate::operation::check()?;
+        if row_mask.is_some_and(|mask| !mask.get(row).copied().unwrap_or(false)) {
+            out.push(None);
+            continue;
         }
+        let Some(key) = cats.key_values().key_at(row) else {
+            out.push(None);
+            continue;
+        };
+        let (red, green, blue) = colors.color_key(&key)?;
+        out.push(Some(Color::rgb(red, green, blue)));
     }
-    for i in 0..cats.len() {
-        if let Some(k) = cats.key_values().key_at(i) {
-            if !seen.iter().any(|(existing, _)| existing == &k) {
-                let label = cats.get(i).flatten().map(str::to_owned);
-                seen.push((k, label));
-            }
-        }
-    }
-    let fallback_palette = theme.color_scales().get_qualitative();
-    let active_palette = explicit
-        .and_then(crate::theme::CategoricalColorScale::palette)
-        .unwrap_or(fallback_palette);
-    let mapping = explicit.and_then(crate::theme::CategoricalColorScale::map);
-    let seeds = active_palette.colors();
-    let palette: Vec<Option<Color>> = seen
-        .iter()
-        .enumerate()
-        .map(|(idx, (_, label))| {
-            if let (Some(map), Some(lbl)) = (mapping, label.as_deref()) {
-                if let Some((_, c)) = map.entries().find(|&(k, _)| k == lbl) {
-                    return Some(c.into());
-                }
-            }
-            if seeds.is_empty() {
-                None
-            } else {
-                Some(seeds[idx % seeds.len()].into())
-            }
-        })
-        .collect();
-    (0..cats.len())
-        .map(|row| {
-            let target = cats.key_values().key_at(row)?;
-            let idx = seen.iter().position(|(k, _)| k == &target)?;
-            palette.get(idx).copied().flatten()
-        })
-        .collect()
+    Ok(out)
 }
 
 #[cfg(test)]

@@ -792,12 +792,6 @@ fn register_plot<'src>(
     source.validate_configuration(source.kind())?;
     let (registry, composition) =
         crate::plots::shared_x::prepare_plot(source, &prepared_stage.operation(), &theme)?;
-    crate::layout::interior::guide::validate_categorical_scale(
-        source,
-        &registry.panels,
-        &theme,
-        None,
-    )?;
     let mut science =
         register_families(source, theme, text, registry, composition, prepared_stage)?;
     science.claims = Some(claims);
@@ -1106,12 +1100,6 @@ pub(crate) fn with_prepared_plot_for_test<T>(
                 source.description(),
                 &stage.operation(),
                 &theme,
-            )?;
-            crate::layout::interior::guide::validate_categorical_scale(
-                source.description(),
-                &registry.panels,
-                &theme,
-                None,
             )?;
             configure(&mut registry)?;
             register_families(

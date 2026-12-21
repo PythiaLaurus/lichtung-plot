@@ -150,7 +150,7 @@ impl PreparedMarginal {
         binding: &crate::orchestrator::registration::CategoricalBinding,
         theme: &crate::theme::ResolvedTheme,
         resources: &crate::font::canonical::OperationContext,
-    ) -> Result<(CategoryColors, AccentColors), Error> {
+    ) -> Result<(std::sync::Arc<CategoryColors>, AccentColors), Error> {
         let colors = binding.resolve(binding.values(), theme, resources)?;
         let accents = AccentColors::resolve(
             theme.marks.get_accents(),

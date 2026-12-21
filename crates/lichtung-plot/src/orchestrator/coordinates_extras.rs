@@ -17,7 +17,10 @@ use crate::numeric::set::FormattedSet;
 use crate::numeric::source::{
     format_axis_tick_set, format_minor_axis_ticks, AxisRequest, NumericBinding,
 };
-use crate::orchestrator::registration::PlotRegistration;
+use crate::orchestrator::registration::{
+    local_category_count, CategoryRows, LocalCategoryEntry, PlotRegistration,
+    PreparedCategoryChannel,
+};
 use crate::orchestrator::shared_ticks::{
     SecondaryTickPlan as GeneratedSecondaryTicks, SharedMinorPlan, SharedMinorView, SharedTickView,
 };
@@ -33,7 +36,7 @@ use crate::text::{
     target::{AxisText, GuideText, LayoutTextSlot, ScaleGuide},
     TextRequestContext,
 };
-use crate::theme::ResolvedTheme;
+use crate::theme::{CategoryColors, ResolvedTheme};
 use crate::{Color, Error, Result};
 use std::sync::Arc;
 
@@ -99,12 +102,19 @@ fn layer_matches_panel(
     facet_target.is_none_or(|target| target.matches_panel(original_facet, panel_path))
 }
 
-fn estimate_color_channel_height(ch: &ColorChannel) -> Option<f64> {
+fn estimate_color_channel_height(
+    ch: &ColorChannel,
+    local_categories: Option<usize>,
+) -> Option<f64> {
     match ch {
         ColorChannel::Numeric { .. } => Some(Kind::Color.estimated_height()),
-        ColorChannel::Categorical(cats) => {
+        ColorChannel::Categorical(_) => {
+            let n = local_categories?;
+            if n == 0 {
+                return None;
+            }
             #[expect(clippy::cast_precision_loss, reason = "bounded categorical count")]
-            let n = cats.levels().len().max(1) as f64;
+            let n = n as f64;
             Some(24.0 + n * 13.0)
         }
         ColorChannel::Components { scale, .. } => {
@@ -120,6 +130,62 @@ fn estimate_color_channel_height(ch: &ColorChannel) -> Option<f64> {
     }
 }
 
+fn local_point_color_count(
+    source: &PlotDescription,
+    ch: &ColorChannel,
+    rows: CategoryRows<'_>,
+    prepared: Option<&PreparedCategoryChannel>,
+) -> Option<usize> {
+    match ch {
+        ColorChannel::Categorical(cats) => Some(prepared.map_or_else(
+            || {
+                // Fallback only when the caller has no occurrence-prepared projection.
+                local_category_count(source, cats, rows).unwrap_or_else(|_| cats.levels().len())
+            },
+            |channel| channel.entries().len(),
+        )),
+        _ => None,
+    }
+}
+
+fn push_plot_channel_blocks<'a>(
+    blocks: &mut Vec<(f64, Option<&'a crate::Text>)>,
+    plot: &'a PlotDescription,
+    native_overlay: bool,
+    rows: CategoryRows<'_>,
+    prepared: Option<&PreparedCategoryChannel>,
+) {
+    if plot.point_size_spec().is_some() && plot.point_size_legend_spec() {
+        blocks.push((
+            Kind::Size.estimated_height(),
+            plot.point_size_label_spec().provided(),
+        ));
+    }
+    if plot.line_width_spec().is_some() && plot.line_width_legend_spec() {
+        blocks.push((
+            Kind::Width.estimated_height(),
+            plot.line_width_label_spec().provided(),
+        ));
+    }
+    if let Some(ch) = plot.point_color_spec() {
+        let local_categories = local_point_color_count(plot, ch, rows, prepared);
+        if let Some(h) = estimate_color_channel_height(ch, local_categories) {
+            blocks.push((h, plot.color_label_spec().provided()));
+        }
+    } else if native_overlay
+        && matches!(
+            plot.kind(),
+            crate::spec::PlotKind::Heatmap | crate::spec::PlotKind::Beeswarm
+        )
+        && plot.color_dimension_key().is_some()
+    {
+        blocks.push((
+            Kind::Color.estimated_height(),
+            plot.color_label_spec().provided(),
+        ));
+    }
+}
+
 // Inset estimates precede the scientific projection. Retain the authored
 // title for the perpendicular intrinsic; the actual stack uses fitted plans.
 fn channel_blocks<'a>(registered: &'a PlotRegistration<'_>) -> Vec<(f64, Option<&'a crate::Text>)> {
@@ -132,38 +198,22 @@ fn channel_blocks<'a>(registered: &'a PlotRegistration<'_>) -> Vec<(f64, Option<
     {
         return blocks;
     }
-    let plot_blocks = |blocks: &mut Vec<_>, plot: &'a PlotDescription, native_overlay: bool| {
-        if plot.point_size_spec().is_some() && plot.point_size_legend_spec() {
-            blocks.push((
-                Kind::Size.estimated_height(),
-                plot.point_size_label_spec().provided(),
-            ));
-        }
-        if plot.line_width_spec().is_some() && plot.line_width_legend_spec() {
-            blocks.push((
-                Kind::Width.estimated_height(),
-                plot.line_width_label_spec().provided(),
-            ));
-        }
-        if let Some(ch) = plot.point_color_spec() {
-            if let Some(h) = estimate_color_channel_height(ch) {
-                blocks.push((h, plot.color_label_spec().provided()));
-            }
-        } else if native_overlay
-            && matches!(
-                plot.kind(),
-                crate::spec::PlotKind::Heatmap | crate::spec::PlotKind::Beeswarm
-            )
-            && plot.color_dimension_key().is_some()
-        {
-            blocks.push((
-                Kind::Color.estimated_height(),
-                plot.color_label_spec().provided(),
-            ));
-        }
-    };
     if source.payload.primary_present {
-        plot_blocks(&mut blocks, source, false);
+        let rows = registered
+            .scope
+            .rows
+            .selected()
+            .map_or(CategoryRows::All, |(slots, _)| CategoryRows::Slots(slots));
+        let prepared = registered
+            .scope
+            .scales
+            .categorical_channel(
+                crate::elements::LayerSlot::Primary,
+                ScaleChannel::PointColor,
+                None,
+            )
+            .map(Arc::as_ref);
+        push_plot_channel_blocks(&mut blocks, source, false, rows, prepared);
     }
     for entry in source.added_layers_spec() {
         let content = &entry.content;
@@ -175,14 +225,31 @@ fn channel_blocks<'a>(registered: &'a PlotRegistration<'_>) -> Vec<(f64, Option<
         }
         match content {
             crate::builder::AddedLayerContent::Scientific(sci) => {
-                if sci.source.legend_policy_spec() != crate::guides::LegendPolicy::Hidden
-                    && crate::orchestrator::scientific_overlay::find_prepared_overlay(
-                        &registered.scientific_overlays,
-                        entry.slot,
-                    )
-                    .is_some()
-                {
-                    plot_blocks(&mut blocks, &sci.source, true);
+                if sci.source.legend_policy_spec() != crate::guides::LegendPolicy::Hidden {
+                    if let Some(overlay) =
+                        crate::orchestrator::scientific_overlay::find_prepared_overlay(
+                            &registered.scientific_overlays,
+                            entry.slot,
+                        )
+                    {
+                        let rows = overlay
+                            .registration
+                            .scope
+                            .rows
+                            .selected()
+                            .map_or(CategoryRows::All, |(slots, _)| CategoryRows::Slots(slots));
+                        let prepared = overlay
+                            .registration
+                            .scope
+                            .scales
+                            .categorical_channel(
+                                crate::elements::LayerSlot::Primary,
+                                ScaleChannel::PointColor,
+                                None,
+                            )
+                            .map(Arc::as_ref);
+                        push_plot_channel_blocks(&mut blocks, &sci.source, true, rows, prepared);
+                    }
                 }
             }
             crate::builder::AddedLayerContent::Authored(layer) => {
@@ -192,12 +259,31 @@ fn channel_blocks<'a>(registered: &'a PlotRegistration<'_>) -> Vec<(f64, Option<
                 if layer.line_width.is_some() {
                     blocks.push((Kind::Width.estimated_height(), None));
                 }
-                if let Some(h) = layer
-                    .point_color
-                    .as_ref()
-                    .and_then(estimate_color_channel_height)
-                {
-                    blocks.push((h, None));
+                if let Some(ch) = layer.point_color.as_ref() {
+                    let slot = crate::elements::LayerSlot::Added(entry.slot);
+                    let prepared = registered
+                        .scope
+                        .scales
+                        .categorical_channel(slot, ScaleChannel::PointColor, None)
+                        .map(Arc::as_ref);
+                    let local_categories = match ch {
+                        ColorChannel::Categorical(cats) => Some(prepared.map_or_else(
+                            || {
+                                // Fallback only when no occurrence projection was installed.
+                                let mask = layer.row_mask(original_facet);
+                                let rows = mask
+                                    .as_deref()
+                                    .map_or(CategoryRows::All, CategoryRows::Mask);
+                                local_category_count(source, cats, rows)
+                                    .unwrap_or_else(|_| cats.levels().len())
+                            },
+                            |channel| channel.entries().len(),
+                        )),
+                        _ => None,
+                    };
+                    if let Some(h) = estimate_color_channel_height(ch, local_categories) {
+                        blocks.push((h, None));
+                    }
                 }
             }
         }
@@ -265,6 +351,7 @@ fn push_plot_source_guide_census(
     desc: &PlotDescription,
     include_native_color: bool,
     slot: crate::elements::LayerSlot,
+    channel: Option<&PreparedCategoryChannel>,
     push: &mut impl FnMut(ChannelText<'_>, &[char]) -> Result<()>,
 ) -> Result<()> {
     let root = PanelPath::root();
@@ -303,19 +390,16 @@ fn push_plot_source_guide_census(
                 )?;
             }
             ColorChannel::Categorical(cats) => {
-                let title = desc.prepare_categorical_color_label(None, cats)?;
-                push(ChannelText::Title(&title, slot, Kind::Color, None), &[])?;
-                for raw in cats.levels() {
-                    let key = desc.resolve_level_key(Some(cats), raw);
-                    let text = desc
-                        .get_labels()
-                        .source_explicit_display(raw, &key)
-                        .map_or_else(
-                            || crate::labels::format_raw_key_display(&key),
-                            str::to_owned,
-                        );
-                    if !text.is_empty() {
-                        push(ChannelText::Literal(&text), &[])?;
+                let channel = channel.ok_or_else(|| {
+                    Error::Render("categorical point_color mapping was not prepared".into())
+                })?;
+                if !channel.entries().is_empty() {
+                    let title = desc.prepare_categorical_color_label(None, cats)?;
+                    push(ChannelText::Title(&title, slot, Kind::Color, None), &[])?;
+                    for label in channel.labels() {
+                        if !label.is_empty() {
+                            push(ChannelText::Literal(label), &[])?;
+                        }
                     }
                 }
             }
@@ -388,11 +472,21 @@ pub(crate) fn collect_channel_guide_census_texts(
         return Ok(());
     }
     if source.payload.primary_present {
+        let channel = registered
+            .scope
+            .scales
+            .categorical_channel(
+                crate::elements::LayerSlot::Primary,
+                ScaleChannel::PointColor,
+                None,
+            )
+            .map(Arc::as_ref);
         push_plot_source_guide_census(
             source,
             source,
             false,
             crate::elements::LayerSlot::Primary,
+            channel,
             &mut push,
         )?;
     }
@@ -408,14 +502,30 @@ pub(crate) fn collect_channel_guide_census_texts(
         let slot = crate::elements::LayerSlot::Added(entry.slot);
         match content {
             crate::builder::AddedLayerContent::Scientific(sci) => {
-                if sci.source.legend_policy_spec() != crate::guides::LegendPolicy::Hidden
-                    && crate::orchestrator::scientific_overlay::find_prepared_overlay(
+                if sci.source.legend_policy_spec() != crate::guides::LegendPolicy::Hidden {
+                    if let Some(ov) = crate::orchestrator::scientific_overlay::find_prepared_overlay(
                         &registered.scientific_overlays,
                         entry.slot,
-                    )
-                    .is_some()
-                {
-                    push_plot_source_guide_census(source, &sci.source, true, slot, &mut push)?;
+                    ) {
+                        let channel = ov
+                            .registration
+                            .scope
+                            .scales
+                            .categorical_channel(
+                                crate::elements::LayerSlot::Primary,
+                                ScaleChannel::PointColor,
+                                None,
+                            )
+                            .map(Arc::as_ref);
+                        push_plot_source_guide_census(
+                            source,
+                            &sci.source,
+                            true,
+                            slot,
+                            channel,
+                            &mut push,
+                        )?;
+                    }
                 }
             }
             crate::builder::AddedLayerContent::Authored(layer) => {
@@ -453,23 +563,27 @@ pub(crate) fn collect_channel_guide_census_texts(
                             )?;
                         }
                         ColorChannel::Categorical(cats) => {
-                            let title = PlotDescription::automatic_color_title(
-                                source.get_labels(),
-                                Some(cats.name()),
-                                None,
-                            )?;
-                            push(ChannelText::Title(&title, slot, Kind::Color, None), &[])?;
-                            for raw in cats.levels() {
-                                let key = source.resolve_level_key(Some(cats), raw);
-                                let text = source
-                                    .get_labels()
-                                    .source_explicit_display(raw, &key)
-                                    .map_or_else(
-                                        || crate::labels::format_raw_key_display(&key),
-                                        str::to_owned,
-                                    );
-                                if !text.is_empty() {
-                                    push(ChannelText::Literal(&text), &[])?;
+                            let channel = registered
+                                .scope
+                                .scales
+                                .categorical_channel(slot, ScaleChannel::PointColor, None)
+                                .ok_or_else(|| {
+                                    Error::Render(
+                                        "authored layer categorical color mapping was not prepared"
+                                            .into(),
+                                    )
+                                })?;
+                            if !channel.entries().is_empty() {
+                                let title = PlotDescription::automatic_color_title(
+                                    source.get_labels(),
+                                    Some(cats.name()),
+                                    None,
+                                )?;
+                                push(ChannelText::Title(&title, slot, Kind::Color, None), &[])?;
+                                for label in channel.labels() {
+                                    if !label.is_empty() {
+                                        push(ChannelText::Literal(label), &[])?;
+                                    }
                                 }
                             }
                         }
@@ -3914,26 +4028,28 @@ fn emit_plot_source_channel_guides(
 
     if let Some(ColorChannel::Categorical(cats)) = source.point_color_spec() {
         let title = source.prepare_categorical_color_label(None, cats)?;
-        let shared_order = scales.categorical_order(primary, ScaleChannel::PointColor, None);
-        let explicit_cat = scales
-            .categorical_scale(primary, ScaleChannel::PointColor, None)
-            .or_else(|| source.categorical_color_scale_spec());
-        if !should_dedup_full(
-            seen_full,
-            scales.full_group(primary, ScaleChannel::PointColor, None),
-            "color_cat",
-            format!("{explicit_cat:?}|{shared_order:?}"),
-            Vec::new(),
-            vec![title.try_copy()?],
-            Vec::new(),
-        ) {
+        let channel = scales
+            .categorical_channel(primary, ScaleChannel::PointColor, None)
+            .ok_or_else(|| {
+                Error::Render("categorical point_color mapping was not prepared".into())
+            })?;
+        if !channel.entries().is_empty()
+            && !should_dedup_full(
+                seen_full,
+                scales.full_group(primary, ScaleChannel::PointColor, None),
+                "color_cat",
+                channel.dedup_signature(),
+                Vec::new(),
+                vec![title.try_copy()?],
+                Vec::new(),
+            )
+        {
             emit_categorical_color_block(
                 binding.owner.layer_slot,
-                source,
-                cats,
+                channel.entries(),
+                channel.labels(),
+                channel.colors_arc().as_ref(),
                 &title,
-                explicit_cat,
-                shared_order,
                 layout_cursor,
                 theme,
                 request,
@@ -4146,28 +4262,30 @@ fn emit_authored_layer_channel_guides(
                     Some(cats.name()),
                     None,
                 )?;
-                let explicit_cat = host_scales
-                    .categorical_scale(slot, ScaleChannel::PointColor, None)
-                    .or(layer.categorical_color_scale.as_ref())
-                    .or_else(|| host.categorical_color_scale_spec());
-                let shared_order =
-                    host_scales.categorical_order(slot, ScaleChannel::PointColor, None);
-                if !should_dedup_full(
-                    seen_full,
-                    host_scales.full_group(slot, ScaleChannel::PointColor, None),
-                    "color_cat",
-                    format!("{explicit_cat:?}|{shared_order:?}"),
-                    Vec::new(),
-                    vec![title.try_copy()?],
-                    Vec::new(),
-                ) {
+                let channel = host_scales
+                    .categorical_channel(slot, ScaleChannel::PointColor, None)
+                    .ok_or_else(|| {
+                        Error::Render(
+                            "authored layer categorical color mapping was not prepared".into(),
+                        )
+                    })?;
+                if !channel.entries().is_empty()
+                    && !should_dedup_full(
+                        seen_full,
+                        host_scales.full_group(slot, ScaleChannel::PointColor, None),
+                        "color_cat",
+                        channel.dedup_signature(),
+                        Vec::new(),
+                        vec![title.try_copy()?],
+                        Vec::new(),
+                    )
+                {
                     emit_categorical_color_block(
                         slot,
-                        host,
-                        cats,
+                        channel.entries(),
+                        channel.labels(),
+                        channel.colors_arc().as_ref(),
                         &title,
-                        explicit_cat,
-                        shared_order,
                         layout_cursor,
                         theme,
                         request,
@@ -4463,16 +4581,14 @@ fn emit_numeric_colorbar_block(
 
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "renders one categorical point_color legend block with RawKey order and zero token leaks"
+    reason = "renders one categorical point_color channel block from resolved local members and raw-key slots"
 )]
 fn emit_categorical_color_block(
     layer: crate::elements::LayerSlot,
-    source: &PlotDescription,
-    cats: &crate::CategoryValues,
+    entries: &[LocalCategoryEntry],
+    resolved_cat_labels: &[String],
+    colors: &CategoryColors,
     title: &crate::Text,
-    explicit_cat: Option<&crate::theme::CategoricalColorScale>,
-    shared_order: Option<&[crate::data::RawKey]>,
     layout_cursor: &mut GuideColumnCursor,
     theme: &ResolvedTheme,
     request: &TextRequestContext<'_, '_>,
@@ -4480,55 +4596,9 @@ fn emit_categorical_color_block(
     snap: &mut CoordinateExtrasSnapshot,
 ) -> std::result::Result<(), fit::PlanError> {
     let guide = ScaleGuide::new(layer, ScaleChannel::PointColor);
-    let mut order: Vec<(String, crate::data::RawKey, Option<String>)> = Vec::new();
-    let labels_policy = source.get_labels();
-    if let Some(shared) = shared_order {
-        for key in shared {
-            if order.iter().any(|(_, k, _)| k == key) {
-                continue;
-            }
-            let local_raw = (0..cats.len()).find_map(|i| {
-                (cats.key_at(i).as_ref() == Some(key))
-                    .then(|| cats.get(i).flatten())
-                    .flatten()
-                    .map(str::to_owned)
-            });
-            let raw = local_raw.unwrap_or_else(|| crate::labels::format_raw_key_display(key));
-            let disp = labels_policy
-                .source_explicit_display(&raw, key)
-                .map(str::to_owned);
-            order.push((raw, key.clone(), disp));
-        }
-    } else {
-        for i in 0..cats.len() {
-            if let Some(raw) = cats.get(i).flatten() {
-                let key = cats
-                    .key_at(i)
-                    .unwrap_or_else(|| source.resolve_level_key(Some(cats), raw));
-                if order.iter().any(|(_, k, _)| k == &key) {
-                    continue;
-                }
-                let disp = labels_policy
-                    .source_explicit_display(raw, &key)
-                    .map(str::to_owned);
-                order.push((raw.to_owned(), key, disp));
-            }
-        }
-    }
-    if order.is_empty() {
+    if entries.is_empty() {
         return Ok(());
     }
-    let entry_refs: Vec<(&str, &crate::data::RawKey, Option<&str>, bool)> = order
-        .iter()
-        .map(|(r, k, d)| (r.as_str(), k, d.as_deref(), true))
-        .collect();
-    let resolved_cat_labels =
-        labels_policy.resolve_key_domain("point color legend", &entry_refs)?;
-    let palette = explicit_cat
-        .and_then(crate::theme::CategoricalColorScale::palette)
-        .map(crate::theme::QualitativePalette::colors);
-    let mapping = explicit_cat.and_then(crate::theme::CategoricalColorScale::map);
-    let acc = crate::theme::AccentColors::resolve(theme.marks.get_accents(), order.len().max(1))?;
     let em = label_style(theme, 0.8)?.get_font_size();
     let swatch = 0.7 * em;
     let gap = 0.3 * em;
@@ -4541,7 +4611,7 @@ fn emit_categorical_color_block(
     };
     let mut rows = Vec::new();
     crate::data::source::reserve_source(&mut rows, resolved_cat_labels.len())?;
-    for label in &resolved_cat_labels {
+    for label in resolved_cat_labels {
         let placed = plan_label(
             request,
             theme,
@@ -4569,22 +4639,9 @@ fn emit_categorical_color_block(
         )?;
         base_x += body_dx;
     }
-    for (idx, ((_, key, _), (offset, placed))) in order.iter().zip(rows).enumerate() {
-        let mapped = mapping.and_then(|m| {
-            let key_str = match key {
-                crate::data::RawKey::String(s) => Some(s.as_str()),
-                _ => None,
-            };
-            key_str.and_then(|ks| m.entries().find(|&(k, _)| k == ks).map(|(_, c)| c))
-        });
-        let col = if let Some(c) = mapped {
-            Color::from(c)
-        } else if let Some(seeds) = palette.filter(|s| !s.is_empty()) {
-            Color::from(seeds[idx % seeds.len()])
-        } else {
-            let (r, g, b) = acc.color(idx)?;
-            Color::rgb(r, g, b)
-        };
+    for (entry, (offset, placed)) in entries.iter().zip(rows) {
+        let (red, green, blue) = colors.color_at(entry.slot)?;
+        let col = Color::rgb(red, green, blue);
         let cy = cursor_y - offset;
         let half = 0.5 * swatch;
         snap.unclipped_polygons.push((
@@ -4600,7 +4657,7 @@ fn emit_categorical_color_block(
             snap.push_guide_text(
                 LayoutTextSlot::Scale(
                     guide,
-                    GuideText::Label(crate::guides::GuideTextRole::Entry, idx),
+                    GuideText::Label(crate::guides::GuideTextRole::Entry, entry.slot),
                 ),
                 placed.shifted(base_x + label_x, cy),
             )?;

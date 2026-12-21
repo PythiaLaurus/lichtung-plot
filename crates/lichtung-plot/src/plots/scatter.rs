@@ -268,7 +268,7 @@ impl PreparedScatter {
         binding: &crate::orchestrator::registration::CategoricalBinding,
         theme: &crate::theme::ResolvedTheme,
         resources: &crate::font::canonical::OperationContext,
-    ) -> Result<CategoryColors, Error> {
+    ) -> Result<std::sync::Arc<CategoryColors>, Error> {
         let keys = if let Some(global) = binding.parent.as_deref() {
             crate::data::source::collect_source(
                 global.values().map(crate::data::source::copy_source_string),
@@ -343,6 +343,9 @@ impl PreparedScatter {
         let ranks = crate::data::source::collect_source(self.groups.iter().enumerate().map(
             |(index, group)| {
                 if let Some(label) = &group.label {
+                    if let Some(slot) = binding.resolved_slot_for_token(label) {
+                        return Ok(slot);
+                    }
                     if let Some(parent) = binding.parent.as_deref() {
                         return parent.values().position(|key| key == label).ok_or_else(|| {
                             Error::Data(
@@ -522,64 +525,22 @@ impl PreparedScatter {
             }
             _ => None,
         };
-        let resolved_categorical_color: Option<
-            std::collections::HashMap<crate::data::RawKey, crate::Color>,
-        > = match color_channel {
-            Some(crate::scales::ColorChannel::Categorical(cats)) => {
-                let mut order = Vec::new();
-                if let Some(shared_order) = scope_scales.categorical_order(
-                    crate::elements::LayerSlot::Primary,
-                    crate::scales::ScaleChannel::PointColor,
-                    None,
-                ) {
-                    order.extend_from_slice(shared_order);
-                } else {
-                    for i in 0..cats.len() {
-                        if let Some(key) = cats.key_at(i).or_else(|| {
-                            cats.get(i)
-                                .flatten()
-                                .map(|raw| chart.resolve_level_key(Some(cats), raw))
-                        }) {
-                            if !order.contains(&key) {
-                                order.push(key);
-                            }
-                        }
-                    }
-                }
-                let explicit_cat = scope_scales
-                    .categorical_scale(
+        let resolved_categorical_color: Option<&crate::theme::CategoryColors> = match color_channel
+        {
+            Some(crate::scales::ColorChannel::Categorical(_)) => Some(
+                scope_scales
+                    .categorical_colors(
                         crate::elements::LayerSlot::Primary,
                         crate::scales::ScaleChannel::PointColor,
                         None,
                     )
-                    .or_else(|| chart.categorical_color_scale_spec());
-                let palette = explicit_cat
-                    .and_then(crate::theme::CategoricalColorScale::palette)
-                    .map(crate::theme::QualitativePalette::colors);
-                let mapping = explicit_cat.and_then(crate::theme::CategoricalColorScale::map);
-                let count = order.len().max(1);
-                let acc = AccentColors::resolve(theme.marks.get_accents(), count)?;
-                let mut table = std::collections::HashMap::with_capacity(order.len());
-                for (idx, key) in order.into_iter().enumerate() {
-                    let mapped = mapping.and_then(|m| {
-                        let key_str = match &key {
-                            crate::data::RawKey::String(s) => Some(s.as_str()),
-                            _ => None,
-                        };
-                        key_str.and_then(|ks| m.entries().find(|&(k, _)| k == ks).map(|(_, c)| c))
-                    });
-                    let col = if let Some(c) = mapped {
-                        crate::Color::from(c)
-                    } else if let Some(seeds) = palette.filter(|s| !s.is_empty()) {
-                        crate::Color::from(seeds[idx % seeds.len()])
-                    } else {
-                        let (r, g, b) = acc.color(idx)?;
-                        crate::Color::rgb(r, g, b)
-                    };
-                    table.insert(key, col);
-                }
-                Some(table)
-            }
+                    .ok_or_else(|| {
+                        Error::Render(
+                            "scatter categorical point_color mapping was not prepared".into(),
+                        )
+                    })?
+                    .as_ref(),
+            ),
             _ => None,
         };
         let accent = self
@@ -704,12 +665,18 @@ impl PreparedScatter {
                                     .map(|raw| chart.resolve_level_key(Some(cats), raw))
                             });
                             if let Some(key) = key {
-                                if let Some(col) = resolved_categorical_color
-                                    .as_ref()
-                                    .and_then(|t| t.get(&key))
-                                {
-                                    pt_style.color = *col;
+                                let colors = resolved_categorical_color.ok_or_else(|| {
+                                    Error::Render(
+                                        "scatter categorical point_color mapping was not prepared"
+                                            .into(),
+                                    )
+                                })?;
+                                let (red, green, blue) = colors.color_key(&key)?;
+                                let mut color = crate::Color::rgb(red, green, blue);
+                                if let Some(alpha) = lookup_rgb_alpha {
+                                    color = color.with_alpha(alpha);
                                 }
+                                pt_style.color = color;
                             }
                         }
                         crate::scales::ColorChannel::Components {

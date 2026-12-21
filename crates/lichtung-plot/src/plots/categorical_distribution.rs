@@ -83,7 +83,7 @@ impl PreparedDistribution {
         theme: &crate::theme::ResolvedTheme,
         resources: &crate::font::canonical::OperationContext,
         facet_categories: bool,
-    ) -> Result<CategoryColors, Error> {
+    ) -> Result<std::sync::Arc<CategoryColors>, Error> {
         if binding.local_len() != 0 {
             return binding.resolve(binding.values(), theme, resources);
         }

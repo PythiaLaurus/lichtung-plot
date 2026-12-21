@@ -161,8 +161,9 @@ pub(crate) fn observed_color_levels(
         return Ok(Vec::new());
     }
     let mut levels = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     let mut include = |value: &str| -> Result<(), Error> {
-        if !levels.iter().any(|existing| existing == value) {
+        if seen.insert(value.to_owned()) {
             crate::data::source::reserve_source(&mut levels, 1)?;
             levels.push(crate::data::source::copy_source_string(value)?);
         }
@@ -238,97 +239,17 @@ pub(crate) fn observed_color_levels(
     Ok(levels)
 }
 
-/// Capacity is a semantic requirement even when no legend will be shown.
-/// Facets share the union of their prepared raw identities, not a per-cell
-/// supply that would silently recolor or fail after fonts have been prepared.
+/// Prepare complete categorical identity domains once through the same
+/// occurrence resolver used by marks, legends and channel blocks, including
+/// Hidden guides and recipe validation.
 pub(crate) fn validate_categorical_scale(
-    chart: &crate::builder::PlotDescription,
-    panels: &[PlotRegistrationBuild<'_>],
-    appearance: &crate::theme::ResolvedTheme,
-    global_hues: Option<&crate::data::category::CategoryDomain>,
+    panels: &mut [PlotRegistrationBuild<'_>],
+    operation: &crate::font::canonical::OperationContext,
 ) -> Result<(), Error> {
-    let global_hues = global_hues.or_else(|| {
-        panels
-            .first()
-            .and_then(|panel| panel.parent_orders.hues.as_deref())
-    });
-    let palette = if let Some(scale) = chart.categorical_color_scale_spec() {
-        let Some(palette) = scale.palette() else {
-            if !chart.colors_by_sign() {
-                for key in global_hues.into_iter().flat_map(|domain| &domain.ordered) {
-                    key.mapped_color(scale.map().expect("validated map selection"))?;
-                }
-            }
-            return Ok(());
-        };
-        palette
-    } else {
-        appearance.color_scales().get_qualitative()
-    };
-    if palette.capacity() != crate::theme::PaletteCapacity::Fixed || chart.colors_by_sign() {
-        return Ok(());
+    for panel in panels {
+        crate::orchestrator::registration::prepare_panel_categorical_colors(panel, operation)?;
     }
-    let mut keys = Vec::new();
-    if let Some(global) = global_hues {
-        include_keys(&mut keys, global.values())?;
-    }
-    for registered in panels {
-        let axes = registered.axes.as_ref().expect("prepared axes");
-        match registered
-            .family
-            .as_ref()
-            .expect("prepared family")
-            .as_ref()
-        {
-            F::Scatter(marks) => include_keys(&mut keys, marks.hue_levels())?,
-            F::Line { .. } | F::Matrix(_) => include_keys(
-                &mut keys,
-                registered
-                    .categorical
-                    .as_ref()
-                    .expect("prepared color binding")
-                    .local_values(),
-            )?,
-            F::Density(marks) => include_keys(&mut keys, marks.hue_levels())?,
-            F::Bars { .. } => {
-                let categories = &axes
-                    .categories(usize::from(matches!(
-                        chart.kind(),
-                        PlotKind::HorizontalBar | PlotKind::StackedHorizontalBar
-                    )))
-                    .expect("prepared Bar categories")
-                    .raw;
-                let binding = registered
-                    .categorical
-                    .as_ref()
-                    .expect("prepared color binding");
-                if binding.local_len() == 0 {
-                    include_keys(&mut keys, categories.iter().map(String::as_str))?;
-                } else {
-                    include_keys(&mut keys, binding.local_values())?;
-                }
-            }
-            F::Distribution { .. } => {
-                let binding = registered
-                    .categorical
-                    .as_ref()
-                    .expect("prepared color binding");
-                if binding.local_len() == 0 {
-                    let domain = &axes
-                        .categories(0)
-                        .expect("prepared distribution categories")
-                        .raw;
-                    include_keys(&mut keys, domain.iter().map(String::as_str))?;
-                } else {
-                    include_keys(&mut keys, binding.local_values())?;
-                }
-            }
-            F::Interaction(marks) => include_keys(&mut keys, marks.color_keys())?,
-            F::Marginal(marks) => include_keys(&mut keys, marks.hue_levels())?,
-            _ => {}
-        }
-    }
-    palette.validate_capacity(keys.len())
+    Ok(())
 }
 
 #[expect(
@@ -811,6 +732,9 @@ pub(crate) fn prepare_discrete_guides(
 ) -> Result<Option<std::sync::Arc<PreparedGuide>>, Error> {
     let mut panels = Vec::new();
     crate::data::source::reserve_source(&mut panels, registered.len())?;
+    for panel in registered.iter_mut() {
+        crate::orchestrator::registration::prepare_panel_categorical_colors(panel, resources)?;
+    }
     for panel in registered.iter() {
         panel.data(resources)?;
         panels.push(prepare_guide_contribution(
@@ -1193,17 +1117,4 @@ fn parent_guide_order(
         }
     }
     Ok(order)
-}
-
-fn include_keys<'a>(
-    keys: &mut Vec<&'a str>,
-    domain: impl IntoIterator<Item = &'a str>,
-) -> Result<(), Error> {
-    for key in domain {
-        if !keys.contains(&key) {
-            crate::data::source::reserve_source(keys, 1)?;
-            keys.push(key);
-        }
-    }
-    Ok(())
 }

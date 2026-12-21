@@ -145,8 +145,8 @@ pub(crate) fn validate_shared_colors(
         };
         if first.appearance.color_scales().get_qualitative()
             != panel.appearance.color_scales().get_qualitative()
-            && binding.resolve(binding.values(), &first.appearance, resources)?
-                != binding.resolve(binding.values(), &panel.appearance, resources)?
+            && binding.resolve_for(binding.values(), &first.appearance, resources)?
+                != binding.resolve_for(binding.values(), &panel.appearance, resources)?
         {
             return Err(Error::Data(
                 format!(

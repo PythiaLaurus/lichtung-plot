@@ -477,7 +477,7 @@ pub(crate) fn resolved_colors(
     binding: &CategoricalBinding,
     theme: &crate::theme::ResolvedTheme,
     resources: &crate::font::canonical::OperationContext,
-) -> Result<(CategoryColors, AccentColors), Error> {
+) -> Result<(std::sync::Arc<CategoryColors>, AccentColors), Error> {
     let has_added = !chart.added_layers_spec().is_empty();
     let colors = if chart.colors_by_sign() {
         binding.resolve(std::iter::empty(), theme, resources)?

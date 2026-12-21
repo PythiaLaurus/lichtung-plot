@@ -561,12 +561,6 @@ fn prepare_child_registration<'src>(
             crate::plots::shared_x::prepare_single_plot_panel(panel, resources)?;
         }
     }
-    crate::layout::interior::guide::validate_categorical_scale(
-        source,
-        &registry.panels[id.slot..=id.slot],
-        appearance,
-        None,
-    )?;
     crate::layout::interior::guide::prepare_discrete_guides(
         source,
         &mut registry.panels[id.slot..=id.slot],
@@ -700,7 +694,6 @@ fn prepare_partition<'src>(
         resources,
         appearance,
     )?;
-    crate::layout::interior::guide::validate_categorical_scale(source, panels, appearance, None)?;
     let PreparedComposition::Facets(grid) = composition.as_mut() else {
         unreachable!("row partition")
     };

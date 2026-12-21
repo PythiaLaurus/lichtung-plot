@@ -200,15 +200,36 @@ impl QualitativePalette {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub(crate) struct CategoryColors {
     identities: Vec<crate::data::category::CategoryKey>,
-    colors: Vec<OpaqueColor>,
+    colors: Vec<Option<OpaqueColor>>,
+    indices: std::collections::HashMap<crate::data::RawKey, usize>,
+    token_indices: std::collections::HashMap<Arc<str>, usize>,
+}
+
+impl PartialEq for CategoryColors {
+    fn eq(&self, other: &Self) -> bool {
+        self.identities == other.identities && self.colors == other.colors
+    }
 }
 
 impl CategoryColors {
+    #[cfg(test)]
     pub(crate) fn resolve_domain(
         domain: &crate::data::category::CategoryDomain,
+        palette: &QualitativePalette,
+        exact: Option<&CategoricalColorScale>,
+        resources: &OperationContext,
+    ) -> Result<Self, Error> {
+        Self::resolve_domain_active(domain, None, palette, exact, resources)
+    }
+
+    /// Resolve one complete ordered domain, requiring map entries only for
+    /// the supplied active raw keys while absent shared slots stay unresolved.
+    pub(crate) fn resolve_domain_active(
+        domain: &crate::data::category::CategoryDomain,
+        active: Option<&std::collections::HashSet<crate::data::RawKey>>,
         palette: &QualitativePalette,
         exact: Option<&CategoricalColorScale>,
         resources: &OperationContext,
@@ -223,33 +244,100 @@ impl CategoryColors {
             let mut colors = Vec::new();
             reserve(&mut colors, count)?;
             for identity in &identities {
-                colors.push(identity.mapped_color(exact)?);
+                if active.is_none_or(|keys| keys.contains(identity.raw_key())) {
+                    colors.push(Some(identity.mapped_color(exact)?));
+                } else {
+                    colors.push(None);
+                }
             }
             colors
         } else {
             let palette = selected.palette().expect("validated palette selection");
-            match palette.capacity() {
+            let seeds = match palette.capacity() {
                 PaletteCapacity::Fixed => {
                     let seeds = palette.colors();
                     palette.validate_capacity(count)?;
-                    let mut colors = Vec::new();
-                    reserve(&mut colors, count)?;
-                    colors.extend_from_slice(&seeds[..count]);
-                    colors
+                    seeds[..count].to_vec()
                 }
                 PaletteCapacity::Extendable => {
                     palette.extend_categorical_palette(count, resources)?
                 }
-            }
+            };
+            let mut colors = Vec::new();
+            reserve(&mut colors, seeds.len())?;
+            colors.extend(seeds.into_iter().map(Some));
+            colors
         };
-        Ok(Self { identities, colors })
+        let mut indices = std::collections::HashMap::new();
+        indices
+            .try_reserve(identities.len())
+            .map_err(|_| Error::Render("cannot reserve categorical identity index".into()))?;
+        let mut token_indices = std::collections::HashMap::new();
+        token_indices
+            .try_reserve(identities.len())
+            .map_err(|_| Error::Render("cannot reserve categorical token index".into()))?;
+        for (index, identity) in identities.iter().enumerate() {
+            if indices.insert(identity.raw_key().clone(), index).is_some() {
+                return Err(Error::Data(
+                    format!(
+                        "resolved categorical color domain repeats raw key {:?}",
+                        identity.raw_key()
+                    )
+                    .into(),
+                ));
+            }
+            // Keep the first identity for a token, matching ordered position lookup.
+            token_indices
+                .entry(Arc::clone(identity.token_arc()))
+                .or_insert(index);
+        }
+        Ok(Self {
+            identities,
+            colors,
+            indices,
+            token_indices,
+        })
+    }
+
+    pub(crate) fn index_of_key(&self, key: &crate::data::RawKey) -> Option<usize> {
+        self.indices.get(key).copied()
+    }
+
+    pub(crate) fn index_of_token(&self, token: &str) -> Option<usize> {
+        self.token_indices.get(token).copied()
+    }
+
+    pub(crate) fn color_at(&self, index: usize) -> Result<Rgb, Error> {
+        self.colors
+            .get(index)
+            .copied()
+            .flatten()
+            .map(OpaqueColor::as_rgb)
+            .ok_or_else(|| {
+                Error::Data(
+                    format!(
+                        "used categorical color index {index} is absent from the prepared domain"
+                    )
+                    .into(),
+                )
+            })
+    }
+
+    pub(crate) fn color_key(&self, key: &crate::data::RawKey) -> Result<Rgb, Error> {
+        match self.index_of_key(key) {
+            Some(index) => self.color_at(index),
+            None => Err(Error::Data(
+                format!(
+                    "used categorical color identity {key:?} is absent from the prepared domain"
+                )
+                .into(),
+            )),
+        }
     }
 
     pub(crate) fn color(&self, raw_identity: &str) -> Result<Rgb, Error> {
-        for (index, identity) in self.identities.iter().enumerate() {
-            if identity.as_ref().value == raw_identity {
-                return Ok(self.colors[index].as_rgb());
-            }
+        if let Some(index) = self.index_of_token(raw_identity) {
+            return self.color_at(index);
         }
         Err(Error::Data(
             format!(
@@ -257,6 +345,10 @@ impl CategoryColors {
         )
             .into(),
         ))
+    }
+
+    pub(crate) fn mapping_signature(&self) -> String {
+        format!("{:?}|{:?}", self.identities, self.colors)
     }
 }
 
@@ -861,6 +953,171 @@ mod tests {
     use super::*;
     use crate::theme::Theme;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use crate::data::{
+        category::{CategoryDomain, RawField},
+        KeyValues, RawKey, RawKeyValues,
+    };
+    use crate::scales::{CategoricalColorMap, CategoricalColorScale};
+    use crate::CategoryValues;
+    use std::sync::Arc;
+
+    type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
+
+    fn field() -> RawField {
+        RawField::from_shared(Arc::from("cat"))
+    }
+
+    fn string_domain(values: &[&str]) -> crate::data::category::CategoryDomain {
+        let keys: Vec<RawKey> = values.iter().map(|value| RawKey::from(*value)).collect();
+        CategoryDomain::from_raw_order(&field(), &keys).expect("valid raw order")
+    }
+
+    fn map(entries: &[(&str, OpaqueColor)]) -> CategoricalColorScale {
+        CategoricalColorScale::from_map(
+            CategoricalColorMap::new(
+                entries
+                    .iter()
+                    .map(|(key, color)| ((*key).to_owned(), *color)),
+            )
+            .expect("valid map"),
+        )
+    }
+
+    #[test]
+    fn extendable_domain_extents_the_exact_prefix_and_continues_growth() -> TestResult {
+        let two = QualitativePalette::extendable([
+            OpaqueColor::rgb(200, 30, 40),
+            OpaqueColor::rgb(20, 90, 200),
+        ])?;
+        let short = string_domain(&["A", "B", "C"]);
+        let resolved =
+            CategoryColors::resolve_domain(&short, &two, None, &OperationContext::new())?;
+        let expected = two.extend_categorical_palette(3, &OperationContext::new())?;
+        for (index, color) in expected.iter().enumerate() {
+            let key = RawKey::from(["A", "B", "C"][index]);
+            assert_eq!(resolved.index_of_key(&key), Some(index));
+            assert_eq!(resolved.color_key(&key)?, color.as_rgb());
+        }
+
+        let seeds: Vec<OpaqueColor> = (0..65_u8)
+            .map(|index| OpaqueColor::rgb(index, 17, 239 - index))
+            .collect();
+        let long = QualitativePalette::extendable(seeds.clone())?;
+        let names: Vec<String> = (0..67).map(|index| format!("L{index:02}")).collect();
+        let raw: Vec<RawKey> = names
+            .iter()
+            .map(|name| RawKey::from(name.as_str()))
+            .collect();
+        let domain = CategoryDomain::from_raw_order(&field(), &raw)?;
+        let resolved =
+            CategoryColors::resolve_domain(&domain, &long, None, &OperationContext::new())?;
+        let expected = long.extend_categorical_palette(67, &OperationContext::new())?;
+        for (index, color) in expected.iter().enumerate() {
+            assert_eq!(resolved.index_of_key(&raw[index]), Some(index));
+            assert_eq!(resolved.color_key(&raw[index])?, color.as_rgb());
+        }
+        assert_eq!(resolved.color_key(&raw[64])?, seeds[64].as_rgb());
+        assert_ne!(resolved.color_key(&raw[65])?, resolved.color_key(&raw[0])?);
+        Ok(())
+    }
+
+    #[test]
+    fn fixed_palette_capacity_and_exact_map_errors_match_all_raw_identities() -> TestResult {
+        let fixed = QualitativePalette::fixed([
+            OpaqueColor::rgb(200, 30, 40),
+            OpaqueColor::rgb(20, 90, 200),
+        ])?;
+        let three = string_domain(&["A", "B", "C"]);
+        let error = CategoryColors::resolve_domain(&three, &fixed, None, &OperationContext::new())
+            .expect_err("fixed palette cannot cover three identities");
+        assert!(error
+            .to_string()
+            .contains("fixed categorical palette has 2 colors for 3 used identities"));
+
+        let palette = QualitativePalette::extendable([OpaqueColor::rgb(10, 20, 30)])?;
+        let missing = map(&[
+            ("A", OpaqueColor::rgb(10, 20, 30)),
+            ("B", OpaqueColor::rgb(40, 50, 60)),
+        ]);
+        let error = CategoryColors::resolve_domain(
+            &three,
+            &palette,
+            Some(&missing),
+            &OperationContext::new(),
+        )
+        .expect_err("map omits used string key");
+        assert!(
+            error
+                .to_string()
+                .contains("categorical color map has no color for used raw key String(\"C\")"),
+            "{error}"
+        );
+
+        for key in [RawKey::from(1), RawKey::from(("a", 1))] {
+            let raw = CategoryDomain::from_raw_order(&field(), std::slice::from_ref(&key))?;
+            let fake = map(&[
+                ("1", OpaqueColor::rgb(10, 20, 30)),
+                ("a1", OpaqueColor::rgb(10, 20, 30)),
+                ("a, 1", OpaqueColor::rgb(10, 20, 30)),
+            ]);
+            let error = CategoryColors::resolve_domain(
+                &raw,
+                &palette,
+                Some(&fake),
+                &OperationContext::new(),
+            )
+            .expect_err("string map cannot match non-string raw key");
+            let text = error.to_string();
+            assert!(text.contains("categorical color map has no color for used raw key"));
+            assert!(text.contains(&format!("{key:?}")), "{text}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn raw_key_domain_projects_local_tokens_and_keeps_absent_slots() -> TestResult {
+        let field = field();
+        let base = CategoryDomain::from_raw_order(
+            &field,
+            &[RawKey::from("two"), RawKey::from(1), RawKey::from("one")],
+        )?;
+        let local =
+            CategoryValues::new("cat", ["StrOne", "IntOne"])?.with_key_values(KeyValues::Raw(
+                RawKeyValues::new("cat", [RawKey::from("one"), RawKey::from(1)])?,
+            ))?;
+        let projected = base.project_for(&field, &local)?;
+        let tokens: Vec<String> = projected.values().map(str::to_owned).collect();
+        assert_eq!(tokens.len(), 3);
+        for (index, original) in base.ordered.iter().enumerate() {
+            assert_eq!(projected.ordered[index].raw_key(), original.raw_key());
+        }
+        assert_eq!(tokens[1], "IntOne");
+        assert_eq!(tokens[2], "StrOne");
+        assert_ne!(tokens[0], "StrOne");
+        assert_ne!(tokens[0], "IntOne");
+
+        let seeds = [
+            OpaqueColor::rgb(1, 2, 3),
+            OpaqueColor::rgb(4, 5, 6),
+            OpaqueColor::rgb(7, 8, 9),
+        ];
+        let palette = QualitativePalette::fixed(seeds)?;
+        let colors =
+            CategoryColors::resolve_domain(&projected, &palette, None, &OperationContext::new())?;
+        assert_eq!(colors.index_of_key(&RawKey::from("two")), Some(0));
+        assert_eq!(colors.index_of_key(&RawKey::from(1)), Some(1));
+        assert_eq!(colors.index_of_key(&RawKey::from("one")), Some(2));
+        assert_eq!(colors.index_of_token("StrOne"), Some(2));
+        assert_eq!(colors.index_of_token("IntOne"), Some(1));
+        assert_eq!(colors.index_of_token(&tokens[0]), Some(0));
+        assert_eq!(colors.color_key(&RawKey::from("two"))?, (1, 2, 3));
+        assert_eq!(colors.color_key(&RawKey::from(1))?, (4, 5, 6));
+        assert_eq!(colors.color_key(&RawKey::from("one"))?, (7, 8, 9));
+        assert_eq!(colors.color_at(2)?, (7, 8, 9));
+        assert!(colors.index_of_key(&RawKey::from("missing")).is_none());
+        Ok(())
+    }
 
     #[test]
     fn point_lookup_uses_authored_role_alpha_only_for_rgb() -> crate::Result<()> {
