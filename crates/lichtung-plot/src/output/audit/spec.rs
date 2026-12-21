@@ -3,10 +3,10 @@
 use crate::layout::{RootSize, SizeUnit};
 use crate::{Error, Result};
 
-/// Target publication venue profile for final-size preflight review.
+/// Target publication preset for final-size preflight review.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum PublicationVenue {
+pub enum PublicationPreset {
     /// Nature portfolio print column presets (89 mm / 183 mm, 170 mm max height).
     Nature,
     /// Science (AAAS) print column presets (57 mm / 121 mm / 184 mm).
@@ -14,12 +14,12 @@ pub enum PublicationVenue {
     /// ACM CHI (`sigconf`) column presets (3.42 in / 7 in), without mandatory
     /// figure font thresholds.
     Chi,
-    /// Caller-supplied target width in millimeters without venue thresholds.
+    /// Caller-supplied target width in millimeters without preset thresholds.
     Custom,
 }
 
-impl PublicationVenue {
-    /// Stable lowercase venue identifier.
+impl PublicationPreset {
+    /// Stable lowercase preset identifier.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -39,7 +39,7 @@ impl PublicationVenue {
 /// proportionally to that target width.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PublicationSpec {
-    venue: PublicationVenue,
+    preset: PublicationPreset,
     columns: Option<u8>,
     width_mm_bits: u64,
     width_in_bits: Option<u64>,
@@ -61,7 +61,7 @@ impl PublicationSpec {
             }
         };
         Ok(Self {
-            venue: PublicationVenue::Nature,
+            preset: PublicationPreset::Nature,
             columns: Some(columns),
             width_mm_bits: width_mm.to_bits(),
             width_in_bits: None,
@@ -84,7 +84,7 @@ impl PublicationSpec {
             }
         };
         Ok(Self {
-            venue: PublicationVenue::Science,
+            preset: PublicationPreset::Science,
             columns: Some(columns),
             width_mm_bits: width_mm.to_bits(),
             width_in_bits: None,
@@ -106,14 +106,14 @@ impl PublicationSpec {
             }
         };
         Ok(Self {
-            venue: PublicationVenue::Chi,
+            preset: PublicationPreset::Chi,
             columns: Some(columns),
             width_mm_bits: width_mm.to_bits(),
             width_in_bits: Some(width_in.to_bits()),
         })
     }
 
-    /// Generic publication target width in millimeters, without venue thresholds.
+    /// Generic publication target width in millimeters, without preset thresholds.
     pub fn custom(width_mm: f64) -> Result<Self> {
         if !width_mm.is_finite() || width_mm <= 0.0 {
             return Err(Error::Data(
@@ -130,20 +130,20 @@ impl PublicationSpec {
             )
         })?;
         Ok(Self {
-            venue: PublicationVenue::Custom,
+            preset: PublicationPreset::Custom,
             columns: None,
             width_mm_bits: width_mm.to_bits(),
             width_in_bits: None,
         })
     }
 
-    /// Selected venue profile.
+    /// Selected preset.
     #[must_use]
-    pub const fn venue(self) -> PublicationVenue {
-        self.venue
+    pub const fn preset(self) -> PublicationPreset {
+        self.preset
     }
 
-    /// Selected column count for venue presets, or `None` for [`Self::custom`].
+    /// Selected column count for named presets, or `None` for [`Self::custom`].
     #[must_use]
     pub const fn columns(self) -> Option<u8> {
         self.columns
@@ -162,12 +162,12 @@ impl PublicationSpec {
             .map_or_else(|| self.width_mm() / 25.4, f64::from_bits)
     }
 
-    /// Documented maximum figure height in millimeters when the venue specifies one.
+    /// Documented maximum figure height in millimeters when the preset specifies one.
     #[must_use]
     pub const fn max_height_mm(self) -> Option<f64> {
-        match self.venue {
-            PublicationVenue::Nature => Some(170.0),
-            PublicationVenue::Science | PublicationVenue::Chi | PublicationVenue::Custom => None,
+        match self.preset {
+            PublicationPreset::Nature => Some(170.0),
+            PublicationPreset::Science | PublicationPreset::Chi | PublicationPreset::Custom => None,
         }
     }
 

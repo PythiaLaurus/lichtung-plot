@@ -1,7 +1,7 @@
-//! Venue review heuristics and descriptive limitations.
+//! Preset review heuristics and descriptive limitations.
 
 use super::inspect::{BoldStatus, InspectionFlags, Observations};
-use super::spec::{PublicationSpec, PublicationVenue};
+use super::spec::{PublicationPreset, PublicationSpec};
 use super::{PublicationCheck, PublicationFinding, PublicationSeverity};
 
 const BOUND_EPS: f64 = 1e-3;
@@ -52,12 +52,12 @@ fn has_uppercase_letters_only(text: &str) -> bool {
 
 pub(super) fn evaluate(spec: PublicationSpec, obs: &Observations) -> Vec<PublicationFinding> {
     let mut findings = Vec::new();
-    match spec.venue() {
-        PublicationVenue::Nature => evaluate_nature(obs, &mut findings),
-        PublicationVenue::Science => evaluate_science(obs, &mut findings),
-        PublicationVenue::Chi | PublicationVenue::Custom => {}
+    match spec.preset() {
+        PublicationPreset::Nature => evaluate_nature(obs, &mut findings),
+        PublicationPreset::Science => evaluate_science(obs, &mut findings),
+        PublicationPreset::Chi | PublicationPreset::Custom => {}
     }
-    evaluate_common(spec.venue(), obs, &mut findings);
+    evaluate_common(spec.preset(), obs, &mut findings);
     findings
 }
 
@@ -238,7 +238,7 @@ fn evaluate_panel_tags(
     findings: &mut Vec<PublicationFinding>,
     target_pt: f64,
     expect_lowercase: bool,
-    venue_name: &str,
+    preset_name: &str,
     expected_desc: &str,
 ) {
     if obs.panel_tags.is_empty() {
@@ -295,7 +295,7 @@ fn evaluate_panel_tags(
             Some(measured),
             Some("pt"),
             format!(
-                "panel tags outside the target size: {off_size_count}; the size furthest from the target is {measured:.2} pt. {venue_name} recommends {expected_desc}"
+                "panel tags outside the target size: {off_size_count}; the size furthest from the target is {measured:.2} pt. {preset_name} recommends {expected_desc}"
             ),
         );
     }
@@ -307,7 +307,7 @@ fn evaluate_panel_tags(
             None,
             None,
             format!(
-                "{non_bold_count} panel tag(s) use a non-bold face; {venue_name} expects {expected_desc}"
+                "{non_bold_count} panel tag(s) use a non-bold face; {preset_name} expects {expected_desc}"
             ),
         );
     }
@@ -324,7 +324,7 @@ fn evaluate_panel_tags(
             None,
             None,
             format!(
-                "{wrong_case_count} panel tag(s) are not {case_word}; {venue_name} expects {expected_desc}"
+                "{wrong_case_count} panel tag(s) are not {case_word}; {preset_name} expects {expected_desc}"
             ),
         );
     }
@@ -341,16 +341,16 @@ fn evaluate_panel_tags(
 }
 
 fn evaluate_common(
-    venue: PublicationVenue,
+    preset: PublicationPreset,
     obs: &Observations,
     findings: &mut Vec<PublicationFinding>,
 ) {
-    evaluate_advisories(venue, obs, findings);
+    evaluate_advisories(preset, obs, findings);
     evaluate_limitations(obs, findings);
 }
 
 fn evaluate_advisories(
-    venue: PublicationVenue,
+    preset: PublicationPreset,
     obs: &Observations,
     findings: &mut Vec<PublicationFinding>,
 ) {
@@ -421,7 +421,10 @@ fn evaluate_advisories(
         );
     }
     if obs.math_run_count > 0
-        && matches!(venue, PublicationVenue::Nature | PublicationVenue::Science)
+        && matches!(
+            preset,
+            PublicationPreset::Nature | PublicationPreset::Science
+        )
     {
         if let Some(min_math) = obs.math_min_pt {
             if min_math < 5.0 - BOUND_EPS {

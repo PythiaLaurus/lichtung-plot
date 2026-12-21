@@ -28,8 +28,8 @@ def _text_style(pt: float, weight: str = "normal") -> TextTheme:
 def test_publication_spec_presets_and_validation() -> None:
     n1 = PublicationSpec.nature(1)
     n2 = PublicationSpec.nature(2)
-    assert (n1.venue, n1.columns, n1.width_mm, n1.max_height_mm) == ("nature", 1, 89.0, 170.0)
-    assert (n2.venue, n2.columns, n2.width_mm) == ("nature", 2, 183.0)
+    assert (n1.preset, n1.columns, n1.width_mm, n1.max_height_mm) == ("nature", 1, 89.0, 170.0)
+    assert (n2.preset, n2.columns, n2.width_mm) == ("nature", 2, 183.0)
     assert n1 == PublicationSpec.nature(1) and hash(n1) == hash(PublicationSpec.nature(1))
     assert n1 != n2
 
@@ -38,11 +38,11 @@ def test_publication_spec_presets_and_validation() -> None:
 
     c1 = PublicationSpec.chi(1)
     c2 = PublicationSpec.chi(2)
-    assert (c1.venue, c1.columns, c1.width_in, c1.width_mm, c1.max_height_mm) == ("chi", 1, 3.42, 86.868, None)
+    assert (c1.preset, c1.columns, c1.width_in, c1.width_mm, c1.max_height_mm) == ("chi", 1, 3.42, 86.868, None)
     assert (c2.width_in, c2.width_mm) == (7.0, 177.8)
 
     custom = PublicationSpec.custom(105.0)
-    assert (custom.venue, custom.columns, custom.width_mm, custom.max_height_mm) == ("custom", None, 105.0, None)
+    assert (custom.preset, custom.columns, custom.width_mm, custom.max_height_mm) == ("custom", None, 105.0, None)
 
     for bad in (0, -1, 3, 300):
         with pytest.raises(lp.DataError):

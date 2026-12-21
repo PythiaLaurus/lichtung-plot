@@ -14,7 +14,7 @@ use the same colors with different text sizes and line widths.
 | `science` | Large solid points, bottom and left axes, no background grid |
 | `chi` | Dark category colors, bold title and legend headings, light solid grid |
 
-These are starting points. Check the current instructions for your venue,
+These are starting points. Check the current instructions for your publisher,
 including lettering at the final size, file format and accessibility. Use the
 same observations to compare all four presets:
 

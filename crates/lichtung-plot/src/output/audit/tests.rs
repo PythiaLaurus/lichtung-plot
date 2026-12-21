@@ -37,7 +37,7 @@ fn assert_close(actual: f64, expected: f64, tol: f64) {
 fn publication_spec_presets_and_validation() -> Result<()> {
     let n1 = PublicationSpec::nature(1)?;
     let n2 = PublicationSpec::nature(2)?;
-    assert_eq!(n1.venue(), PublicationVenue::Nature);
+    assert_eq!(n1.preset(), PublicationPreset::Nature);
     assert_eq!(n1.columns(), Some(1));
     assert_eq!(n1.width_mm().to_bits(), 89.0_f64.to_bits());
     assert_eq!(n2.width_mm().to_bits(), 183.0_f64.to_bits());
@@ -51,7 +51,7 @@ fn publication_spec_presets_and_validation() -> Result<()> {
     let s1 = PublicationSpec::science(1)?;
     let s2 = PublicationSpec::science(2)?;
     let s3 = PublicationSpec::science(3)?;
-    assert_eq!(s1.venue(), PublicationVenue::Science);
+    assert_eq!(s1.preset(), PublicationPreset::Science);
     assert_eq!(s1.width_mm().to_bits(), 57.0_f64.to_bits());
     assert_eq!(s2.width_mm().to_bits(), 121.0_f64.to_bits());
     assert_eq!(s3.width_mm().to_bits(), 184.0_f64.to_bits());
@@ -61,7 +61,7 @@ fn publication_spec_presets_and_validation() -> Result<()> {
 
     let c1 = PublicationSpec::chi(1)?;
     let c2 = PublicationSpec::chi(2)?;
-    assert_eq!(c1.venue(), PublicationVenue::Chi);
+    assert_eq!(c1.preset(), PublicationPreset::Chi);
     assert_eq!(c1.width_in().to_bits(), 3.42_f64.to_bits());
     assert_eq!(c1.width_mm().to_bits(), 86.868_f64.to_bits());
     assert_eq!(c2.width_in().to_bits(), 7.0_f64.to_bits());
@@ -71,7 +71,7 @@ fn publication_spec_presets_and_validation() -> Result<()> {
     assert!(PublicationSpec::chi(3).is_err());
 
     let custom = PublicationSpec::custom(110.5)?;
-    assert_eq!(custom.venue(), PublicationVenue::Custom);
+    assert_eq!(custom.preset(), PublicationPreset::Custom);
     assert_eq!(custom.columns(), None);
     assert_eq!(custom.width_mm().to_bits(), 110.5_f64.to_bits());
     assert_eq!(custom.max_height_mm(), None);
@@ -170,7 +170,7 @@ fn science_limits_apply_to_final_marker_size_and_raster_resolution() -> Result<(
     ] {
         assert!(concerns.contains(&check), "{check:?}");
     }
-    // Page width alone does not imply any venue-specific requirements.
+    // Page width alone does not imply any preset-specific requirements.
     assert!(warnings(PublicationSpec::chi(1)?, &obs).is_empty());
     assert!(warnings(PublicationSpec::custom(121.)?, &obs).is_empty());
     Ok(())

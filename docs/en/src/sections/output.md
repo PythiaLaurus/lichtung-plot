@@ -373,11 +373,12 @@ for Science, pass `1`, `2` or `3` to `PublicationSpec.science` for 57, 121 or
 184 mm. `PublicationSpec.chi(1)` and `PublicationSpec.chi(2)` use the CHI
 `sigconf` widths of 3.42 in (86.868 mm) and 7 in (177.8 mm). For another
 publisher's column, pass the actual width to `PublicationSpec.custom(105.0)`.
+Read the selected preset with `spec.preset` (Rust: `spec.preset()`).
 Use `spec.width_mm` when sizing the plot at final size. Nature and Science
-apply their venue heuristics for text, panel tags, strokes, markers and rasters
+apply their preset heuristics for text, panel tags, strokes, markers and rasters
 as applicable; CHI and custom widths report measurements, font advisories and
-inspection limitations without imposing venue-specific size thresholds. The
-preset dimensions and rules are review aids, not a substitute for the venue's
+inspection limitations without imposing preset-specific size thresholds. The
+preset dimensions and rules are review aids, not a substitute for the publisher's
 current author instructions.
 
 `Output.publication_report(spec)` checks one frozen output at the target width
@@ -439,7 +440,7 @@ The audit only classifies native frozen marks: mathematics, unknown text roles,
 non-uniform or sheared transforms, clipped marks, paths or pattern tiles that
 cannot be classified, external SVGs and undetermined rasters are reported as
 limitations rather than hard verdicts. Check the exported file in the intended reader and the
-venue's current requirements as well.
+publisher's current requirements as well.
 
 Compare a direct 89 mm layout, a direct 183 mm layout and the 183 mm output
 measured at 89 mm:

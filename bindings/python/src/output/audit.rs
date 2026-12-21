@@ -5,15 +5,15 @@ use pyo3::{exceptions::PyOverflowError, prelude::*, types::PyTuple};
 
 use crate::{data_error, native_error};
 
-fn parse_columns(value: &Bound<'_, PyAny>, venue: &str) -> PyResult<u8> {
+fn parse_columns(value: &Bound<'_, PyAny>, preset: &str) -> PyResult<u8> {
     match crate::input::numeric_argument::<i64>(value) {
         Ok(raw) => u8::try_from(raw).map_err(|_| {
             data_error(format!(
-                "{venue} publication preset column count out of range: {raw}"
+                "{preset} publication preset column count out of range: {raw}"
             ))
         }),
         Err(err) if err.is_instance_of::<PyOverflowError>(value.py()) => Err(data_error(format!(
-            "{venue} publication preset column count out of range"
+            "{preset} publication preset column count out of range"
         ))),
         Err(err) => Err(err),
     }
@@ -73,8 +73,8 @@ impl PyPublicationSpec {
     }
 
     #[getter]
-    fn venue(&self) -> &'static str {
-        self.native.venue().as_str()
+    fn preset(&self) -> &'static str {
+        self.native.preset().as_str()
     }
 
     #[getter]
@@ -101,7 +101,7 @@ impl PyPublicationSpec {
         match self.native.columns() {
             Some(cols) => format!(
                 "PublicationSpec.{}({cols})  # width_mm={}",
-                self.native.venue().as_str(),
+                self.native.preset().as_str(),
                 self.native.width_mm()
             ),
             None => format!("PublicationSpec.custom({})", self.native.width_mm()),
@@ -329,8 +329,8 @@ impl PyPublicationReport {
 
     fn __repr__(&self) -> String {
         format!(
-            "PublicationReport(venue={:?}, final_size_mm=({:.2}, {:.2}), scale={:.4}, findings={})",
-            self.0.spec().venue().as_str(),
+            "PublicationReport(preset={:?}, final_size_mm=({:.2}, {:.2}), scale={:.4}, findings={})",
+            self.0.spec().preset().as_str(),
             self.0.spec().width_mm(),
             self.0.final_height_mm(),
             self.0.scale(),

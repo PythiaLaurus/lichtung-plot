@@ -315,7 +315,7 @@ SVG 导出在文件名末尾补上 `.svg`，PNG 补上 `.png`，除非最终文�
 `.size(width, height, unit="mm")` 设置，Rust 中为
 `size_with_unit(width, height, SizeUnit::Millimeter)?`。
 
-`PublicationSpec` 只描述最终出版目标，与主题无关。`PublicationSpec.nature(1)`
+`PublicationSpec` 只描述最终出版目标，与主题无关。用 `spec.preset`（Rust：`spec.preset()`）读取预设。`PublicationSpec.nature(1)`
 和 `nature(2)` 选择 89 mm 与 183 mm 栏宽（其中 Nature 预设还给出 170 mm
 的最大高度）；
 给 `PublicationSpec.science` 传入 `1`、`2` 或 `3`，分别对应 57、121、184 mm。

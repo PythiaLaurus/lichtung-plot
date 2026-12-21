@@ -1779,6 +1779,8 @@ This option alone provides no PDF/UA or PDF/A conformance claim.
 Invalid column counts and non-finite, non-positive, or unrepresentable widths
 fail with a data error. `PublicationSpec::width_mm()` supplies the target
 width directly for `size_with_unit(..., SizeUnit::Millimeter)`.
+`PublicationSpec::preset()` returns an `output::PublicationPreset`; its
+`as_str()` and Python `spec.preset` expose `nature`, `science`, `chi` or `custom`.
 
 `Output::publication_report(spec)` (and `publication_report_with_operation`)
 inspects the frozen `PublicationPage` and its retained resources without
@@ -1804,7 +1806,7 @@ constructions, hollow or compound filled paths, stroked-only closed series
 contours, pattern tiles, unknown semantic text roles, deferred pixel fields,
 and embedded external SVG assets surface explicit advisories or limitations
 rather than hard-classifying uncertain geometry. Absent measurements (`None`)
-and zero counts distinguish missing evidence from passing checks. Venue
+and zero counts distinguish missing evidence from passing checks. Preset
 heuristics cover Nature (170 mm max height, 5-7 pt ordinary text with 8 pt bold
 lowercase panel-tag exceptions, 0.25-1 pt strokes) and Science (5 pt minimum
 text, ~7 pt ordinary text guidance, 10 pt bold uppercase panel tags, 0.5 pt

@@ -1609,7 +1609,7 @@ without re-laying it out, repeating callbacks or reserializing it. A
 a 170 mm maximum height; `science(1)`, `science(2)` and `science(3)` select
 57, 121 and 184 mm respectively. `chi(1)` and `chi(2)` select ACM CHI `sigconf`
 widths 3.42 in (86.868 mm) and 7 in (177.8 mm);
-`custom(width_mm)` accepts a finite positive, representable width. Read `venue`,
+`custom(width_mm)` accepts a finite positive, representable width. Read `preset`,
 `columns` (`None` for custom), `width_mm`, `width_in` and `max_height_mm`; use
 `spec.width_mm` with `.size(width, height, unit="mm")` to lay out directly at
 final size. Invalid column counts or widths raise `DataError`. `PublicationSpec`,
@@ -1651,7 +1651,7 @@ height, text size, panel tags, math, strokes, markers, raster resolution, font
 embedding, transforms, clipping, path classification, unknown roles and
 external SVGs), optional `measured` and `unit` (mm, pt or dpi), and `message`;
 `has_warnings` and `has_limitations` summarize them. Nature and
-Science apply venue heuristics (Nature: 170 mm height, 5–7 pt ordinary text,
+Science apply preset heuristics (Nature: 170 mm height, 5–7 pt ordinary text,
 8 pt bold lowercase tags, 0.25–1 pt strokes; Science: 5 pt minimum text, 10 pt
 bold uppercase tags, 0.5 pt minimum stroke, 6 pt markers and 300 dpi rasters);
 CHI and custom impose no mandatory figure thresholds. `None` measurements and

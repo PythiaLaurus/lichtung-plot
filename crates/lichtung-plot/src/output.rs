@@ -37,8 +37,8 @@ pub use accessibility::{
     AccessibilityStatistic, AccessibilitySummary,
 };
 pub use audit::{
-    PublicationCheck, PublicationFinding, PublicationReport, PublicationSeverity, PublicationSpec,
-    PublicationVenue,
+    PublicationCheck, PublicationFinding, PublicationPreset, PublicationReport,
+    PublicationSeverity, PublicationSpec,
 };
 pub use delivery::ArchiveOptions;
 pub use device::{

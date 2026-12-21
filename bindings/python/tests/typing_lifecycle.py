@@ -1502,7 +1502,7 @@ def publication_page_contract(output: Output) -> None:
 
     spec = PublicationSpec.nature(1)
     assert_type(spec, PublicationSpec)
-    assert_type(spec.venue, Literal["nature", "science", "chi", "custom"])
+    assert_type(spec.preset, Literal["nature", "science", "chi", "custom"])
     assert_type(spec.columns, int | None)
     assert_type(spec.width_mm, float)
     assert_type(spec.width_in, float)

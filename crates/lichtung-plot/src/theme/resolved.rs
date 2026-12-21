@@ -1651,7 +1651,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn venue_palettes_keep_primary_points_distinct_on_white() -> crate::Result<()> {
+    fn preset_palettes_keep_primary_points_distinct_on_white() -> crate::Result<()> {
         use crate::scales::{contrast_ratio, CvdSpec};
         for theme in [Theme::nature(), Theme::science(), Theme::chi()] {
             let colors = theme.color_scales().get_qualitative().colors();

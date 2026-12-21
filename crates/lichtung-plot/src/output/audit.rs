@@ -13,7 +13,7 @@ mod tests;
 use crate::operation::OperationOptions;
 use crate::{Output, Result};
 
-pub use spec::{PublicationSpec, PublicationVenue};
+pub use spec::{PublicationPreset, PublicationSpec};
 
 /// Review severity of one preflight finding.
 ///
@@ -21,7 +21,7 @@ pub use spec::{PublicationSpec, PublicationVenue};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum PublicationSeverity {
-    /// Measured value conflicts with a documented target venue heuristic.
+    /// Measured value conflicts with a documented target preset heuristic.
     Warning,
     /// Descriptive review note requiring author judgement.
     Advisory,
@@ -382,7 +382,7 @@ impl Output {
     ///
     /// The returned [`PublicationReport`] provides descriptive final-size
     /// measurements and structured findings for human review. It does not
-    /// certify venue or font-licence compliance.
+    /// certify publisher or font-licence compliance.
     pub fn publication_report(&self, spec: PublicationSpec) -> Result<PublicationReport> {
         self.publication_report_with_operation(spec, &OperationOptions::default())
     }
